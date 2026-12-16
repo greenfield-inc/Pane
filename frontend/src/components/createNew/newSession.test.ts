@@ -39,11 +39,17 @@ describe('what the create sends', () => {
     expect(sessionLaunch({ to: choices[0], edited: undefined, hasMessage: true })).toEqual({ customResume: null });
   });
 
-  it('trims the goal, and sends WSL and behavior only when they are set', () => {
+  it('trims the goal, and sends WSL, behavior and its mode only when they are set', () => {
     const plain = sessionCreateInput({ to: choices[0], startPinned: true, goal: '  ', launch: {} });
     expect(plain).toMatchObject({ isPinned: true, goal: undefined });
     expect(plain).not.toHaveProperty('runtime');
     expect(plain).not.toHaveProperty('profile');
+    // A phone sends no mode, so the computer uses its saved one.
+    expect(plain).not.toHaveProperty('instructionMode');
+    // The desktop always sends its own: Standard, too, when the saved one is Minimal.
+    expect(sessionCreateInput({ to: choices[0], startPinned: false, goal: '', launch: {}, instructionMode: 'standard' })).toMatchObject({ instructionMode: 'standard' });
+    expect(sessionCreateInput({ to: { ...choices[0], profileRef: 'acme/writer' }, startPinned: false, goal: '', launch: {}, instructionMode: 'minimal' }))
+      .toMatchObject({ instructionMode: 'minimal', agentProfile: 'acme/writer' });
     expect(sessionCreateInput({ to: choices[0], startPinned: false, goal: ' Ship it ', launch: {}, wslDistribution: 'Ubuntu' }))
       .toMatchObject({ goal: 'Ship it', runtime: 'wsl', wslDistribution: 'Ubuntu' });
   });

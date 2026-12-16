@@ -7,7 +7,7 @@ import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmPro
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { nextOrchestrationSessionName, type SessionRuntimes } from '../../../../shared/types/orchestrationSession';
 import type { ProjectEnvironment } from '../../../../shared/types/panels';
-import { DEFAULT_SESSION_PROFILE } from '../../../../shared/types/sessionProfile';
+import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../../shared/types/sessionProfile';
 import { DEFAULT_PANE_CHAT_AGENT, newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
 import { useMachineStates } from '../../hooks/useMachineStates';
 import { useConfigStore } from '../../stores/configStore';
@@ -152,6 +152,7 @@ interface SessionSettings {
   startPinned: boolean;
   launchCommand: string;
   profile: string;
+  instructionMode: SessionInstructionMode;
   /** Run agent in: a WSL distribution of the machine it was picked on; another machine runs natively. */
   wsl: { machineId: string; distribution: string } | null;
 }
@@ -162,6 +163,7 @@ function initialSettings(config: AppConfig | null): SessionSettings {
     startPinned: config?.defaultSessionPinned ?? false,
     launchCommand: defaultLaunch(config, config?.defaultOrchestratorAgent ?? DEFAULT_PANE_CHAT_AGENT).launchCommand,
     profile: config?.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
+    instructionMode: config?.defaultSessionInstructionMode ?? 'standard',
     wsl: null,
   };
 }
@@ -479,7 +481,8 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     const typedName = name.trim();
     const sendImages = images.length > 0;
     const input = sessionCreateInput({
-      to, startPinned: settings.startPinned, goal: settings.goal, launch, profile: settings.profile, wslDistribution: wslDistribution || undefined,
+      to, startPinned: settings.startPinned, goal: settings.goal, launch, profile: settings.profile,
+      instructionMode: settings.instructionMode, wslDistribution: wslDistribution || undefined,
     });
     // A message with images goes through the chat once it's open; text alone rides with the create.
     const opening = sendImages ? undefined : newSessionFirstMessagePrompt(text);
@@ -785,9 +788,10 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         <SessionLaunchFields
           command={shownLaunch.launchCommand}
           profile={settings.profile}
+          instructionMode={settings.instructionMode}
           customCommands={config?.customCommands}
           onCommandChange={value => editLaunch({ launchCommand: value })}
-          onProfileChange={value => setSettings(current => ({ ...current, profile: value }))}
+          onProfileChange={values => setSettings(current => ({ ...current, ...values }))}
         />
       </div>
     </div>

@@ -70,13 +70,17 @@ export function launchAgent(to: SessionChoice | undefined, defaultAgent: string 
   return to?.agent || (defaultAgent ?? DEFAULT_PANE_CHAT_AGENT);
 }
 
-/** The create request, without its name. `profile` is the edited Session behavior. */
-export function sessionCreateInput({ to, startPinned, goal, launch, profile, wslDistribution }: {
+/**
+ * The create request, without its name. `profile` is the edited Session behavior. Without an
+ * `instructionMode`, as from a phone, the computer uses the one saved in its Settings.
+ */
+export function sessionCreateInput({ to, startPinned, goal, launch, profile, instructionMode, wslDistribution }: {
   to: SessionChoice;
   startPinned: boolean;
   goal: string;
   launch: SessionLaunch;
   profile?: OrchestrationSessionCreateInput['profile'];
+  instructionMode?: OrchestrationSessionCreateInput['instructionMode'];
   wslDistribution?: string;
 }): Omit<OrchestrationSessionCreateInput, 'name'> {
   const input: Omit<OrchestrationSessionCreateInput, 'name'> = {
@@ -86,6 +90,7 @@ export function sessionCreateInput({ to, startPinned, goal, launch, profile, wsl
     ...launch,
   };
   if (profile !== undefined) input.profile = profile;
+  if (instructionMode !== undefined) input.instructionMode = instructionMode;
   if (wslDistribution) {
     input.runtime = 'wsl';
     input.wslDistribution = wslDistribution;
