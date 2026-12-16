@@ -22,7 +22,7 @@ const ADDED_MS = 5000;
 /** Where the bar sits: under the approval's own parts, or on the file viewer's dark. */
 type Look = 'page' | 'viewer';
 
-export type VoiceReply = ReturnType<typeof useVoiceReply>;
+type VoiceReply = ReturnType<typeof useVoiceReply>;
 
 /**
  * Dictating an approval's reply from where it is read (its Files and Explainer, a file opened over it):
@@ -77,7 +77,7 @@ export function VoiceReplyBar({ item, card }: { item: NotifyItem; card: string }
 }
 
 /** At rest: the mic with its label, at the bar's start. */
-export function VoiceReplyMic({ reply, look }: { reply: VoiceReply; look: Look }) {
+function VoiceReplyMic({ reply, look }: { reply: VoiceReply; look: Look }) {
   const { colors } = useTheme();
   const { mic, sheets } = reply;
   const ink = look === 'viewer' ? viewerColors.text : colors.textSecondary;
