@@ -290,10 +290,9 @@ describe('Session workspace instructions', () => {
     const cwd = prepareSessionWorkspace(record.id, undefined, record);
     const settings = path.join(cwd, '.claude', 'settings.json');
     const original = await fs.readFile(settings, 'utf8');
-    // What an older Pane wrote: its own overrides, marked with their SHA-256.
-    const skillOverrides = { 'retired-skill': 'user-invocable-only' };
-    const paneSessionSkills = createHash('sha256').update(JSON.stringify(skillOverrides)).digest('hex');
-    await fs.writeFile(settings, JSON.stringify({ skillOverrides, paneSessionSkills }));
+    // What an older Pane wrote: its overrides, then its mark (the SHA-256 of the text before it).
+    const body = '{\n  "skillOverrides": {\n    "retired-skill": "user-invocable-only"\n  }';
+    await fs.writeFile(settings, `${body},\n  "paneSessionSkills": "${createHash('sha256').update(body).digest('hex')}"\n}\n`);
     prepareSessionWorkspace(record.id, undefined, record);
     const other = skillSession('custom');
     prepareSessionWorkspace(other.id, undefined, other);

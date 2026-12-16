@@ -31,8 +31,8 @@ const LEGACY_PROGRESS_STATUS = '.pane-progress.json';
 const BUNDLED_SKILLS = path.join(__dirname, 'paneChatBundle', 'skills');
 const MINIMAL_GUIDES = ['handoff', 'pane-work'];
 const CLAUDE_SETTINGS = 'settings.json';
-// Pane's ownership mark inside the settings document: the SHA-256 of its skillOverrides.
-const CLAUDE_SETTINGS_OWNER = 'paneSessionSkills';
+// Pane's mark, the last key of the settings it writes: the SHA-256 of the text before it.
+const CLAUDE_SETTINGS_MARK = /,\n {2}"paneSessionSkills": "([a-f0-9]{64})"\n}\n$/;
 const SESSION_SKILL_FOLDERS = ['.claude', '.agents'] as const;
 const WRAP_UP_SKILL_PATH = ['skills', 'wrap-up', 'SKILL.md'] as const;
 const MANAGED_SKILL_MARKER = '<!-- Pane writes this file into each Session folder and rewrites it on launch. -->';
@@ -308,7 +308,8 @@ function sessionSkillSettings(mode: SessionInstructionMode | undefined): string 
   if (!lstatOrMissing(BUNDLED_SKILLS)?.isDirectory()) return undefined;
   const names = [...fs.readdirSync(BUNDLED_SKILLS).sort(), 'pane-orchestrator'];
   const skillOverrides = Object.fromEntries(names.filter(name => !keep.includes(name)).map(name => [name, 'user-invocable-only']));
-  return JSON.stringify({ skillOverrides, [CLAUDE_SETTINGS_OWNER]: contentHash(JSON.stringify(skillOverrides)) }, null, 2) + '\n';
+  const body = JSON.stringify({ skillOverrides }, null, 2).replace(/\n}$/, '');
+  return `${body},\n  "paneSessionSkills": "${contentHash(body)}"\n}\n`;
 }
 
 /** The settings text when Pane wrote it and nobody changed its overrides since; otherwise undefined. */
@@ -316,15 +317,8 @@ function readManagedSkillSettings(folder: string): string | undefined {
   const file = path.join(folder, CLAUDE_SETTINGS);
   if (!lstatOrMissing(file)?.isFile()) return undefined;
   const text = fs.readFileSync(file, 'utf8');
-  try {
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== 'object' || parsed === null) return undefined;
-    const { skillOverrides, [CLAUDE_SETTINGS_OWNER]: owner, ...rest } = parsed as Record<string, unknown>;
-    const owned = Object.keys(rest).length === 0 && owner === contentHash(JSON.stringify(skillOverrides));
-    return owned ? text : undefined;
-  } catch {
-    return undefined;
-  }
+  const mark = CLAUDE_SETTINGS_MARK.exec(text);
+  return mark && mark[1] === contentHash(text.slice(0, mark.index)) ? text : undefined;
 }
 
 function writeSessionSkillSettings(cwd: string, mode: SessionInstructionMode | undefined): void {
