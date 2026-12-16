@@ -557,13 +557,8 @@ composer marks it in amber like a mode that never asks.
   agent's activity. **Copy conversation** above the thread copies the whole
   conversation, including messages scrolled out of the window, under **You:**
   and the agent's name, with each tool step as one short line and no raw output. Code blocks have their own copy button. On the
-  phone app, each message has a copy action, and a long press on the text of a
-  message, a reply or a code block starts a selection there: on the iPhone with
-  the system's handles and its Copy menu (the text is drawn in a `UITextView`,
-  `native/src/ui/SelectableText.tsx`, because React Native's own selectable
-  text only copies a whole block). A selection stays within one paragraph, list
-  item or code block. A tap elsewhere clears it, and a long press on a link
-  opens the link's menu instead.
+  phone app, a long press on a message offers **Copy** and **Select text**,
+  and only code blocks show a button.
 - **Attachments** (desktop and PWA): drop photos and files anywhere on the chat,
   paste them into the composer, or open **+** and choose Upload. Cmd+U or
   Ctrl+U opens the picker from the message box. An image the agent
@@ -691,6 +686,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
   about 700 messages: **Earlier messages** pages older ones in
   (`chat-tab:history`) and drops the newest, **Newer messages** pages back
   down, and the jump-to-latest arrow returns to the live end.
+- When the agent starts again (a pause, a restart), an open chat with earlier
+  messages loaded reads the same number again from the new run. The newest
+  messages wait at most two seconds for them, then show without them.
 - Only the chat tab on screen renders. A hidden tab is unmounted; the five
   hidden most recently keep their newest 200 messages, and the rest hold no
   transcript. Showing a tab paints the messages it kept, then reads the newest

@@ -15,7 +15,7 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 | `ui` | Card | Result |
 | --- | --- | --- |
 | `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, needsText?, image?}`; `image` is the absolute path of a PNG, JPEG or WebP picture of the choice), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The shelf shows every choice; Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
-| `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
+| `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). The phone app has no disclosure: it shows `detail` open, in full. | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
 | `info` | One line, with at most one `action` button (`{label, url}`). It returns at once and hides after a few seconds. | `{delivered: "screen" \| "inbox"}` |
@@ -263,8 +263,8 @@ the first answer from the terminal, Approvals, the shelf or the phone wins.
   auto-accept edits", "Yes, and manually approve edits" and "No, keep
   planning".
 - **The phone** lists the prompt under home's **Needs you** with **Yes** and
-  **No**, and its alert carries the same two buttons. The question's sheet has
-  every choice.
+  **No**, and its alert carries the same two buttons. The approval's page
+  has every choice.
 - **Answered in the terminal**: Pane closes the question and lists it in
   Done today as "Answered in the terminal".
 - **The whole command, plan or tool input** is on the card, so Yes never

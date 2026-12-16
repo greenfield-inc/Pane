@@ -175,4 +175,13 @@ describe('sendDirect', () => {
       vi.useRealTimers();
     }
   });
+
+  it('says a command with a request id may have arrived when the connection drops, and sends the id', async () => {
+    const dropped = vi.fn<RemoteFetch>(() => Promise.reject(new Error('Network request failed')));
+    const sent = sendDirect({ fetch: dropped, runtimeId: 'pane-native-1', clientLabel: 'Pane for iOS' }, work, 'runpane:panes:create', [{}], {
+      unconfirmed: 'may exist', refused: 'refused', requestId: 'try-1',
+    });
+    await expect(sent).resolves.toEqual({ status: 'unconfirmed', message: 'may exist' });
+    expect(JSON.parse(dropped.mock.calls[0]?.[1]?.body ?? '')).toMatchObject({ requestId: 'try-1' });
+  });
 });

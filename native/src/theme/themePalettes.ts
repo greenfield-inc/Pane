@@ -113,13 +113,17 @@ const CHAT_TOKENS = {
   foreground: '--color-text-primary',
   primary: '--color-button-primary-bg',
   onPrimary: '--color-button-primary-text',
-  muted: '--color-surface-secondary',
+  // What stands out from the page: loading bones, code, buttons. Five themes, Folio among them, paint
+  // surface-secondary as the page itself.
+  muted: '--color-surface-tertiary',
   mutedForeground: '--color-text-muted',
   border: '--color-border-primary',
   card: '--color-card-bg',
   danger: '--color-status-error',
   // The theme's error colour as a faint tint (set below).
   dangerSoft: '--color-status-error',
+  // Behind a file or skill named in a sent message: the text colour as a tint (set below).
+  mark: '--color-text-primary',
 } as const satisfies Record<string, Source>;
 
 type ChatColors = { -readonly [Key in keyof typeof CHAT_TOKENS]: string };
@@ -130,6 +134,12 @@ const MACHINE_TOKENS = [
   '--color-machine-4', '--color-machine-5', '--color-machine-6',
 ] as const satisfies readonly ThemeColorToken[];
 
+/** A profile's initials by tone (shared/profileAvatar.ts), the theme's --color-avatar-1 to 8. */
+const AVATAR_TOKENS = [
+  '--color-avatar-1', '--color-avatar-2', '--color-avatar-3', '--color-avatar-4',
+  '--color-avatar-5', '--color-avatar-6', '--color-avatar-7', '--color-avatar-8',
+] as const satisfies readonly ThemeColorToken[];
+
 /** Everything a screen draws a theme with. */
 export interface PhoneTheme {
   theme: Theme;
@@ -138,6 +148,8 @@ export interface PhoneTheme {
   terminal: TerminalColors;
   chat: ChatColors;
   machine: readonly string[];
+  /** The letters and circle of a profile without a picture, by tone. */
+  avatar: readonly { ink: string; fill: string }[];
   /** Code colours by highlight.js scope, readable on the page and on a code block. */
   syntax: Readonly<Record<string, string>>;
 }
@@ -149,6 +161,9 @@ export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surface
 
 /** How strongly a danger tint (an error banner) shows the theme's error colour. */
 const DANGER_SOFT_ALPHA = 0.12;
+
+/** How strongly a file or skill name's mark shows the text colour, as the desktop's `.chat-mark` does. */
+const MARK_ALPHA = 0.13;
 
 /** How much of the theme's amber tints a card of what waits on you. */
 const WAITING_TINT = 0.09;
@@ -234,9 +249,17 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   chat.mutedForeground = readableOn(chat.mutedForeground, chat.foreground, chatSurfaces);
   chat.danger = readableOn(chat.danger, chat.foreground, chatSurfaces);
   chat.dangerSoft = withOpacity(chat.danger, DANGER_SOFT_ALPHA);
+  chat.mark = withOpacity(chat.foreground, MARK_ALPHA);
   chat.primary = fillUnder(chat.primary, chat.onPrimary);
 
-  return { theme, scheme, colors, terminal, chat, machine, syntax };
+  // The desktop's mix (ProfileAvatar.tsx): letters lean toward the text colour, on a light tint.
+  const avatar = AVATAR_TOKENS.map(name => {
+    const tone = token(palette, theme, name);
+    const fill = flatten(withOpacity(tone, 0.18), flatten(colors.surface, colors.background));
+    return { ink: readableOn(flatten(withOpacity(tone, 0.55), colors.text), colors.text, [fill]), fill };
+  });
+
+  return { theme, scheme, colors, terminal, chat, machine, avatar, syntax };
 }
 
 /**
@@ -293,17 +316,6 @@ export function contrast(text: string, surface: string, page = '#ffffff'): numbe
   const front = over(parseColor(text), back);
   const [lighter, darker] = [luminance(front), luminance(back)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
-}
-
-/** The least contrast a symbol needs on its fill (WCAG 1.4.11, non-text). */
-export const MIN_SYMBOL_CONTRAST = 3;
-
-/**
- * The colour of a symbol drawn on a solid `fill` (Autopilot's button): white, as the system draws a
- * symbol on a tinted fill, wherever white reads on it; black on a fill too light for white.
- */
-export function symbolOn(fill: string): string {
-  return contrast('#ffffff', fill) >= MIN_SYMBOL_CONTRAST ? '#ffffff' : '#000000';
 }
 
 /**

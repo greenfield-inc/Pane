@@ -1,7 +1,6 @@
-export { brandColors, launchColors, monoFontFamily } from './tokens';
+export { brandColors, launchColors, monoFontFamily, viewerColors } from './tokens';
 export type { TypographyVariant } from './tokens';
 export type { ThemeColors } from './themePalettes';
-export { symbolOn } from './themePalettes';
 export { scaleBox, scaleType } from './display';
 export { useAppearancePreferences } from './appearancePreferences';
 export { useDisplayPreferences } from './displayPreferences';

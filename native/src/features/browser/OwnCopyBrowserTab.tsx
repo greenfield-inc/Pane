@@ -7,11 +7,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { WebView } from 'react-native-webview';
 
 import { useDaemon, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { WebView } from '@/ui/WebView';
 
 import { isDemoProfile } from '../demo/demoHost';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';

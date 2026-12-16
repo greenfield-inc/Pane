@@ -11,7 +11,8 @@ import { sinceLabel } from '@/features/allMachines/allMachinesList';
 import { ApprovalActions, QuestionActions } from '@/features/approvals/ApprovalActions';
 import { receiptLines } from '@/features/approvals/approvals';
 import { useNotifyCommand } from '@/features/notify/hooks';
-import { accepted, QuestionForm } from '@/features/notify/NotifySheet';
+import { accepted, QuestionForm } from '@/features/notify/QuestionForm';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { scaleBox, useTheme, withAlpha } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
 
@@ -82,7 +83,7 @@ export function DecisionCard({ notifyId, item, variant, onOpen, answer }: {
   const border = open ? (model.byAutopilot ? withAlpha(colors.autopilot, 0.7) : withAlpha(colors.warning, 0.75)) : colors.border;
 
   return (
-    <View testID={`decision-card-${notifyId}`} accessibilityLabel={`${model.kind}: ${model.title}`} style={[styles.card, { borderColor: border, backgroundColor: colors.surface }]}>
+    <RowTouch testID={`decision-card-${notifyId}`} accessibilityLabel={`${model.kind}: ${model.title}`} style={[styles.card, { borderColor: border, backgroundColor: colors.surface }]}>
       <View style={styles.head}>
         <View style={styles.metaRow}>
           <Icon {...(open ? KIND_ICON[model.kind] : { ios: 'checkmark.circle', android: 'check_circle' })} size={16} color={open ? tint : state.kind === 'closed' ? colors.textMuted : colors.success} />
@@ -119,7 +120,7 @@ export function DecisionCard({ notifyId, item, variant, onOpen, answer }: {
       {variant === 'chat' && onOpen && open ? (
         <FooterLink testID={`decision-open-${notifyId}`} glyph={{ ios: 'square.stack.3d.up', android: 'layers' }} label="More context and related docs" onPress={onOpen} />
       ) : null}
-    </View>
+    </RowTouch>
   );
 }
 

@@ -1,82 +1,79 @@
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
-import { useMarkdown } from 'react-native-marked';
-import { describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
 
-import { useLinkRenderer } from './LinkMenu';
+import { expect, it, vi } from 'vitest';
 
-// Rendered without a native renderer: hooks run once, and each React Native or app primitive
-// stays an element whose type and props can be read.
-vi.mock('react', async (importOriginal) => ({
-  ...await importOriginal<typeof import('react')>(),
-  use: () => undefined,
-  useMemo: <T>(make: () => T) => make(),
-}));
+import { miniReact, textOf } from '@/testing/miniReact';
+
+const opened = vi.hoisted(() => [] as string[]);
+vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({
-  Text: 'Text', View: 'View', ScrollView: 'ScrollView', TouchableHighlight: 'TouchableHighlight', Image: 'Image',
-  Dimensions: { get: () => ({ width: 390, height: 844 }) },
-  StyleSheet: { create: <T>(styles: T) => styles, flatten: <T>(style: T) => style },
-  Linking: { openURL: () => Promise.resolve() },
+  Dimensions: { get: () => ({ width: 390 }) }, Image: 'Image', Linking: { openURL: (url: string) => { opened.push(url); return Promise.resolve(); } }, Platform: { OS: 'ios', select: (by: { ios?: unknown }) => by.ios },
+  StyleSheet: { create: <T>(styles: T) => styles }, Text: 'Text', TouchableHighlight: 'TouchableHighlight', View: 'View',
 }));
-vi.mock('react-native-svg', () => ({ SvgFromXml: 'SvgFromXml' }));
-vi.mock('react-native-reanimated-table', () => ({ Cell: 'Cell', Table: 'Table', TableWrapper: 'TableWrapper' }));
-vi.mock('@jsamr/react-native-li', () => ({ MarkedListItem: 'MarkedListItem', useMarkedList: () => ({}) }));
-vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
-vi.mock('expo-linking', () => ({ openURL: () => Promise.resolve() }));
-vi.mock('@/daemon', () => ({ useInvokeMutation: () => ({ mutate: () => undefined }), useReadOnlyHost: () => false }));
-vi.mock('@/features/approvals/ApprovalMentions', () => ({ ApprovalMentions: {} }));
-vi.mock('@/features/share/share', () => ({ shareText: () => undefined }));
-vi.mock('@/theme', () => ({ useTheme: () => ({ colors: { accentText: 'blue' } }) }));
-vi.mock('@/ui', () => ({ SelectableText: 'SelectableText', showActionMenu: (menu: unknown) => menus.push(menu), toastFailure: () => undefined }));
+vi.mock('react-native-svg', () => ({}));
+vi.mock('react-native-reanimated-table', () => ({}));
+vi.mock('@jsamr/react-native-li', () => ({}));
+vi.mock('@jsamr/counter-style/presets/decimal', () => ({}));
+vi.mock('@jsamr/counter-style/presets/disc', () => ({}));
+vi.mock('react-native-marked', async () => ({ Renderer: (await vi.importActual<{ default: unknown }>('react-native-marked/src/lib/Renderer')).default }));
+vi.mock('expo-clipboard', () => ({}));
+vi.mock('expo-linking', () => ({}));
+vi.mock('@/daemon', () => ({ useInvokeMutation: () => ({}), useReadOnlyHost: () => false }));
+vi.mock('@/features/approvals/ApprovalMentions', () => ({ ApprovalMentions: { value: null } }));
+vi.mock('@/features/share/share', () => ({}));
+vi.mock('@/theme', () => ({ useTheme: () => ({ uiScale: 1, colors: {} }) }));
+vi.mock('@/ui', () => ({}));
 
-const { menus } = vi.hoisted(() => ({ menus: [] as unknown[] }));
+const { useLinkRenderer } = await import('./LinkMenu');
+const { default: Parser } = await vi.importActual<{ default: new (options: object) => { parse(tokens: unknown): unknown[] } }>('react-native-marked/src/lib/Parser');
+// SAFETY: the library's own copy of its parser, which the app doesn't depend on itself.
+const { lexer } = createRequire(createRequire(import.meta.url).resolve('react-native-marked/package.json'))('marked') as { lexer(text: string): unknown };
 
-interface Props { children?: ReactNode; onPress?: () => void; onLongPress?: () => void; li?: ReactNode[]; header?: ReactNode[]; rows?: ReactNode[] }
-
-/** Every element in a drawn tree, parents first; a list's items and a table's cells ride in props of their own. */
-function elements(node: ReactNode): ReactElement<Props>[] {
-  if (Array.isArray(node)) return node.flatMap(elements);
-  if (!isValidElement<Props>(node)) return [];
-  return [node, ...elements(node.props.children), ...elements(node.props.li), ...elements(node.props.header), ...elements(node.props.rows)];
+interface Node { type?: unknown; props?: Record<string, unknown> }
+/** Every element of a document, pictures (the library's own components) included but not drawn. */
+function elements(text: string, linked: boolean): Node[] {
+  const renderer = miniReact.render(miniReact.create(), () => useLinkRenderer(undefined, undefined, linked));
+  const found: Node[] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    // SAFETY: only objects get here, read as elements.
+    const element = node as Node | null;
+    if (typeof node !== 'object' || !element?.props) return;
+    found.push(element);
+    walk(element.props.children);
+  };
+  walk(new Parser({ styles: {}, renderer }).parse(lexer(text)));
+  return found;
 }
+const pictures = (found: Node[]) => found.flatMap(({ props }) => props?.uri ?? []);
+const press = (found: Node[]) => {
+  opened.length = 0;
+  // SAFETY: a link's onPress takes nothing here.
+  for (const { props } of found) (props?.onPress as (() => void) | undefined)?.();
+  return [...opened];
+};
 
-/** The words an element draws. */
-function words(node: ReactNode): string {
-  if (typeof node === 'string') return node;
-  if (Array.isArray(node)) return node.map(words).join('');
-  return isValidElement<Props>(node) ? words(node.props.children) : '';
-}
+const PIXEL = 'data:image/png;base64,iVBORw0KGgo=';
+const PAGE = `![Chart](https://tracker.example/p.png) and ![Map](map.svg)
 
-const draw = (markdown: string) => elements(useMarkdown(markdown, { renderer: useLinkRenderer() }));
+[![Badge](https://tracker.example/b.png)](https://example.com/build)
 
-describe('Markdown drawn with the link renderer', () => {
-  it('draws every piece of text so the person can select part of it', () => {
-    const drawn = draw([
-      '# A heading',
-      'Plain words, **bold**, *italic*, ~~struck~~, `inline_code()` and [a link](https://example.com).',
-      '- a list item with **bold**',
-      '| Column |\n| --- |\n| a cell |',
-      '```\nfenced_code()\n```',
-    ].join('\n\n'));
-    const types = new Set(drawn.filter(element => words(element.props.children) !== '' && typeof element.props.children === 'string').map(element => element.type));
-    expect([...types]).toEqual(['SelectableText']);
-    for (const text of ['A heading', 'bold', 'italic', 'struck', 'inline_code()', 'a link', 'a cell', 'fenced_code()']) {
-      expect(drawn.some(element => element.type === 'SelectableText' && words(element) === text), text).toBe(true);
-    }
-  });
+[![Run](https://tracker.example/r.png)](shortcuts://run)
 
-  it('draws React Native text, copied a block at a time, when selection is off', () => {
-    const drawn = elements(useMarkdown('Plain words and [a link](https://example.com).\n\n```\nfenced_code()\n```', { renderer: useLinkRenderer(undefined, { selectable: false }) }));
-    expect(drawn.some(element => element.type === 'SelectableText')).toBe(false);
-    for (const text of ['a link', 'fenced_code()']) expect(drawn.some(element => element.type === 'Text' && words(element) === text), text).toBe(true);
-  });
+![Dot](${PIXEL})
 
-  it('keeps a link opening on a tap and offering its menu on a long press', () => {
-    menus.length = 0;
-    const link = draw('See [the docs](https://example.com/docs).').find(element => words(element) === 'the docs');
-    expect(link?.type).toBe('SelectableText');
-    expect(link?.props.onPress).toBeTypeOf('function');
-    link?.props.onLongPress?.();
-    expect(menus).toHaveLength(1);
-    expect(menus[0]).toMatchObject({ title: 'https://example.com/docs' });
-  });
+[run](shortcuts://run-shortcut?name=x), [call](tel:1), [next](other.md) and [site](https://example.com)`;
+
+it('draws no picture from the network in a linked document, and opens only web links', () => {
+  const found = elements(PAGE, true);
+  expect(pictures(found)).toEqual([PIXEL]);
+  expect(press(found)).toEqual(['https://example.com/build', 'https://example.com']);
+  const words = found.map(node => textOf(node as never)).join(' ');
+  for (const word of ['Chart', 'Map', 'Badge', 'run', 'next']) expect(words).toContain(word);
+});
+
+it('leaves a Pane’s own Markdown as it was', () => {
+  const found = elements(PAGE, false);
+  expect(pictures(found)).toHaveLength(5);
+  expect(press(found)).toContain('tel:1');
 });

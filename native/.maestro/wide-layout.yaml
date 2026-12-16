@@ -1,5 +1,5 @@
-# The wide layout in the demo: Home docked beside "Nothing open", a Pane opened from the column
-# with no back arrow, Home collapsed to its rail and expanded from a count. Needs no host.
+# The wide layout in the demo: Home docked beside "Nothing open", a Session opened from the column
+# with no back arrow, Home collapsed to its rail, and a count that opens Approvals beside it. Needs no host.
 # Run it on a window at least 600 x 480 dp: an unfolded foldable emulator, or a phone emulator
 # after `adb shell wm size 2076x2152` with density 390. Maestro cannot fold a device; the fold
 # itself is checked by resizing between flows (`adb shell wm size 1080x2424`, then `reset`).
@@ -15,14 +15,10 @@ name: Wide layout
 - assertNotVisible:
     id: home-collapse
 
-# Open a Pane from the column: it fills the right side, marked in the list, with no back arrow.
+# Open the Session from the column: it fills the right side, marked in the list, with no back arrow.
 - tapOn:
-    id: home-tile-all
-# Repositories open in place in the column.
-- scrollUntilVisible:
-    element: "fix-checkout-race"
-    timeout: 10000
-- tapOn: "fix-checkout-race"
+    id: "session-row-.*"
+    index: 0
 - extendedWaitUntil:
     visible:
       id: pane-detail-screen
@@ -32,7 +28,7 @@ name: Wide layout
 - assertNotVisible:
     id: terminal-back
 
-# Collapse to the rail, then expand it on Needs you.
+# Collapse to the rail; its Needs you count opens Approvals beside it.
 - tapOn:
     id: home-collapse
 - assertVisible:
@@ -42,9 +38,21 @@ name: Wide layout
 - tapOn:
     id: home-rail-needs
 - assertVisible:
-    id: approvals-header
-- assertVisible:
-    id: pane-detail-screen
+    id: approvals-list
+- tapOn:
+    id: home-expand
+# A Pane from the machine menu's Panes and repositories opens on the right too.
+- runFlow:
+    file: subflows/panes-search.yaml
+    env:
+      QUERY: fix-checkout
+- tapOn:
+    id: "pane-row-demo-fix-checkout-race"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: pane-detail-screen
+    timeout: 15000
 
 # A page opens beside the terminal (Home folds to its rail when that makes room), and the strip
 # offers the side panel's full screen. Expanded, the page shows alone;

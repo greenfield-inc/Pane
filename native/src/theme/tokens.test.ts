@@ -4,7 +4,7 @@ import { THEME_PALETTES } from '@shared/theme/generatedThemePalettes';
 import { ALL_THEME_OPTIONS } from '@shared/theme/themeCatalog';
 import { THEME_CLASSES, themeBase, type Theme } from '@shared/types/appearance';
 
-import { contrast, desktopTokenFor, flatten, GLASS_ALPHA, glassAlpha, glassBackdrops, MIN_SYMBOL_CONTRAST, MIN_TEXT_CONTRAST, phoneTheme, SOLID_SCRIM, symbolOn, TEXT_SURFACES, WASH_ACCENT, withOpacity, type ThemeColors } from './themePalettes';
+import { contrast, desktopTokenFor, flatten, GLASS_ALPHA, glassAlpha, glassBackdrops, MIN_TEXT_CONTRAST, phoneTheme, SOLID_SCRIM, TEXT_SURFACES, WASH_ACCENT, withOpacity, type ThemeColors } from './themePalettes';
 
 /** A token every shipped theme sets. */
 function desktopToken(palette: (typeof THEME_PALETTES)[Theme], token: '--color-interactive-primary' | '--color-status-warning' | '--color-status-error' | '--color-interactive-text' | '--color-surface-hover'): string {
@@ -55,11 +55,6 @@ describe('colours equal the desktop tokens', () => {
     if (reads(desktop('--color-interactive-text'))) expect.soft(colors.accentText, 'accentText').toBe(desktop('--color-interactive-text'));
   });
 
-  it.each(THEMES)(`draws the symbol on Autopilot’s fill at ${MIN_SYMBOL_CONTRAST}:1 in %s`, theme => {
-    const { colors } = phoneTheme(theme);
-    expect(contrast(symbolOn(colors.autopilot), colors.autopilot)).toBeGreaterThanOrEqual(MIN_SYMBOL_CONTRAST);
-  });
-
   it.each(THEMES)('draws the pressed surface opaque, as the desktop’s hover over a raised surface, in %s', theme => {
     const { colors } = phoneTheme(theme);
     expect(colors.surfacePressed).toMatch(/^#[0-9a-f]{6}$/);
@@ -72,6 +67,22 @@ describe('colours equal the desktop tokens', () => {
       expect(contrast('#000000', terminal.background), theme).toBeGreaterThan(contrast('#ffffff', terminal.background));
     }
   });
+});
+
+it.each(THEMES)('shows a chat\'s loading bones, code and buttons against its page in %s', theme => {
+  const { chat } = phoneTheme(theme);
+  expect(contrast(chat.muted, chat.background, chat.background)).toBeGreaterThanOrEqual(1.07);
+});
+
+it.each(THEMES)('shows an approval\'s quiet buttons, notes and links against its page in %s', theme => {
+  const { colors } = phoneTheme(theme);
+  expect(contrast(colors.skeleton, colors.background, colors.background)).toBeGreaterThanOrEqual(1.07);
+});
+
+it.each(THEMES)('marks file and skill names in a sent message against its bubble in %s', theme => {
+  const { chat, colors } = phoneTheme(theme);
+  expect(contrast(chat.mark, colors.skeleton, colors.skeleton)).toBeGreaterThanOrEqual(1.2);
+  expect(contrast(chat.foreground, chat.mark, colors.skeleton)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
 });
 
 describe('text colors', () => {
