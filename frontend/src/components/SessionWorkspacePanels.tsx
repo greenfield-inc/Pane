@@ -37,6 +37,7 @@ import { escapeApprovalColumn, useLeaveOnClose } from './approvals/useSplitOverl
 import { useProjectViewActionsStore, type ProjectViewActions } from '../stores/projectViewActionsStore';
 import { announceTerminalReflow } from '../utils/terminalReflow';
 import { switchMark } from '../../../shared/switchMarks';
+import { moveTabBeside } from '../../../shared/panelOrder';
 import { useSessionShow } from '../contexts/SessionShowContext';
 import { rememberCachedLayout, rememberCachedPanels } from '../stores/sessionViewCache';
 import {
@@ -432,11 +433,19 @@ export function SessionWorkspacePanels({
       const root = removePanelFromLayout(current.root, event.panelId);
       applyLayout(root ? { ...current, root } : freshLayout());
     });
+    // A phone moved a tab beside another: the strip here follows when one group holds both.
+    const moved = events.onPanelMoved?.(move => {
+      const current = usePanelStore.getState().layouts[sessionId];
+      if (move.sessionId !== sessionId || !current) return;
+      const root = moveTabBeside(current.root, move);
+      if (root !== current.root) applyLayout({ ...current, root });
+    });
     return () => {
       cancelled = true;
       created();
       updated();
       deleted();
+      moved?.();
       activation();
     };
   }, [sessionId, agentPanelId, todosId, freshLayout, applyLayout, retry]);

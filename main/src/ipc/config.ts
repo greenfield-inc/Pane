@@ -82,6 +82,7 @@ export function registerConfigHandlers(
         chatTabsEnabled: config.chatTabsEnabled === true,
         os: machineOs(process.platform),
         resumePausedOnOpen: config.resumePausedOnOpen === true,
+        moveTabs: true,
         ...(!glassesPaneCaller() && {
           pinnedProfiles: config.pinnedProfiles ?? [],
           defaultSessionPinned: config.defaultSessionPinned === true,

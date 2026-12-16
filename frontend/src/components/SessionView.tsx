@@ -11,6 +11,7 @@ import { useCommittedRef } from '../hooks/useCommittedRef';
 import { useHotkeyStore } from '../stores/hotkeyStore';
 import { PaneWorkspaceSkeleton } from './PaneWorkspaceSkeleton';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
+import { moveTabBeside, type TabMoved } from '../../../shared/panelOrder';
 import { HomePage } from './HomePage';
 import { PaneChatView } from './PaneChatView';
 import { SshView } from './SshView';
@@ -505,10 +506,19 @@ export const SessionView = memo(() => {
       }
     };
 
+    // A phone moved a tab beside another: the strip here follows when one group holds both.
+    const handlePanelMoved = (moved: TabMoved) => {
+      const currentLayout = usePanelStore.getState().layouts[sid];
+      if (moved.sessionId !== sid || !currentLayout) return;
+      const root = moveTabBeside(currentLayout.root, moved);
+      if (root !== currentLayout.root) applyLayout(sid, { ...currentLayout, root });
+    };
+
     // Listen for panel events
     const unsubscribeCreated = window.electronAPI?.events?.onPanelCreated?.(handlePanelCreated);
     const unsubscribeUpdated = window.electronAPI?.events?.onPanelUpdated?.(handlePanelUpdated);
     const unsubscribeDeleted = window.electronAPI?.events?.onPanelDeleted?.(handlePanelDeleted);
+    const unsubscribeMoved = window.electronAPI?.events?.onPanelMoved?.(handlePanelMoved);
     const unsubscribeActivation = window.electronAPI?.events?.onPanelActivationRequested?.(handleActivationRequested);
 
     // Cleanup
@@ -516,6 +526,7 @@ export const SessionView = memo(() => {
       unsubscribeCreated?.();
       unsubscribeUpdated?.();
       unsubscribeDeleted?.();
+      unsubscribeMoved?.();
       unsubscribeActivation?.();
     };
   }, [activeSession?.id, addPanel, updatePanelState, removePanel, panels, applyLayout]);
