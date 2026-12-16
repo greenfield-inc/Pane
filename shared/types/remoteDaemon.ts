@@ -95,10 +95,22 @@ export interface RemoteDaemonClientRecord {
   computerId?: string;
   /** Shown as "Linked by <name>": the phone whose scan linked this computer, or the computer that handed this phone its token. */
   linkedBy?: string;
-  /** A phone token handed out by a linked computer: that computer's relay id, so unlinking it revokes the token. */
+  /** A phone token handed out by a linked computer, and glasses paired with that token: that computer's relay id, so unlinking it revokes them. */
   grantedBy?: string;
-  /** Linked computers only: the client id of the phone whose scan minted this link, so removing that phone revokes it. */
+  /**
+   * The client id of the device that made this record, so removing that device revokes it: for a linked computer, the
+   * phone or computer that linked it; for glasses, the one whose code paired them, or `GLASSES_PAIRED_BY_OWNER`.
+   * Absent on glasses: added by another of your computers, or paired before Pane saved it.
+   */
   mintedBy?: string;
+  /** Linked computers only. "key": the computer asked for this token itself, signed with its key. Absent: the token may have passed through another device. */
+  proof?: 'key';
+  /**
+   * The computers this access came through, nearest first: for a phone, the computers that handed it its token
+   * here, each on the next one's word; for a computer, the device that brought it in and that device's own. A phone
+   * goes when any of them is unlinked, and Unlink offers to unlink the computers that came through it.
+   */
+  through?: string[];
 }
 
 export interface RemotePaneConnectionProfile {
@@ -640,6 +652,8 @@ const remoteClientRecordSchema: BoundarySchema<RemoteDaemonClientRecord> = bound
   linkedBy: boundary.optional(boundary.nonEmptyString),
   grantedBy: boundary.optional(boundary.nonEmptyString),
   mintedBy: boundary.optional(boundary.nonEmptyString),
+  proof: boundary.optional(boundary.literal('key')),
+  through: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 const remoteTunnelSchema: BoundarySchema<NonNullable<PaneRemoteConnectionImportPayload['tunnel']>> = boundary.object({
   kind: boundary.enumeration('ssh', 'tailscale', 'manual'),

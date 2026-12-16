@@ -12,7 +12,10 @@ import type { AppConfig } from '../types/config';
 import { registerComputerCommands } from './computerCommands';
 import { GlassesAccess } from './glassesAccess';
 import { PairingExchange } from './relay/pairingExchange';
-import { RelayLinks } from './relay/relayLinks';
+import { ComputerLinking } from './relay/computerLinking';
+import { registerRelayCommands } from './relay/relayCommands';
+import { RelayLinks, type RelayLinksDeps } from './relay/relayLinks';
+import { RelayPreviews } from './relay/relayPreviews';
 import { hashDeviceToken, hashRemoteDaemonToken, newDeviceToken } from './auth';
 import { PaneRemoteHttpApiServer } from './httpApiServer';
 
@@ -39,7 +42,7 @@ function saved(ownership: Pick<RemoteComputer, 'mine' | 'mineOverride' | 'mineRe
 const client = (id: string, token: string, extra: Partial<RemoteDaemonClientRecord> = {}): RemoteDaemonClientRecord =>
   ({ id, label: id, createdAt: '2026-12-12T00:00:00Z', tokenHash: hashRemoteDaemonToken(token), ...extra });
 
-async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[] = [], pairingRequired = true, links?: RemoteDaemonClientRecord[]) {
+async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[] = [], pairingRequired = true, links?: RemoteDaemonClientRecord[], tailnetRelayKey?: RelayLinksDeps['tailnetRelayKey']) {
   const switchProfile = vi.fn(async () => ({ switched: true }));
   const reloadProfile = vi.fn(async () => ({ reloaded: true }));
   const registry = new PaneCommandRegistry();
@@ -72,7 +75,16 @@ async function host(listener: 'workspace' | 'paired', computers: RemoteComputer[
   };
   registerComputerCommands(registry, store, { relay: () => undefined, tailnet: () => null });
   const glasses = new GlassesAccess(store, { env: { PANE_GLASSES_ORIGINS: EVEN }, log: () => undefined });
-  const relayLinks = new RelayLinks({ config: store, self: () => undefined, call: async () => undefined, disconnect: () => undefined, connectedClientIds: () => new Set(), sharerConfirmed: () => undefined });
+  const relayLinks = new RelayLinks({ config: store, self: () => undefined, call: async () => undefined, disconnect: () => undefined, connectedClientIds: () => new Set(), sharerConfirmed: () => undefined, tailnetRelayKey });
+  const unused = () => { throw new Error('not used'); };
+  registerRelayCommands(
+    registry,
+    { getStatus: unused, createPairingCode: unused, computerInfo: () => undefined, retryNow: unused },
+    new RelayPreviews({ id: () => null, domain: () => null, isForwardedPort: () => false, clientActive: () => false }),
+    relayLinks,
+    new ComputerLinking({ links: relayLinks, self: () => undefined, routesReport: () => undefined, post: unused, call: unused }),
+    store,
+  );
   const server = new PaneRemoteHttpApiServer(registry, store, listener === 'workspace' ? {
     workspace: { listenPort: 0, pathSecret: 's', access: () => ({ ownerLogin: OWNER, visibility: 'tailnet', tailnetLogins: new Set([OWNER, TEAMMATE]), verifySecret: null }), glasses },
   } : { glasses });
@@ -138,7 +150,7 @@ const PROVED = saved({ mine: 'tailscale', mineRelay: { computerId: MAC, fingerpr
 const SWITCH_ON = saved({ mineOverride: true, mineLink: { clientId: 'linked', computerId: MAC } });
 const SWITCH_OFF = saved({ mine: 'tailscale', mineRelay: { computerId: MAC, fingerprint: FINGERPRINT }, mineOverride: false });
 const tailnetOnly = (ownership: Pick<RemoteComputer, 'mineOverride' | 'mineLink'>): RemoteComputer =>
-  ({ id: 'tailnet-mac', label: 'Tailnet Mac', routes: [{ id: 'tailscale', kind: 'tailscale', source: 'found', baseUrl: 'https://mac.tail.example', token: '' }], ...ownership });
+  ({ id: 'tailnet-mac', label: 'Tailnet Mac', routes: [{ id: 'tailscale', kind: 'tailscale', source: 'found', baseUrl: 'https://mac.tail.example', token: '', tailnetMachine: 'mac', tailnetDomain: 'tail.example' }], ...ownership });
 const computerLink = (id: string, extra: Partial<RemoteDaemonClientRecord> = {}) => client(id, 'linked-token', { kind: 'computer', computerId: MAC, ...extra });
 
 describe('profile changes from another computer (T-220)', () => {
@@ -253,11 +265,14 @@ describe('profile changes from another computer (T-220)', () => {
     for (const answer of await change(on, { token: redeemed.token })) expect(answer).toMatchObject({ result: { success: true } });
   });
 
-  it('refuses a link saved onto a computer marked before it had one', async () => {
-    const on = await host('paired', [{ ...tailnetOnly({}), machineId: 'install-1' }]);
+  it.each([['holds its key', true], ['does not answer', false]])('refuses a link from a computer marked before it had one, when the machine at its Tailscale name %s', async (_answer, confirms) => {
+    const on = await host('paired', [{ ...tailnetOnly({}), machineId: 'install-1' }], true, undefined, async () => (confirms ? { computerId: MAC, fingerprint: FINGERPRINT } : undefined));
     await on.registry.invoke('computers:set-mine', [{ computerId: 'tailnet-mac', mine: true }]);
     await on.relayLinks.saveComputer({ computer: { id: MAC, name: 'Other Mac', domain: 'relay.example', address: `https://${MAC}.relay.example`, local: [], fingerprint: FINGERPRINT }, token: 'outbound', routes: { machineId: 'install-1', name: 'Other Mac' } });
-    expect(await on.registry.invoke('computers:list')).toMatchObject([{ id: 'tailnet-mac', mineOverride: true, routes: [{ kind: 'tailscale' }, { relay: { computerId: MAC } }] }]);
+    // The install id is only stated: the link joins the marked entry when Tailscale confirms it, and gets its own when not.
+    expect(await on.registry.invoke('computers:list')).toMatchObject(confirms
+      ? [{ id: 'tailnet-mac', mineOverride: true, routes: [{ kind: 'tailscale' }, { relay: { computerId: MAC } }] }]
+      : [{ id: 'tailnet-mac', mineOverride: true, routes: [{ kind: 'tailscale' }] }, { label: 'Other Mac', routes: [{ relay: { computerId: MAC } }] }]);
     for (const answer of await change(on, { token: 'linked-token' })) expect(answer).toMatchObject(refusedAnswer);
     expect(on.switchProfile).not.toHaveBeenCalled();
   });
@@ -269,6 +284,27 @@ describe('profile changes from another computer (T-220)', () => {
     on.switchProfile.mockClear(); on.reloadProfile.mockClear();
     for (const caller of [{ token: 'linked-token' }, { token: 'linked-token', login: OWNER }, { login: OWNER }]) {
       for (const answer of await change(on, caller)) expect(answer).toMatchObject(refusedAnswer);
+    }
+    expect(on.switchProfile).not.toHaveBeenCalled();
+    expect(on.reloadProfile).not.toHaveBeenCalled();
+  });
+
+  const removals: Array<[string, string, string, JsonObject, Partial<RemoteDaemonClientRecord>]> = [
+    ['itself', 'linked-token', 'relay:client:forget-computer', { computerId: MAC }, {}],
+    ['the phone that linked it', 'linked-token', 'relay:client:remove-phone', { phoneId: 'phone-1' }, { mintedBy: 'phone' }],
+    ['it, asked by another computer', 'third-token', 'relay:client:forget-computer', { computerId: MAC }, {}],
+  ];
+  it.each(removals)('keeps refusing the login after a computer turned off removes %s', async (_what, token, channel, request, record) => {
+    const on = await host('workspace', [saved({ mineOverride: false })], true, [
+      client('linked', 'linked-token', { kind: 'computer', computerId: MAC, ...record }),
+      client('third', 'third-token', { kind: 'computer', computerId: 'thirdthirdthird0' }),
+    ]);
+    expect(await told(on, { login: OWNER })).toBe(false);
+    expect(await post(on, { token }, channel, [request])).toMatchObject({ ok: true });
+    expect(await told(on, { login: OWNER })).toBe(false);
+    expect(await on.registry.invoke('computers:list')).toMatchObject([{ id: 'other-mac', mineOverride: false, routes: [] }]);
+    for (const caller of [{ login: OWNER }, { token: 'linked-token' }, { token: 'linked-token', login: OWNER }]) {
+      for (const answer of await change(on, caller)) expect(answer).not.toMatchObject({ result: { success: true } });
     }
     expect(on.switchProfile).not.toHaveBeenCalled();
     expect(on.reloadProfile).not.toHaveBeenCalled();

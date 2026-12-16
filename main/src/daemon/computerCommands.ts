@@ -4,7 +4,7 @@ import { isRemotePaneCommand } from './commandRegistry';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { normalizeRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
-import { isWatchedComputer, linkToMark, type ComputerOs, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { isWatchedComputer, linkToMark, usableRoutes, type ComputerOs, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { RelayComputer } from '../../../shared/types/relay';
 import type { AppConfig } from '../types/config';
 import { stopSshRoute } from './sshRoute';
@@ -113,7 +113,8 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
 
   registry.register(COMPUTER_COMMANDS.list, () => {
     onThisComputerOnly();
-    return computers();
+    // runpane calls computers on these, so a route that only keeps a turned-off computer listed is left out.
+    return computers().map((computer) => ({ ...computer, routes: usableRoutes(computer) }));
   });
 
   registry.register(COMPUTER_COMMANDS.reorderRoutes, async (request: PaneCommandValue) => {
