@@ -71,6 +71,13 @@ export interface NotifyChoice {
    */
   needsText?: boolean;
   /**
+   * A picture of the choice (a layout, mock-up or screenshot): an absolute path to a PNG, JPEG or
+   * WebP file on the asking machine (NOTIFY_CHOICE_IMAGE). The card keeps only the path; a screen
+   * reads the file through the approval's linked-file read when it shows it. Older machines,
+   * phones and the Watch ignore it.
+   */
+  image?: string;
+  /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
    * choice whose label is unchanged but whose detail changed is reworded too; Pane marks both.
    */
@@ -179,6 +186,8 @@ export function isTodosOwnCard(item: { todo?: NotifyTodoLink }): boolean {
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
 export const NOTIFY_LINKS_MAX = 6;
 export const NOTIFY_LINK_LABEL_MAX = 80;
+/** A choice's `image`: an absolute path (POSIX or a Windows drive) to a .png, .jpg, .jpeg or .webp file. */
+export const NOTIFY_CHOICE_IMAGE = /^(?:\/|[A-Za-z]:[\\/]).*\.(?:png|jpe?g|webp)$/iu;
 
 /**
  * The small text an agent writes once per card (D-28): what phones, widgets, the Watch and the Live
@@ -861,8 +870,21 @@ export function countsAsWaiting(item: NotifyItem): boolean {
  */
 export type NotifyNavigateTarget = 'inbox' | 'toggle-inbox' | 'settings' | { approval: string } | { askAgent: string } | { resources: string } | { link: string; paneId: string };
 
-/** The floating windows report their card's size so main can fit and place them. */
+/** The round reports its card's size so main can fit and place it. */
 export interface NotifyWindowSize {
+  width: number;
+  height: number;
+}
+
+/** The shortcut or the tray asks the shelf to open a card with the keyboard: this one, else the next. */
+export interface NotifyShelfOpen {
+  id?: string;
+}
+
+/** A part of the shelf that takes the mouse, in window coordinates (Linux X11 shapes its window to these). */
+export interface NotifyShelfRect {
+  x: number;
+  y: number;
   width: number;
   height: number;
 }

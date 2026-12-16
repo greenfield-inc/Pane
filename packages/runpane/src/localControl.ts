@@ -1442,6 +1442,7 @@ const reportChoiceSchema = boundary.object({
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
   needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
 });
 const agentReportFields = {
   state: boundary.enumeration('ready', 'blocked', 'failed', 'done'),

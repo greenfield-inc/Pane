@@ -70,6 +70,7 @@ const BROWSER_SPECS = [
   'motion.spec.ts',
   'native-mobile.spec.ts',
   'notify-cards.spec.ts',
+  'notify-shelf.spec.ts',
   'notify.spec.ts',
   'onboarding-open-project.spec.ts',
   'orchestration-sessions.spec.ts',

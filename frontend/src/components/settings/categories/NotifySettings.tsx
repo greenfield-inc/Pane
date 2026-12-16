@@ -6,7 +6,6 @@ import {
   type NotifyCardsOn,
   type NotifyCardsOnStatus,
   type NotifyInstructionsFile,
-  type NotifyPosition,
   type NotifySettings as NotifySettingValues,
 } from '../../../../../shared/types/notify';
 import { cn } from '../../../utils/cn';
@@ -22,48 +21,6 @@ import type { SettingsSettingId } from '../../../types/settings';
 
 /** The mockup's two rounded groups. */
 const SETTINGS_GROUP = 'divide-y divide-border-secondary rounded-2xl bg-surface-primary px-4 shadow-card ring-1 ring-border-secondary';
-
-const POSITIONS: Array<{ id: NotifyPosition; label: string }> = [
-  { id: 'bottom-center', label: 'Bottom center' },
-  { id: 'top-right', label: 'Top right' },
-  { id: 'bottom-right', label: 'Bottom right' },
-];
-
-/** Where the little card sits in each position tile. */
-const POSITION_MARK = {
-  'bottom-center': 'bottom-1.5 left-1/2 w-[55%] -translate-x-1/2',
-  'top-right': 'right-1.5 top-1.5 w-[45%]',
-  'bottom-right': 'bottom-1.5 right-1.5 w-[45%]',
-} satisfies Record<NotifyPosition, string>;
-
-function PositionPicker({ value, disabled, onChange }: { value: NotifyPosition; disabled: boolean; onChange: (position: NotifyPosition) => void }) {
-  return (
-    <div role="radiogroup" aria-label="Position" className="flex gap-2.5">
-      {POSITIONS.map((position) => {
-        const selected = position.id === value;
-        return (
-          <button
-            key={position.id}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            disabled={disabled}
-            onClick={() => onChange(position.id)}
-            className={cn(
-              'w-[104px] rounded-[10px] bg-surface-primary p-1.5 text-center text-[11.5px] disabled:cursor-not-allowed',
-              selected ? 'font-medium text-text-primary ring-2 ring-text-primary' : 'text-text-tertiary ring-1 ring-border-primary enabled:hover:ring-border-hover',
-            )}
-          >
-            <span className="relative mb-[5px] block h-11 rounded-[5px] bg-surface-tertiary" aria-hidden="true">
-              <i className={cn('absolute block h-[7px] rounded-sm bg-surface-primary shadow-sm', POSITION_MARK[position.id])} />
-            </span>
-            {position.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 function ShortcutRecorder({ accelerator, disabled, onSave }: { accelerator: string; disabled: boolean; onSave: (accelerator: string) => void }) {
   const [recording, setRecording] = useState(false);
@@ -214,7 +171,7 @@ export function NotifySettings({ persistence }: { persistence: SettingsPersisten
           settingId="notify-show-outside"
           label="Show outside Pane"
           description={showOutsideSupported
-            ? 'Cards appear over any app, like your browser. When off, a waiting approval sends one system notification, if Settings › Notifications allows it.'
+            ? 'Approvals over other apps sit at the bottom center of your main screen. Click one to answer it. When off, a waiting approval sends one system notification, if Settings › Notifications allows it.'
             : 'Unavailable on native Wayland, where Pane can’t place a window over other apps. Cards show inside Pane, and a waiting approval sends one system notification, if Settings › Notifications allows it.'}
           saveState={persistence.saveStates['notify-show-outside']}
           disabled={off || !showOutsideSupported}
@@ -231,21 +188,12 @@ export function NotifySettings({ persistence }: { persistence: SettingsPersisten
 
       <div className={SETTINGS_GROUP}>
         <SettingRow
-          settingId="notify-position"
-          label="Position"
-          description="Where cards appear on your screen."
-          saveState={persistence.saveStates['notify-position']}
-          disabled={off}
-        >
-          <PositionPicker value={settings.position} disabled={off} onChange={(position) => void save('notify-position', 'position', position)} />
-        </SettingRow>
-        <SettingRow
           settingId="notify-shortcut"
           label="Answer-all shortcut"
-          description={showOutsideSupported ? 'Works from any app.' : 'Works while Pane is in front. Wayland desktops may not pass it to Pane from other apps.'}
+          description={showOutsideSupported ? 'Opens the next approval from any app. With Pane in front, it opens Approvals.' : 'Works while Pane is in front. Wayland desktops may not pass it to Pane from other apps.'}
           saveState={shortcutRegistered || off
             ? persistence.saveStates['notify-shortcut']
-            : { state: 'error', message: `Another app is using ${shortcutText}, so it can't open Answer all. Choose a different shortcut.` }}
+            : { state: 'error', message: `Another app is using ${shortcutText}, so it can't open your approvals. Choose a different shortcut.` }}
           disabled={off}
         >
           <ShortcutRecorder accelerator={settings.shortcut} disabled={off} onSave={(shortcut) => void save('notify-shortcut', 'shortcut', shortcut)} />

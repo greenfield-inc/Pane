@@ -23,6 +23,8 @@ MAX_LINK_LABEL = 80
 LINK_URL = re.compile(r"https?://\S+")
 # Each optional field and the one ui it belongs to.
 FIELD_UI = [("choices", "options"), ("questions", "options"), ("detail", "approve"), ("detailLabel", "approve"), ("suggestions", "ask"), ("action", "info")]
+# A choice's `image`: an absolute path (POSIX or a Windows drive) to a .png, .jpg, .jpeg or .webp file; Pane checks it the same way.
+CHOICE_IMAGE = re.compile(r"^(?:/|[A-Za-z]:[\\/]).*\.(?:png|jpe?g|webp)\Z", re.IGNORECASE)
 CHOICES_EXPECTED = 'choices must be a JSON array of choices, such as [{"label":"Ship it","recommended":true},{"label":"Wait"}].'
 SUGGESTIONS_EXPECTED = 'suggestions must be a JSON array of strings, such as ["main","release"].'
 ACTION_EXPECTED = 'action must be a JSON object with a non-empty "label" and "url", such as {"label":"Open PR","url":"https://github.com/org/repo/pull/1"}.'
@@ -315,6 +317,7 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
         was = item.get("was", _MISSING) if isinstance(item, dict) else _MISSING
         short = item.get("short", _MISSING) if isinstance(item, dict) else _MISSING
         needs_text = item.get("needsText", _MISSING) if isinstance(item, dict) else _MISSING
+        image = item.get("image", _MISSING) if isinstance(item, dict) else _MISSING
         if (
             not isinstance(item, dict)
             or not is_text(item.get("label"))
@@ -323,10 +326,13 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             or (was is not _MISSING and not is_text(was))
             or (short is not _MISSING and not isinstance(short, str))
             or (needs_text is not _MISSING and not isinstance(needs_text, bool))
+            or (image is not _MISSING and not isinstance(image, str))
         ):
-            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false).')
+            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false), and "image" (the path of a picture).')
         if was is not _MISSING and not allow_was:
             raise invalid(field, f'{where}[{index}] has "was", the old label of a reworded choice, which only --update takes.')
+        if image is not _MISSING and not CHOICE_IMAGE.match(image):
+            raise invalid(field, f'{where}[{index}] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".')
         label = item["label"]
         if label in labels:
             raise invalid(field, f'{where}[{index}] repeats the label "{label}"; each choice needs its own label.')
@@ -340,6 +346,8 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             choice["short"] = short
         if needs_text is not _MISSING:
             choice["needsText"] = needs_text
+        if image is not _MISSING:
+            choice["image"] = image
         if was is not _MISSING:
             choice["was"] = was
         choices.append(choice)

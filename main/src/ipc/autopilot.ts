@@ -31,7 +31,7 @@ import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { AutopilotDocument, AutopilotSnapshot, AutopilotStackPushRequest } from '../../../shared/types/autopilot';
 import { SESSION_FILE_PREVIEW_CHANNEL, type SessionFilePreview, type SessionFilePreviewOptions } from '../../../shared/types/sessionFiles';
-import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
+import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem } from '../../../shared/types/notify';
 import { DEFAULT_AGENT_ID, agentTerminalCommand } from '../../../shared/agents';
 import { activeTodoService } from '../services/todos/todosFeature';
 
@@ -341,8 +341,8 @@ interface ReadDocDeps {
 function linkedFile(deps: ReadDocDeps, target: string, approval: string | undefined): { refused: AutopilotDocument } | { allowed: Pick<ReadDocumentOptions, 'links' | 'scopes'> } {
   if (approval) {
     const item = deps.queue.keptItems().find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
-    const link = item?.links?.find(candidate => 'path' in candidate && candidate.path === target);
-    if (link && 'path' in link && link.machine) return { refused: onAnotherMachine(target, link.machine) };
+    const link = item && linkedPaths(item).find(candidate => candidate.path === target);
+    if (link?.machine) return { refused: onAnotherMachine(target, link.machine) };
     if (!item || !link) return { refused: { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } };
     return { allowed: { links: () => [target], scopes: () => approvalScopes(item, deps.scopes) } };
   }
@@ -388,7 +388,16 @@ function onAnotherMachine(file: string, machine: string): AutopilotDocument {
 function localItemFiles(queue: Pick<NotifyService['queue'], 'keptItems'>) {
   return queue.keptItems()
     .filter(item => (item.machineId ?? 'local') === 'local')
-    .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link] : []));
+    .flatMap(linkedPaths);
+}
+
+/** The files an approval links: its links' paths and its options' pictures. */
+function linkedPaths(item: NotifyItem): { path: string; machine?: string }[] {
+  const choices = [...item.choices ?? [], ...(item.questions ?? []).flatMap(question => question.choices)];
+  return [
+    ...(item.links ?? []).flatMap(link => ('path' in link ? [link] : [])),
+    ...choices.flatMap(choice => (choice.image ? [{ path: choice.image }] : [])),
+  ];
 }
 
 /** Files linked from this machine's approvals for as long as the store keeps them: their cards and the Session's file list open them, here and from other machines. Not a file that is on another machine. */
