@@ -11,11 +11,13 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { quoteShellWord } from './agents/shellWord';
 import type { ConfigManager } from './configManager';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHostRuntime } from '../core/runtime';
-import { createFanoutEventSink } from '../core/eventSink';
+import { createFanoutEventSink, type PaneEventArgument } from '../core/eventSink';
 import { createFlowControlRecord, disposeFlowControlRecord, type FlowControlRecord } from '../ptyHost/flowControl';
 import type { RemoteTerminalEmulator } from './terminalEmulatorClient';
+import type { RestoreSnapshot } from './terminalEmulatorHost';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
+import type { TerminalResizeOptions, TerminalSizeAnswer } from '../../../shared/types/terminalSize';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import * as openCodeLaunch from './agents/opencodeLaunch';
 import * as claudePrompts from './claudePrompts';
@@ -104,8 +106,8 @@ type ResizeAccess = {
     panelId: string,
     cols: number,
     rows: number,
-    options?: { force?: boolean },
-  ): Promise<void>;
+    options?: TerminalResizeOptions & { label?: string },
+  ): Promise<TerminalSizeAnswer | null>;
 };
 
 type InitialInputAccess = {
@@ -351,6 +353,193 @@ describe('TerminalPanelManager terminal resize', () => {
     await redraw;
     expect(terminal.pty.resize).toHaveBeenNthCalledWith(2, 80, 24);
     disposeFlowControlRecord(terminal.flowControl);
+  });
+});
+
+describe('TerminalPanelManager size ownership', () => {
+  const DESKTOP = 'window-1';
+  const PHONE_CONNECTION = 'remote:phone:run';
+  const PHONE = `${PHONE_CONNECTION}:viewer:page-1`;
+
+  afterEach(() => resetPaneRuntimeForTests());
+
+  function onEvent(send: (channel: string, payload: PaneEventArgument) => void): void {
+    setPaneRuntime({
+      eventSink: { send }, daemonEventSink: { send: vi.fn() },
+      getConfigManager: () => createConfigManagerStub(),
+      getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map(),
+    });
+  }
+
+  function open() {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal({ outputBuffer: '' });
+    // The fake PTY takes each size at once, as node-pty does.
+    terminal.pty.resize.mockImplementation((cols: number, rows: number) => { Object.assign(terminal.pty, { cols, rows }); });
+    testAccess<ResizeAccess>(manager).terminals.set(terminal.panelId, terminal);
+    const sizes: PaneEventArgument[] = [];
+    onEvent((channel, payload) => { if (channel === 'terminal:size') sizes.push(payload); });
+    const size = () => `${terminal.pty.cols}x${terminal.pty.rows}`;
+    const desktop = (claim: boolean, cols = 125, rows = 30) => manager.resizeTerminal(terminal.panelId, cols, rows, { viewerId: DESKTOP, claim, label: 'studio' });
+    const phone = (claim: boolean, cols = 48, rows = 27) => manager.resizeTerminal(terminal.panelId, cols, rows, { viewerId: PHONE, claim, label: 'iPhone' });
+    return { manager, terminal, panelId: terminal.panelId, sizes, size, desktop, phone };
+  }
+
+  it('fits the terminal to the screen used last and tells every screen', async () => {
+    const { size, sizes, desktop, phone, panelId, terminal } = open();
+    await expect(desktop(true)).resolves.toEqual({ cols: 125, rows: 30, viewerId: DESKTOP, label: 'studio', owned: true });
+    await phone(true);
+    expect(size()).toBe('48x27');
+    await expect(desktop(false, 140, 40)).resolves.toEqual({ cols: 48, rows: 27, viewerId: 'page-1', label: 'iPhone', owned: false });
+    expect(size()).toBe('48x27');
+    await desktop(true, 140, 40);
+    expect(size()).toBe('140x40');
+    // No device or connection id is ever broadcast.
+    expect(sizes).toEqual([
+      { panelId, cols: 125, rows: 30, viewerId: DESKTOP, label: 'studio' },
+      { panelId, cols: 48, rows: 27, viewerId: 'page-1', label: 'iPhone' },
+      { panelId, cols: 140, rows: 40, viewerId: DESKTOP, label: 'studio' },
+    ]);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('sends what was drawn for the old size before the new size, and then resizes', async () => {
+    const { desktop, phone, terminal } = open();
+    await desktop(true);
+    const order: string[] = [];
+    onEvent(channel => { order.push(channel); });
+    terminal.pty.resize.mockImplementation(() => { order.push('resize'); });
+    terminal.isVisible = true;
+    terminal.outputBuffer = 'old frame';
+    await phone(true);
+    expect(order).toEqual(['terminal:output', 'terminal:size', 'resize']);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it.each([
+    ['closes the tab', (manager: TerminalPanelManager, panelId: string) => manager.setVisibility(panelId, false, PHONE)],
+    ['disconnects', (manager: TerminalPanelManager) => manager.clearVisibilityViewersByPrefix(PHONE_CONNECTION)],
+  ])('gives the desktop its size back when the phone %s', async (_name, leave) => {
+    const { manager, panelId, size, desktop, phone, terminal } = open();
+    manager.setVisibility(panelId, true, DESKTOP);
+    manager.setVisibility(panelId, true, PHONE);
+    await desktop(true);
+    await phone(true);
+    expect(size()).toBe('48x27');
+    leave(manager, panelId);
+    expect(size()).toBe('125x30');
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('gives the size back when the phone goes silent', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      await phone(true);
+      vi.advanceTimersByTime(40_000);
+      manager.releaseSilentScreens();
+      expect(size()).toBe('48x27');
+      vi.advanceTimersByTime(10_000);
+      manager.releaseSilentScreens();
+      expect(size()).toBe('125x30');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a silent phone on its own, even one whose last resize came after its stream closed', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      manager.clearVisibilityViewersByPrefix(PHONE_CONNECTION);
+      await phone(true);
+      expect(size()).toBe('48x27');
+      vi.advanceTimersByTime(55_000);
+      expect(size()).toBe('125x30');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a resize for a tab that closed for good, and a grid too large for other screens to draw', async () => {
+    const { manager, panelId, size, desktop, sizes, terminal } = open();
+    await desktop(true);
+    await expect(manager.resizeTerminal(panelId, 5_000, 30, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 125, 2_000, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(size()).toBe('125x30');
+    expect(sizes).toHaveLength(1);
+
+    await manager.destroyTerminal(panelId, { saveState: false });
+    vi.mocked(panelManager.getPanel).mockReturnValue(undefined);
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners.screenCount(panelId)).toBe(0);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('records nothing a screen asks while the terminal shuts down, and forgets a tab deleted for good', async () => {
+    const { manager, panelId, desktop, terminal } = open();
+    const owners = testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners;
+    await desktop(true);
+    const deleted = vi.mocked(panelManager.onPanelDeleted).mock.calls.at(-1)![0];
+    terminal.destroying = { finished: new Promise(() => {}) };
+    await expect(desktop(false, 140, 40)).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(owners.screenCount(panelId)).toBe(1);
+    // A Pane moving away deletes its tabs without closing them first.
+    deleted(panelId);
+    expect(owners.screenCount(panelId)).toBe(0);
+    terminal.destroying = undefined;
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('sends a snapshot with the size it was drawn at, reading again when a resize lands during the read', async () => {
+    const { manager, panelId, desktop, phone, terminal } = open();
+    await desktop(true);
+    let reads = 0;
+    const screens: string[] = [];
+    terminal.screenEmulator = partialMock<RemoteTerminalEmulator>({
+      restoreSnapshot: async () => {
+        reads++;
+        screens.push(`${terminal.pty.cols}x${terminal.pty.rows}`);
+        // The phone takes the size while the first read is under way.
+        if (reads === 1) await phone(true);
+        return partialMock<RestoreSnapshot>({ serialized: `drawn at ${screens.at(-1)}`, isAlternateScreen: false });
+      },
+    });
+    const state = await manager.getTerminalState(panelId);
+    expect(reads).toBe(2);
+    expect(state).toMatchObject({ grid: { cols: 48, rows: 27 }, scrollbackBuffer: 'drawn at 48x27' });
+    terminal.screenEmulator = undefined;
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('lets a resize without a viewer, from an older client, take the size', async () => {
+    const { panelId, manager, size, desktop, terminal } = open();
+    await desktop(true);
+    await manager.resizeTerminal(panelId, 48, 27);
+    expect(size()).toBe('48x27');
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('does not undo a size another screen took while a forced redraw was under way', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, panelId, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      const redraw = manager.resizeTerminal(panelId, 125, 30, { viewerId: DESKTOP, force: true });
+      await phone(true);
+      // Past the redraw's waits, and short of the phone going silent.
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(redraw).resolves.toMatchObject({ owned: false, cols: 48 });
+      expect(size()).toBe('48x27');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
