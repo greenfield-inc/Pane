@@ -42,7 +42,7 @@ function IosKeyboardAvoider({ enabled = true, children, ...view }: KeyboardAvoid
  * that restarts the screen with the keyboard up, for one), which left the screen lifted over an
  * empty band. React Native's own report of the keyboard settles it (`liftHeight`).
  */
-function useKeyboardHeight(): SharedValue<number> {
+export function useKeyboardHeight(): SharedValue<number> {
   const keyboard = useAnimatedKeyboard();
   const reportedHidden = useSharedValue(!Keyboard.isVisible());
   useEffect(() => {
