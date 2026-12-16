@@ -83,12 +83,15 @@ test.describe('The approvals shelf', () => {
     await card.getByRole('button', { name: 'Details' }).focus();
     await page.keyboard.press('Enter');
     await expect(card.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'false');
     await card.getByRole('button', { name: 'None of these' }).focus();
     await page.keyboard.press('Enter');
     await expect(card.getByRole('radio', { checked: true })).toHaveCount(0);
     expect(await commands(page)).toEqual([]);
 
-    await page.keyboard.press('b');
+    // None of these put the keyboard in its text field, where B is a letter: pick with the mouse.
+    await card.getByRole('radio', { name: 'B: Keep Redis' }).click();
     await card.getByTestId('shelf-send').focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
