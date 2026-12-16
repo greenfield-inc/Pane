@@ -12,13 +12,13 @@ import { Button, EmptyState } from '@/ui';
 /**
  * Opens a pane named by a `pane://pane/…?host=` link, a notification tap (a Notify question's
  * approval screen when the tap names one), a row of All machines (a pane, a Session, an
- * approval or that computer's Autopilot) or a widget's computer (`only`: Home on that computer alone), switching to its host
+ * approval) or a widget's computer (`only`: Home on that computer alone), switching to its host
  * first. It only ever connects to a saved host.
  */
 export default function OpenScreen() {
   const theme = useTheme();
-  const { host, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot } = useLocalSearchParams<{
-    host?: string; paneId?: string; panelId?: string; notifyId?: string; sessionId?: string; sessionPaneId?: string; list?: string; only?: string; autopilot?: string;
+  const { host, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only } = useLocalSearchParams<{
+    host?: string; paneId?: string; panelId?: string; notifyId?: string; sessionId?: string; sessionPaneId?: string; list?: string; only?: string;
   }>();
   const profiles = useHostsStore(state => state.profiles);
   const activeId = useHostsStore(state => state.activeId);
@@ -42,9 +42,9 @@ export default function OpenScreen() {
     // Start from the host's pane list, so Back never lands on another host's screens.
     router.dismissTo('/');
     // A Notify alert opens its approval screen over the pane list.
-    const route = openRoute({ paneId, panelId, notifyId, sessionId, sessionPaneId, list, autopilot });
+    const route = openRoute({ paneId, panelId, notifyId, sessionId, sessionPaneId, list });
     if (route) router.push(route);
-  }, [ready, hostId, switchHost, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot, setActive]);
+  }, [ready, hostId, switchHost, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, setActive]);
 
   if (resolved.type === 'unknown-host') {
     return (

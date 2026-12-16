@@ -35,34 +35,17 @@ export function startBlocked(snapshot: AutopilotSnapshot): string | undefined {
   return undefined;
 }
 
-/** A computer Home lists, with the last Autopilot snapshot read from it (none yet, or its Pane has no Autopilot). */
-export interface AutopilotMachine {
-  key: string;
-  snapshot: AutopilotSnapshot | undefined;
-  /** Its last read failed: `snapshot` is from an earlier read, and nothing says it still holds. */
-  unanswered?: boolean;
-}
-
-/** One Autopilot bar on Home: a computer whose Autopilot is on. */
-export interface AutopilotEntry {
-  machineKey: string;
-  snapshot: AutopilotSnapshot;
-  /** The computer the phone is connected to: its bar starts Autopilot and opens it without switching. */
-  here: boolean;
-}
-
 /**
- * Home's Autopilot bars, whichever tile is selected: one per computer Home lists whose Autopilot
- * switch is on, the connected computer's first. A computer with it off, not read yet, paired Read
- * only or older than Autopilot gets none, as the desktop hides its sidebar row while the switch is off.
- * Neither does one that stopped answering: its last snapshot may say "Running" for an Autopilot
- * that has long stopped, and its row on Home already says the computer is offline.
+ * The snapshot behind Home's pinned Autopilot bar, or undefined for no bar. The bar is for the
+ * computer the phone is connected to, from the connection it already holds: Home sends no read to
+ * any other saved computer for it. It shows while that computer's Autopilot switch is on, started or
+ * not (the bar is where Start is), and goes only when a read answers that the switch is off. A read
+ * that fails (a reconnect, a slow network) leaves the last snapshot, so the bar stays. A computer
+ * not read yet, paired Read only (which answers as off) or older than Autopilot gets none, as the
+ * desktop hides its sidebar row while the switch is off.
  */
-export function autopilotEntries(machines: readonly AutopilotMachine[], currentKey: string): AutopilotEntry[] {
-  const entries = machines.flatMap(machine => (machine.snapshot?.enabled && !machine.unanswered
-    ? [{ machineKey: machine.key, snapshot: machine.snapshot, here: machine.key === currentKey }]
-    : []));
-  return [...entries.filter(entry => entry.here), ...entries.filter(entry => !entry.here)];
+export function pinnedAutopilot(snapshot: AutopilotSnapshot | undefined): AutopilotSnapshot | undefined {
+  return snapshot?.enabled ? snapshot : undefined;
 }
 
 export interface WalkChip {
