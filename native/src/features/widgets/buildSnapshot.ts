@@ -3,7 +3,7 @@ import type { NotifyQuestion } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
-import { homeSessions, workingSessions } from '@/features/home/homeSessions';
+import { homeSessions, railCounts } from '@/features/home/homeSessions';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 import { WATCH_OPEN } from '@/features/watch/watchAnswers';
 
@@ -131,10 +131,8 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
 
 const TERMINAL_WAIT = 'Waiting in its terminal';
 
-/** The board's counts with Working as Home counts it, working Sessions, since a tap on it opens Home's Working filter. */
-function sessionCounts(list: Parameters<typeof boardCounts>[0], feeds: readonly MachineFeed[]): ReturnType<typeof boardCounts> {
-  return { ...boardCounts(list), working: workingSessions(homeSessions(feeds).rows) };
-}
+/** The collapsed rail's counts: Working is working Sessions, since a tap on it opens Home's Working filter. */
+const sessionCounts = (list: Parameters<typeof railCounts>[0], feeds: readonly MachineFeed[]) => railCounts(list, [], homeSessions(feeds).rows);
 
 /**
  * Home's counts and the longest-working Pane over the computers that answered, and the ones that
