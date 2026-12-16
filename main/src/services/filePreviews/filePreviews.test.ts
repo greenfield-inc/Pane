@@ -161,7 +161,11 @@ describe('createFilePreviews', () => {
     expect(draw).toHaveBeenCalledTimes(4);
   });
 
+  // The answer's timer is real; only the clock that sets each ask's deadline is held. The timer can fire a
+  // millisecond before Date.now() reaches the deadline, so with a free clock whether 'next' still draws
+  // once 'slow' finishes would depend on that moment.
   it('makes one at a time, answers busy in time, and keeps a late picture for the next ask', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     let finish: (picture: Buffer) => void = () => undefined;
     draw.mockImplementationOnce(() => new Promise<Buffer>(resolve => { finish = resolve; }));
     const previews = createFilePreviews({ draw, shrink, answerMs: 150 });
@@ -169,9 +173,34 @@ describe('createFilePreviews', () => {
     const answers = await Promise.all([previews(slow, read(slow), false), previews(next, read(next), false)]);
     expect(answers).toEqual([{ kind: 'none', busy: true }, { kind: 'none', busy: true }]);
     expect(draw).toHaveBeenCalledTimes(1);
+    // 'next' gets its turn only now, well past its deadline: it is not drawn for an answer already given.
+    vi.setSystemTime(Date.now() + 10_000);
     finish(Buffer.from('late'));
     await vi.waitFor(async () => expect(decoded(await previews(slow, read(slow), false))).toBe('late'));
     expect(draw).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws a waiting page only once the page before it is finished', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const steps: string[] = [];
+    let finish: (picture: Buffer) => void = () => undefined;
+    draw.mockImplementationOnce(async (html) => {
+      steps.push(`start ${html}`);
+      const picture = await new Promise<Buffer>(resolve => { finish = resolve; });
+      steps.push(`end ${html}`);
+      return picture;
+    }).mockImplementationOnce(async (html) => {
+      steps.push(`start ${html}`);
+      return Buffer.from(html);
+    });
+    const previews = createFilePreviews({ draw, shrink, answerMs: 150 });
+    const [slow, next] = ['slow', 'next'].map(name => write(`${name}.html`, name));
+    const answers = await Promise.all([previews(slow, read(slow), false), previews(next, read(next), false)]);
+    expect(answers).toEqual([{ kind: 'none', busy: true }, { kind: 'none', busy: true }]);
+    // The clock still before 'next''s deadline: its turn draws it, after 'slow', not beside it.
+    finish(Buffer.from('late'));
+    await vi.waitFor(async () => expect(decoded(await previews(next, read(next), false))).toBe('next'));
+    expect(steps).toEqual(['start slow', 'end slow', 'start next']);
   });
 
   it('answers busy for a file on a hung disk and goes on with the rest', async () => {

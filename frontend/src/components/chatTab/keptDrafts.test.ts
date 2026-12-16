@@ -165,6 +165,51 @@ describe('unsent chat messages kept through a restart', () => {
     expect(second.drafts.state(back).unsure).toBe('did it go?');
   });
 
+  it('stops waiting for a host that never answers, keeps the draft, and leaves no timer once one does', async () => {
+    const first = run(disk);
+    const chat = await first.open();
+    chat.setDraft('did it go?');
+    chat.setPendingDelivery({ operationId: 'op', text: 'did it go?' });
+    await first.drafts.beforeSend(chat);
+
+    const silent = vi.fn(() => new Promise<never>(() => undefined));
+    const second = run(disk);
+    const back = await second.open({ receipt: silent });
+    expect(silent).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(silent).toHaveBeenCalledTimes(4);
+    expect(back.snapshot().draft).toBe('did it go?');
+    expect(back.snapshot().pendingDelivery).toBeUndefined();
+    expect(second.drafts.state(back).unsure).toBe('did it go?');
+    expect([...disk.drafts.values()].map(draft => draft.messages.map(({ text }) => text))).toEqual([['did it go?']]);
+
+    const third = run(disk);
+    expect((await third.open({ receipt: async () => receipt })).snapshot().draft).toBe('');
+    third.drafts.saveNow();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('lets a send go when storage never answers, keeps the draft, and leaves no timer once it does', async () => {
+    const storage = disk.storage();
+    let stuck = true;
+    const { drafts, open } = run(disk, { ...storage, save: (...args) => stuck ? new Promise<never>(() => undefined) : storage.save(...args) });
+    const chat = await open();
+    chat.setDraft('on its way');
+    chat.setPendingDelivery({ operationId: 'op', text: 'on its way' });
+    const going = vi.fn();
+    void drafts.beforeSend(chat).then(going);
+    await vi.advanceTimersByTimeAsync(249);
+    expect(going).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(going).toHaveBeenCalledTimes(1);
+    expect(chat.snapshot().draft).toBe('on its way');
+
+    stuck = false;
+    await drafts.beforeSend(chat);
+    expect(vi.getTimerCount()).toBe(0);
+    expect([...disk.drafts.values()].map(draft => draft.messages.map(({ text, sending }) => [text, sending]))).toEqual([[['on its way', 'op']]]);
+  });
+
   it('asks again after another restart about a send nobody could confirm', async () => {
     const unreachable = { receipt: async () => { throw new Error('offline'); } };
     const first = run(disk);
