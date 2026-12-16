@@ -5,7 +5,7 @@ import { pinnedServerIdentity } from '../relay/keyPinning';
 import { DirectPath } from '../relay/directPath';
 import { findPaneDirect } from '../relay/paneDirect';
 import { RELAY_CLIENT_COMMANDS } from '../../../../shared/types/relay';
-import { COMPUTER_ROUTE_LABELS, applyRoutesReport, decodeComputerRoutesReport, verifiedTailnetName, primaryProfile, routeProfile, routesReachableHere, type ComputerRoute, type ComputerRouteKind, type ComputerRoutesReport } from '../../../../shared/types/remoteComputers';
+import { COMPUTER_ROUTE_LABELS, applyRoutesReport, decodeComputerRoutesReport, verifiedTailnetName, primaryProfile, routeProfile, routesReachableHere, usableRoutes, type ComputerRoute, type ComputerRouteKind, type ComputerRoutesReport } from '../../../../shared/types/remoteComputers';
 import { EventEmitter } from 'events';
 import { lookup as defaultLookup, Resolver } from 'dns';
 import http, { type IncomingMessage, type RequestOptions } from 'http';
@@ -322,6 +322,18 @@ type RemoteRequestOptions = RequestOptions & {
   checkServerIdentity?: ReturnType<typeof pinnedServerIdentity>;
 };
 
+/**
+ * Asks a linked computer, with this computer's key, for this computer's own token there: null when it
+ * gives none. Set while phone access runs (relayHost.ts); a linked computer replaces its tokens after
+ * an unlink, so the window's connection to it gets a new one instead of stopping.
+ */
+type LinkTokenRenewer = (computerId: string) => Promise<string | null>;
+let linkTokenRenewer: LinkTokenRenewer | null = null;
+
+export function setLinkTokenRenewer(renewer: LinkTokenRenewer | null): void {
+  linkTokenRenewer = renewer;
+}
+
 export class RemotePaneClient {
   private normalizedBaseUrl: URL;
   /** The route the connection uses now, as prepared for dialing. */
@@ -578,6 +590,29 @@ export class RemotePaneClient {
     this.clearHeartbeatStaleTimer();
     if (response && !response.destroyed) response.destroy(reason);
     if (request && !request.destroyed) request.destroy(reason);
+  }
+
+  /** A renewal running for this connection, shared by every request the old token failed. */
+  private renewing: Promise<boolean> | null = null;
+
+  /**
+   * The route's link token was refused: asks the linked computer for a new one with this computer's key and
+   * puts it on each route that had the old one. False for a read-only token, a route not pinned to a
+   * computer's key, or when the computer gives none.
+   */
+  private renewLinkToken(): Promise<boolean> {
+    const { relay, token } = this.currentProfile;
+    if (!relay || !token || tokenAccess(token) === 'read' || !linkTokenRenewer) return Promise.resolve(false);
+    const renewer = linkTokenRenewer;
+    this.renewing ??= renewer(relay.computerId).then((renewed) => {
+      // Replaced meanwhile, by a saved route the connection adopted.
+      if (this.currentProfile.token !== token) return true;
+      if (!renewed) return false;
+      this.currentProfile = { ...this.currentProfile, token: renewed };
+      this.routes = this.routes.map((route) => (route.profile.token === token ? { ...route, profile: { ...route.profile, token: renewed } } : route));
+      return true;
+    }, () => false).finally(() => { this.renewing = null; });
+    return this.renewing;
   }
 
   /** A codeless profile without a password relies on Tailscale identity alone. */
@@ -923,8 +958,9 @@ export class RemotePaneClient {
     });
   }
 
-  private async invokeRequest(channel: string, args: unknown[], signal?: AbortSignal, requestId?: string): Promise<JsonValue | undefined> {
+  private async invokeRequest(channel: string, args: unknown[], signal?: AbortSignal, requestId?: string, renewed = false): Promise<JsonValue | undefined> {
     const endpoint = buildRemoteEndpoint(this.normalizedBaseUrl, 'invoke');
+    const sentWith = this.currentProfile.token;
     let payload: RemoteInvokeResponsePayload;
     const generation = this.streamGeneration;
     // Reads and viewer bookkeeping change nothing the person must check, so losing one is only an interruption.
@@ -952,6 +988,8 @@ export class RemotePaneClient {
         sharesConnection ? { options: this.buildRequestOptions(endpoint, request), allowed: () => !this.closedByClient } : undefined,
       );
       if (response.statusCode === 401 || response.statusCode === 403) {
+        // A linked computer that replaced its tokens: once with this computer's own.
+        if (!renewed && (this.currentProfile.token !== sentWith || await this.renewLinkToken())) return this.invokeRequest(channel, args, signal, requestId, true);
         this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
         throw new PaneError('ERR_REMOTE_AUTH', 'The host rejected your credentials.', 'Open connection settings to sign in again.');
       }
@@ -1080,7 +1118,11 @@ export class RemotePaneClient {
             rejectBeforeReady(message, true);
             // One route refusing the credential leaves the others to try.
             if (final && (response.statusCode === 401 || response.statusCode === 403)) {
-              this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
+              // A linked computer that replaced its tokens: the next attempt uses this computer's own.
+              const renewing = this.renewLinkToken();
+              void renewing.then((renewedToken) => {
+                if (!renewedToken) this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
+              });
             }
           } catch (error) {
             rejectBeforeReady(getErrorMessage(error, 'Remote response interrupted'), true);
@@ -1579,11 +1621,11 @@ export class RemotePaneClientController extends EventEmitter {
 
   /** Switches the saved mode to this computer, as picking it does; the saved host stays listed. */
   private async openOnThisComputer(): Promise<void> {
-    const remoteDaemon = normalizeRemoteDaemonConfig(this.configManager?.getConfig().remoteDaemon);
-    if (remoteDaemon.client.mode !== 'remote') return;
-    await this.configManager?.updateConfigWith(() => ({
-      remoteDaemon: { ...remoteDaemon, client: { ...remoteDaemon.client, mode: 'local', activeProfileId: null } },
-    }));
+    if (normalizeRemoteDaemonConfig(this.configManager?.getConfig().remoteDaemon).client.mode !== 'remote') return;
+    await this.configManager?.updateConfigWith((latest) => {
+      const remoteDaemon = normalizeRemoteDaemonConfig(latest.remoteDaemon);
+      return { remoteDaemon: { ...remoteDaemon, client: { ...remoteDaemon.client, mode: 'local', activeProfileId: null } } };
+    });
   }
 
   isRemoteModeActive(): boolean {
@@ -1984,8 +2026,9 @@ export class RemotePaneClientController extends EventEmitter {
   routesFor(profile: RemotePaneConnectionProfile): RemoteRouteCandidate[] {
     const computers = this.configManager ? normalizeRemoteDaemonConfig(this.configManager.getConfig().remoteDaemon).client.computers : [];
     const computer = computers.find((candidate) => candidate.id === profile.id);
-    if (!computer?.routes.length) return [{ routeId: '', kind: profile.relay ? 'relay' : 'public', profile }];
-    return routesReachableHere(computer.routes, Object.values(networkInterfaces()).flatMap((entries) => entries ?? []))
+    const routes = computer ? usableRoutes(computer) : [];
+    if (!computer || !routes.length) return [{ routeId: '', kind: profile.relay ? 'relay' : 'public', profile }];
+    return routesReachableHere(routes, Object.values(networkInterfaces()).flatMap((entries) => entries ?? []))
       .map((route) => ({ routeId: route.id, kind: route.kind, profile: routeProfile(computer, route) }));
   }
 

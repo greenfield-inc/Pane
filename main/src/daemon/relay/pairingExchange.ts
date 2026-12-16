@@ -4,6 +4,8 @@ import { readOnlyMarkSchema, type ReadOnlyMark } from '../../../../shared/types/
 import type { RemoteDaemonClientRecord } from '../../../../shared/types/remoteDaemon';
 import type { RelayLinkLifetime } from '../../../../shared/types/relay';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { PaneError } from '../../../../shared/paneError';
+import type { Replaceable } from './relayLinks';
 
 const LINK_LIFETIME_MS = {
   '10m': 10 * 60_000,
@@ -35,6 +37,8 @@ export interface PairingExchangeRequest {
   phoneId?: string;
   /** Set when a computer redeems the secret: its relay id. The new record is a linked computer. */
   computerId?: string;
+  /** What the new record may replace, when that computer was asked first (`RelayLinks.checkReplaceable`). */
+  replaces?: Replaceable;
   /** The client's IP address: the relay's `peer` for a relayed connection, else the socket's. */
   source: string;
 }
@@ -71,8 +75,8 @@ const savedSchema = boundary.array(boundary.object({
 interface PairingExchangeDeps {
   now?: () => number;
   store?: PendingLinkStore;
-  /** Saves the new client record in `remoteDaemon.host.clients`, replacing earlier records of the same phone or computer. */
-  addClient(record: RemoteDaemonClientRecord): Promise<void>;
+  /** Saves the new client record in `remoteDaemon.host.clients`, replacing earlier records of the same phone or computer; refused with ERR_RELAY_ALREADY_LINKED when they are no longer what `replaces` names. */
+  addClient(record: RemoteDaemonClientRecord, replaces?: Replaceable): Promise<void>;
   log?: (line: string) => void;
 }
 
@@ -145,7 +149,7 @@ export class PairingExchange {
     return checked;
   }
 
-  async exchange({ secret, label, phoneId, computerId, source }: PairingExchangeRequest): Promise<PairingExchangeResult> {
+  async exchange({ secret, label, phoneId, computerId, replaces, source }: PairingExchangeRequest): Promise<PairingExchangeResult> {
     const now = this.now();
     this.prune(now);
     const found = this.find(secret, source, now);
@@ -166,14 +170,33 @@ export class PairingExchange {
     } else if (phoneId) {
       client.phoneId = phoneId.slice(0, 100);
     }
-    await this.deps.addClient(client);
+    try {
+      await this.deps.addClient(client, replaces);
+    } catch (error) {
+      if (!(error instanceof PaneError && error.code === 'ERR_RELAY_ALREADY_LINKED')) throw error;
+      // Nothing was saved, so the code is good for another try.
+      found.entry.spentAt = null;
+      this.save();
+      return { ok: false, status: 409, code: error.code, message: error.message };
+    }
     return { ok: true, token, client };
   }
 
+  /** The refusal while `source` is locked out after wrong codes or signatures, else null. */
+  isLocked(source: string): PairingRefusal | null {
+    return this.now() < (this.sources.get(source)?.lockedUntil ?? 0)
+      ? { ok: false, status: 429, code: 'ERR_PAIRING_LOCKED', message: 'Too many wrong pairing codes from this network. Try again in 15 minutes.' }
+      : null;
+  }
+
+  /** A wrong signed request on the same listener counts toward the same lockout. */
+  countFailure(source: string): void {
+    this.recordFailure(source, this.now());
+  }
+
   private find(secret: string, source: string, now: number): { ok: true; entry: Pending } | PairingRefusal {
-    if (now < (this.sources.get(source)?.lockedUntil ?? 0)) {
-      return { ok: false, status: 429, code: 'ERR_PAIRING_LOCKED', message: 'Too many wrong pairing codes from this network. Try again in 15 minutes.' };
-    }
+    const locked = this.isLocked(source);
+    if (locked) return locked;
     const presented = hashOf(secret);
     const presentedRead = hashOf(secret, 'read');
     const entry = this.pending.find((candidate) => timingSafeEqual(candidate.hash, candidate.access === 'read' ? presentedRead : presented));

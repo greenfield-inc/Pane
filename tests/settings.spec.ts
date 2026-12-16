@@ -835,6 +835,27 @@ test.describe('Settings', () => {
       expect(calls.map((call) => call.args)).toEqual([[{ computerId: 'build-box', mine: true }], [{ computerId: 'build-box', mine: null }]]);
     });
 
+    for (const scheme of ['light', 'dark'] as const) {
+      test(`a computer kept only because "This is my computer" is off shows as not linked, and Forget removes it here (${scheme})`, async ({ page }, testInfo) => {
+        await page.emulateMedia({ colorScheme: scheme });
+        const route = buildBox.routes.find((candidate) => candidate.kind === 'relay');
+        if (!route) throw new Error('Build Box has no relay route');
+        const off: RemoteComputer = { ...buildBox, mineOverride: false, routes: [{ ...route, token: '' }] };
+        const content = await openRemoteAccess(page, { computers: [off, travelLaptop] });
+        const row = content.getByTestId('machine-Build Box');
+        await expect(row).toContainText('Not linked');
+        await expect(row.getByRole('button', { name: 'Link Build Box' })).toBeVisible();
+        await expect(row.getByRole('button', { name: 'Switch to Build Box' })).toHaveCount(0);
+        await expect(row.getByLabel('Pane relay')).toHaveCount(0);
+        await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+        await expect(row).toContainText('Not linked. It stays here because you turned This is my computer off');
+        await expect(row.getByRole('switch', { name: 'This is my computer' })).not.toBeChecked();
+        await page.screenshot({ path: testInfo.outputPath(`computer-off-not-linked-${scheme}.png`) });
+        await row.getByRole('button', { name: 'Forget Build Box' }).click();
+        await expect(row).toContainText('Pane forgets Build Box on this computer.');
+      });
+    }
+
     const currentLink = { id: 'current-link', label: 'Build Box', createdAt: '2026-01-01T00:00:00.000Z', tokenHash: 'hash', kind: 'computer' as const, computerId: 'bb' };
     const earlierMark = { mineOverride: true, mineLink: { clientId: 'earlier-link', computerId: 'bb' } };
     const setMineCalls = async (page: Page) => {
