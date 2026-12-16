@@ -1,3 +1,4 @@
+import type { SessionInstructionMode } from './sessionProfile';
 import type { SessionMoveMark } from './sessionMove';
 import type { CustomCommandResume } from './customCommandResume';
 import type { AgentState } from './agentStatus';
@@ -206,6 +207,7 @@ export interface OrchestrationSessionRecord {
   openingPrompt?: string;
   /** Snapshot of the behavior profile, independent of app defaults. */
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   /**
    * The Agent Farm profile the Session's agent runs (T-63): `pane/claude` or `pane/codex` for the agent
    * on its own, or a profile such as `greenfield/orchestrator`, with its plugin's content hash. Sessions
@@ -472,6 +474,7 @@ export interface OrchestrationSessionCreateInput {
    */
   openingPrompt?: string;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   goal?: string;
   context?: string;
   decisions?: string[];
@@ -489,6 +492,7 @@ export interface OrchestrationSessionUpdateInput {
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   goal?: string;
   context?: string;
   decisions?: string[];

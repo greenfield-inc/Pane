@@ -23,7 +23,9 @@ import type { ChatTabLauncher, ResolvedLaunch } from './manager';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
-import { clearSessionProfile, sessionGitCeiling } from '../sessionWorkspace';
+import { clearSessionProfile, prepareSessionWorkspace, sessionGitCeiling } from '../sessionWorkspace';
+import { readSessionForLaunch } from '../orchestrationSessionStore';
+import { withLock } from '../../utils/mutex';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { profilesOn } from '../agentFarm/profilesFeature';
@@ -115,6 +117,14 @@ export class AgentChatLauncher implements ChatTabLauncher {
   async resolve(panel: ToolPanel, saved: ChatPanelState): Promise<ResolvedLaunch> {
     const on = this.options.profilesOn ?? profilesOn;
     const state = withoutPaneProfile(saved, on);
+    const sessionId = state.orchestrationSessionId;
+    if (sessionId && state.sessionFolder) {
+      // A Session update can start this chat before it saves the new behavior.
+      await withLock('orchestration-sessions', () => {
+        const record = readSessionForLaunch(sessionId);
+        if (record && record.internalSessionId === panel.sessionId) prepareSessionWorkspace(record.id, record.profile, record);
+      });
+    }
     // A Session's agent that starts without Agent Farm writing its profile (Profiles off, a direct
     // agent such as OpenCode) starts without the profile an earlier start left in its folder (review F-2).
     if (state.orchestrationSessionId && state.sessionFolder && !(state.launch.kind === 'profile' && (on() || state.launch.keepsAgentFarm))) {

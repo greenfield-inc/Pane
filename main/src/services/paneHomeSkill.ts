@@ -22,7 +22,7 @@ import { todosOn } from './todos/todosFeature';
  * Bump the version when the skill changes shape: a copy marked by an older Pane
  * is rewritten, and a copy marked by a newer Pane is left for that Pane.
  */
-const PANE_MANAGED_SKILL_VERSION = 5;
+const PANE_MANAGED_SKILL_VERSION = 6;
 export const PANE_MANAGED_SKILL_MARKER = `<!-- pane-managed-skill v${PANE_MANAGED_SKILL_VERSION} -->`;
 const MANAGED_MARKER_PATTERN = /<!-- pane-managed-skill v(\d+) -->/;
 const SKILL_DIR_NAME = 'pane';
@@ -285,7 +285,7 @@ const decodeErrorCode = (error: Parameters<typeof decodeBoundary>[0]): string | 
 export function buildPaneHomeSkill(): string {
   return `---
 name: pane
-description: "Use whenever you work with Pane (the desktop app that runs coding agents in parallel git worktrees) through runpane or the pane MCP: in a Pane terminal (PANE_SESSION_ID is set), for Panes, panels, Sessions, agent tabs, asking the person (notify), showing a page, reading or sending to another panel, reaching another machine, or when runpane or the pane tools seem missing."
+description: "Skip in Sessions with a Pane essentials section in AGENTS.md. Otherwise use whenever you work with Pane (the desktop app that runs coding agents in parallel git worktrees) through runpane or the pane MCP: in a Pane terminal (PANE_SESSION_ID is set), for Panes, panels, Sessions, agent tabs, asking the person (notify), showing a page, reading or sending to another panel, reaching another machine, or when runpane or the pane tools seem missing."
 ---
 ${PANE_MANAGED_SKILL_MARKER}
 
