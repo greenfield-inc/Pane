@@ -22,7 +22,7 @@ vi.mock('@/daemon', () => ({ useInvokeMutation: () => ({}), useReadOnlyHost: () 
 vi.mock('@/features/approvals/ApprovalMentions', () => ({ ApprovalMentions: { value: null } }));
 vi.mock('@/features/share/share', () => ({}));
 vi.mock('@/theme', () => ({ useTheme: () => ({ uiScale: 1, colors: {} }) }));
-vi.mock('@/ui', () => ({}));
+vi.mock('@/ui', () => ({ SelectableText: 'SelectableText' }));
 
 const { useLinkRenderer } = await import('./LinkMenu');
 const { default: Parser } = await vi.importActual<{ default: new (options: object) => { parse(tokens: unknown): unknown[] } }>('react-native-marked/src/lib/Parser');
@@ -32,7 +32,7 @@ const { lexer } = createRequire(createRequire(import.meta.url).resolve('react-na
 interface Node { type?: unknown; props?: Record<string, unknown> }
 /** Every element of a document, pictures (the library's own components) included but not drawn. */
 function elements(text: string, linked: boolean): Node[] {
-  const renderer = miniReact.render(miniReact.create(), () => useLinkRenderer(undefined, undefined, linked));
+  const renderer = miniReact.render(miniReact.create(), () => useLinkRenderer(undefined, { linked }));
   const found: Node[] = [];
   const walk = (node: unknown): void => {
     if (Array.isArray(node)) { node.forEach(walk); return; }

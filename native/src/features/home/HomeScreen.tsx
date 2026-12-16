@@ -16,6 +16,8 @@ import { FocusListContext } from '@/features/controller/focusContext';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useFocusList } from '@/features/controller/useFocusList';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
@@ -51,6 +53,9 @@ import { useOpenedOnPhone } from './useOpenedOnPhone';
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // On the iPhone Duo, New Session is in the sidebar (ControlStrip), and folded Home's rows stop at the sidebar.
+  const strip = useControlStrip();
+  const keptSidebar = useSidebarInset();
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -188,14 +193,17 @@ export function HomeScreen() {
   const bar = notice && (notice.pairAgain || presence !== 'unreachable') ? notice : null;
 
   return (
-    <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
+    <KeepsSidebar>
+    <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background }, keptSidebar]}>
+      {/* Everything but the strip is in this view, which ends at the sidebar. */}
+      <View style={[styles.fill, { paddingTop: insets.top }]}>
       <HomeBar
         machines={listedMachines}
         all={all}
         current={currentName}
         presence={presence}
         waiting={waiting}
-        canCreate={canCreate}
+        canCreate={canCreate && !strip}
         // With nothing open beside Home there is nothing to widen.
         onCollapse={openNow ? () => setCollapsed(true) : undefined}
       />
@@ -267,7 +275,10 @@ export function HomeScreen() {
           />
         </FocusListContext>
       </SkeletonSwap>
+      </View>
+      <ControlStrip group={[canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : null]} />
     </View>
+    </KeepsSidebar>
   );
 }
 

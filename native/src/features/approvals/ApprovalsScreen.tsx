@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { canClose } from '@shared/approvalReceipts';
 
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { feedsAnswered, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachinesRows';
 import { noteScroll, takeScroll } from '@/features/app/keptScroll';
@@ -23,7 +24,7 @@ import { useTheme } from '@/theme';
 import { Button, GroupedRow, Segments, SkeletonSwap, Text } from '@/ui';
 
 import { DoneRow, PermissionRow, WaitingApprovalRow, WithAgentRow } from './ApprovalListRow';
-import { ApprovalNav, NavButton } from './ApprovalNav';
+import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { offlineWaiting } from './approvalRules';
 import { groupApprovals } from './approvals';
 import { useApprovalSort } from './approvalSortPreference';
@@ -47,6 +48,7 @@ type Tab = 'waiting' | 'agent' | 'answered';
 export function ApprovalsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const sidebar = useSidebarInset();
   const { here, all, feeds, chipMachines, current, notice, retry, refetch } = useHomeFeeds({ active: useIsFocused() });
   const { archiving, board, held } = useBoard(feeds);
   const actions = usePaneActions();
@@ -177,7 +179,9 @@ export function ApprovalsScreen() {
 
   return (
     <TapGuard value={settled}>
-    <View style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
+    <KeepsSidebar>
+    {/* On the folded iPhone Duo the list keeps the sidebar for Back, as its answers have text boxes: rows and boxes stop at it. */}
+    <View style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }, sidebar]}>
       <ApprovalNav testID="approvals-back">
         <NavButton testID="approvals-sort" label="Sort approvals" ios="line.3.horizontal.decrease" android="sort" onPress={() => router.push('/sort-approvals')} />
       </ApprovalNav>
@@ -213,7 +217,9 @@ export function ApprovalsScreen() {
       />
       </UndoFrame>
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={insets.bottom + 12} />
+      <ApprovalStrip testID="approvals-back" />
     </View>
+    </KeepsSidebar>
     </TapGuard>
   );
 }

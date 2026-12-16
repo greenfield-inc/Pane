@@ -67,7 +67,7 @@ vi.mock('./ApprovalPage', () => ({
     return null;
   },
 }));
-vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, NavButton: () => null }));
+vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, ApprovalStrip: () => null, NavButton: () => null }));
 vi.mock('@/features/terminal/PanelTabs', async () => {
   const View = await Shown();
   return { offerClose: () => undefined, TAB_TYPES: {}, PanelTabs: () => createElement(View, { testID: 'tabs' }) };

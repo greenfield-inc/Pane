@@ -79,7 +79,8 @@ vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({}) }));
 vi.mock('@/features/panes/usePaneActions', () => ({ usePaneActions: () => ({}) }));
 vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: () => null, useAfterSheetCloses: () => () => undefined }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
-vi.mock('@/features/app/goBack', () => ({ goBack: () => undefined }));
+vi.mock('@/features/app/goBack', () => ({ goBack: () => undefined, goHome: () => undefined }));
+vi.mock('@/features/layout/ControlStrip', () => ({ ControlStrip: () => null, StripBack: () => null, StripButton: () => null, useControlStrip: () => false }));
 vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));
 vi.mock('@/features/approvals/AnswerComposer', () => ({ AnswerComposer: () => null }));
 // The Approvals tab's guard against a tap landing on a row that just moved, and its frame for Undo.
