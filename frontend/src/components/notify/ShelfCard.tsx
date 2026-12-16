@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, CornerDownLeft, ExternalLink, Maximize2, Mic, MoreHorizontal, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyChoice, type NotifyCommand, type NotifyItem } from '../../../../shared/types/notify';
 import { boxText, needsText, optionBox, type ReplyBoxName } from '../../../../shared/approvalReply';
@@ -284,8 +284,9 @@ export function ShelfCard({ item, onCommand, onLater, onFieldFocusRequest, sent 
   };
 
   // Keys while the card has them: a letter or number picks, arrows move, Enter sends. Capture runs
-  // first, so Esc closes the menu before the shelf takes it as Later.
-  useEffect(() => {
+  // first, so Esc closes the menu before the shelf takes it as Later. Attached as the card commits,
+  // so a key pressed the moment it opens (the shortcut, then B) still lands.
+  useLayoutEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (sent || event.defaultPrevented || event.isComposing || rootRef.current?.closest('[inert]')) return;
       if (event.key === 'Escape' && menu) { event.preventDefault(); setMenu(false); return; }

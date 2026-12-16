@@ -469,7 +469,6 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
       {...paint(40)}
       role="dialog"
       aria-labelledby={`shelf-title-${item.id}`}
-      inert={phase !== 'open' || undefined}
       data-testid="shelf-card"
       className={cn('absolute left-1/2', phase !== 'open' && 'pointer-events-none')}
       style={{ width, marginLeft: -width / 2, bottom: SHELF_BOTTOM + SHELF_HEIGHT + CARD_GAP }}
@@ -482,7 +481,8 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
       <div ref={ghostRef} className="pointer-events-none absolute left-0 top-0 origin-top-left overflow-hidden opacity-0" aria-hidden="true">
         <ThumbFace item={item} />
       </div>
-      <div ref={bodyRef} className="relative origin-top-left overflow-y-auto" style={{ maxHeight }}>
+      {/* Closing or folding, the card's content takes no input; the Sent line's Undo does. */}
+      <div ref={bodyRef} inert={phase !== 'open' || undefined} className="relative origin-top-left overflow-y-auto" style={{ maxHeight }}>
         {shelfDrawsCard(item) ? (
           <ShelfCard item={item} onCommand={onCommand} onLater={onLater} onFieldFocusRequest={onFieldFocusRequest} sent={phase === 'sending'} />
         ) : (
@@ -528,6 +528,8 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const [sending, setSending] = useState<string | null>(null);
+  /** An undone answer: its card opens again once it is waiting. */
+  const [reopen, setReopen] = useState<string | null>(null);
   const [tucked, setTucked] = useState(false);
   const [allClear, setAllClear] = useState(false);
   const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
@@ -628,9 +630,16 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
       if (accepted === false) return;
       if (draft) setApprovalDraft(id, draft);
       setSending((current) => (current === id ? null : current));
-      open(id);
+      // It opens once main's next snapshot shows it waiting again.
+      setReopen(id);
     });
-  }, [open]);
+  }, []);
+  useEffect(() => {
+    if (reopen && waiting.some((slot) => slot.id === reopen)) {
+      setReopen(null);
+      open(reopen);
+    }
+  }, [reopen, waiting, open]);
 
   // The shortcut or the tray: the shelf has the keyboard, and opens that card or the next.
   useEffect(() => {

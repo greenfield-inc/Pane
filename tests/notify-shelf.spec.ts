@@ -8,6 +8,7 @@ interface ShelfMock {
   getNotifyCommands(): NotifyCommand[];
   getNotifyShelfCalls(): string[];
   openShelfCard(open: { id?: string }): void;
+  emitNotifySnapshot(snapshot: NotifySnapshot): void;
 }
 type MockWindow = typeof window & { __paneTestElectronMock: ShelfMock };
 
@@ -85,6 +86,30 @@ test.describe('The approvals shelf', () => {
     await page.keyboard.press('3');
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Stateless JWT'] }, version: 1 }]);
+  });
+
+  test('Undo opens the card again with the pick it was sent with', async ({ page }) => {
+    await openShelf(page);
+    // SAFETY: installElectronApiMock installs this test-only control on the page before it loads.
+    await page.evaluate(() => (window as MockWindow).__paneTestElectronMock.openShelfCard({}));
+    const card = page.getByRole('dialog', { name: /^Which session store/ });
+    await expect(card).toBeVisible();
+    await page.keyboard.press('b');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+    // Main marks it sent, then, after Undo, waiting again: the snapshot comes after the undo is accepted.
+    const sent = shelfSnapshot();
+    sent.items = sent.items.map((item) => (item.id === 'q-options' ? { ...item, state: 'sent' } : item));
+    sent.queue = sent.queue.filter((id) => id !== 'q-options');
+    // SAFETY: as above.
+    await page.evaluate((next) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(next), sent);
+    // The folded card's own Undo, during its hold.
+    await page.getByTestId('shelf-card').getByRole('button', { name: 'Undo' }).click();
+    await page.waitForTimeout(200);
+    // SAFETY: as above.
+    await page.evaluate((next) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(next), shelfSnapshot());
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('radio', { name: 'B: Keep Redis' })).toHaveAttribute('aria-checked', 'true');
   });
 
   test('Y and Enter approve an approval card', async ({ page }) => {
