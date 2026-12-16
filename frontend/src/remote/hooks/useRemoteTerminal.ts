@@ -96,6 +96,7 @@ export function useRemoteTerminal({
   const claimSendingRef = useRef(0);
   /** Counts the size events for this terminal and the resizes sent, so a reply can tell that an event came after its request. */
   const sizeTurnRef = useRef(0);
+  /** The last size sent, as `colsxrows`: null until the first goes with the first replay, `''` when one failed and the host's is unknown. */
   const lastReportedRef = useRef<string | null>(null);
   /** The host announces every size, so a watched terminal needn't ask for it. */
   const sizesAnnouncedRef = useRef(false);
@@ -146,7 +147,8 @@ export function useRemoteTerminal({
     } catch (error) {
       // One a dropped connection lost is made again once it is back.
       if (claim) claimSizeRef.current = true;
-      lastReportedRef.current = null;
+      // Unknown, not unsent: the next layout change still reports, as it can't match.
+      lastReportedRef.current = '';
       throw error;
     } finally {
       if (claim) claimSendingRef.current -= 1;

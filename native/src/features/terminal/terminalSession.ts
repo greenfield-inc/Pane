@@ -8,10 +8,19 @@
 import { readSettledSnapshot, terminalSnapshotText, type HostTerminalSnapshot } from '@shared/remoteClient';
 import { isDrawableGrid, terminalSizeAnswerSchema, terminalSizeEventSchema, type TerminalResizeOptions } from '@shared/types/terminalSize';
 import { decodeOptionalBoundary, type JsonValue } from '@shared/validation/boundaryDecoder';
+import { PaneError } from '@shared/paneError';
 
 type Invoke = (channel: string, args: unknown[]) => Promise<unknown>;
 
-/** How long typing waits for the resize that takes the size before it goes out anyway. */
+/**
+ * How long typing waits for the resize that takes the size, as long as the input queue waits for
+ * its own write. A resize can stall on a network the phone has left while later requests go
+ * another way; past this the waiting input fails, not sent, so the composer keeps its draft.
+ */
+const CLAIM_ANSWER_TIMEOUT_MS = 10_000;
+
+/** Input failed because the resize that takes the size went unanswered. Nothing was sent. */
+export const ERR_TERMINAL_SIZE_UNANSWERED = 'ERR_TERMINAL_SIZE_UNANSWERED';
 
 interface TerminalSink {
   /** Replace everything on screen with `data`. */
@@ -58,7 +67,7 @@ export class TerminalSession {
   private owner: SizeOwner | null = null;
   /** The person just opened or used the terminal here, so the next resize takes its size. A reconnect alone doesn't. */
   private claiming = true;
-  /** Settles once the resize that takes the size is answered or fails; typing waits for it. */
+  /** Settles once the resize that takes the size is answered or fails; typing waits for it. Rejects when it goes unanswered too long. */
   private claimAnswer: Promise<void> | null = null;
   /** Input waiting behind `claimAnswer`, so later keys queue behind it in order. */
   private inputWait: Promise<void> | null = null;
@@ -150,10 +159,22 @@ export class TerminalSession {
     // Sent in order, so the last size sent is the one the host has, whenever the answers arrive.
     this.hostSize = { cols, rows };
     if (claim) {
-      // Typing waits until this resize is answered or fails. Input goes the same way, so a resize
-      // that never settles would hold the input back anyway; a deadline would only let it overtake.
-      const answered: Promise<void> = this.claimAnswer = request.then(() => undefined, () => undefined)
-        .finally(() => { if (this.claimAnswer === answered) this.claimAnswer = null; });
+      // Typing waits until this resize is answered or fails, so the program reads this screen's
+      // size first. Input sent before it settles could overtake it, so past the deadline the
+      // waiting input fails instead. Later input goes as usual; the next tap claims again.
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      const answered: Promise<void> = this.claimAnswer = new Promise<void>((resolve, reject) => {
+        deadline = setTimeout(() => reject(new PaneError(
+          ERR_TERMINAL_SIZE_UNANSWERED,
+          'Not sent: the computer did not answer this phone taking the terminal\'s size.',
+          'Send it again once the terminal is connected.',
+        )), CLAIM_ANSWER_TIMEOUT_MS);
+        request.then(() => resolve(), () => resolve());
+      }).finally(() => {
+        clearTimeout(deadline);
+        if (this.claimAnswer === answered) this.claimAnswer = null;
+      });
+      answered.catch(() => undefined);
     }
     let answer: unknown;
     try {
@@ -238,12 +259,16 @@ export class TerminalSession {
    */
   async sendInput(data: string): Promise<void> {
     // Typing that takes the size goes out after the takeover resize, so the program reads this
-    // screen's size; keys typed meanwhile queue behind it in order, and wait a bounded time.
+    // screen's size; keys typed meanwhile queue behind it in order. If that resize goes unanswered
+    // past its deadline, they all fail together and none is sent.
     const wait = this.inputWait ?? this.claimAnswer;
     if (wait) {
       const mine: Promise<void> = this.inputWait = wait.then(() => undefined);
-      await mine;
-      if (this.inputWait === mine) this.inputWait = null;
+      try {
+        await mine;
+      } finally {
+        if (this.inputWait === mine) this.inputWait = null;
+      }
     }
     await this.options.invoke('terminal:input', [this.options.panelId, data]);
   }

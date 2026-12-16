@@ -74,6 +74,7 @@ import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './Pa
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
+import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
 import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, selectTab, sidePanelFocus, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
 import { TerminalInputBar } from './TerminalInputBar';
@@ -745,7 +746,12 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
 
   const sendKey = (data: string) => {
     terminal.scrollToBottom();
-    void terminal.sendInput(data).catch(() => undefined);
+    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so.
+    void terminal.sendInput(data).catch((error: unknown) => {
+      if (!(error instanceof PaneError) || error.code !== ERR_TERMINAL_SIZE_UNANSWERED) return;
+      failureHaptic();
+      setSendError('Key not sent: the computer did not answer. Press it again when connected.');
+    });
   };
   useEffect(() => {
     actions.current = {

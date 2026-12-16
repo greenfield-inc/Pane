@@ -15,12 +15,18 @@ async function open(page: Page) {
   let desktop = DESKTOP;
   /** How long the host takes to answer a claim; a phone's connection can be that slow. */
   let claimDelay = 0;
+  /** Resizes the host refuses from now on, as a request lost to a bad connection would fail. */
+  let failResizes = 0;
   await openConnectedRemotePwa(page, { panelTitles: ['claude', 'shell'] });
   await page.route('http://anim-pane.test/**', async route => {
     // SAFETY: the test route receives the remote invoke envelope this client sends.
     const call = JSON.parse(route.request().postData() ?? '{}') as Call;
     if (call.channel?.startsWith('terminal:')) calls.push(call);
     if (call.channel !== 'terminal:resize') return route.fallback();
+    if (failResizes > 0) {
+      failResizes -= 1;
+      return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { message: 'connection lost' } }) });
+    }
     const [, cols, rows] = call.args;
     const options = decodeBoundary(call.args[3], optionsSchema);
     if (options.claim) desktopOwns = false;
@@ -43,6 +49,7 @@ async function open(page: Page) {
       await emitRemoteHostEvent(page, 'terminal:size', { panelId, ...desktop });
     },
     slowClaims: (ms: number) => { claimDelay = ms; },
+    failResizes: (count: number) => { failResizes = count; },
     claims: () => calls.filter(call => call.channel === 'terminal:resize' && call.args[0] === panelId).map(claimOf),
   };
 }
@@ -103,6 +110,21 @@ test('a size event newer than a resize reply wins over it', async ({ page }) => 
   await page.waitForTimeout(700);
   await expect(line(page)).toBeVisible();
   await expect.poll(() => visibleRows(page)).toBe(41);
+});
+
+test('a layout change after a failed resize is still reported', async ({ page }) => {
+  const { calls, panelId, failResizes } = await open(page);
+  const sizes = () => calls.filter(call => call.channel === 'terminal:resize' && call.args[0] === panelId).map(call => `${call.args[1]}x${call.args[2]}`);
+  const viewport = page.viewportSize()!;
+  failResizes(1);
+  const before = sizes().length;
+  await page.setViewportSize({ width: viewport.width, height: viewport.height - 120 });
+  await expect.poll(() => sizes().length).toBeGreaterThan(before);
+  const failed = sizes().at(-1);
+  // The host never took that size, and the screen changes again: that size goes out too.
+  await page.setViewportSize({ width: viewport.width, height: viewport.height - 240 });
+  await expect.poll(() => sizes().slice(before + 1)).not.toHaveLength(0);
+  expect(sizes().at(-1)).not.toBe(failed);
 });
 
 for (const how of ['typing', 'the input bar'] as const) {

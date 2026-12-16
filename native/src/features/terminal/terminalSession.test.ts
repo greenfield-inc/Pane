@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { RemoteInputQueue } from '@shared/remoteInputQueue';
 
-import { TerminalSession } from './terminalSession';
+import { ERR_TERMINAL_SIZE_UNANSWERED, TerminalSession } from './terminalSession';
 
 interface Call {
   channel: string;
@@ -530,29 +530,34 @@ describe('TerminalSession takeover ordering', () => {
     expect(order.indexOf('terminal:input')).toBeGreaterThan(order.indexOf('resize:true'));
   });
 
-  it('keeps keys in order behind a takeover until its resize settles, however long, and sends them once it fails', async () => {
+  const stallingPhone = () => {
+    const sent: string[] = [];
+    const pending: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void }> = [];
+    const session = new TerminalSession({
+      invoke: async (channel, args) => {
+        if (channel === 'terminal:input') sent.push(args[1] as string);
+        if (channel === 'panels:checkInitialized') return true;
+        if (channel === 'terminal:resize') {
+          if ((args[3] as { claim: boolean }).claim) return new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
+          return { ...desktop, owned: false };
+        }
+        return undefined;
+      },
+      panelId: 'panel-1', sessionId: 'pane-1', viewerId: 'viewer-1',
+      sink: { reset: () => undefined, write: () => undefined },
+    });
+    session.detach();
+    return { session, sent, pending };
+  };
+
+  it('keeps keys in order behind a takeover until its resize settles, and sends them once it fails', async () => {
     vi.useFakeTimers();
     try {
-      const sent: string[] = [];
-      const pending: Array<{ resolve: (value: unknown) => void; reject: (error: Error) => void }> = [];
-      const session = new TerminalSession({
-        invoke: async (channel, args) => {
-          if (channel === 'terminal:input') sent.push(args[1] as string);
-          if (channel === 'panels:checkInitialized') return true;
-          if (channel === 'terminal:resize') {
-            if ((args[3] as { claim: boolean }).claim) return new Promise((resolve, reject) => { pending.push({ resolve, reject }); });
-            return { ...desktop, owned: false };
-          }
-          return undefined;
-        },
-        panelId: 'panel-1', sessionId: 'pane-1', viewerId: 'viewer-1',
-        sink: { reset: () => undefined, write: () => undefined },
-      });
-      session.detach();
+      const { session, sent, pending } = stallingPhone();
       void session.restore({ cols: 48, rows: 30 });
       void session.sendInput('a');
       void session.sendInput('b');
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(5_000);
       // Still on its way: a key that went now would reach the program at the old size.
       expect(sent).toEqual([]);
       pending[0]!.reject(new Error('connection lost'));
@@ -564,6 +569,60 @@ describe('TerminalSession takeover ordering', () => {
       for (const claim of pending.slice(1)) claim.resolve({ ...desktop, owned: true });
       await vi.advanceTimersByTimeAsync(0);
       expect(sent).toEqual(['a', 'b', 'c']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails the keys held behind a takeover resize that stalls, sends none of them, and lets later keys go', async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, sent, pending } = stallingPhone();
+      void session.restore({ cols: 48, rows: 30 });
+      const failures: unknown[] = [];
+      const held = ['a', 'b'].map(key => session.sendInput(key).catch((error: unknown) => { failures.push(error); }));
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(failures).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await Promise.all(held);
+      // Not sent, so the composer keeps the draft and the screen says so.
+      expect(sent).toEqual([]);
+      expect(failures).toHaveLength(2);
+      for (const failure of failures) expect(failure).toMatchObject({ code: ERR_TERMINAL_SIZE_UNANSWERED });
+      // The stalled resize no longer holds input.
+      await session.sendInput('c');
+      expect(sent).toEqual(['c']);
+      // Its late answer changes nothing.
+      pending[0]!.resolve({ ...desktop, owned: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent).toEqual(['c']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('claims again on the next tap after a takeover resize stalled', async () => {
+    vi.useFakeTimers();
+    try {
+      const { session, sent, pending } = stallingPhone();
+      void session.restore({ cols: 48, rows: 30 });
+      await vi.advanceTimersByTimeAsync(0);
+      pending[0]!.resolve({ ...desktop, owned: false });
+      await vi.advanceTimersByTimeAsync(0);
+      session.claimSize();
+      const typed = session.sendInput('a').catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await typed;
+      expect(sent).toEqual([]);
+      // The desktop still owns the size, so a tap claims it again and the key behind it waits.
+      session.claimSize();
+      const again = session.sendInput('b');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pending).toHaveLength(3);
+      expect(sent).toEqual([]);
+      pending[2]!.resolve({ ...desktop, owned: true });
+      await again;
+      expect(sent).toEqual(['b']);
     } finally {
       vi.useRealTimers();
     }
