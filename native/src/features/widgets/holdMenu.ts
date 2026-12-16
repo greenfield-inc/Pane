@@ -24,7 +24,7 @@ export interface HoldMenuInput {
   pinned: readonly WidgetPaneRow[];
   /** Panes opened lately on any device, newest first: what fills a slot when pins run out. */
   opened: readonly OpenedPane[];
-  /** Where New Pane creates: the computer New was last used on, or null when none can take a new Pane. */
+  /** Where New Session creates: the computer New was last used on, or null when none can take a new Session. */
   newOn: { key: string; name: string } | null;
   clock(at: number): string;
 }
@@ -32,13 +32,13 @@ export interface HoldMenuInput {
 /**
  * The hold menu (D-17, Option 3): the counts, the most urgent approval, the Pane last opened and
  * the top pin. A slot with nothing to show takes the next pin, then the next Pane opened lately,
- * then New Pane, which comes last and only when a slot is free. No Pane appears twice, and the
+ * then New Session, which comes last and only when a slot is free. No Pane appears twice, and the
  * menu is never empty.
  */
 export function buildHoldMenu(input: HoldMenuInput): WidgetMenuItem[] {
   const { state, clock } = input;
   if (state === 'unpaired') return [{ id: 'pane://home', icon: 'pair', status: null, title: 'Pair a computer', subtitle: null, label: 'Pair a computer', link: 'pane://home' }];
-  const create = newPane(input.newOn);
+  const create = newSession(input.newOn);
   if (state === 'loading') return [create ?? needsYou()];
 
   const items: WidgetMenuItem[] = [countsItem(input)];
@@ -86,10 +86,10 @@ function pinItem(row: WidgetPaneRow): WidgetMenuItem {
   return paneItem(row, row.machineName ? `Pinned · ${row.machineName}` : 'Pinned', 'pin');
 }
 
-function newPane(on: HoldMenuInput['newOn']): WidgetMenuItem | null {
+function newSession(on: HoldMenuInput['newOn']): WidgetMenuItem | null {
   if (!on) return null;
   const link = `pane://new?host=${encodeURIComponent(on.key)}`;
-  return { id: link, icon: 'new', status: null, title: 'New Pane', subtitle: `On ${on.name}`, label: androidLabel(`New Pane on ${on.name}`), link };
+  return { id: link, icon: 'new', status: null, title: 'New Session', subtitle: `On ${on.name}`, label: androidLabel(`New Session on ${on.name}`), link };
 }
 
 /** Paired with no list read yet and no computer to create on: still one way in. */

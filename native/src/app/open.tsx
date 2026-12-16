@@ -1,11 +1,12 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useHostsStore } from '@/auth/hostsStore';
 import { useNavigatorReady } from '@/features/app/useNavigatorReady';
 import { openRoute, resolveOpenTarget } from '@/features/links/links';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
+import { useSessions } from '@/features/sessions/hooks';
 import { useTheme } from '@/theme';
 import { Button, EmptyState } from '@/ui';
 
@@ -13,7 +14,8 @@ import { Button, EmptyState } from '@/ui';
  * Opens a pane named by a `pane://pane/…?host=` link, a notification tap (a Notify question's
  * approval screen when the tap names one), a row of All machines (a pane, a Session, an
  * approval or that computer's Autopilot) or a widget's computer (`only`: Home on that computer alone), switching to its host
- * first. It only ever connects to a saved host.
+ * first. A Pane that is a Session's own chat (an agent alert from an orchestrator, say) opens as that Session. It only ever
+ * connects to a saved host.
  */
 export default function OpenScreen() {
   const theme = useTheme();
@@ -29,14 +31,29 @@ export default function OpenScreen() {
   const switchHost = resolved.type === 'open' && resolved.switchHost;
   // A link that starts the app mounts this screen before the navigator is ready.
   const ready = useNavigatorReady();
+  // Which Session a bare Pane is the chat of; a host without Sessions answers with an error, and the Pane opens.
+  const sessions = useSessions();
+  const bare = Boolean(paneId && !notifyId && !sessionId && !autopilot);
+  const chatOf = bare ? sessions.data?.sessions.find(session => session.internalSessionId === paneId)?.id : undefined;
+  // At most this long: a computer that doesn't answer opens the Pane, as before.
+  const [gaveUp, setGaveUp] = useState(false);
+  const waiting = bare && sessions.isPending && !gaveUp;
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setTimeout(() => setGaveUp(true), SESSIONS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting]);
+  const opened = useRef(false);
 
   useEffect(() => {
-    if (!hostId || !ready) return;
+    if (!hostId || !ready || opened.current) return;
     // Switching hosts remounts the signed-in stack; this screen runs again on the new host.
     if (switchHost) {
       void setActive(hostId);
       return;
     }
+    if (waiting) return;
+    opened.current = true;
     // A widget's computer line: Home lists that computer, not All.
     if (only) useMachinePrefs.getState().setAll(false);
     // Start from the host's pane list, so Back never lands on another host's screens.
@@ -44,9 +61,9 @@ export default function OpenScreen() {
     // Stepped to or opened from Approvals, on another host: Back goes to the list, as it does here.
     if (from === 'approvals') router.push('/approvals');
     // A Notify alert opens its approval screen over the pane list.
-    const route = openRoute({ paneId, panelId, notifyId, sessionId, sessionPaneId, list, autopilot });
+    const route = openRoute({ paneId, panelId, notifyId, sessionId: sessionId ?? chatOf, sessionPaneId, list, autopilot });
     if (route) router.push(route);
-  }, [ready, hostId, switchHost, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot, from, setActive]);
+  }, [ready, hostId, switchHost, waiting, paneId, panelId, notifyId, sessionId, chatOf, sessionPaneId, list, only, autopilot, from, setActive]);
 
   if (resolved.type === 'unknown-host') {
     return (
@@ -63,6 +80,8 @@ export default function OpenScreen() {
   // Only a frame or two: the screen it opens draws its own skeleton.
   return <View testID="open-loading" accessibilityLabel="Opening" style={[styles.fill, { backgroundColor: theme.colors.background }]} />;
 }
+
+const SESSIONS_WAIT_MS = 1_500;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
