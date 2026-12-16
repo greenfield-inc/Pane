@@ -165,11 +165,13 @@ function VoiceActions({ item, children }: { item: NotifyItem; children: (mic: Re
   const away = reply.shows !== 'mic';
   const mic = <Action testID="voice-reply-mic" label={reply.mic.look === 'setup' ? 'Set up dictation' : 'Reply by voice'} busy={reply.mic.press === null} icon={{ ios: 'mic', android: 'mic' }} onPress={reply.press} />;
   return (
-    <View>
-      <View style={away && styles.gone} accessibilityElementsHidden={away} importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}>{children(mic)}</View>
-      {away ? <View style={styles.voice}><VoiceReplyRow reply={reply} look="viewer" /></View> : null}
-      <VoiceReplyExtras reply={reply} look="viewer" />
-    </View>
+    <>
+      <View style={styles.voiceError}><VoiceReplyExtras reply={reply} /></View>
+      <View>
+        <View style={away && styles.gone} accessibilityElementsHidden={away} importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}>{children(mic)}</View>
+        {away ? <View style={styles.voice}><VoiceReplyRow reply={reply} look="viewer" /></View> : null}
+      </View>
+    </>
   );
 }
 
@@ -317,5 +319,6 @@ const styles = StyleSheet.create({
   actionIcon: { width: 50, height: 50, borderRadius: 25 },
   actionText: { fontWeight: '500', textAlign: 'center' },
   gone: { opacity: 0 },
+  voiceError: { paddingHorizontal: 16 },
   voice: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 },
 });

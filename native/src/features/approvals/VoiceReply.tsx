@@ -68,8 +68,10 @@ export function VoiceReplyBar({ item, card }: { item: NotifyItem; card: string }
   const reply = useVoiceReply(item, card);
   return (
     <ApprovalFooter>
-      {reply.shows === 'mic' ? <VoiceReplyMic reply={reply} look="page" /> : <VoiceReplyRow reply={reply} look="page" />}
-      <VoiceReplyExtras reply={reply} look="page" />
+      <View style={styles.stack}>
+        <VoiceReplyExtras reply={reply} />
+        {reply.shows === 'mic' ? <VoiceReplyMic reply={reply} look="page" /> : <VoiceReplyRow reply={reply} look="page" />}
+      </View>
     </ApprovalFooter>
   );
 }
@@ -137,12 +139,12 @@ export function VoiceReplyRow({ reply, look }: { reply: VoiceReply; look: Look }
   );
 }
 
-/** The mic's sheets and its error line, wherever the bar is drawn. */
-export function VoiceReplyExtras({ reply, look }: { reply: VoiceReply; look: Look }): ReactNode {
+/** The mic's sheets and its error line, above the bar. */
+export function VoiceReplyExtras({ reply }: { reply: VoiceReply }): ReactNode {
   const { voice, sheets } = reply;
   return (
     <>
-      {voice.error ? <View style={look === 'page' ? styles.errorPage : styles.errorViewer}><VoiceMessage testID="voice-reply-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /></View> : null}
+      {voice.error ? <VoiceMessage testID="voice-reply-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
       <DictationSheets sheets={sheets} voice={voice} />
     </>
   );
@@ -162,6 +164,5 @@ const styles = StyleSheet.create({
   // Two 44 pt keys, or the spinner in their place.
   keys: { width: 88, height: 44, alignItems: 'center', justifyContent: 'center' },
   open: { minHeight: 44, borderRadius: 22, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
-  errorPage: { position: 'absolute', left: 16, right: 16, bottom: '100%' },
-  errorViewer: { paddingHorizontal: 16 },
+  stack: { flex: 1, gap: 6 },
 });

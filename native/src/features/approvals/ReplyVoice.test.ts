@@ -248,9 +248,13 @@ it('sends nothing when a pick goes back as the words land', async () => {
 it('keeps recording the reply while its approval stays open, and puts the words in once the approval is left', async () => {
   const card = mount('reply');
   const page = react.create();
-  react.render(page, () => useHeldVoice(reply().card));
+  const showPage = () => react.render(page, () => useHeldVoice(reply().card));
+  showPage();
   card.now.box?.toggle();
+  // The approval draws again as the recording starts.
+  showPage();
   await card.until('listening');
+  showPage();
   // The reply box goes with its part (Files, or a file opened over the approval).
   card.close();
   expect(card.now.card.phase).toBe('listening');

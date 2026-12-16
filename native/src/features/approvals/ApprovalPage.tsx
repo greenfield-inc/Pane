@@ -84,7 +84,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const reworded = typing !== null && !boxStands(item, typing.target.box);
   // On Questions a recording always shows in its box, wherever it was started.
   const recorded = live && boxStands(item, live) ? { item, target: { itemId: item.id, at: boxQuestion(item, live), box: live }, done: () => setTarget(null) } : null;
-  const answering = reworded ? null : typing ?? recorded;
+  const answering = reworded ? null : typing ?? (part === 'questions' ? recorded : null);
   const stopAnswering = useEffectEvent(() => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
     typing?.done();

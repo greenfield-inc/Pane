@@ -177,7 +177,7 @@ export function useHeldVoice(card: string): void {
         letGo(card);
       }
     };
-  }, [card, holds, letGo]);
+  }, [card, holds]);
 }
 
 /** When dictated words last went into the card, or null before any did. */
