@@ -1,6 +1,7 @@
 import { agentConfig, agentLabel, agentTerminalCommand, isConfiguredAgent } from '../../../../shared/agents';
 import { isStandardCustomResume, type CustomCommandResume } from '../../../../shared/types/customCommandResume';
 import type { SessionRuntimes } from '../../../../shared/types/orchestrationSession';
+import { newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
 
 /**
  * Whether Create New (T-63) can deliver a Session's first message before it creates the Session:
@@ -59,4 +60,32 @@ export function textBlocked(target: FirstMessageTarget): string | undefined {
   if (target.runtimes.promptAtLaunch !== false) return undefined;
   const where = target.here ? 'On this computer' : `On ${target.machineName}`;
   return `${where} this Session starts in a terminal whose shell (PowerShell or cmd) can't take a first message. Turn on Chat tabs in Settings › AI & Agents${target.here ? '' : ` on ${target.machineName}`}, or create it without one and send the message once it opens.`;
+}
+
+/** What a typed prompt adds to the create, or why the create has to wait. */
+export interface FirstMessageRequest {
+  openingPrompt?: string;
+  customResume: CustomCommandResume | null;
+  blocked?: string;
+}
+
+/**
+ * What the classic New Session form's prompt adds to its create. Typed text rides as the opening
+ * prompt, which the Session's agent is sent once when it is ready. A custom resume command starts
+ * the agent without that message and main refuses the two together, so the app's default one is
+ * left out, and one the person set themselves blocks the create with the reason. With no text the
+ * launch settings go as they are and nothing is sent.
+ */
+export function firstMessageRequest({ message, customResume, launchEdited }: {
+  message: string;
+  customResume: CustomCommandResume | null;
+  /** The person changed the launch fields, so the custom resume is their choice, not a default. */
+  launchEdited: boolean;
+}): FirstMessageRequest {
+  const openingPrompt = newSessionFirstMessagePrompt(message);
+  if (!openingPrompt) return { customResume };
+  if (customResume && launchEdited) {
+    return { customResume, blocked: 'A Session that resumes with a custom command can\'t take a first message. Change the launch command under Advanced, or remove the message.' };
+  }
+  return { openingPrompt, customResume: null };
 }

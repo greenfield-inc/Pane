@@ -163,6 +163,7 @@ test('Session runtime defaults to Windows and submits the selected installed dis
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByTestId('new-orchestration-session').click();
+  await page.getByTestId('create-session-advanced').click();
   const runtime = page.getByLabel('Run agent in');
   await expect(runtime).toHaveValue('');
   await runtime.selectOption('Ubuntu-24.04');
@@ -190,6 +191,7 @@ test('selecting WSL restores a Cursor default while preserving an explicit agent
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByTestId('new-orchestration-session').click();
+  await page.getByTestId('create-session-advanced').click();
   await expect(page.getByRole('radio', { name: 'Cursor', exact: true })).toHaveCount(0);
   const runtime = page.getByLabel('Run agent in');
   await runtime.selectOption('Ubuntu-24.04');
@@ -234,6 +236,7 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await expect(createDialog.getByLabel('Session name (optional)', { exact: true })).toHaveValue('');
   await expect(createDialog.getByLabel('Goal', { exact: true })).toHaveCount(0);
   await expect(createDialog.getByLabel('Context', { exact: true })).toHaveCount(0);
+  await createDialog.getByTestId('create-session-advanced').click();
   await expect(createDialog.getByRole('radio', { name: 'Claude', exact: true })).toBeChecked();
   await createDialog.getByTestId('create-session-agent-codex').click();
   await expect(createDialog.getByRole('button', { name: 'Create Session', exact: true })).toBeInViewport();
@@ -263,6 +266,7 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   await page.getByTestId('new-orchestration-session').click();
   const namedCreateDialog = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Create Session', exact: true }) });
   await namedCreateDialog.getByLabel('Session name (optional)', { exact: true }).fill('  Custom named chat  ');
+  await namedCreateDialog.getByTestId('create-session-advanced').click();
   await expect(namedCreateDialog.getByRole('radio', { name: 'Codex', exact: true })).toBeChecked();
   await namedCreateDialog.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Custom named chat', exact: true })).toBeAttached();
@@ -298,6 +302,7 @@ test('Session creation agent picker supports native radio keyboard semantics', a
 
   await page.getByTestId('new-orchestration-session').click();
   const dialog = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Create Session', exact: true }) });
+  await dialog.getByTestId('create-session-advanced').click();
   const radios = dialog.getByRole('radio');
   // Claude, Codex, Cursor, OpenCode, Pi and Antigravity.
   await expect(radios).toHaveCount(6);
@@ -327,6 +332,7 @@ test('Session creation hides unsupported Cursor on Windows', async ({ page }) =>
 
   await page.getByTestId('new-orchestration-session').click();
   const dialog = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Create Session', exact: true }) });
+  await dialog.getByTestId('create-session-advanced').click();
   // Claude, Codex, OpenCode, Pi and Antigravity.
   await expect(dialog.getByRole('radio')).toHaveCount(5);
   await expect(dialog.getByRole('radio', { name: 'Cursor', exact: true })).toHaveCount(0);
@@ -810,12 +816,14 @@ test('Start pinned creates the Session pinned and is remembered for the next Ses
   const startPinned = dialog.getByRole('switch', { name: 'Start pinned', exact: true });
 
   await page.getByTestId('new-orchestration-session').click();
+  await dialog.getByTestId('create-session-advanced').click();
   await expect(startPinned).not.toBeChecked();
   await startPinned.click();
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(page.getByTestId('orchestration-pinned-session-created-session-1')).toBeVisible();
 
   await page.getByTestId('new-orchestration-session').click();
+  await dialog.getByTestId('create-session-advanced').click();
   await expect(startPinned).toBeChecked();
   await startPinned.click();
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
@@ -828,6 +836,7 @@ test('Start pinned starts on when the saved config says so', async ({ page }) =>
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByTestId('new-orchestration-session').click();
+  await page.getByTestId('create-session-advanced').click();
   await expect(page.getByRole('dialog', { name: 'Create Session', exact: true }).getByRole('switch', { name: 'Start pinned', exact: true })).toBeChecked();
 });
 
@@ -1476,7 +1485,7 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   const createDialog = page.getByRole('dialog', { name: 'Create Session', exact: true });
   await page.setViewportSize({ width: 1100, height: 700 });
   await createDialog.getByLabel('Session name (optional)').fill('Launch settings');
-  await createDialog.getByText('Launch command and behavior', { exact: true }).click();
+  await createDialog.getByTestId('create-session-advanced').click();
   await expect(createDialog.getByRole('button', { name: 'Create Session', exact: true })).toBeInViewport();
   await expect(createDialog.getByLabel('Session behavior', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: '/tmp/pane-session-create-compact.png' });
@@ -1533,7 +1542,7 @@ test('new Sessions remember the last launch arguments and allow clearing them', 
   const command = 'agent-farm run coordinator --label "release planning" --quiet';
   const open = async () => {
     await page.getByTestId('new-orchestration-session').click();
-    await dialog.getByText('Launch command and behavior', { exact: true }).click();
+    await dialog.getByTestId('create-session-advanced').click();
   };
   await open();
   await dialog.getByLabel('Custom command and arguments').fill(command);
@@ -1560,7 +1569,7 @@ test('custom Session resume settings persist, seed the next Session, and can be 
   await page.getByTestId('new-orchestration-session').click();
   const create = page.getByRole('dialog', { name: 'Create Session', exact: true });
   await create.getByLabel('Session name (optional)').fill('Wrapper resume');
-  await create.getByText('Launch command and behavior', { exact: true }).click();
+  await create.getByTestId('create-session-advanced').click();
   await create.getByLabel('Custom command and arguments').fill('my-launcher run profile');
   await create.getByLabel('Enable custom command resume').check();
   await create.getByLabel('Session ID source').selectOption('claude');
@@ -1569,7 +1578,7 @@ test('custom Session resume settings persist, seed the next Session, and can be 
   await create.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(create).toBeHidden();
   await page.getByTestId('new-orchestration-session').click();
-  await create.getByText('Launch command and behavior', { exact: true }).click();
+  await create.getByTestId('create-session-advanced').click();
   await expect(create.getByLabel('Resume template', { exact: true })).toHaveValue('{command} -- --resume {sessionId}');
   await create.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.reload();
@@ -1607,7 +1616,7 @@ test('Session app defaults save for new Sessions without changing existing launc
   await expect(appSettings).not.toBeVisible();
   await page.getByTestId('new-orchestration-session').click();
   const createDialog = page.getByRole('dialog', { name: 'Create Session', exact: true });
-  await createDialog.getByText('Launch command and behavior', { exact: true }).click();
+  await createDialog.getByTestId('create-session-advanced').click();
   await expect(createDialog.getByLabel('Custom command and arguments')).toHaveValue('af run coordinator --quiet');
   await createDialog.getByRole('button', { name: 'Edit behavior…', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByLabel('Session behavior', { exact: true })).toHaveValue('Coordinate only the requested work.');
@@ -2836,7 +2845,7 @@ test('New offers Session and Pane in one dialog and restores keyboard focus', as
   const dialog = page.getByRole('dialog');
   await expect(dialog).toHaveCount(1);
   await expect(dialog.getByRole('radio', { name: 'Session', exact: true })).toBeChecked();
-  await expect(dialog.getByLabel('Session name (optional)')).toBeFocused();
+  await expect(dialog.getByRole('textbox', { name: /First message to Claude/ })).toBeFocused();
   await expect(dialog.getByLabel('Run agent in')).toHaveCount(0);
   // One machine: no picker, and the Create button names no machine.
   await expect(dialog.getByRole('radiogroup', { name: 'Machine' })).toHaveCount(0);
@@ -2853,11 +2862,111 @@ test('New offers Session and Pane in one dialog and restores keyboard focus', as
   await expect(page.getByRole('dialog').getByText('Add New Repository')).toBeVisible();
 });
 
+// Evidence screenshots, only when a folder is named (PANE_TEST_SHOTS); nothing is written otherwise.
+async function evidence(page: Page, name: string) {
+  const folder = process.env.PANE_TEST_SHOTS;
+  if (folder) await page.screenshot({ path: `${folder}/${name}.png` });
+}
+
+test('the New Session form shows a first message and a name, keeps the rest under Advanced, and sends the message only when one is typed', async ({ page }) => {
+  await installSessionsFixture(page, [], [], { distributions: ['Ubuntu-24.04'] });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const summary = dialog.getByTestId('create-session-advanced');
+  const hidden = [
+    dialog.getByTestId('create-session-agent-claude'),
+    dialog.getByTestId('create-session-agent-codex'),
+    dialog.getByRole('switch', { name: 'Start pinned', exact: true }),
+    dialog.getByLabel('Launch command', { exact: true }),
+    dialog.getByLabel('Run agent in'),
+  ];
+
+  await expect(dialog.getByRole('textbox', { name: /First message to Claude/ })).toBeVisible();
+  await expect(dialog.getByLabel('Session name (optional)', { exact: true })).toBeVisible();
+  await expect(summary).toBeVisible();
+  await expect(summary).toContainText('Advanced');
+  await expect(summary).toContainText('Claude');
+  for (const control of hidden) await expect(control).not.toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Create Session', exact: true })).toBeInViewport();
+  await evidence(page, 'session-form-collapsed');
+
+  await summary.click();
+  for (const control of hidden) await expect(control).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Create Session', exact: true })).toBeInViewport();
+  await evidence(page, 'session-form-expanded');
+
+  // The dialog opens collapsed every time, and creating with nothing typed uses the default agent.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await expect(dialog.getByTestId('create-session-agent-claude')).not.toBeVisible();
+  await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const result = await page.evaluate(() => window.electronAPI.orchestrationSessions.list());
+  expect(result.data?.sessions).toHaveLength(1);
+  expect(result.data?.sessions[0]).toMatchObject({ agent: 'claude' });
+
+  // A typed prompt rides on the create as the agent's first message; it is not stored as a goal.
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  const prompt = dialog.getByRole('textbox', { name: 'First message to Claude (optional)', exact: true });
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveAttribute('placeholder', /Ask Claude to start on something/);
+  await prompt.fill('Close the refund backlog.\nStart with the oldest.');
+  await evidence(page, 'session-form-prompt');
+  await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const inputs = await page.evaluate(() => {
+    // SAFETY: installSessionsFixture adds this control before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationCreateInputs: () => Array<{ openingPrompt?: string; goal?: string; nameFromFirstMessage?: boolean; customResume?: null }> } };
+    return mockWindow.__paneTestElectronMock.getOrchestrationCreateInputs();
+  });
+  expect(inputs).toHaveLength(2);
+  expect(inputs[0].openingPrompt).toBeUndefined();
+  expect(inputs[0].goal).toBeUndefined();
+  expect(inputs[1]).toMatchObject({
+    openingPrompt: "Pane sent this once, with the person's first message from New Session:\n\nClose the refund backlog.\nStart with the oldest.",
+    nameFromFirstMessage: true,
+    customResume: null,
+  });
+  expect(inputs[1].goal).toBeUndefined();
+});
+
+test('the New Pane form shows the repository and name, and keeps the base branch and Add to Session under Advanced', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('plan', 'Release plan', 'Plan it.', '', '2026-09-16T12:00:00.000Z')]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-plan').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Release plan', exact: true })).toBeAttached();
+  await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: 'Pane', exact: true }).click();
+  const branch = dialog.getByRole('combobox', { name: 'Base Branch' });
+  const addToSession = dialog.getByText('Add to Release plan', { exact: true });
+  const advanced = dialog.getByRole('button', { name: 'Advanced', exact: true });
+
+  await expect(dialog.getByLabel('Repository', { exact: true })).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: 'Pane Name', exact: true })).toBeVisible();
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+  await expect(branch).toHaveCount(0);
+  await expect(addToSession).toHaveCount(0);
+  await evidence(page, 'pane-form-collapsed');
+
+  await advanced.click();
+  await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+  await expect(branch).toBeVisible();
+  await expect(branch).toHaveValue('origin/main');
+  await expect(addToSession).toBeVisible();
+  await evidence(page, 'pane-form-expanded');
+});
+
 test('New creates a Session with its selected WSL runtime and agent', async ({ page }) => {
   await installSessionsFixture(page, [], [], { distributions: ['Ubuntu-24.04'] });
   await gotoApp(page);
   await dismissStartupDialogs(page);
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByTestId('create-session-advanced').click();
   await page.getByLabel('Run agent in').selectOption('Ubuntu-24.04');
   await page.getByTestId('create-session-agent-cursor').click();
   await page.getByLabel('Session name (optional)').fill('Coordinate new work');
@@ -2884,8 +2993,8 @@ test('New defaults to the active repository and creates a Pane from the changed 
   await page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true }).click();
   await page.getByRole('radio', { name: 'Pane', exact: true }).click();
   await expect(page.getByLabel('Repository', { exact: true })).toHaveValue('2');
-  await expect(page.getByRole('combobox', { name: 'Base Branch' })).toHaveValue('origin/main');
   await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Base Branch' })).toHaveValue('origin/main');
   await page.getByRole('switch', { name: 'Use worktree', exact: true }).click();
   await page.locator('#worktreeTemplate').fill('unified-new');
   await page.getByLabel('Repository', { exact: true }).selectOption('1');
@@ -2910,7 +3019,7 @@ test('New explains the missing repository and remains available from the compact
   await expect(page.getByText('A Pane needs a repository. Add one with the + beside Projects.')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Create/ })).toHaveCount(0);
   await page.getByRole('radio', { name: 'Session', exact: true }).click();
-  await expect(page.getByLabel('Session name (optional)')).toBeFocused();
+  await expect(page.getByRole('textbox', { name: /First message to Claude/ })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(newButton).toBeFocused();
 });

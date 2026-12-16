@@ -14,10 +14,13 @@ name: Pane list journeys
     id: panes-new
 - extendedWaitUntil:
     visible:
-      id: new-pane-branch
+      id: new-pane-name
     timeout: 15000
 # The sheet slides up to its detent; tapping mid-slide hits the wrong row.
 - waitForAnimationToEnd
+# The agent is under Advanced, which opens collapsed.
+- tapOn:
+    id: new-pane-advanced
 - tapOn:
     id: new-pane-agent-claude
 - tapOn:

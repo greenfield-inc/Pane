@@ -79,12 +79,27 @@ export function rememberNewMachine(machineId: string): void {
   }
 }
 
-/** The machine New last created on when it can take a create now; otherwise the machine the app is on. */
-export function startingNewMachineId(machines: readonly NewMachine[]): string | undefined {
-  const last = lastNewMachineId();
+/**
+ * The machine New starts on. With one machine picked in the sidebar, New was pressed on that
+ * machine, so it starts there. Under All machines it starts on the machine New last created on
+ * when that one can take a create now; otherwise on the machine the app is on.
+ */
+export function startingNewMachineId(machines: readonly NewMachine[], { allMachines }: { allMachines: boolean }): string | undefined {
+  const last = allMachines ? lastNewMachineId() : null;
   return machines.find((machine) => machine.id === last && machine.status === 'online')?.id
     ?? machines.find((machine) => machine.current)?.id
     ?? machines[0]?.id;
+}
+
+/**
+ * How New's main form shows the machine. With one machine picked in the sidebar it is one line
+ * ("On Mac mini · Change") and the picker waits under Advanced; Change puts the picker in its
+ * place. Under All machines nothing was picked, so the picker is in the form. `machines` counts
+ * the machines New can create on: with one there is nothing to choose and no row.
+ */
+export function newMachineRow({ machines, allMachines, changing }: { machines: number; allMachines: boolean; changing: boolean }): 'none' | 'line' | 'picker' {
+  if (machines < 2) return 'none';
+  return allMachines || changing ? 'picker' : 'line';
 }
 
 const replySchema = boundary.object({
