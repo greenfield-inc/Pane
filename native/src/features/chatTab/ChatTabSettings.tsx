@@ -5,8 +5,6 @@ import { onOffValues, phoneSettingsOrder, type ComposerControls } from '@shared/
 import type { AgentChatConfigOption } from '@shared/types/agentChat';
 
 import { useTheme } from '@/theme';
-
-import type { SheetControl } from '../../../modules/pane-menu';
 import { Icon, ListSection, Text } from '@/ui';
 
 export interface ChatTabSettingsProps {
@@ -50,39 +48,19 @@ function Choices({ control, title, disabled, configure }: { control: AgentChatCo
   </ListSection>;
 }
 
-/** Neighbouring On/Off settings share one group, as in iOS Settings; every other setting is a group of its own. */
-function settingsGroups(arranged: ComposerControls): Array<Array<{ control: AgentChatConfigOption; title: string }>> {
-  const groups: Array<Array<{ control: AgentChatConfigOption; title: string }>> = [];
-  for (const entry of phoneSettingsOrder(arranged)) {
-    const last = groups.at(-1);
-    if (onOffValues(entry.control) && last && onOffValues(last[0].control)) last.push(entry);
-    else groups.push([entry]);
-  }
-  return groups;
-}
-
-/** The same settings for the system's own sheet on iPhone (`modules/pane-menu`). */
-export function settingsSheetGroups(arranged: ComposerControls): SheetControl[][] {
-  return settingsGroups(arranged).map(group => group.map(({ control, title }) => {
-    const toggle = onOffValues(control);
-    return {
-      id: control.id,
-      title,
-      value: control.currentValue,
-      options: control.options.map(option => ({ value: option.value, title: option.name })),
-      ...(toggle ? { on: toggle.on, off: toggle.off } : {}),
-      ...(control === arranged.model ? { hideable: true } : {}),
-    };
-  }));
-}
-
 /**
  * The phone's settings sheet (D-118): Model, Effort, the agent's other settings and Permissions,
  * as grouped lists with checkmarks; On/Off settings are switches.
  */
 export function ChatTabSettings({ arranged, disabled, configure }: ChatTabSettingsProps) {
   const { height } = useWindowDimensions();
-  const groups = settingsGroups(arranged);
+  // Neighbouring On/Off settings share one card, as in iOS Settings.
+  const groups: Array<Array<{ control: AgentChatConfigOption; title: string }>> = [];
+  for (const entry of phoneSettingsOrder(arranged)) {
+    const last = groups.at(-1);
+    if (onOffValues(entry.control) && last && onOffValues(last[0].control)) last.push(entry);
+    else groups.push([entry]);
+  }
   // A short grouped form, as in Settings' screens (Screen scroll), not a data list: Legend List doesn't apply.
   return <ScrollView testID="chat-settings-list" style={{ maxHeight: height * 0.75 }} contentContainerStyle={styles.list}>
     {groups.map(group => onOffValues(group[0].control)

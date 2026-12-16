@@ -12,8 +12,6 @@ import { approvalOrder, connectedLink } from '@/features/approvals/approvals';
 import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
-import { BesideColumn } from '@/features/layout/BesideColumn';
-import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme } from '@/theme';
 import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
@@ -60,8 +58,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   else if (notify.data) {
     body = (
       <ScrollView testID="autopilot-item-scroll" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {/* The card rests beside the iPhone Duo's Back button, so it steps aside; what follows runs the full width. */}
-        <BesideColumn><DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} /></BesideColumn>
+        <DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} />
         {item && model ? (
           <>
             <ConnectedRow link={connectedLink(item, profile.label)} />
@@ -75,22 +72,19 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
     );
   }
 
-  // On the folded iPhone Duo, Back sits under the status column (ControlStrip).
-  const strip = useControlStrip();
   return (
     <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
-      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
-          {strip ? null : <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
+          <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
             <Text variant="headline">Chat</Text>
-          </Pressable>}
+          </Pressable>
           <Text testID="autopilot-item-position" variant="subhead" tone="muted" numberOfLines={1} style={styles.position}>
             {[position, model?.session ?? (model?.byAutopilot ? 'Autopilot' : undefined)].filter(Boolean).join(' · ')}
           </Text>
         </View>
-      </BesideColumn>
-      <ControlStrip><StripBack testID="autopilot-item-back" label="Back to the chat" onPress={backToChat} /></ControlStrip>
+      </View>
       <PresenceBar />
       <View style={styles.fill}>
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
