@@ -102,7 +102,8 @@ export function SearchField({ query, onQuery, label, testID, takesRequests = fal
           onFocus={onFocus}
           onBlur={() => onFocusChange(false)}
           // A line height set on iOS's text box sits its words low.
-          style={[theme.typography.body, styles.input, { lineHeight: undefined, color: theme.colors.text }]}
+          // In the bar the box fills the field's height: measured from its text, Android's sank to 0 once a word was typed.
+          style={[theme.typography.body, styles.input, inBar && styles.barInput, { lineHeight: undefined, color: theme.colors.text }]}
         />
         {query ? (
           <IconButton label="Clear search" testID={`${testID}-clear`} size={30} onPress={() => onQuery('')}>
@@ -121,6 +122,7 @@ const styles = StyleSheet.create({
   barField: { minHeight: 44, borderRadius: 22, paddingLeft: 14 },
   field: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 38, borderRadius: 19, paddingLeft: 12, paddingRight: 4 },
   input: { flex: 1, paddingVertical: 0 },
+  barInput: { alignSelf: 'stretch', textAlignVertical: 'center' },
   listening: { position: 'absolute', left: 0, right: 0, top: '100%' },
   listeningAbove: { position: 'absolute', left: 0, right: 0, bottom: '100%', marginBottom: 8 },
 });
