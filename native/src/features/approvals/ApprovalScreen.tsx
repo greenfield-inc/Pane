@@ -24,7 +24,7 @@ import { ApprovalNav, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { approvalStops, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { approvalStops, keptInPlace, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { sessionWaitingApprovals } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
@@ -58,16 +58,21 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   if (walk.position && orderKey(before) !== orderKey(stops)) setBefore(stops);
 
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
-  // The deck's order: the list, with an approval answered here kept in its place, so a flick from it reaches its neighbours.
-  const deckStops = walk.position || !item ? stops : keptInPlace(stops, current, walk.onward?.stop);
-  const order = deckStops.map(stopKey);
+  // The deck's order: the list, with the approval the route names and the one stepped to kept in
+  // their places once answered, so a flick from either reaches its neighbours. The deck reads the
+  // order it last committed, which this render brings up to date before committing.
+  const [lastDeck, setLastDeck] = useState<readonly ApprovalStop[]>(() => keptInPlace(stops, item ? [current] : [], []));
   const routeKey = stopKey(current);
-  const deck = useApprovalDeck(order, item ? routeKey : undefined, key => {
+  const deck = useApprovalDeck(lastDeck.map(stopKey), item ? routeKey : undefined, key => {
     const stop = deckStops.find(candidate => stopKey(candidate) === key);
     if (stop) step(stop);
   });
   useEffect(() => { if (item) deck.store.caughtUp(routeKey); }, [deck.store, routeKey, item]);
   const shownKey = useShownApproval(deck.store, routeKey);
+  const stepped = lastDeck.find(stop => stopKey(stop) === shownKey);
+  const deckStops = keptInPlace(stops, [...(item ? [current] : []), ...(stepped ? [stepped] : [])], lastDeck);
+  if (orderKey(lastDeck) !== orderKey(deckStops)) setLastDeck(deckStops);
+  const order = deckStops.map(stopKey);
 
   const step = (stop: ApprovalStop) => {
     if (stop.machineKey === profile.id) router.setParams(approvalParams(stop.id));
@@ -143,12 +148,6 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
 
 const stopKey = (stop: ApprovalStop) => `${stop.machineKey}/${stop.id}`;
 const orderKey = (stops: readonly ApprovalStop[]) => stops.map(stopKey).join('\n');
-
-/** `stops` with `current` back where it was: before the one that came after it, else last. */
-function keptInPlace(stops: readonly ApprovalStop[], current: ApprovalStop, after: ApprovalStop | undefined): ApprovalStop[] {
-  const at = after ? stops.findIndex(stop => stopKey(stop) === stopKey(after)) : -1;
-  return at < 0 ? [...stops, current] : [...stops.slice(0, at), current, ...stops.slice(at)];
-}
 
 function ApprovalBar({ children }: { children: ReactNode }) {
   const { colors } = useTheme();

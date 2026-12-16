@@ -3,7 +3,7 @@ import type { NotifyQuestion } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
-import { homeSessions, railCounts } from '@/features/home/homeSessions';
+import { homeSessions, railCounts, type SessionRow } from '@/features/home/homeSessions';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
 import { WATCH_OPEN } from '@/features/watch/watchAnswers';
 
@@ -99,7 +99,9 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
   ];
 
   // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
-  const counts = lost ? NO_COUNTS : { ...sessionCounts(list, feeds), ready: tilePanes(panes, 'ready').length };
+  // Built once a refresh: the Live Activity's totals take the same rows, less the computers that didn't answer.
+  const sessions = homeSessions(feeds).rows;
+  const counts = lost ? NO_COUNTS : { ...sessionCounts(list, sessions), ready: tilePanes(panes, 'ready').length };
   // The Pane this phone opened last, pinned or not; and what any device opened lately, to fill the menu.
   const openedHere = panes.flatMap(row => {
     const at = onPhone[row.machineKey]?.[row.pane.id];
@@ -125,25 +127,25 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
     menu: buildHoldMenu({ state: 'ready', counts, lost: unreachable, waiting, lastOpened, pinned: pinnedRows, opened: openedLately, newOn, clock }),
     lastOpened: lastOpened?.row ?? null,
     topPin: pinnedRows[0] ?? null,
-    live: liveOf(list, answering, computers, paneRow, clock, feeds),
+    live: liveOf(list, answering, computers, paneRow, clock, sessions),
   };
 }
 
 const TERMINAL_WAIT = 'Waiting in its terminal';
 
-/** The collapsed rail's counts: Working is working Sessions, since a tap on it opens Home's Working filter. */
-const sessionCounts = (list: Parameters<typeof railCounts>[0], feeds: readonly MachineFeed[]) => railCounts(list, [], homeSessions(feeds).rows);
+/** The collapsed rail's counts, with All and Working counting Sessions: a tap on either opens that filter of Home's Sessions. */
+const sessionCounts = (list: Parameters<typeof railCounts>[0], sessions: readonly SessionRow[]) => ({ ...railCounts(list, [], sessions), all: sessions.length });
 
 /**
  * Home's counts and the longest-working Pane over the computers that answered, and the ones that
  * didn't: the Live Activity leaves an unreachable computer out of its totals and names it instead.
  */
-function liveOf(list: ReturnType<typeof buildAllMachinesList>, answering: ReadonlySet<string>, computers: readonly WidgetComputer[], paneRow: (row: PaneRecentRow) => WidgetPaneRow, clock: (at: number) => string, feeds: readonly MachineFeed[]): WidgetLive {
+function liveOf(list: ReturnType<typeof buildAllMachinesList>, answering: ReadonlySet<string>, computers: readonly WidgetComputer[], paneRow: (row: PaneRecentRow) => WidgetPaneRow, clock: (at: number) => string, sessions: readonly SessionRow[]): WidgetLive {
   const reached = { waiting: list.waiting.filter(row => answering.has(row.machineKey)), recent: list.recent.filter(row => answering.has(row.machineKey)) };
   const panes = reached.recent.filter((row): row is PaneRecentRow => row.type === 'pane');
   const longest = tilePanes(panes, 'working').reduce<PaneRecentRow | undefined>((oldest, row) => (!oldest || row.pane.activeAt < oldest.pane.activeAt ? row : oldest), undefined);
   return {
-    counts: sessionCounts(reached, feeds.filter(feed => answering.has(feed.key))),
+    counts: sessionCounts(reached, sessions.filter(row => answering.has(row.machineKey))),
     longest: longest ? paneRow(longest) : null,
     offline: computers.filter(computer => !answering.has(computer.feed.key)).map(({ feed }) => ({ name: feed.name, since: feed.offlineSince === undefined ? '' : clock(feed.offlineSince) })),
   };

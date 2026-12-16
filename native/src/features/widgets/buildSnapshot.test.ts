@@ -76,11 +76,12 @@ describe('buildWidgetSnapshot', () => {
     expect(build({ computers: [{ feed: { key: 'devbox', name: 'Parsa-DevBox', snapshot: undefined }, color: violet, history: null }] }).state).toBe('loading');
   });
 
-  it('counts what Home counts: every open Pane, what needs you, working Sessions and ready, leaving paused Panes out', () => {
+  it('counts what Home counts: every Session, what needs you, working Sessions and ready, leaving paused Panes out', () => {
     // Needs you: the approval and the Pane waiting in its terminal. Working: Session s-1, whose chat works,
     // as Home's Working filter (which a tap on it opens) lists Sessions, not Panes.
     // Pinned: worktree-disk-savings and offline-collapse. Ready stays filled for widgets on builds from before Pinned.
-    expect(build().counts).toEqual({ all: 7, needs: 2, working: 1, ready: 1, pinned: 2 });
+    // All and Working are Sessions (s-1 on the DevBox, s-2 on the MacBook), as Home's filters list them.
+    expect(build().counts).toEqual({ all: 2, needs: 2, working: 1, ready: 1, pinned: 2 });
   });
 
   it('lists Pinned, then the Panes last opened that are not pinned, each with its status and link', () => {
@@ -257,7 +258,7 @@ describe('the hold menu and the fields added beside version 1', () => {
 
   it('lists the counts, the oldest approval, then the pins', () => {
     expect(build().menu.map(({ title, subtitle, label, link }) => ({ title, subtitle, label, link }))).toEqual([
-      { title: '2 need you', subtitle: '1 working · 2 pinned · 7 all', label: '2 need you · 1 working', link: 'pane://home?tile=needs' },
+      { title: '2 need you', subtitle: '1 working · 2 pinned · 2 all', label: '2 need you · 1 working', link: 'pane://home?tile=needs' },
       { title: 'Merge now that CI result is green?', subtitle: 'offline-collapse · 10:20', label: 'Merge now that CI…', link: 'pane://approval/q-1?host=devbox' },
       { title: 'worktree-disk-savings', subtitle: 'Pinned · Parsa-DevBox', label: 'worktree-disk-savings', link: 'pane://pane/disk?host=devbox' },
       { title: 'offline-collapse', subtitle: 'Pinned · Parsa-DevBox', label: 'offline-collapse', link: 'pane://pane/collapse?host=devbox' },
@@ -267,7 +268,7 @@ describe('the hold menu and the fields added beside version 1', () => {
   it('gives the pin slot to the next pin when the top pin is the Pane opened last', () => {
     const menu = build({ onPhone: { devbox: { disk: NOW - 60_000 } } }).menu;
     expect(menu.map(item => [item.icon, item.title, item.subtitle])).toEqual([
-      ['counts', '2 need you', '1 working · 2 pinned · 7 all'],
+      ['counts', '2 need you', '1 working · 2 pinned · 2 all'],
       ['approval', 'Merge now that CI result is green?', 'offline-collapse · 10:20'],
       ['pane', 'worktree-disk-savings', 'Last opened 10:23'],
       ['pin', 'offline-collapse', 'Pinned · Parsa-DevBox'],
@@ -307,9 +308,9 @@ describe('the Live Activity\'s part of the snapshot', () => {
   const withNotify = (state: NotifySharedState, over: Partial<WidgetComputer> = {}): WidgetComputer => ({ feed: { ...devbox, snapshot: { ...devboxSnapshot, notify: state } }, color: violet, history: null, ...over });
 
   it('counts only the computers that answered, and names the ones that did not', () => {
-    // The MacBook is offline: its relay-reconnect Pane is in Home's All panes, not in the board's.
-    expect(build().counts.all).toBe(7);
-    expect(build().live).toMatchObject({ counts: { all: 6, needs: 2, working: 1, pinned: 2 }, offline: [{ name: 'Parsas-MacBook-Pro', since: '09:40' }] });
+    // The MacBook is offline: its Session is in Home's All, not in the board's.
+    expect(build().counts.all).toBe(2);
+    expect(build().live).toMatchObject({ counts: { all: 1, needs: 2, working: 1, pinned: 2 }, offline: [{ name: 'Parsas-MacBook-Pro', since: '09:40' }] });
   });
 
   it('gives the board the working Pane longest without news', () => {

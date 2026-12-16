@@ -1,9 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import { backLabel, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { backLabel, keptInPlace, walkApprovals, type ApprovalStop } from './approvalWalk';
 
 const stop = (id: string, machineKey = 'mac'): ApprovalStop => ({ id, machineKey });
 const order = [stop('a'), stop('b', 'mini'), stop('c')];
+
+describe('keptInPlace', () => {
+  const deck = [stop('a'), stop('b', 'mini'), stop('c'), stop('d')];
+
+  it('keeps answered ones where they stood, ahead of the next still listed', () => {
+    // The route's a and the swiped-to c were both answered: the deck still walks a, b, c, d.
+    expect(keptInPlace([stop('b', 'mini'), stop('d')], [stop('a'), stop('c')], deck)).toEqual(deck);
+  });
+
+  it('puts one with nothing listed after it last, and leaves a listed one alone', () => {
+    expect(keptInPlace([stop('a'), stop('b', 'mini')], [stop('d'), stop('a')], deck)).toEqual([stop('a'), stop('b', 'mini'), stop('d')]);
+  });
+});
 
 describe('walkApprovals', () => {
   it('steps in list order, across machines', () => {

@@ -14,7 +14,8 @@ import { Button, EmptyState } from '@/ui';
  * Opens a pane named by a `pane://pane/…?host=` link, a notification tap (a Notify question's
  * approval screen when the tap names one), a row of All machines (a pane, a Session, an
  * approval or that computer's Autopilot) or a widget's computer (`only`: Home on that computer alone), switching to its host
- * first. A Pane that is a Session's own chat (an agent alert from an orchestrator, say) opens as that Session. It only ever
+ * first. A Pane that is a Session's own chat (an agent alert from an orchestrator, say) opens as that Session, unless a link names
+ * one of its tabs. It only ever
  * connects to a saved host.
  */
 export default function OpenScreen() {
@@ -32,8 +33,9 @@ export default function OpenScreen() {
   // A link that starts the app mounts this screen before the navigator is ready.
   const ready = useNavigatorReady();
   // Which Session a bare Pane is the chat of; a host without Sessions answers with an error, and the Pane opens.
+  // A link naming a tab (`panel=`) opens that tab; an alert's tab is the Session's chat, so an alert opens the Session.
   const sessions = useSessions();
-  const bare = Boolean(paneId && !notifyId && !sessionId && !autopilot);
+  const bare = Boolean(paneId && !notifyId && !sessionId && !autopilot && (!panelId || from === 'alert'));
   const chatOf = bare ? sessions.data?.sessions.find(session => session.internalSessionId === paneId)?.id : undefined;
   // At most this long: a computer that doesn't answer opens the Pane, as before.
   const [gaveUp, setGaveUp] = useState(false);

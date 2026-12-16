@@ -19,7 +19,7 @@ import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
-import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, flickAllowed, flickOutcome, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, TAP_SHIELD_MS } from './approvalDeckMotion';
+import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, flickAllowed, flickOutcome, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, stepTarget, TAP_SHIELD_MS } from './approvalDeckMotion';
 import { raiseShield } from './tapShield';
 import { createApprovalDeckStore, useShownApproval, type ApprovalDeckStore } from './approvalDeckStore';
 
@@ -226,21 +226,27 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
 /**
  * Moves the deck one card on the UI thread: the card on top leaves, its neighbour arrives, and
  * React hears about it after. A step that lands mid-flight starts every card from where it is
- * this frame; past either end nothing happens. Returns false when it didn't step.
+ * this frame; past either end nothing happens. A neighbour not mounted yet is asked of React,
+ * which mounts it and plays the move (ApprovalDeck's layout effect). Returns what happened.
  */
-function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): boolean {
+function stepDeck(deck: DeckState, onStepped: (to: number, seq: number) => void, dir: 1 | -1, velocity: number, flicked: boolean): 'moved' | 'asked' | 'none' {
   'worklet';
   const mounted: number[] = [];
   for (let slot = 0; slot < deck.slots.length; slot += 1) mounted.push(deck.slots[slot].idx.value);
   const next = deckStep(deck.pos.value, dir, deck.count.value, mounted);
-  if (next === null) return false;
+  if (next === null) {
+    const to = stepTarget(deck.pos.value, dir, deck.count.value);
+    if (to === null) return 'none';
+    scheduleOnRN(onStepped, to, deck.seq.value);
+    return 'asked';
+  }
   const to = next.to;
   playMove(deck, next.slot, dir, velocity, flicked);
   deck.pos.value = to;
   deck.seq.value += 1;
   deck.lastDir.value = dir;
   scheduleOnRN(onStepped, to, deck.seq.value);
-  return true;
+  return 'moved';
 }
 
 /** Puts `target` on top at rest with no motion: the first card, or a jump of more than one. */
@@ -346,7 +352,8 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
     })
     .onUpdate(event => {
       const front = state.front.value;
-      if (front < 0) return;
+      // Reduce Motion: the cards stay put until the crossfade.
+      if (front < 0 || state.reduced.value) return;
       const next = slotAt(state, state.pos.value + 1);
       const previous = slotAt(state, state.pos.value - 1);
       const poses = dragPoses(event.translationX, state.width.value, next >= 0, previous >= 0);
@@ -361,13 +368,11 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
       }
     })
     .onEnd(event => {
-      const next = slotAt(state, state.pos.value + 1);
-      const previous = slotAt(state, state.pos.value - 1);
-      const outcome = flickOutcome({ dx: event.translationX, vx: event.velocityX, width: state.width.value }, { previous: previous >= 0, next: next >= 0 });
-      if ((outcome === 'next' || outcome === 'previous') && stepDeck(state, onStepped, outcome === 'next' ? 1 : -1, event.velocityX, true)) {
-        scheduleOnRN(landed);
-        return;
-      }
+      const has = (dir: 1 | -1) => stepTarget(state.pos.value, dir, state.count.value) !== null;
+      const outcome = flickOutcome({ dx: event.translationX, vx: event.velocityX, width: state.width.value }, { previous: has(-1), next: has(1) });
+      const stepped = outcome === 'next' || outcome === 'previous' ? stepDeck(state, onStepped, outcome === 'next' ? 1 : -1, event.velocityX, true) : 'none';
+      if (stepped !== 'none') scheduleOnRN(landed);
+      if (stepped === 'moved') return;
       if (outcome === 'refused') scheduleOnRN(refused);
       settleBack(state, event.velocityX);
     })
@@ -416,7 +421,8 @@ function setPose(card: Slot, pose: { x: number; y: number; s: number; o: number 
 function settleBack(deck: DeckState, velocity: number): void {
   'worklet';
   const front = deck.front.value;
-  if (front < 0) return;
+  // Reduce Motion: the drag moved nothing.
+  if (front < 0 || deck.reduced.value) return;
   // Its neighbours fade away: hold taps until they are gone, so none reaches them.
   raiseShield(deck.shieldX, SETTLE_SHIELD_MS);
   const card = deck.slots[front];
@@ -486,8 +492,8 @@ export function DeckStepTouch({ deck, dir, enabled, children }: { deck: Approval
   const touch = Gesture.Manual()
     .enabled(enabled)
     .onTouchesDown((_event, manager) => {
-      state.pressPlayed.value = true;
-      stepDeck(state, onStepped, dir, 0, false);
+      // Only a press that stepped: one that didn't leaves the button's own press to step from JavaScript.
+      state.pressPlayed.value = stepDeck(state, onStepped, dir, 0, false) !== 'none';
       // Never claims the touch: the button keeps its own press.
       manager.fail();
     });
