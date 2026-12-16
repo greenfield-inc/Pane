@@ -9,7 +9,7 @@ export interface Spring {
 }
 
 /** A critically damped spring with natural frequency `omega` (rad/s), as a CSS linear() easing. */
-export function spring(omega: number): Spring {
+function spring(omega: number): Spring {
   // Seconds until it is within 0.1% of rest.
   const settle = 9.23 / omega;
   const points = Array.from({ length: 41 }, (_, index) => {

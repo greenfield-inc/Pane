@@ -9,7 +9,7 @@ type NotifyView = 'shelf' | 'round';
  * The shelf's one window: as wide as the shelf can grow and as tall as the tallest card plus the
  * shelf, and no bigger, since a large transparent window costs GPU memory.
  */
-export const SHELF_MAX_SIZE = { width: 1240, height: 680 } satisfies NotifyWindowSize;
+const SHELF_MAX_SIZE = { width: 1240, height: 680 } satisfies NotifyWindowSize;
 /** Room kept free on each side of the shelf's window, inside the screen's work area. */
 const SHELF_SIDE_GAP = 24;
 const INITIAL_ROUND_SIZE = { width: 720, height: 420 } satisfies NotifyWindowSize;

@@ -23,7 +23,7 @@ import { isImeComposing } from '../../utils/ime';
 /** The compact card inside Pane shows this many choices, then More. */
 const COMPACT_CHOICE_LIMIT = 4;
 
-export interface NotifyQueuePosition {
+interface NotifyQueuePosition {
   /** 1-based place of this question in the queue. */
   index: number;
   total: number;
