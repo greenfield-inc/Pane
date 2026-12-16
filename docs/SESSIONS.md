@@ -180,7 +180,10 @@ decides who may (`SESSION_PROFILE_LOCAL_ONLY` otherwise), from how the request r
 A linked computer calling with both needs a saved relay route here, and then either one.
 A Tailscale mark alone doesn't count: it says whose the computer is, not who holds the
 link's token. So while any computer is off, your other devices need their own mark to
-change profiles. Off lasts while the computer is saved here.
+change profiles. Off lasts until you turn it on, remove that computer here, or undo
+the link that brought it (**Not you? Unlink**). If its link ends any other way, such as
+when it leaves, another computer unlinks it, or you remove the phone that linked it, it
+stays listed, off and not linked.
 
 Everyone else is refused: teammates, Read only devices, paired phones and connection
 codes (their token doesn't say whose device holds it), glasses, a browser, and a request

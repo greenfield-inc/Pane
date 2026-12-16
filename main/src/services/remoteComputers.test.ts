@@ -203,6 +203,16 @@ describe('merging computers', () => {
     expect(computers[0].routes.map((route) => route.kind)).toEqual(['tailscale', 'relay']);
   });
 
+  it('keeps the link of a computer whose other entry is off and not linked, and turns it off', () => {
+    const ended: RemoteComputer = { id: 'ended', label: 'devbox', machineId: 'new-install', mineOverride: false, routes: [{ ...relayRoute, token: '' }] };
+    const { computers } = applyRoutesReport([ended, { ...devbox, machineId: undefined }], devbox.id, relayRoute, {
+      machineId: 'new-install',
+      name: 'devbox',
+      relay: { id: 'k7xq2m4n8p3r5t6v', address: 'https://k7xq2m4n8p3r5t6v.runpane.net', fingerprint: 'fp', local: [] },
+    });
+    expect(computers).toMatchObject([{ id: devbox.id, mineOverride: false, routes: [{ kind: 'relay', token: 'tok' }] }]);
+  });
+
   it('saves the routes a computer reports, all with the credential it was reached with', () => {
     const { computers } = applyRoutesReport([devbox], devbox.id, relayRoute, {
       machineId: 'devbox-install',

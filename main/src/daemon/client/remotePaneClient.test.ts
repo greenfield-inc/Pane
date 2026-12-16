@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig, type RemotePaneConnectionState } from '../../../../shared/types/remoteDaemon';
 import { primaryProfile } from '../../../../shared/types/remoteComputers';
 import type { PaneEventSink } from '../../core/eventSink';
-import { RemotePaneClient, RemotePaneClientController } from './remotePaneClient';
+import { RemotePaneClient, RemotePaneClientController, setLinkTokenRenewer } from './remotePaneClient';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { hashRemoteDaemonToken } from '../auth';
@@ -31,6 +31,8 @@ interface TestRemoteServer {
   /** Answer every invoke that arrives from now on with a 401, at once. */
   rejectCredentials(): void;
   acceptCredentials(): void;
+  /** From now on take only this token, as a computer that replaced its link tokens. */
+  acceptOnly(token: string): void;
   /** Say in the ready event that this host runs a write once per request id, as P1 hosts do. */
   deduplicateRequestIds(): void;
   /** Every invoke received, in order, with its request id. */
@@ -444,6 +446,45 @@ describe('RemotePaneClient', () => {
     expect(connectionStates[firstErrorIndex].errorMessage).toContain('Could not reconnect');
 
     await client.disconnect();
+  });
+
+  it('gets a new token by itself from a linked computer that replaced its tokens, and goes on', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const asked: string[] = [];
+    setLinkTokenRenewer(async (computerId) => { asked.push(computerId); return 'renewed-token'; });
+    try {
+      const client = new RemotePaneClient({
+        id: 'linked', label: 'Studio Mac', baseUrl: server.baseUrl, token: 'old-token', transport: 'http+sse',
+        relay: { computerId: 'studio', fingerprint: 'unused-over-http' },
+      });
+      await client.connect({ retryOnInitialFailure: false });
+      server.acceptOnly('renewed-token');
+
+      await expect(Promise.all([client.invoke('sessions:get-all', []), client.invoke('config:get', [])])).resolves.toHaveLength(2);
+      // One renewal for both requests, and the new token from then on.
+      expect(asked).toEqual(['studio']);
+      expect(server.getLastInvokeAuth()).toBe('Bearer renewed-token');
+      expect(client.profile.token).toBe('renewed-token');
+      await client.disconnect();
+    } finally {
+      setLinkTokenRenewer(null);
+    }
+  });
+
+  it('says the credentials were refused when the linked computer gives no new token, or the route is not a link', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    setLinkTokenRenewer(async () => null);
+    try {
+      const linked = new RemotePaneClient({ id: 'linked', label: 'Studio Mac', baseUrl: server.baseUrl, token: 'old-token', transport: 'http+sse', relay: { computerId: 'studio', fingerprint: 'unused-over-http' } });
+      await linked.connect({ retryOnInitialFailure: false });
+      server.acceptOnly('renewed-token');
+      await expect(linked.invoke('sessions:get-all', [])).rejects.toMatchObject({ code: 'ERR_REMOTE_AUTH' });
+      await linked.disconnect();
+    } finally {
+      setLinkTokenRenewer(null);
+    }
   });
 
   it('never gives up on a computer reached through a relay, and reconnects when it answers again', async () => {
@@ -1731,6 +1772,7 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
   let proxyMisses = 0;
   let invokeDelayMs = 0;
   let rejectsCredentials = false;
+  let onlyToken: string | undefined;
   let invokeCount = 0;
   let deduplicates = false;
   const invokes: Array<{ channel: string; args: JsonValue[]; requestId?: string }> = [];
@@ -1746,7 +1788,7 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
       lastInvokeAuth = request.headers.authorization;
       invokeCount += 1;
       lastInvokeBody = await readRequestBody(request);
-      if (rejectsCredentials) {
+      if (rejectsCredentials || (onlyToken !== undefined && request.headers.authorization !== `Bearer ${onlyToken}`)) {
         response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify({ ok: false, error: { message: 'Unauthorized' } }));
         return;
@@ -1845,6 +1887,7 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
     delayInvoke(ms: number) { invokeDelayMs = ms; },
     rejectCredentials() { rejectsCredentials = true; },
     acceptCredentials() { rejectsCredentials = false; },
+    acceptOnly(token) { onlyToken = token; },
     deduplicateRequestIds() { deduplicates = true; },
     getInvokes() { return invokes; },
     getApplied() { return applied; },

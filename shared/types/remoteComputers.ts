@@ -379,9 +379,22 @@ export function allRouteProfiles(computers: readonly RemoteComputer[]): RemotePa
   return computers.flatMap((computer) => computer.routes.map((route) => routeProfile(computer, route)));
 }
 
-/** The route a computer is tried on first: its first. */
+/**
+ * A route pinned to a computer's relay key with no token left: this computer isn't linked with it, and
+ * the route only keeps which computer "This is my computer" was turned off for. Nothing connects over it.
+ */
+export function isUnlinkedRoute(route: Pick<ComputerRoute, 'relay' | 'token'>): boolean {
+  return route.relay !== undefined && route.token === '';
+}
+
+/** The routes a computer can be reached on; none for one that only stays listed because it is turned off. */
+export function usableRoutes(computer: Pick<RemoteComputer, 'routes'>): ComputerRoute[] {
+  return computer.routes.filter((route) => !isUnlinkedRoute(route));
+}
+
+/** The route a computer is tried on first: its first usable one. */
 export function primaryProfile(computer: RemoteComputer): RemotePaneConnectionProfile {
-  return routeProfile(computer, computer.routes[0]);
+  return routeProfile(computer, usableRoutes(computer)[0] ?? computer.routes[0]);
 }
 
 /** Lowercased, without `.local`, `.` parts after the first label, or spaces: how a relay name and a Tailscale name compare. */
@@ -568,7 +581,9 @@ export function applyRoutesReport(
   const takenNames = provedYours ? new Set<string>() : new Set(computers
     .filter((candidate) => candidate.id !== computerId && !(confirmed && candidate === holder))
     .flatMap((candidate) => candidate.routes.flatMap((route) => (route.tailnetMachine && route.tailnetDomain ? [tailnetKey(route.tailnetMachine, route.tailnetDomain)] : []))));
-  const found = foundRoutes(report, via.token).filter((route) => (proven || pinned(route, computer))
+  // A computer that isn't linked any more gets no relay credential back from a report over another route.
+  const unlinked = computer.routes.some(isUnlinkedRoute);
+  const found = foundRoutes(report, via.token).filter((route) => (proven || (pinned(route, computer) && !(unlinked && route.relay)))
     && !(route.tailnetMachine && route.tailnetDomain && takenNames.has(tailnetKey(route.tailnetMachine, route.tailnetDomain))));
   if (computer.machineId && computer.machineId !== report.machineId && (!holder || confirmed)) {
     const remaining = computers.map((candidate) => (candidate.id === computerId
@@ -585,7 +600,7 @@ export function applyRoutesReport(
   if (report.os) updated.os = report.os;
   // Another saved record with this install id and the key this route just checked is the same computer: fold it in.
   const twin = confirmed ? holder : undefined;
-  if (twin) updated.routes = withRoutes(updated.routes, twin.routes);
+  if (twin) updated.routes = withRoutes(updated.routes, usableRoutes(twin));
   const folded = twin?.mineOverride === false ? turnedOff(updated) : updated;
   const ownNames = new Set(provedYours ? found.flatMap((route) => (route.tailnetMachine && route.tailnetDomain ? [tailnetKey(route.tailnetMachine, route.tailnetDomain)] : [])) : []);
   // Another record's route under one of those names that a host reported (`found`) was a claim, and goes. A route
