@@ -3,7 +3,7 @@ import { sessionRuntimePath, sessionWSLContext } from './sessionRuntime';
 import { escapeForBash, windowsPathToWSLMount } from '../utils/wslUtils';
 import { validateCustomCommandResume, customResumeAgentType, effectiveCustomResume, reportedSessionIdLinePattern, AGENT_FARM_HOST_ENV } from '../../../shared/types/customCommandResume';
 import { prepareSessionWorkspace, sessionGitCeiling } from './sessionWorkspace';
-import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { readSessionForLaunch } from './orchestrationSessionStore';
 import { terminalSnapshot, withSnapshotEnv } from './agentFarm/sessionSnapshot';
 import { profilesOn } from './agentFarm/profilesFeature';
 import { getAppDirectory, PANE_INSTANCE_ENV, paneInstanceTag } from '../utils/appDirectory';
@@ -2342,8 +2342,7 @@ export class TerminalPanelManager extends EventEmitter {
     let sessionRuntimeRc: string | undefined;
     let claudeTrustFolder: string | undefined;
     if (sessionState.orchestrationSessionId) {
-      const record = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'))
-        .read().sessions.find(item => item.id === sessionState.orchestrationSessionId);
+      const record = readSessionForLaunch(sessionState.orchestrationSessionId);
       cwd = prepareSessionWorkspace(sessionState.orchestrationSessionId, record?.profile ?? sessionState.orchestrationProfile, record);
       if (record?.runtime === 'wsl') {
         if (process.platform !== 'win32') throw new Error('WSL Sessions require Windows');

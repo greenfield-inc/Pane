@@ -1,0 +1,18 @@
+# From Home, opens Panes and repositories through the machine menu.
+appId: com.dcouple.pane.mobile
+---
+- tapOn:
+    id: home-machines
+- extendedWaitUntil:
+    visible:
+      id: open-panes
+    timeout: 10000
+# The sheet slides up to its detent; tapping mid-slide hits the wrong row.
+- waitForAnimationToEnd
+- tapOn:
+    id: open-panes
+- extendedWaitUntil:
+    visible:
+      id: panes-search
+    timeout: 10000
+- waitForAnimationToEnd

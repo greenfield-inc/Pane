@@ -5,8 +5,7 @@ name: Sign in and sign out
 ---
 - runFlow: subflows/launch-dev-client.yaml
 - runFlow: subflows/sign-in.yaml
-- tapOn:
-    id: open-settings
+- runFlow: subflows/open-settings.yaml
 - extendedWaitUntil:
     visible:
       id: connection-status-connected

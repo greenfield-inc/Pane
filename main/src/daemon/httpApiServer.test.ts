@@ -1581,6 +1581,14 @@ describe('writes carrying a request id', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 
+  it('gives the first answer to a repeat on another channel, which is how a phone finds a Session whose answer it lost', async () => {
+    const { server, run, send } = await startWithWrite(async () => 'made');
+    await send('phone:1');
+    await expect(requestJson(server, 'POST', '/invoke', { channel: 'orchestration-sessions:list', args: [], requestId: 'phone:1' }, 'secret-token'))
+      .resolves.toEqual({ statusCode: 200, body: { ok: true, result: 'made' } });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('makes a repeat that arrives while the first still runs wait for its answer', async () => {
     let finish!: () => void;
     const { run, send } = await startWithWrite(() => new Promise((resolve) => { finish = () => resolve('done'); }));

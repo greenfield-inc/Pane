@@ -1,7 +1,7 @@
 import type { AgentState } from '@shared/types/agentStatus';
 import type { NotifyAnswer, NotifyItem, NotifyRemoteCommand, NotifyReply, NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationPaneOverview, OrchestrationSessionOverview, OrchestrationSessionRecord, OrchestrationSessionView } from '@shared/types/orchestrationSession';
-import type { PaneChatAgent } from '@shared/types/paneChat';
+import type { OrchestrationPaneOverview, OrchestrationSessionCreateInput, OrchestrationSessionOverview, OrchestrationSessionRecord, OrchestrationSessionView } from '@shared/types/orchestrationSession';
+import { promptForAgent, type PaneChatAgent } from '@shared/types/paneChat';
 import type { SessionPanelLayout, TerminalPausedMark, ToolPanel } from '@shared/types/panels';
 import type { RemotePwaAffordances, RemotePwaTerminalShortcut } from '@shared/types/remoteDaemon';
 import type { RunpanePaneCreateRequest, RunpanePaneCreateResult, RunpanePauseResult, RunpanePauseScope, RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
@@ -10,7 +10,8 @@ import type { JsonValue } from '@shared/validation/boundaryDecoder';
 import { DemoAutopilot, demoAutopilotItems } from './demoAutopilot';
 import { demoChanges, demoFileDiff, demoFileText, demoFolder, demoLogs, demoSearch } from './demoFiles';
 import { demoPageHtml } from './demoPages';
-import { DEMO_PANES, DEMO_PROJECTS, DEMO_SESSION, DEMO_SESSION_BOARD, DEMO_SESSION_PAGES, demoMachines, demoNotifyItems, demoReply, shellScreen, type DemoPaneSeed, type DemoTool } from './demoData';
+import { demoSessionFiles } from './demoSessionFiles';
+import { DEMO_PANES, DEMO_PROJECTS, DEMO_SESSION, DEMO_SESSION_BOARD, DEMO_SESSION_PAGES, demoMachines, demoNotifyItems, demoProfiles, demoReply, shellScreen, type DemoPaneSeed, type DemoTool } from './demoData';
 
 type Listener = (channel: string, args: JsonValue[]) => void;
 
@@ -150,8 +151,14 @@ export class DemoWorkspace {
       case 'notify:remote-command': return this.notifyCommand(first as NotifyRemoteCommand);
       case 'orchestration-sessions:list': return toJson({ sessions: this.sessions.map(session => ({ ...session, paused: this.sessionMark(session), openedAt: openedAt(this.pane(session.internalSessionId)) })) });
       case 'orchestration-sessions:get': return toJson(this.sessionView(this.session(first)));
+      case 'orchestration-sessions:files': {
+        const session = this.session(first);
+        return toJson({ files: session.id === DEMO_SESSION.id ? demoSessionFiles(session.id, this.notify, this.startedAt, DEMO_PROFILE_LABEL, session.internalSessionId) : [] });
+      }
       case 'orchestration-sessions:overview': return toJson(this.sessionOverview(this.session(first)));
-      case 'orchestration-sessions:create': return toJson(this.createSession(first as { name?: string; agent?: PaneChatAgent; isPinned?: boolean }));
+      case 'orchestration-sessions:create': return toJson(this.createSession(first as Partial<OrchestrationSessionCreateInput>));
+      case 'orchestration-sessions:runtimes': return { distributions: [], promptAtLaunch: true };
+      case 'chat-tab:profiles': return toJson(demoProfiles());
       case 'orchestration-sessions:update': {
         const session = this.session(first);
         Object.assign(session, second as Partial<Pick<OrchestrationSessionRecord, 'isPinned' | 'archived'>>, { updatedAt: new Date().toISOString(), revision: session.revision + 1 });
@@ -647,13 +654,15 @@ export class DemoWorkspace {
     return new Date(this.startedAt - minutes * MINUTE).toISOString();
   }
 
-  private createSession(input: { name?: string; agent?: PaneChatAgent; isPinned?: boolean }): OrchestrationSessionView<{ id: string; name: string }> {
+  private createSession(input: Partial<OrchestrationSessionCreateInput>): OrchestrationSessionView<{ id: string; name: string }> {
     const id = `__orchestration_session_demo-${Date.now()}__`;
     const session = this.sessionRecord(id, input.name?.trim() || 'New Session', input.agent ?? 'claude', {
+      ...(input.agentProfile ? { agentProfile: { ref: input.agentProfile, hash: 'demo' } } : null), goal: input.goal,
       isPinned: input.isPinned ?? false, associations: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
     });
     this.sessions.push(session);
-    this.panes.push(this.sessionPane(session, '\x1b[1m>\x1b[0m '));
+    const message = input.openingPrompt ? `${promptForAgent(input.openingPrompt).replace(/\n/g, '\r\n')}\r\n\r\n` : '';
+    this.panes.push(this.sessionPane(session, `\x1b[1m>\x1b[0m ${message}`));
     this.emit('orchestration-sessions:changed', { sessionId: id });
     return this.sessionView(session);
   }

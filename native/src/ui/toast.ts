@@ -56,10 +56,12 @@ interface ToastState {
 export const useToastStore = create<ToastState>(() => ({ queue: [] }));
 let lastToast = 0;
 
-/** Shows a toast: a note at once, a failure after the failures already waiting to be read. */
-export function showToast(toast: Toast): void {
+/** Shows a toast: a note at once, a failure after the failures already waiting to be read. Returns its id, for `dismissToast`. */
+export function showToast(toast: Toast): number {
   lastToast += 1;
-  useToastStore.setState(state => ({ queue: toastsAfter(state.queue, { ...toast, id: lastToast }) }));
+  const id = lastToast;
+  useToastStore.setState(state => ({ queue: toastsAfter(state.queue, { ...toast, id }) }));
+  return id;
 }
 
 /** Takes one toast out of the line: the next one shows. */

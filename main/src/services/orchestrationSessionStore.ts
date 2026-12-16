@@ -1,3 +1,5 @@
+import { getAppDirectory } from '../utils/appDirectory';
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { customCommandResumeSchema } from '../../../shared/types/customCommandResume';
 import { sessionAgentProfileSchema } from '../../../shared/types/agentFarmProfiles';
 import fs from 'fs';
@@ -137,6 +139,7 @@ const sessionSchema = boundary.object({
   resume: boundary.optional(boundary.nonEmptyString),
   openingPrompt: boundary.optional(boundary.nonEmptyString),
   profile: boundary.optional(boundary.string),
+  instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   agentProfile: boundary.optional(sessionAgentProfileSchema),
   startedThrough: boundary.optional(boundary.enumeration('agent-farm', 'direct')),
   agentFarmSnapshot: boundary.optional(SNAPSHOT_PATH),
@@ -181,6 +184,12 @@ export interface OrchestrationSessionMembership {
   agentPanelId: string | null;
   panelIds: string[];
   associations: Array<{ paneId: string; panelIds: string[]; machine?: OrchestrationAssociation['machine'] }>;
+}
+
+// Both terminal and chat restarts can bypass the Session manager's open path.
+export function readSessionForLaunch(id: string): OrchestrationSessionRecord | undefined {
+  return new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json'))
+    .read().sessions.find(session => session.id === id);
 }
 
 export class OrchestrationSessionStore {
@@ -445,6 +454,7 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
     problems.push(`${label}: dropped the WSL distribution of a native Session`);
     delete fields.wslDistribution;
   }
+  if (fields.instructionMode !== undefined && !decodes(fields.instructionMode, boundary.enumeration(...SESSION_INSTRUCTION_MODES), `${label} instruction mode`, problems)) delete fields.instructionMode;
   // A Session whose profile can't be read starts its agent directly, as before T-63, rather than being dropped.
   if (fields.agentProfile !== undefined && !decodes(fields.agentProfile, sessionAgentProfileSchema, `${label} agent profile`, problems)) delete fields.agentProfile;
   // A snapshot path that can't be read is dropped: the Session runs as one from before T-110 until its next Reload.

@@ -21,7 +21,9 @@ import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
+import { AnsweringProvider } from '../approvals/Answering';
 import { SessionApprovalMentions } from '../approvals/ApprovalMentions';
+import { SessionApprovalsTab } from '../approvals/SessionApprovalsTab';
 import { SessionApprovalsPill } from '../approvals/SessionApprovalsPill';
 import { BrowserTab } from '../browser/BrowserTab';
 import { DeviceTab } from '../device/DeviceTab';
@@ -43,9 +45,14 @@ import { useOpenedOnPhone } from '../home/useOpenedOnPhone';
 import { othersOwnBack, useOwnsBack } from '../app/backOwner';
 import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
 import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
+import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
+import { useSessionFiles, useSessionFilesLive } from '../sessionFiles/hooks';
+import { SessionTopBar } from '../sessions/SessionTopBar';
 import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
 import { ChatTabBody } from '../chatTab/ChatTabBody';
+import { copyLastReply } from '../chatTab/messageMenu';
+import { chatTabViewerFor } from '../chatTab/useChatTab';
 import { LinkPane } from '../links/LinkMenu';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { discardReceived, newReceivedFile } from '../receive/discard';
@@ -70,7 +77,7 @@ import { controllerLayout } from './controllerLayout';
 import { useControllerShown } from './controllerPreference';
 import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
-import { followsHost, overviewSessionId, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
@@ -97,17 +104,20 @@ const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:
  * A pane's tabs, laid out like the web app on a phone: the host bar and tabs
  * on top, then the open tab. A terminal shows xterm with the composer box
  * below; other tabs get a view for their type. With a `session`, it shows
- * that Session's workspace pane, its agent chat first, with its waiting
- * approvals a tap away in the top bar. The approval screen passes its own
+ * that Session's workspace pane, its agent chat first: on a phone under its own
+ * header (`SessionTopBar`: Chat, Files, Approvals and a menu with the rest), and beside
+ * the docked Home in the strip, Files among its tabs, with its waiting approvals a tap away in the top
+ * bar. The approval screen passes its own
  * `topBar` and its own tabs (`leading`), which open first; beside the docked
- * Home, where two columns fit, its tab shows on the right of the chat.
+ * Home, where two columns fit, its tab shows on the right of the chat. On a
+ * phone's width that tab shows alone.
  */
 export function TerminalScreen({ paneId, session, topBar, leading }: {
   paneId: string;
   session?: OrchestrationSessionView;
   /** Replaces the host bar. */
   topBar?: ReactNode;
-  leading?: LeadingTabs;
+  leading?: OwnTab;
 }) {
   // The split lives in the route, so a fold that recreates the app reopens it as it was: `beside` is
   // the right tab ('' for none), `focus` the focused side, `mirrored` the desktop split last shown.
@@ -135,6 +145,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // The desktop's split, which a wide phone mirrors; the phone never writes it.
   const hostLayout = useInvokeQuery<SessionPanelLayout | null>('panels:get-layout', [paneId], { enabled: !leading });
   const wide = useWideLayout(state => state.wide);
+  // On a phone's width a screen's own tab shows alone, with no tabs to pick: the same tree as beside
+  // the docked Home, so a fold keeps what it holds (an approval's open part, question and typing).
+  const ownOnly = leading !== undefined && !wide;
   const [contentWidth, setContentWidth] = useState(0);
   const resumePanel = useInvokeMutation<[{ panelId: string }]>('runpane:panels:resume', { invalidates: ['panels:list'] });
   const resume = (tab: ToolPanel) => resumePanel.mutate([{ panelId: tab.id }], {
@@ -159,7 +172,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }), [client, paneId, profile.id, queryClient]);
 
   // Watching a pane counts as seeing it: clear its Ready badge on the way in
-  // and out, however the screen was opened (list, notification or link).
+  // and out, however the screen was opened (list, notification or link). An approval that shows
+  // alone hides the Pane, so nothing there was seen.
   const markSeen = useMarkPaneSeen();
   // The host keeps when it was last opened, on any device: Home's Recent lists by it. A Session's
   // view is its chat Pane's, which the Sessions list reports as the Session's `openedAt`. The phone
@@ -173,19 +187,30 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     void clearPaneNotifications(paneId);
   });
   useEffect(() => {
+    if (ownOnly) return undefined;
     markThisPaneSeen();
     return () => markThisPaneSeen();
-  }, [paneId]);
+  }, [paneId, ownOnly]);
   // An agent that finishes while its Pane is on screen was seen finishing, so Home beside it never marks it Ready.
   const focused = useIsFocused();
-  const finishedUnseen = focused && Boolean(statuses.data?.unseen[paneId]);
+  const finishedUnseen = focused && !ownOnly && Boolean(statuses.data?.unseen[paneId]);
   useEffect(() => {
     if (finishedUnseen) markSeen(paneId);
   }, [finishedUnseen, paneId]);
 
   const strip = stripPanels(panelList.data ?? [], readOnly);
-  const panels = session ? sessionWorkspacePanels(session, strip) : strip;
-  const leadingTab = leading?.tabs.find(tab => tab.id === (panelId ?? leading.tabs[0]?.id));
+  // A phone shows a Session as its chat, files and approvals; its other tabs open from the header's menu.
+  const phoneSession = leading || wide ? undefined : session;
+  const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
+  // Alone, nothing shows the Session's files, so their list isn't read.
+  const filesOf = ownOnly ? undefined : session?.session.id;
+  useSessionFilesLive(filesOf, focused);
+  const files = useSessionFiles(filesOf);
+  const filesTab = session && !leading && !files.hidden ? sessionFilesPanel(session) : undefined;
+  const workspace = session ? sessionWorkspacePanels(session, strip) : strip;
+  // Beside the docked Home, Files follows the chat and the Overview in the strip.
+  const panels = approvalsTab ? [...workspace, ...(filesTab ? [filesTab] : []), approvalsTab] : filesTab ? workspace.toSpliced(2, 0, filesTab) : workspace;
+  const leadingTab = leading && (ownOnly || (panelId ?? leading.tab.id) === leading.tab.id) ? leading.tab : undefined;
   const panel = leadingTab ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
   // A second tab beside the route's one. Two columns show when the content is wide enough;
   // otherwise the focused side's tab shows alone, and the split comes back when there is room.
@@ -255,7 +280,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const mirror = splitFromLayout(hostLayout.data, new Set(panels.map(candidate => candidate.id)));
   const mirrorKey = mirror ? `${mirror.left}|${mirror.right}|${mirror.focus}` : null;
   const followMirror = useEffectEvent(() => {
-    if (leading || mirrorKey === (mirrored || null)) return;
+    // A Session on a phone opens on its chat, wherever the desktop's split has its focus.
+    if (leading || phoneSession || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
     namedAtOpen.current = undefined;
     if (mirror && named) {
@@ -268,12 +294,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
   useEffect(() => {
     followMirror();
-  }, [mirrorKey]);
+  }, [mirrorKey, phoneSession !== undefined]);
   const followed = follow ? panels.find(candidate => candidate.id === follow.panelId) : undefined;
   useEffect(() => {
     if (!followed || !follow) return;
-    // Reading the screen's own tab (an approval), the phone stays put.
-    if (followsHost(followed) && !leadingTab) {
+    // Reading the screen's own tab (an approval, a Session's files or approvals) or a file over it, the phone stays put:
+    // Open on Mac must not move the place Back returns to.
+    const reading = leadingTab || (focusedPanel && (focusedPanel.id === approvalsTab?.id || focusedPanel.id === filesTab?.id)) || useWideLayout.getState().open?.pathname === '/viewer';
+    if (followsHost(followed) && !reading) {
       const next = followOpen(split, followed.id, follow.placement, columnOf(followed));
       // Expanded, a tab opened beside the left one is shown: its column is the one drawn.
       if (next.right === followed.id) pickedSide.current = null;
@@ -320,6 +348,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     return () => back.remove();
   }, [backShrinks, setExpanded]);
   const terminalActive = focusedPanel !== null && tabView(focusedPanel) === 'terminal' && !pausedMarkOf(focusedPanel);
+  const chatId = focusedPanel !== null && tabView(focusedPanel) === 'chat' ? focusedPanel.id : undefined;
+  const onCopyReply = chatId ? () => void copyLastReply(chatTabViewerFor(profile.id, chatId, client)) : undefined;
   const title = session ? session.session.name || 'Untitled' : pane.data?.name ?? '';
 
   // Clear scrollback sits in the bar above the focused terminal, which owns it.
@@ -342,8 +372,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const picked = selectTab(split, next.id, columnOf(next));
     pickedSide.current = picked.focus;
     applySplit(picked);
-    // The Overview is drawn here: the host has no tab to bring forward.
-    if (tabView(next) === 'overview') return;
+    // The Overview, Files and Approvals are drawn here: the host has no tab to bring forward.
+    if (isOwnTab(next)) return;
     // The phone shows the tab either way; only the computer's own refusal is worth an alert.
     setActive.mutate([paneId, next.id], {
       onError: error => { if (tabSwitchRefused(error, client.getState().status)) toastFailure(`${profile.label} didn’t switch to “${next.title}”`, error); },
@@ -376,7 +406,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   };
   // L1 and R1 step through the strip in order, a screen's own tabs (an approval) first; L1+R1 moves to the other column.
   const stepTab = (by: 1 | -1) => {
-    const ids = [...(leading?.tabs.map(tab => tab.id) ?? []), ...panels.map(tab => tab.id)];
+    const ids = [...(leading ? [leading.tab.id] : []), ...panels.map(tab => tab.id)];
     const at = ids.indexOf(leadingTab?.id ?? focusedPanel?.id ?? '');
     const next = ids[(Math.max(at, 0) + by + ids.length) % ids.length];
     const nextPanel = panels.find(tab => tab.id === next);
@@ -391,6 +421,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       navigation.setParams({ focus: split.focus === 'left' ? 'right' : 'left' });
     },
   }, focused);
+  const addTab = readOnly ? undefined : () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } });
   const columnProps = {
     paneId,
     title,
@@ -405,50 +436,62 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     onTerminalPans: setTerminalPans,
   };
 
-  // The footer floats over the one tab that leaves room for it (the approval's card scrolls on under
-  // its glass); under any other (an Explainer, a file, a page) it sits below the body, in flow.
-  const floats = leadingTab !== undefined && leadingTab.id === leading?.footerFloatsOver;
-  const footerOver = floats && leading?.footer ? <View pointerEvents="box-none" style={styles.footer}>{leading.footer}</View> : null;
-  const footerUnder = !floats && leading?.footer ? leading.footer : null;
-  const footerInColumn = floats ? footerOver : footerUnder;
-
   return (
     <ColumnActive value={focused}>
     <ShareDestination value={session?.session.id ?? paneId}>
-    <MentionsOf sessionId={session?.session.id}>
+    <AnsweringProvider>
+    <SessionApprovalMentions sessionId={session?.session.id}>
     <KeyboardAvoider
       testID="pane-detail-screen"
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
-      // The page and its wash: the header and the tabs sit on it, the terminal is a solid block.
-      style={[styles.fill, pageStyle(theme.colors, true)]}
+      // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
+      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true)]}
     >
-      {/* A terminal drawn at another screen's size pans sideways, and a screen's own tabs can take a sideways flick (an approval's card), so swipe-back there starts from the left edge only. */}
-      <Stack.Screen options={{ fullScreenGestureEnabled: !(terminalPans && terminalActive) && !(leadingTab && leading?.edgeBack) }} />
-      {topBar ?? (
+      {/* A terminal drawn at another screen's size pans sideways, so swipe-back there starts from the left edge only. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: !(terminalPans && terminalActive) }} />
+      {topBar ?? (phoneSession ? (
+        <SessionTopBar
+          sessionId={phoneSession.session.id}
+          segment={focusedPanel?.id === phoneSession.panel.id ? 'chat' : filesTab && focusedPanel?.id === filesTab.id ? 'files' : focusedPanel?.id === approvalsTab?.id ? 'approvals' : null}
+          onSegment={segment => {
+            const picked = { chat: phoneSession.panel, files: filesTab, approvals: approvalsTab }[segment];
+            const next = panels.find(tab => tab.id === picked?.id);
+            if (next) selectPanel(next);
+          }}
+          tabs={workspace.filter(tab => tab.id !== phoneSession.panel.id)}
+          openTab={workspace.find(tab => tab.id === focusedPanel?.id && tab.id !== phoneSession.panel.id)}
+          onOpenTab={selectPanel}
+          onTabOptions={readOnly ? undefined : closePanel}
+          onAdd={addTab}
+          onCopyReply={onCopyReply}
+          onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+        />
+      ) : (
         <TerminalTopBar
           paneName={title}
+          onCopyReply={onCopyReply}
           onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
           trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
         />
-      )}
+      ))}
       {/* An approval's layout is final once the tabs and the tab body stop moving (perf marks). */}
-      <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
+      {phoneSession || ownOnly ? null : <View onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `tabs=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
         {/* Tab lists of recent Panes are kept on the phone, so this skeleton shows only for a Pane never opened here. */}
         <SkeletonSwap loading={!leading && panelList.isPending && panels.length === 0} skeleton={<PanelTabsSkeleton />}>
         <PanelTabs
           panels={panels}
           chatId={session?.panel.id}
           selectedId={leadingTab?.id ?? focusedPanel?.id ?? null}
-          leading={leading?.tabs}
-          onSelectLeading={id => navigation.setParams({ panelId: id })}
+          leading={leading?.tab}
+          onSelectLeading={() => navigation.setParams({ panelId: leading?.tab.id })}
           onSelect={selectPanel}
-          onAdd={readOnly ? undefined : () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } })}
+          onAdd={addTab}
           onClose={readOnly ? undefined : closePanel}
           sidePanel={sidePanel.offered ? { expanded: sidePanel.expanded, onToggle: toggleSidePanel } : undefined}
         />
         </SkeletonSwap>
-      </View>
+      </View>}
       <View style={styles.fill} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `body=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
       {/* One row whether or not the screen's own tab shares it, so its body keeps its state through a fold. */}
       <View style={styles.row}>
@@ -507,54 +550,28 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             testID={ownSplit ? 'split-own-column' : undefined}
             style={leadingTab ? [styles.fill, ownSplit && styles.beside] : styles.hidden}
           >
-            <LeadingBodies leading={leading} selectedId={leadingTab?.id ?? null} />
-            {/* In its own column the footer (an approval's pager) stays under the tab, and the chat's box reaches the bottom. */}
-            {leadingTab && ownSplit ? footerInColumn : null}
+            {leading.body}
           </View>
         ) : null}
       </View>
-      {leadingTab && !ownSplit ? footerOver : null}
       </View>
-      {leadingTab && !ownSplit ? footerUnder : null}
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
     </KeyboardAvoider>
-    </MentionsOf>
+    </SessionApprovalMentions>
+    </AnsweringProvider>
     </ShareDestination>
     </ColumnActive>
   );
 }
 
-/** In a Session, a "Q-n" in its tabs' Markdown opens that Session's open approval. */
-function MentionsOf({ sessionId, children }: { sessionId: string | undefined; children: ReactNode }) {
-  return sessionId ? <SessionApprovalMentions sessionId={sessionId}>{children}</SessionApprovalMentions> : children;
-}
-
-/** A screen's own tabs ahead of the Pane's, picked through the `panelId` route param like the rest; the first opens when none is picked. */
-export interface LeadingTabs {
-  tabs: readonly LeadingTab[];
-  render: (id: string) => ReactNode;
-  /** Sits under these tabs' bodies, above the bottom safe area (an approval's pager island). */
-  footer?: ReactNode;
-  /** The tab whose body leaves room at its end for the footer, which floats over it there (the approval's card). */
-  footerFloatsOver?: string;
-  /** These tabs take sideways drags themselves, so the iPhone's swipe-back starts from the left edge only while one shows. */
-  edgeBack?: boolean;
-}
-
 /**
- * The bodies of a screen's own tabs. The first stays mounted, hidden while another tab shows, so
- * what was typed or picked there (an approval's answer) survives a look at another tab.
+ * A screen's own tab ahead of the Pane's (an approval), open until another is picked. Its body stays
+ * mounted, hidden while another tab shows, so what was typed there survives a look at that tab.
  */
-export function LeadingBodies({ leading, selectedId }: { leading: LeadingTabs; selectedId: string | null }) {
-  const first = leading.tabs[0];
-  const other = leading.tabs.find(tab => tab.id === selectedId && tab !== first);
-  return (
-    <>
-      {first ? <View style={first.id === selectedId ? styles.fill : styles.hidden}>{leading.render(first.id)}</View> : null}
-      {other ? <View key={other.id} style={styles.fill}>{leading.render(other.id)}</View> : null}
-    </>
-  );
+export interface OwnTab {
+  tab: LeadingTab;
+  body: ReactNode;
 }
 
 /**
@@ -665,7 +682,7 @@ function TabBody({ panel, title, panels }: { panel: ToolPanel; title: string; pa
 function TabView({ panel, title, panels }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[] }) {
   switch (tabView(panel)) {
     case 'chat':
-      return <ChatTabBody panel={panel} panels={panels} />;
+      return <ChatTabBody panel={panel} panels={panels} title={title} />;
     case 'browser':
       return <BrowserTab key={panel.id} panel={panel} />;
     case 'explorer':
@@ -680,6 +697,10 @@ function TabView({ panel, title, panels }: { panel: ToolPanel; title: string; pa
       return <LogsTab key={panel.id} panel={panel} />;
     case 'overview':
       return <SessionOverviewTab key={panel.id} sessionId={overviewSessionId(panel) ?? ''} />;
+    case 'approvals':
+      return <SessionApprovalsTab key={panel.id} sessionId={panel.id.slice(panel.id.indexOf(':') + 1)} />;
+    case 'files':
+      return <SessionFilesTab key={panel.id} sessionId={panel.id.slice(panel.id.indexOf(':') + 1)} />;
     case 'device':
       return <DeviceTab key={panel.id} panel={panel} panels={panels} />;
     default:
@@ -999,5 +1020,4 @@ const styles = StyleSheet.create({
   inputArea: { paddingHorizontal: 12, paddingTop: 6, gap: 6 },
   beside: { marginLeft: 4 },
   sizeOwner: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
-  footer: { position: 'absolute', left: 0, right: 0, bottom: 0 },
 });

@@ -69,6 +69,22 @@ describe('colours equal the desktop tokens', () => {
   });
 });
 
+it.each(THEMES)('shows a chat\'s loading bones, code and buttons against its page in %s', theme => {
+  const { chat } = phoneTheme(theme);
+  expect(contrast(chat.muted, chat.background, chat.background)).toBeGreaterThanOrEqual(1.07);
+});
+
+it.each(THEMES)('shows an approval\'s quiet buttons, notes and links against its page in %s', theme => {
+  const { colors } = phoneTheme(theme);
+  expect(contrast(colors.skeleton, colors.background, colors.background)).toBeGreaterThanOrEqual(1.07);
+});
+
+it.each(THEMES)('marks file and skill names in a sent message against its bubble in %s', theme => {
+  const { chat, colors } = phoneTheme(theme);
+  expect(contrast(chat.mark, colors.skeleton, colors.skeleton)).toBeGreaterThanOrEqual(1.2);
+  expect(contrast(chat.foreground, chat.mark, colors.skeleton)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+});
+
 describe('text colors', () => {
   it.each(THEMES)(`keeps text, secondary and muted text at ${MIN_TEXT_CONTRAST}:1 on every surface in %s`, theme => {
     const { colors, chat } = phoneTheme(theme);

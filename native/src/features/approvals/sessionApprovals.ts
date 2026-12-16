@@ -31,7 +31,7 @@ export function sessionTodoScope(todos: TodosSnapshot | undefined, sessionId: st
  * own, and those of the to-dos it requested (`todos`), which name the to-do or its hidden Session
  * and not this one.
  */
-function countsFor(item: NotifyItem, sessionId: string, todos: TodoApprovalScope): boolean {
+export function countsFor(item: NotifyItem, sessionId: string, todos: TodoApprovalScope): boolean {
   return inSession(item, sessionId) || (summaryItemId(item) !== null && inTodoScope(item, todos));
 }
 

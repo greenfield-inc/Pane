@@ -1,4 +1,5 @@
 import { STREAM_FRAME_MS } from './constants/streamCadence';
+import { replayedId } from './chatTabPresentation';
 import { switchMark } from './switchMarks';
 import type { AgentChatMessage } from './types/agentChat';
 import { applyChatTabEvent, type ChatTabClient, type ChatTabEvent, type ChatTabSend, type ChatTabTranscript, type ChatTabView } from './types/chatTab';
@@ -44,6 +45,8 @@ const FIRST_PAINT_MESSAGES = 30;
 const PRIMED_FRESH_MS = 1000;
 /** How long after a primed window paints its catch-up read runs. */
 const PRIMED_READ_DELAY_MS = 150;
+/** How long the newest messages wait for the earlier ones after the agent starts again. Later than that, those shown stay. */
+const EARLIER_WAIT_MS = 2000;
 /** Viewers with no screen open that still hold messages, the most recently closed last. */
 const closedWithMessages: ChatTabViewer[] = [];
 
@@ -64,8 +67,6 @@ export class ChatTabViewer {
   private pending: ChatTabEvent[] = [];
   /** Bumped by rebind(); replies from an older transport are dropped. */
   private transport = 0;
-  /** Bumped by attach(); reads from before a detach+reattach are dropped. */
-  private attachment = 0;
   /** Bumped by each accepted live onState view so refresh() never overwrites a newer live state. */
   private liveViewSeq = 0;
   private frame?: ReturnType<typeof setTimeout>;
@@ -228,7 +229,6 @@ export class ChatTabViewer {
   };
 
   private attach(): void {
-    this.attachment += 1;
     this.loading = undefined;
     this.resyncNeeded = false;
     this.pending = [];
@@ -268,14 +268,21 @@ export class ChatTabViewer {
         }
       }
     });
-    const reconnect = client.onReconnect?.(() => { void this.refresh(); });
+    // On opening and on a reconnect. A read still running was asked for before the close or the drop:
+    // it can lack what was said since, or never answer. Drop it and start over.
+    const readAfresh = () => {
+      this.loading = undefined;
+      this.resyncNeeded = false;
+      void this.refresh();
+    };
+    const reconnect = client.onReconnect?.(readAfresh);
     this.detach = () => { events(); states(); reconnect?.(); };
     const primed = this.primedAt !== 0 && performance.now() - this.primedAt < PRIMED_FRESH_MS;
     this.primedAt = 0;
-    if (!primed) { void this.refresh(); return; }
+    if (!primed) { readAfresh(); return; }
     // The window was read just now: it paints first, and the read that catches anything said
     // since (an event sent before this subscription) runs after that paint, not before it.
-    const later = setTimeout(() => { if (this.detach && this.chatClient === client) void this.refresh(); }, PRIMED_READ_DELAY_MS);
+    const later = setTimeout(() => { if (this.detach && this.chatClient === client) readAfresh(); }, PRIMED_READ_DELAY_MS);
     const detach = this.detach;
     this.detach = () => { clearTimeout(later); detach(); };
   }
@@ -286,11 +293,44 @@ export class ChatTabViewer {
     return this.refresh(this.chatClient.resync?.(this.panelId));
   }
 
+  /**
+   * The agent started again (a pause, a restart of the chat or the computer), so this is a new run of the
+   * conversation: the earlier messages the person had loaded are read again from it. What the host can't
+   * hand over (it has only the newest window of a stopped chat) stays as shown, where the two line up.
+   * Without one of the agent's own messages in both, it counts as another conversation, and only its
+   * newest window shows.
+   */
+  private async withEarlier(view: ChatTabView, liveAtRead: number): Promise<ChatTabView> {
+    const shown = this.state.transcript;
+    const fresh = view.transcript;
+    if (!shown || !fresh || fresh.generation === shown.generation || this.state.hasNewer || !this.detach) return view;
+    const earlier = fresh.start - shown.start;
+    const known = new Set(shown.messages.map(message => message.id).filter(replayedId));
+    if (earlier <= 0 || !fresh.messages.some(message => known.has(message.id))) return view;
+    // Until the agent is back there is only a saved copy of the newest window: what is shown stays, unless that has more.
+    if (view.status === 'starting') return fresh.start + fresh.messages.length > shown.start + shown.messages.length ? view : { ...view, transcript: shown };
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    const older = await Promise.race([
+      this.chatClient.history(this.panelId, fresh.start, earlier).catch(() => []),
+      new Promise<AgentChatMessage[]>(resolve => { waited = setTimeout(() => resolve([]), EARLIER_WAIT_MS); }),
+    ]);
+    clearTimeout(waited);
+    // Started yet again meanwhile: these can be another run's. With nothing heard since, a lower number is the host's own (Pane restarted).
+    if ((this.state.view?.generation ?? 0) > view.generation && this.liveViewSeq !== liveAtRead) return view;
+    const read = { ...fresh, start: fresh.start - older.length, messages: [...older, ...fresh.messages] };
+    const missing = read.start - shown.start;
+    const linesUp = read.messages.every((message, index) => sameRow(shown.messages.at(missing + index), message))
+      // Past the shown rows nothing is compared, so one of the agent's own must also stand at its own place.
+      && read.messages.some((message, index) => replayedId(message.id) && shown.messages.at(missing + index)?.id === message.id);
+    if (missing <= 0 || !linesUp) return { ...view, transcript: read };
+    // Pane numbers its own rows again in each run: a running chat could give a new row an id one of these has.
+    const kept = shown.messages.slice(0, missing).map(message => view.generation === 0 || replayedId(message.id) ? message : { ...message, id: `${message.id}:run-${shown.generation}` });
+    return { ...view, transcript: this.bounded({ ...read, start: shown.start, messages: [...kept, ...read.messages] }) };
+  }
+
   /** A fresh snapshot of the newest window, then any events that arrived while it loaded. */
   refresh(fetching?: Promise<void> | void): Promise<void> {
     if (this.loading) return this.loading;
-    const transport = this.transport;
-    const attachment = this.attachment;
     let liveAtRead = this.liveViewSeq;
     switchMark('chat:get:start', { panelId: this.panelId });
     // A client fetching fresher data first (`resync`): the read waits for it, and the events heard
@@ -299,10 +339,11 @@ export class ChatTabViewer {
       liveAtRead = this.liveViewSeq;
       return this.startOnRead ? this.chatClient.get(this.panelId, PAGE * 2) : this.chatClient.get(this.panelId, PAGE * 2, { start: false });
     };
-    const read = fetching ? fetching.catch(() => undefined).then(get) : get();
+    const read = (fetching ? fetching.catch(() => undefined).then(get) : get()).then(view => this.withEarlier(view, liveAtRead));
     const loading: Promise<void> = read.then(view => {
       switchMark('chat:get:end', { panelId: this.panelId, status: view.status, start: view.transcript?.start, n: view.transcript?.messages.length });
-      if (transport !== this.transport || attachment !== this.attachment) return;
+      // Dropped for a newer read (`rebind`, a reopen, a reconnect).
+      if (this.loading !== loading) return;
       const live = this.state.view;
       // A read from an older generation must not overwrite a newer live conversation; fetch the new one instead.
       if (live && view.generation < live.generation && this.liveViewSeq !== liveAtRead) {
@@ -317,9 +358,18 @@ export class ChatTabViewer {
       // A window scrolled back from the newest is never kept as the newest: the older copy is taken,
       // and read again for what it lacks.
       const shown = this.state.transcript;
-      if (transcript && shown && transcript.generation === shown.generation && transcript.revision < shown.revision) {
+      // Run 0 is every chat not started since Pane did: two of them can be different conversations.
+      if (transcript && shown && shown.generation !== 0 && transcript.generation === shown.generation && transcript.revision < shown.revision) {
         if (this.state.hasNewer) this.resyncNeeded = true;
         else transcript = shown;
+      }
+      // Older messages the person paged in stay above the fresh window where the two overlap.
+      if (transcript && shown && !this.state.hasNewer && transcript.generation === shown.generation) {
+        const above = transcript.start - shown.start;
+        const first = transcript.messages.at(0);
+        if (above > 0 && first && shown.messages.at(above)?.id === first.id) {
+          transcript = this.bounded({ ...transcript, start: shown.start, messages: [...shown.messages.slice(0, above), ...transcript.messages] });
+        }
       }
       let gap = false;
       for (const event of this.pending) {
@@ -342,7 +392,7 @@ export class ChatTabViewer {
       this.publish({ view: nextView, transcript, hasNewer: false, error: gap ? this.state.error : this.state.pendingDelivery ? this.state.error : undefined });
       if (closed && transcript) keepClosed(this);
     }).catch(error => {
-      if (transport !== this.transport || attachment !== this.attachment) return;
+      if (this.loading !== loading) return;
       this.resyncNeeded = false;
       this.setError(error instanceof Error ? error.message : String(error));
     }).finally(() => {
@@ -446,6 +496,11 @@ export class ChatTabViewer {
     removeClosed(this);
     removePrimed(this);
   }
+}
+
+/** Whether a row shown from an earlier run can be this one. Only the agent's own ids last; a row past the shown ones says nothing. */
+function sameRow(shown: AgentChatMessage | undefined, read: AgentChatMessage): boolean {
+  return !shown || shown.id === read.id || (shown.role === read.role && (read.role === 'user' || !(replayedId(shown.id) || replayedId(read.id))));
 }
 
 function withoutSuggestion(view?: ChatTabView): ChatTabView | undefined {
