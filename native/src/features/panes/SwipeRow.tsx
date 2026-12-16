@@ -10,6 +10,7 @@ import { useTheme, type ThemeColors } from '@/theme';
 import { RowShape, showActionMenu, Text } from '@/ui';
 
 import { fullSwipe, rowMenu, type SwipeRowActions } from './rowGestures';
+import { RowTouch } from './RowTouch';
 
 /** The row moves half as far as the finger, and an eighth of that past its actions. */
 const FRICTION = 2;
@@ -44,11 +45,11 @@ export function SwipeRow({ testIDPrefix, id, pinned, onTogglePinned, onArchive, 
     if (next) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   };
   return (
-    <View style={corners ? [styles.clip, corners] : [styles.clip, styles.apart, { borderRadius: theme.radius.md }]} onLayout={({ nativeEvent: { layout } }) => { rowWidth.value = layout.width; }}>
+    <RowTouch style={corners ? [styles.clip, corners] : [styles.clip, styles.apart, { borderRadius: theme.radius.md }]} onLayout={({ nativeEvent: { layout } }) => { rowWidth.value = layout.width; }}>
       <ReanimatedSwipeable
         enabled={!readOnly}
         friction={FRICTION}
-        // The screen's left edge belongs to swipe-back on pushed screens.
+        // The screen's left edge belongs to swipe-back on pushed screens. RowTouch keeps a drag there from opening the row.
         hitSlop={{ left: -24 }}
         overshootFriction={OVERSHOOT_FRICTION}
         leftThreshold={48}
@@ -102,7 +103,7 @@ export function SwipeRow({ testIDPrefix, id, pinned, onTogglePinned, onArchive, 
       >
         {children}
       </ReanimatedSwipeable>
-    </View>
+    </RowTouch>
   );
 }
 

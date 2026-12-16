@@ -31,7 +31,7 @@ function parseSection(value: string | undefined): Exclude<SidebarSection, 'pinne
 }
 
 /**
- * Sessions, Repositories or Archived from home's All panes tile, on the machine the phone is on:
+ * Sessions, Repositories or Archived from Panes and repositories, on the machine the phone is on:
  * the same rows as before, swipes included, with a + on each repository and Restore and Delete on
  * archived ones. While the machine isn't connected, the rows stay dimmed and untouchable under the
  * connection bar, as on home.

@@ -3,7 +3,7 @@ import { agentLabel } from '../../../../shared/agents';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { agentIdIcon } from '../ui/brandIconRegistry';
 import { cn } from '../../utils/cn';
-import { profileAvatar, profileDisplayName } from '../../utils/profileAvatar';
+import { profileAvatar, profileDisplayName } from '../../../../shared/profileAvatar';
 import { ensureProfilePhotos, profilePicture, useProfilesStore } from '../../stores/profilesStore';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 

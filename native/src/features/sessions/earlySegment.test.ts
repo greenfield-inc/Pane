@@ -1,0 +1,195 @@
+import { createElement, useState, type ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ToolPanel } from '@shared/types/panels';
+
+import { drawTouchable, tap } from '@/testing/touch';
+
+type Params = { sessionId: string; panelId?: string };
+type Read<T> = { data?: T; isPending?: boolean; isError?: boolean; error?: Error };
+/** What the computer has answered so far, and the screen's route. */
+const phone = vi.hoisted(() => ({
+  session: {} as Read<object>,
+  approvals: {} as Read<object>,
+  /** The phone has a list of the Session's files: without one there is no Files. */
+  files: true,
+  params: { sessionId: 's1' } as Params,
+  redraw: () => undefined as void,
+  /** The test IDs on screen now. */
+  shown: new Set<string>(),
+}));
+/** A view that says when it comes and goes. */
+const Shown = vi.hoisted(() => async () => {
+  const react = await import('react');
+  return function View(props: { testID?: string; children?: ReactNode }) {
+    const { testID } = props;
+    react.useEffect(() => {
+      if (!testID) return undefined;
+      phone.shown.add(testID);
+      return () => void phone.shown.delete(testID);
+    }, [testID]);
+    return react.createElement('RCTView', props as object);
+  };
+});
+
+vi.mock('react-native', async () => ({
+  Platform: { OS: 'ios' }, View: await Shown(), Pressable: (await import('@/testing/touch')).Pressable,
+  StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800 }),
+}));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
+vi.mock('@legendapp/list/react-native', () => ({ LegendList: () => null }));
+vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve() }));
+vi.mock('expo-router', () => ({
+  router: {},
+  useLocalSearchParams: () => phone.params,
+  useNavigation: () => ({ setParams: (params: Partial<Params>) => { phone.params = { ...phone.params, ...params }; phone.redraw(); } }),
+}));
+vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }), useReadOnlyHost: () => false, useInvokeQuery: () => ({}) }));
+vi.mock('@/theme', () => ({ withAlpha: (color: string) => color, useTheme: () => ({ colors: {}, chat: {}, terminal: {}, machine: ['blue'] }) }));
+vi.mock('@/ui', async () => {
+  const react = await import('react');
+  const View = await Shown();
+  const view = (testID: string, children?: ReactNode) => react.createElement(View, { testID }, children);
+  return {
+    BottomGap: () => null, Icon: () => null, ListRow: () => null, Text: () => null, pressedOpacity: () => 1,
+    ErrorState: ({ title }: { title: string }) => view(title), EmptyState: ({ testID }: { testID: string }) => view(testID),
+    KeyboardAvoider: ({ testID, children }: { testID: string; children: ReactNode }) => view(testID, children),
+    SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
+    // The header's Chat and Approvals are the app's own control.
+    Segments: (await import('@/ui/Segments')).Segments,
+  };
+});
+vi.mock('@/ui/Text', () => ({ Text: () => null }));
+vi.mock('@/ui/toast', () => ({ showToast: () => undefined }));
+vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined, useScreenJourney: () => undefined }));
+vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
+vi.mock('@/features/layout/wideLayout', () => ({ useAvoidsKeyboard: () => true, useShowsBack: () => false, useWideLayout: (read: (state: object) => unknown) => read({ wide: false }) }));
+vi.mock('@/features/notify/hooks', () => ({ useNotifyShared: () => phone.approvals }));
+vi.mock('@/features/home/BoardRows', async () => {
+  const react = await import('react');
+  const View = await Shown();
+  return { CardSkeleton: ({ testID }: { testID: string }) => react.createElement(View, { testID }) };
+});
+vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: () => null }));
+vi.mock('@/features/hosts/ConnectionStatus', () => ({ ConnectionBar: () => null }));
+vi.mock('@/features/hosts/ReadOnlyChip', () => ({ ReadOnlyChip: () => null }));
+vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: false }) }));
+vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
+vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({}) }));
+vi.mock('@/features/panes/usePaneActions', () => ({ usePaneActions: () => ({}) }));
+vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: () => null, useAfterSheetCloses: () => () => undefined }));
+vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
+vi.mock('@/features/app/goBack', () => ({ goBack: () => undefined }));
+vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));
+vi.mock('@/features/approvals/AnswerComposer', () => ({ AnswerComposer: () => null }));
+// The Approvals tab's guard against a tap landing on a row that just moved, and its frame for Undo.
+vi.mock('@/features/approvals/tapGuard', async () => ({ TapGuard: (await import('react')).createContext(() => 0), useTapGuard: () => () => 0 }));
+vi.mock('@/features/approvals/undoInView', async () => ({ UndoFrame: await Shown() }));
+vi.mock('@/features/approvals/SessionApprovalsPill', () => ({ openSessionApproval: () => undefined }));
+vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
+vi.mock('@/features/chatTab/ChatTabRows', () => ({ CHAT_LIST: {}, ChatRowsSkeleton: () => null }));
+vi.mock('@/features/terminal/PanelTabs', () => ({ TAB_TYPES: {} }));
+vi.mock('@/features/terminal/TerminalSkeletons', () => ({ PanelTabsSkeleton: () => null }));
+vi.mock('@/features/terminal/TerminalTopBar', () => ({ TerminalTopBar: () => null }));
+vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFiles: () => ({ files: [], hidden: !phone.files }) }));
+vi.mock('@/features/sessionFiles/SessionFilesTab', async () => {
+  const react = await import('react');
+  const View = await Shown();
+  return { SessionFilesTab: () => react.createElement(View, { testID: 'session-files' }) };
+});
+vi.mock('./hooks', () => ({ useSessionView: () => phone.session, useSessions: () => ({}), useSessionActivity: () => ({}) }));
+// The opened Session shows the tab its route names, by the rule the real screen uses.
+vi.mock('@/features/terminal/TerminalScreen', async () => {
+  const react = await import('react');
+  const { pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionWorkspacePanels, tabView } = await import('@/features/terminal/panels');
+  const View = await Shown();
+  type Session = Parameters<typeof sessionWorkspacePanels>[0];
+  return {
+    TerminalScreen: ({ session }: { session: Session }) => {
+      const panel = pickPanel([...sessionWorkspacePanels(session, []), ...(phone.files ? [sessionFilesPanel(session)] : []), sessionApprovalsPanel(session)], phone.params.panelId ?? null, undefined);
+      return react.createElement(View, { testID: `opened on ${panel ? tabView(panel) : 'nothing'}` });
+    },
+  };
+});
+const { SessionScreen } = await import('./SessionScreen');
+
+const chat: ToolPanel = { id: 'c1', sessionId: 'p1', type: 'chat', title: 'Claude', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+const opened = { data: { session: { id: 's1', panelIds: { claude: 'c1' } }, panel: chat, internalSession: { id: 'p1' } } };
+
+function Phone() {
+  const [, setDraws] = useState(0);
+  phone.redraw = () => setDraws(draws => draws + 1);
+  return createElement(SessionScreen);
+}
+const drawn = (testID: string) => phone.shown.has(testID);
+/** React draws what a press changed one step after it. */
+const settle = () => vi.advanceTimersByTimeAsync(1_000);
+const openSession = async () => { drawTouchable(createElement(Phone)); await settle(); };
+const press = async (segment: string) => { tap(`session-segment-${segment}`); await settle(); };
+const answer = async (read: Partial<Pick<typeof phone, 'session' | 'approvals'>>) => { Object.assign(phone, read); phone.redraw(); await settle(); };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  phone.shown.clear();
+  Object.assign(phone, { session: {}, approvals: { isPending: true }, files: true, params: { sessionId: 's1' } });
+});
+afterEach(() => vi.useRealTimers());
+
+describe('a press on a Session’s header before the Session is read', () => {
+  it('shows Approvals at once, loading, and the Session then opens on it', async () => {
+    await openSession();
+    expect(drawn('session-chat-skeleton')).toBe(true);
+    await press('approvals');
+    expect(drawn('session-approvals-skeleton')).toBe(true);
+    expect(drawn('session-chat-skeleton')).toBe(false);
+    await answer({ session: opened });
+    expect(drawn('opened on approvals')).toBe(true);
+  });
+
+  it.each([
+    { state: 'empty', approvals: { data: { items: [], answered: [] } }, shows: 'session-approvals-empty' },
+    { state: 'unreadable', approvals: { isError: true, error: new Error('offline') }, shows: 'Couldn’t read Approvals' },
+  ])('shows Approvals $state while the Session still loads', async ({ approvals, shows }) => {
+    phone.approvals = approvals;
+    await openSession();
+    await press('approvals');
+    expect(drawn(shows)).toBe(true);
+  });
+
+  it('shows Files at once, and the Session then opens on it', async () => {
+    await openSession();
+    await press('files');
+    expect(drawn('session-files')).toBe(true);
+    expect(drawn('session-chat-skeleton')).toBe(false);
+    await answer({ session: opened });
+    expect(drawn('opened on files')).toBe(true);
+  });
+
+  it('shows the chat where the route names Files and the phone has no list of them', async () => {
+    phone.files = false;
+    phone.params = { sessionId: 's1', panelId: 'session-files:s1' };
+    await openSession();
+    expect(drawn('session-files')).toBe(false);
+    expect(drawn('session-chat-skeleton')).toBe(true);
+  });
+
+  it('goes back to the chat, which the Session then opens on', async () => {
+    await openSession();
+    await press('approvals');
+    expect(drawn('session-chat-skeleton')).toBe(false);
+    await press('chat');
+    expect(drawn('session-chat-skeleton')).toBe(true);
+    await answer({ session: opened });
+    expect(drawn('opened on chat')).toBe(true);
+  });
+
+  it('switches as well when the Session couldn’t be read', async () => {
+    phone.session = { isError: true, error: new Error('offline') };
+    await openSession();
+    expect(drawn('Couldn’t open the Session')).toBe(true);
+    await press('approvals');
+    expect(drawn('session-approvals-skeleton')).toBe(true);
+    await press('chat');
+    expect(drawn('Couldn’t open the Session')).toBe(true);
+  });
+});
