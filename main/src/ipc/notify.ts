@@ -12,6 +12,7 @@ import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
+import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { submitOnlyToAgent } from './runpane';
@@ -66,11 +67,12 @@ const linkInputSchema = boundary.object({
   panel: boundary.optional(boundary.string),
   pane: boundary.optional(boundary.string),
 });
+const linkAddedFields = { addedBy: boundary.optional(boundary.string), addedAt: boundary.optional(boundary.number) };
 const linkSchema = boundary.union(
   // First: a tab link carries a url too, which is all an older Pane reads of it.
   boundary.object({ label: boundary.nonEmptyString, panel: boundary.nonEmptyString, pane: boundary.nonEmptyString, url: boundary.nonEmptyString, main: boundary.optional(boundary.boolean) }),
-  boundary.object({ label: boundary.nonEmptyString, path: boundary.nonEmptyString }),
-  boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString }),
+  boundary.object({ label: boundary.nonEmptyString, path: boundary.nonEmptyString, machine: boundary.optional(boundary.string), ...linkAddedFields }),
+  boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString, ...linkAddedFields }),
   boundary.object({ label: boundary.nonEmptyString, approval: boundary.nonEmptyString }),
 );
 const choiceSchema = boundary.object({
@@ -78,6 +80,8 @@ const choiceSchema = boundary.object({
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
   was: boundary.optional(boundary.string),
 });
 /** The agent's small text (D-28); its limits are checked in compactCheck.ts, with the reason. */
@@ -141,8 +145,10 @@ const answerSchema = boundary.union(
   }),
   boundary.object({ text: boundary.string }),
 );
+/** A pick or typed words for each question: only as an answer, which names the version they were typed on. */
+const questionAnswersSchema = boundary.object({ answers: boundary.array(boundary.object({ pick: boundary.optional(boundary.string), words: boundary.optional(boundary.string) })) });
 /** `version`: the item's version on the screen that answered; absent from a sender that predates it. */
-const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema, version: boundary.optional(boundary.number) });
+const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: boundary.union(answerSchema, questionAnswersSchema), version: boundary.optional(boundary.number) });
 const idCommand = <const T extends string>(type: T) => boundary.object({ type: boundary.literal(type), id: boundary.nonEmptyString });
 const notifyCommandSchema = boundary.union(
   answerCommandSchema,
@@ -264,6 +270,7 @@ const notifyItemSchema = boundary.object({
   statusFile: boundary.optional(boundary.string),
   summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
   optionsOnly: boundary.optional(boundary.boolean),
+  takesQuestionWords: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
   suggestions: boundary.optional(boundary.array(boundary.string)),
@@ -350,6 +357,7 @@ const notifySharedStateSchema = boundary.object({
   hidden: boundary.array(boundary.string),
 });
 const windowSizeSchema = boundary.object({ width: boundary.number, height: boundary.number });
+const shelfRectSchema = boundary.object({ x: boundary.number, y: boundary.number, width: boundary.number, height: boundary.number });
 const panelAgentSchema = boundary.object({ agentType: boundary.optional(boundary.string) });
 
 /** What Notify reads from the app's services: the config, Panes by id, and the main window. */
@@ -371,7 +379,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   approvalStore?: ApprovalStore;
   approvalImport?: JsonStoreImportOutcome;
   /** Names the loop a caller runs for, to warn a loop off info cards. */
-  loopManager?: Pick<LoopManager, 'loopFor'>;
+  loopManager?: Pick<LoopManager, 'loopFor' | 'list'>;
 };
 
 /** Seconds since this computer was used (D-144); QA's profiles on one Mac read theirs from a file (J33). */
@@ -410,18 +418,26 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
   return undefined;
 }
 
+/** How long a chat agent that can't take a message has to say so. */
+const CHAT_START_MS = 1_500;
+const CHAT_POLL_MS = 100;
+
 /**
  * Types text into this computer's tab, only at a live agent's prompt: an owed answer, or a to-do's
- * message (D-408). `busy` means try again later.
+ * message (D-408). `busy` means try again later. `withBackgroundWork` also counts an agent at its prompt
+ * that reports itself working because a command it left in the background still runs. `wanted` is asked
+ * again right before the send and before each Enter (submitOnlyToAgent); with it, a chat send the agent
+ * refuses at once is `busy` too.
  */
-export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string): Promise<TabTypeOutcome> {
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { withBackgroundWork = false, wanted }: { withBackgroundWork?: boolean; wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
   const panel = panelManager.getPanel(panelId);
-  if (!panel) return 'gone';
+  // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
+  if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
   if (panel.type === 'chat') {
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
     // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
-    const status = terminalPanelManager.getAgentStatus(panelId);
+    const status = withBackgroundWork && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : terminalPanelManager.getAgentStatus(panelId);
     if (status !== 'idle') return 'busy';
     const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
     // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
@@ -430,13 +446,26 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit)), boundary.object({ ok: boundary.optional(boundary.boolean) }));
-    return result?.ok === false ? 'busy' : 'delivered';
+    if (wanted?.() === false) return 'busy';
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
+      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
+    if (result?.ok === false) return 'busy';
+    return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
     console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
     return 'busy';
   }
+}
+
+/** Whether the chat's agent failed or exited right after it was given this message. */
+async function chatRefused(panelId: string, operationId: string): Promise<boolean> {
+  for (let waited = 0; waited < CHAT_START_MS; waited += CHAT_POLL_MS) {
+    const state = getChatTabManager().receipt(panelId, operationId)?.state;
+    if (state !== 'accepted') return state === 'failed';
+    await new Promise(resolve => setTimeout(resolve, CHAT_POLL_MS));
+  }
+  return false;
 }
 
 export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyServices, commandRegistry: PaneCommandRegistry): NotifyService {
@@ -578,6 +607,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     askerPaneGone: (item) => (item.source.paneId && services.orchestrationSessionManager?.remoteMember?.(item.source.paneId)
       ? undefined
       : askerPaneGone(services.databaseService, item)),
+    askerClosing: ({ source }) => {
+      const panel = source.panelId ? panelManager.getPanel(source.panelId) : undefined;
+      if (!panel) return false;
+      return (panel.type === 'chat' && getChatTabManager().isClosing(panel.id)) || !!databaseService.getSession(panel.sessionId)?.archived;
+    },
     onAskersChanged: (listener) => {
       const stopPanels = panelManager.onPanelDeleted?.(listener);
       const manager = services.sessionManager;
@@ -702,6 +736,10 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   });
   ipcMain.on('notify:window-size', (event, size: PaneCommandValue) => notify.resizeWindow(event.sender, decodeBoundary(size, windowSizeSchema)));
   ipcMain.handle('notify:window-focus', (event) => notify.focusWindow(event.sender));
+  ipcMain.handle('notify:window-release', (event) => notify.releaseWindow(event.sender));
+  ipcMain.on('notify:shelf-mouse', (event, interactive: PaneCommandValue) => notify.setShelfMouse(event.sender, decodeBoundary(interactive, boundary.boolean)));
+  ipcMain.on('notify:shelf-hit-areas', (event, rects: PaneCommandValue) => notify.setShelfHitAreas(event.sender, decodeBoundary(rects, boundary.array(shelfRectSchema))));
+  ipcMain.handle('notify:shelf-take-open', (event) => notify.takeShelfOpen(event.sender));
 
   app.on('browser-window-focus', (_event, window: BrowserWindow) => {
     if (window === services.getMainWindow()) notify.setMainWindowFocused(true);
@@ -719,7 +757,16 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (change.state === 'idle') notify.queue.flushTabMessages();
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
-    if (change.paused) notify.queue.withdrawForPanels(change.panelIds);
+    if (!change.paused) return;
+    // A Session put away with its loops running keeps its cards: the next run reads the answers.
+    const loopsRunning = (panelId: string) => {
+      const paneId = panelManager.getPanel(panelId)?.sessionId;
+      const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;
+      return !!sessionId && !!services.loopManager?.list().some(loop => loop.enabled && loop.orchestrationSessionId === sessionId);
+    };
+    const kept = new Set(change.panelIds.filter(loopsRunning));
+    notify.queue.letGoForPanels([...kept]);
+    notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !kept.has(panelId)));
   });
   app.on('browser-window-created', (_event, window: BrowserWindow) => {
     window.on('closed', () => notify.closeFloatingWindowsIfAlone());

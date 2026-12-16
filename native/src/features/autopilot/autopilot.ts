@@ -52,7 +52,7 @@ export interface AutopilotEntry {
 }
 
 /**
- * Home's Autopilot bars, whichever tile is selected: one per computer Home lists whose Autopilot
+ * The machine menu's Autopilot bars: one per computer Home lists whose Autopilot
  * switch is on, the connected computer's first. A computer with it off, not read yet, paired Read
  * only or older than Autopilot gets none, as the desktop hides its sidebar row while the switch is off.
  * Neither does one that stopped answering: its last snapshot may say "Running" for an Autopilot
@@ -193,19 +193,9 @@ export function cardState(item: NotifyItem | undefined): CardState {
   }
 }
 
-/**
- * The approval screen's bottom bar: the options as buttons (two or fewer), "Pick one above"
- * (more), a text field (an open question), or nothing to press.
- */
-export function answerBar(model: DecisionModel, state: CardState): 'buttons' | 'pick' | 'text' | 'none' {
-  if (state.kind !== 'open' || !model.answerable) return 'none';
-  if (model.freeText) return 'text';
-  return model.options.length <= 2 ? 'buttons' : 'pick';
-}
-
-/** The document screen's back label: the item's Q-n, or its kind. */
+/** The document screen's back label: the item's Q-n, else Autopilot for its own, else "Approval", as its page is called. */
 export function docBackLabel(model: DecisionModel | undefined): string {
-  return model?.qn ?? model?.kind ?? 'Back';
+  return model?.qn ?? (model?.kind === 'Autopilot' ? 'Autopilot' : 'Approval');
 }
 
 /** A file's name from its path. */

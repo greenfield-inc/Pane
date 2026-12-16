@@ -653,6 +653,27 @@ describe('PaneRemoteHttpApiServer', () => {
       .resolves.toMatchObject({ statusCode: 429, body: { error: { code: 'ERR_PAIRING_LOCKED' } } });
   });
 
+  it('answers a linked computer\'s renewal at /pair/renew without a token, by POST only', async () => {
+    const asked: Array<{ body: JsonValue; source: string }> = [];
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()), {
+      pairing: {
+        exchange: async () => ({ ok: false, status: 400, code: 'ERR_PAIRING_BAD_REQUEST', message: 'no' }),
+        preview: async () => ({ ok: false, status: 400, code: 'ERR_PAIRING_BAD_REQUEST', message: 'no' }),
+        renew: async (request) => {
+          asked.push(request);
+          return { ok: true, challenge: 'fresh' };
+        },
+        forwardedClient: () => null,
+      },
+    });
+    activeServers.push(server);
+    await server.start();
+
+    await expect(requestJson(server, 'POST', '/pair/renew', {})).resolves.toEqual({ statusCode: 200, body: { ok: true, challenge: 'fresh' } });
+    expect(asked).toEqual([{ body: {}, source: expect.any(String) }]);
+    await expect(requestJson(server, 'GET', '/pair/renew')).resolves.toMatchObject({ statusCode: 405 });
+  });
+
   it('accepts browser invoke auth metadata from a simple request body', async () => {
     const registry = new PaneCommandRegistry();
     registry.register('sessions:get-all', async () => [{ id: 'session-1' }]);
@@ -702,6 +723,30 @@ describe('PaneRemoteHttpApiServer', () => {
       true,
       'remote:client-1:runtime-1:viewer:renderer-viewer-1',
     );
+  });
+
+  it.each([
+    ['a client that names its screen', { viewerId: 'page-1', claim: false, label: 'forged', force: true },
+      { viewerId: 'remote:client-1:runtime-1:viewer:page-1', claim: false, force: true }],
+    ['a client that claims the size', { viewerId: 'page-1', claim: true },
+      { viewerId: 'remote:client-1:runtime-1:viewer:page-1', claim: true, force: false }],
+    // Older clients name no screen: their connection stands for it, and every resize is a use.
+    ['an older client', undefined, { viewerId: 'remote:client-1:runtime-1', claim: true, force: false }],
+    ['an older client forcing a redraw', { force: true }, { viewerId: 'remote:client-1:runtime-1', claim: true, force: true }],
+  ])('says whose screen a resize comes from, for %s', async (_name, options, expected) => {
+    const registry = new PaneCommandRegistry();
+    const handler = vi.fn(async () => null);
+    registry.register('terminal:resize', handler);
+    const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(createEnabledRemoteConfig()));
+    activeServers.push(server);
+    await server.start();
+
+    await requestJson(server, 'POST', '/invoke', {
+      channel: 'terminal:resize',
+      args: options ? ['panel-1', 48, 27, options] : ['panel-1', 48, 27],
+    }, 'secret-token', { 'X-Pane-Remote-Runtime-Id': 'runtime-1', 'X-Pane-Client-Device-Label': 'iPhone' });
+
+    expect(handler).toHaveBeenCalledWith('panel-1', 48, 27, { ...expected, label: 'iPhone' });
   });
 
   it('scopes terminal acknowledgements to the authenticated remote runtime', async () => {
@@ -1391,6 +1436,8 @@ describe('QR-paired phones and linked computers', () => {
 
   it('lets a linked computer link computers, and "Not you? Unlink" on it revokes the links it made', async () => {
     const computer = await startComputer();
+    // Build Box says it accepts the token it is called with.
+    computer.call.mockResolvedValue({ ...BUILD_BOX, local: [] });
     const minted = await computer.mint('studio-token', BUILD_BOX);
     await expect(computer.invoke('studio-token', 'relay:client:save-link', { peer: BUILD_BOX, token: 'token-for-build-box' })).resolves.toMatchObject({ statusCode: 200 });
     await expect(computer.invoke(minted, 'runpane:machine:info')).resolves.toMatchObject({ statusCode: 200 });
@@ -1532,6 +1579,14 @@ describe('writes carrying a request id', () => {
     await expect(send('phone:1')).resolves.toEqual({ statusCode: 200, body: { ok: true, result: { call: 1 } } });
     await expect(send('phone:2')).resolves.toEqual({ statusCode: 200, body: { ok: true, result: { call: 2 } } });
     expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives the first answer to a repeat on another channel, which is how a phone finds a Session whose answer it lost', async () => {
+    const { server, run, send } = await startWithWrite(async () => 'made');
+    await send('phone:1');
+    await expect(requestJson(server, 'POST', '/invoke', { channel: 'orchestration-sessions:list', args: [], requestId: 'phone:1' }, 'secret-token'))
+      .resolves.toEqual({ statusCode: 200, body: { ok: true, result: 'made' } });
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it('makes a repeat that arrives while the first still runs wait for its answer', async () => {

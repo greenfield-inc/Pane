@@ -3,22 +3,21 @@ import { DEFAULT_APPEARANCE, resolveAppearanceTheme, themeBase, THEME_CLASSES } 
 import { CUSTOM_THEME_CLASS, CUSTOM_THEME_ID, paletteForChoice, themeChoiceClasses } from '../../../../shared/types/customTheme';
 import { applyCustomThemeStyles, getCustomThemeState, subscribeCustomTheme } from '../../utils/customTheme';
 import { readAppearanceCache } from '../../utils/appearanceCache';
-import { runNotify, subscribeNotify, useNotifyStore } from '../../stores/notifyStore';
-import { cn } from '../../utils/cn';
-import { NotifyStrip } from './NotifyStrip';
+import { sendNotify, subscribeNotify, useNotifyStore } from '../../stores/notifyStore';
+import { DictationLayer } from '../../controller/ControllerDictation';
+import { POPUP_DICTATION } from '../../stores/dictationStore';
+import { NotifyShelf } from './NotifyShelf';
 import { CARD_FOCUS_TARGET } from './NotifyCard';
 import { NotifyRound } from './NotifyRound';
 
 /**
- * The floating Notify windows: `notify.html?view=strip` (always on top, never
- * takes focus until a text field asks) and `notify.html?view=round[&id=...]`
- * (Answer all, takes focus). Main sizes each window to the card it reports.
+ * The floating Notify windows: `notify.html?view=shelf` (the shelf: one fixed window over other
+ * apps, never takes focus until asked) and `notify.html?view=round[&id=...]` (Answer all with
+ * "Show outside Pane" off, takes focus). Main sizes the round to the card it reports.
  */
 
-/** Room around the card for its shadow; included in the size sent to main. */
+/** Room around the round for its shadow; included in the size sent to main. */
 const SHADOW_PADDING = 32;
-/** Main keeps the strip this far from the screen's edges. */
-const EDGE_GAP = 8;
 
 const ALL_THEME_CLASSES = [...new Set([...Object.values(THEME_CLASSES).flat(), CUSTOM_THEME_CLASS])];
 
@@ -54,11 +53,11 @@ function watchTheme(): () => void {
   };
 }
 
-/** Reports the card's outer box (plus the open menu, plus shadow room) whenever it changes. */
-function useReportSize(rootRef: React.RefObject<HTMLDivElement | null>): void {
+/** Reports the round's outer box (plus the open menu, plus shadow room) whenever it changes. */
+function useReportSize(rootRef: React.RefObject<HTMLDivElement | null>, report: boolean): void {
   useEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
+    if (!root || !report) return;
     let last = '';
     const measure = () => {
       const boxes = Array.from(root.querySelectorAll('[data-testid="notify-card"], [data-testid="notify-round"], [data-notify-menu]'))
@@ -95,7 +94,7 @@ function useReportSize(rootRef: React.RefObject<HTMLDivElement | null>): void {
       resizeObserver.disconnect();
       mutationObserver.disconnect();
     };
-  }, [rootRef]);
+  }, [rootRef, report]);
 }
 
 /**
@@ -125,45 +124,34 @@ function useFocusAfterCard(rootRef: React.RefObject<HTMLDivElement | null>): voi
   }, [rootRef]);
 }
 
-export function NotifyWindow({ view, startId }: { view: 'strip' | 'round'; startId?: string }) {
+export function NotifyWindow({ view, startId }: { view: 'shelf' | 'round'; startId?: string }) {
   const snapshot = useNotifyStore((state) => state.snapshot);
   const rootRef = useRef<HTMLDivElement>(null);
   // Before the first paint, so the card never shows in the wrong theme.
   useLayoutEffect(() => watchTheme(), []);
   useEffect(() => subscribeNotify(), []);
-  useReportSize(rootRef);
+  useReportSize(rootRef, view === 'round');
   useFocusAfterCard(rootRef);
 
-  const position = snapshot?.settings.position ?? 'bottom-center';
-  const atTop = position === 'top-right';
-  const style: React.CSSProperties & Record<'--notify-card-max', string> = {
-    padding: SHADOW_PADDING,
-    '--notify-card-max': `${window.screen.availWidth - 2 * (SHADOW_PADDING + EDGE_GAP)}px`,
-  };
+  if (view === 'shelf') {
+    return (
+      <div ref={rootRef} tabIndex={-1} data-testid="notify-window" className="fixed inset-0 outline-none">
+        <DictationLayer transport={POPUP_DICTATION} />
+        {snapshot && <NotifyShelf snapshot={snapshot} />}
+      </div>
+    );
+  }
   return (
     <div
       ref={rootRef}
       tabIndex={-1}
       data-testid="notify-window"
-      style={style}
-      className={cn(
-        // Cards keep their natural height so the window can grow to fit them instead of clipping.
-        'fixed inset-0 flex flex-col outline-none [&>*]:shrink-0',
-        view === 'round' ? 'items-center justify-start'
-          : cn(atTop ? 'justify-start' : 'justify-end', position === 'bottom-center' ? 'items-center' : 'items-end'),
-      )}
+      style={{ padding: SHADOW_PADDING }}
+      // Cards keep their natural height so the window can grow to fit them instead of clipping.
+      className="fixed inset-0 flex flex-col items-center justify-start outline-none [&>*]:shrink-0"
     >
-      {snapshot && view === 'round' && <NotifyRound snapshot={snapshot} startId={startId} onCommand={runNotify} />}
-      {snapshot && view === 'strip' && snapshot.stripSurface === 'window' && (
-        <NotifyStrip
-          snapshot={snapshot}
-          narrow={atTop}
-          // On a small screen the card narrows to fit. The window follows the card, so its width can't set the limit.
-          className="max-w-[var(--notify-card-max)]"
-          menuPlacement={atTop ? 'below' : 'above'}
-          onFieldFocusRequest={() => window.electronAPI.notify.focusWindow()}
-        />
-      )}
+      <DictationLayer transport={POPUP_DICTATION} />
+      {snapshot && <NotifyRound snapshot={snapshot} startId={startId} onCommand={sendNotify} />}
     </div>
   );
 }

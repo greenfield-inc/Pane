@@ -184,6 +184,7 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'file:resolveAbsolutePath',
   'file:search',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:write-project',
 ] as const;

@@ -34,7 +34,6 @@ export type SettingsSettingId =
   | 'machine-health-auto-paused-scratch'
   | 'machine-health-auto-archived-folders'
   | 'machine-health-auto-pause'
-  | 'machine-health-hold-todo-agents'
   | 'machine-health-run-now'
   | 'automatic-updates'
   | 'check-updates-now'
@@ -96,7 +95,6 @@ export type SettingsSettingId =
   | 'notify-enabled'
   | 'notify-cards-on'
   | 'notify-show-outside'
-  | 'notify-position'
   | 'notify-shortcut'
   | 'notify-updates-hide-after'
   | 'notify-sound'
@@ -142,10 +140,11 @@ export type SettingsSettingId =
   | 'additional-paths'
   | 'mission-control'
   | 'chat-tabs'
+  | 'chat-prompt-suggestions'
   | 'autopilot'
   | 'autopilot-instructions'
   | 'notes'
-  | 'todos'
+  | 'auto-continue'
   | 'profiles'
   | 'usage-leaderboard';
 

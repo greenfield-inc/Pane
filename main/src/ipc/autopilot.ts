@@ -16,6 +16,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { inlinePageAssets } from '../services/pageAssets/inline';
 import { readServed } from '../services/pageAssets/safeRead';
 import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
+import { createFilePreviews, type FilePreviews } from '../services/filePreviews/filePreviews';
 import { registerMediaRoute } from '../services/mediaPreview';
 import { streamMediaFile } from '../services/mediaStream';
 import { mediaFileKind } from '../../../shared/utils/mediaFile';
@@ -29,7 +30,8 @@ import { PaneError } from '../../../shared/paneError';
 import type { PaneDaemonCaller } from '../../../shared/types/daemon';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import type { AutopilotDocument, AutopilotSnapshot, AutopilotStackPushRequest } from '../../../shared/types/autopilot';
-import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
+import { SESSION_FILE_PREVIEW_CHANNEL, type SessionFilePreview, type SessionFilePreviewOptions } from '../../../shared/types/sessionFiles';
+import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem } from '../../../shared/types/notify';
 import { DEFAULT_AGENT_ID, agentTerminalCommand } from '../../../shared/agents';
 import { activeTodoService } from '../services/todos/todosFeature';
 
@@ -67,6 +69,7 @@ const rewriteIdSchema = boundary.object({ id: boundary.nonEmptyString });
  */
 // `approval`: the approval whose link is being opened. Its own scope (its Pane's worktree, its Session's folder) is the only one that widens what the page loads.
 const readDocOptionsSchema = boundary.object({ inline: boundary.optional(boundary.boolean), bytes: boundary.optional(boundary.boolean), approval: boundary.optional(boundary.nonEmptyString) });
+const previewOptionsSchema = boundary.object({ approval: boundary.optional(boundary.nonEmptyString), dark: boundary.optional(boundary.boolean) });
 
 const TEXT_LIMIT_BYTES = 2 * 1024 * 1024;
 const MIB = 1024 * 1024;
@@ -323,44 +326,89 @@ export function refusePersonOnly(manager: Pick<AutopilotManager, 'isAutopilotCal
 /** What the linked-file read needs: the stack, the approvals here, the to-dos' attachments, and where each Pane's worktree is. */
 interface ReadDocDeps {
   manager: Pick<AutopilotManager, 'snapshot'>;
-  queue: Pick<NotifyService['queue'], 'snapshot'>;
+  queue: Pick<NotifyService['queue'], 'keptItems'>;
   attachedFiles(): string[];
   scopes: ScopeLookup;
+  previews?: FilePreviews;
 }
 
 /**
- * `autopilot:read-doc`: a linked file, read for a screen. An approval's link names its approval:
- * the file must be one that approval links, and only that approval's scope (its Pane's worktree,
+ * What a screen may read of a linked file: how to read it, or the answer that refuses it. An approval's link names
+ * its approval: the file must be one that approval links, and only that approval's scope (its Pane's worktree,
  * its Session's folder) widens what the page loads. Everything else (a to-do's attachment, a stack
  * document, a caller that names no approval) gets the page's own folder only.
+ */
+function linkedFile(deps: ReadDocDeps, target: string, approval: string | undefined): { refused: AutopilotDocument } | { allowed: Pick<ReadDocumentOptions, 'links' | 'scopes'> } {
+  if (approval) {
+    const item = deps.queue.keptItems().find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
+    const link = item && linkedPaths(item).find(candidate => candidate.path === target);
+    if (link?.machine) return { refused: onAnotherMachine(target, link.machine) };
+    if (!item || !link) return { refused: { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } };
+    return { allowed: { links: () => [target], scopes: () => approvalScopes(item, deps.scopes) } };
+  }
+  const links = [...itemLinkPaths(deps.queue), ...deps.attachedFiles()];
+  if (!documentIsKnown(deps.manager, target, () => links)) {
+    const far = localItemFiles(deps.queue).find(link => link.path === target && link.machine)?.machine;
+    return { refused: far ? onAnotherMachine(target, far) : notKnown(target) };
+  }
+  return { allowed: { links: () => links } };
+}
+
+/**
+ * `autopilot:read-doc`: a linked file, read for a screen. `autopilot:doc-preview`: a small picture of one, made
+ * from that same read, so it shows nothing `autopilot:read-doc` wouldn't serve.
  */
 export function registerReadDoc(commandRegistry: PaneCommandRegistry, deps: ReadDocDeps): void {
   commandRegistry.register('autopilot:read-doc', async (file: PaneCommandValue, options?: PaneCommandValue) => {
     const target = decodeBoundary(file, boundary.nonEmptyString);
     const { inline, bytes, approval } = decodeBoundary(options ?? {}, readDocOptionsSchema);
-    const asked = { inline: inline === true, bytes: bytes === true };
-    if (approval) {
-      const item = deps.queue.snapshot().items.find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
-      if (!item || !(item.links ?? []).some(link => 'path' in link && link.path === target)) {
-        return { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } satisfies AutopilotDocument;
-      }
-      return readDocument(deps.manager, target, { ...asked, links: () => [target], scopes: () => approvalScopes(item, deps.scopes) });
-    }
-    return readDocument(deps.manager, target, { ...asked, links: () => [...itemLinkPaths(deps.queue), ...deps.attachedFiles()] });
+    const found = linkedFile(deps, target, approval);
+    if ('refused' in found) return found.refused;
+    return readDocument(deps.manager, target, { inline: inline === true, bytes: bytes === true, ...found.allowed });
+  });
+  const previews = deps.previews ?? createFilePreviews();
+  commandRegistry.register(SESSION_FILE_PREVIEW_CHANNEL, async (file: PaneCommandValue, options?: PaneCommandValue): Promise<SessionFilePreview> => {
+    const target = decodeBoundary(file, boundary.nonEmptyString);
+    const { approval, dark }: SessionFilePreviewOptions = decodeBoundary(options ?? {}, previewOptionsSchema);
+    const found = linkedFile(deps, target, approval);
+    if ('refused' in found) return { kind: 'none' };
+    return previews(target, () => readDocument(deps.manager, target, { inline: true, ...found.allowed }), dark === true);
   });
 }
 
-/** Files linked from the items a card can still show, finished ones too: their cards open them, here and from other machines. */
-function itemLinkPaths(queue: Pick<NotifyService['queue'], 'snapshot'>): string[] {
-  return queue.snapshot().items
+function notKnown(file: string): AutopilotDocument {
+  return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
+}
+
+/** A worker on another machine linked it: the same path here, if there is one, is another file. */
+function onAnotherMachine(file: string, machine: string): AutopilotDocument {
+  return { kind: 'missing', path: file, message: `${path.basename(file)} is on ${machine}. Open it in Pane there.` };
+}
+
+function localItemFiles(queue: Pick<NotifyService['queue'], 'keptItems'>) {
+  return queue.keptItems()
     .filter(item => (item.machineId ?? 'local') === 'local')
-    .flatMap(item => (item.links ?? []).flatMap(link => 'path' in link ? [link.path] : []));
+    .flatMap(linkedPaths);
+}
+
+/** The files an approval links: its links' paths and its options' pictures. */
+function linkedPaths(item: NotifyItem): { path: string; machine?: string }[] {
+  const choices = [...item.choices ?? [], ...(item.questions ?? []).flatMap(question => question.choices)];
+  return [
+    ...(item.links ?? []).flatMap(link => ('path' in link ? [link] : [])),
+    ...choices.flatMap(choice => (choice.image ? [{ path: choice.image }] : [])),
+  ];
+}
+
+/** Files linked from this machine's approvals for as long as the store keeps them: their cards and the Session's file list open them, here and from other machines. Not a file that is on another machine. */
+export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'keptItems'>): string[] {
+  return localItemFiles(queue).flatMap(link => link.machine ? [] : [link.path]);
 }
 
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
 
-/** Only documents something put on the stack, the run's own docs, or a waiting item's links open here. */
+/** Only documents something put on the stack, the run's own docs, or a kept approval's links open here. */
 function documentIsKnown(manager: Pick<AutopilotManager, 'snapshot'>, file: string, links: (() => string[]) | undefined): boolean {
   const { stack, run } = manager.snapshot();
   return stack.entries.some(entry => entry.tabs.some(tab => tab.kind === 'file' && tab.path === file))
@@ -415,7 +463,7 @@ function startsBinary(file: string, size: number): boolean {
 }
 
 export async function readDocument(manager: Pick<AutopilotManager, 'snapshot'>, file: string, options: ReadDocumentOptions = {}): Promise<AutopilotDocument> {
-  if (!documentIsKnown(manager, file, options.links)) return { kind: 'missing', path: file, message: 'This file is not on Autopilot\'s stack.' };
+  if (!documentIsKnown(manager, file, options.links)) return notKnown(file);
   const gone = { kind: 'missing' as const, path: file, message: `There is no file at ${file} any more.` };
   const stat = await fs.promises.stat(file).catch(() => undefined);
   if (!stat) return gone;

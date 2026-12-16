@@ -3,7 +3,7 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { File } from 'expo-file-system';
-import { Keyboard, StyleSheet, View } from 'react-native';
+import { Keyboard, StyleSheet, View, type TextInput } from 'react-native';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
 import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, triggerLabels } from '@shared/chatComposerControls';
@@ -11,13 +11,15 @@ import { applyPick, commandText, composerPlaceholder, fileReference, messageRefe
 import { chatTurns, waitingToolIds, type ChatWorkerLine } from '@shared/chatTabPresentation';
 import { rejectOption } from '@shared/chatTabPermissions';
 import type { ChatTabSend } from '@shared/types/chatTab';
+import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFile } from '@shared/types/sessionFiles';
 
 import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, failureHaptic, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, failureHaptic, Icon, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
@@ -27,22 +29,28 @@ import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/
 import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
-import { Dimmed } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
+import { UndoFrame } from '../approvals/undoInView';
+
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
 import { ChatTabSettings } from './ChatTabSettings';
 import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } from './composerMenu';
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
-import { ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
-import { chatRows } from './chatRows';
+import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
+import { chatBody } from './chatBody';
+import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments } from './chatThread';
+import { firstMessageWaiting } from './firstMessage';
+import { MessageTextSheet } from './MessageTextSheet';
+import { stillQueued } from './chatComposer';
 import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
 import { useTakeShare } from '../receive/useTakeShare';
-import { onChatImageAdded, takeChatImages } from './chatAddedImages';
+import { onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
+import { chatDrafts } from './chatDraftFiles';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
 
@@ -75,6 +83,18 @@ export interface ChatTabScreenProps {
   userNotice?: (text: string) => string | undefined;
   /** Shows the agent's settings control in the composer; Autopilot's chat has none to change. */
   settings?: boolean;
+  /** Whether a message is Pane's own line about an approval, not the person's. */
+  paneLine?: (text: string) => boolean;
+  /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
+  approvals?: readonly NotifyItem[];
+  renderApproval?: (item: NotifyItem) => ReactNode;
+  /** The Session's files, shown where they were added and drawn by `renderFiles`. */
+  files?: readonly SessionFile[];
+  renderFiles?: (files: readonly SessionFile[], more: number) => ReactNode;
+  /** Stands in for the message box while the computer can't be reached. */
+  offline?: ReactNode;
+  /** Shown while the conversation has nothing in it, in place of the plain "Start the conversation". */
+  empty?: ReactNode;
 }
 
 /**
@@ -83,10 +103,10 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
-  const { chat, viewer, snapshot, whenConnected } = useChatTab(panelId);
+  const { chat, viewer, snapshot, unsentNotice, whenConnected } = useChatTab(panelId);
   const { live } = useConnectionPresence();
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
@@ -104,22 +124,26 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
-  const rows = chatRows(chatTurns(messages, { running: working }), { open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice });
+  const rows = chatRows(chatTurns(messages, { running: working }), { open, workers, waiting, blocks: new Set(Object.keys(blocks ?? {})), notice: userNotice, paneLine, approvals, files, hasEarlier: (snapshot.transcript?.start ?? 0) > 0 });
   const commands = useMemo(() => view?.commands ?? [], [view?.commands]);
   // A view carries its whole command list each time; rows re-render only when a skill's name changes.
   const skillKey = [...skillNames(commands)].sort().join('\n');
   const skills = useMemo(() => new Set(skillKey ? skillKey.split('\n') : []), [skillKey]);
   const openFile = useMemo(() => onOpenFile && ((path: string) => { void onOpenFile(path).then(problem => viewer.setError(problem)); }), [onOpenFile, viewer]);
+  const [selecting, setSelecting] = useState<string>();
   // Stable across streamed events, so rows that kept their identity skip rendering.
-  const rowActions = useMemo<ChatRowActions>(() => ({
+  const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
-    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile,
-    renderBlock: (language, content) => blocks?.[language]?.(content),
-  }), [onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks]);
+    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting,
+    renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
+  }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval, renderFiles]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
   const starting = view?.status === 'starting';
-  // The computer starts no agent for a phone that only watches, so a chat nobody opened there has nothing to show.
-  const notRunning = readOnly && !snapshot.transcript && (view?.status === 'idle' || view?.status === 'stopped');
+  const body = chatBody(snapshot, rows.length, readOnly);
+  const queued = stillQueued(view?.queue ?? [], messages);
+  const first = firstMessageWaiting(panelId, { rows: rows.length, queued: view?.queue.length ?? 0 });
+  // The message New sent stands in for a conversation that hasn't begun; a chat that stopped or can't be read says so instead.
+  const showFirst = first !== undefined && (body === 'loading' || body === 'empty' || body === 'problem');
   // Full strength and typing while the connection comes back; a send waits for it.
   const disabled = !live || !view || view.status === 'stopped';
   useJourneyMark('chat', 'messages', messages.length > 0);
@@ -151,19 +175,18 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
       setAwaitingConnection(false);
     }
     await viewer.confirmDelivery(request, async () => {
+      if (retry) chatDrafts.leaving(viewer, request);
       try {
         const receipt = retry ? await chat.send(panelId, request) : await chat.receipt(panelId, request.operationId);
-        if (!receipt) { failureHaptic(); viewer.setError('The computer has no record of that message yet. Retry sends it once, with the same ID.'); return; }
-        viewer.setPendingDelivery(undefined);
-        viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
-        if (receipt.state === 'failed') failureHaptic();
-        else {
+        const delivered = chatDrafts.settle(viewer, request, receipt);
+        if (delivered === false) failureHaptic();
+        else if (delivered) {
           rumbleOnConfirm();
-          viewer.setDraft('');
-          runtime.thread.composer.setText('');
+          runtime.thread.composer.setText(viewer.snapshot().draft);
           void runtime.thread.composer.clearAttachments();
         }
       } catch (error) {
+        if (viewer.snapshot().pendingDelivery !== request) return;
         failureHaptic();
         viewer.setError(`${errorText(error)} Not sent, or not confirmed: check delivery before sending again.`);
       }
@@ -178,7 +201,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     runtime.thread.composer.setText(text);
     for (const attachment of restorableAttachments(composed)) await runtime.thread.composer.addAttachment(attachment);
     let request: ChatTabSend | undefined;
-    try { request = chatSendFromComposer(newOperationId(), composed); }
+    try { request = chatSendFromComposer(chatDrafts.operationId(viewer, text) ?? newOperationId(), composed); }
     catch (error) { failureHaptic(); viewer.setError(errorText(error)); return; }
     if (disabled || awaitingConnection || snapshot.pendingDelivery || !request) return;
     // The same tap the terminal's Send gives.
@@ -205,14 +228,32 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     adapters: view?.canAttachImages ? { attachments: chatImageAdapter } : undefined,
     onNew: send,
   });
-  // The draft lives with the host's viewer (it survives leaving the tab); the composer starts from it.
-  useEffect(() => { runtime.thread.composer.setText(viewer.snapshot().draft); }, [runtime, viewer]);
-  // Images the device tab's Screenshot to chat added go into the composer, unsent.
+  // The draft lives with the host's viewer (it survives leaving the tab and a restart); the composer
+  // starts from it, and reads it again once a send settles, which can happen without a tap here.
+  useEffect(() => { runtime.thread.composer.setText(viewer.snapshot().draft); }, [runtime, viewer, pending]);
+  const box = useRef<TextInput>(null);
+  const [focusBox, setFocusBox] = useState(false);
+  const inView = use(ColumnActive);
+  // Once the screen it was asked from has slid away, or the keyboard opens under it.
   useEffect(() => {
-    const take = () => { for (const image of takeChatImages(panelId)) void runtime.thread.composer.addAttachment(chatImageAttachment(image)).catch(() => undefined); };
+    if (!focusBox || !inView) return undefined;
+    const timer = setTimeout(() => {
+      box.current?.focus();
+      setFocusBox(false);
+    }, FOCUS_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [focusBox, inView]);
+  // What the device tab's Screenshot to chat, a New Session whose first message wasn't sent, or Ask about a file added goes into the composer, unsent.
+  useEffect(() => {
+    const take = () => {
+      const { draft, images, focus } = takeChatDraftAddition(viewer, panelId);
+      if (focus) setFocusBox(true);
+      if (draft !== undefined) runtime.thread.composer.setText(draft);
+      for (const image of images) void runtime.thread.composer.addAttachment(chatImageAttachment(image)).catch(() => undefined);
+    };
     take();
-    return onChatImageAdded(take);
-  }, [runtime, panelId]);
+    return onChatDraftAdded(take);
+  }, [runtime, viewer, panelId]);
 
   const draftChanged = (text: string) => {
     const previous = snapshot.draft;
@@ -280,13 +321,16 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const toLatest = () => void list.current?.scrollToEnd({ animated: true });
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
+    if (!live) return;
     setRefreshing(true);
     void viewer.refresh().catch(() => undefined).then(() => setRefreshing(false));
   };
   const voice = useVoiceDictation((text, send) => {
-    const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
-    viewer.setDraft(next);
-    runtime.thread.composer.setText(next);
+    if (text) {
+      const next = insertAtSelection(viewer.snapshot().draft, null, text).text;
+      viewer.setDraft(next);
+      runtime.thread.composer.setText(next);
+    }
     if (send) runtime.thread.composer.send();
   });
   const dictation = useDictationSheets();
@@ -295,7 +339,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     if (current) void current.scrollToOffset({ offset: Math.max(0, current.getState().scroll + by), animated: false });
   };
   useControllerActions('tab', {
-    'send-draft': () => (readOnly ? false : runtime.thread.composer.send()),
+    'send-draft': () => (readOnly ? false : voice.phase === 'idle' ? runtime.thread.composer.send() : voice.finish(true)),
     'dictate-hold': event => {
       if (readOnly || !voice.loaded) return false;
       // With no voice key on the host, R2 opens setup as the mic does.
@@ -311,29 +355,38 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     'jump-to-bottom': toLatest,
   }, use(ColumnActive));
 
-  const error = snapshot.error;
+  const error = snapshot.error ?? unsentNotice;
   const arranged = arrangeComposerControls(view?.controls ?? []);
   const labels = triggerLabels(arranged);
   // The never-asks marker: the agent's own bypass mode, or Pane's Full access answering approvals for it.
   const riskyMode = arranged.mode && isRiskyMode(arranged.mode) ? choiceName(arranged.mode) : paneFullAccessOn(view?.controls ?? [])?.name;
   const footer = snapshot.hasNewer
-    ? <DockButton testID="chat-newer" title="Newer messages" busy={snapshot.loadingNewer} onPress={() => void viewer.loadNewer()} style={styles.newer} />
+    ? <DockButton testID="chat-newer" title="Newer messages" disabled={!live} busy={snapshot.loadingNewer} onPress={() => void viewer.loadNewer()} style={styles.newer} />
     : view?.notice ? <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{view.notice}</Text> : null;
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background }]}>
       {view?.problem && <View style={styles.pad}><ProblemBanner problem={view.problem} agent={agent} busy={busy || !live} readOnly={readOnly}
         onRestart={() => void act(() => chat.restart(panelId))} onSignIn={() => void act(() => chat.signIn(panelId))} /></View>}
-      {error && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
+      {error && body !== 'failed' && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
         <Text selectable variant="subhead" style={{ color: theme.chat.danger }}>{error}</Text>
       </View>}
-      <Dimmed dimmed={!live} style={styles.fill}>
-        <SkeletonSwap loading={!snapshot.transcript && !view?.problem && !notRunning && !(readOnly && error)} style={styles.fill} skeleton={
+      <View style={styles.fill}>
+        <SkeletonSwap loading={body === 'loading' && !showFirst} style={styles.fill} skeleton={
           <View testID="chat-skeleton" accessible accessibilityLabel={starting ? `Starting ${agent}` : 'Loading conversation'} style={[styles.fill, styles.rows, styles.bones]}>
             <ChatRowsSkeleton />
             {/* The host is launching the agent and replaying its history: a real state, which can take seconds. */}
             {starting && <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Starting {agent}…</Text>}
           </View>}>
-          {notRunning ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} /> : <LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+          {showFirst ? <View testID="chat-first-message" style={[styles.fill, styles.rows, styles.bones]}>
+            <ChatRowView row={{ key: 'first', kind: 'user', message: { id: 'first', role: 'user', parts: [{ type: 'text', text: first }] } }} actions={rowActions} />
+            {body === 'problem' ? null : <Text variant="footnote" accessibilityLiveRegion="polite" style={{ color: theme.chat.mutedForeground }}>{starting || !view ? `Starting ${agent}…` : `Handing ${agent} your message…`}</Text>}
+          </View>
+            : body === 'problem' ? <EmptyState testID="chat-no-messages" title="No messages yet" message={`They show up here once ${agent} is running.`} />
+            : body === 'failed' ? <ErrorState testID="chat-failed" title="Couldn’t load the conversation" error={error} onRetry={() => { viewer.setError(undefined); void viewer.refresh(); }} />
+            : body === 'not-running' ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} />
+            : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
+            : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
+            : body === 'loading' ? null : <UndoFrame style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
             contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
@@ -342,27 +395,31 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             refreshing={refreshing} onRefresh={refresh}
             // A window that stops short of the newest message must not chase the end.
             maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={0.05}
-            ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
+            ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
-            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} />}
-          {away && !notRunning ? <LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /> : null}
+            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></UndoFrame>}
+          {/* In a strip of its own under the conversation, so it never covers a message. */}
+          {away && body === 'messages' ? <View style={styles.latest}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
-      </Dimmed>
+      </View>
       {readOnly ? null : <View style={styles.dock}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, false)} />
-          <DockButton testID="chat-retry-delivery" title="Retry same message" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, true)} />
+          {/* Without its photos it would be another message. */}
+          {!chatDrafts.lostPhotos(snapshot.pendingDelivery) && <DockButton testID="chat-retry-delivery" title="Retry same message" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, true)} />}
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}
-        {!!view?.queue.length && <QueueList queue={view.queue} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
+        {queued.length > 0 && <QueueList queue={queued} label={queuedLabel} onRemove={operationId => void act(() => chat.unqueue(panelId, operationId))} />}
         {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
+        {/* A recording keeps the box it was started in, and its keys. */}
+        {voice.phase === 'idle' && !live && offline ? offline : <>
         <ChatCommandList chat={chat} panelId={panelId} trigger={pending ? null : menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !pending && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
-        <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
+        <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
           disabled={disabled} pending={pending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
           model={labels.model} effort={labels.effort}
           riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings={showSettings}
@@ -371,8 +428,10 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           onSubmit={() => runtime.thread.composer.send()}
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>
+        </>}
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
+      {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
       <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">
         <ChatTabSettings arranged={arranged} disabled={disabled || busy || view?.status !== 'idle'} configure={(id, value) => void act(() => chat.configure(panelId, id, value))} />
       </ComposerSheet>
@@ -380,16 +439,20 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   </AssistantRuntimeProvider>;
 }
 
+/** A screen's slide, and a little. */
+const FOCUS_AFTER_MS = 450;
+
 /** Points the right stick scrolls the conversation per step. */
 const SCROLL_STEP = 40;
 
 const styles = StyleSheet.create({
   fill: { flex: 1, minHeight: 0 },
   pad: { padding: 12 },
-  rows: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24 },
-  row: { paddingVertical: 4 },
-  // The rows' 4 pt padding above and below each.
-  bones: { gap: 8 },
+  centered: { alignSelf: 'center' },
+  rows: { paddingHorizontal: CHAT_LIST.side, paddingTop: CHAT_LIST.top, paddingBottom: 18 - CHAT_LIST.gap },
+  row: { paddingBottom: CHAT_LIST.gap },
+  bones: { gap: CHAT_LIST.gap },
+  latest: { height: 52 },
   earlier: { alignSelf: 'center', marginBottom: 8 },
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },

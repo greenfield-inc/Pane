@@ -3,7 +3,6 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { AutopilotSnapshot } from '@shared/types/autopilot';
 
-import { useOpenFromHome } from '@/features/layout/wideLayout';
 import type { Machine } from '@/features/machines/machines';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { useTheme, withAlpha } from '@/theme';
@@ -13,28 +12,27 @@ import { autopilotRowState } from './autopilot';
 import { useAutopilotControl } from './hooks';
 
 /**
- * Home's Autopilot bar (D-75), under the tiles whichever one is selected, for a computer whose
- * Autopilot is on (`autopilotEntries`). Before Start it carries Start (which starts it and opens
- * it) and reads "Autopilot · Walk these" over Needs you's list (`walkThese`), its name alone
- * elsewhere; then it says Running, Paused or Sentinel, with how many items are open on its stack.
+ * The Autopilot bar in Home's machine menu (D-75), for a computer whose Autopilot is on
+ * (`autopilotEntries`). Before Start it carries Start (which starts it and opens it); then it says Running, Paused or Sentinel, with how many items are open on its stack.
  * On All it wears its computer's mark, and another computer's bar (`otherMachineKey`) switches to
  * that computer and opens Autopilot there, where Start is.
  */
-export function AutopilotRow({ snapshot, walkThese = false, machine, otherMachineKey }: {
+export function AutopilotRow({ snapshot, machine, otherMachineKey, onOpen }: {
   snapshot: AutopilotSnapshot;
-  walkThese?: boolean;
   /** On All, the computer it runs on. */
   machine?: Pick<Machine, 'name' | 'os' | 'slot' | 'state'>;
   /** A computer the phone isn't connected to. */
   otherMachineKey?: string;
+  /** Runs before Autopilot opens: closes the menu. */
+  onOpen: () => void;
 }) {
   const theme = useTheme();
   const { colors } = theme;
   const start = useAutopilotControl('start');
-  const open = useOpenFromHome();
-  const openAutopilot = () => (otherMachineKey
-    ? router.push({ pathname: '/open', params: { host: otherMachineKey, autopilot: '1' } })
-    : open({ pathname: '/autopilot', params: {} }));
+  const openAutopilot = () => {
+    onOpen();
+    router.push(otherMachineKey ? { pathname: '/open', params: { host: otherMachineKey, autopilot: '1' } } : '/autopilot');
+  };
   const state = autopilotRowState(snapshot);
   const testID = otherMachineKey ? `autopilot-row-${otherMachineKey}` : 'autopilot-row';
   // Start is a command on the connected computer; another computer's bar opens its screen instead.
@@ -61,7 +59,7 @@ export function AutopilotRow({ snapshot, walkThese = false, machine, otherMachin
         <Text testID="autopilot-row-state" variant="subhead" tone="secondary" numberOfLines={1} style={styles.text}>
           <Text variant="subhead" style={styles.bold}>Autopilot</Text>
           {/* Beside Start, "Not started" would only repeat it. */}
-          {state.kind !== 'start' ? ` · ${detail}` : walkThese ? ' · Walk these' : canStart ? '' : ' · Not started'}
+          {state.kind !== 'start' ? ` · ${detail}` : canStart ? '' : ' · Not started'}
         </Text>
         {canStart ? (
           <Pressable

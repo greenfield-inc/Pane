@@ -31,6 +31,7 @@ export const browserTabViewSchema: BoundarySchema<BrowserTabView> = boundary.obj
   canGoForward: boundary.boolean,
   driver: boundary.optional(driverSchema),
   size: boundary.optional(boundary.object({ width: boundary.number, height: boundary.number, mobile: boundary.boolean })),
+  zoom: boundary.optional(boundary.number),
   agentCursor: boundary.optional(boundary.object({ x: boundary.number, y: boundary.number, at: boundary.number })),
   pointer: boundary.string,
   dialog: boundary.optional(boundary.object({ type: boundary.enumeration('alert', 'confirm', 'prompt', 'beforeunload'), message: boundary.string, defaultPrompt: boundary.optional(boundary.string) })),

@@ -297,6 +297,12 @@ The adapters ship inside Pane as exact dependencies in `package.json`:
 adapter starts and answers ACP `initialize`. A build missing its
 adapter says to reinstall Pane.
 
+Both bundled adapters send predictions in
+`session_info_update._meta.promptSuggestions.suggestions`. Pane takes the
+first entry's text. It also accepts complete text-only prompts from ACP's
+draft `prompt_suggestions_update`. An empty list clears the suggestion.
+Predictions are live only. Reopening a conversation never replays one.
+
 Before a chat tab starts, `checkAgentCli`
 (`main/src/services/agentChat/adapterSetup.ts`) checks that the installed CLI
 it will run, in the tab's folder and environment, is at least the agent's
@@ -311,7 +317,8 @@ Full access lets the agent act without asking (D-16). The agents config says
 how each agent gets it:
 
 - **A session mode** (`chat.fullAccess.mode`: Claude `bypassPermissions`,
-  Codex `agent-full-access`): the agent's own permission mode chip sets it.
+  Codex `agent-full-access`): choose the agent's permission mode in
+  **Conversation configuration**.
 - **A launch flag** (`chat.fullAccess.args`: Cursor, whose terminal
   `fullAccessArgs` are `--force`, and Antigravity, whose are
   `--dangerously-skip-permissions`): Pane adds a **Full access** On/Off setting
@@ -428,36 +435,50 @@ composer marks it in amber like a mode that never asks.
   AskUserQuestion off. Agents use it only for a quick question in this chat;
   anything else goes to an approval card
   ([PANE_NOTIFY.md](PANE_NOTIFY.md#what-an-agent-can-send), "Which card").
-- The composer is the input over one row of controls: attach image, the
-  permission mode chip, then one menu showing model and effort together
-  ("Opus 5.5 · Medium"; a trailing "(recommended)" and an effort of "Default"
-  are left off the button, never from the menu). A mode that never asks
-  (Bypass, Codex's Full access) shows its chip in amber, as does any mode chip
-  while Pane's own Full access setting is on; an agent with no mode chip shows
-  a small shield instead. The row never overflows a
-  narrow column: the model label truncates and the mode chip drops to its icon
-  first, while attach and send keep their size. In a window dragged very
-  narrow the row drops the model button, then attach, and keeps send. That menu also holds every other setting the agent
-  offers (such as Claude's Fast mode, Ultracode and Agent), each under its own
-  name, and Pane's **Full access** for an agent without a full-access mode. Pane places a setting by its ACP category (`mode`, `model`,
-  `thought_level`), or by its id when the agent sends none. At phone width
-  (the phone app, and the PWA when the composer is under 480px) the row is
-  sparer: **+**, then the model as plain text with its effort muted ("Opus 5.5
-  Medium"), then send. The permission mode moves into that button's sheet as
-  **Permissions**, below Model, Effort and the other settings; each choice shows
-  a check and On/Off settings are switches. A mode that never asks (Bypass), or
-  Pane's Full access when on, leaves a small shield on the row. **Stop** (or Esc in the composer) cancels the turn.
-  On desktop a **mic** follows the mode chip: it dictates into the message box with this computer's
+- The composer starts with two lines of text and grows upward from the third.
+  Attachments sit above the text. The **+** button opens **Composer actions**
+  for uploads (⌘U or Ctrl+U) and refreshing the conversation.
+  A non-default permission mode has a shield beside **+** that opens
+  **Conversation configuration** at the current mode. A mode that never asks (Bypass, Codex's Full
+  access) shows an amber open shield. Pane's own **Full access** setting
+  also shows an amber shield when on, even for an agent without a mode.
+- **Suggest next prompt** is on by default in Settings › AI & Agents. After a
+  reply, an agent can suggest a follow-up in the empty message box on desktop
+  and the remote web app. Press **Tab** or **→**, or tap the **⇥ Tab** button,
+  to fill in the draft. Edit it or send it when ready. **Esc** dismisses the
+  suggestion for this turn. Typing, attaching a file or dictating hides it.
+  Pane saves a suggestion as a draft only after you accept it, and adds it to
+  the conversation only when you send it. Autopilot offers none.
+- The context ring, the model and effort, dictation and the send button sit
+  on the right. **Send** becomes **Stop** during a turn, then **Queue** as
+  soon as you type or attach something. The Queue tooltip shows the keys to
+  send immediately. Esc in the composer also stops the turn.
+- **Conversation configuration** shows the model and effort on one button.
+  The button leaves off a trailing "(recommended)" and a Default effort.
+  Open it to see the full names and every setting the agent offers, including
+  Fast mode and permissions. A check marks the current model. Up to five effort options
+  fit in a segmented control. Use the arrow keys to move, Tab to go between
+  settings, Enter to choose and Escape to close. The host sets the choices
+  and their names. Pane groups them by ACP category (`mode`, `model`,
+  `thought_level`) or by id when the agent sends no category.
+  Narrow panels shorten the labels, then show just the icons. The model
+  button still opens all settings. The phone app keeps its photo picker,
+  permission warning, model and effort sheet, mic and send button.
+- On desktop the **mic** beside Send dictates into the box with this computer's
   voice keys (Settings › Integrations), as the phone app's mic does. While it listens the words heard
-  so far show dimmed after the draft, the mic is a red stop key with the elapsed time, and the mic,
-  the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on Windows and Linux) or Esc ends it; the cleaned-up
-  text then joins the draft, unsent. With no voice key the mic reads **Set up dictation** and opens
-  Settings › Integrations. A message about the microphone or the voice service shows on a line above
+  so far show dimmed after the draft, a red dot with the elapsed time stands where the ring and the model were, and **✕** and
+  **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
+  Windows and Linux) or Esc ends the recording, and the cleaned-up text joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
+  ends the recording, and the message goes once its words are in the box; the button spins until then. When
+  no words come back, nothing is sent and the line above the box says why. With no voice key the mic reads **Set up dictation** and opens
+  Settings › Integrations; its **×** hides it on this device for good
+  (`pane-dictation-setup-hidden:v1` in local storage), and the mic comes back by itself once this
+  computer has a voice key. Where that label doesn't fit, it is the plain mic with an amber dot and no **×**. A message about the microphone or the voice service shows on a line above
   the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
   system's own settings for a microphone that did not open
   ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching
   to another tab stops the recording; its words wait in this chat's box, unsent. The web client's chat
-  tab has no mic. The code is `frontend/src/components/dictation/DictationMic.tsx`, on the recording
+  tab has the same mic, using the voice keys of the computer it is connected to. The code is `frontend/src/components/dictation/DictationMic.tsx`, on the recording
   `frontend/src/controller/ControllerDictation.tsx` owns.
   What `@`, `$` and `/` open is under [Files and skills in a message](#files-and-skills-in-a-message).
 - The input grows with its text to about 40% of the chat's height (never less
@@ -467,17 +488,15 @@ composer marks it in amber like a mode that never asks.
   Tab / Shift-Tab indent and outdent it by two spaces. Shift-Tab on a bullet
   with no indent left moves focus out of the input. Off a bullet, Enter sends
   as usual. The message is sent as the plain markdown you see.
-- The dock (approval and question cards, the status bar, the composer) floats
+- The dock (approval and question cards, the composer, the status row) floats
   over the conversation: only its cards and rows cover it, and the conversation
   shows, scrolls and takes clicks in the gaps around them. Every card, row and
   banner in it is opaque, tinted ones included, so the conversation never shows
   through one (`tests/chat-dock-opaque.spec.ts` fails a new one that isn't).
   Scrolled to the end, the last message sits fully above the dock.
-- **Status bar** (D-222, D-253, D-267, D-276): one muted line just above the composer,
-  items split by dots, each opening what it names:
-  - **Context left** ("Ctx 41%", amber at 20% or less) opens the tokens used,
-    a meter and **Clear conversation**; it is absent when the adapter reports no
-    usage;
+- **Status row** (D-222, D-253, D-276, D-32): the row under the composer. It
+  says what is going on, each item there only when there is something to say and
+  opening what it names; with none of them there is no row:
   - **Agents working** ("3 working"), in a Session orchestrator's chat and in
     Autopilot's: how many of the Session's agents are working right now (for
     Autopilot, across every Session it walks), counted from the Session
@@ -489,20 +508,16 @@ composer marks it in amber like a mode that never asks.
   - **Pull request** ("#1272 · Open", the chat's Pane's PR) opens it on GitHub;
     the PWA reads it from the host's git status;
   - **Background tasks** ("2 tasks") lists them, with Stop where the adapter
-    allows it;
-  - **Queued messages** ("2 queued") moves focus to the queue.
+    allows it.
 
-  Items with nothing to say stay out, and with none to show the bar takes no
-  row. **…** picks which items show: it sits on the composer's row, right of
-  the mic. Where that row can't hold it, it is on the bar instead, which then
-  shows even with no items: a row too narrow to fit it without cutting the
-  model's name short, a chat you only watch, and a read-only connection (which
-  hides the composer). The choice
-  is remembered on this device (`pane-chat-status-items:v1` in local storage),
-  and **Reset to default** brings all five back. While a turn runs a bar that is
-  showing ends with the send-now keys. At phone width it is compact (the percentage and PR
-  number alone) and scrolls sideways instead of wrapping. The phone app has no
-  status bar yet.
+  The **context ring** sits in the box's row, left of the model menu, once the
+  conversation has used some context: it fills as the context window does and turns
+  amber with 20% or less left. While recording or finishing, the ring and the model menu step aside for the time, ✕ and ✓, and the left side stays put. Clicking it opens the percentage left, the tokens
+  used, a meter and **Clear conversation**. Where the box is hidden (read-only
+  access) or replaced (a chat on another computer that you only watch), the ring
+  ends the row under it instead, without the menus. At phone width the
+  PR is its number alone, and items that don't fit scroll sideways. The
+  phone app has no status row yet.
 - **Enter goes to the chat** (D-328): with a chat tab on screen and focus on
   no control (the page, a split, a scroll surface such as the commit history),
   Enter moves focus into its message box. Opening a Pane or Session with Enter
@@ -535,17 +550,18 @@ composer marks it in amber like a mode that never asks.
   `usage_update` (`context: { used, size }`, from any agent that sends it) and the
   background tasks it runs (`tasks`, Claude's background shells and subagents;
   `chat-tab:stop-task` stops one). Usage is kept in memory, so a reopened chat has
-  none until its next turn, and the status bar shows nothing rather than a guess.
+  none until its next turn, and the context ring is empty rather than a guess.
 - **Copying**: message text can be selected and copied like any page. Each
   message and each finished response has a copy button (on hover with a mouse,
   always on touch) that copies what was written, as Markdown, without the
   agent's activity. **Copy conversation** above the thread copies the whole
   conversation, including messages scrolled out of the window, under **You:**
   and the agent's name, with each tool step as one short line and no raw output. Code blocks have their own copy button. On the
-  phone app, each message has a copy action, and a long press on a message
-  selects its text.
+  phone app, a long press on a message offers **Copy** and **Select text**,
+  and only code blocks show a button.
 - **Attachments** (desktop and PWA): drop photos and files anywhere on the chat,
-  paste them into the composer, or pick them with **+**. An image the agent
+  paste them into the composer, or open **+** and choose Upload. Cmd+U or
+  Ctrl+U opens the picker from the message box. An image the agent
   takes (PNG, JPEG, WebP or GIF up to 5 MB, the most Anthropic's API takes as
   one image) is sent as an image. Any other file, of any size, is copied to the
   Pane's folder on the chat's machine under its own name (in a folder of its own,
@@ -558,7 +574,11 @@ composer marks it in amber like a mode that never asks.
   draft's chip picks it up again when you come back (or takes the path of a copy
   that finished meanwhile). Closing the chat tab stops its copies. The host refuses a file only when it would leave less free space than
   Machine health's critical level. Every refusal says why, and nothing is attached for it.
-  The phone app keeps its **+** photo picker.
+  The phone app's paperclip opens its photo picker.
+- **Unsent text on the phone**: the phone app keeps each chat's unsent text through a
+  quit, a kill or an update and puts it back in that chat's box, without its photos.
+  It never sends it. A send the app quit in the middle of is settled by its receipt
+  (`chat-tab:receipt`): see [The composer](../native/README.md#the-composer).
 - The composer does not show the machine: the window's machine picker does, and
   an approval from a remote machine names it.
 
@@ -617,6 +637,29 @@ conversation. If the agent exits, the tab shows why with **Restart**, which
 loads the same conversation. An agent saves a conversation with its first
 message, so a tab that never had one starts a new conversation instead.
 
+**An unsent message is kept** (desktop): its text, picked @Sessions and
+attachments come back in the same chat after Pane quits, updates, reloads or
+crashes. Nothing is sent for you.
+
+- It is saved as you type on the computer you type on, in this app's own
+  browser storage (`frontend/src/components/chatTab/keptDrafts.ts`), never on the
+  chat's machine, in a log or in telemetry. A crash can lose about the last
+  quarter second of typing. One not touched for 90 days is dropped.
+- The saved copy goes when the host takes the message, you empty the box, you
+  close the chat tab or you delete its archived Pane. Archiving keeps it. If
+  Pane closes during a send, it asks the host whether the message arrived; when
+  it can't find out, the text comes back with a note to check the conversation.
+- Each chat on each machine has its own. A Session moved to another machine
+  leaves its unsent message behind.
+- Messages are saved as one ordered list: the one in the box, then those
+  waiting. Text already in the box when a saved message is read (typed as Pane
+  opened, say) stays; the saved one waits, the chat says so, and it comes back
+  once that text is sent. Anything added after a send left is a message of its
+  own, so it stays when the host confirms that send.
+- An attachment that can't be brought back is named in the chat, and the rest
+  comes back without it. A file already copied to the chat's machine is used
+  from there if it still exists.
+
 Auto-pause (Settings > Pause) stops the agent of a chat tab idle for
 `chatIdleReleaseMinutes` (30 by default), which frees its memory. It skips the
 Pane on screen and a tab that is working, holds a queued message or waits on the
@@ -628,6 +671,13 @@ sessions resume`, `runpane panes resume`) starts the chat again.
 
 ## Cost
 
+- A prediction can cost an extra request on the agent's account. Pane uses
+  the agent's own predictions, when available. Turning off **Suggest next
+  prompt** on the host hides suggestions in open tabs immediately. The next
+  time an agent starts, Pane omits the ACP `session.promptSuggestions`
+  capability and sets `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` and
+  `CODEX_ACP_PROMPT_SUGGESTIONS=false` for that process. An already running
+  agent keeps its launch settings until it restarts.
 - No process polling: Pane learns about the adapter's exit from its own events,
   and stops the adapter's whole process group when the tab closes.
 - No cap stops a conversation: the newest messages stay in memory (up to 1,000
@@ -636,6 +686,9 @@ sessions resume`, `runpane panes resume`) starts the chat again.
   about 700 messages: **Earlier messages** pages older ones in
   (`chat-tab:history`) and drops the newest, **Newer messages** pages back
   down, and the jump-to-latest arrow returns to the live end.
+- When the agent starts again (a pause, a restart), an open chat with earlier
+  messages loaded reads the same number again from the new run. The newest
+  messages wait at most two seconds for them, then show without them.
 - Only the chat tab on screen renders. A hidden tab is unmounted; the five
   hidden most recently keep their newest 200 messages, and the rest hold no
   transcript. Showing a tab paints the messages it kept, then reads the newest

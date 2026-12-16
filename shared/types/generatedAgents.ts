@@ -69,6 +69,7 @@ export const AGENTS_CONFIG = {
           "claude-acp"
         ],
         "profileModel": "claude-opus-5-5",
+        "provider": "Anthropic",
         "profileSwitchKeepsConversation": true
       },
       "models": {
@@ -152,7 +153,8 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "codex-acp"
         ],
-        "profileModel": "gpt-6-astra"
+        "profileModel": "gpt-6-astra",
+        "provider": "OpenAI"
       },
       "models": {
         "flag": "-m",

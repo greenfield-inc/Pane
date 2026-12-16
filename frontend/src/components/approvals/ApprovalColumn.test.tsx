@@ -55,7 +55,7 @@ describe('ApprovalColumn', () => {
     expect(visible).toContain('Question 1 of 2');
     expect(visible).toContain('Question 2 of 2');
     expect(visible).toContain('Recommended');
-    expect(visible).toContain('Pick an option ( J K move, ↩ sends), or reply in your own words');
+    expect(visible).toContain('Pick an option ( J K move, ↩ picks, then sends), or reply in your own words');
   });
 
   it('T-88: the card it moved on to says what was sent, with Undo while held, and how many are left', () => {
@@ -96,13 +96,13 @@ describe('ApprovalColumn', () => {
     expect(markup).toContain('aria-keyshortcuts="2"');
   });
 
-  it('T-88: the Recommended chip names ⇧↩ only when it would send', () => {
+  it('T-88: the Recommended chip names ⇧↩ only when it would pick', () => {
     const merge: NotifyItem = { ...q20, questions: undefined, choices: [{ label: 'Merge it', recommended: true }, { label: 'Wait' }] };
     // ⇧↩ on macOS, Shift+Enter elsewhere.
-    expect(text(show(merge))).toContain(`Recommended · ${formatKeyDisplay('shift+Enter')} sends`);
-    // Question 1 has no recommendation, so ⇧↩ can't answer both.
+    expect(text(show(merge))).toContain(`Recommended · ${formatKeyDisplay('shift+Enter')} picks`);
+    // Question 1 has no recommendation, so ⇧↩ can't pick for both.
     expect(text(show(q20))).toContain('Recommended');
-    expect(text(show(q20))).not.toContain(`${formatKeyDisplay('shift+Enter')} sends`);
+    expect(text(show(q20))).not.toContain(`${formatKeyDisplay('shift+Enter')} picks`);
     // A pick of the person's own hides it: tests/renderer/approval-keys.renderer.ts (a static render has no store state).
   });
 

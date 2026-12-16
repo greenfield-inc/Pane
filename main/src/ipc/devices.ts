@@ -20,6 +20,7 @@ import { DeviceDriverGate } from '../services/devices/deviceDriverGate';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { stagedPromptText } from '../services/agents/promptDelivery';
 import { agentLabel } from '../../../shared/agents';
+import { usableRoutes } from '../../../shared/types/remoteComputers';
 import { mkdir, readFile, readdir, rm, writeFile } from 'fs/promises';
 import { refuseRetarget } from '../services/devices/deviceHelpers';
 import { MacUnavailableError, RemoteDevices } from '../services/devices/remoteDevices';
@@ -130,7 +131,7 @@ export function setDeviceMachines(connections: DeviceMachines): void {
 function savedMacs(services: Pick<AppServices, 'configManager'>): DeviceMac[] {
   const computers = services.configManager.getConfig().remoteDaemon?.client.computers ?? [];
   return computers
-    .filter(computer => computer.os === 'macOS' && machines?.machineState(computer.id)?.access !== 'read')
+    .filter(computer => computer.os === 'macOS' && usableRoutes(computer).length > 0 && machines?.machineState(computer.id)?.access !== 'read')
     .map(computer => ({ id: computer.id, name: computer.label, online: machines?.machineState(computer.id)?.status === 'online' }));
 }
 let appServices: AppServices | undefined;

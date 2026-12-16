@@ -49,7 +49,7 @@ import type {
 } from '../../../shared/types/panels';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
-import type { NotifyCommand, NotifyNavigateTarget, NotifySharedState, NotifySnapshot, NotifyWindowSize } from '../../../shared/types/notify';
+import type { NotifyCommand, NotifyNavigateTarget, NotifySharedState, NotifyShelfOpen, NotifyShelfRect, NotifySnapshot, NotifyWindowSize } from '../../../shared/types/notify';
 import type { DiffManifest, DiffScope, FileDiffRequest, FileDiffResult } from '../../../shared/types/gitDiff';
 import type { AgentUsageSnapshot } from '../../../shared/types/agentUsage';
 import type { PaneChatAgent, PaneChatState } from '../../../shared/types/paneChat';
@@ -73,7 +73,7 @@ import type {
   OrchestrationSessionView,
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
-import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult } from '../../../shared/types/leaderboard';
+import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
@@ -344,7 +344,7 @@ interface ElectronAPI {
     /** Switch profile (T-63): runs `request.ref` from the agent's next start, after its current reply; refused when `request.expect` no longer holds. */
     switchProfile: (selector: OrchestrationSessionSelector, request: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitchRequest) => Promise<IPCResponse<import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitch>>;
     /** Reload profile (T-63): takes the profile's saved files at the agent's next start, keeping the conversation. */
-    reloadProfile: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileReloadRequest) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     detach: (selector: OrchestrationSessionSelector, paneId?: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     overview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOverview>>;
@@ -374,7 +374,7 @@ interface ElectronAPI {
     join: () => Promise<IPCResponse<LeaderboardSubmitResult>>;
     leave: () => Promise<IPCResponse>;
     sendNow: () => Promise<IPCResponse<LeaderboardSubmitResult>>;
-    fetch: () => Promise<IPCResponse<LeaderboardResponse>>;
+    fetch: (window?: LeaderboardWindow) => Promise<IPCResponse<LeaderboardResponse>>;
   };
 
   // Image export (save-to-file / OS share sheet)
@@ -713,7 +713,8 @@ interface ElectronAPI {
     onSessionOutputAvailable: (callback: (info: { sessionId: string; hasNewOutput: boolean }) => void) => () => void;
     onOrchestrationSessionsChanged?: (callback: (change: { sessionId: string; kind: string; selectionChanged?: boolean }) => void) => () => void;
     onOrchestrationSessionActivity?: (callback: (activity: SessionActivity) => void) => () => void;
-    onOrchestrationSessionsOverviewUpdated?: (callback: (change: { panelId: string; sessionId?: string; state: string }) => void) => () => void;
+    onOrchestrationSessionsOverviewUpdated?: (callback: (change: { sessionId?: string; panelId?: string; state?: string }) => void) => () => void;
+    onSessionFilesChanged?: (callback: (data: { sessionId: string; paths: string[] | null }) => void) => () => void;
     onGitStatusUpdated: (callback: (data: { sessionId: string; gitStatus: GitStatus }) => void) => () => void;
     onGitStatusLoading: (callback: (data: { sessionId: string }) => void) => () => void;
     onGitStatusLoadingBatch?: (callback: (sessionIds: string[]) => void) => () => void;
@@ -742,6 +743,8 @@ interface ElectronAPI {
     onTerminalCliReady: (callback: (data: { panelId: string }) => void) => () => void;
     /** The panel's terminal started a new process in place (a failed Switch to chat, Resume); its view should redraw. */
     onTerminalRelaunched: (callback: (data: { sessionId: string; panelId: string }) => void) => () => void;
+    /** The terminal's size changed, or the screen that sets it did. */
+    onTerminalSize: (callback: (size: import('../../../shared/types/terminalSize').TerminalSizeEvent) => void) => () => void;
     onTerminalExited: (callback: (data: { sessionId: string; panelId: string; exitCode: number; signal: number | null }) => void) => () => void;
     onTerminalAlternateScreen: (callback: (data: { panelId: string; active: boolean }) => void) => () => void;
     /**
@@ -912,10 +915,20 @@ interface ElectronAPI {
     onChime: (callback: () => void) => () => void;
     /** Main asks the main window to show the Notify inbox or Settings → Notify. */
     onNavigate: (callback: (target: NotifyNavigateTarget) => void) => () => void;
-    /** Floating windows only: fit the window to its card. */
+    /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize) => void;
-    /** Floating strip only: take key focus so a text or note field can be typed in. */
+    /** The shelf only: take the keyboard (a click on a card, a text field). */
     focusWindow: () => Promise<void>;
+    /** The shelf only: give the keyboard back to the app you were in. */
+    releaseWindow: () => Promise<void>;
+    /** The shelf only (macOS, Windows): the pointer is over one of its parts, so the window takes the mouse. */
+    setShelfMouse: (interactive: boolean) => void;
+    /** The shelf only (Linux X11): the parts that take the mouse; clicks anywhere else pass through. */
+    setShelfHitAreas: (rects: NotifyShelfRect[]) => void;
+    /** The shelf only: the shortcut or the tray asked it to open a card. */
+    onShelfOpen: (callback: () => void) => () => void;
+    /** The shelf only: the card asked for, once (null when none is). */
+    takeShelfOpen: () => Promise<NotifyShelfOpen | null>;
   };
 
   // Every machine the desktop knows, addressed by id: LOCAL_MACHINE_ID for this computer, else a saved profile id

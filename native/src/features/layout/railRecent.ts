@@ -2,12 +2,18 @@ import type { AgentDisplayStatus } from '@shared/types/agentStatus';
 
 import type { RecentRow } from '@/features/allMachines/allMachinesList';
 
+/** Words between the ones that name something: "Spanner to Postgres" is "SP". */
+const JOINING = new Set(['a', 'an', 'and', 'for', 'in', 'of', 'on', 'the', 'to']);
+
 /**
- * What the collapsed rail shows for a Pane or Session: the first letters of its first two words
- * ("fix-checkout-race" is "FC", "Spring sale launch" is "SS"), or its first two characters when it is one word.
+ * What Home and the collapsed rail show for a Pane or Session: the first letters of its first two
+ * words that aren't joining ones ("fix-checkout-race" is "FC", "Chief of Staff" is "CS"), or its
+ * first two characters when it is one word.
  */
 export function initials(name: string): string {
-  const words = name.split(/[\s\-_/.]+/).filter(Boolean);
+  const all = name.split(/[\s\-_/.·]+/).filter(Boolean);
+  const naming = all.filter(word => !JOINING.has(word.toLowerCase()));
+  const words = naming.length > 0 ? naming : all;
   const [first, second] = words;
   if (first === undefined) return '?';
   const letters = second === undefined ? Array.from(first).slice(0, 2).join('') : Array.from(first)[0] + Array.from(second)[0];

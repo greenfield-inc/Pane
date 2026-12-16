@@ -59,13 +59,18 @@ export function setupEventListeners(services: AppServices): void {
   orchestrationSessionManager?.liveActivity.on('changed', (activity: SessionActivity) => {
     sendRendererEvent('orchestration-sessions:activity', activity);
   });
-  orchestrationSessionManager?.on('overview-updated', (change: { panelId: string; state: string }) => {
+  orchestrationSessionManager?.on('overview-updated', (change: { sessionId: string; panelId?: string; state?: string }) => {
     sendRendererEvent('orchestration-sessions:overview-updated', change);
   });
-  // A chat tab's idle carries whether its turn ended with text; a terminal tab's transcript is read on the host.
-  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean }) => {
-    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, { turnEndedWithText: change.turnEndedWithText }).catch(error => {
+  // A chat tab's idle carries whether its turn ended with text, and that text; a terminal tab's transcript is read on the host.
+  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean }) => {
+    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, change).catch(error => {
       console.error('[Sessions] Failed to persist live activity:', error);
+    });
+  });
+  terminalPanelManager.on('conversation-changed', (panelId: string) => {
+    void orchestrationSessionManager?.forgetLatestMessage(panelId).catch(error => {
+      console.error('[Sessions] Failed to drop the latest message of a conversation that was left:', error);
     });
   });
 
@@ -430,6 +435,11 @@ export function setupEventListeners(services: AppServices): void {
   // Only broadcast for active sessions or recent updates to reduce EventEmitter load
   gitStatusManager.on('git-status-updated', (sessionId: string, gitStatus: GitStatus) => {
     sendRendererEvent('git-status-updated', { sessionId, gitStatus });
+  });
+
+  // A watched Pane's files changed on disk; `paths` is null when which ones isn't known. Open editors read theirs again.
+  gitStatusManager.on('files-changed', (sessionId: string, paths: string[] | null) => {
+    sendRendererEvent('session:files-changed', { sessionId, paths });
   });
 
   // Listen for git status loading events

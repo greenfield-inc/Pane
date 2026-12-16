@@ -42,9 +42,9 @@ export function isNotesEnabled(config: AppConfig | null): boolean {
   return config?.notesEnabled === true;
 }
 
-/** To-dos is experimental (T-39): every screen, shortcut and palette entry waits for this opt-in. */
-export function isTodosEnabled(config: AppConfig | null): boolean {
-  return config?.todosEnabled === true;
+/** To-dos is removed: off for everyone, whatever a saved config still says. Its unused screens go next. */
+export function isTodosEnabled(_config: AppConfig | null): boolean {
+  return false;
 }
 
 /**

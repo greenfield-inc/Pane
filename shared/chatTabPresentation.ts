@@ -62,6 +62,11 @@ export function steeredMessageId(operationId: string): string { return `steer:${
  */
 export function dividerMessageId(key: string): string { return `divider:${key}`; }
 
+/** Ids the agent gives again when it replays history: its own message ids and tool call ids. Pane's own ids are rebuilt per generation. */
+export function replayedId(id: string): boolean {
+  return id.startsWith('tool:') || !/^(user|assistant|turn|plan|update|divider):/.test(id);
+}
+
 export type TurnItem =
   | { type: 'text'; id: string; text: string }
   | { type: 'user'; id: string; message: AgentChatMessage }

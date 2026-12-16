@@ -13,7 +13,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, 
 const tab = (id: string, title: string, type: ToolPanel['type']): ToolPanel => ({ id, sessionId: 'pane-r', type, title, state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } });
 const chat: ChatTabView = {
   panelId: 'chat-r', agent: 'claude', generation: 1, status: 'idle', canAttachImages: false, controls: [], commands: [], permissions: [], questions: [], queue: [],
-  messageCount: 1,
+  messageCount: 1, promptSuggestion: 'Run the tests.',
   transcript: { panelId: 'chat-r', generation: 1, revision: 3, start: 0, messages: [{ id: 'user:1', role: 'user', parts: [{ type: 'text', text: 'ship the mirror' }] }] },
 };
 // SAFETY: the view reads only these record fields.
@@ -40,12 +40,29 @@ describe("another machine's Session under the cursor, read-only (T-116 PR 6)", (
     expect(html).toMatch(/role="tab" aria-selected="false" aria-disabled="true"[^>]*>Terminal</);
     expect(text(html)).toContain('ship the mirror');
     expect(html).toContain('placeholder="Type to continue on Build box"');
+    expect(html).not.toContain('Run the tests.');
     // It takes text: typing into it engages the Session on Build box (PR 7).
     expect(html).toMatch(/<textarea[^>]*aria-label="Message on Build box"/);
     expect(html).not.toMatch(/<textarea[^>]*readonly=""/i);
     expect(html).not.toContain('Offline');
     expect(text(html)).not.toContain('Read only: you can watch this chat');
     expect(html).not.toContain('Start a fresh conversation in this tab');
+  });
+
+  it('paints no messages from before a clear heard live, when only the old copy is held', async () => {
+    let hear: (event: { machineId: string; channel: string; payload: unknown }) => void = () => undefined;
+    vi.stubGlobal('window', { electronAPI: { machineMirror: { list: vi.fn(), session: vi.fn(), onChanged: vi.fn(), followChat: vi.fn(), onChatEvent: (callback: typeof hear) => { hear = callback; return () => undefined; } } } });
+    // Its own machine id and chat: viewers and what was heard last as long as the module.
+    const { remoteChatClient } = await import('../stores/remoteSessionView');
+    const { RemoteSessionPanel } = await import('./RemoteSessionView');
+    const old = { ...chat, panelId: 'chat-cleared', transcript: { ...chat.transcript!, panelId: 'chat-cleared' } };
+    remoteChatClient('cleared', 'Build box').onState(() => undefined);
+    hear({ machineId: 'cleared', channel: 'chat-tab:view', payload: { ...old, generation: 2, messageCount: 0, transcript: undefined } });
+    const html = renderToStaticMarkup(<RemoteSessionPanel target={{ machineId: 'cleared', sessionId: 's1' }} entry={{ snapshot: { ...snapshot, chat: old }, readAt: 0 }} listing={undefined}
+      machine={{ id: 'cleared', label: 'Build box', kind: 'remote', status: 'online', offlineSince: null, mine: true }} row={undefined} earlierBlocked={false} />);
+    vi.unstubAllGlobals();
+    expect(text(html)).toContain('On Build box');
+    expect(text(html)).not.toContain('ship the mirror');
   });
 
   it('marks an offline machine with when it was last seen, and replaces the message box with a note', async () => {

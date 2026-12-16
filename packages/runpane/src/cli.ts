@@ -15,6 +15,7 @@ import { runLinksCreate } from './links';
 import { runNotify } from './notify';
 import { runTodos } from './todos';
 import { runMessages } from './messages';
+import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
 import { runSecretsDelete, runSecretsExec, runSecretsLease, runSecretsLeaseEnd, runSecretsList, runSecretsRequest, runSecretsSet } from './secrets';
@@ -23,7 +24,7 @@ import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevi
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
 import { runMachineCleanup, runMachineHealth } from './machine';
 import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
-import { helpText, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
+import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
 import { describeFailure, printFailure, RunpaneError } from './errors';
@@ -222,7 +223,7 @@ type CommandHandler = (parsed: ParsedArgs, telemetryContext: WrapperTelemetryCon
 const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'help': async (parsed, _telemetryContext) => {
     if (!parsed.helpTopic) console.log(`${renderPaneIntro(paneIntro(resolvePaneDirectory(parsed.paneDir)))}\n`);
-    console.log(helpText(parsed.helpTopic, todosOn(parsed.paneDir)));
+    console.log(helpText(parsed.helpTopic, todosOn()));
     if (!parsed.helpTopic || parsed.helpTopic === 'workspace') {
       console.log(['', ...(await readWorkspaceSummary(parsed.paneDir)).lines].join('\n'));
     }
@@ -462,6 +463,7 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'panels wait': async (parsed, _telemetryContext) => {
     return runPanelsWait(parsed);
   },
+  'run': async (parsed) => runCommandInTab(parsed),
   'panels resume': async (parsed, _telemetryContext) => {
     return runPanelsResume(parsed);
   },
@@ -520,8 +522,8 @@ if (unexpectedHandlers.length) throw new Error('Unexpected command handlers: '+u
 async function dispatchParsedCommand(parsed: ParsedArgs, telemetryContext: WrapperTelemetryContext): Promise<number> {
   const handler = commandHandlers.get(parsed.command);
   if (!handler) throw new Error('Unsupported command: '+parsed.command);
-  // To-dos off (T-39): `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
-  if (!routedOtherMachine() && !todosOn(parsed.paneDir)) {
+  // To-dos is removed: `todos …` refuses here; another machine's Pane, reached through `workspace <machine>`, decides for itself.
+  if (!routedOtherMachine() && !todosOn()) {
     if (isTodoCommand(parsed.command)) throw todosDisabledError();
     // An older prompt's `--todo` still lets the report, card or agent through, unlinked.
     delete parsed.todo;
@@ -891,6 +893,7 @@ if (require.main === module) {
     process.exitCode = code;
   }).catch((error) => {
     printFailure(error, wantsJsonOutput(process.argv.slice(2)));
-    process.exitCode = 1;
+    // `runpane run` keeps 1 for the command's own status.
+    process.exitCode = isRunArgv(process.argv.slice(2)) ? EXIT_NOT_RUN : 1;
   });
 }

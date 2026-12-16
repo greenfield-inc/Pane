@@ -41,8 +41,12 @@ const chips = (page: Page) => page.locator('.chat-composer .chat-attachment');
 
 test('dropped photos and files attach as chips, and send as an image and a path', async ({ page }) => {
   await open(page, 'files=1');
+  await page.evaluate(() => window.qaPrediction('idle', 'Run the tests.'));
+  const suggestion = page.getByRole('button', { name: 'Accept suggested prompt' });
+  await expect(suggestion).toBeVisible();
   await drop(page, [{ name: 'screen.png', type: 'image/png' }, { name: 'notes.pdf', type: 'application/pdf' }]);
   await expect(chips(page)).toHaveCount(2);
+  await expect(suggestion).toBeHidden();
   await expect(chips(page).filter({ hasText: 'notes.pdf' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.qaCopied)).toEqual(['notes.pdf']);
   await page.getByRole('textbox', { name: 'Message Claude' }).fill('Look at these');

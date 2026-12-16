@@ -17,8 +17,8 @@ import { Button, EmptyState } from '@/ui';
  */
 export default function OpenScreen() {
   const theme = useTheme();
-  const { host, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot } = useLocalSearchParams<{
-    host?: string; paneId?: string; panelId?: string; notifyId?: string; sessionId?: string; sessionPaneId?: string; list?: string; only?: string; autopilot?: string;
+  const { host, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot, from } = useLocalSearchParams<{
+    host?: string; paneId?: string; panelId?: string; notifyId?: string; sessionId?: string; sessionPaneId?: string; list?: string; only?: string; autopilot?: string; from?: string;
   }>();
   const profiles = useHostsStore(state => state.profiles);
   const activeId = useHostsStore(state => state.activeId);
@@ -41,10 +41,12 @@ export default function OpenScreen() {
     if (only) useMachinePrefs.getState().setAll(false);
     // Start from the host's pane list, so Back never lands on another host's screens.
     router.dismissTo('/');
+    // Stepped to or opened from Approvals, on another host: Back goes to the list, as it does here.
+    if (from === 'approvals') router.push('/approvals');
     // A Notify alert opens its approval screen over the pane list.
     const route = openRoute({ paneId, panelId, notifyId, sessionId, sessionPaneId, list, autopilot });
     if (route) router.push(route);
-  }, [ready, hostId, switchHost, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot, setActive]);
+  }, [ready, hostId, switchHost, paneId, panelId, notifyId, sessionId, sessionPaneId, list, only, autopilot, from, setActive]);
 
   if (resolved.type === 'unknown-host') {
     return (

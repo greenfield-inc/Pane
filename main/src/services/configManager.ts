@@ -1,3 +1,4 @@
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
 import type { AppConfig } from '../types/config';
@@ -376,6 +377,7 @@ export class ConfigManager extends EventEmitter {
         ...this.config.agentContext!,
         ...loadedConfig.agentContext
       },
+      defaultSessionInstructionMode: SESSION_INSTRUCTION_MODES.find(mode => mode === loadedConfig.defaultSessionInstructionMode),
       defaultOrchestratorAgent: normalizePaneChatAgent(
         loadedConfig.defaultOrchestratorAgent ?? this.config.defaultOrchestratorAgent,
       ),
@@ -701,6 +703,9 @@ export class ConfigManager extends EventEmitter {
       agentContext,
       notify,
       machineHealth,
+      defaultSessionInstructionMode: 'defaultSessionInstructionMode' in updates
+        ? SESSION_INSTRUCTION_MODES.find(mode => mode === updates.defaultSessionInstructionMode)
+        : current.defaultSessionInstructionMode,
       defaultOrchestratorAgent: 'defaultOrchestratorAgent' in updates
         ? normalizePaneChatAgent(updates.defaultOrchestratorAgent)
         : current.defaultOrchestratorAgent,
@@ -875,6 +880,10 @@ export class ConfigManager extends EventEmitter {
     await this.updateConfigWith(current => ({ analytics: { ...current.analytics!, distinctId } }));
   }
 
+  /**
+   * A lookup that found nothing keeps the stored GitHub name and email hash: `gh`
+   * fails while offline, and losing them would move the leaderboard entry to another name.
+   */
   async setAnalyticsIdentity(identity: AnalyticsIdentity): Promise<void> {
     await this.updateConfigWith(current => ({
       analytics: {
@@ -882,10 +891,10 @@ export class ConfigManager extends EventEmitter {
         distinctId: identity.distinctId,
         identitySource: identity.identitySource,
         installId: identity.installId ?? current.analytics?.installId,
-        githubUsername: identity.githubUsername,
+        githubUsername: identity.githubUsername || current.analytics?.githubUsername,
         githubEmail: identity.githubEmail,
         gitEmail: identity.gitEmail,
-        gitEmailHash: identity.gitEmailHash,
+        gitEmailHash: identity.gitEmailHash || current.analytics?.gitEmailHash,
         gitUserName: identity.gitUserName,
       },
     }));

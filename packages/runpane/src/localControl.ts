@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -11,6 +11,7 @@ import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { parseReportOptions, type NotifyChoice, type NotifySubQuestion } from './notify';
 import { waitForMessageReply } from './messages';
+import { panelCommandSchema, type PanelCommand } from './run';
 import {
   CONVERSATION_ID_PATTERN,
   CONVERSATION_SOURCES,
@@ -22,7 +23,8 @@ import {
   type RunpaneAgent,
 } from './commands';
 import type { BoundarySchema, JsonObject, JsonValue } from './boundaryDecoder';
-import { parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
+import { instructionModeSchema, parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
+import { derivedWatchCursorName, sessionWatchCursorName } from './watchCursor';
 import { describeReport, effectiveWatchHeartbeatMs, formatNonEntry, formatWaitResult, type WatchFormat } from './watchLines';
 
 interface OrchestrationLink {
@@ -853,6 +855,8 @@ interface PanelSummary {
   agentType?: string;
   agentDetection?: 'declared' | 'command' | 'process' | 'screen';
   launchCommand?: string;
+  /** On a `runpane run` tab: its command and how it stands. */
+  command?: PanelCommand;
   isCliPanel?: boolean;
   dock?: boolean;
   position?: number;
@@ -1063,6 +1067,7 @@ interface PanelScreenResult {
   hasMore: boolean;
   text: string;
   state: PanelStateSummary;
+  command?: PanelCommand;
   composer: {
     isPresent: boolean;
     hasUndeliveredText: boolean;
@@ -1116,6 +1121,7 @@ interface PanelWaitResult extends PanelReadiness {
   panelId: string;
   paneId?: string;
   stopped?: true;
+  command?: PanelCommand;
   screen: {
     source: PanelScreenResult['source'] | 'acpTranscript';
     text: string;
@@ -1434,6 +1440,9 @@ const reportChoiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
 });
 const agentReportFields = {
   state: boundary.enumeration('ready', 'blocked', 'failed', 'done'),
@@ -1518,6 +1527,7 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   agentType: boundary.optional(boundary.string),
   agentDetection: boundary.optional(boundary.enumeration('declared', 'command', 'process', 'screen')),
   launchCommand: boundary.optional(boundary.string),
+  command: boundary.optional(panelCommandSchema),
   isCliPanel: boundary.optional(boundary.boolean),
   dock: boundary.optional(boundary.boolean),
   position: boundary.optional(boundary.number),
@@ -1653,6 +1663,7 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
   profile: boundary.optional(boundary.string),
+  instructionMode: instructionModeSchema,
   goal: boundary.string,
   context: boundary.string,
   decisions: boundary.array(boundary.string),
@@ -2192,6 +2203,7 @@ export const panelScreenResultSchema: BoundarySchema<PanelScreenResult> = bounda
   hasMore: boundary.boolean,
   text: boundary.string,
   state: panelStateSchema,
+  command: boundary.optional(panelCommandSchema),
   composer: boundary.object({
     isPresent: boundary.boolean,
     hasUndeliveredText: boundary.boolean,
@@ -2246,6 +2258,7 @@ const panelWaitResultSchema: BoundarySchema<PanelWaitResult> = boundary.object({
   blocked: boundary.optional(panelBlockedSchema),
   reason: panelReadinessReasonSchema,
   stopped: boundary.optional(boundary.literal(true)),
+  command: boundary.optional(panelCommandSchema),
   nextCommand: boundary.optional(boundary.string),
   panelId: boundary.string,
   paneId: boundary.optional(boundary.string),
@@ -3493,29 +3506,6 @@ function exitWhenReaderCloses(): void {
   });
 }
 
-/** Names older daemons accept; the daemon itself allows up to 128 characters. */
-const PORTABLE_WATCH_CURSOR_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
-
-/**
- * Returns a derived watch cursor name (one runpane builds from an ID, not one the user typed)
- * that every daemon accepts. A name that is too long or has other characters becomes
- * `<prefix>-<first 12 hex chars of its sha256>`, which is stable across runs.
- */
-function derivedWatchCursorName(prefix: string, name: string): string {
-  if (PORTABLE_WATCH_CURSOR_PATTERN.test(name)) return name;
-  return `${prefix}-${createHash('sha256').update(name).digest('hex').slice(0, 12)}`;
-}
-
-/**
- * Default cursor for `watch --session`: `session-<uuid>` for a Session id
- * (`__orchestration_session_<uuid>__`), `session-<name>` for a name, shortened like any
- * derived name when it is longer than 64 characters or has other characters.
- */
-function sessionWatchCursorName(session: string): string {
-  const uuid = /^__orchestration_session_(.+)__$/u.exec(session)?.[1];
-  return derivedWatchCursorName('session', `session-${uuid ?? session}`);
-}
-
 function watchErrorCode(error: Error): string {
   return error instanceof PaneDaemonClientError ? error.code ?? 'PaneDaemonClientError' : error.name || 'Error';
 }
@@ -3532,7 +3522,11 @@ function isRetryableWatchError(error: Error): boolean {
   return error.code === 'ERR_RUNPANE_DAEMON_CLOSED'
     || error.code === 'ERR_RUNPANE_DAEMON_CONNECT_FAILED'
     || error.code === 'ERR_RUNPANE_DAEMON_TIMEOUT'
+    || error.code === 'ERR_WORKSPACE_UNREACHABLE'
+    || error.code === 'ERR_WORKSPACE_TIMEOUT'
     || error.code === 'ECONNREFUSED'
+    || error.code === 'ECONNRESET'
+    || error.code === 'EPIPE'
     || error.code === 'ENOENT';
 }
 
@@ -4256,6 +4250,8 @@ interface InboxItem {
   lastOutputSource?: 'transcript' | 'screen';
   reason?: string;
   screenLines?: string[];
+  /** When Auto-continue told the orchestrator about it. */
+  toldAt?: string;
 }
 
 /** An answer to one of the Session's workers, kept 7 days so its D-n can be recorded. */
@@ -4305,6 +4301,7 @@ const inboxItemSchema: BoundarySchema<InboxItem> = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   reason: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
+  toldAt: boundary.optional(boundary.string),
 });
 const inboxAnswerSchema: BoundarySchema<InboxAnswer> = boundary.object({
   id: boundary.string,
@@ -5734,6 +5731,12 @@ function printPanelResumeResult(result: PanelResumeResult): void {
   console.log(`Next: ${result.nextCommand}`);
 }
 
+/** `running`, `exited with status 2`, or why a command has no exit status. */
+function describePanelCommand(command: PanelCommand): string {
+  if (command.state === 'exited') return `exited with status ${command.exitCode}`;
+  return command.reason ? `${command.state} (${command.reason})` : command.state;
+}
+
 function printPanelWaitResult(result: PanelWaitResult): void {
   if (result.ok) {
     console.log(`Matched ${result.condition} for panel ${result.panelId} after ${result.elapsedMs}ms.`);
@@ -5747,6 +5750,7 @@ function printPanelWaitResult(result: PanelWaitResult): void {
     console.log(`Did not match ${result.condition} for panel ${result.panelId}.`);
   }
   if (result.reason) console.log(`Why: ${result.reason.message}`);
+  if (result.command) console.log(`Command: ${describePanelCommand(result.command)}`);
 
   const statusParts = [
     result.state.running === false ? 'stopped' : undefined,
@@ -5794,7 +5798,8 @@ function printPanelListResult(result: PanelListResult): void {
     const agent = panel.agentType ? ` ${panel.agentType}` : '';
     const detection = panel.agentDetection && panel.agentDetection !== 'command' ? ` (${panel.agentDetection})` : '';
     const resume = panel.resumeId ? ` resume ${panel.resumeId}` : '';
-    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${initialized}${stopped}${agent}${detection}${resume}`);
+    const state = panel.command ? ` command ${describePanelCommand(panel.command)}` : `${initialized}${stopped}`;
+    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${state}${agent}${detection}${resume}`);
   }
 }
 

@@ -14,6 +14,7 @@ import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { Notice } from '@/features/panes/PaneKit';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { scaleBox, useTheme } from '@/theme';
 import { GroupedRow, Icon, SkeletonSwap, Text } from '@/ui';
@@ -193,7 +194,7 @@ function HistoryRow({ id, title, detail, time, spoken, done, dimmed, machine, on
       </View>
     </Pressable>
   );
-  return onArchive ? <SwipeRow testIDPrefix="history" id={id} onArchive={onArchive}>{row}</SwipeRow> : row;
+  return onArchive ? <SwipeRow testIDPrefix="history" id={id} onArchive={onArchive}>{row}</SwipeRow> : <RowTouch>{row}</RowTouch>;
 }
 
 const styles = StyleSheet.create({

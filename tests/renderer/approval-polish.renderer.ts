@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 declare global {
-  interface Window { approvalPolishTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string } }>; invokes: () => Array<{ channel: string; args: unknown[] }>; finishCopies: () => void; error: () => { title: string; error?: string } | null } }
+  interface Window { approvalPolishTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string } }>; invokes: () => Array<{ channel: string; args: unknown[]; machineId?: string }>; finishCopies: () => void; error: () => { title: string; error?: string } | null } }
 }
 
 const commands = (page: Page) => page.evaluate(() => window.approvalPolishTest.commands());
@@ -47,9 +47,25 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
     await expect(page.getByTestId('approval-attachment')).toHaveText(/shot\.png/);
     await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'false');
     const start = (await invokes(page)).find((call) => call.channel === 'terminal:upload-start');
-    expect(start?.args[0]).toMatchObject({ sessionId: 'pane-approvals', fileName: 'shot.png', keepName: true });
+    expect(start).toMatchObject({ machineId: 'local', args: [{ sessionId: 'pane-approvals', fileName: 'shot.png', keepName: true }] });
     await page.getByTestId('approval-send').click();
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'Use this screenshot\n/Users/you/repos/app/worktrees/approvals/.pane/uploads/shot.png' }, version: 1 }]);
+  });
+
+  test('an approval from another machine takes files: the + shows, and a pasted image is copied to the asking Pane on that machine', async ({ page }) => {
+    await page.goto('/renderer-tests/approval-polish.html?remote');
+    await expect(page.getByTestId('approval-attach')).toBeVisible();
+    await box(page).fill('A more normal example');
+    await paste(page, 'shot.png');
+    await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.getByTestId('approval-attachment')).toHaveAttribute('data-kind', 'image');
+    // The chat composer's preview: the image itself, once its object URL is made.
+    await expect(page.getByTestId('approval-attachment').locator('img.chat-attachment-preview')).toBeVisible();
+    await expect(page.getByTestId('approval-attach-problems')).toHaveCount(0);
+    const start = (await invokes(page)).find((call) => call.channel === 'terminal:upload-start');
+    expect(start).toMatchObject({ machineId: 'studio-mac', args: [{ sessionId: 'pane-approvals', fileName: 'shot.png', keepName: true }] });
+    await page.getByTestId('approval-send').click();
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'A more normal example\n/Users/you/repos/app/worktrees/approvals/.pane/uploads/shot.png' }, version: 1 }]);
   });
 
   test('a copy that finishes while a reference is open is attached on coming back to Decide (F-1)', async ({ page }) => {

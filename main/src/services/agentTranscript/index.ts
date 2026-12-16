@@ -133,7 +133,11 @@ async function lastAssistantMessage(locator: TranscriptLocator): Promise<string 
   let index = entries.length - 1;
   while (index >= 0 && entries[index].kind !== 'assistant') index -= 1;
   if (index < 0) return undefined;
-  // Claude records each block of a message as its own entry.
+  return messageEndingAt(entries, index);
+}
+
+/** The whole message whose last row is `entries[index]`: Claude records each block of a message as its own entry. */
+function messageEndingAt(entries: readonly TranscriptEntry[], index: number): string {
   const { messageId } = entries[index];
   const parts = [entries[index].text];
   for (let before = index - 1; messageId && before >= 0; before -= 1) {
@@ -160,6 +164,8 @@ export interface TranscriptCursor {
 export interface FinishedTurns {
   /** Whether a finished turn ended with text the person can read; undefined when no turn finished since the cursor. */
   endedWithText: boolean | undefined;
+  /** The message that ended the newest finished turn that ended with text and was not cut off. */
+  text?: string;
   /** Where the next judgment starts: before a turn still working, else after the last row read. */
   cursor: TranscriptCursor | undefined;
   /** No cursor for this transcript (a restart, another file, a rewrite): `cursor` is a fresh start at its end, and nothing counted. */
@@ -170,12 +176,16 @@ export interface FinishedTurns {
 interface TranscriptTurn {
   start: number;
   rows: TranscriptEntry[];
+  /** The person stopped it. */
+  cutOff?: true;
 }
 
-/** A turn ended with text when its last reply-or-tool-call row is non-blank reply text; an empty turn did not. */
-function turnEndsWithText(turn: TranscriptTurn): boolean {
-  const last = turn.rows.filter(row => row.kind === 'assistant' || row.kind === 'tool').at(-1);
-  return last !== undefined && last.kind === 'assistant' && last.text.trim() !== '';
+/** How a turn ended with text: its last reply-or-tool-call row is non-blank reply text. Undefined for any other turn. */
+function turnEnding(turn: TranscriptTurn): { text: string; cutOff: boolean } | undefined {
+  const rows = turn.rows.filter(row => row.kind === 'assistant' || row.kind === 'tool');
+  const last = rows.at(-1);
+  if (last?.kind !== 'assistant' || last.text.trim() === '') return undefined;
+  return { text: messageEndingAt(rows, rows.length - 1), cutOff: turn.cutOff === true || last.cutOff === true };
 }
 
 /**
@@ -227,6 +237,10 @@ async function readFinishedTurns(
   let lastOffset: number | undefined;
   for (const entry of entries) {
     if (entry.offset === undefined || entry.offset < cursor.offset) continue;
+    // Said of the turn before this row, before the row itself starts one.
+    const before = turns.at(-1);
+    if (entry.cutOff && entry.kind !== 'assistant' && before) before.cutOff = true;
+    if (entry.kind === 'interrupted') continue;
     lastOffset = entry.offset;
     if (entry.kind === 'user' || entry.kind === 'boundary') turns.push({ start: entry.offset, rows: [] });
     else if (entry.kind !== 'queued' && !(cursor.fresh && turns.length === 0)) {
@@ -241,7 +255,12 @@ async function readFinishedTurns(
   const next: TranscriptCursor = { file, id, offset: working ? working.start : lastOffset + 1 };
   // Only rows before the next prompt so far: the fresh start still holds.
   if (cursor.fresh && turns.length === 0) next.fresh = true;
-  return { endedWithText: finished.length > 0 ? finished.some(turnEndsWithText) : undefined, cursor: next };
+  const endings = finished.map(turnEnding).filter(ending => ending !== undefined);
+  return {
+    endedWithText: finished.length > 0 ? endings.length > 0 : undefined,
+    text: endings.filter(ending => !ending.cutOff).at(-1)?.text,
+    cursor: next,
+  };
 }
 
 /** The transcript reader, as one object so callers' tests can stub its reads. */

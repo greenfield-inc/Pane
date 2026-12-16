@@ -7,11 +7,11 @@ import { createHash, X509Certificate } from 'crypto';
 import { EventEmitter } from 'events';
 import net, { type LookupFunction } from 'net';
 import { hostname as getOsHostname } from 'os';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig, type RemotePaneConnectionState } from '../../../../shared/types/remoteDaemon';
 import { primaryProfile } from '../../../../shared/types/remoteComputers';
 import type { PaneEventSink } from '../../core/eventSink';
-import { RemotePaneClient, RemotePaneClientController } from './remotePaneClient';
+import { RemotePaneClient, RemotePaneClientController, setLinkTokenRenewer } from './remotePaneClient';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { hashRemoteDaemonToken } from '../auth';
@@ -31,6 +31,8 @@ interface TestRemoteServer {
   /** Answer every invoke that arrives from now on with a 401, at once. */
   rejectCredentials(): void;
   acceptCredentials(): void;
+  /** From now on take only this token, as a computer that replaced its link tokens. */
+  acceptOnly(token: string): void;
   /** Say in the ready event that this host runs a write once per request id, as P1 hosts do. */
   deduplicateRequestIds(): void;
   /** Every invoke received, in order, with its request id. */
@@ -296,7 +298,25 @@ describe('RemotePaneClient', () => {
       channel: 'session:created',
       args: [{ id: 'session-1' }],
     }]);
-    expect(server.getLastEventsClientDeviceLabel()).toBe(getOsHostname().slice(0, 80));
+    expect(server.getLastEventsClientDeviceLabel()).toBe(encodeURIComponent(getOsHostname().slice(0, 80)));
+
+    await client.disconnect();
+  });
+
+  it('connects from a computer whose name has a curly apostrophe', async () => {
+    // macOS names computers "Sam’s MacBook Pro" (U+2019), which Node refuses as a raw header value.
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const client = new RemotePaneClient({
+      id: 'profile-apostrophe',
+      label: 'Workstation',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, { eventSink: { send() {} }, hostname: () => 'Sam’s MacBook Pro' });
+
+    await client.connect();
+    expect(decodeURIComponent(server.getLastEventsClientDeviceLabel() ?? '')).toBe('Sam’s MacBook Pro');
 
     await client.disconnect();
   });
@@ -426,6 +446,45 @@ describe('RemotePaneClient', () => {
     expect(connectionStates[firstErrorIndex].errorMessage).toContain('Could not reconnect');
 
     await client.disconnect();
+  });
+
+  it('gets a new token by itself from a linked computer that replaced its tokens, and goes on', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const asked: string[] = [];
+    setLinkTokenRenewer(async (computerId) => { asked.push(computerId); return 'renewed-token'; });
+    try {
+      const client = new RemotePaneClient({
+        id: 'linked', label: 'Studio Mac', baseUrl: server.baseUrl, token: 'old-token', transport: 'http+sse',
+        relay: { computerId: 'studio', fingerprint: 'unused-over-http' },
+      });
+      await client.connect({ retryOnInitialFailure: false });
+      server.acceptOnly('renewed-token');
+
+      await expect(Promise.all([client.invoke('sessions:get-all', []), client.invoke('config:get', [])])).resolves.toHaveLength(2);
+      // One renewal for both requests, and the new token from then on.
+      expect(asked).toEqual(['studio']);
+      expect(server.getLastInvokeAuth()).toBe('Bearer renewed-token');
+      expect(client.profile.token).toBe('renewed-token');
+      await client.disconnect();
+    } finally {
+      setLinkTokenRenewer(null);
+    }
+  });
+
+  it('says the credentials were refused when the linked computer gives no new token, or the route is not a link', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    setLinkTokenRenewer(async () => null);
+    try {
+      const linked = new RemotePaneClient({ id: 'linked', label: 'Studio Mac', baseUrl: server.baseUrl, token: 'old-token', transport: 'http+sse', relay: { computerId: 'studio', fingerprint: 'unused-over-http' } });
+      await linked.connect({ retryOnInitialFailure: false });
+      server.acceptOnly('renewed-token');
+      await expect(linked.invoke('sessions:get-all', [])).rejects.toMatchObject({ code: 'ERR_REMOTE_AUTH' });
+      await linked.disconnect();
+    } finally {
+      setLinkTokenRenewer(null);
+    }
   });
 
   it('never gives up on a computer reached through a relay, and reconnects when it answers again', async () => {
@@ -778,6 +837,10 @@ describe('RemotePaneClient writes through a drop', () => {
     const client = new RemotePaneClient(profileFor(server, 'unconfirmed'), { reconnectDurationMs: 600, reconnectMaxDelayMs: 50 });
     await client.connect();
     server.truncateInvoke();
+    // The clock moves 40 ms with each send the host gets, so a pause of this process uses up no budget.
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + server.getInvokes().length * 40);
+    onTestFinished(() => clock.mockRestore());
     const started = Date.now();
 
     await expect(client.invoke('sessions:create', [])).rejects.toMatchObject({
@@ -791,6 +854,20 @@ describe('RemotePaneClient writes through a drop', () => {
     expect(ids.length).toBeGreaterThan(3);
     expect(new Set(ids).size).toBe(1);
     expect(server.getEventRequestCount()).toBe(1);
+    await client.disconnect();
+  });
+
+  it('never resends a command, since a host that restarted would run it a second time', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    server.deduplicateRequestIds();
+    const client = new RemotePaneClient(profileFor(server, 'run-again'), { reconnectDurationMs: 600, reconnectMaxDelayMs: 50 });
+    await client.connect();
+    server.truncateInvoke();
+
+    await expect(client.invoke('runpane:panels:run-again', [{ panelId: 'panel-1', startedAt: null }])).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    await sleep(300);
+    expect(server.getInvokes()).toHaveLength(1);
     await client.disconnect();
   });
 
@@ -1695,6 +1772,7 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
   let proxyMisses = 0;
   let invokeDelayMs = 0;
   let rejectsCredentials = false;
+  let onlyToken: string | undefined;
   let invokeCount = 0;
   let deduplicates = false;
   const invokes: Array<{ channel: string; args: JsonValue[]; requestId?: string }> = [];
@@ -1710,7 +1788,7 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
       lastInvokeAuth = request.headers.authorization;
       invokeCount += 1;
       lastInvokeBody = await readRequestBody(request);
-      if (rejectsCredentials) {
+      if (rejectsCredentials || (onlyToken !== undefined && request.headers.authorization !== `Bearer ${onlyToken}`)) {
         response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify({ ok: false, error: { message: 'Unauthorized' } }));
         return;
@@ -1809,6 +1887,7 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
     delayInvoke(ms: number) { invokeDelayMs = ms; },
     rejectCredentials() { rejectsCredentials = true; },
     acceptCredentials() { rejectsCredentials = false; },
+    acceptOnly(token) { onlyToken = token; },
     deduplicateRequestIds() { deduplicates = true; },
     getInvokes() { return invokes; },
     getApplied() { return applied; },

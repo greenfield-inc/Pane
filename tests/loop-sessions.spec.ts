@@ -6,7 +6,8 @@ import { dismissDialogs, isolatedPane, launchIsolated, runpane, type IsolatedPan
 
 // A Session loop's Session in a real, isolated Pane (#1446): it lives under Loops, a run restores
 // it when it was archived and says so on a card that waits, and Undo archives it and pauses the
-// loop. The Session's chat runs the scripted ACP agent, so no real agent or account is touched.
+// loop. A loop's new Session runs its agent in a terminal tab, here a stand-in claude, so no real
+// agent or account is touched.
 
 const SHOTS = process.env.LOOP_SESSIONS_SHOTS_DIR;
 /** The scripted ACP agent the Session's chat runs instead of Claude. */
@@ -79,13 +80,19 @@ test('a Session loop lives under Loops, and archiving it anywhere pauses the loo
     await expect(row.getByTestId('loop-mark')).toBeVisible();
     await shot(page, 'loop-session-waiting');
 
-    // With the loop resumed, archiving it from the sidebar first says what it does to the loop.
+    // A loop's new Session runs its agent in a terminal tab, even with chat tabs on.
+    const { session: created } = await json<{ session: { internalSessionId: string } }>(pane, ['sessions', 'get', '--session', sessionId]);
+    const { panels } = await json<{ panels: Array<{ type: string }> }>(pane, ['panels', 'list', '--pane', created.internalSessionId]);
+    expect(panels.map(panel => panel.type)).not.toContain('chat');
+
+    // With the loop resumed, archiving it from the sidebar first offers to keep the loop running.
     await runpane(pane, ['loops', 'resume', '--loop', loop.id, '--yes', '--json']);
     await expect.poll(enabled).toBe(true);
     await row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Archive Session' }).click();
     const dialog = page.getByRole('dialog', { name: 'Archive promises-watch?' });
-    await expect(dialog).toContainText('promises-watch runs here daily at 7:30 AM. Archiving the Session pauses the loop');
+    await expect(dialog).toContainText('promises-watch runs here daily at 7:30 AM.');
+    await expect(dialog.getByRole('button', { name: 'Keep the loop running' })).toBeVisible();
     await shot(page, 'loop-session-archive-warning');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
 

@@ -28,6 +28,8 @@ import {
   type NotifySharedState,
   type NotifySnapshot,
   type NotifySource,
+  type NotifyShelfOpen,
+  type NotifyShelfRect,
   type NotifyWindowSize,
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
@@ -128,6 +130,8 @@ export interface NotifyServiceDependencies {
   importOutcome?: JsonStoreImportOutcome;
   /** Why this item's Pane or tab can no longer take an answer. */
   askerPaneGone?: (item: NotifyItem) => string | undefined;
+  /** See NotifyQueueEnvironment. */
+  askerClosing?: NotifyQueueEnvironment['askerClosing'];
   /** Hears Panes and tabs closing, which can end their items. */
   onAskersChanged?: (listener: () => void) => () => void;
   /** Types into an asker's tab once an agent is at its prompt; outcomes as NotifyQueueEnvironment's. */
@@ -154,6 +158,8 @@ const IN_USE_SECONDS = 120;
 /** How often Pane re-reads that, while it matters (`inUseMatters`). */
 const IN_USE_POLL_MS = 5_000;
 const SWEEP_MS = 60_000;
+/** How long the shelf's page takes to end on All clear (the last card leaving, the pill, its fade). */
+const SHELF_ALL_CLEAR_MS = 4_200;
 /** Bursts of Pane and Session events settle before one sweep. */
 const SWEEP_SETTLE_MS = 500;
 
@@ -213,8 +219,10 @@ export class NotifyService {
       projectOf: deps.projectOf,
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
+      askerClosing: deps.askerClosing,
       todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
+      screenReader: deps.headless ? undefined : () => app.accessibilitySupportEnabled,
       cardsOn: deps.cardsOn,
       typeIntoTab: deps.typeIntoTab,
       tabAlive: deps.tabAlive,
@@ -229,7 +237,6 @@ export class NotifyService {
     });
     this.windows = new NotifyWindows({
       rendererArguments: deps.rendererArguments,
-      position: () => this.settings().position,
       onRoundClosed: () => this.queue.setRoundOpen(false),
     });
     this.tray = new NotifyTray({
@@ -251,12 +258,7 @@ export class NotifyService {
       this.syncInUsePoll();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
-    let todosOn = todosEnabled(deps.configManager.getConfig());
     deps.configManager.on('config-updated', (config: AppConfig) => {
-      if (todosEnabled(config) !== todosOn) {
-        todosOn = todosEnabled(config);
-        this.queue.todosSwitched();
-      }
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;
@@ -350,7 +352,8 @@ export class NotifyService {
         at,
         // The Session it was filed in, even after the worker has moved or the Session closed.
         connected: { kind: 'session', id: entry.sessionId, name: session?.name ?? 'Closed Session', paneId: session?.paneId ?? '' },
-        links: card.links,
+        // Its files are over there: the same path here is another file.
+        links: machine ? card.links?.map(link => ('path' in link ? { ...link, machine } : link)) : card.links,
         context: card.context,
         choices: card.choices,
         questions: card.questions,
@@ -736,8 +739,26 @@ export class NotifyService {
     this.windows.resize(sender, size);
   }
 
+  /** The shelf's page asks for the keyboard: a click on a card, or a text field. */
   focusWindow(sender: Electron.WebContents): void {
-    if (this.windows.isNotifyWindow(sender)) this.windows.focusStrip();
+    if (this.windows.isShelf(sender)) this.windows.focusShelf();
+  }
+
+  /** The shelf's page gives the keyboard back to the app you were in. */
+  releaseWindow(sender: Electron.WebContents): void {
+    this.windows.releaseShelf(sender);
+  }
+
+  setShelfMouse(sender: Electron.WebContents, interactive: boolean): void {
+    this.windows.setShelfMouse(sender, interactive);
+  }
+
+  setShelfHitAreas(sender: Electron.WebContents, rects: NotifyShelfRect[]): void {
+    this.windows.setShelfHitAreas(sender, rects);
+  }
+
+  takeShelfOpen(sender: Electron.WebContents): NotifyShelfOpen | null {
+    return this.windows.takePendingOpen(sender);
   }
 
   /**
@@ -763,8 +784,16 @@ export class NotifyService {
     this.windows.destroy();
   }
 
+  /**
+   * Answer all (the shortcut over another app, or the tray): while the shelf floats, it opens the
+   * shelf's card with the keyboard (D-49); otherwise the round.
+   */
   private openRound(itemId?: string): void {
     if (!this.settings().enabled || !this.queue.hasWaiting()) return;
+    if (this.queue.snapshot().stripSurface === 'window') {
+      this.windows.openShelfCard(itemId ? { id: itemId } : {});
+      return;
+    }
     this.queue.setRoundOpen(true);
     this.windows.openRound(itemId);
   }
@@ -962,10 +991,12 @@ export class NotifyService {
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
     if (snapshot.stripSurface === 'window') {
-      this.windows.showStrip();
+      this.windows.showShelf();
       this.queue.noteStripShown();
     } else {
-      this.windows.hideStrip();
+      // The last approval answered over another app: the shelf ends on All clear before it hides.
+      const allClear = snapshot.strip === null && !this.mainWindowFocused && snapshot.settings.enabled && snapshot.pausedUntil === null;
+      this.windows.hideShelf(allClear ? SHELF_ALL_CLEAR_MS : 0);
       if (snapshot.stripSurface === 'pane') this.queue.noteStripShown();
     }
     if (!this.windows.isRoundOpen()) this.queue.setRoundOpen(false);

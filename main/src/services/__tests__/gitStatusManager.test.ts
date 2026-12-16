@@ -521,6 +521,41 @@ describe('GitStatusManager', () => {
       expect(result.prIsDraft).toBe(true);
     });
 
+    it('does not attach an old closed PR to a long-lived branch that has moved past it', async () => {
+      const privates = managerPrivates(gitStatusManager);
+      const commandRunner = mockProjectContext.commandRunner;
+      vi.mocked(commandRunner.execAsync).mockResolvedValue({
+        stdout: JSON.stringify([{
+          number: 3370,
+          url: 'https://github.com/example/repo/pull/3370',
+          title: 'Release/13.122.0',
+          state: 'CLOSED',
+          isDraft: false,
+          body: '',
+          headRefOid: 'old-develop',
+        }]),
+      });
+      vi.mocked(commandRunner.execFile).mockImplementation(async (_file, args) => {
+        if (args[0] === 'symbolic-ref') return { stdout: 'origin/main\n', stderr: '', exitCode: 0 };
+        // develop is not old-develop or behind it: it has moved on.
+        return { stdout: '', stderr: '', exitCode: 1 };
+      });
+
+      const result = await privates.fetchPrForSession('develop', mockProject.path, commandRunner);
+
+      expect(result).toEqual({});
+      expect(commandRunner.execAsync).toHaveBeenCalledWith(
+        expect.stringContaining('headRefOid'),
+        mockProject.path,
+        { timeout: 5000 },
+      );
+      expect(commandRunner.execFile).toHaveBeenCalledWith(
+        'git', ['merge-base', '--is-ancestor', 'refs/heads/develop', 'old-develop'],
+        mockProject.path,
+        { silent: true, okExitCodes: [1] },
+      );
+    });
+
     it('invalidates active-session PR misses when the app regains focus', async () => {
       const privates = managerPrivates(gitStatusManager);
       privates.activeSessionId = 'test-session';

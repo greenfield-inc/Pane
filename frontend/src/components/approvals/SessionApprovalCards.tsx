@@ -8,10 +8,12 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { relativeAge } from '../notify/notifyFormat';
 import { Tooltip } from '../ui/Tooltip';
 import { useNow } from '../notify/useNow';
-import { dockApprovals, dockKey, latestReplied, questionsOf, referenceCount, statusKey } from './approvalCard';
+import { questionsOf } from '../../../../shared/approvalReply';
+import { dockApprovals, dockKey, latestReplied, referenceCount, statusKey } from './approvalCard';
 import { useSessionApprovals } from './useSessionApprovals';
 import { ApprovalKeyTip } from './ApprovalColumn';
 import { whenShown } from './approvalKeys';
+import { APPROVAL_COLUMN } from './approvalDom';
 import { focusChatSoon } from '../../services/regionFocus';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { useTodosStore } from '../../stores/todosStore';
@@ -52,7 +54,12 @@ export function SessionApprovalCards({ sessionId, chatPanelId }: { sessionId: st
     <div ref={cardsRef} className="mx-auto flex w-full max-w-[var(--thread-max-width)] flex-col gap-2 px-6 pb-2" data-testid="session-approval-cards">
       {status}
       <CompactCard item={item} todoRef={todoRefOf(item, todoRows ?? [], sessionId)} index={index} total={pager.length} open={item.id === openId} onStep={step}
-        onOpen={(tab) => useApprovalColumnStore.getState().openApproval(`session:${sessionId}`, item.id, tab)}
+        onOpen={(tab) => {
+          const surface = `session:${sessionId}` as const;
+          useApprovalColumnStore.getState().openApproval(surface, item.id, tab);
+          // The person asked for the card beside the chat: focus (and ⌘F) goes with it.
+          whenShown(() => document.querySelector<HTMLElement>(`${APPROVAL_COLUMN}[data-surface="${CSS.escape(surface)}"][data-item-id="${CSS.escape(item.id)}"]`), (column) => column.focus({ preventScroll: true }));
+        }}
         onDismiss={() => {
           // Same as Dismiss elsewhere: no answer, it leaves the strip and keeps waiting in Approvals.
           // This chat leaves it out until it changes (a new version, reply or ready-again).

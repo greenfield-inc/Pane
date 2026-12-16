@@ -54,37 +54,6 @@ export interface TodosMockOptions {
   recordActivity?: boolean;
 }
 
-/** One `todos:act` the page sent, as getInvokeCalls('todos:act') returns it. */
-interface TodoActCall {
-  channel: 'todos:act';
-  args: [TodoAction];
-}
-
-/** One `todos:create` the New to-do dialog sent (round 9): the mock records it and still refuses it. */
-interface TodoCreateCall {
-  channel: 'todos:create';
-  args: [TodoCreateInput];
-}
-
-/** The to-do hooks on `window.__paneTestElectronMock`, for a spec's `declare global`. */
-export interface TodosMockHooks {
-  getInvokeCalls(channel: 'todos:act'): TodoActCall[];
-  getInvokeCalls(channel: 'todos:create'): TodoCreateCall[];
-  /** While on, a reply (a comment with `replyTo`) fails as main refuses a bad target; returns the words the page shows. */
-  setTodoReplyRefusal(on: boolean): string;
-  /** Stands in for main after a change elsewhere (an answer moves a to-do on): a new list, then todos:changed. */
-  setTodosSnapshot(snapshot: TodosSnapshot): void;
-  /**
-   * Stands in for main switching this window to saved computer `computerId` (All machines, T-37): config names
-   * it, its to-dos replace these without a todos:changed, then the host-change resync.
-   */
-  switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>): void;
-  /** The approvals' commands sent so far (an answer, a close). */
-  getNotifyCommands(): NotifyCommand[];
-  /** Stands in for main: a new approvals snapshot. */
-  emitNotifySnapshot(snapshot: NotifySnapshot): void;
-}
-
 /** What the mock keeps in sessionStorage, so a reload keeps what attach and detach changed. */
 interface TodosMockState {
   snapshot: TodosSnapshot;
@@ -167,7 +136,12 @@ export type ElectronApiMockOptions = {
   initialAgentUsage?: JsonObject;
   initialUsageReport?: JsonObject;
   initialLeaderboardStatus?: JsonObject;
+  /** The 30-day board. */
   initialLeaderboard?: JsonObject;
+  /** The 7-day board; the 30-day one answers without it. */
+  initialLeaderboard7d?: JsonObject;
+  /** The boards once the person has left. */
+  leaderboardAfterLeave?: JsonObject;
   forcedAgentUsageError?: string;
   detectedBranch?: string | null;
   detectedBranchByPath?: Record<string, string | null>;
@@ -233,6 +207,8 @@ export type ElectronApiMockOptions = {
     codeTtlMs?: number;
     /** What the "everywhere" commands report. */
     everywhere?: { removed: string[]; notReached: string[] };
+    /** Linked computers `relay:link-status` names as not updated yet. */
+    notUpdated?: Array<{ id: string; name: string }>;
     /** This computer's relay certificate from the start. */
     certificate?: RelayStatus['certificate'];
   };
@@ -742,6 +718,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (prop === 'onTerminalOutput') {
           return (callback: MockEventCallback) => subscribe('terminal-output', callback);
         }
+        if (prop === 'onTerminalSize') {
+          return (callback: MockEventCallback) => subscribe('terminal:size', callback);
+        }
         if (prop === 'onTerminalCliReady') {
           return (callback: MockEventCallback) => subscribe('terminal:cliReady', callback);
         }
@@ -987,6 +966,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (!computer) return Promise.reject(new Error(`Error invoking remote method 'computers:set-mine': Error: No saved computer ${computerId}.`));
         if (mine === null) delete computer.mineOverride;
         else computer.mineOverride = mine;
+        delete computer.mineLink;
+        const relayId = computer.routes.find((route) => route.relay)?.relay?.computerId;
+        const link = mine && relayId ? remoteDaemonConfig.host.clients.find((client) => client.kind === 'computer' && !client.mintedBy && client.computerId === relayId) : undefined;
+        if (link && relayId) computer.mineLink = { clientId: link.id, computerId: relayId };
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(computer));
       }
@@ -1000,9 +983,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return Promise.resolve(clone(computer));
       }
       if (channel === 'relay:remove-phone-everywhere' || channel === 'relay:unlink-computer-everywhere') {
-        // SAFETY: the renderer sends { clientId } or { computerId } to these two commands.
-        const target = args[0] as { clientId?: string; computerId?: string };
-        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!target.computerId || client.computerId !== target.computerId));
+        // SAFETY: the renderer sends { clientId } or { computerId, also? } to these two commands.
+        const target = args[0] as { clientId?: string; computerId?: string; also?: string[] };
+        const gone = [target.computerId, ...(target.also ?? [])].filter((id): id is string => id !== undefined);
+        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!client.computerId || !gone.includes(client.computerId)));
         // Unlinking a computer drops its relay routes; a computer left with none goes from the list.
         for (const computer of seededComputers) {
           computer.routes = computer.routes.filter((route) => !target.computerId || route.relay?.computerId !== target.computerId);
@@ -1010,6 +994,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         seededComputers.splice(0, seededComputers.length, ...seededComputers.filter((computer) => computer.routes.length > 0));
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(relayOptions.everywhere ?? { removed: ['devbox'], notReached: [] }));
+      }
+      if (channel === 'relay:link-status') {
+        return Promise.resolve(clone({ notUpdated: relayOptions.notUpdated ?? [] }));
       }
       if (channel === 'panels:get-layout') {
         return success(clone(key && mockLayouts.has(key) ? mockLayouts.get(key) : mockOptions.initialLayout ?? null));
@@ -1075,6 +1062,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     applyNotifyConfig();
     const notifyCommands: NotifyCommand[] = [];
     const notifyWindowSizes: NotifyWindowSize[] = [];
+    /** The shelf's calls to main, in order: focus, release, mouse-on, mouse-off. */
+    const notifyShelfCalls: string[] = [];
+    let notifyShelfOpen: { id?: string } | null = null;
     const notifyApi = notifySnapshot ? {
       getSnapshot: () => Promise.resolve(clone(notifySnapshot)),
       run: (command: NotifyCommand) => {
@@ -1085,7 +1075,16 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       onChime: (callback: MockEventCallback) => subscribe('notify:chime', callback),
       onNavigate: (callback: MockEventCallback) => subscribe('notify:navigate', callback),
       resizeWindow: (size: NotifyWindowSize) => { notifyWindowSizes.push(clone(size)); },
-      focusWindow: () => Promise.resolve(),
+      focusWindow: () => { notifyShelfCalls.push('focus'); return Promise.resolve(); },
+      releaseWindow: () => { notifyShelfCalls.push('release'); return Promise.resolve(); },
+      setShelfMouse: (interactive: boolean) => { notifyShelfCalls.push(interactive ? 'mouse-on' : 'mouse-off'); },
+      setShelfHitAreas: () => { notifyShelfCalls.push('hit-areas'); },
+      onShelfOpen: (callback: MockEventCallback) => subscribe('notify:shelf-open', callback),
+      takeShelfOpen: () => {
+        const open = notifyShelfOpen;
+        notifyShelfOpen = null;
+        return Promise.resolve(open);
+      },
     } : undefined;
     const machineConnections = mockOptions.machineConnections ?? {
       machines: [{ id: 'local', label: 'This computer', kind: 'local' as const, status: 'online' as const, offlineSince: null }],
@@ -1095,6 +1094,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const machineLatencyCalls: string[] = [];
     const machineReads: Array<{ machineId: string; channel: string }> = [];
     const machineListeners = new Set<(event: MachineConnectionsEvent) => void>();
+    let leftLeaderboard = false;
     /** The usage report this computer answers, on `usage.getReport` and as a `machines:read`. */
     const usageReport = () => clone(mockOptions.initialUsageReport ?? {
       totals: {
@@ -1882,10 +1882,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           lastSubmittedAtMs: null,
           doNotTrack: false,
         })),
-        join: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        leave: () => success(undefined),
-        sendNow: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        fetch: () => success(clone(mockOptions.initialLeaderboard ?? {
+        join: () => success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 }),
+        leave: () => { leftLeaderboard = true; return success(undefined); },
+        sendNow: () => {
+          trackCall('leaderboard:send-now', []);
+          return success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 });
+        },
+        fetch: (window?: string) => success(clone((leftLeaderboard ? mockOptions.leaderboardAfterLeave : undefined)
+          ?? (window === '7d' ? mockOptions.initialLeaderboard7d : undefined) ?? mockOptions.initialLeaderboard ?? {
           windowDays: 30,
           total: 0,
           entries: [],
@@ -2841,6 +2845,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         emitPanelTerminalOutput(sessionId: string, panelId: string, output: string) {
           emit('terminal-output', { sessionId, panelId, output });
         },
+        emitTerminalSize(size: { panelId: string; cols: number; rows: number; viewerId: string; label: string }) {
+          emit('terminal:size', size);
+        },
         emitTerminalCliReady(panelId: string) {
           emit('terminal:cliReady', { panelId });
         },
@@ -2913,6 +2920,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         getNotifyWindowSizes() {
           return clone(notifyWindowSizes);
+        },
+        getNotifyShelfCalls() {
+          return clone(notifyShelfCalls);
+        },
+        /** Stands in for main after the shortcut: the shelf is asked to open a card. */
+        openShelfCard(open: { id?: string }) {
+          notifyShelfOpen = clone(open);
+          emit('notify:shelf-open');
         },
         switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>) {
           remoteDaemonConfig.client.mode = 'remote';

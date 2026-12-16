@@ -7,6 +7,7 @@ import { noDiscardedIpcResultRule } from "./rules/no-discarded-ipc-result.ts";
 import { noFileUrlOpenExternalRule } from "./rules/no-file-url-open-external.ts";
 import { noSymlinkFollowingGuardRule } from "./rules/no-symlink-following-guard.ts";
 import { requireImeSafeKeydownRule } from "./rules/require-ime-safe-keydown.ts";
+import { requireOutboundTimeoutRule } from "./rules/require-outbound-timeout.ts";
 import { requirePaneErrorRule } from "./rules/require-pane-error.ts";
 
 /** Pane's own Oxlint rules, for invariants specific to this codebase (docs/lint/oxlint.md). */
@@ -20,6 +21,7 @@ const panePlugin = eslintCompatPlugin({
     "no-file-url-open-external": noFileUrlOpenExternalRule,
     "no-symlink-following-guard": noSymlinkFollowingGuardRule,
     "require-ime-safe-keydown": requireImeSafeKeydownRule,
+    "require-outbound-timeout": requireOutboundTimeoutRule,
     "require-pane-error": requirePaneErrorRule,
   },
 });
