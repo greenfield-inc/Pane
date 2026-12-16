@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
-import { cloneElement, createContext, isValidElement, use, type ReactNode } from 'react';
-import { Text as RNText, type ImageStyle, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { cloneElement, createContext, createElement, isValidElement, use, type ReactNode } from 'react';
+import { Text as RNText, ScrollView, View, type ImageStyle, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer } from 'react-native-marked';
 
 import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
@@ -11,7 +11,7 @@ import { ApprovalMentions, type ApprovalMentionsValue } from '@/features/approva
 import { qnSegments } from '@/features/approvals/sessionApprovals';
 import { shareText } from '@/features/share/share';
 import { useTheme } from '@/theme';
-import { showActionMenu, toastFailure, type MenuAction } from '@/ui';
+import { SelectableText, showActionMenu, toastFailure, type MenuAction } from '@/ui';
 
 import { LINK_ACTION_LABELS, linkActions, type LinkAction } from './linkActions';
 
@@ -44,7 +44,15 @@ interface MentionLinks extends ApprovalMentionsValue {
 }
 
 /**
- * Markdown links that open in the phone's browser on a tap and offer the link menu on a long press.
+ * The library draws every piece of text as a React Native `Text`, which on iOS only offers Copy for
+ * the whole block. Swapped for `SelectableText`, a long press selects part of it.
+ */
+function toSelectable(node: ReactNode): ReactNode {
+  return isValidElement<TextProps>(node) && node.type === RNText ? createElement(SelectableText, { ...node.props, key: node.key }) : node;
+}
+
+/**
+ * Markdown whose text the person can select part of (`select`), with links that open in the phone's browser on a tap and offer the link menu on a long press.
  * In a Session, a "Q-n" in running text (plain, bold, italic, struck or a heading; never code or a
  * link's own text) opens that Session's open approval.
  */
@@ -52,8 +60,17 @@ class LinkMenuRenderer extends Renderer {
   private codeBlocks = 0;
   private mentionCount = 0;
 
-  constructor(private readonly onLongPress: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks, private readonly message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>, private readonly linked?: LinkedLook) {
+  /** Draws text as `SelectableText`: neither a message with its own long-press menu nor a file preview. */
+  private readonly select: boolean;
+
+  constructor(private readonly onLongPress: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks, private readonly message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>, private readonly linked?: LinkedLook, selectable = true) {
     super({ selectable: !message });
+    this.select = selectable && !message;
+  }
+
+  /** A node of the library's, made selectable in part when `select` is on. */
+  private drawn(node: ReactNode): ReactNode {
+    return this.select ? toSelectable(node) : node;
   }
 
   /** A string's Q-n mentions as links; anything else (already drawn children, text naming none) as it came. */
@@ -65,19 +82,20 @@ class LinkMenuRenderer extends Renderer {
     return segments.map(segment => {
       const target = segment.qn ? mentions.targets.get(segment.qn) : undefined;
       if (!target) return segment.text;
-      // Not selectable, like a link: the tap opens the approval instead of starting a selection.
+      // A tap opens the approval; a long press starts a selection, as on the words around it.
+      const MentionText = this.select ? SelectableText : RNText;
       return (
-        <RNText
+        <MentionText
           key={`mention-${this.mentionCount++}`}
           testID={`chat-open-approval-${segment.qn}`}
           accessibilityRole="link"
           accessibilityLabel={`${segment.qn}, open this approval`}
-          selectable={false}
+          selectable={this.select ? undefined : false}
           style={mentions.style}
           onPress={() => mentions.open(target)}
         >
           {segment.text}
-        </RNText>
+        </MentionText>
       );
     });
   }
@@ -88,34 +106,53 @@ class LinkMenuRenderer extends Renderer {
   }
 
   override text(text: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return this.withActions(super.text(this.withMentions(text), styles));
+    return this.withActions(this.drawn(super.text(this.withMentions(text), styles)));
   }
 
   override strong(children: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.strong(this.withMentions(children), styles);
+    return this.drawn(super.strong(this.withMentions(children), styles));
   }
 
   override em(children: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.em(this.withMentions(children), styles);
+    return this.drawn(super.em(this.withMentions(children), styles));
   }
 
   override del(children: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return super.del(this.withMentions(children), styles);
+    return this.drawn(super.del(this.withMentions(children), styles));
   }
 
   override heading(text: string | ReactNode[], styles?: TextStyle): ReactNode {
-    return this.withActions(super.heading(this.withMentions(text), styles));
+    return this.withActions(this.drawn(super.heading(this.withMentions(text), styles)));
+  }
+
+  override codespan(text: string, styles?: TextStyle): ReactNode {
+    return this.drawn(super.codespan(text, styles));
+  }
+
+  override escape(text: string, styles?: TextStyle): ReactNode {
+    return this.drawn(super.escape(text, styles));
+  }
+
+  override html(text: string | ReactNode[], styles?: TextStyle): ReactNode {
+    return this.drawn(super.html(text, styles));
+  }
+
+  override br(): ReactNode {
+    return this.drawn(super.br());
   }
 
   override code(text: string, language?: string, containerStyle?: ViewStyle, textStyle?: TextStyle): ReactNode {
-    if (!this.renderCode) return super.code(text, language, containerStyle, textStyle);
-    return this.renderCode(text, `code-${this.codeBlocks++}`, containerStyle, textStyle);
+    const key = `code-${this.codeBlocks++}`;
+    if (this.renderCode) return this.renderCode(text, key, containerStyle, textStyle);
+    if (!this.select) return super.code(text, language, containerStyle, textStyle);
+    // The library's block, with its text selectable in part. The View lets the Text be measured inside a horizontal ScrollView.
+    return <ScrollView key={key} horizontal contentContainerStyle={containerStyle}><View><SelectableText selectable style={textStyle}>{text}</SelectableText></View></ScrollView>;
   }
 
   override link(children: string | ReactNode[], href: string, styles?: TextStyle, title?: string): ReactNode {
     if (this.linked && !WEB_LINK.test(href)) return super.text(children, { ...styles, ...this.linked.text });
-    const node = super.link(children, href, styles, title);
-    // Not selectable, so the long press reaches the menu instead of starting a text selection.
+    const node = this.drawn(super.link(children, href, styles, title));
+    // A link's long press is the menu's: it never starts a text selection (`selectable: false` says so to Android's Text).
     return isValidElement<TextProps>(node) ? cloneElement(node, { selectable: false, accessibilityHint: 'Long press for more options', onLongPress: () => this.onLongPress(href) }) : node;
   }
 
@@ -136,8 +173,10 @@ class LinkMenuRenderer extends Renderer {
  * `message`: the accessibility actions of a message that opens its own menu on a long press. Its text is then not
  * selectable, which would take the press.
  * `linked`: the document came from an agent, so no picture loads from the network and only http(s) links open.
+ * Otherwise its text is selectable in part (`SelectableText`); with `selectable: false` it is React Native's own,
+ * copied a whole block at a time.
  */
-export function useLinkRenderer(renderCode?: CodeBlockRenderer, message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>, linked = false): Renderer {
+export function useLinkRenderer(renderCode?: CodeBlockRenderer, { message, linked = false, selectable = true }: { message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>; linked?: boolean; selectable?: boolean } = {}): Renderer {
   const pane = use(LinkPane);
   const mentions = use(ApprovalMentions);
   const theme = useTheme();
@@ -161,5 +200,5 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer, message?: Pick<T
     showActionMenu({ title: url, actions: linkActions(url, paneId).map(action => ({ label: LINK_ACTION_LABELS[action], icon: LINK_ACTION_ICONS[action], onPress: () => run(action, url) })) });
   };
   return new LinkMenuRenderer(showMenu, renderCode, mentions ? { ...mentions, style: { color: theme.colors.accentText, textDecorationLine: 'underline' } } : undefined, message,
-    linked ? { text: { color: theme.colors.text, fontSize: 16 * theme.uiScale, fontStyle: 'normal' }, link: { color: theme.colors.accentText } } : undefined);
+    linked ? { text: { color: theme.colors.text, fontSize: 16 * theme.uiScale, fontStyle: 'normal' }, link: { color: theme.colors.accentText } } : undefined, selectable);
 }

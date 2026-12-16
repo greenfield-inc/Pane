@@ -743,6 +743,8 @@ interface ElectronAPI {
     onTerminalCliReady: (callback: (data: { panelId: string }) => void) => () => void;
     /** The panel's terminal started a new process in place (a failed Switch to chat, Resume); its view should redraw. */
     onTerminalRelaunched: (callback: (data: { sessionId: string; panelId: string }) => void) => () => void;
+    /** The terminal's size changed, or the screen that sets it did. */
+    onTerminalSize: (callback: (size: import('../../../shared/types/terminalSize').TerminalSizeEvent) => void) => () => void;
     onTerminalExited: (callback: (data: { sessionId: string; panelId: string; exitCode: number; signal: number | null }) => void) => () => void;
     onTerminalAlternateScreen: (callback: (data: { panelId: string; active: boolean }) => void) => () => void;
     /**
@@ -959,6 +961,7 @@ interface ElectronAPI {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: () => Promise<boolean>;
+    quitAndStopAgents: () => Promise<void>;
     isFocused: () => Promise<boolean>;
     /** Tells main whether the window is on screen, so Pane knows when nobody is looking. */
     reportVisibility: (visible: boolean) => void;

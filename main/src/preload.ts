@@ -85,6 +85,7 @@ import { boundary, decodeBoundary, type JsonObject } from '../../shared/validati
 import { decodeAppearanceSnapshotArg, type ThemeChoice } from '../../shared/types/appearance';
 import { decodeLaunchChatArg } from '../../shared/types/hostNavigation';
 import type { CustomThemeState } from '../../shared/types/customTheme';
+import type { TerminalSizeEvent } from '../../shared/types/terminalSize';
 
 interface LogEntry {
   timestamp: string;
@@ -1032,6 +1033,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
     onTerminalRelaunched: on<[data: { sessionId: string; panelId: string }]>('terminal:relaunched'),
 
+    onTerminalSize: on<[size: TerminalSizeEvent]>('terminal:size'),
+
     onTerminalCliReady: on<[data: { panelId: string }]>('terminal:cliReady'),
 
     onTerminalExited: on<[data: { sessionId: string; panelId: string; exitCode: number; signal: number | null }]>('terminal:exited'),
@@ -1232,6 +1235,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: async (): Promise<boolean> => decodeBoundary(await invokeIpc('app:consume-unclean-shutdown'), boundary.boolean),
+    /** More › Quit and stop agents, where Pane has no native menu: quits even when set to keep running. */
+    quitAndStopAgents: (): Promise<void> => invokeIpc('app:quit-and-stop-agents'),
     isFocused: async (): Promise<boolean> => decodeBoundary(await invokeIpc('window:is-focused'), boundary.boolean),
     reportVisibility: (visible: boolean): void => {
       ipcRenderer.send('window:visibility-changed', visible);

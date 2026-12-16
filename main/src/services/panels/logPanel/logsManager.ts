@@ -465,6 +465,11 @@ export class LogsManager {
     return this.activeProcesses.get(logsPanel.id);
   }
   
+  /** Run scripts still going, across every Pane. */
+  runningCount(): number {
+    return this.activeProcesses.size;
+  }
+
   async cleanup(): Promise<void> {
     for (const panelId of this.activeProcesses.keys()) {
       await this.stopScript(panelId);

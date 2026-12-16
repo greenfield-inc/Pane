@@ -25,6 +25,7 @@ import { useControllerActions } from '../controller/useControllerActions';
 import { Empty, useClock } from '../home/HomeNotes';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
+import { BesideColumn } from '../layout/BesideColumn';
 import { useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
@@ -116,6 +117,8 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
           viewer's part of it takes the theme's background, as Home's does: dark icons never sit on black. */}
       {focused && !wide ? <StatusBar style="light" /> : null}
       {wide ? <View testID="viewer-status-strip" style={{ height: insets.top, backgroundColor: colors.background }} /> : null}
+      {/* On the folded iPhone Duo the bar keeps clear of the status column; the pager below runs the full width. */}
+      <BesideColumn>
       <View style={[styles.bar, { paddingTop: (wide ? 0 : insets.top) + 2 }]}>
         <Round testID={full ? 'viewer-close-full' : 'viewer-back'} label={full ? 'Close full size' : 'Back'} icon={full ? { ios: 'xmark', android: 'close' } : { ios: 'chevron.left', android: 'arrow_back' }} size={40} onPress={full ? () => setFull(false) : goBack} />
         <View testID="viewer-title" accessible accessibilityRole="header" style={styles.fill}>
@@ -124,6 +127,7 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
         </View>
         {shown ? <Place at={at} files={files} onAt={show} /> : null}
       </View>
+      </BesideColumn>
       <ConnectionBar viewer notice={notice} onRetry={retry} />
       {body}
       {shown && !full ? (

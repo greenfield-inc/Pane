@@ -8,6 +8,7 @@ import { Empty } from '@/features/home/HomeNotes';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
@@ -20,7 +21,7 @@ import { AnsweringProvider } from './Answering';
 import { OnwardFooter } from './ApprovalFooter';
 import { ApprovalDeck, DeckStepTouch, useApprovalDeck } from './ApprovalDeck';
 import { useShownApproval } from './approvalDeckStore';
-import { ApprovalNav, NavButton } from './ApprovalNav';
+import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
@@ -134,6 +135,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     else step(stop);
   };
   const bar = (
+    <>
     <ApprovalBar>
       <ApprovalNav testID="approval-back">
         {shownWalk.position ? <Text testID="approval-position" variant="rowDetail" tone="muted" maxScale={1.3}>{shownWalk.position}</Text> : null}
@@ -142,6 +144,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       </ApprovalNav>
       <ConnectionBar notice={notice} onRetry={retry} />
     </ApprovalBar>
+    <ApprovalStrip testID="approval-back" />
+    </>
   );
   return <Workspace workspace={workspace} bar={bar} body={body} />;
 }
@@ -159,13 +163,17 @@ function ApprovalBar({ children }: { children: ReactNode }) {
 function Workspace({ workspace, bar, body }: { workspace: ApprovalWorkspace; bar: ReactNode; body: ReactNode }) {
   const { colors } = useTheme();
   const avoidsKeyboard = useAvoidsKeyboard();
+  // On the folded iPhone Duo the approval keeps the sidebar for Back, as its answer has a text box: the page and the box stop at it.
+  const sidebar = useSidebarInset();
   if (workspace.kind === 'none') {
     return (
-      <KeyboardAvoider testID="approval-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.background }]}>
+      <KeepsSidebar>
+      <KeyboardAvoider testID="approval-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.background }, sidebar]}>
         {bar}
         {body}
         <BottomGap />
       </KeyboardAvoider>
+      </KeepsSidebar>
     );
   }
   const leading: OwnTab = { tab: { id: 'approval', title: 'Approval', icon: { ios: 'checkmark.circle', android: 'check_circle' } }, body };

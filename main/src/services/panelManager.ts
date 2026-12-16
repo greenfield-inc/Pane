@@ -37,6 +37,23 @@ class PanelManager {
     return () => { this.deletedListeners.delete(listener); };
   }
 
+  /**
+   * Tells `onPanelDeleted` listeners that these tabs are gone for good. A tab closed on its own
+   * calls it; so do paths that delete a Pane's rows wholesale (permanent deletion, a Pane moved
+   * to another machine), since the per-tab close never runs for them.
+   */
+  announcePanelsDeleted(panelIds: Iterable<string>): void {
+    for (const panelId of panelIds) {
+      for (const listener of this.deletedListeners) {
+        try {
+          listener(panelId);
+        } catch (err) {
+          console.error(`[PanelManager] deletion listener failed for ${panelId}`, err);
+        }
+      }
+    }
+  }
+
   private panels = new Map<string, ToolPanel>();
   // Sessions that have been archived during this process lifetime.
   // Used by getPanel / getPanelsForSession to skip re-caching from DB
@@ -331,7 +348,7 @@ class PanelManager {
 
       // Emit IPC event to notify frontend
       this.sendRendererEvent('panel:deleted', { panelId, sessionId: panel.sessionId });
-      for (const listener of this.deletedListeners) listener(panelId);
+      this.announcePanelsDeleted([panelId]);
 
       // Track panel closure
       if (this.analyticsManager) {
@@ -645,6 +662,7 @@ class PanelManager {
 
     // Delete all from database (cascade delete should handle this too)
     databaseService.deletePanelsForSession(sessionId);
+    this.announcePanelsDeleted(panels.map(panel => panel.id));
 
     console.log(`[PanelManager] Cleaned up ${panels.length} panels for session ${sessionId}`);
   }
