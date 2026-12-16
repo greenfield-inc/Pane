@@ -653,6 +653,27 @@ describe('PaneRemoteHttpApiServer', () => {
       .resolves.toMatchObject({ statusCode: 429, body: { error: { code: 'ERR_PAIRING_LOCKED' } } });
   });
 
+  it('answers a linked computer\'s renewal at /pair/renew without a token, by POST only', async () => {
+    const asked: Array<{ body: JsonValue; source: string }> = [];
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), createConfigManagerStub(createEnabledRemoteConfig()), {
+      pairing: {
+        exchange: async () => ({ ok: false, status: 400, code: 'ERR_PAIRING_BAD_REQUEST', message: 'no' }),
+        preview: async () => ({ ok: false, status: 400, code: 'ERR_PAIRING_BAD_REQUEST', message: 'no' }),
+        renew: async (request) => {
+          asked.push(request);
+          return { ok: true, challenge: 'fresh' };
+        },
+        forwardedClient: () => null,
+      },
+    });
+    activeServers.push(server);
+    await server.start();
+
+    await expect(requestJson(server, 'POST', '/pair/renew', {})).resolves.toEqual({ statusCode: 200, body: { ok: true, challenge: 'fresh' } });
+    expect(asked).toEqual([{ body: {}, source: expect.any(String) }]);
+    await expect(requestJson(server, 'GET', '/pair/renew')).resolves.toMatchObject({ statusCode: 405 });
+  });
+
   it('accepts browser invoke auth metadata from a simple request body', async () => {
     const registry = new PaneCommandRegistry();
     registry.register('sessions:get-all', async () => [{ id: 'session-1' }]);
@@ -1391,6 +1412,8 @@ describe('QR-paired phones and linked computers', () => {
 
   it('lets a linked computer link computers, and "Not you? Unlink" on it revokes the links it made', async () => {
     const computer = await startComputer();
+    // Build Box says it accepts the token it is called with.
+    computer.call.mockResolvedValue({ ...BUILD_BOX, local: [] });
     const minted = await computer.mint('studio-token', BUILD_BOX);
     await expect(computer.invoke('studio-token', 'relay:client:save-link', { peer: BUILD_BOX, token: 'token-for-build-box' })).resolves.toMatchObject({ statusCode: 200 });
     await expect(computer.invoke(minted, 'runpane:machine:info')).resolves.toMatchObject({ statusCode: 200 });
