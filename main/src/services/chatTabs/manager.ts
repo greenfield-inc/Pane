@@ -9,6 +9,7 @@ import type { TerminalPausedMark, ToolPanel } from '../../../../shared/types/pan
 import { CHAT_CONVERSATION_LIMIT, CHAT_FULL_ACCESS_CONTROL, type ChatComposerSettings, type ChatConversationExport, type ChatDivider, type ChatPanelState, type ChatTabRelaunch, type ChatTabConversation, type ChatTabHistoryRead, type ChatTabSwitchBanner, type ChatTabEvent, type ChatTabAnswer, type ChatTabProblem, type ChatTabQueuedPrompt, type ChatTabSend, type ChatTabStatus, type ChatTabTranscript, type ChatTabView, type ChatTurnTime } from '../../../../shared/types/chatTab';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { readOnlyPaneCaller } from '../../daemon/commandRegistry';
+import { withTimeoutFallback } from '../../utils/withTimeout';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import type { AgentCommand } from './agentProcess';
 import { ChatTabRuntime, chatFailure, isAuthRequired, type RuntimeExit } from './runtime';
@@ -66,16 +67,23 @@ export interface ChatTabStore {
   commit(panelId: string, state: ChatPanelState): void;
 }
 
+/** A status as the host's listeners get it: with the text of the turn it ended. */
+type HostStatusEvent = PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean };
+
 export interface ChatTabManagerOptions {
   store: ChatTabStore;
   launcher: ChatTabLauncher;
   send: (channel: ChatTabChannel, payload: ChatTabEvent | ChatTabView | PanelAgentStatusEvent) => void;
   spoolDirectory: string;
-  onStatus?: (event: PanelAgentStatusEvent) => void;
+  onStatus?: (event: HostStatusEvent) => void;
+  /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
+  onConversationChanged?: (panelId: string) => void;
   /** Every view the host publishes (approvals and questions for Notify). */
   onView?: (view: ChatTabView) => void;
   /** The tab was closed; nothing about it is published again (its Notify cards close). */
   onClosed?: (panelId: string) => void;
+  /** Whether a Pane is archived: its tabs keep their records for Restore, but take no message and start no agent. */
+  paneArchived?: (paneId: string) => boolean;
   /** A tab's paused mark was set or cleared (a pause, a move, a resume): its Pane and Session may read as paused or not. */
   onPausedChange?: (panelId: string, paused: boolean) => void;
   windowMessages?: number;
@@ -97,8 +105,10 @@ export interface ChatTabManagerOptions {
 interface Tab {
   /** The public generation: viewers drop any state older than the newest they saw, so it only grows. */
   generation: number;
-  /** Whether the last turn that ended ended with text the person can read; sent with the next idle status, then forgotten. */
-  turnEndedWithText?: boolean;
+  /** The text the last turn that ended ended with, if any; goes with the next idle status, then forgotten. */
+  turnText?: string;
+  /** That turn was stopped or failed partway, so its text is not a finished message. */
+  turnCutOff?: boolean;
   /** The live runtime's generation; 0 once released, so late callbacks from a stopped runtime are ignored. */
   run: number;
   runtime?: ChatTabRuntime;
@@ -178,8 +188,10 @@ export class ChatTabManager {
   private lastGeneration = 0;
   private lastUpdateAt = 0;
   /** Statuses not yet told to `onStatus`, oldest first, and whether one is being told now (see `announce`). */
-  private readonly statuses: PanelAgentStatusEvent[] = [];
+  private readonly statuses: HostStatusEvent[] = [];
   private announcing = false;
+  /** Tabs being closed and Panes being archived, by id, each with how many closes hold it (see `whileClosing`). */
+  private readonly closing = new Map<string, number>();
   private readonly bodies: QueuedBodies;
   private readonly sentMessages: SentMessages;
   private readonly name: (agent: string) => string;
@@ -281,7 +293,8 @@ export class ChatTabManager {
   /** The tab's status as agent status (sidebar, tabs, runpane), without starting it. */
   agentState(panelId: string): AgentState {
     const state = this.options.store.state(panelId);
-    if (!state) return 'unknown';
+    // A closing tab's agent is gone before its panel is: it takes nothing, so it must not read as idle.
+    if (!state || this.isClosing(panelId)) return 'unknown';
     const tab = this.tab(panelId);
     return publishedState(this.snapshot(panelId, state, tab, 0), tab);
   }
@@ -403,6 +416,8 @@ export class ChatTabManager {
     const moving = this.options.store.state(panelId)?.paused;
     // Only the move itself starts a tab it stopped (`releaseMove`).
     if (moving?.by === 'move') return Promise.reject(sessionMovingError(moving));
+    const refusal = this.refusal(panelId);
+    if (refusal) return Promise.reject(refusal);
     const tab = this.tab(panelId);
     if (tab.runtime?.isAlive()) return Promise.resolve();
     // A send or open during a pause starts the agent once the pause has stopped it.
@@ -464,6 +479,7 @@ export class ChatTabManager {
   }
 
   async restart(panelId: string): Promise<void> {
+    this.refuseClosed(panelId);
     const tab = this.tab(panelId);
     await tab.starting?.catch(() => undefined);
     await this.release(tab);
@@ -524,7 +540,8 @@ export class ChatTabManager {
   private relaunchWhenFree(panelId: string): void {
     const state = this.options.store.state(panelId);
     const tab = this.tab(panelId);
-    if (!state?.relaunch || tab.relaunching || tab.starting) return;
+    // Kept while the tab closes or its Pane is archived: its next start applies it, if it has one.
+    if (!state?.relaunch || tab.relaunching || tab.starting || this.refusal(panelId)) return;
     // Profiles turned off while it waited: the tab stays on its launch, as main (review F-5).
     if (!(this.options.profilesOn ?? profilesOn)()) {
       console.log(`[ChatTabs] ${panelId} drops its waiting profile change: Profiles is off.`);
@@ -575,7 +592,7 @@ export class ChatTabManager {
         if (!keep) Object.assign(next, { acpSessionId: undefined, turn: undefined, turnTimes: undefined, clearedAt: undefined, banner: undefined, open: undefined });
         return next;
       });
-      if (!keep) forgetConversation(tab);
+      if (!keep) this.leaveConversation(panelId, tab);
       // A new conversation is given only the outgoing one's transcript, never this tab's own earlier one (review F-3).
       if (!keep && request.newConversation?.transcript) this.queueTranscript(panelId, request.newConversation.transcript, request.newConversation.reason);
       this.publish(panelId);
@@ -625,6 +642,7 @@ export class ChatTabManager {
   /** Accepts a prompt. A prompt sent while the agent works is queued and delivered after the turn. */
   send(panelId: string, request: ChatTabSend): AgentChatReceipt {
     const state = this.required(panelId);
+    this.refuseClosed(panelId);
     const tab = this.tab(panelId);
     const fingerprint = createHash('sha256').update(JSON.stringify({ text: request.text, images: request.images ?? [] })).digest('hex');
     const previous = state.receipts?.find(receipt => receipt.operationId === request.operationId);
@@ -711,7 +729,7 @@ export class ChatTabManager {
       // The release clears the runtime at once; the state below is saved before anything can start again,
       // so a send or a view during the stop starts the new conversation, never the old one.
       const releasing = this.release(tab);
-      forgetConversation(tab);
+      this.leaveConversation(panelId, tab);
       const interrupted = this.required(panelId).turn;
       tab.notice = undefined;
       tab.ownTurnStartedAt = undefined;
@@ -749,6 +767,7 @@ export class ChatTabManager {
 
   private refuseStopped(panelId: string, what: string): void {
     const state = this.required(panelId);
+    this.refuseClosed(panelId);
     if (state.status !== 'stopped') return;
     throw new PaneError('CHAT_STOPPED', `This chat is stopped${state.problem ? `: ${state.problem.message}` : '.'} It was not ${what}.`, state.problem?.next ?? 'Press Restart to start it again.');
   }
@@ -899,7 +918,7 @@ export class ChatTabManager {
     if (open) throw new PaneError('CHAT_RESUME_OPEN_ELSEWHERE', `That conversation is open in tab "${open.title}", so it was not opened here.`, 'Switch to that tab, or close it first and pick again.');
     console.log(`[ChatTabs] ${panelId} continues conversation ${sessionId}${state.acpSessionId ? ` instead of ${state.acpSessionId}` : ''}.`);
     this.update(panelId, current => ({ ...current, acpSessionId: sessionId, open: undefined, banner: undefined, clearedAt: undefined, turn: undefined }));
-    forgetConversation(this.tab(panelId));
+    this.leaveConversation(panelId, this.tab(panelId));
     await this.restart(panelId);
   }
 
@@ -915,13 +934,23 @@ export class ChatTabManager {
     this.update(panelId, state => ({ ...state, agentReport: report }));
   }
 
-  /** The tab was closed: end its agent and forget its runtime. The agent keeps its own session. */
-  async close(panelId: string): Promise<void> {
+  /**
+   * Closes the tab: ends its agent, forgets its runtime, then runs `remove`, which takes its panel
+   * away. The agent keeps its own session. From the first step until `remove` is done the tab takes
+   * no message and starts no agent; if the close fails, it takes them again.
+   */
+  async close(panelId: string, remove: () => Promise<void>): Promise<void> {
+    await this.whileClosing(panelId, () => [panelId], async () => {
+      await this.endClosed(panelId);
+      await remove();
+    });
+  }
+
+  private async endClosed(panelId: string): Promise<void> {
     const tab = this.tabs.get(panelId);
     if (!tab) return;
     await this.end(tab);
     tab.transcript?.dispose();
-    this.bodies.clear(panelId);
     clearTimeout(tab.recentTimer);
     tab.recentTimer = undefined;
     tab.closed = true;
@@ -962,8 +991,68 @@ export class ChatTabManager {
     await Promise.allSettled([...this.tabs.values()].map(tab => this.end(tab)));
   }
 
-  async stopSession(sessionId: string): Promise<void> {
-    await Promise.allSettled([...this.tabs.keys()].filter(panelId => this.options.store.panel(panelId)?.sessionId === sessionId).map(panelId => this.close(panelId)));
+  /** Closes every chat tab of a Pane that is archived or deleted, as `close` does; `remove` takes their panels away. */
+  async stopSession(sessionId: string, remove: () => Promise<void>): Promise<void> {
+    const open = () => [...this.tabs.keys()].filter(panelId => this.options.store.panel(panelId)?.sessionId === sessionId);
+    await this.whileClosing(sessionId, open, async () => {
+      await Promise.allSettled(open().map(panelId => this.endClosed(panelId)));
+      await remove();
+    });
+  }
+
+  /**
+   * Holds `id` (a tab, or a Pane with all its tabs) as closing while `work` runs. An agent is let go at
+   * once but its panel goes later, and a message sent in between would be accepted and then lost with it.
+   * A close that fails gives the tabs back, and tells listeners, so what waited for them is sent.
+   */
+  private async whileClosing(id: string, panelIds: () => string[], work: () => Promise<void>): Promise<void> {
+    const held = panelIds();
+    this.closing.set(id, (this.closing.get(id) ?? 0) + 1);
+    let failed = true;
+    try {
+      await work();
+      failed = false;
+    } finally {
+      const left = (this.closing.get(id) ?? 1) - 1;
+      if (left > 0) this.closing.set(id, left);
+      else this.closing.delete(id);
+      // Queued messages keep their text until the tab is really gone.
+      for (const panelId of held) {
+        if (failed) this.reopen(panelId);
+        else this.bodies.clear(panelId);
+      }
+    }
+  }
+
+  /** Whether the tab is being closed, or its Pane archived, right now. */
+  isClosing(panelId: string): boolean {
+    if (!this.closing.size) return false;
+    const paneId = this.options.store.panel(panelId)?.sessionId;
+    return this.closing.has(panelId) || (paneId !== undefined && this.closing.has(paneId));
+  }
+
+  /**
+   * Why the tab takes no message and starts no agent. Archiving saves the Pane as archived before it
+   * ends its tabs, and their records stay afterwards, so that counts as well as the close itself.
+   */
+  private refusal(panelId: string): PaneError | undefined {
+    if (this.isClosing(panelId)) return closingError();
+    const paneId = this.options.store.panel(panelId)?.sessionId;
+    return paneId !== undefined && this.options.paneArchived?.(paneId) ? archivedError() : undefined;
+  }
+
+  private refuseClosed(panelId: string): void {
+    const refusal = this.refusal(panelId);
+    if (refusal) throw refusal;
+  }
+
+  /** A tab whose close failed has no agent: it reads as idle, and its next message starts one. */
+  private reopen(panelId: string): void {
+    const state = this.options.store.state(panelId);
+    if (!state || this.isClosing(panelId)) return;
+    // Left by a start the close cut off; nothing is starting now.
+    if (state.status === 'starting') this.update(panelId, current => ({ ...current, status: 'idle' }));
+    this.publish(panelId);
   }
 
   private async start(panelId: string, tab: Tab): Promise<void> {
@@ -1098,6 +1187,7 @@ export class ChatTabManager {
         const profiles = (this.options.profilesOn ?? profilesOn)() ? dividerProfiles(ref, undefined) : {};
         this.update(panelId, current => ({ ...current, acpSessionId: undefined, turnTimes: undefined, dividers: [...current.dividers ?? [], { leading: true as const, text, at, ...profiles }].slice(-DIVIDERS_LIMIT) }));
         transcript.divider({ text, at, ...profiles });
+        this.options.onConversationChanged?.(panelId);
         await create();
         // Only now, as it hands over, does the transcript go in the Session folder (review F-7). Without
         // one the private copy is handed over and kept.
@@ -1300,13 +1390,26 @@ export class ChatTabManager {
   private endTurn(panelId: string, tab: Tab, marker: TurnMarker): ChatTabEvent | undefined {
     const ended = tab.transcript?.endTurn(marker);
     // Taken now, before the marker row and before the next prompt drains: the idle status carries it.
-    if (!tab.loading) tab.turnEndedWithText = ended?.endedWithText ?? false;
+    if (!tab.loading) {
+      tab.turnText = ended?.text;
+      tab.turnCutOff = CUT_OFF.has(marker.stopReason);
+    }
     const saved = ended?.saved;
     // A turn that ends while history replays is the agent's own, already saved: its rows come back from the replay.
     if (saved && !tab.loading) {
       this.update(panelId, current => current.acpSessionId ? { ...current, turnTimes: withTurnTime(current, current.acpSessionId, saved) } : current);
     }
     return ended?.event;
+  }
+
+  /** The tab moves to another conversation: what it showed is not held through the start. */
+  private leaveConversation(panelId: string, tab: Tab): void {
+    tab.transcript?.dispose();
+    tab.transcript = undefined;
+    tab.held = undefined;
+    // A turn whose idle status is still to come ended in the conversation left behind.
+    tab.turnCutOff = true;
+    this.options.onConversationChanged?.(panelId);
   }
 
   private pausedFile(panelId: string): string { return path.join(this.options.spoolDirectory, safeName(panelId), 'paused.json'); }
@@ -1415,7 +1518,6 @@ export class ChatTabManager {
    */
   private async end(tab: Tab, onlyGeneration?: number): Promise<void> {
     const starting = tab.starting;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const ending = (async () => {
       await this.release(tab);
       await starting?.catch(() => undefined);
@@ -1423,8 +1525,7 @@ export class ChatTabManager {
       // started after the stop (a Switch back) is left running, even when this ends after the timeout.
       if (onlyGeneration === undefined || tab.generation === onlyGeneration) await this.release(tab);
     })();
-    await Promise.race([ending, new Promise<void>(resolve => { timer = setTimeout(resolve, this.options.stopTimeoutMs ?? 5000); })]);
-    clearTimeout(timer);
+    await withTimeoutFallback(ending, this.options.stopTimeoutMs ?? 5000, undefined);
   }
 
   private async release(tab: Tab): Promise<void> {
@@ -1522,10 +1623,13 @@ export class ChatTabManager {
       workedVisibly: agentState === 'idle' ? previous === 'working' : undefined,
     };
     // A turn that ended: whether it ended with text the person can read (unread Sessions, T-117).
-    if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnEndedWithText ?? false;
-    if (agentState === 'idle') tab.turnEndedWithText = undefined;
+    if (agentState === 'idle' && previous === 'working') event.turnEndedWithText = tab.turnText !== undefined;
+    const turnText = event.turnEndedWithText ? tab.turnText : undefined;
+    const turnCutOff = event.turnEndedWithText ? tab.turnCutOff : undefined;
+    if (agentState === 'idle') tab.turnText = tab.turnCutOff = undefined;
     this.options.send('panel:agentStatus', event);
-    this.announce(event);
+    // The text itself stays on the host: viewers have it from the transcript.
+    this.announce({ ...event, turnText, turnCutOff });
   }
 
   /**
@@ -1533,7 +1637,7 @@ export class ChatTabManager {
    * at once (an answer that waited for it), which publishes `working` from inside the `idle` event:
    * announced there, the listeners after it would hear `working` first and the older `idle` last.
    */
-  private announce(event: PanelAgentStatusEvent): void {
+  private announce(event: HostStatusEvent): void {
     this.statuses.push(event);
     if (this.announcing) return;
     this.announcing = true;
@@ -1582,12 +1686,16 @@ function withAfter(after: string | undefined): Pick<ChatDivider, 'after'> {
   return after ? { after } : {};
 }
 
-/** The tab moves to another conversation: what it showed is not held through the start. */
-function forgetConversation(tab: Tab): void {
-  tab.transcript?.dispose();
-  tab.transcript = undefined;
-  tab.held = undefined;
+function closingError(): PaneError {
+  return new PaneError('CHAT_TAB_CLOSING', 'This chat tab is closing, so nothing was sent to it and its agent was not started.', 'Use another tab, or open a new one.');
 }
+
+function archivedError(): PaneError {
+  return new PaneError('ERR_RUNPANE_PANE_ARCHIVED', "This chat tab's Pane is archived, so nothing was sent to it and its agent was not started.", 'Restore the Pane from the Archived list in Pane first, or use a tab in another Pane.');
+}
+
+/** How a turn ends when it was stopped or failed partway (TurnMarker.stopReason). */
+const CUT_OFF: ReadonlySet<string> = new Set(['cancelled', 'interrupted', 'exited', 'error']);
 
 /** The transcript holds the whole conversation: no start is replaying it. Until then readers get the held window. */
 function replayed(tab: Tab): boolean { return !tab.loading && !tab.starting; }

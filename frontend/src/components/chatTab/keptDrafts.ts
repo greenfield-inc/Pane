@@ -189,14 +189,17 @@ export class KeptDrafts {
   private async delivered(chat: KeptChat, operationId: string): Promise<boolean | undefined> {
     for (const wait of ASK_AGAIN_MS) {
       if (wait) await new Promise(resolve => { setTimeout(resolve, wait); });
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         // Any receipt means it is in the conversation or its queue, also when its turn then failed.
         return !!await Promise.race([
           chat.place.receipt(operationId),
-          new Promise<never>((_, reject) => { setTimeout(() => reject(new Error('No answer.')), ASK_FOR_MS); }),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('No answer.')), ASK_FOR_MS); }),
         ]);
       } catch {
         // Not connected yet.
+      } finally {
+        clearTimeout(timer);
       }
     }
     return undefined;
@@ -362,7 +365,12 @@ export class KeptDrafts {
   async beforeSend(viewer: ChatTabViewer): Promise<void> {
     const chat = this.chats.get(viewer);
     if (!chat) return;
-    await Promise.race([this.write(viewer, chat), new Promise(resolve => { setTimeout(resolve, SEND_WAITS_MS); })]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([this.write(viewer, chat), new Promise(resolve => { timer = setTimeout(resolve, SEND_WAITS_MS); })]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** The tab was deleted on `machine`. Archiving deletes no tab, so its Undo finds the draft. */

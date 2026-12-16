@@ -9,7 +9,7 @@ import { openApprovalsFromCount } from './approvals/useSessionApprovals';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useLoopsStore } from '../stores/loopsStore';
-import { useSessionMachineScope, useTodoSessionIds } from '../stores/todosStore';
+import { useSessionMachineScope } from '../stores/todosStore';
 import { visibleOrchestrationSessions } from './orchestrationSessionVisibility';
 import { sessionWaitingCount, useNotifyStore } from '../stores/notifyStore';
 import { LoopLabel, LoopMark } from './loops/LoopMark';
@@ -42,7 +42,7 @@ import { archiveOrchestrationSession, clearArchivedToast, restoreArchivedPanes, 
 import { useMoveToHostBlockedReason } from '../hooks/useMoveToHostBlockedReason';
 import { PausedGlyph } from './ui/AgentStatusDot';
 import { PausedTooltipLines } from './SessionDetailTooltip';
-import { resumeIfOpenResumes, runPauseAction } from '../utils/pause';
+import { resumeIfOpenResumes, runPauseAction, setPaused, type PauseTarget } from '../utils/pause';
 import { usePanelStore } from '../stores/panelStore';
 import { panePausedMark } from '../../../shared/types/panels';
 import { moveMarkLabel } from '../utils/sessionMoveView';
@@ -138,17 +138,16 @@ export function OrchestrationSessionNav({
   const loopsBySessionTarget = useLoopsStore(state => state.loopsBySessionTarget);
   const notifySnapshot = useNotifyStore(state => state.snapshot);
   const openSessionId = useNavigationStore(state => state.activeView === 'pane-chat') ? selectedSessionIdForList : undefined;
-  const todoSessionIds = useTodoSessionIds();
   // Only the cards of the computer this window shows, whose Sessions these are (T-51).
   const machineScope = useSessionMachineScope();
   // A loop's Session lives under Loops and joins the list only while a card from it waits on you, or while
-  // it is open. A to-do's own Session lives under To-dos (D-409) and never joins it (T-7).
+  // it is open.
   const activeSessions = useMemo(
     () => visibleOrchestrationSessions(sessions, {
-      todoSessionIds, openSessionId, loopSessionIds: loopsBySessionTarget,
+      openSessionId, loopSessionIds: loopsBySessionTarget,
       waitingCount: sessionId => sessionWaitingCount(notifySnapshot, sessionId, machineScope),
     }),
-    [sessions, loopsBySessionTarget, todoSessionIds, notifySnapshot, openSessionId, machineScope],
+    [sessions, loopsBySessionTarget, notifySnapshot, openSessionId, machineScope],
   );
   const pinnedSessions = useMemo(
     () => activeSessions.filter(session => session.isPinned === true && !loopsBySessionTarget.has(session.id)),
@@ -412,23 +411,34 @@ export function OrchestrationSessionNav({
 
   const undoArchive = useCallback(async () => {
     if (!archivedToast) return;
-    const { sessionId, wasOpen, hostRevision, panes, pausedLoops } = archivedToast;
+    const { sessionId, wasOpen, hostRevision } = archivedToast;
     // Every await can outlive the host; nothing may act on a host that never archived this Session.
     const hostChanged = () => useOrchestrationSessionStore.getState().hostRevision !== hostRevision;
     setArchivedToast(null);
     setActionError(null);
     try {
-      await update({ sessionId }, { archived: false } satisfies OrchestrationSessionUpdateInput);
+      let paneRestore: Error | null = null;
+      // Keep the loops running paused the Session's own Pane; archiving stopped only its agent tab.
+      let stopped: PauseTarget;
+      if (archivedToast.kind === 'paused') stopped = { kind: 'pane', id: archivedToast.paneId };
+      else {
+        const { panes, pausedLoops } = archivedToast;
+        const restored = await update({ sessionId }, { archived: false } satisfies OrchestrationSessionUpdateInput);
+        stopped = { kind: 'panel', id: restored.panelIds[restored.agent] };
+        if (hostChanged()) return;
+        // The Session is back either way; a Pane that fails to restore is reported after the refresh.
+        paneRestore = await restoreArchivedPanes(panes.archivedPaneIds).then(() => null, asError);
+        if (hostChanged()) return;
+        for (const loop of pausedLoops) await useLoopsStore.getState().setEnabled(loop.id, true);
+      }
+      // Start what stopped again, in its conversation.
+      const agentStart = await setPaused(stopped, false).then(() => null, asError);
       if (hostChanged()) return;
-      // The Session is back either way; a Pane that fails to restore is reported after the refresh.
-      const paneRestore = await restoreArchivedPanes(panes.archivedPaneIds).then(() => null, (cause: unknown) => cause);
-      if (hostChanged()) return;
-      for (const loop of pausedLoops) await useLoopsStore.getState().setEnabled(loop.id, true);
       await refresh();
       // Reopen only if the person is still on Home where the archive left them.
       const stillHome = useNavigationStore.getState().activeView === 'sessions' && !useSessionStore.getState().activeSessionId;
       if (wasOpen && stillHome && !hostChanged()) await openSession(sessionId);
-      if (paneRestore) throw paneRestore;
+      if (paneRestore || agentStart) throw paneRestore ?? agentStart;
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Failed to restore Session');
     }
@@ -441,7 +451,7 @@ export function OrchestrationSessionNav({
   const archivedToastElement = archivedToast && (
     <UndoToast
       key={archivedToast.sessionId}
-      message={describeArchive(archivedToast.sessionName, archivedToast.panes, archivedToast.pausedLoops)}
+      message={archivedToast.kind === 'paused' ? describeKeptLoops(archivedToast.sessionName) : describeArchive(archivedToast.sessionName, archivedToast.panes, archivedToast.pausedLoops)}
       onUndo={() => void undoArchive()}
       onDismiss={clearArchivedToast}
     />
@@ -965,6 +975,15 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
       </form>
     </Modal>
   </>);
+}
+
+function asError(cause: unknown): Error {
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
+/** What Keep the loops running did. */
+function describeKeptLoops(sessionName: string): string {
+  return `Paused ${sessionName}. Its loops keep running; open it from Loops.`;
 }
 
 /** "Archived Alpha and its 2 Panes · paused standup · kept auth-fix open", from what the host reports. */

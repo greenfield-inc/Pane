@@ -14,6 +14,9 @@ export const SESSION_MOVE_MANIFEST_VERSION = 1;
 /** The daemon feature a target reports from `runpane doctor` when it can receive a move. */
 export const SESSION_MOVE_FEATURE = 'session-move';
 
+/** The daemon feature of a target that takes in the text Pane kept for a Session's files (`KeptVersion`). */
+export const FILE_VERSIONS_FEATURE = 'file-versions';
+
 /** Where a Session record stands in a move. Absent on a Session that never moved. */
 export type SessionMoveState =
   /** Target: being built, no tab running. Removed if the move fails. */

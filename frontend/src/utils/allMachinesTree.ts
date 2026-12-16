@@ -149,8 +149,6 @@ export interface AllMachinesArrangement {
 }
 
 const EMPTY_ARRANGEMENT: AllMachinesArrangement = { sessions: null, panes: {} };
-const NO_HIDDEN_SESSIONS: ReadonlySet<string> = new Set();
-
 /**
  * Rows in the saved order, pinned first. With no saved order they keep the order given (each
  * machine's own). A row the saved order does not name is new: it goes first, newest first.
@@ -180,13 +178,10 @@ function statusesBySession(statuses: PanelAgentStatusEvent[]): Map<string, Agent
 /**
  * Today's Sessions and Projects tree, filled from every machine, in the order this computer
  * arranged it. Rows are keyed by machine and id; a repository open on several machines is one
- * project with each machine's Panes.
+ * project with each machine's Panes. A Session an older computer still marks with a to-do's number
+ * (`todoNumber`) is listed like any other, and so are its Panes.
  */
-/**
- * `hiddenSessions` names Sessions kept out of All machines as `<machine id>:<Session id>`: a to-do's
- * own Session (D-409). Its Panes stay out too, except one with a card waiting on you.
- */
-export function buildAllMachinesTree(views: readonly MachineView[], arrangement: AllMachinesArrangement = EMPTY_ARRANGEMENT, hiddenSessions: ReadonlySet<string> = NO_HIDDEN_SESSIONS): AllMachinesTree {
+export function buildAllMachinesTree(views: readonly MachineView[], arrangement: AllMachinesArrangement = EMPTY_ARRANGEMENT): AllMachinesTree {
   const sessions: AllMachinesSession[] = [];
   const projects = new Map<string, AllMachinesProject>();
   const panes: AllMachinesPane[] = [];
@@ -206,9 +201,6 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
     }
     const permissions = [...snapshot.permissions].sort((a, b) => a.timestamp - b.timestamp);
     const paneById = new Map<string, AllMachinesPane>();
-    const hiddenPanes = new Set(snapshot.sessions
-      .filter(session => session.todoNumber != null || hiddenSessions.has(`${machine.id}:${session.id}`))
-      .flatMap(session => session.associations.map(association => association.paneId)));
 
     for (const project of snapshot.projects) {
       const key = repositoryKey(project);
@@ -234,7 +226,6 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
           permission,
         };
         paneById.set(pane.id, row);
-        if (hiddenPanes.has(pane.id) && !row.waiting) continue;
         merged.panes.push(row);
         panes.push(row);
       }
@@ -242,8 +233,7 @@ export function buildAllMachinesTree(views: readonly MachineView[], arrangement:
 
     const activity = new Map(snapshot.activity.map(item => [item.sessionId, item]));
     for (const session of snapshot.sessions) {
-      // A to-do's own Session (its record says so, or its machine's to-dos list it) lives under To-dos (D-409, T-7).
-      if (session.archived || session.todoNumber != null || hiddenSessions.has(`${machine.id}:${session.id}`)) continue;
+      if (session.archived) continue;
       const live = offline ? undefined : activity.get(session.id);
       const members = session.associations.flatMap(association => paneById.get(association.paneId) ?? []);
       sessions.push({

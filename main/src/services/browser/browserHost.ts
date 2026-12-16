@@ -131,7 +131,12 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     page: (panelId) => newestPage(panelId),
     sizeHidden: (panelId, size) => {
       const window = hostedPages.get(panelId) ?? popupPages.get(panelId);
-      if (window && !window.isDestroyed()) window.setContentSize(size?.width ?? HIDDEN_PAGE.width, size?.height ?? HIDDEN_PAGE.height);
+      if (!window || window.isDestroyed()) return;
+      const { width, height } = size ?? HIDDEN_PAGE;
+      // Asked for the size it has, the window does nothing, though its page may have missed it: go through another.
+      const [hasWidth, hasHeight] = window.getContentSize();
+      if (hasWidth === width && hasHeight === height) window.setContentSize(width, height + 1);
+      window.setContentSize(width, height);
     },
     hasWindow: () => getMainWindow() !== null,
     windowMountsTabs: () => {

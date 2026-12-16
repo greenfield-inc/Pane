@@ -8,7 +8,7 @@ import type { OrchestrationSessionRecord } from '../../../shared/types/orchestra
 import { keepSessionTidySection, todosSection } from './sessionTidyRules';
 import { APPROVALS_RULES } from './approvalsRules';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
-import { LeftAlone, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
+import { LeftAlone, readOwnedBlock, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
 import { withTodosText } from '../../../shared/todosText';
 import { todosOn } from './todos/todosFeature';
 import { autoContinuesTab } from './autoContinue/autoContinueFeature';
@@ -90,6 +90,17 @@ export function prepareSessionWorkspace(
     writeManagedInstructions(path.join(cwd, 'runtime-context.md'), wslRouting(record));
   }
   return cwd;
+}
+
+/** Pane's own section of the Session folder's AGENTS.md; empty when there is none Pane may read. */
+export function sessionInstructionsNow(sessionId: string): string {
+  const cwd = sessionWorkspacePath(sessionId);
+  try {
+    if (!fs.lstatSync(cwd).isDirectory()) return '';
+    return readOwnedBlock(path.join(cwd, 'AGENTS.md'), MARKERS) ?? '';
+  } catch {
+    return '';
+  }
 }
 
 const PROFILE_START = '<!-- pane-session-profile:start -->';
@@ -291,7 +302,7 @@ function sessionInstructions(
   profile: string,
   record: OrchestrationSessionRecord | undefined,
 ): string {
-  // T-39: the To-dos parts (marked in sessionTidyRules) leave the file while To-dos is off.
+  // To-dos is removed, so its parts (marked in sessionTidyRules) are left out.
   const statusPage = statusPageRenderer(record);
   return withTodosText([
     '# Pane Session',

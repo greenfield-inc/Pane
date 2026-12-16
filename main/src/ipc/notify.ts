@@ -12,6 +12,7 @@ import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
+import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { submitOnlyToAgent } from './runpane';
@@ -376,7 +377,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   approvalStore?: ApprovalStore;
   approvalImport?: JsonStoreImportOutcome;
   /** Names the loop a caller runs for, to warn a loop off info cards. */
-  loopManager?: Pick<LoopManager, 'loopFor'>;
+  loopManager?: Pick<LoopManager, 'loopFor' | 'list'>;
 };
 
 /** Seconds since this computer was used (D-144); QA's profiles on one Mac read theirs from a file (J33). */
@@ -428,7 +429,8 @@ const CHAT_POLL_MS = 100;
  */
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { withBackgroundWork = false, wanted }: { withBackgroundWork?: boolean; wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
   const panel = panelManager.getPanel(panelId);
-  if (!panel) return 'gone';
+  // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
+  if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
   if (panel.type === 'chat') {
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
@@ -603,6 +605,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     askerPaneGone: (item) => (item.source.paneId && services.orchestrationSessionManager?.remoteMember?.(item.source.paneId)
       ? undefined
       : askerPaneGone(services.databaseService, item)),
+    askerClosing: ({ source }) => {
+      const panel = source.panelId ? panelManager.getPanel(source.panelId) : undefined;
+      if (!panel) return false;
+      return (panel.type === 'chat' && getChatTabManager().isClosing(panel.id)) || !!databaseService.getSession(panel.sessionId)?.archived;
+    },
     onAskersChanged: (listener) => {
       const stopPanels = panelManager.onPanelDeleted?.(listener);
       const manager = services.sessionManager;
@@ -744,7 +751,16 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (change.state === 'idle') notify.queue.flushTabMessages();
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
-    if (change.paused) notify.queue.withdrawForPanels(change.panelIds);
+    if (!change.paused) return;
+    // A Session put away with its loops running keeps its cards: the next run reads the answers.
+    const loopsRunning = (panelId: string) => {
+      const paneId = panelManager.getPanel(panelId)?.sessionId;
+      const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;
+      return !!sessionId && !!services.loopManager?.list().some(loop => loop.enabled && loop.orchestrationSessionId === sessionId);
+    };
+    const kept = new Set(change.panelIds.filter(loopsRunning));
+    notify.queue.letGoForPanels([...kept]);
+    notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !kept.has(panelId)));
   });
   app.on('browser-window-created', (_event, window: BrowserWindow) => {
     window.on('closed', () => notify.closeFloatingWindowsIfAlone());

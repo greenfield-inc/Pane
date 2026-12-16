@@ -269,6 +269,30 @@ describe('LoopManager cards', () => {
     expect(desk.taken).toEqual(['promises-watch did not run', 'promises-watch did not run']);
   });
 
+  it('raises a held run as a failure card, posts no second one while it waits, and takes it down when a run gets through', async () => {
+    const desk = approvals();
+    const warning = 'When this run started, Session promises-watch ran its agent in a chat tab, which loops cannot send prompts to yet. The loop\'s prompt was not sent. Point the loop at a new Session, which runs its agent in a terminal tab.';
+    let held = true;
+    const { manager } = setup(async () => (held ? { sessionId: null, warning } : { sessionId: null }), undefined, desk.options);
+    const { id } = await manager.save(standup);
+    await manager.runNow(id);
+    await manager.runNow(id);
+
+    expect(desk.cards).toEqual([{
+      title: 'promises-watch did not run',
+      context: `${warning} The loop tries again at its next scheduled run.`,
+      choices: ['Point it at a new Session', 'Run again', 'Pause the loop'],
+      sessionId: 'session-1',
+    }]);
+    expect(manager.list()[0].runs[0]).toMatchObject({ status: 'started', error: warning });
+
+    held = false;
+    await manager.runNow(id);
+    await settle();
+    expect(desk.taken).toEqual(['promises-watch did not run']);
+    expect(desk.cards).toHaveLength(1);
+  });
+
   it('pauses the loops that send to a Session archived anywhere', async () => {
     const { manager } = setup();
     const { id } = await manager.save(standup);

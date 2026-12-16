@@ -392,7 +392,7 @@ export interface RunpaneRepoListResult {
  * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
  * before the first prompt; runpane refuses those flags for a Pane without it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;

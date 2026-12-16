@@ -51,14 +51,14 @@ const snapshot = (items: NotifyItem[]): NotifySnapshot => ({
   pausedUntil: null, shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [],
 });
 
-async function openBoard(page: Page, options: { panes?: UiPaneOverviewFixture[]; facts?: UiOverviewFacts; items?: NotifyItem[]; todos?: boolean } = {}) {
+async function openBoard(page: Page, options: { panes?: UiPaneOverviewFixture[]; facts?: UiOverviewFacts; items?: NotifyItem[] } = {}) {
   const panes = options.panes ?? SHOP_PANES;
   await page.emulateMedia({ colorScheme: 'dark' });
   await installSessionsFixture(page, [
     sessionFixture(SHOP, 'Shop · Order page launch', 'Launch the new order page.', '', ago(600), panes.map(pane => ({ paneId: pane.paneId, panelIds: [], attachedAt: ago(500) }))),
   ], panes.map(pane => paneFixture(pane.paneId, pane.name)), {
     overviewPanes: { [SHOP]: panes }, overviewFacts: { [SHOP]: options.facts ?? SHOP_FACTS },
-    notifySnapshot: snapshot(options.items ?? []), initialConfig: { todosEnabled: options.todos ?? true },
+    notifySnapshot: snapshot(options.items ?? []),
   });
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -97,6 +97,8 @@ test.describe('the live board in a Session Overview', () => {
   });
 
   test('a new approval appears under Waiting on you, and leaves once answered', async ({ page }) => {
+    // Room for the approval that opens beside the chat and the sidebar both.
+    await page.setViewportSize({ width: 1440, height: 900 });
     const board = await openBoard(page);
     const waiting = board.getByRole('region', { name: 'Waiting on you' });
     await expect(waiting).toHaveCount(0);
@@ -160,7 +162,7 @@ test.describe('the live board in a Session Overview', () => {
 
   test('an approval beside a wide sidebar leaves the chat its room and the sidebar whole', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
-    await openBoard(page, { items: [giftCard], todos: false });
+    await openBoard(page, { items: [giftCard] });
     const sidebar = page.getByRole('complementary', { name: 'Session overview' });
     await sidebar.getByRole('separator', { name: 'Resize Session sidebar' }).focus();
     await page.keyboard.press('End');
@@ -197,7 +199,7 @@ test.describe('the live board in a Session Overview', () => {
 
   test('opening an approval or a tab from a maximized Overview shows it', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openBoard(page, { items: [giftCard], todos: false });
+    await openBoard(page, { items: [giftCard] });
     const maximize = async () => {
       await page.getByRole('tab', { name: 'Overview', exact: true }).focus();
       await page.keyboard.down('ControlOrMeta');

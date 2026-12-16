@@ -258,9 +258,8 @@ export function SessionWorkspacePanels({
   // until then the store may still contain a previous visit or host's record.
   const currentAgentPanel = (loaded && panels.find(panel => panel.id === agentPanel.id)) || agentPanel;
   const todosTab = useMemo(() => sessionTodosTab(sessionId), [sessionId]);
-  // To-dos off (T-39): no To-dos tab; turning it on puts it back in the right split. Until the
-  // settings load it counts as on, so a saved layout never loses the tab's place to a first frame.
-  const todosOn = useConfigStore(state => state.config === null || isTodosEnabled(state.config));
+  // To-dos is removed: no To-dos tab, and a saved layout that still has one opens without it.
+  const todosOn = useConfigStore(state => isTodosEnabled(state.config));
   // T-39: the sidebar's To-dos tab (T-37) and its count wait for the switch itself, so it never flashes in before settings load.
   const sidebarTodosOn = useConfigStore(state => isTodosEnabled(state.config));
   const inspectorTabs: readonly SessionInspectorTab[] = sidebarTodosOn ? SESSION_INSPECTOR_TABS : SESSION_INSPECTOR_TABS.filter(tab => tab !== 'todos');

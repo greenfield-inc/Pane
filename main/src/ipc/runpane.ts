@@ -832,11 +832,14 @@ export function registerRunpaneHandlers(
     }, result => ({ resultCount: result.sessions.length }));
   });
 
-  commandRegistry.register('runpane:sessions:create', async (request: PaneCommandValue): Promise<RunpaneSessionResult> => {
+  commandRegistry.register('runpane:sessions:create', async (request: PaneCommandValue, options?: PaneCommandValue): Promise<RunpaneSessionResult> => {
     return withRunpaneAction(services, 'sessions:create', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const input = parseOrchestrationSessionCreateRequest(request);
-      const view = await manager.create(input);
+      // A loop's new Session asks for a terminal tab, the only kind a loop sends prompts to.
+      const view = decodeOptionalBoundary(options, createSessionOptions)?.terminal === true
+        ? await manager.create(input, undefined, { terminal: () => true })
+        : await manager.create(input);
       // Start the agent now, as opening the Session in the app would, so a caller can wait for it and send a first prompt.
       try {
         // Creating the Session already started a chat tab's agent. A terminal would share the tab's id, and its idle would be recorded as the chat's.
@@ -2289,7 +2292,7 @@ export function registerRunpaneHandlers(
   commandRegistry.register('runpane:report', async (request: PaneCommandValue): Promise<RunpaneReportResult> => {
     return withRunpaneAction(services, 'report', {}, async () => {
       const parsed = parseReportRequest(request);
-      // T-39: while To-dos is off a --todo is dropped here, so the report lands and is stored without it.
+      // To-dos is removed: a --todo is dropped here, so the report lands and is stored without it.
       const todoService = activeTodoService(services);
       const normalized = todoService ? parsed : { ...parsed, todo: undefined };
       const panel = resolveAgentPanel(normalized.panelId);
@@ -2935,7 +2938,7 @@ async function panelCloseRefusal(panel: ToolPanel, force: boolean): Promise<Runp
  * gate first (machine_busy while Holding); with --todo the new tab is assigned that to-do.
  */
 function todoAgentStart(services: AppServices, request: PaneCommandValue, callerPanelId: string | undefined, startsAgent: boolean): { assign: (panelId: string) => void } | undefined {
-  // T-39: while To-dos is off, --todo is accepted and ignored, so the agent still starts.
+  // To-dos is removed: --todo is accepted and ignored, so the agent still starts.
   const todoService = activeTodoService(services);
   if (!todoService || !startsAgent) return undefined;
   const todo = decodeOptionalBoundary(request, boundary.object({ todo: boundary.optional(boundary.string) }))?.todo?.trim();
@@ -6644,6 +6647,9 @@ export function refuseProfileChangeUnlessOwner(outcome: string): void {
     'Right-click the Session in Pane on the computer it runs on. If you own both computers, open Settings › Remote Access › Computers there, expand the other computer and choose This is my computer, then restart Pane on the other computer.');
 }
 
+/** Options a Pane caller adds to `runpane:sessions:create`: `terminal` keeps the agent out of a chat tab. */
+const createSessionOptions = boundary.object({ terminal: boundary.optional(boundary.boolean) });
+
 /**
  * Updates a Session; `archived: true` also archives the Panes associated with it (see
  * `archiveSessionPanesWith`) and returns what happened to each in `panes`.
@@ -6657,7 +6663,32 @@ export async function updateOrchestrationSession(
 ): Promise<{ session: OrchestrationSessionRecord; panes?: OrchestrationSessionArchivedPanes }> {
   const session = await requireOrchestrationSessionManager(services).update(selector, input);
   if (input.archived !== true) return { session };
+  await stopArchivedSessionAgent(commandRegistry, session);
   return { session, panes: await archiveSessionPanesWith(services, commandRegistry, session, selection) };
+}
+
+/**
+ * Stops an archived Session's own agent tabs, so an archived Session holds no memory. Waits for them to
+ * stop, so a restore right after (Undo) starts them again instead of racing the stop. A terminal agent
+ * stops at once; a chat tab's agent stops only when idle, as auto-pause does, and one with work in
+ * flight runs until its idle release. A Session whose agent was not running gets no pause mark. A
+ * failure is logged: the Session is archived either way.
+ */
+async function stopArchivedSessionAgent(commandRegistry: PaneCommandRegistry, session: Pick<OrchestrationSessionRecord, 'id' | 'internalSessionId'>): Promise<void> {
+  const paneId = session.internalSessionId;
+  const mark: TerminalPausedMark = { at: new Date().toISOString(), by: 'manual' };
+  const terminalRunning = terminalPanelIdsOf([paneId]).some(panelId => terminalPanelManager.isTerminalInitialized(panelId));
+  const chats = chatPanelIdsOf([paneId]).filter(panelId => getChatTabManager().isRunning(panelId));
+  try {
+    const outcomes = await Promise.all([
+      terminalRunning ? pausePanes(commandRegistry, [paneId], mark) : { paused: [], failed: [] },
+      chats.length > 0 ? getChatTabManager().pause(chats, mark) : { paused: [], failed: [] },
+    ]);
+    const failed = outcomes.flatMap(outcome => outcome.failed);
+    if (failed.length > 0) console.warn(`[Sessions] Archived Session ${session.id}, but ${failed.length} of its tabs did not stop: ${failed.map(item => item.error).join('; ')}`);
+  } catch (error) {
+    console.warn(`[Sessions] Archived Session ${session.id}, but its agent did not stop: ${reasonOf(error)}`);
+  }
 }
 
 /**
@@ -6734,7 +6765,7 @@ export async function archiveTodoSessionPanes(services: AppServices, commandRegi
     }
   }
   if (result.kept.length === 0) {
-    await manager.update({ sessionId }, { archived: true });
+    await stopArchivedSessionAgent(commandRegistry, await manager.update({ sessionId }, { archived: true }));
     result.sessionArchived = true;
   }
   return result;

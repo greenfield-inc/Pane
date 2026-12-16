@@ -1,10 +1,12 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IpcMain } from 'electron';
 import type { AppServices } from './types';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
+import { ensureFileVersionsSchema } from '../database/fileVersions';
 import { registerFileHandlers } from './file';
 
 let directory: string;
@@ -13,11 +15,13 @@ let registry: PaneCommandRegistry;
 beforeEach(async () => {
   directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-session-files-'));
   registry = new PaneCommandRegistry();
+  const db = new Database(':memory:');
+  ensureFileVersionsSchema(db);
   // SAFETY: Only these Session fields and service methods are read by file handlers.
   const services = { sessionManager: {
     getSession: (id: string) => ({ id, isHidden: true, worktreePath: directory }),
     getProjectContext: () => undefined,
-  } } as AppServices;
+  }, databaseService: { getDb: () => db } } as AppServices;
   // SAFETY: Registration only uses the IpcMain handle method.
   registerFileHandlers({ handle: vi.fn() } as IpcMain, services, registry);
   await fs.writeFile(path.join(directory, 'notes.md'), 'Session notes');

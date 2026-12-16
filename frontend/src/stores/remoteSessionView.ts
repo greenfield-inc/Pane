@@ -34,6 +34,8 @@ export interface RemoteSessionEntry {
   read?: OrchestrationSessionOpenResult<Session>;
   /** When `read` arrived (performance.now()). */
   readAt: number;
+  /** What was known when `read` began: live events heard (`heardSeq`) and the mirror revision held. It answers for both. */
+  readAfter?: { seq: number; snapshot?: number };
   /** Why the host's read failed, kept until the next one. */
   error?: string;
 }
@@ -49,7 +51,7 @@ export const useRemoteSessionView = create<RemoteSessionViewState>(() => ({ entr
 
 /** How long the cursor stays on a row before its host is read: rows passed over at key-repeat speed are never read. */
 const REMOTE_READ_REST_MS = 150;
-/** A host read this recent needs no second one: the mirror and the followed chat keep a shown Session current. */
+/** A host read this recent needs no second one, unless a newer run was heard since it began: the mirror and the followed chat keep a shown Session current. */
 const FRESH_READ_MS = 30_000;
 /** Entries kept, the least recently shown first out (as the Session view cache's 30). */
 const KEPT_ENTRIES = 30;
@@ -66,47 +68,124 @@ export function cachedRemoteSession(machineId: string, sessionId: string): Remot
 
 const order: string[] = [];
 const mirrorReads = new Map<string, Promise<void>>();
-const hostReads = new Map<string, Promise<RemoteSessionEntry | undefined>>();
+interface HostRead {
+  answer: Promise<RemoteSessionEntry | undefined>;
+  /** How many live events had been heard (`heardSeq`) when it began. */
+  seq: number;
+}
+const hostReads = new Map<string, HostRead>();
 
-/** The newest live event heard for each remote chat (by panel id): how far ahead of what is held the host is. */
+// What was heard live is kept by machine and panel (`remoteSessionKey`): a Session moved to another machine keeps its panel id.
+/** The newest live event heard for each remote chat: how far ahead of what is held the host is. */
 const liveRevisions = new Map<string, { generation: number; revision: number }>();
 /** Counts live events and views heard; a read records the count when it starts, so it covers every one heard before. */
 let heardSeq = 0;
 const heardAtSeq = new Map<string, number>();
+/** The count when each chat's newest run was first heard. */
+const runHeardAtSeq = new Map<string, number>();
+/** The newest run each chat's host said had no messages (a `/clear`), and the count when first heard: messages from before it are another conversation's. */
+const emptyRuns = new Map<string, { generation: number; seq: number }>();
 const readStartSeq = new Map<string, number>();
 
-function heardLive(panelId: string, generation: number, revision: number): void {
+function heardLive(key: string, generation: number, revision: number): void {
   heardSeq += 1;
-  heardAtSeq.set(panelId, heardSeq);
-  const known = liveRevisions.get(panelId);
-  if (!known || generation > known.generation || (generation === known.generation && revision > known.revision)) liveRevisions.set(panelId, { generation, revision });
+  heardAtSeq.set(key, heardSeq);
+  const known = liveRevisions.get(key);
+  if (!known || generation > known.generation) runHeardAtSeq.set(key, heardSeq);
+  if (!known || generation > known.generation || (generation === known.generation && revision > known.revision)) liveRevisions.set(key, { generation, revision });
 }
 
 /**
  * The host read for a gap in a shown chat's live events: the one under way, a new one, or none when
  * a read already started after the newest event was heard (it covers it). The viewer waits for it.
+ * None either once the cursor has left the Session or its machine went offline, checked again before each read.
  */
 function readForLive(machineId: string, sessionId: string, panelId: string): Promise<void> | undefined {
+  if (!isTarget(machineId, sessionId) || !machineOnline(machineId)) return undefined;
   const key = remoteSessionKey(machineId, sessionId);
+  const chatKey = remoteSessionKey(machineId, panelId);
+  // One begun before a new run was heard (a restart or clear there) answers the old run: read once more.
+  // More events of the same run are no reason to: the viewer asks again if they leave a gap.
+  const settled = ({ answer, seq }: HostRead) => answer.then(entry =>
+    (runHeardAtSeq.get(chatKey) ?? 0) > seq && overtaken(machineId, entry) ? readForLive(machineId, sessionId, panelId) : undefined);
   const pending = hostReads.get(key);
-  if (pending) return pending.then(() => undefined);
-  if ((readStartSeq.get(key) ?? -1) > (heardAtSeq.get(panelId) ?? 0)) return undefined;
+  if (pending) return settled(pending);
+  if ((readStartSeq.get(key) ?? -1) > (heardAtSeq.get(chatKey) ?? 0)) return undefined;
   readStartSeq.set(key, heardSeq + 1);
-  return readRemoteSession(machineId, sessionId).then(() => undefined);
+  return settled(startHostRead(machineId, sessionId));
+}
+
+/**
+ * Whether the mirror's copy is from after the host restarted, not a late one from before `generation`
+ * ran. A chat that hasn't run since its host started is in run 0, which a late copy can also name. But
+ * a run's number and a snapshot's revision are both the host's clock (ms): only a copy made after
+ * `generation` started, and back in run 0, can come from a host that has restarted since.
+ */
+function restartedSince(snapshot: SessionSnapshot | undefined, generation: number): boolean {
+  return snapshot?.chat.generation === 0 && generation > 0 && snapshot.revision > generation;
+}
+
+/** Whether the host read held began before a run newer than its own was heard live. One begun after answers for the host, whatever run it names. */
+function readOvertaken(machineId: string, entry: RemoteSessionEntry | undefined): boolean {
+  const chat = entry?.read?.chat;
+  if (!chat) return false;
+  const key = remoteSessionKey(machineId, chat.panelId);
+  return (liveRevisions.get(key)?.generation ?? 0) > chat.generation && (entry.readAfter?.seq ?? -1) < (runHeardAtSeq.get(key) ?? 0);
+}
+
+/** Whether a run newer than the copy held was heard live, and the copy isn't from a host that restarted since. */
+function overtaken(machineId: string, entry: RemoteSessionEntry | undefined): boolean {
+  const chat = heldRemoteChat(entry);
+  if (!chat) return false;
+  if (chat === entry?.read?.chat) return readOvertaken(machineId, entry);
+  const live = liveRevisions.get(remoteSessionKey(machineId, chat.panelId));
+  return live !== undefined && live.generation > chat.generation && !restartedSince(entry?.snapshot, live.generation);
+}
+
+/** Whether the messages of the copy held (`chat`) are from before the run its host said was empty. */
+function beforeEmptyRun(machineId: string, entry: RemoteSessionEntry | undefined, chat: ChatTabView): boolean {
+  const empty = emptyRuns.get(remoteSessionKey(machineId, chat.panelId));
+  const held = chat.transcript;
+  if (!empty || !held) return false;
+  const { read, readAfter, snapshot } = entry ?? {};
+  // The host couldn't read the chat, so the mirror kept the messages it had.
+  if (chat !== read?.chat && snapshot?.transcriptUnknown === true) return empty.generation > held.generation;
+  if (held.generation > 0) return empty.generation > held.generation && overtaken(machineId, entry);
+  // A window the host saved, shown until the chat has started there: in run 0 whatever run it is from.
+  // One sent after the clear is the new conversation's, except while the cleared run itself starts: the host can still send the old one then.
+  if (chat === read?.chat) return (readAfter?.seq ?? -1) < empty.seq;
+  return (snapshot?.revision ?? 0) <= empty.generation || (chat.generation > 0 && chat.generation <= empty.generation);
+}
+
+/**
+ * The copy held of a chat, as a viewer may show it. One from before the run heard live (its host's read
+ * failed) never brings the old state back: the live view stays. Nor does it bring back messages from
+ * before a run the host said was empty: that run's stay, or none for a viewer that holds none.
+ */
+export function shownRemoteChat(machineId: string, entry: RemoteSessionEntry | undefined): ChatTabView | undefined {
+  const chat = heldRemoteChat(entry);
+  if (!chat) return undefined;
+  const key = remoteSessionKey(machineId, chat.panelId);
+  const live = overtaken(machineId, entry) ? liveViews.get(key) : undefined;
+  const view = live && live.generation > chat.generation ? live : chat;
+  const emptyRun = emptyRuns.get(key)?.generation;
+  if (emptyRun !== undefined && beforeEmptyRun(machineId, entry, chat)) return { ...view, transcript: { panelId: chat.panelId, generation: emptyRun, revision: 0, start: 0, messages: [] } };
+  return view === chat ? chat : { ...view, transcript: chat.transcript };
 }
 
 /** Whether the live events heard for a chat are ahead of the copy held: a gap only the host can close. */
-function behindLive(panelId: string, chat: ChatTabView): boolean {
-  const live = liveRevisions.get(panelId);
+function behindLive(machineId: string, entry: RemoteSessionEntry | undefined, chat: ChatTabView): boolean {
+  const live = liveRevisions.get(remoteSessionKey(machineId, chat.panelId));
   const held = chat.transcript;
   if (!live || !held) return false;
+  if (live.generation > chat.generation) return overtaken(machineId, entry);
   return live.generation > held.generation || (live.generation === held.generation && live.revision > held.revision);
 }
 
-/** Which copy of a chat is held: its panel, conversation, revision and window. */
+/** Which copy of a chat is held: its panel, run, conversation, revision and window. */
 function heldVersion(chat: ChatTabView | undefined): string {
   const transcript = chat?.transcript;
-  return chat && transcript ? `${chat.panelId}:${transcript.generation}:${transcript.revision}:${transcript.start}:${transcript.messages.length}` : '';
+  return chat && transcript ? `${chat.panelId}:${chat.generation}:${transcript.generation}:${transcript.revision}:${transcript.start}:${transcript.messages.length}` : '';
 }
 let restTimer: ReturnType<typeof setTimeout> | undefined;
 let followingMirror = false;
@@ -167,10 +246,13 @@ const answerSchema = boundary.object({ success: boundary.boolean, error: boundar
  * (`peek` creates no tab and starts no agent). At most one per Session at a time.
  */
 function readRemoteSession(machineId: string, sessionId: string): Promise<RemoteSessionEntry | undefined> {
+  return (hostReads.get(remoteSessionKey(machineId, sessionId)) ?? startHostRead(machineId, sessionId)).answer;
+}
+
+function startHostRead(machineId: string, sessionId: string): HostRead {
   const key = remoteSessionKey(machineId, sessionId);
-  const pending = hostReads.get(key);
-  if (pending) return pending;
   switchMark('remote:peek:start', { machineId, sessionId });
+  const readAfter = { seq: heardSeq, snapshot: cachedRemoteSession(machineId, sessionId)?.snapshot?.revision };
   const read = window.electronAPI.machines.read(machineId, 'orchestration-sessions:peek', [{ sessionId }, PEEK_OPTIONS])
     .then(result => {
       const answer = decodeOptionalBoundary(result.data, answerSchema);
@@ -178,7 +260,7 @@ function readRemoteSession(machineId: string, sessionId: string): Promise<Remote
       if (!answer?.success) throw new Error(answer?.error ?? 'The machine could not show this Session');
       // SAFETY: a successful `peek` answers an OrchestrationSessionOpenResult, which the host's own handler built; its success was just checked.
       const data = (result.data as { data: OrchestrationSessionOpenResult<Session> }).data;
-      patch(machineId, sessionId, { read: data, readAt: performance.now(), error: undefined });
+      patch(machineId, sessionId, { read: data, readAt: performance.now(), readAfter, error: undefined });
       return cachedRemoteSession(machineId, sessionId);
     })
     .catch((error: Error) => {
@@ -186,8 +268,9 @@ function readRemoteSession(machineId: string, sessionId: string): Promise<Remote
       return cachedRemoteSession(machineId, sessionId);
     })
     .finally(() => { hostReads.delete(key); });
-  hostReads.set(key, read);
-  return read;
+  const started = { answer: read, seq: readAfter.seq };
+  hostReads.set(key, started);
+  return started;
 }
 
 /** A newer mirror copy of the Session on screen is read at once. */
@@ -217,7 +300,7 @@ export function showRemoteSession(target: RemoteSessionTarget): void {
   // the mirror lacks has) waits until the cursor stays.
   readMirror(machineId, sessionId);
   const held = cachedRemoteSession(machineId, sessionId);
-  if (held?.read && performance.now() - held.readAt < FRESH_READ_MS) return;
+  if (held?.read && performance.now() - held.readAt < FRESH_READ_MS && !readOvertaken(machineId, held)) return;
   restTimer = setTimeout(() => {
     restTimer = undefined;
     if (isTarget(machineId, sessionId) && machineOnline(machineId)) void readRemoteSession(machineId, sessionId);
@@ -248,7 +331,12 @@ export function heldRemoteChat(entry: RemoteSessionEntry | undefined): ChatTabVi
   const mirrored = entry?.snapshot?.chat;
   if (!read) return mirrored;
   if (!mirrored || mirrored.panelId !== read.panelId) return read;
-  return (read.transcript?.revision ?? -1) >= (mirrored.transcript?.revision ?? -1) || read.generation > mirrored.generation ? read : mirrored;
+  // The mirror sent nothing since the read began: the read is the newer.
+  if (entry?.readAfter && entry.readAfter.snapshot === entry.snapshot?.revision) return read;
+  if (restartedSince(entry?.snapshot, read.generation)) return mirrored;
+  // Revisions count within one run only: after a clear, the new conversation's start again from 0.
+  if (read.generation !== mirrored.generation) return read.generation > mirrored.generation ? read : mirrored;
+  return (read.transcript?.revision ?? -1) >= (mirrored.transcript?.revision ?? -1) ? read : mirrored;
 }
 
 /** A host event that doesn't decode is dropped (the viewer reads the window again on the next gap). */
@@ -275,14 +363,14 @@ const heldClients = new Map<string, ChatTabClient>();
 const historyReads = new Map<string, Promise<AgentChatMessage[]>>();
 const historyStatusSchema = boundary.object({ messages: boundary.json, unavailable: boundary.optional(boundary.boolean) });
 
-/** The newest status each remote chat's live view reported, by panel id. */
-const liveStatuses = new Map<string, string>();
+/** The newest live view heard for each remote chat. */
+const liveViews = new Map<string, ChatTabView>();
 
 /** Whether the held copy or the live view says the chat is starting on its host. */
 function startingThere(machineId: string, panelId: string): boolean {
   const sessionId = sessionOfChat(machineId, panelId);
   const held = sessionId ? heldRemoteChat(cachedRemoteSession(machineId, sessionId)) : undefined;
-  return held?.status === 'starting' || liveStatuses.get(panelId) === 'starting';
+  return held?.status === 'starting' || liveViews.get(remoteSessionKey(machineId, panelId))?.status === 'starting';
 }
 
 /** The conversation run (generation) of the chat held for a panel of this machine. */
@@ -322,7 +410,8 @@ export function remoteChatClient(machineId: string, machineName: string, { held 
     // (`showFullRemoteChat`), so a chat passed over never draws 200; everything held after that.
     async get(panelId) {
       const sessionId = sessionOfChat(machineId, panelId);
-      const chat = heldRemoteChat(sessionId ? cachedRemoteSession(machineId, sessionId) : undefined);
+      const entry = sessionId ? cachedRemoteSession(machineId, sessionId) : undefined;
+      const chat = shownRemoteChat(machineId, entry);
       if (!chat || chat.panelId !== panelId) throw new Error(`Pane has nothing of this chat from ${machineName} yet.`);
       const full = !held && fullChats.has(remoteSessionKey(machineId, panelId));
       return full ? chat : firstPaintWindow(chat);
@@ -332,23 +421,23 @@ export function remoteChatClient(machineId: string, machineName: string, { held 
     // can't close it, so the host is read, unless a read started since the newest event was heard.
     resync(panelId) {
       const sessionId = sessionOfChat(machineId, panelId);
-      if (!sessionId || !isTarget(machineId, sessionId) || !machineOnline(machineId)) return undefined;
-      return readForLive(machineId, sessionId, panelId);
+      return sessionId ? readForLive(machineId, sessionId, panelId) : undefined;
     },
     // Only the shown Session's copy, and only one carrying more than its live events already did (a
     // copy behind them would draw nothing new: the viewer keeps the newer window anyway).
     onReconnect(callback) {
-      const shownChat = () => {
+      const shownEntry = () => {
         const { target, entries } = useRemoteSessionView.getState();
-        return target?.machineId === machineId ? heldRemoteChat(entries[remoteSessionKey(machineId, target.sessionId)]) : undefined;
+        return target?.machineId === machineId ? entries[remoteSessionKey(machineId, target.sessionId)] : undefined;
       };
-      let seen = heldVersion(shownChat());
+      let seen = heldVersion(heldRemoteChat(shownEntry()));
       return useRemoteSessionView.subscribe(() => {
-        const chat = shownChat();
+        const entry = shownEntry();
+        const chat = heldRemoteChat(entry);
         const now = heldVersion(chat);
         const changed = now !== '' && now !== seen;
         seen = now;
-        if (changed && chat && !behindLive(chat.panelId, chat)) callback();
+        if (changed && chat && !behindLive(machineId, entry, chat)) callback();
       });
     },
     // "Earlier messages" (D-19): the host's own `chat-tab:history`, which reads saved messages and starts
@@ -385,7 +474,7 @@ export function remoteChatClient(machineId: string, machineName: string, { held 
         if (event.machineId !== machineId || event.channel !== 'chat-tab:event') return;
         const decoded = decodeOrDrop(() => decodeChatTabEvent(event.payload));
         if (!decoded) return;
-        heardLive(decoded.panelId, decoded.generation, decoded.revision);
+        heardLive(remoteSessionKey(machineId, decoded.panelId), decoded.generation, decoded.revision);
         callback(decoded);
       }) ?? (() => undefined);
     },
@@ -394,8 +483,11 @@ export function remoteChatClient(machineId: string, machineName: string, { held 
         if (event.machineId !== machineId || event.channel !== 'chat-tab:view') return;
         const decoded = decodeOrDrop(() => decodeChatTabView(event.payload));
         if (!decoded) return;
-        heardLive(decoded.panelId, decoded.generation, 0);
-        liveStatuses.set(decoded.panelId, decoded.status);
+        const key = remoteSessionKey(machineId, decoded.panelId);
+        heardLive(key, decoded.generation, 0);
+        liveViews.set(key, decoded);
+        // Never a lower one: a restarted host can call run 0 empty, and the mirror still hold messages from before the clear.
+        if (decoded.status !== 'starting' && decoded.messageCount === 0 && decoded.generation > (emptyRuns.get(key)?.generation ?? 0)) emptyRuns.set(key, { generation: decoded.generation, seq: heardSeq });
         callback(decoded);
       }) ?? (() => undefined);
     },

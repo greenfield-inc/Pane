@@ -71,6 +71,10 @@ export function parseCodexLine(line: string): TranscriptEntry | undefined {
     return { kind: 'tool', text: '', timestampMs: at };
   }
 
+  if (row.type === 'event_msg' && payload.type === 'turn_aborted') {
+    return { kind: 'interrupted', text: '', timestampMs: at, cutOff: true };
+  }
+
   if (row.type === 'event_msg' && payload.type === 'user_message' && 'message' in payload) {
     return { kind: 'user', text: payload.message, timestampMs: at };
   }

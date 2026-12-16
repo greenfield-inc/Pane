@@ -45,6 +45,7 @@ import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
 import { useTakeShare } from '../receive/useTakeShare';
 import { onChatImageAdded, takeChatImages } from './chatAddedImages';
+import { chatDrafts } from './chatDraftFiles';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
 
@@ -86,7 +87,7 @@ export interface ChatTabScreenProps {
 export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
-  const { chat, viewer, snapshot, whenConnected } = useChatTab(panelId);
+  const { chat, viewer, snapshot, unsentNotice, whenConnected } = useChatTab(panelId);
   const { live } = useConnectionPresence();
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
@@ -153,19 +154,18 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
       setAwaitingConnection(false);
     }
     await viewer.confirmDelivery(request, async () => {
+      if (retry) chatDrafts.leaving(viewer, request);
       try {
         const receipt = retry ? await chat.send(panelId, request) : await chat.receipt(panelId, request.operationId);
-        if (!receipt) { failureHaptic(); viewer.setError('The computer has no record of that message yet. Retry sends it once, with the same ID.'); return; }
-        viewer.setPendingDelivery(undefined);
-        viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
-        if (receipt.state === 'failed') failureHaptic();
-        else {
+        const delivered = chatDrafts.settle(viewer, request, receipt);
+        if (delivered === false) failureHaptic();
+        else if (delivered) {
           rumbleOnConfirm();
-          viewer.setDraft('');
-          runtime.thread.composer.setText('');
+          runtime.thread.composer.setText(viewer.snapshot().draft);
           void runtime.thread.composer.clearAttachments();
         }
       } catch (error) {
+        if (viewer.snapshot().pendingDelivery !== request) return;
         failureHaptic();
         viewer.setError(`${errorText(error)} Not sent, or not confirmed: check delivery before sending again.`);
       }
@@ -180,7 +180,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     runtime.thread.composer.setText(text);
     for (const attachment of restorableAttachments(composed)) await runtime.thread.composer.addAttachment(attachment);
     let request: ChatTabSend | undefined;
-    try { request = chatSendFromComposer(newOperationId(), composed); }
+    try { request = chatSendFromComposer(chatDrafts.operationId(viewer, text) ?? newOperationId(), composed); }
     catch (error) { failureHaptic(); viewer.setError(errorText(error)); return; }
     if (disabled || awaitingConnection || snapshot.pendingDelivery || !request) return;
     // The same tap the terminal's Send gives.
@@ -207,8 +207,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     adapters: view?.canAttachImages ? { attachments: chatImageAdapter } : undefined,
     onNew: send,
   });
-  // The draft lives with the host's viewer (it survives leaving the tab); the composer starts from it.
-  useEffect(() => { runtime.thread.composer.setText(viewer.snapshot().draft); }, [runtime, viewer]);
+  // The draft lives with the host's viewer (it survives leaving the tab and a restart); the composer
+  // starts from it, and reads it again once a send settles, which can happen without a tap here.
+  useEffect(() => { runtime.thread.composer.setText(viewer.snapshot().draft); }, [runtime, viewer, pending]);
   // Images the device tab's Screenshot to chat added go into the composer, unsent.
   useEffect(() => {
     const take = () => { for (const image of takeChatImages(panelId)) void runtime.thread.composer.addAttachment(chatImageAttachment(image)).catch(() => undefined); };
@@ -315,7 +316,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     'jump-to-bottom': toLatest,
   }, use(ColumnActive));
 
-  const error = snapshot.error;
+  const error = snapshot.error ?? unsentNotice;
   const arranged = arrangeComposerControls(view?.controls ?? []);
   // On iPhone the settings open as the system's sheet: it drags closed from anywhere and wears the system's material.
   const settingsDisabled = disabled || busy || view?.status !== 'idle';
@@ -375,7 +376,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, false)} />
-          <DockButton testID="chat-retry-delivery" title="Retry same message" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, true)} />
+          {/* Without its photos it would be another message. */}
+          {!chatDrafts.lostPhotos(snapshot.pendingDelivery) && <DockButton testID="chat-retry-delivery" title="Retry same message" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, true)} />}
         </View>}
         {view?.questions.map(question => <QuestionCard key={question.id} question={question} disabled={disabled || busy} onAnswer={answer => void act(() => chat.answer(panelId, question.id, answer))} />)}
         {view?.permissions.map(permission => <ApprovalCard key={permission.id} permission={permission} agent={agent} disabled={disabled || busy} onAnswer={optionId => void act(() => chat.permission(panelId, permission.id, optionId))} />)}

@@ -3,12 +3,18 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SessionMovePreflight, SessionMoveProgress } from '../../../../shared/types/sessionMove';
+import { SESSION_MOVE_TARGET_CHANNELS, type SessionMovePreflight, type SessionMoveProgress } from '../../../../shared/types/sessionMove';
+import Database from 'better-sqlite3-multiple-ciphers';
+import { ensureFileVersionsSchema, FileVersions } from '../../database/fileVersions';
+import { databaseService } from '../database';
+import { panelManager } from '../panelManager';
 import type { OrchestrationSessionRecord } from '../../../../shared/types/orchestrationSession';
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { AppServices } from '../../ipc/types';
 import { MoveCoordinator } from './coordinator';
 import { createSnapshot } from './gitSnapshot';
+import * as peers from './peer';
+import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 
 /**
  * The source side of a move against a real git worktree and the test PANE_DIR, with the move's
@@ -116,6 +122,44 @@ describe('MoveCoordinator.start', () => {
   });
 });
 
+describe('the text Pane kept for a moved Session\'s files', () => {
+  it.each([['goes to a target that can hold it', ['file-versions'], true], ['stays here when the target is too old, as the check says', [], false]])('%s', async (_name, features, goes) => {
+    const db = new Database(':memory:');
+    ensureFileVersionsSchema(db);
+    const versions = new FileVersions(() => db);
+    versions.keep('owner', 'a.txt', { kind: 'theirs', base: 'mine', content: 'theirs' });
+    vi.spyOn(databaseService, 'getDb').mockReturnValue(db);
+    vi.spyOn(databaseService, 'getSession').mockReturnValue(undefined);
+    vi.spyOn(databaseService, 'getSessionPanelLayout').mockReturnValue(null);
+    vi.spyOn(panelManager, 'getPanelsForSession').mockReturnValue([]);
+
+    const recordFixture = { id: 'session', name: 'Session', internalSessionId: 'owner', associations: [] };
+    // SAFETY: the coordinator reads only these record fields on the path this test drives.
+    const record = recordFixture as OrchestrationSessionRecord;
+    const servicesFixture = { configManager: { getConfig: () => ({}) }, orchestrationSessionManager: { get: async () => record }, sessionManager: { getSession: () => undefined } };
+    // SAFETY: the fixture supplies the exact AppServices members the steps up to the send read, with their call shapes.
+    const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+    const sent: string[] = [];
+    vi.spyOn(peers, 'resolvePeer').mockReturnValue({ name: 'B', invoke: async (channel, [request], schema) => {
+      const asked = decodeBoundary(request, boundary.object({ path: boundary.optional(boundary.string), last: boundary.optional(boundary.object({ bytes: boundary.number, sha256: boundary.string })) }));
+      if (channel === 'runpane:doctor') return decodeBoundary({ daemon: { features: ['session-move', ...features] } }, schema);
+      if (channel !== SESSION_MOVE_TARGET_CHANNELS.write) throw new Error('the move ends here');
+      if (asked.path) sent.push(asked.path);
+      return decodeBoundary({ path: asked.path, ...asked.last }, schema);
+    } });
+    Object.assign(coordinator, {
+      check: async ({ target }: { target: string }): Promise<SessionMovePreflight> => ({ target, ready: true, checks: [], paneCount: 0, tabCount: 0, bytes: 0 }),
+    });
+    await coordinator.start({ sessionId: 'session', target: 'B' });
+    await vi.waitFor(async () => { expect((await coordinator.status({ sessionId: 'session' }))?.phase).toBe('failed'); });
+    expect(sent).toContain('manifest.json');
+    expect(sent.includes('file-versions/owner.json')).toBe(goes);
+    expect(versions.forMove('owner')).toHaveLength(1);
+    vi.restoreAllMocks();
+    db.close();
+  });
+});
+
 describe('MoveCoordinator.resume (T-44)', () => {
   const card = (id: string) => ({ item: { id, ui: 'ask', title: `Q-${id}: go?`, state: 'waiting', createdAt: 1, source: { name: 'S', agent: 'Claude', panelId: 'orch' } } });
   const handoff = (moveId: string, ids: string[]) => {
@@ -143,25 +187,16 @@ describe('MoveCoordinator.resume (T-44)', () => {
   });
 });
 
-describe('MoveCoordinator: a to-do\'s own Session (T-51, W11)', () => {
-  const record = { id: 'todo-sess', name: 'T-28 work', internalSessionId: '__todo__', associations: [], archived: false, todoNumber: 28 };
-  const coordinatorFor = (session: Partial<OrchestrationSessionRecord>) => {
+describe('MoveCoordinator: a to-do\'s former Session', () => {
+  it('moves like any other: its check goes on to look for the target', async () => {
+    const record = { id: 'todo-sess', name: 'T-28 work', internalSessionId: '__todo__', associations: [], archived: false, todoNumber: 28 };
     const servicesFixture = {
-      // No saved machine: the check must refuse before it looks for the target.
+      // No saved machine, so the first check past the Session's own can't reach the target.
       configManager: { getConfig: () => ({}) },
-      orchestrationSessionManager: { get: async () => session },
+      orchestrationSessionManager: { get: async () => record },
     };
-    // SAFETY: the fixture supplies the exact AppServices members check and start read before they refuse.
-    return new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
-  };
-
-  it('the preflight blocks it, naming the to-do, and asks nothing of the target', async () => {
-    const preflight = await coordinatorFor(record).check({ sessionId: 'todo-sess', target: 'macbook' });
-    expect(preflight.ready).toBe(false);
-    expect(preflight.checks).toEqual([expect.objectContaining({ id: 'todo', level: 'block', title: "T-28's Session stays on this machine" })]);
-  });
-
-  it('a start is refused with ERR_MOVE_TODO_SESSION and moves nothing', async () => {
-    await expect(coordinatorFor(record).start({ sessionId: 'todo-sess', target: 'macbook' })).rejects.toMatchObject({ code: 'ERR_MOVE_TODO_SESSION' });
+    // SAFETY: the fixture supplies the exact AppServices members check reads before it needs the target.
+    const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+    expect((await coordinator.check({ sessionId: 'todo-sess', target: 'macbook' })).checks).toEqual([expect.objectContaining({ id: 'reach' })]);
   });
 });

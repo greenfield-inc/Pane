@@ -152,6 +152,8 @@ const EVALUATE_TIMEOUT_MS = 30_000;
 const EVALUATE_RESULT_LIMIT = 64 * 1024;
 /** How long a screenshot may wait for the page to paint. */
 const CAPTURE_MS = 15_000;
+/** How long a page that answers may take to be laid out at a size its window took. */
+const SIZE_SHOWN_MS = 2_000;
 export const WAIT_DEFAULT_MS = 10_000;
 export const WAIT_MAX_MS = 120_000;
 
@@ -219,6 +221,13 @@ export class PageDriver {
   private awakeChanges: Promise<void> = Promise.resolve();
   private unfocusTimer: NodeJS.Timeout | undefined;
   private screenshots: Promise<void> = Promise.resolve();
+  /** The newest resize of the page's hidden window, how often one was applied, and the one waiting its turn. */
+  private resize: (() => void) | undefined;
+  private resizes = 0;
+  private resizing: Promise<void> | undefined;
+  /** The read of the page's size it has not answered yet, and what ends it without an answer. */
+  private sizeRead: Promise<{ width: number; height: number } | 'retry' | undefined> | undefined;
+  private dropSizeRead: (() => void) | undefined;
   private actions: Promise<void> = Promise.resolve();
   private readonly dialogWaiters = new Set<() => void>();
   /** Hear each debugger event the page sends (a dialog or file picker opening), for viewers' state. */
@@ -251,7 +260,10 @@ export class PageDriver {
   constructor(private readonly contents: BrowserPageContents, private readonly captureMs = CAPTURE_MS) {
     this.zoomer = pageZoomer(contents);
     drivers.set(contents.id, this);
+    // A new document never answers what the one before it was asked.
+    contents.on('did-stop-loading', () => this.dropSizeRead?.());
     contents.once('destroyed', () => {
+      this.dropSizeRead?.();
       clearTimeout(this.unfocusTimer);
       this.unfocusTimer = undefined;
       if (drivers.get(contents.id) === this) drivers.delete(contents.id);
@@ -482,14 +494,23 @@ export class PageDriver {
 
   private async sizePage(size: BrowserPageSize | undefined): Promise<void> {
     this.zoomer.hold(size?.mobile === true);
-    if (size) {
-      await this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: size.scale ?? 0, mobile: size.mobile });
-      await this.send('Emulation.setTouchEmulationEnabled', size.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
-    } else {
-      await this.send('Emulation.clearDeviceMetricsOverride');
-      await this.send('Emulation.setTouchEmulationEnabled', { enabled: false });
-    }
+    await this.sendSize(size);
+    await this.send('Emulation.setTouchEmulationEnabled', size?.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
     this.size = size;
+  }
+
+  private sendSize(size: BrowserPageSize | undefined): Promise<JsonValue> {
+    if (!size) return this.send('Emulation.clearDeviceMetricsOverride');
+    return this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: size.scale ?? 0, mobile: size.mobile });
+  }
+
+  /**
+   * Chromium holds a page at one size while it captures it, and for good when the capture never ends
+   * (the page reloaded meanwhile). Not waited for: a page that is blocked answers late.
+   */
+  private releaseSize(): void {
+    if (this.contents.isDestroyed() || !this.contents.debugger.isAttached()) return;
+    void this.sendSize(this.size).then(() => this.zoomer.restore()).catch(() => undefined);
   }
 
   /** A PNG of what the tab shows, or of the whole page. One capture per tab at a time. */
@@ -535,11 +556,18 @@ export class PageDriver {
           let gaveUp = false;
           // A page that never paints never answers a capture: give up, so the queue never jams.
           const late = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => { gaveUp = true; reject(new PaneError('ERR_BROWSER_SCREENSHOT_TIMEOUT', `The page gave no picture within ${this.captureMs / 1000} seconds. Pane's window on this computer may be minimized or covered, and the page doesn't paint then. Nothing was saved.`, 'Read the page with browser_snapshot instead, or ask the person to bring Pane\'s window forward and try again.')); }, this.captureMs);
+            timer = setTimeout(() => { gaveUp = true; this.releaseSize(); reject(new PaneError('ERR_BROWSER_SCREENSHOT_TIMEOUT', `The page gave no picture within ${this.captureMs / 1000} seconds. Pane's window on this computer may be minimized or covered, and the page doesn't paint then. Nothing was saved.`, 'Read the page with browser_snapshot instead, or ask the person to bring Pane\'s window forward and try again.')); }, this.captureMs);
           });
+          const resizes = this.resizes;
           const shooting = work();
-          // One that answers after Pane gave up on it can still put the page back to 100%.
-          const ended = () => { if (gaveUp) void this.zoomer.restore(); };
+          // One that answers after Pane gave up on it can still put the page back to 100%, and to the
+          // size it had when the capture began.
+          const ended = () => {
+            if (!gaveUp) return;
+            void this.zoomer.restore();
+            void this.zoomer.keeping(() => this.sendSize(this.size)).catch(() => undefined);
+            if (this.resize && this.resizes !== resizes) void this.resizeWindow(this.resize).catch(() => undefined);
+          };
           shooting.then(ended, ended);
           return Promise.race([shooting, late]);
         });
@@ -550,6 +578,64 @@ export class PageDriver {
     });
     this.screenshots = run.then(() => undefined, () => undefined);
     return run;
+  }
+
+  /**
+   * Runs `resize`, which resizes the hidden window the page is in. Chromium drops a resize that lands
+   * during a capture, so it waits for the captures asked for before it, and only the newest one
+   * waiting runs. It waits no longer than one capture may take: then it runs anyway, and once more
+   * when its turn comes, as the capture it overlapped may have dropped it.
+   */
+  resizeWindow(resize: () => void): Promise<void> {
+    this.resize = resize;
+    if (this.resizing) return this.resizing;
+    const apply = () => {
+      this.resizes += 1;
+      if (!this.contents.isDestroyed()) this.resize?.();
+    };
+    const turn = this.screenshots;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), this.captureMs); });
+    const first = Promise.race([turn, late]).finally(() => clearTimeout(timer));
+    const applied = first.then(() => {
+      this.resizing = undefined;
+      apply();
+    });
+    this.resizing = applied;
+    this.screenshots = turn.then(async () => {
+      await applied;
+      if (await first === 'late') apply();
+    }).catch(() => undefined);
+    return applied;
+  }
+
+  /**
+   * Whether the page is laid out at `size`, within a pixel of its display's rounding. A page that is
+   * loading, busy or showing a dialog has not answered, so this waits for it; once it answers, the
+   * page has SIZE_SHOWN_MS to get there.
+   */
+  async showsSize(size: { width: number; height: number }): Promise<boolean> {
+    let deadline: number | undefined;
+    while (!this.contents.isDestroyed()) {
+      const now = await this.readSize();
+      if (now === 'retry') continue;
+      if (now && Math.abs(now.width - size.width) <= 1 && Math.abs(now.height - size.height) <= 1) return true;
+      deadline ??= Date.now() + SIZE_SHOWN_MS;
+      if (Date.now() >= deadline) return false;
+      await sleep(50);
+    }
+    return false;
+  }
+
+  /** The page's size, from one read at a time; `retry` when the page loaded or closed before it answered. */
+  private readSize(): Promise<{ width: number; height: number } | 'retry' | undefined> {
+    if (this.sizeRead) return this.sizeRead;
+    const answer = this.contents.executeJavaScriptInIsolatedWorld(PANE_WORLD_ID, [{ code: '({ width: innerWidth, height: innerHeight })' }], false)
+      .then(value => decodeOptionalBoundary(value, sizeSchema), () => undefined);
+    const gone = new Promise<'retry'>(resolve => { this.dropSizeRead = () => resolve('retry'); });
+    const read = Promise.race([answer, gone]).finally(() => { this.sizeRead = undefined; });
+    this.sizeRead = read;
+    return read;
   }
 
   /**

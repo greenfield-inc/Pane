@@ -585,7 +585,9 @@ messages); once the cursor stays about 150 ms, one read of that machine
 messages, and while it is shown the chat follows that machine's chat events for
 it alone. If its live events skip ahead of what is held (a gap, or its agent
 starting a new run there), one more read of that machine catches it up, with the
-events that arrive meanwhile applied on top. **Earlier messages** reads older
+events that arrive meanwhile applied on top. A new run that starts there during
+a read (a `/clear`, say) is read once more, and a failed read never brings the
+old conversation back. **Earlier messages** reads older
 messages from that machine (`chat-tab:history`, which starts nothing). On a
 chat that machine hasn't run since it started, only its saved window is there:
 the host answers `unavailable` (asked with `{ withStatus: true }`; an older
@@ -638,7 +640,7 @@ own agent finished a turn with text you can read, after you last opened the
 Session. That counts whatever started the turn (you, a worker's report, a
 `[From Pane …]`, watcher or Autopilot line). A turn that ends with no message
 (tool calls only, progress text followed by a tool call, or an empty reply to a
-watcher wake) does not bold it. Pane lines (status, approvals, to-dos,
+watcher wake) does not bold it. Pane lines (status, approvals,
 `[From Pane …]` messages), worker tabs and your own messages never bold it by
 themselves.
 
@@ -671,6 +673,18 @@ The Session's host keeps the order of its last reply and your last view, so the
 clock never decides: a reply in the same second as a view, or after the clock
 was set back, still reads right. The mark survives a restart and reads the same
 in This Mac and All machines.
+
+The same check gives each Session its latest message: `latestMessage` on the
+record, `{ text, at }`, in summary lists too. `text` is the start of the last
+message the Session's own agent finished, as one line of plain text with the
+Markdown removed, at most 160 characters; `at` is when that turn ended. Pane saves
+it once, as the turn ends, and sends `orchestration-sessions:changed`. A turn
+that ends without a message leaves it as it was, and so does one cut off partway
+(Stop, Esc, a crash or an error), even when it counts as unread. It is absent
+until the agent's first message, after a message from a terminal agent whose
+transcript Pane can't read, once a chat moves to another conversation (`/clear`,
+`/resume`, or a profile change that starts a new one), and once the Session
+changes to another agent.
 
 In the sidebar's **All machines** view, Sessions from every machine form one
 list you arrange the same way, by drag or **Alt+↑**/**Alt+↓**. That arrangement
@@ -777,11 +791,6 @@ link opens the Session with the sidebar on Overview. A layout saved when
 Overview was a tab in the split opens without it: a split that held nothing
 else closes, and every other tab stays where it was.
 
-With [To-dos](TODOS.md) on, the sidebar also has a **To-dos** tab, and the right
-split always has a permanent **To-dos** tab, first unless you move it: the to-dos
-this Session asked for, with an amber count while one of their approvals waits on
-you (see [In a Session](TODOS.md#in-a-session)).
-
 Overview is a live board that Pane draws, the same on every machine and on the
 phone (`shared/sessionBoard.ts` holds its rules). From top to bottom:
 
@@ -858,8 +867,18 @@ changes nothing. An "Archived · Undo"
 toast offers to restore the Session and the Panes it archived for a few
 seconds; Undo brings Panes back on their branches, not uncommitted changes.
 Archiving the open Session returns the desktop view to Home. The Session keeps
-its identity, conversation history, and Pane associations. Restore the
-Session, and its Panes, from the archive icon at the bottom of the sidebar.
+its identity, conversation history, and Pane associations. Archiving stops the
+Session's agent, wherever it is archived (an agent in a chat tab stops once it
+is idle, as auto-pause stops it); Undo starts it again in the same
+conversation, and a Session restored later shows its agent paused until you
+resume it. Restore the Session, and its Panes, from the archive icon at the
+bottom of the sidebar.
+
+A Session that loops send to asks about the loops first: **Keep the loops
+running** pauses only the Session's own Pane instead of archiving it (it leaves
+the list, its agent stops, each run starts it again, and its other Panes keep
+running), and **Archive and pause the
+loops** archives it as above. See [Loops](LOOPS.md#in-the-app).
 
 The Session update contract accepts `archived: true` or `archived: false`.
 `archived: true` archives the associated Panes on the host, whoever sends it
@@ -922,11 +941,6 @@ pass:
 - project environment variables set here but not there are listed by name
   (values never travel; Pane secrets sync on their own).
 
-A to-do's own Session never moves: its to-do stays on this machine, and the
-same number names a different to-do there, so the check blocks it
-(`ERR_MOVE_TODO_SESSION` from a start). A Session arriving from an older Pane
-keeps no to-do number.
-
 **Move** then stops each tab as soon as its turn ends. A tab whose agent is
 only waiting in `runpane watch` counts as idle and stops at once. The dialog
 lists the agents still working; **Stop now** interrupts them, and they pick up
@@ -968,6 +982,9 @@ Pane then packs, sends and rebuilds the Session:
   gone) stays behind, and the done screen names each and why. A preview
   never stops the move;
 - terminal tabs keep their scrollback;
+- text Pane kept for the Session's files (unsaved, or replaced by a merge) moves
+  with it; when Pane on the other machine is too old to hold it, the check says so and it
+  stays here;
 - waiting approvals move with the Session, dismissed ones too. Stopping the
   tab that asked doesn't end them; they leave this machine's Approvals when the
   move packs and show in Approvals on the other machine once it starts there.
@@ -1250,40 +1267,6 @@ Every skipped Pane has a `skipped.code` and a message with the next step.
 `--remove-worktree` also removes adopted worktrees; local branches are always
 kept. Run it with `--dry-run` first.
 
-### To-dos in a Session
-
-Every top-level [to-do](TODOS.md) you start gets its own Session, named
-"T-41 · Title" and kept out of the sidebar, with its own orchestrator. Its
-sub-to-dos stay in that Session. The generated instructions (the Session
-folder's `AGENTS.md` and the `pane-orchestrator` skill, from `todosSection()`
-in `main/src/services/sessionTidyRules.ts`; the bundled `pane-orchestration`
-skill says the same in its own words) make the to-do list the orchestrator's
-work list:
-
-- It creates to-dos and sub-to-dos as soon as work exists (`runpane todos
-  create`, `--parent T-n`), assigns each sub-to-do to the worker tab doing it
-  (`runpane todos assign T-n --panel <tab-id>`), and keeps an agent working on
-  every in-progress to-do until it is ready for review.
-- It follows the attach rule, which a test checks word for word in each of
-  those instructions and in the `runpane` and `pane` skills: "Attach every
-  plan, mock-up, design, PR, findings file and decision page you produce or
-  rely on, as soon as it exists. Read a to-do's attachments before you start
-  on it."
-- It asks the to-do's requester first (`runpane todos ask`: plain text in an
-  agent requester's tab, never an approval), then the person with
-  `--todo T-n`; its workers ask it with `runpane report --state blocked
-  --todo T-n`. It replies in the to-do's chat with short summaries
-  (`runpane todos comment`, at most 2,000 characters).
-- When every done-when check is met it runs `runpane todos review`; after the
-  person's Accept it does the wrap-up (merging only if asked, cleanup,
-  `runpane todos archive`) and runs `runpane todos done`.
-- An agent start refused with `machine_busy` means wait: Pane types
-  "Capacity is back" into its tab.
-
-The orchestrator's watch keeps its workers moving as before. Pane's
-[supervisor](TODOS.md#the-supervisor) keeps the orchestrator moving, and on
-launch restarts the orchestrators and assigned tabs of in-progress to-dos.
-
 ### Keeping a Session tidy
 
 The generated Session instructions have their own "Keep the Session tidy"
@@ -1291,8 +1274,6 @@ section (`main/src/services/sessionTidyRules.ts`, used by the Session folder's
 `AGENTS.md` and the generated `pane-orchestrator` skill; the bundled
 `pane-orchestration` skill carries the same rules). The orchestrator cleans up
 as it goes without asking, and says in one line what it closed or archived.
-In a to-do's own Session, `runpane todos archive T-n` after the person's
-Accept archives its Panes with the same checks:
 
 - It keeps one status document at `session/index.html` in the Session folder,
   updated in place, which the Session's Overview shows (it never opens it
@@ -1492,25 +1473,21 @@ answers of 1 KB or more.
 records for that Session, newest first, for the phone's Files tab
 (`shared/types/sessionFiles.ts`). They come from the links on its and its
 workers' approvals (waiting, or ended in the last 7 days, as long as Pane keeps
-them; another machine's for the 24 hours Approvals lists them), the attachments
-of its to-dos and their sub-to-dos, and the `sources` and `links` pages in its
-`.agent/status.json`. A to-do it requested counts with the approvals and Panes of
-that to-do's own Session. Pane scans no folder, so a file nobody linked or
-attached isn't listed.
+them; another machine's for the 24 hours Approvals lists them) and the `sources`
+and `links` pages in its `.agent/status.json`. Pane scans no folder, so a file
+nobody linked isn't listed.
 
 - A file or page recorded twice is listed once, as its newest entry.
 - `addedBy` is who added it. Pane doesn't know who wrote it. A file an
   orchestrator adds when it relays or updates a worker's card is the
   orchestrator's, from then. A page only the status file names has no `addedBy`
-  or `addedAt`, and comes last. A to-do's copy of a link made before Pane saved
-  the name says "Pane" once its approval is gone.
+  or `addedAt`, and comes last.
 - `autopilot:read-doc` serves every listed file that is on this machine, under
   its own rules. A local page only the status file names is therefore left out
-  until an approval links it or a to-do attaches it. A missing file is left out.
+  until an approval links it. A missing file is left out.
 - A file on another machine is marked `elsewhere`; read it from that machine. A
-  card keeps the machine of each file a worker there linked, and so does a
-  to-do's copy, so `autopilot:read-doc` here never serves this machine's file at
-  the same path for it.
+  card keeps the machine of each file a worker there linked, so
+  `autopilot:read-doc` here never serves this machine's file at the same path for it.
 - A file on a disk that doesn't answer within 3 seconds is left out, and not
   tried again until the disk does. When two such folders or drives are hung, the
   rest are listed unchecked, without a `paneId`.
@@ -1548,8 +1525,8 @@ and answers with a small picture of it for the phone's grid:
   `none` for pages. A computer older than this doesn't know the channel; show icons.
 
 A device paired Read only is refused all three: it can read neither approvals nor
-the files themselves. Clients read the list again on `notify:shared-changed`,
-`todos:changed` and `orchestration-sessions:changed`. Nothing announces an edit
+the files themselves. Clients read the list again on `notify:shared-changed`
+and `orchestration-sessions:changed`. Nothing announces an edit
 to the status file or a deleted file, so they also read it when the tab opens.
 
 `orchestration-sessions:snapshots` serves host snapshots, which let the owner's
@@ -2568,7 +2545,7 @@ Both halves stay fully live. A tile that is not focused keeps its agent running
 and its output streaming; nothing is throttled or suspended, so a Session you
 are watching out of the corner of your eye is the same Session you were just
 typing in. Each tile keeps its own tab splits, its own Terminal dock, its own
-Files, Changes and To-dos sidebar, and its own navigation.
+Files and Changes sidebar, and its own navigation.
 
 The focused tile's Session is the selected one: its title row carries the focus
 ring, and clicking a Session in the sidebar focuses its tile when it already has
