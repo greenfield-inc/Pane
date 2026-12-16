@@ -166,7 +166,7 @@ function VoiceActions({ item, children }: { item: NotifyItem; children: (mic: Re
   const mic = <Action testID="voice-reply-mic" label={reply.mic.look === 'setup' ? 'Set up dictation' : 'Reply by voice'} busy={reply.mic.press === null} icon={{ ios: 'mic', android: 'mic' }} onPress={reply.press} />;
   return (
     <>
-      <View style={styles.voiceError}><VoiceReplyExtras reply={reply} /></View>
+      <View style={styles.voiceError}><VoiceReplyExtras reply={reply} look="viewer" /></View>
       <View>
         <View style={away && styles.gone} accessibilityElementsHidden={away} importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}>{children(mic)}</View>
         {away ? <View style={styles.voice}><VoiceReplyRow reply={reply} look="viewer" /></View> : null}

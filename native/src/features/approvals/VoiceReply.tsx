@@ -69,7 +69,7 @@ export function VoiceReplyBar({ item, card }: { item: NotifyItem; card: string }
   return (
     <ApprovalFooter>
       <View style={styles.stack}>
-        <VoiceReplyExtras reply={reply} />
+        <VoiceReplyExtras reply={reply} look="page" />
         {reply.shows === 'mic' ? <VoiceReplyMic reply={reply} look="page" /> : <VoiceReplyRow reply={reply} look="page" />}
       </View>
     </ApprovalFooter>
@@ -140,11 +140,11 @@ export function VoiceReplyRow({ reply, look }: { reply: VoiceReply; look: Look }
 }
 
 /** The mic's sheets and its error line, above the bar. */
-export function VoiceReplyExtras({ reply }: { reply: VoiceReply }): ReactNode {
+export function VoiceReplyExtras({ reply, look }: { reply: VoiceReply; look: Look }): ReactNode {
   const { voice, sheets } = reply;
   return (
     <>
-      {voice.error ? <VoiceMessage testID="voice-reply-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
+      {voice.error ? <VoiceMessage testID="voice-reply-error" variant="terminal" ink={look === 'viewer' ? viewerColors.text : undefined} message={voice.error} onDismiss={voice.clearError} /> : null}
       <DictationSheets sheets={sheets} voice={voice} />
     </>
   );
