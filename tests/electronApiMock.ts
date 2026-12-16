@@ -1069,7 +1069,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       focusWindow: () => { notifyShelfCalls.push('focus'); return Promise.resolve(); },
       releaseWindow: () => { notifyShelfCalls.push('release'); return Promise.resolve(); },
       setShelfMouse: (interactive: boolean) => { notifyShelfCalls.push(interactive ? 'mouse-on' : 'mouse-off'); },
-      setShelfHitAreas: () => {},
+      setShelfHitAreas: () => { notifyShelfCalls.push('hit-areas'); },
       onShelfOpen: (callback: MockEventCallback) => subscribe('notify:shelf-open', callback),
       takeShelfOpen: () => {
         const open = notifyShelfOpen;

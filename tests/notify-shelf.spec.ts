@@ -15,7 +15,9 @@ function shelfSnapshot(): NotifySnapshot {
   return { ...notifyFixture(), stripSurface: 'window' };
 }
 
-async function openShelf(page: Page) {
+/** The shelf takes the mouse one way on macOS and Windows and another on Linux X11; `navigator.platform` says which. */
+async function openShelf(page: Page, platform = 'MacIntel') {
+  await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', { get: () => value }), platform);
   await installElectronApiMock(page, { notifySnapshot: shelfSnapshot() });
   await page.goto('/notify.html?view=shelf');
   await expect(page.getByTestId('notify-shelf')).toBeVisible({ timeout: 30_000 });
@@ -40,6 +42,14 @@ test.describe('The approvals shelf', () => {
     await shelf.getByRole('button', { name: /^Apply migration 0042/ }).hover();
     await page.mouse.move(5, 5, { steps: 3 });
     await expect.poll(() => shelfCalls(page)).toEqual(['mouse-on', 'mouse-off']);
+  });
+
+  test('on Linux it shapes the window to its parts instead of toggling the mouse', async ({ page }) => {
+    await openShelf(page, 'Linux x86_64');
+    await expect.poll(() => shelfCalls(page)).toContain('hit-areas');
+    await page.getByRole('button', { name: /^Apply migration 0042/ }).hover();
+    await page.mouse.move(5, 5, { steps: 3 });
+    expect(await shelfCalls(page)).not.toContain('mouse-on');
   });
 
   test('the shortcut opens the next card, a letter or number key and Enter answer it, and Esc gives the keyboard back', async ({ page }) => {
