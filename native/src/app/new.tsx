@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CREATE_ON_MACHINE } from '@/daemon/machines';
 import { FocusScope } from '@/features/controller/FocusScope';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { useMachinePrefs, type NewKind } from '@/features/machines/machinePrefs';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { useMachines } from '@/features/machines/useMachines';
@@ -46,6 +47,7 @@ type NewParams = {
 function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const sidebar = useSidebarInset();
   const params = useLocalSearchParams<NewParams>();
   const machines = useMachines();
   const { lastNew, newKind, setLastNew, setNewKind } = useMachinePrefs();
@@ -120,8 +122,10 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   } : null;
 
   return (
-    // The frame around every screen (WideFrame) keeps clear of the window's sides.
-    <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top }]}>
+    // The frame around every screen (WideFrame) keeps clear of the window's sides; on the folded iPhone Duo it
+    // doesn't, and New stops at the status column itself, so Options and Save stay clear of it.
+    <KeepsSidebar>
+    <KeyboardAvoider testID="new-sheet" style={[styles.fill, pageStyle(theme.colors), { paddingTop: insets.top }, sidebar]}>
       {/* A swipe back closes New: not while it creates, nor from a page of options, which Back leaves first. */}
       <Stack.Screen options={{ gestureEnabled: newBack(page, held) === 'close' }} />
       {page === 'main' ? (
@@ -150,6 +154,7 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
         }))} />
       <BottomGap />
     </KeyboardAvoider>
+    </KeepsSidebar>
   );
 }
 
