@@ -107,7 +107,7 @@ export function VoiceReplyRow({ reply, look }: { reply: VoiceReply; look: Look }
         <Icon ios="checkmark.circle" android="check_circle" size={22} color={colors.success} />
         <View style={styles.words}>
           <Text variant="body" maxScale={1.3} numberOfLines={1} style={{ color: ink }}>Added to your reply</Text>
-          <Text variant="footnote" maxScale={1.3} numberOfLines={1} style={{ color: muted }}>Not sent. Edit or send it on Questions.</Text>
+          <Text variant="footnote" maxScale={1.3} numberOfLines={1} style={{ color: muted }}>Not sent yet.</Text>
         </View>
         <Focusable onActivate={reply.openReply}>
           <Pressable testID="voice-reply-open" accessibilityRole="button" accessibilityLabel="Open reply" onPress={reply.openReply}
