@@ -38,7 +38,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
 
-const { ReplyVoiceProvider, useCardVoice, useReplyVoice } = await import('./ReplyVoice');
+const { ReplyVoiceProvider, useCardVoice, useHeldVoice, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
 const { askCard, draftOf, setBoxText, startLanding, useApprovalReply } = await import('../notify/replyDrafts');
 
 let count = 0;
@@ -243,4 +243,44 @@ it('sends nothing when a pick goes back as the words land', async () => {
   const { sent } = await pressSend(() => refused.again());
   refused.end();
   for (const answer of sent) expect(answer).toEqual({ picks: [''], text: 'hello' });
+});
+
+it('keeps recording the reply while its approval stays open, and puts the words in once the approval is left', async () => {
+  const card = mount('reply');
+  const page = react.create();
+  react.render(page, () => useHeldVoice(reply().card));
+  card.now.box?.toggle();
+  await card.until('listening');
+  // The reply box goes with its part (Files, or a file opened over the approval).
+  card.close();
+  expect(card.now.card.phase).toBe('listening');
+  // Previous, Next or Back.
+  react.unmount(page);
+  await card.until('idle');
+  expect(draftOf(reply().card).text).toBe('hello');
+  expect(phone.said).toEqual(['Added to your reply on “Run the migration?”. Not sent.']);
+});
+
+it.each([['kept', 'hello'], ['thrown away', '']] as const)('stops a recording from another control on the same reply (%s), and says when its words are in', async (how, heard) => {
+  {
+    const card = mount('reply');
+    const page = react.create();
+    react.render(page, () => useHeldVoice(reply().card));
+    card.now.box?.toggle();
+    await card.until('listening');
+    card.close();
+    const bar = react.create();
+    const control = () => react.render(bar, () => ({ voice: useReplyVoice(reply().card, 'reply'), added: useWordsAdded(reply().card) }));
+    expect(control().voice.phase, how).toBe('listening');
+    expect(control().added, how).toBeNull();
+    if (how === 'kept') control().voice.finish();
+    else control().voice.cancel();
+    await card.until('idle');
+    expect(draftOf(reply().card).text, how).toBe(heard);
+    expect(control().added !== null, how).toBe(how === 'kept');
+    expect(phone.said, how).toEqual([]);
+    react.unmount(bar);
+    react.unmount(page);
+    card.leave();
+  }
 });

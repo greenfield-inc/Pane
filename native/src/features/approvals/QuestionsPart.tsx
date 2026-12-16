@@ -12,7 +12,7 @@ import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { Button, Icon, pressedOpacity, Text } from '@/ui';
 
-import { answerBoxes, leftLine, placedQuestions, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
+import { answerBoxes, leftLine, takesOwnWords, placedQuestions, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
@@ -28,6 +28,11 @@ import type { useSendAnswer } from './useSendAnswer';
 export function asksQuestions(item: NotifyItem): boolean {
   if (item.relay || item.agentPrompt?.inTerminal || item.lease) return false;
   return item.ui === 'options' || item.ui === 'ask' || item.ui === 'approve';
+}
+
+/** Whether it waits with a reply box to dictate into: not a secret, a permission prompt or a choice-only question. */
+export function takesReply(item: NotifyItem): boolean {
+  return item.state === 'waiting' && asksQuestions(item) && takesOwnWords(item);
 }
 
 /** An approval's questions as its page and its footer both read them. */

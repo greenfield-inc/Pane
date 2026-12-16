@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
+import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { useDaemon, useInvokeMutation, useReadOnlyHost } from '@/daemon';
@@ -25,9 +26,12 @@ import { useControllerActions } from '../controller/useControllerActions';
 import { Empty, useClock } from '../home/HomeNotes';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
+import { takesReply } from '../approvals/QuestionsPart';
+import { useVoiceReply, VoiceReplyExtras, VoiceReplyRow } from '../approvals/VoiceReply';
 import { useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
+import { useApprovalReply } from '../notify/replyDrafts';
 import { useHandOver } from '../pages/FileCard';
 import { handOverTitle, isTooLargeToSend } from '../pages/fileDoc';
 import { FileDoc, PageSkeleton, UrlDoc } from '../pages/StaticPage';
@@ -53,6 +57,7 @@ function useViewedFiles(sessionId: string | undefined, notifyId: string | undefi
   if (notifyId === undefined) return { files: list.files, sessionId, loaded: list.data !== undefined, read: list };
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   return {
+    item,
     files: distinctFiles((item?.links ?? []).flatMap(link => approvalFile(item!, link, profile.label) ?? [])),
     sessionId: item?.source.session?.id,
     loaded: shared.data !== undefined,
@@ -131,7 +136,9 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
           <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.dots}>
             {dotWindow(files.length, at).map(index => <View key={index} style={[styles.dot, index === at && styles.dotOn]} />)}
           </View>
-          <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} onFull={() => setFull(true)} />
+          {viewed.item && takesReply(viewed.item)
+            ? <VoiceActions item={viewed.item}>{mic => <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} mic={mic} onFull={() => setFull(true)} />}</VoiceActions>
+            : <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} onFull={() => setFull(true)} />}
         </>
       ) : null}
     </View>
@@ -149,7 +156,24 @@ function docSource(file: SessionFile, machine: RemotePaneConnectionProfile | nul
   return { path: file.path ?? '', approval: file.approval, machine: machine && machine.id !== here.id ? machine : undefined };
 }
 
-function Actions({ file, sessionId, onFull }: { file: SessionFile; sessionId: string | undefined; onFull: () => void }) {
+/**
+ * An approval's file: its reply's mic leads the actions. Recording, the reply's recording row takes
+ * their place, in the same footprint, and the words go into the approval's reply box.
+ */
+function VoiceActions({ item, children }: { item: NotifyItem; children: (mic: ReactNode) => ReactNode }) {
+  const reply = useVoiceReply(item, useApprovalReply(item).card, goBack);
+  const away = reply.shows !== 'mic';
+  const mic = <Action testID="voice-reply-mic" label={reply.mic.look === 'setup' ? 'Set up dictation' : 'Reply by voice'} busy={reply.mic.press === null} icon={{ ios: 'mic', android: 'mic' }} onPress={reply.press} />;
+  return (
+    <View>
+      <View style={away && styles.gone} accessibilityElementsHidden={away} importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}>{children(mic)}</View>
+      {away ? <View style={styles.voice}><VoiceReplyRow reply={reply} look="viewer" /></View> : null}
+      <VoiceReplyExtras reply={reply} look="viewer" />
+    </View>
+  );
+}
+
+function Actions({ file, sessionId, mic, onFull }: { file: SessionFile; sessionId: string | undefined; mic?: ReactNode; onFull: () => void }) {
   const machine = useFileMachine(file);
   const { profile } = useDaemon();
   // The page's own read. The phone can't share a file it can't have; an agent can still read one that is only too large.
@@ -157,6 +181,7 @@ function Actions({ file, sessionId, onFull }: { file: SessionFile; sessionId: st
   const missing = read?.kind === 'missing';
   return (
     <View style={styles.actions}>
+      {mic}
       {missing ? null : <ShareAction file={file} />}
       <OpenOnComputer file={file} />
       <OpenInBrowser url={file.url} />
@@ -291,4 +316,6 @@ const styles = StyleSheet.create({
   action: { alignItems: 'center', gap: 6 },
   actionIcon: { width: 50, height: 50, borderRadius: 25 },
   actionText: { fontWeight: '500', textAlign: 'center' },
+  gone: { opacity: 0 },
+  voice: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 },
 });

@@ -24,6 +24,9 @@ vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: here }), useReadOnlyHo
 vi.mock('@/theme', () => ({ monoFontFamily: '', viewerColors: { fill: 'dark', text: 'white' }, useTheme: () => ({ uiScale: 1, scheme: 'light', colors: { surface: 'cream', background: 'paper' } }) }));
 vi.mock('@/ui', () => ({ Button: 'Button', ErrorState: 'ErrorState', Icon: 'Icon', Skeleton: 'Skeleton', Text: 'Text', pressedOpacity: () => 1, SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children) }));
 vi.mock('@/ui/toast', () => ({}));
+vi.mock('../approvals/VoiceReply', () => ({}));
+vi.mock('../approvals/QuestionsPart', () => ({ takesReply: () => false }));
+vi.mock('../notify/replyDrafts', () => ({}));
 vi.mock('@/features/browser/browserPage', () => ({ browserPage: () => ({ kind: 'loading' }) }));
 vi.mock('@/features/browser/usePorts', () => ({ usePorts: () => null }));
 vi.mock('@/features/files/FileViewer', () => ({ MarkdownView: 'MarkdownView' }));

@@ -23,6 +23,15 @@ interface ReplyVoice {
   take: (place: LandingPlace) => void;
   /** Sends a card, by its draft's key: the last one drawn when two screens show it. A card that has gone sends nothing. */
   senders: Map<string, (() => void)[]>;
+  /** How many open approvals hold each card's recording (`useHeldVoice`). */
+  holds: Map<string, number>;
+  /** The last open approval of `card` has gone: its recording ends, with a note once its words are in. */
+  letGo: (card: string) => void;
+  /** When words last went into each card. */
+  added: ReadonlyMap<string, number>;
+  /** The last card whose reply was asked to open, counted so each ask is new. */
+  opening: { card: string; count: number } | null;
+  openReply: (card: string) => void;
 }
 
 const Context = createContext<ReplyVoice | null>(null);
@@ -38,6 +47,11 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<Target | null>(null);
   const itemOf = useItemOfCard();
   const [senders] = useState(() => new Map<string, (() => void)[]>());
+  const [holds] = useState(() => new Map<string, number>());
+  const [added, setAdded] = useState<ReadonlyMap<string, number>>(new Map());
+  const [opening, setOpening] = useState<{ card: string; count: number } | null>(null);
+  /** The card whose words, once in, get a note: they went in after the person left its approval. */
+  const noted = useRef<string | null>(null);
   // "Send when I stop" is for chats and terminals: an approval goes only when its own Send is pressed.
   const markOf = (card: string) => { const item = itemOf(card); return item && approvalMark(item); };
   /** The draft and the approval as they stood when Send was pressed on a recording; null while none waits. */
@@ -46,8 +60,12 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     if (!target) return;
     const asOf = send ? pressed.current : null;
     const before = draftOf(target.card);
-    if (words) target.landing.land(addWords(words));
-    else target.landing.end();
+    if (words) {
+      target.landing.land(addWords(words));
+      setAdded(before => new Map(before).set(target.card, Date.now()));
+      if (noted.current === target.card) showToast({ message: `Added to your reply on “${itemOf(target.card)?.title ?? 'the approval'}”. Not sent.` });
+    } else target.landing.end();
+    noted.current = null;
     if (!asOf) return;
     // That Send was for the card as it looked then, and these words. Anything else on it now, such as a pick that went back, waits for another.
     if (!words) showToast({ message: 'Nothing was heard, so nothing was sent.', duration: UNSENT_MS });
@@ -59,14 +77,23 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const ended = useEffectEvent(() => target?.landing.end());
   useEffect(() => { if (voice.phase === 'idle') ended(); }, [voice.phase, target]);
   useEffect(() => () => ended(), []);
+  const letGo = useEffectEvent((card: string) => {
+    if (target?.card !== card || voice.phase === 'idle') return;
+    noted.current = card;
+    voice.finish();
+  });
   const take = (place: LandingPlace) => setTarget({ card: place.card, box: place.box, landing: startLanding(place, () => itemOf(place.card)) });
   const shared: Voice = {
     ...voice,
-    start: (mode, confirmMs) => { pressed.current = null; return voice.start(mode, confirmMs); },
+    start: (mode, confirmMs) => { pressed.current = null; noted.current = null; return voice.start(mode, confirmMs); },
     finish: (send = false) => { if (send && target) pressed.current = { draft: draftOf(target.card), mark: markOf(target.card) }; voice.finish(send); },
   };
   return (
-    <Context value={{ voice: shared, target, take, senders }}>
+    <Context value={{
+      voice: shared, target, take, senders, holds, added, opening,
+      letGo,
+      openReply: card => setOpening(before => ({ card, count: (before?.count ?? 0) + 1 })),
+    }}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       {children}
     </Context>
@@ -105,11 +132,12 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
 
 /** One box's dictation: idle unless the recording is its own. Starting one starts a landing (`startLanding`). */
 export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number, asked?: string): Voice {
-  const { voice, target, take } = useVoiceContext();
+  const { voice, target, take, holds } = useVoiceContext();
   const here: LandingPlace = { card, box, replaces, asked };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
-  const leave = useEffectEvent(() => { if (mine) voice.finish(); });
+  // An approval that is still open keeps it going: the box went with a part, or under a file opened over it.
+  const leave = useEffectEvent(() => { if (mine && !holds.has(card)) voice.finish(); });
   useEffect(() => () => leave(), [name]);
   const claim = () => {
     if (voice.phase !== 'idle') return;
@@ -131,4 +159,54 @@ export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number
     finish: () => { if (mine) voice.finish(); },
     cancel: () => { if (mine) voice.cancel(); },
   };
+}
+
+/**
+ * While an approval is open, its recording outlives the box it started in: the person can read its
+ * other parts and files. Leaving the approval ends it, and its words go in with a note saying so.
+ */
+export function useHeldVoice(card: string): void {
+  const { holds, letGo } = useVoiceContext();
+  useEffect(() => {
+    holds.set(card, (holds.get(card) ?? 0) + 1);
+    return () => {
+      const left = (holds.get(card) ?? 1) - 1;
+      if (left > 0) holds.set(card, left);
+      else {
+        holds.delete(card);
+        letGo(card);
+      }
+    };
+  }, [card, holds, letGo]);
+}
+
+/** When dictated words last went into the card, or null before any did. */
+export function useWordsAdded(card: string): number | null {
+  return useVoiceContext().added.get(card) ?? null;
+}
+
+/** Asks the approval to show its reply box, from wherever its words were dictated. */
+export function useOpenReply(card: string): () => void {
+  const { openReply } = useVoiceContext();
+  return () => openReply(card);
+}
+
+/** Calls `onOpen` each time the card's reply is asked to open (`useOpenReply`). */
+export function useReplyOpening(card: string, onOpen: () => void): void {
+  const { opening } = useVoiceContext();
+  const open = useEffectEvent(onOpen);
+  const count = opening?.card === card ? opening.count : 0;
+  const [seen] = useState(count);
+  useEffect(() => { if (count > seen) open(); }, [count, seen]);
+}
+
+/** The box this card is being dictated into now, or null when it isn't. */
+export function useLiveBox(card: string): ReplyBoxName | null {
+  const { voice, target } = useVoiceContext();
+  return target?.card === card && voice.phase !== 'idle' ? target.box : null;
+}
+
+/** The approval's recording, whichever of its boxes it is in; with none, a new one goes into its reply box. */
+export function useApprovalVoice(card: string, asked?: string): Voice {
+  return useReplyVoice(card, useLiveBox(card) ?? 'reply', undefined, asked);
 }
