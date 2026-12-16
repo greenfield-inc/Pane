@@ -261,6 +261,7 @@ describe('Session workspace instructions', () => {
       const manual = [...bundled, 'pane-orchestrator'].filter(name => !keep.includes(name));
       expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({
         skillOverrides: Object.fromEntries(manual.map(name => [name, 'user-invocable-only'])),
+        paneSessionSkills: expect.stringMatching(/^[a-f0-9]{64}$/),
       });
     }
     expect(isPristineSessionWorkspace(record)).toBe(true);
@@ -273,12 +274,14 @@ describe('Session workspace instructions', () => {
     const cwd = prepareSessionWorkspace(record.id, undefined, record);
     const skills = path.join(cwd, '.agents', 'skills');
     const handoff = path.join(skills, 'handoff', 'SKILL.md');
+    const settings = path.join(cwd, '.claude', 'settings.json');
     expect(await fs.readFile(handoff, 'utf8')).toContain('runpane handoff');
     await fs.appendFile(handoff, 'Personal notes.');
     prepareSessionWorkspace(record.id, undefined, record);
     prepareSessionWorkspace(record.id);
     expect((await fs.readdir(skills)).sort()).toEqual(['handoff', 'wrap-up']);
     expect(await fs.readFile(handoff, 'utf8')).toContain('Personal notes.');
+    await expect(fs.access(settings)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(discardSessionScaffold({ ...record, instructionMode: 'standard' })).toBe(false);
   });
 
@@ -287,9 +290,10 @@ describe('Session workspace instructions', () => {
     const cwd = prepareSessionWorkspace(record.id, undefined, record);
     const settings = path.join(cwd, '.claude', 'settings.json');
     const original = await fs.readFile(settings, 'utf8');
-    const older = original.replace('runpane', 'retired-skill');
-    await fs.writeFile(settings, older);
-    await fs.writeFile(settings + '.pane-sha256', createHash('sha256').update(older).digest('hex'));
+    // What an older Pane wrote: its own overrides, marked with their SHA-256.
+    const skillOverrides = { 'retired-skill': 'user-invocable-only' };
+    const paneSessionSkills = createHash('sha256').update(JSON.stringify(skillOverrides)).digest('hex');
+    await fs.writeFile(settings, JSON.stringify({ skillOverrides, paneSessionSkills }));
     prepareSessionWorkspace(record.id, undefined, record);
     const other = skillSession('custom');
     prepareSessionWorkspace(other.id, undefined, other);

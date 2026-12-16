@@ -2527,7 +2527,8 @@ In Minimal, Pane adds entries for `handoff` and `pane-work` to the Session's
 references resolve alongside it. Pane leaves edited entries alone.
 
 For Minimal and Custom, Pane writes `skillOverrides` in the Session's
-`.claude/settings.json` and records its checksum alongside it. Claude Code
+`.claude/settings.json`, marked as Pane's by a `paneSessionSkills` checksum in
+the same file. Claude Code
 applies these by name, so a personal skill with the same unprefixed name is
 also affected. If the settings file already belongs to you or you edit it,
 Pane leaves it alone and switching modes won't update its skill selection.

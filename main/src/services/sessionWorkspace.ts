@@ -31,7 +31,8 @@ const LEGACY_PROGRESS_STATUS = '.pane-progress.json';
 const BUNDLED_SKILLS = path.join(__dirname, 'paneChatBundle', 'skills');
 const MINIMAL_GUIDES = ['handoff', 'pane-work'];
 const CLAUDE_SETTINGS = 'settings.json';
-const CLAUDE_SETTINGS_HASH = CLAUDE_SETTINGS + '.pane-sha256';
+// Pane's ownership mark inside the settings document: the SHA-256 of its skillOverrides.
+const CLAUDE_SETTINGS_OWNER = 'paneSessionSkills';
 const SESSION_SKILL_FOLDERS = ['.claude', '.agents'] as const;
 const WRAP_UP_SKILL_PATH = ['skills', 'wrap-up', 'SKILL.md'] as const;
 const MANAGED_SKILL_MARKER = '<!-- Pane writes this file into each Session folder and rewrites it on launch. -->';
@@ -307,39 +308,38 @@ function sessionSkillSettings(mode: SessionInstructionMode | undefined): string 
   if (!lstatOrMissing(BUNDLED_SKILLS)?.isDirectory()) return undefined;
   const names = [...fs.readdirSync(BUNDLED_SKILLS).sort(), 'pane-orchestrator'];
   const skillOverrides = Object.fromEntries(names.filter(name => !keep.includes(name)).map(name => [name, 'user-invocable-only']));
-  return JSON.stringify({ skillOverrides }, null, 2) + '\n';
+  return JSON.stringify({ skillOverrides, [CLAUDE_SETTINGS_OWNER]: contentHash(JSON.stringify(skillOverrides)) }, null, 2) + '\n';
 }
 
+/** The settings text when Pane wrote it and nobody changed its overrides since; otherwise undefined. */
 function readManagedSkillSettings(folder: string): string | undefined {
   const file = path.join(folder, CLAUDE_SETTINGS);
-  const marker = path.join(folder, CLAUDE_SETTINGS_HASH);
-  if (!lstatOrMissing(file)?.isFile() || !lstatOrMissing(marker)?.isFile()) return undefined;
+  if (!lstatOrMissing(file)?.isFile()) return undefined;
   const text = fs.readFileSync(file, 'utf8');
-  return fs.readFileSync(marker, 'utf8') === contentHash(text) ? text : undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    const { skillOverrides, [CLAUDE_SETTINGS_OWNER]: owner, ...rest } = parsed as Record<string, unknown>;
+    const owned = Object.keys(rest).length === 0 && owner === contentHash(JSON.stringify(skillOverrides));
+    return owned ? text : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function writeSessionSkillSettings(cwd: string, mode: SessionInstructionMode | undefined): void {
   const folder = path.join(cwd, '.claude');
   if (!lstatOrMissing(folder)?.isDirectory()) return;
   const file = path.join(folder, CLAUDE_SETTINGS);
-  const marker = path.join(folder, CLAUDE_SETTINGS_HASH);
   const next = sessionSkillSettings(mode);
   if (next === undefined && (mode === 'minimal' || mode === 'custom')) return;
-  if (!lstatOrMissing(file) && !lstatOrMissing(marker)) {
-    if (next === undefined) return;
-    fs.writeFileSync(file, next, { flag: 'wx', mode: 0o600 });
-    fs.writeFileSync(marker, contentHash(next), { flag: 'wx', mode: 0o600 });
-    return;
+  // One document carries the overrides and Pane's mark, written by rename, so an interrupted start leaves either version whole.
+  if (lstatOrMissing(file)) {
+    const previous = readManagedSkillSettings(folder);
+    if (previous === undefined || previous === next) return;
   }
-  const previous = readManagedSkillSettings(folder);
-  if (previous === undefined || previous === next) return;
-  if (next === undefined) {
-    fs.unlinkSync(file);
-    fs.unlinkSync(marker);
-  } else {
-    writeFileWithoutFollowingLinks(file, next);
-    writeFileWithoutFollowingLinks(marker, contentHash(next));
-  }
+  if (next === undefined) fs.rmSync(file, { force: true });
+  else writeFileWithoutFollowingLinks(file, next);
 }
 
 /** Only pristine Session skill files and their folders, in removal order. */
@@ -352,8 +352,7 @@ function managedSkillFolderEntries(folder: string, mode: SessionInstructionMode 
     const settings = readManagedSkillSettings(folder);
     if (settings === undefined || settings !== sessionSkillSettings(mode)) return undefined;
     children.delete(CLAUDE_SETTINGS);
-    children.delete(CLAUDE_SETTINGS_HASH);
-    entries.unshift(path.join(folder, CLAUDE_SETTINGS), path.join(folder, CLAUDE_SETTINGS_HASH));
+    entries.unshift(path.join(folder, CLAUDE_SETTINGS));
   }
   if (children.size !== 1 || !children.has('skills')) return undefined;
   const skills = path.join(folder, 'skills');
