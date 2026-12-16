@@ -1,6 +1,5 @@
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { BesideColumn } from '@/features/layout/BesideColumn';
 import { monoFontFamily, useDisplayPreferences, useTheme, withAlpha } from '@/theme';
 import { Skeleton } from '@/ui';
 
@@ -37,7 +36,6 @@ export function PanelTabsSkeleton() {
   const theme = useTheme();
   // On the page's wash with no line, as PanelTabs draws its chips.
   return (
-    <BesideColumn>
     <View testID="panel-tabs-skeleton" accessible accessibilityLabel="Loading tabs" style={styles.bar}>
       <View style={styles.tabs}>
         <Skeleton width={112} height={36} radius={theme.radius.md} style={styles.tab} />
@@ -45,7 +43,6 @@ export function PanelTabsSkeleton() {
       </View>
       <Skeleton width={30} height={30} radius={theme.radius.md} style={styles.add} />
     </View>
-    </BesideColumn>
   );
 }
 

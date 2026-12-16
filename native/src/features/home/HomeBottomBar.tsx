@@ -1,16 +1,14 @@
 import { router } from 'expo-router';
 import { use, useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, TextInput, View } from 'react-native';
-import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useReadOnlyHost } from '@/daemon';
-import { useControlStrip } from '@/features/layout/ControlStrip';
-import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 import { InColumn, screenJustClosed, useWideLayout } from '@/features/layout/wideLayout';
 import { IconButton } from '@/features/panes/PaneKit';
 import { useTheme } from '@/theme';
-import { Glass, Icon, useKeyboardHeight } from '@/ui';
+import { Icon, useGlass, useKeyboardHeight } from '@/ui';
 import { Focusable } from '@/features/controller/Focusable';
 import { ListeningBar } from '@/features/controller/ListeningBar';
 import { useControllerActions } from '@/features/controller/useControllerActions';
@@ -38,15 +36,12 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
+  const glass = useGlass();
   const returns = useReturnsToForeground();
   const inColumn = use(InColumn);
-  // On the iPhone Duo, New is a sidebar button.
-  const strip = useControlStrip();
   const [typing, setTyping] = useState(false);
   const setSearching = useWideLayout(state => state.setSearching);
   const follows = !inColumn || typing;
-  // The open screen's keyboard covers the docked column's bar, and the keyboard's glass would show it through.
-  const covered = useKeyboardEnd() > 0 && !follows;
   // A fold that moves Home out of the column takes its keyboard along.
   useEffect(() => () => {
     if (inColumn) setSearching(false);
@@ -90,13 +85,13 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
   // The keyboard closes while the app is in the background, and that last update never reaches
   // the screen; reading it again on each return puts the bar back on the bottom edge. Listing
   // deps replaces Reanimated's own, so the inset is listed too (a rotation changes it).
-  const lift = useAnimatedStyle(() => ({ transform: [{ translateY: follows ? -Math.max(0, keyboardHeight.value - insets.bottom) : 0 }], opacity: withTiming(covered ? 0 : 1, { duration: 150 }) }), [returns, insets.bottom, follows, covered]);
+  const lift = useAnimatedStyle(() => ({ transform: [{ translateY: follows ? -Math.max(0, keyboardHeight.value - insets.bottom) : 0 }] }), [returns, insets.bottom, follows]);
   return (
     <Animated.View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 12) }, lift]}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <DictationSheets sheets={dictation} voice={voice} />
       {voice.phase === 'idle' ? null : <View style={styles.listening}><ListeningBar phase={voice.phase} preview={voice.preview} /></View>}
-      <Glass style={styles.search}>
+      <View style={[styles.search, glass.style]}>
         <Icon ios="magnifyingglass" android="search" size={16} />
         <TextInput
           ref={input}
@@ -120,8 +115,8 @@ export function HomeBottomBar({ query, onQuery, canCreate }: { query: string; on
             <Icon ios="xmark.circle.fill" android="cancel" size={17} />
           </IconButton>
         ) : null}
-      </Glass>
-      {canCreate && !strip ? <Focusable onActivate={() => router.push('/new')}><Pressable
+      </View>
+      {canCreate ? <Focusable onActivate={() => router.push('/new')}><Pressable
         testID="home-new"
         accessibilityRole="button"
         accessibilityLabel="New"

@@ -31,9 +31,7 @@ import { Dimmed } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
-import { onChatSettingsRequest } from './chatSettingsRequest';
-import { nativeMenus, presentSettings, updateSettings } from '../../../modules/pane-menu';
-import { ChatTabSettings, settingsSheetGroups } from './ChatTabSettings';
+import { ChatTabSettings } from './ChatTabSettings';
 import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } from './composerMenu';
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
@@ -76,6 +74,8 @@ export interface ChatTabScreenProps {
   /** A queued message's label instead of its raw text (Autopilot's Pane lines), or undefined to keep it. */
   queuedLabel?: (text: string) => string | undefined;
   userNotice?: (text: string) => string | undefined;
+  /** Shows the agent's settings control in the composer; Autopilot's chat has none to change. */
+  settings?: boolean;
 }
 
 /**
@@ -84,7 +84,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, whenConnected } = useChatTab(panelId);
@@ -98,10 +98,6 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** A message tapped while the connection comes back waits for it; nothing else goes out meanwhile. */
   const [awaitingConnection, setAwaitingConnection] = useState(false);
   const [settings, setSettings] = useState(false);
-  /** Why the last change in the system settings sheet failed: the chat's banner is behind the sheet. */
-  const [configureError, setConfigureError] = useState<string>();
-  // A Pane's "…" menu can open the sheet too.
-  useEffect(() => onChatSettingsRequest(panelId, () => setSettings(true)), [panelId]);
   const [menu, setMenu] = useState<ComposerMenuState>(CLOSED_MENU);
   /** The picked references tinted in the box, for exactly this text; undefined until the draft is first edited or restored. */
   const [marked, setMarked] = useState<{ text: string; marks: readonly ComposerMark[] }>();
@@ -320,29 +316,6 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
 
   const error = snapshot.error ?? unsentNotice;
   const arranged = arrangeComposerControls(view?.controls ?? []);
-  // On iPhone the settings open as the system's sheet: it drags closed from anywhere and wears the system's material.
-  const settingsDisabled = disabled || busy || view?.status !== 'idle';
-  const sheetConfig = { title: 'Model and options', disabled: settingsDisabled, groups: settingsSheetGroups(arranged), error: configureError, scheme: theme.scheme, tint: theme.colors.accent };
-  const sheetJson = JSON.stringify(sheetConfig);
-  const configureRef = useRef<(id: string, value: string) => void>(() => undefined);
-  useEffect(() => {
-    configureRef.current = (id, value) => void act(async () => {
-      setConfigureError(undefined);
-      try { await chat.configure(panelId, id, value); }
-      catch (error) { setConfigureError(errorText(error)); throw error; }
-    });
-  });
-  useEffect(() => {
-    if (!settings || !nativeMenus) return;
-    // SAFETY: sheetJson is this render's own config, serialized above.
-    return presentSettings(JSON.parse(sheetJson) as typeof sheetConfig, { onChange: (id, value) => configureRef.current(id, value), onDismiss: () => { setSettings(false); setConfigureError(undefined); } });
-    // The open sheet takes later values through updateSettings, below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings]);
-  useEffect(() => {
-    // SAFETY: as above.
-    if (settings && nativeMenus) updateSettings(JSON.parse(sheetJson) as typeof sheetConfig);
-  }, [settings, sheetJson]);
   const labels = triggerLabels(arranged);
   // The never-asks marker: the agent's own bypass mode, or Pane's Full access answering approvals for it.
   const riskyMode = arranged.mode && isRiskyMode(arranged.mode) ? choiceName(arranged.mode) : paneFullAccessOn(view?.controls ?? [])?.name;
@@ -396,7 +369,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         <ChatTabComposer agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
           disabled={disabled} pending={pending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
           model={labels.model} effort={labels.effort}
-          riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings
+          riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings={showSettings}
           marks={marksOf(snapshot.draft)} caret={caret}
           onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))}
           onSubmit={() => runtime.thread.composer.send()}
@@ -404,8 +377,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         </ContentReceiver>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
-      {/* On iPhone the settings are the system's own sheet (below); this one is Android's. */}
-      <ComposerSheet visible={settings && !nativeMenus} onClose={() => setSettings(false)} testID="chat-settings-sheet">
+      <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">
         <ChatTabSettings arranged={arranged} disabled={disabled || busy || view?.status !== 'idle'} configure={(id, value) => void act(() => chat.configure(panelId, id, value))} />
       </ComposerSheet>
     </ThreadPrimitive.Root>
