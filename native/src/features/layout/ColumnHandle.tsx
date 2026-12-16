@@ -11,6 +11,8 @@ import { nearestStop } from './windowRule';
 
 /** The touch target, centered on the column's edge. */
 const HIT_WIDTH = 24;
+/** How far each screen reader adjustment moves the edge, without stops. */
+const ADJUST_STEP = 24;
 /** How far ahead of the finger a flick is taken to be aiming, in seconds of its speed. */
 const THROW = 0.12;
 /** How far past a limit the edge can be pulled before it stops giving. */
@@ -25,15 +27,15 @@ function rubber(over: number) {
 /**
  * The grab handle on Home's column edge. The guide follows the finger one to one; past a limit it stretches
  * instead of stopping dead, with the tick as it starts to stretch. On release the column lands on the
- * nearest of its standard widths (`stops`), carrying the finger's speed, and the guide goes with it.
- * A double tap goes back to the default width.
+ * nearest of its standard widths (`stops`), or without them where the finger left it, carrying the
+ * finger's speed, and the guide goes with it. A double tap goes back to the default width.
  */
 export function ColumnHandle({ inset, edge, width, min, max, stops, onRelease, onReset }: {
   inset: number;
   edge: SharedValue<number>;
   width: number; min: number; max: number;
-  /** The widths the column rests at, narrowest first. */
-  stops: readonly number[];
+  /** The widths the column rests at, narrowest first. Without them it rests at any width in range. */
+  stops?: readonly number[];
   onRelease(width: number, velocity: number): void;
   onReset(): void;
 }) {
@@ -64,8 +66,8 @@ export function ColumnHandle({ inset, edge, width, min, max, stops, onRelease, o
         guide.value = withSpring(edge.value, SPRING.snap);
         return;
       }
-      // A flick aims past where the finger left: the stop nearest that point wins.
-      const landed = nearestStop(stops, Math.min(max, Math.max(min, guide.value + event.velocityX * THROW)));
+      // With stops, a flick aims past where the finger left and the stop nearest that point wins.
+      const landed = stops ? nearestStop(stops, Math.min(max, Math.max(min, guide.value + event.velocityX * THROW))) : Math.min(max, Math.max(min, guide.value));
       // The guide goes to the stop with the finger's speed; the column follows the same curve.
       guide.value = withSpring(landed, { ...SPRING.thrown, velocity: event.velocityX });
       scheduleOnRN(onRelease, Math.round(landed), event.velocityX);
@@ -95,13 +97,17 @@ export function ColumnHandle({ inset, edge, width, min, max, stops, onRelease, o
         accessible
         accessibilityRole="adjustable"
         accessibilityLabel="Home width"
-        accessibilityHint="Swipe up or down for the next width"
+        accessibilityHint={stops ? 'Swipe up or down for the next width' : 'Swipe up or down to resize Home'}
         accessibilityValue={{ min, max, now: width }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={event => {
+          const up = event.nativeEvent.actionName === 'increment';
+          if (!stops) {
+            onRelease(Math.min(max, Math.max(min, width + (up ? ADJUST_STEP : -ADJUST_STEP))), 0);
+            return;
+          }
           // Each adjustment moves to the next standard width.
-          const at = stops.indexOf(nearestStop(stops, width));
-          const next = stops[at + (event.nativeEvent.actionName === 'increment' ? 1 : -1)];
+          const next = stops[stops.indexOf(nearestStop(stops, width)) + (up ? 1 : -1)];
           if (next !== undefined) onRelease(next, 0);
         }}
         style={[styles.handle, handleStyle]}

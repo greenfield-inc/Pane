@@ -64,6 +64,12 @@ describe('Markdown drawn with the link renderer', () => {
     }
   });
 
+  it('draws React Native text, copied a block at a time, when selection is off', () => {
+    const drawn = elements(useMarkdown('Plain words and [a link](https://example.com).\n\n```\nfenced_code()\n```', { renderer: useLinkRenderer(undefined, { selectable: false }) }));
+    expect(drawn.some(element => element.type === 'SelectableText')).toBe(false);
+    for (const text of ['a link', 'fenced_code()']) expect(drawn.some(element => element.type === 'Text' && words(element) === text), text).toBe(true);
+  });
+
   it('keeps a link opening on a tap and offering its menu on a long press', () => {
     menus.length = 0;
     const link = draw('See [the docs](https://example.com/docs).').find(element => words(element) === 'the docs');

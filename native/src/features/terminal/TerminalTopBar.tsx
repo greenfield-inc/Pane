@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useDaemon } from '@/daemon';
@@ -31,7 +31,7 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, onNewTab, tr
   onClearScrollback?: () => void;
   /** Opens the new-tab sheet: a sidebar button on the iPhone Duo. */
   onNewTab?: () => void;
-  /** What the screen adds to the "…" menu, above Clear scrollback and Settings. */
+  /** What the screen adds to the "…" menu on iOS, above Clear scrollback and Settings. */
   menu?: readonly StripMenuItem[];
   trailing?: (barWidth: number | null) => ReactNode;
 }) {
@@ -55,8 +55,9 @@ export function TerminalTopBar({ paneName, onClearScrollback, menu, onNewTab, tr
     afterClose(action);
     setMenuOpen(false);
   };
+  // Android's sheet keeps Clear scrollback and Settings alone (D-3).
   const items: StripMenuItem[] = [
-    ...(menu ?? []),
+    ...(Platform.OS === 'ios' ? menu ?? [] : []),
     ...(onClearScrollback ? [{ id: 'clear', title: 'Clear scrollback', ios: 'clear' as const, android: 'clear_all' as const, destructive: true, onPress: onClearScrollback }] : []),
     { id: 'settings', title: 'Settings', ios: 'gearshape', android: 'settings', onPress: () => router.push('/settings') },
   ];

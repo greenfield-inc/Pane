@@ -1,6 +1,6 @@
 import { useNavigationContainerRef } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -43,7 +43,9 @@ export function WideFrame({ children }: { children: ReactNode }) {
   const dragged = useWideLayout(state => state.columnWidths[orientation]);
   const setColumnWidth = useWideLayout(state => state.setColumnWidth);
   const rail = useRail();
-  const column = homeColumnWidth(width, dragged);
+  // On iOS the column rests on a few standard widths; Android keeps any width the person drags it to (D-3).
+  const snaps = Platform.OS === 'ios';
+  const column = homeColumnWidth(width, dragged, snaps);
   const range = columnRange(width);
   const setWindow = useWideLayout(state => state.setWindow);
   const setStack = useWideLayout(state => state.setStack);
@@ -175,7 +177,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
             width={column}
             min={range.min}
             max={range.max}
-            stops={columnStops(width)}
+            stops={snaps ? columnStops(width) : undefined}
             onRelease={(next, v) => {
               // A release on the width it already has starts no flight, so it must leave no speed behind.
               velocity.current = next === column ? 0 : v;

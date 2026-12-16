@@ -57,9 +57,15 @@ export function nearestStop(stops: readonly number[], width: number): number {
   return nearest;
 }
 
-/** Home's column: the stop nearest the width the person dragged it to, or the default. */
-export function homeColumnWidth(windowWidth: number, dragged: number | undefined): number {
-  return nearestStop(columnStops(windowWidth), dragged ?? columnWidth(windowWidth));
+/**
+ * Home's column: the default until the person drags it. Where the column `snaps` (iOS), the stop nearest
+ * the dragged width; elsewhere (Android) the dragged width itself, kept in range.
+ */
+export function homeColumnWidth(windowWidth: number, dragged: number | undefined, snaps = true): number {
+  if (snaps) return nearestStop(columnStops(windowWidth), dragged ?? columnWidth(windowWidth));
+  if (dragged === undefined) return columnWidth(windowWidth);
+  const { min, max } = columnRange(windowWidth);
+  return Math.round(Math.min(max, Math.max(min, dragged)));
 }
 
 /** Widths are kept per orientation: an unfolded phone held either way has room for different columns. */

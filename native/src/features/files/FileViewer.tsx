@@ -280,7 +280,8 @@ function CodeView({ content, language }: { content: string; language: Parameters
 function MarkdownView({ content }: { content: string }) {
   const theme = useTheme();
   const { colors } = theme;
-  const renderer = useLinkRenderer();
+  // Not selectable in part: on iOS each selectable block watches every tap, too many for a long file (D-2).
+  const renderer = useLinkRenderer(undefined, { selectable: false });
   const rendered = useMarkdown(content, { colorScheme: theme.scheme, renderer, styles: {
     text: { color: colors.text, fontSize: 16 * theme.uiScale, lineHeight: 26 * theme.uiScale },
     link: { color: colors.accentText },

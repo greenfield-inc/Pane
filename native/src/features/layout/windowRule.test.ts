@@ -51,6 +51,14 @@ describe('the window rule', () => {
     expect(nearestStop([280, 352, 500], 430)).toBe(500);
   });
 
+  it('keeps any dragged width in range where the column does not snap (Android)', () => {
+    expect(homeColumnWidth(852, undefined, false)).toBe(307);
+    expect(homeColumnWidth(852, 420, false)).toBe(420);
+    // Saved on a wider window: the open screen still keeps 320 dp.
+    expect(homeColumnWidth(700, 420, false)).toBe(380);
+    expect(homeColumnWidth(852, 100, false)).toBe(240);
+  });
+
   it('collapses Home to a rail narrower than any column it can be dragged to', () => {
     for (const width of [600, 852, 1280]) expect(RAIL_WIDTH).toBeLessThan(columnRange(width).min);
   });
