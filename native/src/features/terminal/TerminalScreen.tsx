@@ -85,6 +85,7 @@ import { offerClose, PanelTabs, type LeadingTab, type TabMenuAction } from './Pa
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
+import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
 import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, selectTab, sidePanelFocus, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
 import { TerminalInputBar } from './TerminalInputBar';
@@ -131,6 +132,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const insets = useSafeAreaInsets();
   const { client, profile } = useDaemon();
   const readOnly = useReadOnlyHost();
+  const [terminalPans, setTerminalPans] = useState(false);
   const { presence } = useConnectionPresence();
   const queryClient = useQueryClient();
 
@@ -434,6 +436,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     shortcutsLoading: affordances.isPending,
     // Older hosts send no change events, so read the list fresh each time.
     onOpenShortcuts: () => void affordances.refetch(),
+    onTerminalPans: setTerminalPans,
   };
 
   // What this screen adds to the top bar's "…" menu, and to the iPhone Duo's sidebar.
@@ -468,8 +471,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       // On the folded iPhone Duo the screen keeps the sidebar for its controls: content and the text box stop at it.
       style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), sidebar]}
     >
-      {/* A watched terminal pans sideways, so swipe-back there starts from the left edge only. */}
-      <Stack.Screen options={{ fullScreenGestureEnabled: !(readOnly && terminalActive) }} />
+      {/* A terminal drawn at another screen's size pans sideways, so swipe-back there starts from the left edge only. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: !(terminalPans && terminalActive) }} />
       {topBar ?? (phoneSession ? (
         <SessionTopBar
           sessionId={phoneSession.session.id}
@@ -601,7 +604,7 @@ export interface OwnTab {
  * One column of a Pane's tabs: the open tab's body, with a terminal's composer box under it.
  * The column owns its box, so each side of a split keeps its own draft and dictation.
  */
-function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, shortcuts, shortcutsLoading, onOpenShortcuts }: {
+function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, shortcuts, shortcutsLoading, onOpenShortcuts, onTerminalPans }: {
   paneId: string;
   panel: ToolPanel | null;
   title: string;
@@ -622,6 +625,8 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   shortcuts: RemotePwaAffordances['terminalShortcuts'];
   shortcutsLoading: boolean;
   onOpenShortcuts: () => void;
+  /** The open terminal takes sideways drags, since it is drawn at another screen's size. */
+  onTerminalPans: (pans: boolean) => void;
 }) {
   const theme = useTheme();
   const readOnly = useReadOnlyHost();
@@ -686,6 +691,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
           shortcuts={shortcuts}
           shortcutsLoading={shortcutsLoading}
           onOpenShortcuts={onOpenShortcuts}
+          onPans={onTerminalPans}
         />
       ) : empty}
       </SkeletonSwap>
@@ -739,7 +745,7 @@ interface TerminalActions {
   dictationOptions: () => void;
 }
 
-function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads, voice, shortcuts, shortcutsLoading, onOpenShortcuts }: {
+function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads, voice, shortcuts, shortcutsLoading, onOpenShortcuts, onPans }: {
   panel: ToolPanel;
   /** Filled with this terminal's Stop and Clear scrollback while it is open. */
   actions: RefObject<TerminalActions | null>;
@@ -751,6 +757,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   shortcuts: RemotePwaAffordances['terminalShortcuts'];
   shortcutsLoading: boolean;
   onOpenShortcuts: () => void;
+  onPans: (pans: boolean) => void;
 }) {
   const theme = useTheme();
   useScreenJourney('terminal', panel.id);
@@ -758,6 +765,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const readOnly = useReadOnlyHost();
   const { live } = useConnectionPresence();
   const terminal = useTerminal(panel.id, panel.sessionId);
+  const pans = readOnly || terminal.sizeOwner !== null;
+  useEffect(() => {
+    onPans(pans);
+    return () => onPans(false);
+  }, [onPans, pans]);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showAttach, setShowAttach] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
@@ -771,6 +783,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
   const stopped = terminal.status === 'stopped';
   const disabled = (terminal.status !== 'ready' && !stopped) || !live;
   const shown = terminal.status === 'ready' || terminal.hasContent;
+  // The owner notice lies over the terminal's foot; the page pans another screen's grid past it.
+  const ownerNoticeShown = shown && !readOnly && terminal.sizeOwner !== null;
+  const [ownerNoticeHeight, setOwnerNoticeHeight] = useState(0);
+  const { setBottomInset } = terminal;
+  useEffect(() => setBottomInset(ownerNoticeShown ? ownerNoticeHeight : 0), [setBottomInset, ownerNoticeShown, ownerNoticeHeight]);
   // A terminal that has shown a screen covers a reload with its plain background; only a first open draws lines.
   const [drawn, setDrawn] = useState(false);
   if (terminal.hasContent && !drawn) setDrawn(true);
@@ -786,7 +803,12 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
 
   const sendKey = (data: string) => {
     terminal.scrollToBottom();
-    void terminal.sendInput(data).catch(() => undefined);
+    // A key held behind this phone taking the size, which went unanswered, wasn't sent: say so.
+    void terminal.sendInput(data).catch((error: unknown) => {
+      if (!(error instanceof PaneError) || error.code !== ERR_TERMINAL_SIZE_UNANSWERED) return;
+      failureHaptic();
+      setSendError('Key not sent: the computer did not answer. Press it again when connected.');
+    });
   };
   useEffect(() => {
     actions.current = {
@@ -904,7 +926,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       >
         <Dimmed dimmed={disabled} style={styles.fill}>
           <Focusable style={styles.screen} preferred context="terminal" onActivate={() => sendKey(KEYS.enter)}>
-            <TerminalTouchSurface rows={terminal.rows} onScrollLines={terminal.scrollLines} onPan={readOnly ? terminal.pan : undefined}>
+            <TerminalTouchSurface rows={terminal.rows} onScrollLines={terminal.scrollLines} onTap={readOnly ? undefined : terminal.fitToPhone} onPan={pans ? terminal.pan : undefined}>
               <TerminalWebView
                 ref={terminal.webView}
                 onMessage={terminal.onMessage}
@@ -915,6 +937,17 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
           </Focusable>
           {shown && controllerShown && !readOnly ? (
             <FloatingController onKey={sendKey} onScroll={terminal.scrollLines} layout={controllerLayout(terminalHeight, terminal.rows)} />
+          ) : null}
+          {ownerNoticeShown && terminal.sizeOwner ? (
+            <Pressable
+              testID="terminal-size-owner"
+              accessibilityRole="button"
+              onPress={terminal.fitToPhone}
+              onLayout={({ nativeEvent }) => setOwnerNoticeHeight(Math.ceil(nativeEvent.layout.height))}
+              style={[styles.sizeOwner, { backgroundColor: theme.colors.card }]}
+            >
+              <Text variant="footnote" numberOfLines={1}>{`Sized to fit ${terminal.sizeOwner.label || 'another screen'}. Tap to fit this phone.`}</Text>
+            </Pressable>
           ) : null}
           {keyPad ? <KeyPad onKey={sendKey} onClose={() => setKeyPad(false)} /> : null}
           {shown && !terminal.atBottom ? (
@@ -1021,4 +1054,5 @@ const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 8, paddingTop: 8 },
   inputArea: { paddingHorizontal: 12, paddingTop: 6, gap: 6 },
   beside: { marginLeft: 4 },
+  sizeOwner: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
 });

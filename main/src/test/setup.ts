@@ -67,6 +67,7 @@ export const globalShortcut = {
 export const Notification = { isSupported: vi.fn(() => false) };
 
 export class Tray {
+  on = vi.fn();
   setImage = vi.fn();
   setToolTip = vi.fn();
   setContextMenu = vi.fn();
@@ -144,6 +145,7 @@ export const panelManager = {
   commitPaused: vi.fn(),
   updateCommand: vi.fn(),
   commitProgramResume: vi.fn(async () => {}),
+  onPanelDeleted: vi.fn((_listener: (panelId: string) => void) => () => {}),
 };
 
 // Set up global test environment
