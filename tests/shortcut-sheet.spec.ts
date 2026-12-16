@@ -35,7 +35,7 @@ test('the sheet key opens the sheet on the last group viewed, and the key or Esc
   await tab(page, 'Approvals').click();
   const approvals = sheet(page).getByRole('region', { name: 'Approvals' });
   await expect(approvals).toContainText('Open or close Approvals');
-  await expect(approvals).toContainText('Answer all, from any app');
+  await expect(approvals).toContainText('Next approval, from any app');
   // The person's own tab keys show on the rows that follow them, with the changed dot.
   const tabsRow = approvals.locator('[data-shortcut-id="reference-approval-tabs"]');
   await expect(tabsRow).toContainText(MAC ? '⌘⌥]' : 'Ctrl+Alt+]');
