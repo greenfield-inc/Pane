@@ -1,5 +1,5 @@
 import { PaneError } from '../../../../shared/paneError';
-import { isTabLink, NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import { isTabLink, NOTIFY_CHOICE_IMAGE, NOTIFY_LINKS_MAX, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
 
 /**
  * The approval card contract (D-342.2, D-347): a title of about 80 to 100 characters on one line,
@@ -35,7 +35,7 @@ export interface CardFields {
 }
 
 interface CardRefusal {
-  code: 'ERR_NOTIFY_TITLE' | 'ERR_NOTIFY_RECOMMENDED';
+  code: 'ERR_NOTIFY_TITLE' | 'ERR_NOTIFY_RECOMMENDED' | 'ERR_NOTIFY_IMAGE';
   message: string;
   next: string;
 }
@@ -164,6 +164,14 @@ export function checkCard(card: CardFields): CardCheck {
         code: 'ERR_NOTIFY_RECOMMENDED',
         message: `${where} recommends ${recommended.length} options (${recommended.map(choice => choice.label).join(', ')}), so the card was not posted. A question recommends one.`,
         next: 'Mark only the option you would pick with "recommended": true, and say why in its detail.',
+      }, warnings: [] };
+    }
+    const pictured = question.choices.find(choice => choice.image !== undefined && !NOTIFY_CHOICE_IMAGE.test(choice.image));
+    if (pictured) {
+      return { refusal: {
+        code: 'ERR_NOTIFY_IMAGE',
+        message: `The option "${pictured.label}" has the image "${pictured.image}", which is not an absolute path to a PNG, JPEG or WebP file, so the card was not posted.`,
+        next: 'Give "image" the absolute path of a .png, .jpg, .jpeg or .webp file on this computer, such as "/Users/me/shots/layout-a.png", or leave it out.',
       }, warnings: [] };
     }
   }

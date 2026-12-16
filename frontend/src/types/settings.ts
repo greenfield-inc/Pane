@@ -95,7 +95,6 @@ export type SettingsSettingId =
   | 'notify-enabled'
   | 'notify-cards-on'
   | 'notify-show-outside'
-  | 'notify-position'
   | 'notify-shortcut'
   | 'notify-updates-hide-after'
   | 'notify-sound'
