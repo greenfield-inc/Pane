@@ -46,10 +46,15 @@ const HIT = 'data-shelf-hit';
 const hit = { [HIT]: '' } as const;
 /**
  * Linux X11: the window's shape limits what it draws as well as where it takes clicks, so parts that
- * only show (the tray, All clear, a folding card) join the shape too, each with room for its shadow in px.
+ * only show (the tray, All clear, a folding card) join the shape too, each with room for its ring and
+ * shadow in px: above, at the sides, below. The room is what the shadow draws, so the shape takes no
+ * clicks where nothing shows.
  */
 const PAINT = 'data-shelf-paint';
-const paint = (shadow: number) => ({ [PAINT]: String(shadow) });
+const paint = (top: number, sides: number, bottom: number) => ({ [PAINT]: `${top} ${sides} ${bottom}` });
+/** `shadow-sm`, and the card's `shadow-modal` (at most `shadow-xl`: 0 20px 25px -5px). */
+const SMALL_SHADOW = paint(2, 4, 5);
+const CARD_SHADOW = paint(2, 20, 40);
 
 const onLinux = (): boolean => !isMac() && !isWindows();
 
@@ -90,30 +95,48 @@ function afterAnimation(animation: Animation | null, then: () => void): void {
   animation.finished.then(then, then);
 }
 
-/** The mouse: macOS and Windows forward moves to the transparent window, so the page turns mouse input on over its parts. */
-function usePointerPassThrough(rootRef: React.RefObject<HTMLDivElement | null>): void {
+/**
+ * The mouse: macOS and Windows forward moves to the transparent window, so the page turns mouse input
+ * on over its parts. A part can also move under a still pointer (a card opens, the tray grows), so the
+ * spot under the pointer is checked again whenever the shelf's layout changes and once its morphs end.
+ */
+function usePointerPassThrough(layout: string): void {
+  const recheck = useRef<() => void>(() => {});
   useEffect(() => {
     const api = window.electronAPI?.notify;
     if (!api || onLinux()) return;
     let over = false;
+    let pointer: { x: number; y: number } | null = null;
     const set = (next: boolean) => {
       if (next === over) return;
       over = next;
       api.setShelfMouse(next);
     };
+    const overPart = () => Boolean(pointer && document.elementFromPoint(pointer.x, pointer.y)?.closest(`[${HIT}]`));
     const move = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      set(Boolean(target?.closest(`[${HIT}]`)));
+      pointer = { x: event.clientX, y: event.clientY };
+      set(overPart());
     };
-    const leave = () => set(false);
+    const leave = () => { pointer = null; set(false); };
+    recheck.current = () => { if (pointer) set(overPart()); };
     document.addEventListener('mousemove', move, { passive: true });
     document.addEventListener('mouseleave', leave);
     return () => {
+      recheck.current = () => {};
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseleave', leave);
       set(false);
     };
-  }, [rootRef]);
+  }, []);
+  useLayoutEffect(() => {
+    let live = true;
+    requestAnimationFrame(() => {
+      if (!live) return;
+      recheck.current();
+      void Promise.allSettled(document.getAnimations().map((animation) => animation.finished)).then(() => { if (live) recheck.current(); });
+    });
+    return () => { live = false; };
+  }, [layout]);
 }
 
 /** Linux X11 forwards no mouse moves: the window's shape is its parts, set again whenever a morph ends. */
@@ -126,8 +149,8 @@ function useHitAreas(rootRef: React.RefObject<HTMLDivElement | null>, key: strin
     const rects = () => [...root.querySelectorAll(`[${HIT}], [${PAINT}]`)].map((element) => {
       const box = element.getBoundingClientRect();
       // A part's ring and shadow draw outside its box.
-      const room = Number(element.getAttribute(PAINT) ?? 2);
-      return { x: box.x - room, y: box.y - room, width: box.width + 2 * room, height: box.height + 2 * room };
+      const [top, sides, bottom] = (element.getAttribute(PAINT) ?? '2 2 2').split(' ').map(Number);
+      return { x: box.x - sides, y: box.y - top, width: box.width + 2 * sides, height: box.height + top + bottom };
     }).filter((box) => box.width > 0 && box.height > 0);
     // During a morph the shape covers where things start and where they end.
     const start = rects();
@@ -170,10 +193,11 @@ function ThumbFace({ item }: { item: NotifyItem }) {
   const at = thumbPicture(item);
   const pictures = useChoicePictures(item, at >= 0 ? [item.choices![at]] : []);
   const url = pictures.get(0);
+  const [broken, setBroken] = useState(false);
   return (
     <div className="flex h-full items-center gap-2.5 pl-3 pr-3.5">
-      {url && url !== 'loading' && url !== 'failed' && (
-        <img src={url} alt="" draggable={false} className="h-[52px] w-11 shrink-0 rounded-[9px] object-cover object-top ring-1 ring-border-secondary" />
+      {url && url !== 'loading' && url !== 'failed' && !broken && (
+        <img src={url} alt="" draggable={false} onError={() => setBroken(true)} className="h-[52px] w-11 shrink-0 rounded-[9px] object-cover object-top ring-1 ring-border-secondary" />
       )}
       <div className="grid min-w-0 gap-[3px]">
         <div className="line-clamp-2 text-[14px] font-semibold leading-[1.3] tracking-[-0.005em] text-text-primary">{compactText(item).headline.text}</div>
@@ -249,7 +273,7 @@ function Thumb({ slot, item, index, width, open, tucked, onOpen, onUndo }: Thumb
               onOpen();
             }
           }}
-          className={cn(FACE, 'cursor-pointer overflow-hidden transition-[opacity,transform] duration-200 hover:-translate-y-[3px]', open && 'opacity-0 hover:translate-y-0', sent && 'hover:translate-y-0')}
+          className={cn(FACE, 'cursor-pointer overflow-hidden transition-[opacity,transform] duration-200 motion-safe:hover:-translate-y-[3px]', open && 'opacity-0 motion-safe:hover:translate-y-0', sent && 'motion-safe:hover:translate-y-0')}
         >
           <div className={cn('h-full transition-opacity duration-200', (sent || tucked) && 'opacity-0')}>
             <ThumbFace item={item} />
@@ -466,7 +490,7 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
     <div
       ref={rootRef}
       {...(phase === 'open' ? hit : {})}
-      {...paint(40)}
+      {...CARD_SHADOW}
       role="dialog"
       aria-labelledby={`shelf-title-${item.id}`}
       data-testid="shelf-card"
@@ -543,7 +567,6 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
   const stopped = useRef(false);
   const idleTimer = useRef<number | undefined>(undefined);
   const dwellTimer = useRef<number | undefined>(undefined);
-  usePointerPassThrough(rootRef);
 
   useEffect(() => {
     const resize = () => setSize({ width: window.innerWidth, height: window.innerHeight });
@@ -568,10 +591,12 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
     return () => window.clearTimeout(timer);
   }, [busy, slots]);
 
-  // The open card's approval was answered or withdrawn elsewhere: it closes.
+  // The open card's approval was answered or withdrawn elsewhere: it closes, and the app you were in
+  // gets the keyboard back (main does nothing when the shelf doesn't have it).
   useEffect(() => {
     if (openId && !waiting.some((slot) => slot.id === openId)) {
       setOpenId(null);
+      void window.electronAPI?.notify.releaseWindow();
     }
   }, [openId, waiting]);
 
@@ -622,10 +647,21 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
     return next;
   }, [waiting, open]);
 
+  // Once Undo is over (delivered, or withdrawn), the shelf forgets the send: its words and its place in ⌘Z.
+  useEffect(() => {
+    for (const id of sentDrafts.current.keys()) {
+      const state = notifyItem(snapshot, id)?.state;
+      if (state === 'sent' || state === 'waiting') continue;
+      sentDrafts.current.delete(id);
+      lastSent.current = lastSent.current.filter((sent) => sent !== id);
+    }
+  }, [snapshot]);
+
   const undo = useCallback((id: string) => {
     lastSent.current = lastSent.current.filter((sent) => sent !== id);
     window.clearTimeout(nextTimer.current);
     const draft = sentDrafts.current.get(id);
+    sentDrafts.current.delete(id);
     void Promise.resolve(sendNotify({ type: 'undo', id })).then((accepted) => {
       if (accepted === false) return;
       if (draft) setApprovalDraft(id, draft);
@@ -773,7 +809,9 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
   const cardMax = size.height - SHELF_BOTTOM - SHELF_HEIGHT - CARD_GAP - 24;
   const shortcut = shortcutLabel(snapshot.settings.shortcut, isMac());
   const position = (id: string) => ({ index: Math.max(1, waiting.findIndex((slot) => slot.id === id) + 1), total: Math.max(1, waiting.length) });
-  useHitAreas(rootRef, `${slots.map((slot) => `${slot.id}:${slot.state}`).join()}|${openId}|${closing}|${sending}|${tucked}|${allClear}|${size.width}x${size.height}`);
+  const layout = `${slots.map((slot) => `${slot.id}:${slot.state}`).join()}|${openId}|${closing}|${sending}|${tucked}|${allClear}|${size.width}x${size.height}`;
+  usePointerPassThrough(layout);
+  useHitAreas(rootRef, layout);
 
   const renderCard = (item: NotifyItem, phase: OpenCardProps['phase']) => (
     <OpenCard
@@ -862,7 +900,7 @@ function Tray({ width, tucked }: { width: number; tucked: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-x-0" style={{ bottom: SHELF_BOTTOM - TRAY_PAD, height: SHELF_HEIGHT + 2 * TRAY_PAD }} aria-hidden="true">
       <div className="h-full" style={tuckStyle(tucked, 0)}>
-        <div ref={ref} {...paint(8)} className="mx-auto h-full rounded-[26px] bg-surface-secondary shadow-sm ring-1 ring-border-secondary" style={{ width }} />
+        <div ref={ref} {...SMALL_SHADOW} className="mx-auto h-full rounded-[26px] bg-surface-secondary shadow-sm ring-1 ring-border-secondary" style={{ width }} />
       </div>
     </div>
   );
@@ -882,7 +920,7 @@ function AllClear() {
     <div
       ref={ref}
       role="status"
-      {...paint(8)}
+      {...SMALL_SHADOW}
       data-testid="shelf-all-clear"
       className="absolute left-1/2 -ml-[92px] flex h-10 w-[184px] items-center justify-center gap-2 rounded-[20px] bg-surface-primary text-[15px] font-medium text-text-primary shadow-sm ring-1 ring-border-secondary"
       style={{ bottom: SHELF_BOTTOM }}

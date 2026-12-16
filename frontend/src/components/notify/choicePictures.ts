@@ -5,17 +5,38 @@ import { readMachineDoc } from '../approvals/machineDoc';
 /** A picture option's image, as a data URL; `failed` falls back to the option's text (missing, too large, unreadable). */
 type Picture = string | 'loading' | 'failed';
 
-const pictures = new Map<string, Promise<string | null>>();
+/** A shared read of one picture, held until `release`. */
+interface PictureRead {
+  read: Promise<string | null>;
+  release: () => void;
+}
 
-/** Reads an option's picture once per approval, through the read every machine serves for an approval's linked files. */
-function readPicture(item: NotifyItem, path: string): Promise<string | null> {
+/** Pictures on screen: each read is shared while something shows it, and let go after. */
+const pictures = new Map<string, { read: Promise<string | null>; users: number }>();
+
+/**
+ * Reads an option's picture through the read every machine serves for an approval's linked files.
+ * The caller lets go of it with `release`; a failed read is not kept, so the next showing tries again.
+ */
+function readPicture(item: NotifyItem, path: string): PictureRead {
   const key = `${item.machineId ?? 'local'}\n${item.id}\n${path}`;
-  let read = pictures.get(key);
-  if (!read) {
-    read = readMachineDoc(item, path).then((doc) => (doc.kind === 'image' ? doc.dataUrl : null));
-    pictures.set(key, read);
+  let entry = pictures.get(key);
+  if (!entry) {
+    const read = readMachineDoc(item, path).then((doc) => (doc.kind === 'image' ? doc.dataUrl : null), () => null);
+    const created = { read, users: 0 };
+    entry = created;
+    pictures.set(key, created);
+    void read.then((url) => { if (url === null && pictures.get(key) === created) pictures.delete(key); });
   }
-  return read;
+  const held = entry;
+  held.users += 1;
+  return {
+    read: held.read,
+    release: () => {
+      held.users -= 1;
+      if (held.users === 0 && pictures.get(key) === held) pictures.delete(key);
+    },
+  };
 }
 
 /** Each choice's picture, by index; choices without one are absent. */
@@ -27,14 +48,19 @@ export function useChoicePictures(item: NotifyItem, choices: readonly NotifyChoi
     const next = new Map<number, Picture>();
     choices.forEach((choice, index) => { if (choice.image) next.set(index, 'loading'); });
     setShown(next);
-    choices.forEach((choice, index) => {
-      if (!choice.image) return;
-      void readPicture(item, choice.image).then((url) => {
+    const releases = choices.flatMap((choice, index) => {
+      if (!choice.image) return [];
+      const { read, release } = readPicture(item, choice.image);
+      void read.then((url) => {
         if (!live) return;
         setShown((current) => new Map(current).set(index, url ?? 'failed'));
       });
+      return [release];
     });
-    return () => { live = false; };
+    return () => {
+      live = false;
+      releases.forEach((release) => release());
+    };
     // oxlint-disable-next-line react/exhaustive-deps -- the paths stand for the choices: a new version with the same pictures keeps them
   }, [item.id, item.machineId, paths]);
   return shown;

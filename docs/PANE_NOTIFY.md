@@ -506,9 +506,12 @@ and stays there; it never follows the pointer.
   **···** shows the full title, the context and the links. **Ask** and
   **Note** take words for the agent, and **None of these** asks what to do
   instead. A question with several parts, a lease or a secret shows the card
-  from Approvals.
+  from Approvals; for several parts it lists each part's pick, and the options
+  are picked in Approvals inside Pane, which shows them as words (pictures show
+  only on a one-question card).
 - **Keys**: a letter or its number picks (A or 1, B or 2), Y and N answer an
-  approval, ↩ sends, ← and → switch cards, and Esc is **Later**: the card
+  approval, ↩ sends (on a focused button such as **···** or **None of
+  these**, ↩ presses that button instead), ← and → switch cards, and Esc is **Later**: the card
   closes and keeps waiting on the shelf, and the keyboard goes back to your
   app. ✕ on the open card is Later too.
 - **Sending**: the card folds into "Sent to <agent>" with **Undo** for 3
@@ -520,7 +523,8 @@ and stays there; it never follows the pointer.
 - **The keyboard**: the shelf never takes the keyboard on its own. A click on
   a card, a click in a text field, or ⌃⇧Space (Ctrl+Shift+Space on Windows
   and Linux) gives it the keys. It keeps them as the next card opens, until
-  Esc, a click outside, or the last answer.
+  Esc, a click outside, the last answer, or the open card being answered
+  elsewhere.
 - **The shortcut**: ⌃⇧Space over another app opens the shelf's next card with
   the keyboard. With Pane in front it opens or closes Approvals. The tray
   menu's waiting questions open their card on the shelf.

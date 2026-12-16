@@ -73,6 +73,53 @@ test.describe('The approvals shelf', () => {
     await expect.poll(() => shelfCalls(page)).toContain('release');
   });
 
+  test('Enter on a focused button acts on that button; only Send sends', async ({ page }) => {
+    await openShelf(page);
+    // SAFETY: installElectronApiMock installs this test-only control on the page before it loads.
+    await page.evaluate(() => (window as MockWindow).__paneTestElectronMock.openShelfCard({}));
+    const card = page.getByRole('dialog', { name: /^Which session store/ });
+    await expect(card).toBeVisible();
+    await page.keyboard.press('b');
+    await card.getByRole('button', { name: 'Details' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'true');
+    await card.getByRole('button', { name: 'None of these' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('radio', { checked: true })).toHaveCount(0);
+    expect(await commands(page)).toEqual([]);
+
+    await page.keyboard.press('b');
+    await card.getByTestId('shelf-send').focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
+  });
+
+  test('a card that opens under a still pointer takes the mouse at once', async ({ page }) => {
+    await openShelf(page);
+    const viewport = page.viewportSize()!;
+    // Empty space above the shelf, where the card will open.
+    await page.mouse.move(viewport.width / 2, viewport.height - 200);
+    expect(await shelfCalls(page)).not.toContain('mouse-on');
+    // SAFETY: installElectronApiMock installs this test-only control on the page before it loads.
+    await page.evaluate(() => (window as MockWindow).__paneTestElectronMock.openShelfCard({}));
+    await expect(page.getByRole('dialog', { name: /^Which session store/ })).toBeVisible();
+    await expect.poll(() => shelfCalls(page)).toContain('mouse-on');
+  });
+
+  test('an open card answered elsewhere closes and gives the keyboard back', async ({ page }) => {
+    await openShelf(page);
+    // SAFETY: installElectronApiMock installs this test-only control on the page before it loads.
+    await page.evaluate(() => (window as MockWindow).__paneTestElectronMock.openShelfCard({}));
+    await expect(page.getByRole('dialog', { name: /^Which session store/ })).toBeVisible();
+    const answered = shelfSnapshot();
+    answered.items = answered.items.map((item) => (item.id === 'q-options' ? { ...item, state: 'answered' } : item));
+    answered.queue = answered.queue.filter((id) => id !== 'q-options');
+    // SAFETY: as above.
+    await page.evaluate((next) => (window as MockWindow).__paneTestElectronMock.emitNotifySnapshot(next), answered);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect.poll(() => shelfCalls(page)).toContain('release');
+  });
+
   test('a click on a thumbnail opens its card out of it with its keys; Later puts it back unanswered', async ({ page }) => {
     await openShelf(page);
     await page.getByRole('button', { name: /^What should the 2\.5 release/ }).click();

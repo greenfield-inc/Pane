@@ -10,7 +10,7 @@ import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCurso
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
-import { askedBy, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
+import { askedBy, FOCUSED_CONTROL, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
 import { QuestionPicks } from './QuestionPicks';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
@@ -518,8 +518,6 @@ function QueueSegments({ queue }: { queue: NotifyQueuePosition }) {
  * was clicked and its window has the keyboard. Runs before the page's own handlers, such as a
  * terminal's, and ignores keys typed into any field and chords with modifiers.
  */
-const FOCUSED_CONTROL = 'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]';
-
 function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: 'strip' | 'shelf' | false, onKey: (key: string, event: KeyboardEvent) => boolean): void {
   const handler = useRef(onKey);
   useEffect(() => {

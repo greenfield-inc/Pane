@@ -10,7 +10,7 @@ import { replyBoxId, useApprovalReply } from '../approvals/useApprovalReply';
 import { isImeComposing } from '../../utils/ime';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { cn } from '../../utils/cn';
-import { relativeAge, shelfAgentName, unreachableText } from './notifyFormat';
+import { FOCUSED_CONTROL, relativeAge, shelfAgentName, unreachableText } from './notifyFormat';
 import { useChoicePictures } from './choicePictures';
 import { useNow } from './useNow';
 
@@ -99,13 +99,16 @@ function Pictures({ item, choices, selected, onPick, onSend }: {
 }) {
   const shown = useChoicePictures(item, choices);
   const [peek, setPeek] = useState<number | null>(null);
+  /** Pictures that read but don't draw (a damaged file): their option shows its words instead. */
+  const [broken, setBroken] = useState<ReadonlySet<number>>(() => new Set());
   const tall = choices.length >= 3;
   const peekUrl = peek === null ? undefined : shown.get(peek);
   return (
     <div role="radiogroup" aria-label="Choices" className="relative grid gap-2.5" style={{ gridTemplateColumns: `repeat(${choices.length}, minmax(0, 1fr))` }}>
       {choices.map((choice, index) => {
         const picture = shown.get(index);
-        const url = picture && picture !== 'loading' && picture !== 'failed' ? picture : undefined;
+        const failed = picture === 'failed' || broken.has(index);
+        const url = picture && picture !== 'loading' && !failed ? picture : undefined;
         const picked = index === selected;
         return (
           <div key={choice.label} className="group/tile relative" style={{ height: tall ? 214 : 176 }}>
@@ -118,8 +121,8 @@ function Pictures({ item, choices, selected, onPick, onSend }: {
               onClick={(event) => (event.detail === 2 && picked ? onSend() : onPick(index))}
               className="absolute inset-0 overflow-hidden rounded-[14px] bg-surface-tertiary text-left"
             >
-              {url && <img src={url} alt="" draggable={false} className="block h-full w-full object-cover" style={tall ? { objectPosition: '50% 34%' } : undefined} />}
-              {!url && picture === 'failed' && <span className="block px-3 pt-3 text-[13px] text-text-secondary">{choice.detail}</span>}
+              {url && <img src={url} alt="" draggable={false} onError={() => setBroken((current) => new Set(current).add(index))} className="block h-full w-full object-cover" style={tall ? { objectPosition: '50% 34%' } : undefined} />}
+              {failed && <span className="block px-3 pt-3 text-[13px] text-text-secondary">{choice.detail}</span>}
               <span className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-border-secondary" />
               <span className={cn('pointer-events-none absolute inset-0 rounded-[inherit] ring-[2.5px] ring-inset ring-text-primary transition-opacity duration-150', picked ? 'opacity-100' : 'opacity-0 group-hover/tile:opacity-45')} />
               {choice.recommended && <RecommendedTag className="absolute left-2 top-2 bg-surface-primary ring-1 ring-border-secondary" />}
@@ -301,6 +304,8 @@ export function ShelfCard({ item, onCommand, onLater, onFieldFocusRequest, sent 
         return;
       }
       if (event.key === 'Enter') {
+        // A focused control (Details, Later, Ask, None of these, a choice) keeps its own Enter; only Send sends.
+        if (event.target instanceof HTMLElement && event.target !== rootRef.current && event.target.closest(FOCUSED_CONTROL)) return;
         event.preventDefault();
         if (!event.repeat) send();
       }
