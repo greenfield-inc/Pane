@@ -11,7 +11,7 @@ const frame = vi.hoisted(() => ({
 }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
-vi.mock('react-native', () => ({ View: 'View', StyleSheet: { create: <T>(styles: T) => styles } }));
+vi.mock('react-native', () => ({ View: 'View', Platform: { OS: 'ios' }, StyleSheet: { create: <T>(styles: T) => styles } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ left: 20, right: 0, top: 0, bottom: 0 }) }));
 vi.mock('react-native-reanimated', () => ({
   default: { View: 'AnimatedView', createAnimatedComponent: <T>(component: T) => component },
@@ -37,6 +37,7 @@ vi.mock('@/features/home/HomeScreen', () => ({ HomeScreen: 'HomeScreen' }));
 vi.mock('@/theme', () => ({ useTheme: () => ({ radius: { hero: 24 }, colors: { grouped: 'grouped', shadow: 'shadow' } }) }));
 vi.mock('@/ui', () => ({ GLASS_MOTION: { dock: { in: 1, out: 1 }, crossfade: 1 }, SPRING: { move: {}, thrown: {} }, pageStyle: () => ({}) }));
 vi.mock('./ColumnHandle', () => ({ ColumnHandle: 'ColumnHandle' }));
+vi.mock('./ControlStrip', () => ({ StripHost: ({ children }: { children: unknown }) => children }));
 vi.mock('./wideLayout', () => ({
   InColumn: 'InColumn', LandingWidth: 'LandingWidth', noteScreenClosed: () => undefined,
   useRail: () => frame.state.wide && frame.state.rail,

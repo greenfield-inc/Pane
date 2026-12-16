@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View, type TextStyle, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { referenceSegments } from '@shared/composerMentions';
@@ -13,7 +13,7 @@ import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { monoFontFamily, useTheme } from '@/theme';
-import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
+import { Icon, pressedOpacity, SelectableText, Skeleton, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 
@@ -50,7 +50,7 @@ export interface ChatRowActions {
 function Markdown({ text, copy = text, actions }: { text: string; copy?: string; actions: ChatRowActions }) {
   const theme = useTheme();
   const menu = messageMenu(copy, actions.onSelectText);
-  const renderer = useLinkRenderer(renderCodeBlock, menu.accessibility);
+  const renderer = useLinkRenderer(renderCodeBlock, { message: menu.accessibility });
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: {
     ...MARKDOWN_LINES,
     text: { color: theme.chat.foreground, fontSize: 16 * theme.uiScale, lineHeight: CHAT_LINE_HEIGHT * theme.uiScale },
@@ -75,7 +75,7 @@ function CodeBlock({ code, containerStyle, textStyle }: { code: string; containe
   return <View testID="chat-code-block" style={[styles.codeBlock, { borderRadius: containerStyle?.borderRadius }]}>
     <ScrollView horizontal contentContainerStyle={[containerStyle, styles.codeContent]}>
       {/* The library's own wrapper: a Text straight inside a horizontal ScrollView can't be measured. */}
-      <View><RNText selectable style={textStyle}>{code}</RNText></View>
+      <View><SelectableText selectable style={textStyle}>{code}</SelectableText></View>
     </ScrollView>
     <View style={[styles.codeCopy, { backgroundColor: theme.chat.muted }]}>
       <CopyAction testID="chat-copy-code" label="Copy code" text={code} />
@@ -183,7 +183,7 @@ function StepLine({ group, actions }: { group: StepGroup; actions: ChatRowAction
     </Pressable>
     {(running && output) || open ? <View style={styles.details}>
       {group.steps.length > 1 && group.steps.map(step => <Text key={step.id} variant="footnote" numberOfLines={1} style={{ color: theme.chat.mutedForeground, fontFamily: monoFontFamily }}>{step.kind === 'run' ? step.command : step.path ?? step.title}</Text>)}
-      {output ? <Text selectable variant="caption" style={[styles.output, { color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily }]}>{running ? output.split('\n').slice(-8).join('\n') : output.slice(0, 8000)}</Text> : null}
+      {output ? <Text selectParts variant="caption" style={[styles.output, { color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily }]}>{running ? output.split('\n').slice(-8).join('\n') : output.slice(0, 8000)}</Text> : null}
     </View> : null}
   </View>;
 }
