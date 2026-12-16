@@ -25,6 +25,7 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { approvalStops, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
+import { useAfterWords } from './ReplyVoice';
 import { sessionWaitingApprovals } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
 
@@ -55,10 +56,12 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const walk = walkApprovals(stops, current, before);
   if (walk.position && orderKey(before) !== orderKey(stops)) setBefore(stops);
 
+  const afterWords = useAfterWords();
   const step = (stop: ApprovalStop) => {
     if (stop.machineKey === profile.id) router.setParams(approvalParams(stop.id));
-    // This one belongs to the machine being left, so it goes rather than sit under the switch.
-    else openFromApprovals(stop, list, profile.id, 'replace');
+    // This one belongs to the machine being left, so it goes rather than sit under the switch. A
+    // recording here ends first, and its words go into this approval before the switch closes it.
+    else afterWords(() => openFromApprovals(stop, list, profile.id, 'replace'));
   };
   const leave = () => {
     if (inSession && router.canGoBack()) router.back();

@@ -67,6 +67,7 @@ vi.mock('./ApprovalPage', () => ({
     return null;
   },
 }));
+vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then() }));
 vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, ApprovalStrip: () => null, NavButton: () => null }));
 vi.mock('@/features/terminal/PanelTabs', async () => {
   const View = await Shown();

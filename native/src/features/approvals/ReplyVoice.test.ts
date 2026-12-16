@@ -6,10 +6,16 @@ import { miniReact as react } from '@/testing/miniReact';
 
 import { ownWordsBox } from './answerInPlace';
 
-const phone = vi.hoisted((): { granted: boolean; heard: string; item: unknown; said: string[] } => ({ granted: true, heard: 'hello', item: undefined, said: [] }));
+const phone = vi.hoisted((): { granted: boolean; heard: string; broken: boolean; item: unknown; said: string[]; appState: string; appListeners: ((state: string) => void)[] } => ({ granted: true, heard: 'hello', broken: false, item: undefined, said: [], appState: 'active', appListeners: [] }));
 
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
-vi.mock('react-native', () => ({ Keyboard: { dismiss: () => undefined } }));
+vi.mock('react-native', () => ({
+  Keyboard: { dismiss: () => undefined },
+  AppState: {
+    get currentState() { return phone.appState; },
+    addEventListener: (_: string, listener: (state: string) => void) => { phone.appListeners.push(listener); return { remove: () => { phone.appListeners = phone.appListeners.filter(other => other !== listener); } }; },
+  },
+}));
 vi.mock('expo-audio', () => ({ requestRecordingPermissionsAsync: () => Promise.resolve({ granted: phone.granted }), setAudioModeAsync: () => Promise.resolve() }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
 vi.mock('@/features/voice/VoiceAudio', () => ({ VoiceAudio: 'VoiceAudio' }));
@@ -23,7 +29,7 @@ vi.mock('@/features/voice/dictationPreferences', async () => {
 });
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ client: { whenConnected: () => Promise.resolve() }, profile: { id: 'host-1', baseUrl: 'http://host', token: 't' } }),
-  invokeChannel: () => Promise.resolve({ text: phone.heard }),
+  invokeChannel: () => phone.broken ? Promise.reject(new Error('The host could not read the recording.')) : Promise.resolve({ text: phone.heard }),
 }));
 vi.mock('@/features/hosts/hostSettings', () => ({ useAffordances: () => ({ data: { voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } } }) }));
 vi.mock('@/ui/toast', () => ({ showToast: ({ message }: { message: string }) => void phone.said.push(message) }));
@@ -38,7 +44,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
 
-const { ReplyVoiceProvider, useCardVoice, useHeldVoice, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
+const { ReplyVoiceProvider, useAfterWords, useApprovalVoice, useCardVoice, useHeldVoice, useOpenReply, useReplyOpening, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
 const { askCard, draftOf, setBoxText, startLanding, useApprovalReply } = await import('../notify/replyDrafts');
 
 let count = 0;
@@ -80,7 +86,7 @@ function mount(box = ownWordsBox(item, 0), replaces: number | undefined = box ==
 
 beforeEach(() => {
   item = { id: `q-${++count}`, ui: 'approve', title: 'Run the migration?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
-  Object.assign(phone, { granted: true, heard: 'hello', item, said: [] });
+  Object.assign(phone, { granted: true, heard: 'hello', broken: false, item, said: [], appState: 'active' });
   vi.stubGlobal('fetch', () => Promise.resolve({ blob: () => Promise.resolve({}) }));
   vi.stubGlobal('FileReader', class {
     result = 'data:audio/x-m4a;base64,AAAA';
@@ -283,6 +289,76 @@ it.each([['kept', 'hello'], ['thrown away', '']] as const)('stops a recording fr
     expect(draftOf(reply().card).text, how).toBe(heard);
     expect(control().added !== null, how).toBe(how === 'kept');
     expect(phone.said, how).toEqual([]);
+    react.unmount(bar);
+    react.unmount(page);
+    card.leave();
+  }
+});
+
+it('ends a recording when the phone goes to the background, and keeps its words', async () => {
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  phone.appState = 'background';
+  for (const listener of phone.appListeners) listener('background');
+  await card.until('idle');
+  expect(draftOf(reply().card).text).toBe('hello');
+  card.leave();
+});
+
+it('switches to another computer only once the words are in this approval', async () => {
+  const card = mount('reply');
+  const page = react.create();
+  react.render(page, () => useHeldVoice(reply().card));
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.close();
+  const switched = vi.fn();
+  const arrows = react.create();
+  react.render(arrows, () => useAfterWords())(switched);
+  expect(switched).not.toHaveBeenCalled();
+  await card.until('idle');
+  expect(switched).toHaveBeenCalledOnce();
+  expect(draftOf(reply().card).text).toBe('hello');
+  expect(phone.said).toEqual(['Added to your reply on “Run the migration?”. Not sent.']);
+  react.unmount(arrows);
+  react.unmount(page);
+  card.leave();
+});
+
+it('opens the box the words went into, and the bar still says why a recording there failed', async () => {
+  const box = ownWordsBox(item, 0);
+  expect(box).not.toBe('reply');
+  {
+    const card = mount(box);
+    const page = react.create();
+    react.render(page, () => useHeldVoice(reply().card));
+    let opened: string | null = null;
+    const bar = react.create();
+    const draw = () => react.render(bar, () => {
+      useReplyOpening(reply().card, shown => { opened = shown; });
+      return { voice: useApprovalVoice(reply().card), open: useOpenReply(reply().card) };
+    });
+    draw();
+    card.now.box?.toggle();
+    await card.until('listening');
+    card.close();
+    draw().voice.finish();
+    await card.until('idle');
+    expect(reply().read().answer).toEqual({ picks: [''], text: 'hello' });
+    draw().open();
+    card.now;
+    draw();
+    expect(opened).toBe(box);
+    phone.broken = true;
+    card.now;
+    const again = react.create();
+    react.render(again, () => useReplyVoice(reply().card, box, 0)).toggle();
+    await card.until('listening');
+    draw().voice.finish();
+    await card.until('idle');
+    expect(draw().voice.error).toBe('Could not reach the host to transcribe the recording.');
+    react.unmount(again);
     react.unmount(bar);
     react.unmount(page);
     card.leave();

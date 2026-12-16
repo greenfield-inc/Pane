@@ -84,7 +84,8 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const reworded = typing !== null && !boxStands(item, typing.target.box);
   // On Questions a recording always shows in its box, wherever it was started.
   const recorded = live && boxStands(item, live) ? { item, target: { itemId: item.id, at: boxQuestion(item, live), box: live }, done: () => setTarget(null) } : null;
-  const answering = reworded ? null : typing ?? (part === 'questions' ? recorded : null);
+  // Elsewhere the approval shows its heading; a box left open comes back with Questions.
+  const answering = reworded || part !== 'questions' ? null : typing ?? recorded;
   // Opening another box ends the recording, and its words go in where it was recording.
   const recording = useApprovalVoice(reply.card);
   const endRecording = useEffectEvent(() => recording.finish());
@@ -118,13 +119,15 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     void onRefresh().catch(() => undefined).then(() => setRefreshing(false));
   };
   const open = (next: Part) => {
-    if (!live) answering?.done();
+    if (!live) typing?.done();
     setPart(next);
   };
   // Open reply, under Files or Explainer, or on a file opened from them.
-  useReplyOpening(reply.card, () => {
+  // It opens the box the words went into.
+  useReplyOpening(reply.card, box => {
+    const shown = boxStands(item, box) ? box : 'reply';
     setPart('questions');
-    setTarget({ itemId: item.id, at: 0, box: 'reply' });
+    setTarget({ itemId: item.id, at: shown === 'reply' ? 0 : boxQuestion(item, shown), box: shown });
   });
   const voiceBar = takesReply(item) ? <VoiceReplyBar item={item} card={reply.card} /> : null;
 

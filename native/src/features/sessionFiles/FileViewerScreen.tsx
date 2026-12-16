@@ -1,7 +1,7 @@
 import * as Linking from 'expo-linking';
 import { router, Stack, useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState, type ReactNode } from 'react';
+import { createContext, use, useEffect, useState, type ReactNode } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -136,15 +136,14 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
       <ConnectionBar viewer notice={notice} onRetry={retry} />
       {body}
       {shown && !full ? (
-        <>
-          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.dots}>
-            {dotWindow(files.length, at).map(index => <View key={index} style={[styles.dot, index === at && styles.dotOn]} />)}
-          </View>
-          {viewed.item && takesReply(viewed.item)
-            ? <VoiceActions item={viewed.item}>{mic => <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} mic={mic} onFull={() => setFull(true)} />}</VoiceActions>
-            : <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} onFull={() => setFull(true)} />}
-        </>
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.dots}>
+          {dotWindow(files.length, at).map(index => <View key={index} style={[styles.dot, index === at && styles.dotOn]} />)}
+        </View>
       ) : null}
+      {/* An approval's recording stays in reach at full size too. */}
+      {shown && viewed.item && takesReply(viewed.item)
+        ? <VoiceActions item={viewed.item} full={full}>{mic => <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} mic={mic} onFull={() => setFull(true)} />}</VoiceActions>
+        : shown && !full ? <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} onFull={() => setFull(true)} /> : null}
     </View>
   );
 }
@@ -160,21 +159,29 @@ function docSource(file: SessionFile, machine: RemotePaneConnectionProfile | nul
   return { path: file.path ?? '', approval: file.approval, machine: machine && machine.id !== here.id ? machine : undefined };
 }
 
+/** False while the actions sit hidden under the recording: they take no touch or controller focus. */
+const ActionsLive = createContext(true);
+
 /**
  * An approval's file: its reply's mic leads the actions. Recording, the reply's recording row takes
- * their place, in the same footprint, and the words go into the approval's reply box.
+ * their place, in the same footprint, and the words go into the approval's reply box. At full size
+ * only the recording row shows, while there is one.
  */
-function VoiceActions({ item, children }: { item: NotifyItem; children: (mic: ReactNode) => ReactNode }) {
+function VoiceActions({ item, full, children }: { item: NotifyItem; full: boolean; children: (mic: ReactNode) => ReactNode }) {
   const reply = useVoiceReply(item, useApprovalReply(item).card, goBack);
   const away = reply.shows !== 'mic';
   const mic = <Action testID="voice-reply-mic" label={reply.mic.look === 'setup' ? 'Set up dictation' : 'Reply by voice'} busy={reply.mic.press === null} icon={{ ios: 'mic', android: 'mic' }} onPress={reply.press} />;
   return (
     <>
       <View style={styles.voiceError}><VoiceReplyExtras reply={reply} look="viewer" /></View>
-      <View>
-        <View style={away && styles.gone} accessibilityElementsHidden={away} importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}>{children(mic)}</View>
-        {away ? <View style={styles.voice}><VoiceReplyRow reply={reply} look="viewer" /></View> : null}
-      </View>
+      {full ? (away ? <View style={styles.voiceAlone}><VoiceReplyRow reply={reply} look="viewer" /></View> : null) : (
+        <View>
+          <View style={away && styles.gone} pointerEvents={away ? 'none' : 'auto'} accessibilityElementsHidden={away} importantForAccessibility={away ? 'no-hide-descendants' : 'auto'}>
+            <ActionsLive value={!away}>{children(mic)}</ActionsLive>
+          </View>
+          {away ? <View style={styles.voice}><VoiceReplyRow reply={reply} look="viewer" /></View> : null}
+        </View>
+      )}
     </>
   );
 }
@@ -294,9 +301,10 @@ function Round({ testID, label, icon, size, onPress }: { testID: string; label: 
 }
 
 function Action({ testID, label, icon, busy = false, onPress }: { testID: string; label: string; icon: Glyph; busy?: boolean; onPress: () => void }) {
-  const press = () => { if (!busy) onPress(); };
+  const live = use(ActionsLive);
+  const press = () => { if (!busy && live) onPress(); };
   return (
-    <Focusable onActivate={press} style={styles.actionSlot}>
+    <Focusable onActivate={press} enabled={live} style={styles.actionSlot}>
       <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ busy, disabled: busy }} disabled={busy} onPress={press} style={({ pressed }) => [styles.action, { opacity: busy ? 0.5 : pressedOpacity(pressed) }]}>
         <View style={[styles.round, styles.actionIcon]}><Icon {...icon} size={22} color={viewerColors.text} /></View>
         <Text variant="rowDetail" maxScale={MAX_TEXT_SCALE} numberOfLines={3} style={[styles.text, styles.actionText]}>{label}</Text>
@@ -324,5 +332,6 @@ const styles = StyleSheet.create({
   actionText: { fontWeight: '500', textAlign: 'center' },
   gone: { opacity: 0 },
   voiceError: { paddingHorizontal: 16 },
+  voiceAlone: { paddingHorizontal: 16 },
   voice: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 },
 });
