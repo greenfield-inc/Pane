@@ -15,6 +15,7 @@ import { endEngageSettling, engageSettled, setEngageLinkUp, useRemoteEngage } fr
 import { TailnetHttpsBanner } from './components/TailnetHttpsBanner';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { followHostAccess } from './stores/readOnlyHostStore';
+import { installPageFocusGuard } from './services/pageFocusGuard';
 import { useIPCEvents } from './hooks/useIPCEvents';
 import { useNotifications } from './hooks/useNotifications';
 import { useResizable } from './hooks/useResizable';
@@ -221,6 +222,8 @@ function App() {
 
   useIPCEvents();
   useEffect(() => followHostAccess(), []);
+  // An agent's click in a browser tab never takes the person's typing (pageFocusGuard).
+  useEffect(() => installPageFocusGuard(), []);
   useLoopsRefresh();
   const { showNotification } = useNotifications();
 

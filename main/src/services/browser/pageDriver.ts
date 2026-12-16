@@ -20,7 +20,6 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
   'Page.captureScreenshot',
   'Page.getLayoutMetrics',
   'Input.dispatchMouseEvent',
-  'Input.dispatchKeyEvent',
   'Runtime.evaluate',
   'Runtime.terminateExecution',
   // A secret's fill: a world made in the page's current document, and calls on its handle.
@@ -160,18 +159,25 @@ export const WAIT_MAX_MS = 120_000;
 const MODIFIERS = new Map([['alt', 1], ['control', 2], ['ctrl', 2], ['meta', 4], ['cmd', 4], ['command', 4], ['shift', 8]]);
 /** A key as Electron's sendInputEvent takes it. */
 interface KeyInput { type: 'keyDown' | 'char' | 'keyUp'; keyCode: string; modifiers?: Array<'alt' | 'control' | 'meta' | 'shift'> }
-/** A named key: its DOM code, Windows virtual key code, Electron's name for it, and the text it types. */
-interface NamedKey { code: string; keyCode: number; electron: string; text?: string }
+/** A key: Electron's name for it, and the text it types. */
+interface NamedKey { electron: string; text?: string }
 const NAMED_KEYS = new Map<string, NamedKey>([
-  ['Enter', { code: 'Enter', keyCode: 13, electron: 'Return', text: '\r' }], ['Tab', { code: 'Tab', keyCode: 9, electron: 'Tab' }], ['Escape', { code: 'Escape', keyCode: 27, electron: 'Escape' }],
-  ['Backspace', { code: 'Backspace', keyCode: 8, electron: 'Backspace' }], ['Delete', { code: 'Delete', keyCode: 46, electron: 'Delete' }],
-  ['ArrowLeft', { code: 'ArrowLeft', keyCode: 37, electron: 'Left' }], ['ArrowUp', { code: 'ArrowUp', keyCode: 38, electron: 'Up' }], ['ArrowRight', { code: 'ArrowRight', keyCode: 39, electron: 'Right' }], ['ArrowDown', { code: 'ArrowDown', keyCode: 40, electron: 'Down' }],
-  ['Home', { code: 'Home', keyCode: 36, electron: 'Home' }], ['End', { code: 'End', keyCode: 35, electron: 'End' }], ['PageUp', { code: 'PageUp', keyCode: 33, electron: 'PageUp' }], ['PageDown', { code: 'PageDown', keyCode: 34, electron: 'PageDown' }],
-  [' ', { code: 'Space', keyCode: 32, electron: 'Space', text: ' ' }], ['Space', { code: 'Space', keyCode: 32, electron: 'Space', text: ' ' }],
+  ['Enter', { electron: 'Return', text: '\r' }], ['Tab', { electron: 'Tab' }], ['Escape', { electron: 'Escape' }],
+  ['Backspace', { electron: 'Backspace' }], ['Delete', { electron: 'Delete' }],
+  ['ArrowLeft', { electron: 'Left' }], ['ArrowUp', { electron: 'Up' }], ['ArrowRight', { electron: 'Right' }], ['ArrowDown', { electron: 'Down' }],
+  ['Home', { electron: 'Home' }], ['End', { electron: 'End' }], ['PageUp', { electron: 'PageUp' }], ['PageDown', { electron: 'PageDown' }],
+  [' ', { electron: 'Space', text: ' ' }], ['Space', { electron: 'Space', text: ' ' }],
 ]);
 const MODIFIER_NAMES = [[1, 'alt'], [2, 'control'], [4, 'meta'], [8, 'shift']] as const;
-/** Editing commands a modifier chord runs (Chromium needs them named when input is synthetic). */
-const CHORD_COMMANDS = new Map([['a', 'selectAll'], ['c', 'copy'], ['x', 'cut'], ['v', 'paste'], ['z', 'undo']]);
+/** Editing commands a modifier chord runs (macOS runs them from its menu, which a sent key never reaches). */
+const CHORD_COMMANDS = new Map([['a', 'selectAll'], ['z', 'undo']]);
+
+/** Whether a chord copies, cuts or pastes: this computer's clipboard is its person's, so the driver never sends one. */
+function usesClipboard(key: string, modifiers: number): boolean {
+  const mac = process.platform === 'darwin';
+  // On macOS, Ctrl+C is an ordinary key (a web terminal's interrupt).
+  return ((modifiers & (mac ? 4 : 6)) !== 0 && ['c', 'x', 'v'].includes(key.toLowerCase())) || (!mac && key === 'Delete' && (modifiers & 8) !== 0);
+}
 
 function stale(reason: string): PaneError {
   return new PaneError('ERR_BROWSER_STALE_REF', `${reason} Nothing ran.`, 'Call browser_snapshot for fresh refs, then try again with one of them.');
@@ -190,6 +196,33 @@ const drivers = new Map<number, PageDriver>();
  */
 export function agentInputInFlight(webContentsId: number): boolean {
   return drivers.get(webContentsId)?.isAgentInput() ?? false;
+}
+
+/**
+ * Whether the key this page is getting right now is one the driver sends. Electron reports a sent
+ * key before sendInputEvent returns, so this tells the person's keys apart even mid-click, when
+ * syntheticInputInFlight can't.
+ */
+export function driverSendingKey(webContentsId: number): boolean {
+  return drivers.get(webContentsId)?.sendingKey ?? false;
+}
+
+/** How long a page may focus itself with the activation a click gave it (Chromium's is 5 s). */
+const CLICK_ACTIVATION_MS = 6_000;
+
+/**
+ * Whether an agent's click (or one from another screen) may have moved the window's keyboard focus
+ * into this page. Chromium does that when a click lands in a page, or when the page focuses itself
+ * with the activation a click gave it: the person's next keys would go to the page. False once the
+ * person clicked in the page themselves, until they leave it, and for a page nobody else clicked in.
+ */
+export function pageMayHaveTakenFocus(webContentsId: number, now = Date.now()): boolean {
+  return drivers.get(webContentsId)?.mayHaveTakenFocus(now) ?? false;
+}
+
+/** The person left this page: an earlier click of theirs says nothing about the next focus move. */
+export function personLeftPage(webContentsId: number): void {
+  drivers.get(webContentsId)?.personLeft();
 }
 
 /**
@@ -215,6 +248,12 @@ export class PageDriver {
   private dispatching = 0;
   private lastDispatchEnd = 0;
   private lastPersonInput = 0;
+  /** When the driver last sent a press, and those it sent that the page has not reported yet, oldest first. */
+  private lastSentPress = -Infinity;
+  private readonly pressesInFlight: object[] = [];
+  private lastPersonPress = -Infinity;
+  /** True only while sendInputEvent delivers one of the driver's own keys. */
+  sendingKey = false;
   private awake = false;
   /** The page was frozen for idling, and stays so until it is woken (a detached debugger does not thaw it). */
   private frozen = false;
@@ -325,6 +364,33 @@ export class PageDriver {
   /** Whether the person used the page in the last `holdMs` (they drive until they stop). */
   personDriving(holdMs: number, now = Date.now()): boolean {
     return now - this.lastPersonInput < holdMs;
+  }
+
+  /**
+   * The page is getting a mouse or touch press. Chromium reports the driver's own before their reply,
+   * so a press beyond those it is waiting for is the person's, even in the middle of an agent's click.
+   */
+  notePress(now = Date.now()): void {
+    if (!this.pressesInFlight.shift()) this.lastPersonPress = now;
+  }
+
+  personLeft(): void {
+    this.lastPersonPress = -Infinity;
+  }
+
+  mayHaveTakenFocus(now: number): boolean {
+    return now - this.lastSentPress < CLICK_ACTIVATION_MS && now - this.lastPersonPress >= CLICK_ACTIVATION_MS;
+  }
+
+  /** Sends a mouse or touch press, counted so notePress can tell it from the person's. */
+  private async sendPress(method: 'Input.dispatchMouseEvent' | 'Input.dispatchTouchEvent', params: JsonObject): Promise<void> {
+    this.lastSentPress = Date.now();
+    const press = {};
+    this.pressesInFlight.push(press);
+    await this.send(method, params).finally(() => {
+      const unreported = this.pressesInFlight.indexOf(press);
+      if (unreported >= 0) this.pressesInFlight.splice(unreported, 1);
+    });
   }
 
   /** Refs from before now stop working until the next snapshot (the person took over). */
@@ -746,7 +812,8 @@ export class PageDriver {
     switch (input.kind) {
       case 'mouse': {
         const type = input.action === 'move' ? 'mouseMoved' : input.action === 'down' ? 'mousePressed' : 'mouseReleased';
-        await this.send('Input.dispatchMouseEvent', { type, ...await this.fromShown(input), button: input.button, clickCount: input.clicks, modifiers: input.modifiers });
+        const event = { type, ...await this.fromShown(input), button: input.button, clickCount: input.clicks, modifiers: input.modifiers };
+        await (input.action === 'down' ? this.sendPress('Input.dispatchMouseEvent', event) : this.send('Input.dispatchMouseEvent', event));
         return undefined;
       }
       case 'wheel':
@@ -754,7 +821,8 @@ export class PageDriver {
         return undefined;
       case 'touch': {
         const type = input.action === 'start' ? 'touchStart' : input.action === 'move' ? 'touchMove' : 'touchEnd';
-        await this.send('Input.dispatchTouchEvent', { type, touchPoints: input.action === 'end' ? [] : [await this.fromShown(input)] });
+        const event = { type, touchPoints: input.action === 'end' ? [] : [await this.fromShown(input)] };
+        await (input.action === 'start' ? this.sendPress('Input.dispatchTouchEvent', event) : this.send('Input.dispatchTouchEvent', event));
         return undefined;
       }
       case 'zoom':
@@ -768,8 +836,11 @@ export class PageDriver {
         if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Dead', 'Unidentified', 'Process'].includes(input.key)) return undefined;
         if (!NAMED_KEYS.has(input.key) && [...input.key].length !== 1) return undefined;
         const takes = (input.modifiers & 6) !== 0 && ['c', 'x'].includes(input.key.toLowerCase());
-        const before = takes ? decodeOptionalBoundary(await this.page('selection').catch(() => null), boundary.string) : undefined;
-        await this.key(input.key, input.modifiers);
+        // The screen has its own clipboard: it gets the selected text back, and sends a paste as text.
+        // Ctrl+X cuts on any computer: that screen may not be a Mac.
+        const cut = takes && input.key.toLowerCase() === 'x';
+        const before = takes ? decodeOptionalBoundary(await this.page('selection', cut).catch(() => null), boundary.string) : undefined;
+        if (!cut && !usesClipboard(input.key, input.modifiers)) await this.key(input.key, input.modifiers);
         return takes ? before ?? '' : undefined;
       }
       case 'text':
@@ -841,7 +912,7 @@ export class PageDriver {
     const outcome = await this.input(async () => {
       await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
       for (let count = 1; count <= (double ? 2 : 1); count += 1) {
-        await this.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: count });
+        await this.sendPress('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: count });
         await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: count });
       }
     }, true);
@@ -973,6 +1044,7 @@ export class PageDriver {
   private async pressNow(chord: string, ref: string | undefined): Promise<ActionOutcome> {
     this.refuseWhileDialog();
     const { key, modifiers } = parseChord(chord);
+    if (usesClipboard(key, modifiers)) throw new PaneError('ERR_BROWSER_INVALID_REQUEST', `"${chord}" uses this computer's clipboard, which is the person's. Nothing ran.`, 'Read text with browser_snapshot or browser_evaluate, and enter it with browser_type. To cut, press Delete instead.');
     if (ref) await this.focus(ref, false);
     return this.input(() => this.key(key, modifiers), true);
   }
@@ -1215,25 +1287,27 @@ export class PageDriver {
   private async key(key: string, modifiers: number): Promise<void> {
     const named = NAMED_KEYS.get(key) ?? singleKey(key);
     if (!named) throw new PaneError('ERR_BROWSER_INVALID_REQUEST', `"${key}" is not a key Pane knows. Nothing ran.`, 'Use a key name such as Enter, Tab, Escape, ArrowDown, or one character, with modifiers joined by + (Shift+Tab, Meta+A).');
-    const { code, keyCode } = named;
     const chordOnly = (modifiers & ~8) !== 0;
     const text = chordOnly ? undefined : named.text;
     // Shift+Cmd/Ctrl+Z redoes; the plain chord undoes.
     const command = chordOnly ? ((modifiers & 8) !== 0 && key.toLowerCase() === 'z' ? 'redo' : CHORD_COMMANDS.get(key.toLowerCase())) : undefined;
-    if (!command) {
-      // Electron's input reaches a page without focus; the debugger's keys are dropped there.
-      const held = MODIFIER_NAMES.filter(([bit]) => (modifiers & bit) !== 0).map(([, name]) => name);
+    const held = MODIFIER_NAMES.filter(([bit]) => (modifiers & bit) !== 0).map(([, name]) => name);
+    if (command) {
+      // Off macOS, Chromium's own key handling runs Ctrl chords.
+      const native = process.platform !== 'darwin' && (modifiers & 6) === 2;
+      await this.page('armChord', key.toLowerCase(), command, native);
+    }
+    // Electron's input reaches this page wherever the window's focus is; the debugger's keys go to what has it.
+    this.sendingKey = true;
+    try {
       this.contents.sendInputEvent({ type: 'keyDown', keyCode: named.electron, modifiers: held });
       if (text) this.contents.sendInputEvent({ type: 'char', keyCode: text, modifiers: held });
       this.contents.sendInputEvent({ type: 'keyUp', keyCode: named.electron, modifiers: held });
-      return;
+    } finally {
+      this.sendingKey = false;
     }
-    // An editing chord (Meta+A) runs its command, which only the debugger's key event carries.
-    const down: JsonObject = { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers };
-    if (text) { down.text = text; down.unmodifiedText = text; }
-    if (command) down.commands = [command];
-    await this.send('Input.dispatchKeyEvent', down);
-    await this.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers });
+    // The chord itself may have opened a dialog or left the page, so its answer may never come.
+    if (command) await Promise.race([this.page('chordDone').catch(() => undefined), sleep(1_500)]);
   }
 
   /** Resolves when the page next stops loading. */
@@ -1341,9 +1415,13 @@ function parseChord(chord: string): Chord {
   return { key, modifiers };
 }
 
-/** One character as a key: letters and digits get their codes, anything else types itself. */
+/** Electron's name for a DOM key and the text it types, or undefined for one sendInputEvent can't send (a dead key, a bare modifier). */
+export function electronKey(key: string): { electron: string; text?: string } | undefined {
+  return NAMED_KEYS.get(key) ?? singleKey(key);
+}
+
+/** One character as a key, which types itself. */
 function singleKey(key: string): NamedKey | undefined {
   if ([...key].length !== 1) return undefined;
-  const code = /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : '';
-  return { code, keyCode: key.toUpperCase().charCodeAt(0), electron: key, text: key };
+  return { electron: key, text: key };
 }

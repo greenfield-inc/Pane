@@ -6,7 +6,8 @@ import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
 import { getChatTabManager } from './services/chatTabs';
-import { syntheticInputInFlight } from './services/browser/pageDriver';
+import { driverSendingKey, pageMayHaveTakenFocus, personLeftPage, syntheticInputInFlight } from './services/browser/pageDriver';
+import { HOLD_MS, KeyHold, replayEvents, type FocusSettled, type HeldKey } from './services/browser/keyHold';
 import { pageZoomer } from './services/browser/pageZoom';
 import type { ZoomStep } from '../../shared/utils/zoomSteps';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
@@ -223,6 +224,26 @@ let appIsQuitting = false;
 // A logout, a shutdown or a kill: Pane asks nothing and ends as fast as it can.
 let systemIsEnding = false;
 let mainWindowRevealed = false;
+
+/** A key as the keyboard sent it, from before-input-event. */
+function heldKey(input: Electron.Input): HeldKey | undefined {
+  if (input.type !== 'keyDown' && input.type !== 'keyUp') return undefined;
+  const modifiers = (['shift', 'control', 'alt', 'meta'] as const).filter(name => input[name]);
+  return { type: input.type, key: input.key, code: input.code, modifiers };
+}
+
+/** Holds the person's keys a page catches after an agent's click took focus, until the window has it back. */
+const keyHold = new KeyHold({
+  later: run => {
+    const timer = setTimeout(run, HOLD_MS);
+    return () => clearTimeout(timer);
+  },
+  toWindow: keys => {
+    const contents = mainWindow?.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    for (const key of keys) for (const event of replayEvents(key)) contents.sendInputEvent(event);
+  },
+});
 /** Pane's own page, as the main window loaded it. */
 let paneDocument: string | null = null;
 // The renderer's first render with data; menu actions and pane:// links wait for it.
@@ -916,6 +937,15 @@ async function createWindow() {
       void zoomer.personPinched().catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
     });
     wvContents.on('before-input-event', (event, input) => {
+      // The person's keys that reach a page an agent's click may just have focused wait until the window has focus back.
+      const key = heldKey(input);
+      if (key && !driverSendingKey(wvContents.id)) {
+        const mayHold = key.type === 'keyDown' && webviewContextMap.has(wvContents.id) && pageMayHaveTakenFocus(wvContents.id);
+        if (keyHold.pageKey(wvContents.id, key, mayHold)) {
+          event.preventDefault();
+          return;
+        }
+      }
       if (input.type !== 'keyDown') return;
       // An agent's keys belong to the page: Meta+W from browser_press never closes a Pane tab.
       if (syntheticInputInFlight(wvContents.id)) return;
@@ -1044,6 +1074,14 @@ async function createWindow() {
     else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
     return { success: true };
   });
+  // A page took the window's keyboard focus: the window gives it back when an agent's click moved it.
+  ipcMain.handle('browser-panel:page-took-focus', (_, wcId: number) => ({ success: true, keep: !pageMayHaveTakenFocus(wcId) }));
+  // The window says where focus settled after a page had it: keys the page caught go back only to where they were typed.
+  ipcMain.handle('browser-panel:page-focus-settled', (_, wcId: number, where: FocusSettled) => {
+    if (where !== 'kept') personLeftPage(wcId);
+    keyHold.settled(wcId, where);
+    return { success: true };
+  });
   ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
     try {
       if (!mainWindow) return { success: false, error: 'WebContents or window not found' };
@@ -1081,6 +1119,12 @@ async function createWindow() {
   // A reloaded window has no focus until its tabs report it again.
   mainWindow.webContents.on('did-finish-load', () => { focusedBrowserTab = undefined; });
   mainWindow.webContents.on('before-input-event', (event, input) => {
+    // Keys after ones a page caught wait behind them, so the person's text arrives in order.
+    const key = heldKey(input);
+    if (key && keyHold.windowKey(key)) {
+      event.preventDefault();
+      return;
+    }
     const config = configManager.getConfig();
     const shortcutsOn = areKeyboardShortcutsEnabled(config);
     const takeFromMenu = shortcutsOn && menuKeyTakenFromWindow(input, config, menuKeys);

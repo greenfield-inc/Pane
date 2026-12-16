@@ -31,7 +31,7 @@ opened one tab, or when the Pane has one; with several, the call fails with
 | `browser_click` | `runpane browser click --ref e12` | Clicks an element (or `--x --y`) as real mouse input, once it is visible and enabled |
 | `browser_type` | `runpane browser type --ref e7 --text "hi" [--clear] [--submit]` | Types into a field |
 | `browser_fill` | `runpane browser fill --ref e7 --project bank --name PIN` | Fills a field with a Pane secret, such as a password ([Filling secrets](#filling-secrets)) |
-| `browser_press` | `runpane browser press --key Enter` | A key or chord (`Shift+Tab`, `Meta+A`) |
+| `browser_press` | `runpane browser press --key Enter` | A key or chord (`Shift+Tab`, `Meta+A`). Copy, cut and paste are refused: this computer's clipboard is the person's |
 | `browser_select` | `runpane browser select --ref e9 --values '["Canada"]'` | Chooses options in a select |
 | `browser_scroll` | `runpane browser scroll --dy 600` | Scrolls the page, or an element by ref |
 | `browser_navigate` | `runpane browser navigate --url <url>` | Loads a URL, or `--back`, `--forward`, `--reload` |
@@ -178,7 +178,12 @@ sign-ins; nothing is copied between computers.
 An agent's call never depends on what Pane's window is doing. The window can be minimized, covered,
 hidden, on a locked screen or a disconnected desktop session, showing another Pane or another
 computer, or closed: the call runs the same on Windows, macOS and Linux. The tab never comes
-forward and nothing takes focus.
+forward and nothing takes focus. Your typing stays where you are typing: when an agent's click
+(or the page focusing itself after it) would move keyboard focus into the page, Pane gives it back
+to your chat, terminal or reply box at once, with any keys you typed in between. If you went
+somewhere else in that moment, those keys are dropped rather than typed there. Only your own
+click in the page, or your keys moving into it, puts focus there, and an agent's calls never take
+it out of a page you are in.
 
 - **A page that is already live** is the one the call uses: the tab's own view in the window, in
   view or kept in the background.
