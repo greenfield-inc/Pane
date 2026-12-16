@@ -68,6 +68,13 @@ vi.mock('./ApprovalPage', () => ({
   },
 }));
 vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, NavButton: () => null }));
+// The deck draws the card the route names; its motion runs on the UI thread, which isn't here.
+vi.mock('./ApprovalDeck', () => ({
+  ApprovalDeck: ({ routeId, renderCard }: { routeId: string; renderCard: (key: string) => ReactNode }) => renderCard(routeId),
+  DeckStepTouch: ({ children }: { children: ReactNode }) => children,
+  useApprovalDeck: () => ({ store: { caughtUp: () => undefined }, step: () => undefined }),
+}));
+vi.mock('./approvalDeckStore', () => ({ useShownApproval: (_store: unknown, routeId: string) => routeId }));
 vi.mock('@/features/terminal/PanelTabs', async () => {
   const View = await Shown();
   return { offerClose: () => undefined, TAB_TYPES: {}, PanelTabs: () => createElement(View, { testID: 'tabs' }) };
