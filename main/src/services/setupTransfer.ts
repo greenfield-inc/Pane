@@ -1,3 +1,4 @@
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { isValidAutoPauseHours, isValidChatReleaseMinutes } from '../../../shared/types/autoPause';
 import { BACKGROUND_ACTIVITY_PROFILES } from '../../../shared/types/backgroundActivity';
 import { isDeepStrictEqual } from 'node:util';
@@ -67,7 +68,7 @@ const SETUP_FILE_MAX_BYTES = 1024 * 1024;
 
 const AGENT_PRESET_KEYS = [
   'defaultOrchestratorAgent', 'defaultSessionCommand', 'defaultSessionResume',
-  'defaultSessionProfile', 'defaultSessionPinned', 'defaultPermissionMode', 'defaultModel',
+  'defaultSessionProfile', 'defaultSessionInstructionMode', 'defaultSessionPinned', 'defaultPermissionMode', 'defaultModel',
 ] as const satisfies readonly (keyof SetupAgentPresets)[];
 
 const APPEARANCE_KEYS = [
@@ -108,6 +109,7 @@ const FIELD_LABELS = {
   defaultSessionCommand: 'Session command',
   defaultSessionResume: 'Session resume',
   defaultSessionProfile: 'Session behavior',
+  defaultSessionInstructionMode: 'Session instructions',
   defaultSessionPinned: 'Pin new Sessions',
   defaultPermissionMode: 'Permission mode',
   defaultModel: 'Model',
@@ -452,6 +454,7 @@ const sectionSchemas = {
     defaultSessionCommand: stringField,
     defaultSessionResume: resumeField,
     defaultSessionProfile: stringField,
+    defaultSessionInstructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
     defaultSessionPinned: booleanField,
     defaultPermissionMode: boundary.optional(boundary.enumeration('approve', 'ignore')),
     defaultModel: stringField,

@@ -10,7 +10,6 @@ import { useControllerActions } from '@/features/controller/useControllerActions
 import { setBoxText, useReplyDraft } from '@/features/notify/replyDrafts';
 import { AttachSheet } from '@/features/upload/AttachSheet';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
-import type { useUploads } from '@/features/upload/useUploads';
 import { DictationKeys } from '@/features/voice/DictationKeys';
 import { DictationMic, RecordingTime } from '@/features/voice/DictationMic';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '@/features/voice/DictationSheets';
@@ -18,15 +17,18 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
+import type { useReplyUploads } from './ReplyUploads';
 import { useReplyVoice } from './ReplyVoice';
 
 /**
  * One place to type a reply on an approval: the card's reply box, or the picked option's own. Every
  * one has its mic just left of Send. What's typed lives in the card's draft (`replyDrafts`).
  */
-export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend, uploads, autoFocus, dictatesByController, testID }: {
+export function ReplyBox({ card, box, asked, label, placeholder, canSend, busy, onSend, uploads, autoFocus, dictatesByController, testID }: {
   card: string;
   box: ReplyBoxName;
+  /** An open question's title, which the words are for. */
+  asked?: string;
   label: string;
   placeholder: string;
   /** Send has something to send, and nothing to wait for but this card's dictation. */
@@ -35,7 +37,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
   busy: boolean;
   onSend: () => void;
   /** Files can go with the reply; without it there is no +. */
-  uploads?: ReturnType<typeof useUploads>;
+  uploads?: ReturnType<typeof useReplyUploads>;
   autoFocus?: boolean;
   /** A controller's R2 dictates here. */
   dictatesByController?: boolean;
@@ -44,7 +46,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
   const theme = useTheme();
   const { colors } = theme;
   const text = boxText(useReplyDraft(card), box);
-  const voice = useReplyVoice(card, box);
+  const voice = useReplyVoice(card, box, undefined, asked);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const [attaching, setAttaching] = useState(false);
@@ -77,7 +79,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
           </Text>
         ) : (
           <TextInput {...autocorrect} testID={`${testID}-text`} accessibilityLabel={label} placeholder={placeholder} placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
-            value={text} onChangeText={next => setBoxText(card, box, next)} multiline editable={!busy} autoFocus={autoFocus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+            value={text} onChangeText={next => setBoxText(card, box, next, undefined, asked)} multiline editable={!busy} autoFocus={autoFocus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             style={[scaleType(styles.input, theme.uiScale), { color: colors.text }]} />
         )}
         {recording
@@ -100,7 +102,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
         </Pressable>
       ) : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      {uploads ? <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source)} /> : null}
+      {uploads ? <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, box, undefined, asked)} /> : null}
     </View>
   );
 }

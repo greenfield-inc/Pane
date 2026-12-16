@@ -7845,7 +7845,10 @@ async function checkSessionPayloadErrors() {
     fs.writeFileSync(file, JSON.stringify({ name: 'Bad', outputs: 'x' }));
     await assert.rejects(runSessionsCreate(parseRunpaneArgs(['sessions', 'create', '--from-json', file])), /The Session create payload has 1 problem: outputs: expected array\./);
 
+    fs.writeFileSync(file, JSON.stringify({ name: 'Bad', instructionMode: 'unknown' }));
+    await assert.rejects(runSessionsCreate(parseRunpaneArgs(['sessions', 'create', '--from-json', file])), /instructionMode/);
     const valid = {
+      instructionMode: 'custom',
       decisions: ['Ship'],
       blockers: [],
       outputs: [{ label: 'PR', url: 'https://github.com/o/r/pull/1', addedAt: '2026-10-14T09:30:00Z', kind: 'pull-request' }],
@@ -8208,7 +8211,8 @@ async function checkNotifyParity() {
   const notifyLinks = JSON.stringify(links);
   const questions = [
     { title: 'Release notes', choices: [{ label: 'Ship', recommended: true }, { label: 'Hold' }] },
-    { title: 'Intel build', choices: [{ label: 'Include' }, { label: 'Skip', detail: 'Ships a day sooner' }] },
+    // A choice's picture is sent as its path, unread.
+    { title: 'Intel build', choices: [{ label: 'Include', image: '/Users/me/shots/intel.png' }, { label: 'Skip', detail: 'Ships a day sooner', image: 'C:\\shots\\skip.WEBP' }] },
   ];
   const notifyQuestions = JSON.stringify(questions);
   const frames = { npm: [], pip: [] };
@@ -8361,6 +8365,10 @@ async function checkNotifyParity() {
     ['questions', ['--ui', 'options', '--title', 'x', '--questions', `[{"title":"A","choices":[{"label":"a"}]},{"title":"B","choices":${tenChoices}}]`], 'questions[1].choices takes 1 to 9 choices; got 10.'],
     ['questions', ['--ui', 'options', '--title', 'x', '--questions', '[{"title":"A","choices":[{"label":"a"}]},{"title":"B","choices":[{"label":"b"},{"label":"b"}]}]'], 'questions[1].choices[1] repeats the label "b"; each choice needs its own label.'],
     ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","was":"b"}]'], 'choices[0] has "was", the old label of a reworded choice, which only --update takes.'],
+    ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":"shots/a.png"}]'], 'choices[0] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".'],
+    ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":"/Users/me/a.gif"}]'], 'choices[0] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".'],
+    ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":"/Users/me/a.png\\n"}]'], 'choices[0] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".'],
+    ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":true}]'], undefined],
     ['took', ['--took', 'Q-20'], 'took needs answer or question after the id: question if the reply asks something (it reopens the approval), answer to confirm the recorded answer.'],
     ['took', ['--took', 'Q-20', 'maybe'], 'took takes answer or question after the id; got "maybe".'],
     ['took', ['--took', ' ', 'answer'], "took must be the approval's id or Q-n, such as --took Q-20 question."],

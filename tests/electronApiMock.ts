@@ -718,6 +718,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (prop === 'onTerminalOutput') {
           return (callback: MockEventCallback) => subscribe('terminal-output', callback);
         }
+        if (prop === 'onTerminalSize') {
+          return (callback: MockEventCallback) => subscribe('terminal:size', callback);
+        }
         if (prop === 'onTerminalCliReady') {
           return (callback: MockEventCallback) => subscribe('terminal:cliReady', callback);
         }
@@ -1059,6 +1062,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     applyNotifyConfig();
     const notifyCommands: NotifyCommand[] = [];
     const notifyWindowSizes: NotifyWindowSize[] = [];
+    /** The shelf's calls to main, in order: focus, release, mouse-on, mouse-off. */
+    const notifyShelfCalls: string[] = [];
+    let notifyShelfOpen: { id?: string } | null = null;
     const notifyApi = notifySnapshot ? {
       getSnapshot: () => Promise.resolve(clone(notifySnapshot)),
       run: (command: NotifyCommand) => {
@@ -1069,7 +1075,16 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       onChime: (callback: MockEventCallback) => subscribe('notify:chime', callback),
       onNavigate: (callback: MockEventCallback) => subscribe('notify:navigate', callback),
       resizeWindow: (size: NotifyWindowSize) => { notifyWindowSizes.push(clone(size)); },
-      focusWindow: () => Promise.resolve(),
+      focusWindow: () => { notifyShelfCalls.push('focus'); return Promise.resolve(); },
+      releaseWindow: () => { notifyShelfCalls.push('release'); return Promise.resolve(); },
+      setShelfMouse: (interactive: boolean) => { notifyShelfCalls.push(interactive ? 'mouse-on' : 'mouse-off'); },
+      setShelfHitAreas: () => { notifyShelfCalls.push('hit-areas'); },
+      onShelfOpen: (callback: MockEventCallback) => subscribe('notify:shelf-open', callback),
+      takeShelfOpen: () => {
+        const open = notifyShelfOpen;
+        notifyShelfOpen = null;
+        return Promise.resolve(open);
+      },
     } : undefined;
     const machineConnections = mockOptions.machineConnections ?? {
       machines: [{ id: 'local', label: 'This computer', kind: 'local' as const, status: 'online' as const, offlineSince: null }],
@@ -1699,6 +1714,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           uncleanShutdownPending = false;
           return Promise.resolve(detected);
         },
+        quitAndStopAgents: () => Promise.resolve(),
         isFocused: () => Promise.resolve(mockOptions.initialWindowFocused !== false),
         reportVisibility: () => {},
         answerStartLink: (answer: JsonObject) => {
@@ -2830,6 +2846,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         emitPanelTerminalOutput(sessionId: string, panelId: string, output: string) {
           emit('terminal-output', { sessionId, panelId, output });
         },
+        emitTerminalSize(size: { panelId: string; cols: number; rows: number; viewerId: string; label: string }) {
+          emit('terminal:size', size);
+        },
         emitTerminalCliReady(panelId: string) {
           emit('terminal:cliReady', { panelId });
         },
@@ -2902,6 +2921,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         getNotifyWindowSizes() {
           return clone(notifyWindowSizes);
+        },
+        getNotifyShelfCalls() {
+          return clone(notifyShelfCalls);
+        },
+        /** Stands in for main after the shortcut: the shelf is asked to open a card. */
+        openShelfCard(open: { id?: string }) {
+          notifyShelfOpen = clone(open);
+          emit('notify:shelf-open');
         },
         switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>) {
           remoteDaemonConfig.client.mode = 'remote';

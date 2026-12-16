@@ -13,7 +13,7 @@ import { inTerminalMessage } from './notifyQuestions';
 
 /**
  * Yes, No and Send under an Approvals row or on its card for an agent's terminal prompt (nothing for other
- * questions); its other choices are in the question's sheet. `machine` is another saved machine the prompt is on, answered there
+ * questions); its other choices are on the approval's page. `machine` is another saved machine the prompt is on, answered there
  * without switching. A prompt only its terminal can answer now gets a line saying so instead of buttons.
  */
 export function AgentPromptActions({ item, machine, inset = 36, onAnswered }: {

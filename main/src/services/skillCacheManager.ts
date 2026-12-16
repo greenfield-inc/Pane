@@ -516,7 +516,7 @@ export class SkillCacheManager {
     const body = skill.startsWith('---\n')
       ? skill.split('---\n').slice(2).join('---\n').trim()
       : skill.trim();
-    return `---\ndescription: Pane Chat orchestrator contract\nalwaysApply: true\n---\n\n${body}\n`;
+    return `---\ndescription: Pane Chat orchestrator. Skip when AGENTS.md has a Pane essentials section.\nalwaysApply: false\n---\n\n${body}\n`;
   }
 
   /**

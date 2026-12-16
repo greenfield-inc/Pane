@@ -163,15 +163,13 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
  * src/ui/Sheet.tsx); on Android the footer follows the content to stay on screen.
  * Its footer holds the answers, so a sideways drag there presses nothing.
  */
-export function DialogSheet({ title, onClose, closeDisabled, footer, children, testID, connectionBar = true }: {
+export function DialogSheet({ title, onClose, closeDisabled, footer, children, testID }: {
   title: string;
   onClose: () => void;
   closeDisabled?: boolean;
   footer: ReactNode;
   children: ReactNode;
   testID?: string;
-  /** False for a sheet about another saved machine: the bar speaks for the one the phone is on. */
-  connectionBar?: boolean;
 }) {
   const theme = useTheme();
   const { notice, retry } = useConnectionPresence();
@@ -192,7 +190,7 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
         </IconButton>
       </View>
       {/* A sheet covers its screen's bar, so it says for itself why nothing loads or sends. */}
-      {connectionBar ? <ConnectionBar notice={notice} onRetry={retry} /> : null}
+      <ConnectionBar notice={notice} onRetry={retry} />
       {children}
       <RowTouch style={[styles.sheetFooter, divider, { paddingBottom: Math.max(insets.bottom, 20) }]}>{footer}</RowTouch>
       <ScopeRing />

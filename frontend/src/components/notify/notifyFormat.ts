@@ -170,3 +170,17 @@ export function acceleratorFromKeys(chord: KeyChord, mac: boolean): string | nul
   if (modifiers.length === 0) return null;
   return [...modifiers, key].join('+');
 }
+
+/** The cards the shelf draws itself: one question with options, or an approval. The rest keep Approvals' own card. */
+export function shelfDrawsCard(item: NotifyItem): boolean {
+  if (item.ui === 'options') return !item.questions?.length && (item.choices?.length ?? 0) > 0;
+  return item.ui === 'approve' && !item.lease;
+}
+
+/** Who answers on the shelf: the worker's name, as on its tab. */
+export function shelfAgentName(item: NotifyItem): string {
+  return item.source.name || item.source.agent;
+}
+
+/** Controls whose own Enter clicks them; on one of these, Enter never sends the card. */
+export const FOCUSED_CONTROL = 'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]';

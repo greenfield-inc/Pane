@@ -85,6 +85,8 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
   const run = useRef(0);
   /** Send was pressed while recording: the words go out with the box once they are in. */
   const sendWhenDone = useRef(false);
+  /** The recording already being ended: a second finish in the same tap still sees it listening. */
+  const ending = useRef(0);
   // The mode this recording started in; a save from the setup sheet can start one the affordances don't show yet.
   const activeMode = useRef<VoiceTranscriptionMode>('streaming');
 
@@ -216,8 +218,9 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
 
   /** Stops and inserts the text so far; `notice` then shows in the error line. */
   const stop = async (notice?: string) => {
-    if (phase !== 'listening') return;
+    if (phase !== 'listening' || ending.current === run.current) return;
     const mine = run.current;
+    ending.current = mine;
     clearTimers();
     setPhase('transcribing');
     try {
@@ -388,7 +391,8 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
      */
     finish: (send = false) => {
       if (phase === 'idle') return;
-      sendWhenDone.current = send;
+      // A later plain finish (the box closing) doesn't take back a Send already asked for.
+      if (send) sendWhenDone.current = true;
       if (phase === 'listening') void stop();
       else if (phase === 'starting') {
         startedOnce.current = true;

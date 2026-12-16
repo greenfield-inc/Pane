@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { WebViewMessageEvent } from 'react-native-webview';
 
-import { useDaemon } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Text } from '@/ui';
+import { WebView } from '@/ui/WebView';
 
 import { FileCard, HandOverButton } from './FileCard';
 import { base64Chunks, parsePdfEvent, pdfCommandScript } from './pdfBridge';
 import { pdfHtml } from './pdfHtml.generated';
+import { useDocMachine, type DocSource } from './useDoc';
 
 /**
  * A PDF read from the computer, drawn by pdf.js in a page of the app's own: every page in one
@@ -17,9 +18,9 @@ import { pdfHtml } from './pdfHtml.generated';
  * person is on and Share (iPhone, iPad) or Save a copy (Android). A file pdf.js can't open (it
  * asks for a password, or is damaged) shows as a file card that can still be handed on.
  */
-export function PdfDoc({ path, data, size }: { path: string; data: string; size: number }) {
+export function PdfDoc({ source, data, size }: { source: DocSource; data: string; size: number }) {
   const { colors } = useTheme();
-  const { profile } = useDaemon();
+  const machine = useDocMachine(source);
   const view = useRef<WebView>(null);
   const [pages, setPages] = useState(0);
   const [page, setPage] = useState(1);
@@ -45,12 +46,12 @@ export function PdfDoc({ path, data, size }: { path: string; data: string; size:
     return (
       <FileCard
         testID="autopilot-doc-pdf-failed"
-        path={path}
+        source={source}
         size={size}
         data={data}
         note={failed === 'password'
-          ? `It asks for a password, which Pane can’t enter here. Open it in another app, or on ${profile.label}.`
-          : `Pane can’t read this PDF. Open it in another app, or on ${profile.label}.`}
+          ? `It asks for a password, which Pane can’t enter here. Open it in another app, or on ${machine.label}.`
+          : `Pane can’t read this PDF. Open it in another app, or on ${machine.label}.`}
       />
     );
   }
@@ -60,7 +61,7 @@ export function PdfDoc({ path, data, size }: { path: string; data: string; size:
         <Text testID="autopilot-doc-pdf-page" variant="footnote" tone="secondary" numberOfLines={2} style={styles.where} accessibilityLiveRegion="polite">
           {note ?? (pages ? `Page ${page} of ${pages}` : 'Opening…')}
         </Text>
-        <HandOverButton compact path={path} data={data} onNote={setNote} />
+        <HandOverButton compact source={source} data={data} onNote={setNote} />
       </View>
       <WebView
         key={load}

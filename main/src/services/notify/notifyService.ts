@@ -28,6 +28,8 @@ import {
   type NotifySharedState,
   type NotifySnapshot,
   type NotifySource,
+  type NotifyShelfOpen,
+  type NotifyShelfRect,
   type NotifyWindowSize,
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
@@ -36,7 +38,7 @@ import { type NotifyQueueEnvironment, NotifyQueue, type NotifyAgentActed, type M
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { canFloatOverOtherApps, NotifyWindows } from './notifyWindows';
-import { NotifyTray, taskbarDot } from './notifyTray';
+import { NotifyTray, taskbarDot, type PaneTrayApp } from './notifyTray';
 import { syncNotifyInstructions, syncWslNotifyInstructions } from './notifyInstructions';
 import { isPaneHomeSkillEnabled } from '../paneHomeSkill';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -156,6 +158,8 @@ const IN_USE_SECONDS = 120;
 /** How often Pane re-reads that, while it matters (`inUseMatters`). */
 const IN_USE_POLL_MS = 5_000;
 const SWEEP_MS = 60_000;
+/** How long the shelf's page takes to end on All clear (the last card leaving, the pill, its fade). */
+const SHELF_ALL_CLEAR_MS = 4_200;
 /** Bursts of Pane and Session events settle before one sweep. */
 const SWEEP_SETTLE_MS = 500;
 
@@ -218,6 +222,7 @@ export class NotifyService {
       askerClosing: deps.askerClosing,
       todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
+      screenReader: deps.headless ? undefined : () => app.accessibilitySupportEnabled,
       cardsOn: deps.cardsOn,
       typeIntoTab: deps.typeIntoTab,
       tabAlive: deps.tabAlive,
@@ -232,7 +237,6 @@ export class NotifyService {
     });
     this.windows = new NotifyWindows({
       rendererArguments: deps.rendererArguments,
-      position: () => this.settings().position,
       onRoundClosed: () => this.queue.setRoundOpen(false),
     });
     this.tray = new NotifyTray({
@@ -735,8 +739,26 @@ export class NotifyService {
     this.windows.resize(sender, size);
   }
 
+  /** The shelf's page asks for the keyboard: a click on a card, or a text field. */
   focusWindow(sender: Electron.WebContents): void {
-    if (this.windows.isNotifyWindow(sender)) this.windows.focusStrip();
+    if (this.windows.isShelf(sender)) this.windows.focusShelf();
+  }
+
+  /** The shelf's page gives the keyboard back to the app you were in. */
+  releaseWindow(sender: Electron.WebContents): void {
+    this.windows.releaseShelf(sender);
+  }
+
+  setShelfMouse(sender: Electron.WebContents, interactive: boolean): void {
+    this.windows.setShelfMouse(sender, interactive);
+  }
+
+  setShelfHitAreas(sender: Electron.WebContents, rects: NotifyShelfRect[]): void {
+    this.windows.setShelfHitAreas(sender, rects);
+  }
+
+  takeShelfOpen(sender: Electron.WebContents): NotifyShelfOpen | null {
+    return this.windows.takePendingOpen(sender);
   }
 
   /**
@@ -762,8 +784,26 @@ export class NotifyService {
     this.windows.destroy();
   }
 
+  /** Puts Pane itself in the tray menu: agents running, Open Pane, Quit and stop agents. */
+  showAppInTray(app: PaneTrayApp): void {
+    this.tray.setApp(app);
+  }
+
+  /** Pane runs without its window, so the tray icon shows even while Approvals is off. */
+  setRunningInBackground(background: boolean): void {
+    this.tray.setBackground(background);
+  }
+
+  /**
+   * Answer all (the shortcut over another app, or the tray): while the shelf floats, it opens the
+   * shelf's card with the keyboard (D-49); otherwise the round.
+   */
   private openRound(itemId?: string): void {
     if (!this.settings().enabled || !this.queue.hasWaiting()) return;
+    if (this.queue.snapshot().stripSurface === 'window') {
+      this.windows.openShelfCard(itemId ? { id: itemId } : {});
+      return;
+    }
     this.queue.setRoundOpen(true);
     this.windows.openRound(itemId);
   }
@@ -961,10 +1001,12 @@ export class NotifyService {
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
     if (snapshot.stripSurface === 'window') {
-      this.windows.showStrip();
+      this.windows.showShelf();
       this.queue.noteStripShown();
     } else {
-      this.windows.hideStrip();
+      // The last approval answered over another app: the shelf ends on All clear before it hides.
+      const allClear = snapshot.strip === null && !this.mainWindowFocused && snapshot.settings.enabled && snapshot.pausedUntil === null;
+      this.windows.hideShelf(allClear ? SHELF_ALL_CLEAR_MS : 0);
       if (snapshot.stripSurface === 'pane') this.queue.noteStripShown();
     }
     if (!this.windows.isRoundOpen()) this.queue.setRoundOpen(false);

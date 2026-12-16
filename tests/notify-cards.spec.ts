@@ -177,29 +177,3 @@ test.describe("Notify card's Enter", () => {
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q1', answer: { picks: ['Keep Redis'], text: 'only for now' }, version: 1 }]);
   });
 });
-
-test.describe('Notify strip window', () => {
-  test('Dismiss with the keyboard moves focus to the next card, then to the window when none is left', async ({ page }) => {
-    await open(page, 'surface=strip-window');
-    await page.getByTestId('notify-dismiss').focus();
-    await page.keyboard.press('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'dismiss', id: 'q1' }]);
-    const next = page.getByTestId('notify-card');
-    await expect(next).toContainText('Ship the migration tonight?');
-    await expect(next).toBeFocused();
-
-    await page.getByTestId('notify-dismiss').focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('notify-card')).toHaveCount(0);
-    await expect(page.getByTestId('notify-window')).toBeFocused();
-  });
-
-  test('the next card gets the focus whatever it shows: here a prompt asked only in its terminal', async ({ page }) => {
-    await open(page, 'surface=strip-window&next=in-terminal');
-    await page.getByTestId('notify-dismiss').focus();
-    await page.keyboard.press('Enter');
-    const next = page.getByTestId('notify-card');
-    await expect(next).toHaveAttribute('data-notify-view', 'in-terminal');
-    await expect(next).toBeFocused();
-  });
-});

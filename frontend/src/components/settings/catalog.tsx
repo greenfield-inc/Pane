@@ -65,10 +65,10 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'general',
     label: 'General',
-    description: 'Startup, application updates, feedback, power, port checks, pausing idle Panes, and opening files.',
+    description: 'Startup, quitting, application updates, feedback, power, port checks, pausing idle Panes, and opening files.',
     icon: Settings,
-    settingIds: ['automatic-updates', 'check-updates-now', 'send-feedback', 'start-on-login', 'keep-awake', 'background-activity', 'port-probes', 'resume-paused-on-open', 'auto-pause', 'html-file-open-mode'],
-    aliases: ['startup', 'updates', 'feedback', 'bug report', 'feature request', 'github issue', 'login', 'sleep', 'caffeinate', 'awake', 'power', 'battery', 'plugged in', 'lid', 'background', 'low power', 'battery saver', 'ports', 'probe', 'listener', 'socket', 'oauth', 'callback', 'exclude', 'usage', 'pause', 'paused', 'resume', 'idle', 'auto-pause', 'html', 'preview', 'open html', 'explorer', 'source'],
+    settingIds: ['automatic-updates', 'check-updates-now', 'send-feedback', 'start-on-login', 'when-i-quit', 'keep-awake', 'background-activity', 'port-probes', 'resume-paused-on-open', 'auto-pause', 'html-file-open-mode'],
+    aliases: ['startup', 'quit', 'exit', 'close window', 'keep running', 'menu bar', 'tray', 'stop agents', 'updates', 'feedback', 'bug report', 'feature request', 'github issue', 'login', 'sleep', 'caffeinate', 'awake', 'power', 'battery', 'plugged in', 'lid', 'background', 'low power', 'battery saver', 'ports', 'probe', 'listener', 'socket', 'oauth', 'callback', 'exclude', 'usage', 'pause', 'paused', 'resume', 'idle', 'auto-pause', 'html', 'preview', 'open html', 'explorer', 'source'],
   },
   {
     id: 'appearance',
@@ -114,8 +114,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Approvals',
     description: 'What agents are waiting on you for, answered from any app.',
     icon: Inbox,
-    settingIds: ['notify-enabled', 'notify-cards-on', 'notify-show-outside', 'notify-position', 'notify-shortcut', 'notify-updates-hide-after', 'notify-sound', 'notify-show-details'],
-    aliases: ['notify', 'approvals', 'questions', 'approve', 'answer', 'ask', 'strip', 'answer all', 'shortcut', 'updates', 'sound', 'details', 'inbox', 'show cards on', 'machine', 'computer'],
+    settingIds: ['notify-enabled', 'notify-cards-on', 'notify-show-outside', 'notify-shortcut', 'notify-updates-hide-after', 'notify-sound', 'notify-show-details'],
+    aliases: ['notify', 'approvals', 'questions', 'approve', 'answer', 'ask', 'shelf', 'strip', 'answer all', 'shortcut', 'updates', 'sound', 'details', 'inbox', 'show cards on', 'machine', 'computer'],
   },
   {
     id: 'autopilot',

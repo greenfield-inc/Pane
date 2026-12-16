@@ -90,7 +90,7 @@ Resources lets you choose item by item.
 Inside the Pane window, a waiting critical card (disk under the alert figure)
 also shows as a red popup in the bottom-left corner, with **Open Resources**
 and ✕. It never takes keyboard focus and stays until you dismiss it or the
-condition clears. ✕ dismisses it as on Notify's strip: the card keeps waiting
+condition clears. ✕ dismisses it as on an Approvals card: the card keeps waiting
 in Approvals with every choice. Up to three popups stack.
 
 Anything less shows as one small amber toast in the same corner for 5 seconds
@@ -128,7 +128,7 @@ warning card. A critical card whose level returns to normal leaves Approvals,
 closed with the reason, and the next time the level turns critical raises a
 new card. A warning card keeps waiting after the level recovers. When disk turns critical, a silent desktop
 notification also fires, following your notification settings, unless the
-card already floats over other apps; clicking it opens Resources. Ask an agent, on a card or on Resources, hands the items to the agent of
+card already shows on the approvals shelf over other apps; clicking it opens Resources. Ask an agent, on a card or on Resources, hands the items to the agent of
 a Session named "Clean up <machine>", starting that Session when none is open,
 and shows it. The agent runs on the machine the window is on when the items are
 about that machine, and on this computer otherwise (the window switches back to

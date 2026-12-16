@@ -2,6 +2,7 @@ import { getAppExecutablePath } from '../utils/env';
 import { UpdatePanelRestorer } from '../services/updateRestoration';
 import { getPaneEventSink } from '../core/runtime';
 import { beginUpdateShutdown } from '../services/updateShutdown';
+import { quitWithoutAsking } from '../services/quit/quitWithoutAsking';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -107,7 +108,7 @@ export function registerUpdateOperationHandlers(services: AppServices, registry:
       await panelManager.updatePanel(panel.id, { state: { ...panel.state, customState: { ...state, updateResumeHold: request.id, initialInput: undefined, initialInputFile: undefined } } });
     }
     beginUpdateShutdown(directory(request.id), request.id, bootId);
-    setTimeout(() => services.app.quit(), 100);
+    setTimeout(quitWithoutAsking, 100);
     return { accepted: true };
     } catch (error) { registry.cancelUpdateQuiescence(); throw error; }
   });

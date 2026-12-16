@@ -23,7 +23,7 @@ import {
   type RunpaneAgent,
 } from './commands';
 import type { BoundarySchema, JsonObject, JsonValue } from './boundaryDecoder';
-import { parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
+import { instructionModeSchema, parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
 import { derivedWatchCursorName, sessionWatchCursorName } from './watchCursor';
 import { describeReport, effectiveWatchHeartbeatMs, formatNonEntry, formatWaitResult, type WatchFormat } from './watchLines';
 
@@ -1442,6 +1442,7 @@ const reportChoiceSchema = boundary.object({
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
   needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
 });
 const agentReportFields = {
   state: boundary.enumeration('ready', 'blocked', 'failed', 'done'),
@@ -1662,6 +1663,7 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
   profile: boundary.optional(boundary.string),
+  instructionMode: instructionModeSchema,
   goal: boundary.string,
   context: boundary.string,
   decisions: boundary.array(boundary.string),

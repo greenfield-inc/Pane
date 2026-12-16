@@ -13,6 +13,8 @@ import { useDaemon } from '@/daemon';
 import { ChatTabScreen } from '@/features/chatTab/ChatTabScreen';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineBadge } from '@/features/machines/MachineBadge';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -44,6 +46,8 @@ export function AutopilotScreen() {
   const { profile } = useDaemon();
   const snapshot = autopilot.data;
   useAutopilotOpened();
+  // On the folded iPhone Duo the screen keeps the sidebar for Back, Sentinel and Pause.
+  const sidebar = useSidebarInset();
   const panelId = snapshot?.panelId ?? '';
   // Stable across renders, so the chat's memoized rows skip when this screen re-renders.
   const blocks = useMemo(() => ({
@@ -73,19 +77,20 @@ export function AutopilotScreen() {
         blocks={blocks}
         userNotice={controlLine}
         queuedLabel={queuedControlLabel}
-        settings={false}
       />
     );
   }
 
   return (
-    <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
+    <KeepsSidebar>
+    <KeyboardAvoider testID="autopilot-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }, sidebar]}>
       <Header snapshot={snapshot} />
       {snapshot?.enabled && snapshot.state !== 'stopped' ? <WalkBar snapshot={snapshot} /> : null}
       <View style={styles.fill}>
         <SkeletonSwap loading={!autopilot.unsupported && !autopilot.isError && !snapshot} skeleton={<StartSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
       </View>
     </KeyboardAvoider>
+    </KeepsSidebar>
   );
 }
 
@@ -97,13 +102,15 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
   const { notice, retry } = useConnectionPresence();
   const current = useMachines().find(machine => machine.current);
   const showsBack = useShowsBack();
+  const strip = useControlStrip();
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
   return (
     <>
-      <View style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <BesideColumn style={{ paddingTop: insets.top, backgroundColor: colors.surface, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
-          {showsBack ? (
+          {showsBack && !strip ? (
           <Pressable testID="autopilot-back" accessibilityRole="button" accessibilityLabel="Back" hitSlop={6}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            onPress={goBack}
             style={({ pressed }) => [styles.square, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}>
             <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.text} />
           </Pressable>
@@ -112,9 +119,18 @@ function Header({ snapshot }: { snapshot: AutopilotSnapshot | undefined }) {
           <Text variant="title" accessibilityRole="header" numberOfLines={1} style={styles.fill}>Autopilot</Text>
           {current ? <MachineBadge machine={current} /> : null}
           {/* r4/J24: turning Sentinel on starts Autopilot, so it is here before Start too. */}
-          {snapshot?.enabled && snapshot.state === 'stopped' ? <SentinelToggle snapshot={snapshot} /> : null}
+          {snapshot?.enabled && snapshot.state === 'stopped' && !strip ? <SentinelToggle snapshot={snapshot} /> : null}
         </View>
-      </View>
+      </BesideColumn>
+      {/* On the iPhone Duo, Back is at the top of the sidebar; Sentinel and Pause or Go on are its group at the bottom. The chat's model is named in its text box. */}
+      <ControlStrip
+        group={[
+          snapshot?.enabled ? <StripSentinel key="sentinel" snapshot={snapshot} /> : null,
+          snapshot?.enabled && snapshot.state !== 'stopped' ? <StripWalkControl key="walk" snapshot={snapshot} /> : null,
+        ]}
+      >
+        {showsBack ? <StripBack testID="autopilot-back" onPress={goBack} /> : null}
+      </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
@@ -140,6 +156,7 @@ function WalkBar({ snapshot }: { snapshot: AutopilotSnapshot }) {
   const paused = snapshot.state === 'paused';
   const control = paused ? goOn : pause;
   const on = snapshot.sentinel;
+  const strip = useControlStrip();
   return (
     <View testID="autopilot-walk" style={[styles.walk, { borderBottomColor: colors.border }]}>
       {/* Fixed box: the dot changes colour, never size. */}
@@ -167,14 +184,18 @@ function WalkBar({ snapshot }: { snapshot: AutopilotSnapshot }) {
           </View>
         )}
       />
-      <SentinelToggle snapshot={snapshot} />
-      <Pressable testID={paused ? 'autopilot-go-on' : 'autopilot-pause'} accessibilityRole="button" accessibilityLabel={paused ? 'Go on' : 'Pause'}
-        disabled={control.isPending} hitSlop={6}
-        onPress={() => control.mutate([], { onError: error => toastFailure(paused ? 'Autopilot didn’t go on' : 'Autopilot didn’t pause', error) })}
-        style={({ pressed }) => [styles.control, { opacity: control.isPending ? 0.5 : pressed ? 0.7 : 1 }]}>
-        <Icon ios={paused ? 'play' : 'stop'} android={paused ? 'play_arrow' : 'stop'} size={14} color={paused ? colors.accentText : colors.textSecondary} />
-        <Text variant="subhead" tone={paused ? 'accent' : 'secondary'}>{paused ? 'Go on' : 'Pause'}</Text>
-      </Pressable>
+      {strip ? null : (
+        <>
+        <SentinelToggle snapshot={snapshot} />
+        <Pressable testID={paused ? 'autopilot-go-on' : 'autopilot-pause'} accessibilityRole="button" accessibilityLabel={paused ? 'Go on' : 'Pause'}
+          disabled={control.isPending} hitSlop={6}
+          onPress={() => control.mutate([], { onError: error => toastFailure(paused ? 'Autopilot didn’t go on' : 'Autopilot didn’t pause', error) })}
+          style={({ pressed }) => [styles.control, { opacity: control.isPending ? 0.5 : pressed ? 0.7 : 1 }]}>
+          <Icon ios={paused ? 'play' : 'stop'} android={paused ? 'play_arrow' : 'stop'} size={14} color={paused ? colors.accentText : colors.textSecondary} />
+          <Text variant="subhead" tone={paused ? 'accent' : 'secondary'}>{paused ? 'Go on' : 'Pause'}</Text>
+        </Pressable>
+        </>
+      )}
     </View>
   );
 }
@@ -196,6 +217,35 @@ function SentinelToggle({ snapshot }: { snapshot: AutopilotSnapshot }) {
       <Icon ios={on ? 'shield.fill' : 'shield'} android="shield" size={14} color={on ? colors.autopilot : colors.textSecondary} />
       <Text variant="subhead" tone={on ? 'accent' : 'secondary'} style={on ? { color: colors.autopilotText } : undefined}>Sentinel</Text>
     </Pressable>
+  );
+}
+
+/** Sentinel's switch as a strip button: the shield fills and takes Autopilot's colour while it is on. */
+function StripSentinel({ snapshot }: { snapshot: AutopilotSnapshot }) {
+  const { colors } = useTheme();
+  const sentinel = useAutopilotSentinel();
+  const on = snapshot.sentinel;
+  return (
+    <StripButton testID="autopilot-sentinel" label="Sentinel" checked={on} tint={on ? colors.autopilot : undefined}
+      ios={on ? 'shield.fill' : 'shield'} android="shield"
+      disabled={sentinel.isPending || (!on && !!startBlocked(snapshot))}
+      onPress={() => sentinel.mutate([!on], { onError: error => toastFailure(on ? 'Sentinel didn’t turn off' : 'Sentinel didn’t turn on', error) })} />
+  );
+}
+
+/** Pause or Go on as a strip button. */
+function StripWalkControl({ snapshot }: { snapshot: AutopilotSnapshot }) {
+  const { colors } = useTheme();
+  const pause = useAutopilotControl('pause');
+  const goOn = useAutopilotControl('go-on');
+  const paused = snapshot.state === 'paused';
+  const control = paused ? goOn : pause;
+  return (
+    <StripButton testID={paused ? 'autopilot-go-on' : 'autopilot-pause'} label={paused ? 'Go on' : 'Pause'}
+      // A symbol alone has to say it: a square reads as Stop, and this pauses.
+      ios={paused ? 'play' : 'pause'} android={paused ? 'play_arrow' : 'pause'} tint={paused ? colors.accentText : undefined}
+      disabled={control.isPending}
+      onPress={() => control.mutate([], { onError: error => toastFailure(paused ? 'Autopilot didn’t go on' : 'Autopilot didn’t pause', error) })} />
   );
 }
 

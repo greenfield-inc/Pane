@@ -17,7 +17,7 @@ interface SeenState {
   open: ReadonlyArray<{ id: number; target: SeenTarget }>;
   /** Things that were new when Needs you showed them, while it still shows: their rows wear a dot. */
   justSeen: ReadonlySet<string>;
-  /** The Homes mounted, oldest first: the stack's, and over an open screen a second one (`HomeOver`). */
+  /** The Homes mounted, oldest first: usually one, and a second where the stack holds Home twice (a link to Home followed while a screen is open). */
   homes: readonly string[];
   /** A Home mounted; the returned function says it unmounted. */
   joinHome(home: string): () => void;

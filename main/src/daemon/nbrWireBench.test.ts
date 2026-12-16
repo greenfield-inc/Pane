@@ -340,6 +340,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
     interface BenchTerminalRecord {
       panelId: string;
       sessionId: string;
+      pty: { cols: number; rows: number };
       isVisible: boolean;
       isAlternateScreen: boolean;
       scrollbackBuffer: string;
@@ -366,6 +367,7 @@ describe('NBR Wire-Byte Benchmark (locked loopback TCP measurement)', () => {
       terminalStore.set(panelId, {
         panelId,
         sessionId: `pane-0-${i}`,
+        pty: { cols: 120, rows: 40 },
         isVisible: true,
         isAlternateScreen: isAlt,
         scrollbackBuffer: bufs.scrollback,

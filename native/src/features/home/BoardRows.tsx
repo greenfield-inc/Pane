@@ -8,6 +8,7 @@ import { NewBadge } from '@/features/approvals/NewBadge';
 import type { Machine } from '@/features/machines/machines';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { PausedBadge, StatusBadge, statusPresentation } from '@/features/panes/StatusBadge';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { useTheme } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
@@ -41,69 +42,6 @@ export function Card({ children, tint, testID, style }: { children: ReactNode; t
     <View testID={testID} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: tint ?? theme.colors.card }, style]}>
       {children}
     </View>
-  );
-}
-
-/** A question or permission request: its status dot, who asks, what, how long ago, and what's under it. One that can be archived swipes left for it, and offers it on a long press. */
-export function ApprovalRow({ title, detail, below, spoken = [], at, machine, stale = false, done = false, fresh = false, onPress, onArchive, background, testID }: {
-  title: string;
-  detail: string;
-  /** A question's subtitle and reply status. */
-  below?: ReactNode;
-  /** What `below` says, for screen readers. */
-  spoken?: string[];
-  /** Epoch ms it was asked, or answered once it's done. */
-  at: number;
-  /** On All, the machine it's on, marked before its title. */
-  machine?: MarkedMachine;
-  stale?: boolean;
-  /** Answered, held for Undo, or with the agent: a gray dot. */
-  done?: boolean;
-  /** New since you last looked at Needs you: "New" before its time. */
-  fresh?: boolean;
-  onPress: () => void;
-  /** Swipe left (or the screen reader's Archive) to archive it; `swipeId` names its swipe action. */
-  onArchive?: { swipeId: string; archive: () => void };
-  /** The card's colour, over the page's own so the swipe action stays hidden behind it. */
-  background?: string;
-  testID: string;
-}) {
-  const theme = useTheme();
-  const time = sinceLabel(at, Date.now());
-  const accessibility = useSwipeRowAccessibility(onArchive ? { onArchive: onArchive.archive } : undefined);
-  const menu = useRowMenu(title, onPress, onArchive ? { onArchive: onArchive.archive } : undefined);
-  const content = (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={[fresh ? 'New' : undefined, title, detail, ...spoken, time, machine?.name].filter(Boolean).join(', ')}
-      {...accessibility}
-      {...menu}
-      accessibilityHint={stale ? `${machine?.name ?? 'Its machine'} is offline` : menu.accessibilityHint}
-      onPress={onPress}
-      style={({ pressed }) => [styles.approval, { opacity: stale ? STALE_OPACITY : 1 }, onArchive && { backgroundColor: background }, pressed && { backgroundColor: theme.colors.surfacePressed }]}
-    >
-      <View style={styles.approvalDot}><StatusBadge status={done ? 'idle' : 'blocked'} /></View>
-      <View style={styles.fill}>
-        <View style={styles.titleLine}>
-          {machine ? <MachineMark os={machine.os} slot={machine.slot} state={machine.state} size={12} /> : null}
-          <Text variant="callout" numberOfLines={1} style={[styles.fill, styles.bold]}>{title}</Text>
-          {fresh ? <NewBadge label="New" testID={`${testID}-new`} /> : null}
-          <Text variant="footnote" tone="muted" style={styles.time}>{time}</Text>
-        </View>
-        <Text variant="rowDetail" tone="muted" numberOfLines={2}>{detail}</Text>
-        {below}
-      </View>
-    </Pressable>
-  );
-  return (
-    <Focusable onActivate={onPress}>
-      {onArchive ? (
-        <SwipeRow testIDPrefix="approval" id={onArchive.swipeId} onArchive={onArchive.archive}>
-          <View style={{ backgroundColor: theme.colors.background }}>{content}</View>
-        </SwipeRow>
-      ) : content}
-    </Focusable>
   );
 }
 
@@ -154,7 +92,7 @@ export function ActivityRow({ row, machine, onPress, swipe, background, fresh = 
         <SwipeRow testIDPrefix="pane" id={pane.id} {...actions}>
           <View style={{ backgroundColor: theme.colors.background }}>{content}</View>
         </SwipeRow>
-      ) : content}
+      ) : <RowTouch>{content}</RowTouch>}
     </Focusable>
   );
 }
@@ -295,7 +233,6 @@ const styles = StyleSheet.create({
   // Centres the dot on the title's first line.
   approvalDot: { height: 20, width: 8, justifyContent: 'center' },
   titleLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  time: { fontVariant: ['tabular-nums'] },
   activity: { flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 54, paddingHorizontal: 14, paddingVertical: 8 },
   group: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 14 },
   groupIcon: { width: 18, alignItems: 'center' },

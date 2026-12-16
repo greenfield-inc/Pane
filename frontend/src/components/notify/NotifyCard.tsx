@@ -10,7 +10,7 @@ import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCurso
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
-import { askedBy, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
+import { askedBy, FOCUSED_CONTROL, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
 import { QuestionPicks } from './QuestionPicks';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
@@ -20,10 +20,10 @@ import { isHealthCard, remoteMachineName, reviewHealthCard, type HealthNotifyIte
 import { endsTextSelection, notePress } from '../../utils/textSelection';
 import { isImeComposing } from '../../utils/ime';
 
-/** The compact strip shows this many choices, then More. */
+/** The compact card inside Pane shows this many choices, then More. */
 const COMPACT_CHOICE_LIMIT = 4;
 
-export interface NotifyQueuePosition {
+interface NotifyQueuePosition {
   /** 1-based place of this question in the queue. */
   index: number;
   total: number;
@@ -33,11 +33,15 @@ export interface NotifyQueuePosition {
 type NotifyCardView = 'question' | 'sent' | 'expired' | 'answered' | 'info' | 'updated';
 
 /**
- * strip: the floating window and the in-Pane strip.
+ * strip: the in-Pane strip.
+ * shelf: the open card on the shelf over other apps (the shelf draws its background).
  * docked: under the asking terminal, expanded.
  * inbox: a card on the Notify page.
  */
-type NotifyCardForm = 'strip' | 'docked' | 'inbox';
+type NotifyCardForm = 'strip' | 'shelf' | 'docked' | 'inbox';
+
+/** The strip and the shelf: a card that pops up, rather than one in a list. */
+const popsUp = (form: NotifyCardForm): boolean => form === 'strip' || form === 'shelf';
 
 export interface NotifyCardProps {
   item: NotifyItem;
@@ -67,6 +71,8 @@ export interface NotifyCardProps {
   related?: ReactNode;
   /** Approvals: what Open in Pane does there (the card already sits in Pane). */
   onOpenInPane?: () => void;
+  /** The shelf: Later (✕ or Esc) closes the card back into its thumbnail; it keeps waiting there. */
+  onLater?: () => void;
   className?: string;
 }
 
@@ -103,6 +109,7 @@ const CARD_FOCUS_RING = 'outline-none focus-visible:ring-2 focus-visible:ring-fo
 
 function cardShell(form: NotifyCardForm, narrow?: boolean, extra?: string): string {
   const className = cn(CARD_FOCUS_RING, extra);
+  if (form === 'shelf') return cn('relative w-full', className);
   if (form === 'inbox') return cn('relative w-full rounded-[18px] bg-surface-primary shadow-card ring-1 ring-border-secondary', className);
   if (form === 'docked') return cn('relative w-full rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary', className);
   return cn('relative rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary', narrow ? 'w-[504px]' : 'w-[768px]', className);
@@ -315,7 +322,7 @@ function snoozedLabel(until: number): string {
   return `Back at ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 }
 
-function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }: Pick<NotifyCardProps, 'item' | 'form' | 'queue' | 'onCommand' | 'menuPlacement' | 'machineMark'>) {
+function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark, onLater }: Pick<NotifyCardProps, 'item' | 'form' | 'queue' | 'onCommand' | 'menuPlacement' | 'machineMark' | 'onLater'>) {
   const now = useNow();
   if (form === 'inbox') {
     return (
@@ -338,7 +345,18 @@ function CardHeader({ item, form, queue, onCommand, menuPlacement, machineMark }
       <KindLabel ui={item.ui} />
       <Meta item={item} />
       {queue && queue.total > 1 && <span className="ml-auto shrink-0 tabular-nums">{queue.index} of {queue.total}</span>}
-      <CloseButton item={item} onCommand={onCommand} menuPlacement={menuPlacement} />
+      {onLater ? (
+        <button
+          type="button"
+          aria-label="Later"
+          title="Later (Esc): it keeps waiting on the shelf"
+          data-testid="notify-later"
+          onClick={onLater}
+          className="ml-auto inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      ) : <CloseButton item={item} onCommand={onCommand} menuPlacement={menuPlacement} />}
     </div>
   );
 }
@@ -500,9 +518,7 @@ function QueueSegments({ queue }: { queue: NotifyQueuePosition }) {
  * was clicked and its window has the keyboard. Runs before the page's own handlers, such as a
  * terminal's, and ignores keys typed into any field and chords with modifiers.
  */
-const FOCUSED_CONTROL = 'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]';
-
-function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: boolean, onKey: (key: string, event: KeyboardEvent) => boolean): void {
+function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: 'strip' | 'shelf' | false, onKey: (key: string, event: KeyboardEvent) => boolean): void {
   const handler = useRef(onKey);
   useEffect(() => {
     handler.current = onKey;
@@ -517,10 +533,12 @@ function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: boolea
     let clicked = false;
     const enter = () => { hovering = true; };
     const leave = () => { hovering = false; };
-    const press = () => { clicked = floating; };
+    const press = () => { clicked = Boolean(floating); };
     const blur = () => { clicked = false; };
     const keydown = (event: KeyboardEvent) => {
-      if (!hovering && !clicked) return;
+      // The shelf's window has the keyboard only when the person gave it: its open card takes the keys.
+      // A card closing or sent back into its thumbnail is inert, and takes none.
+      if (floating === 'shelf' ? root.closest('[inert]') : !hovering && !clicked) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.repeat) return;
       // A field has the keyboard (the card's own, a terminal, a chat composer): the keys are its.
       const target = event.target;
@@ -554,7 +572,7 @@ function recommendedIndex(choices: NotifyChoice[]): number {
 }
 
 function QuestionCard({
-  item, form, queue, shortcutHint, showDetails, narrow, menuPlacement, onCommand, onFieldFocusRequest, machineMark, related, onOpenInPane, className, onCancelOverride,
+  item, form, queue, shortcutHint, showDetails, narrow, menuPlacement, onCommand, onFieldFocusRequest, machineMark, related, onOpenInPane, onLater, className, onCancelOverride,
 }: NotifyCardProps & { onCancelOverride?: () => void }) {
   // Details: the choices with notes, or an approval's detail.
   const [expanded, setExpanded] = useState(form === 'docked' || (form === 'strip' && Boolean(showDetails)));
@@ -625,11 +643,11 @@ function QuestionCard({
   };
   const showDetailsChange = (shown: boolean) => {
     setExpanded(shown);
-    if (form === 'strip') onCommand({ type: 'show-details', shown });
+    if (popsUp(form)) onCommand({ type: 'show-details', shown });
   };
   const rootRef = useRef<HTMLDivElement>(null);
   // The card's own keys, matching the key on each chip.
-  useCardKeys(rootRef, Boolean(onFieldFocusRequest), (key, event) => {
+  useCardKeys(rootRef, form === 'shelf' ? 'shelf' : Boolean(onFieldFocusRequest) && 'strip', (key, event) => {
     const index = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
     if (item.ui === 'options') {
       if (index >= 0 && index < shownChoices) {
@@ -681,11 +699,11 @@ function QuestionCard({
     return false;
   });
   // Autopilot's own items live in its hidden owner Pane; only a surface that knows where Autopilot is offers to open it.
-  const openInPane = item.source.paneId && !item.elsewhere && !item.source.autopilot && form === 'strip'
+  const openInPane = item.source.paneId && !item.elsewhere && !item.source.autopilot && popsUp(form)
     ? () => onCommand({ type: 'open-in-pane', id: item.id })
     : undefined;
 
-  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox');
+  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox' || form === 'shelf');
   const recommended = recommendedIndex(choices);
 
   // A permission prompt, or a question that takes only its options, takes a note with its pick, under Details.
@@ -837,7 +855,7 @@ function QuestionCard({
             ))}
           </div>
         )}
-        <div className={cn('px-4 pb-3.5', suggestions.length > 0 ? 'pt-2' : 'pt-3')}>{replyBox(form === 'strip' ? 'Click to type your answer' : 'Type your answer')}</div>
+        <div className={cn('px-4 pb-3.5', suggestions.length > 0 ? 'pt-2' : 'pt-3')}>{replyBox(popsUp(form) ? 'Click to type your answer' : 'Type your answer')}</div>
       </>
     );
   } else if (item.ui === 'secret') {
@@ -850,7 +868,7 @@ function QuestionCard({
               value={text}
               onChange={setText}
               onSubmit={saveSecret}
-              placeholder={form === 'strip' ? 'Click to type the secret' : 'Type the secret'}
+              placeholder={popsUp(form) ? 'Click to type the secret' : 'Type the secret'}
               onFieldFocusRequest={onFieldFocusRequest}
             />
           </div>
@@ -889,7 +907,17 @@ function QuestionCard({
   const snooze = form === 'docked' ? null : <SnoozeButton item={item} onCommand={onCommand} menuPlacement={menuPlacement} />;
   let footer: ReactNode = null;
   const detailsInRow = form === 'inbox' && item.ui === 'options' && expanded;
-  if (form !== 'inbox' && item.ui === 'options' && expanded) {
+  if (form === 'shelf') {
+    footer = (
+      <div className="flex items-center gap-1 pb-[18px] pl-4 pr-[18px] pt-3.5 text-[12.5px] text-text-tertiary">
+        {openInPane && <button type="button" onClick={openInPane} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 hover:bg-surface-hover hover:text-text-primary">Open in Pane<ExternalLink className="h-[13px] w-[13px]" /></button>}
+        {snooze}
+        <button type="button" onClick={onLater} className="ml-auto inline-flex h-9 items-center gap-[7px] whitespace-nowrap rounded-[10px] px-2.5 text-[13px] hover:bg-surface-hover hover:text-text-primary">
+          <KeyCap>Esc</KeyCap>Later
+        </button>
+      </div>
+    );
+  } else if (form !== 'inbox' && item.ui === 'options' && expanded) {
     footer = (
       <CardFooter
         left={<span className="inline-flex items-center gap-1">Pick a choice (<KeyCap>J</KeyCap><KeyCap>K</KeyCap> move, <KeyCap>↩</KeyCap> picks, then sends) or type a reply, then Send</span>}
@@ -935,8 +963,8 @@ function QuestionCard({
       // The floating strip takes the keyboard only when clicked, so typing elsewhere never answers it.
       onPointerDown={() => void onFieldFocusRequest?.()}
     >
-      <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
-      <div className={cn(titleClass, !expanded && 'line-clamp-3')} title={item.title}>{item.title}</div>
+      <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} onLater={onLater} />
+      <div className={cn(titleClass, !expanded && 'line-clamp-3')} title={item.title} id={form === 'shelf' ? `shelf-title-${item.id}` : undefined}>{item.title}</div>
       {/* An agent prompt's context is a command or a plan: its line breaks carry meaning. */}
       {/* An agent prompt's context is a command or plan to read whole; any other is clamped with Show more. */}
       {showContext && item.context && (item.agentPrompt
@@ -1124,11 +1152,11 @@ export function UnreachableNotice({ item, className }: { item: NotifyItem; class
   );
 }
 
-function InTerminalCard({ item, form, queue, narrow, onCommand, menuPlacement, machineMark, className }: NotifyCardProps) {
+function InTerminalCard({ item, form, queue, narrow, onCommand, menuPlacement, machineMark, onLater, className }: NotifyCardProps) {
   const inbox = form === 'inbox';
   return (
     <div {...cardFocus} className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-ui={item.ui} data-notify-view="in-terminal">
-      <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
+      <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} onLater={onLater} />
       <div
         className={cn(inbox ? 'px-3.5 pt-1 text-[14.5px] font-semibold leading-snug' : 'px-[22px] pt-1.5 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em]', 'line-clamp-3 text-text-primary')}
         title={item.title}
@@ -1147,11 +1175,11 @@ function InTerminalCard({ item, form, queue, narrow, onCommand, menuPlacement, m
   );
 }
 
-function ExpiredCard({ item, form, narrow, onCommand, menuPlacement, machineMark, related, className }: NotifyCardProps) {
+function ExpiredCard({ item, form, narrow, onCommand, menuPlacement, machineMark, related, onLater, className }: NotifyCardProps) {
   const reopen = form === 'inbox' && canReopen(item) && !item.unreachable;
   return (
     <div {...cardFocus} className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-view="expired">
-      <CardHeader item={item} form={form} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
+      <CardHeader item={item} form={form} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} onLater={onLater} />
       {/* On Approvals, the same type and inset as the answered and waiting cards beside it. */}
       <div className={form === 'inbox' ? 'line-clamp-3 px-3.5 pt-1 text-[14.5px] font-semibold leading-snug text-text-tertiary' : 'line-clamp-3 px-[22px] pt-1.5 text-[18px] font-semibold leading-[1.35] tracking-[-0.015em] text-text-tertiary'}>{item.title}</div>
       <div className={form === 'inbox' ? 'px-3.5 pb-3 pt-2.5' : 'px-[22px] pb-[18px] pt-3'}>
@@ -1169,7 +1197,7 @@ function ExpiredCard({ item, form, narrow, onCommand, menuPlacement, machineMark
 
 /** An item already answered, opened on Approvals: its receipt, and an Override with the card's own answers. */
 function AnsweredCard(props: NotifyCardProps) {
-  const { item, form, narrow, onCommand, menuPlacement, machineMark, related, className } = props;
+  const { item, form, narrow, onCommand, menuPlacement, machineMark, related, onLater, className } = props;
   const [overriding, setOverriding] = useState(false);
   const [copied, setCopied] = useState(false);
   if (overriding) {
@@ -1191,7 +1219,7 @@ function AnsweredCard(props: NotifyCardProps) {
   const correction = item.corrections?.at(-1);
   return (
     <div {...cardFocus} className={cardShell(form, narrow, className)} data-testid="notify-card" data-pane-part="notify-card" data-notify-view="answered">
-      <CardHeader item={item} form={form} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
+      <CardHeader item={item} form={form} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} onLater={onLater} />
       <div className="px-3.5 pt-1 text-[14.5px] font-semibold leading-snug text-text-tertiary">{item.title}</div>
       <div className="px-3.5 pb-3 pt-2.5">
         <NoticePill testId="notify-receipt">
@@ -1309,11 +1337,11 @@ function HealthNotifyCard({ item, form, onCommand, className }: NotifyCardProps 
     <div {...cardFocus} className={cn('rounded-xl border border-border-primary bg-surface-primary p-4', CARD_FOCUS_RING, className)}>
       <HealthCardBody
         item={item}
-        compact={form === 'strip'}
+        compact={popsUp(form)}
         machineName={remoteMachineName(item)}
         onAnswer={choice => onCommand(notifyAnswerCommand(item, { choice }))}
         onAskAgent={() => onCommand({ type: 'ask-agent', id: item.id })}
-        onReview={() => { if (form === 'strip') onCommand({ type: 'open-resources', id: item.id }); else void reviewHealthCard(item); }}
+        onReview={() => { if (popsUp(form)) onCommand({ type: 'open-resources', id: item.id }); else void reviewHealthCard(item); }}
       />
     </div>
   );

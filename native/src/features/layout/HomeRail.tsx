@@ -18,7 +18,7 @@ const MAX_TEXT_SCALE = 1.2;
 const COUNTS: ReadonlyArray<{ tile: BoardTile; spoken: string; color: keyof ThemeColors }> = [
   { tile: 'all', spoken: 'All panes', color: 'allPanes' },
   { tile: 'needs', spoken: 'Needs you', color: 'warning' },
-  { tile: 'working', spoken: 'Working', color: 'accent' },
+  { tile: 'working', spoken: 'Working Sessions', color: 'accent' },
   { tile: 'pinned', spoken: 'Pinned', color: 'pinned' },
 ];
 
@@ -31,7 +31,8 @@ export interface RailRecent extends RailRecentItem {
 
 /**
  * Home collapsed beside an open screen, as a place to work from rather than only to leave: expand,
- * the four counts as compact numbers (each expands Home on that list), Autopilot when a computer
+ * the four counts as compact numbers (Working expands Home on its working Sessions; All panes and
+ * Pinned open Panes, and Needs you Approvals), Autopilot when a computer
  * here has it on, then what you were last in,
  * Panes and Sessions as initials with a status dot, one tap each, so you can move between them without
  * opening Home. A Session's amber badge is a button of its own: it opens the Session on its newest approval. Search, + (when a machine here takes new work) and Settings stay in reach below; on a
@@ -146,7 +147,7 @@ export function HomeRail({ counts, fresh = 0, recent, onExpand, onSelectTile, on
         ))}
       </ScrollView>
       <View style={styles.lower}>
-        <RailButton testID="home-rail-search" label="Search panes" onPress={onSearch}>
+        <RailButton testID="home-rail-search" label="Search Sessions" onPress={onSearch}>
           <Icon ios="magnifyingglass" android="search" size={20} color={theme.colors.text} />
         </RailButton>
         {canCreate ? (
