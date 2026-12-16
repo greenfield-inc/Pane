@@ -6,6 +6,7 @@ import { onePassword } from './onePassword';
 import { paneSecretStore, secretLeaseStore } from './paneSecrets';
 import { localHostLabel } from '../utils/computerName';
 import { SecretLeaseService, type LeaseMachineLink } from './secretLeaseService';
+import { isKeptSeparate } from './computerSeparation';
 
 let service: SecretLeaseService | null = null;
 
@@ -54,7 +55,8 @@ export function startSecretLeases(deps: {
     onePassword,
     config: () => deps.configManager.getConfig(),
     updateConfig: update => deps.configManager.updateConfigWith(update),
-    machines: () => machineLinks(deps.machines),
+    // A separate computer leases for itself alone: it pushes to, lists and ends leases on no saved machine.
+    machines: () => (isKeptSeparate(deps.configManager.getConfig()) ? [] : machineLinks(deps.machines)),
     hostLabel: localHostLabel,
     testTiming: testTiming(deps.packaged),
     postReminder: lease => {

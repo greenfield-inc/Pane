@@ -135,6 +135,12 @@ export interface RelayLinkOpenedEvent {
 }
 
 /** Commands a paired phone (or linked computer) calls on a computer over `/invoke`. */
+/**
+ * The code a computer answers with while "Keep this computer separate" is on and it is asked to
+ * link with another computer or to take keys or secrets from one. Clients skip that computer quietly.
+ */
+export const COMPUTER_SEPARATE_CODE = 'ERR_COMPUTER_SEPARATE';
+
 export const RELAY_CLIENT_COMMANDS = {
   /** `{port}` or `{files: path}` → `{url}` with a one-time ticket. */
   previewAddress: 'relay:client:preview-address',

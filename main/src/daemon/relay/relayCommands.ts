@@ -133,6 +133,8 @@ export function registerRelayCommands(
   registry.register(RELAY_COMMANDS.redeemLink, async (request: PaneCommandValue) => {
     onThisComputerOnly();
     const { link, access } = decodeBoundary(request, redeemRequestSchema);
+    // Before phone access is turned on for the link: a separate computer changes nothing for a link it will not open.
+    linking.refuseIfSeparate();
     await relayReady();
     return linking.redeem(link, access ?? 'full');
   });

@@ -11,6 +11,7 @@ import {
 } from '../services/sharedCredentials';
 import { paneSecretStore, type PaneSecretStore } from '../services/paneSecrets';
 import { refuseLocalCaller } from './paneSecrets';
+import { isKeptSeparate, refuseWhileSeparate } from '../services/computerSeparation';
 import type { AppServices } from './types';
 
 const trustedSchema = boundary.object({ clientId: boundary.nonEmptyString });
@@ -19,6 +20,10 @@ const trustedSchema = boundary.object({ clientId: boundary.nonEmptyString });
  * Lets a paired device, or this computer's owner over a workspace, read this host's integration keys
  * and write newer ones. HTTP appends the trusted second argument only after it has authenticated one.
  * Never bound to the renderer: the desktop reads its own config directly.
+ *
+ * A computer kept separate gives nothing and takes nothing: `get` answers an empty set (no key, secret, secret
+ * name or 1Password reference), and `apply` refuses before it reads what was sent. The Approvals switch
+ * commands below are unchanged: a paired phone still reads and sets that on this computer.
  */
 export function registerSharedCredentialHandlers(
   services: AppServices,
@@ -34,11 +39,15 @@ export function registerSharedCredentialHandlers(
     // The local socket passes a caller's own "trusted" argument, so only paired devices over HTTP may sync.
     refuseLocalCaller();
     decodeBoundary(trusted, trustedSchema);
+    // Empty, not an error: a client from before the switch reads it as a computer with nothing to share.
+    if (isKeptSeparate(configManager.getConfig())) return {};
     return readAll();
   });
   commandRegistry.register('credentials:shared:apply', async (input: PaneCommandValue, trusted: PaneCommandValue) => {
     refuseLocalCaller();
     decodeBoundary(trusted, trustedSchema);
+    // An error, so the sender counts nothing as applied here and reads nothing back.
+    refuseWhileSeparate(configManager.getConfig(), 'it took none of the keys or secrets sent to it');
     const incoming = decodeBoundary(input, sharedCredentialsSchema);
     const { changed } = await applySharedCredentials(configManager, incoming);
     const changedSecrets = [

@@ -12,6 +12,7 @@ import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
 import { forgetKeptScreens } from '@/features/terminal/keptScreens';
 
+import { withSeparate } from './separate';
 import { addHost, addHosts, EMPTY_HOSTS, loadHosts, removeHost, saveHosts, type SavedHosts } from './hosts';
 import { secureStore } from './secureStore';
 
@@ -27,6 +28,8 @@ interface HostsState extends SavedHosts {
   /** Signs out of one host: its token is deleted from this device. */
   remove(id: string): Promise<void>;
   setActive(id: string): Promise<void>;
+  /** Saves what a computer last said about "Keep this computer separate". */
+  setSeparate(id: string, separate: boolean): Promise<void>;
   startDemo(): void;
   exitDemo(): void;
 }
@@ -77,6 +80,10 @@ export const useHostsStore = create<HostsState>((set, get) => {
       // Lists dropped from memory since launch paint again from the file.
       savedState.restore(id);
       return commit({ profiles: get().profiles, activeId: id });
+    },
+    setSeparate: (id, separate) => {
+      const { profiles, activeId } = get();
+      return commit({ profiles: profiles.map(profile => (profile.id === id ? withSeparate(profile, separate) : profile)), activeId });
     },
     startDemo: () => {
       // Every demo starts from the same sample data, with nothing cached from the last one.

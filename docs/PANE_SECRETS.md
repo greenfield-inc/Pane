@@ -245,6 +245,10 @@ secrets and machine, never a value. The live lease records are in
 Leases never travel with [shared key sync](SHARED_CREDENTIALS.md). A lease reaches a
 machine only when you start it.
 
+A computer set to [Keep this computer separate](SHARED_CREDENTIALS.md#keep-one-computer-separate)
+takes no lease pushed from another computer, lists none to another computer, and pushes
+none. Secrets, 1Password references and leases stay on it.
+
 ## Manage secrets
 
 | Where | What |

@@ -455,6 +455,29 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(peer.calls('notify:switch:apply')).toEqual([]);
   });
 
+  it('asks a saved machine nothing while this computer is kept separate, and syncs once the switch is turned off', async () => {
+    const theirs = { deepgramApiKey: { value: 'dg-from-peer-0123456789abcdef', updatedAt: '2026-03-01T00:00:00.000Z', source: 'build-box' } };
+    const peer = machine('build-box', { enabled: false, changedAt: 5_000 }, theirs);
+    const { configManager, report } = await start([peer], { keepSeparate: true, deepgramApiKey: 'dg-mine-0123456789abcdef' });
+    await settled();
+    // Every trigger: a reconnect, the peer's own change, and a change here.
+    report({ type: 'resync', machineId: 'build-box' });
+    // SAFETY: the sync reads only the event's type, machineId, channel and args.
+    report({ type: 'event', machineId: 'build-box', channel: 'remote:settings-changed', args: [] } as MachineConnectionsEvent);
+    await configManager.updateConfig({ openRouterApiKey: 'or-mine-0123456789abcdef' });
+    await settled();
+
+    expect(peer.invoke).not.toHaveBeenCalled();
+    expect(peer.keys()).toEqual(theirs);
+    expect(configManager.getConfig().notify?.enabled).not.toBe(false);
+
+    await configManager.updateConfig({ keepSeparate: false });
+    await settled();
+
+    expect(peer.calls('credentials:shared:get').length).toBeGreaterThan(0);
+    expect(configManager.getConfig().notify?.enabled).toBe(false);
+  });
+
   it('catches up when a saved machine reconnects', async () => {
     const peer = machine('build-box', { enabled: true, changedAt: 0 });
     const { configManager, report } = await start([peer]);

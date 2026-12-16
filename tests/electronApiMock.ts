@@ -646,6 +646,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     };
 
     // The seeded computers, then one computer per connection saved during the test (main converts the same way).
+    let mockKeepSeparate = false;
     const seededComputers: RemoteComputer[] = clone(mockOptions.computers ?? []);
     const computerOfProfile = (profile: RemotePaneConnectionProfile): RemoteComputer => {
       const kind = profile.relay ? 'relay' : profile.tailnetMachine ? 'tailscale' : 'public';
@@ -953,6 +954,12 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         const report: ComputerRoutesReport = { machineId: 'install-devbox', name: 'devbox' };
         if (url) report.publicUrl = url;
         return Promise.resolve(report);
+      }
+      if (channel === 'computers:separate') return Promise.resolve({ separate: mockKeepSeparate });
+      if (channel === 'computers:set-separate') {
+        // SAFETY: the renderer sends { separate } to this command.
+        mockKeepSeparate = (args[0] as { separate: boolean }).separate;
+        return Promise.resolve({ separate: mockKeepSeparate });
       }
       if (channel === 'computers:set-mine') {
         // SAFETY: the renderer sends { computerId, mine } to this command.

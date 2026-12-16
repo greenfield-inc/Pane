@@ -118,6 +118,11 @@ export interface RemotePaneConnectionProfile {
   tailnetDomain?: string;
   /** A computer reached through a relay (QR pairing): its id and key fingerprint. */
   relay?: RemoteRelayProfile;
+  /**
+   * The computer last said "Keep this computer separate" is on: this device links it with no other
+   * computer and leaves it out of key sync. Only what it said; the computer itself does the refusing.
+   */
+  separate?: boolean;
 }
 
 export interface RemoteRelayProfile {
@@ -659,6 +664,7 @@ const remoteProfileFieldsSchema: BoundarySchema<RemotePaneConnectionProfile> = b
     linkedBy: boundary.optional(boundary.nonEmptyString),
     sharedBy: boundary.optional(boundary.nonEmptyString),
   })),
+  separate: boundary.optional(boundary.boolean),
 });
 /** Only a codeless profile may have no token; Tailscale identity stands in for it. */
 const remoteProfileSchema: BoundarySchema<RemotePaneConnectionProfile> = {

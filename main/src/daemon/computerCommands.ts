@@ -1,6 +1,6 @@
 import { computerName } from '../utils/computerName';
 import type { PaneCommandRegistry, PaneCommandValue } from './commandRegistry';
-import { isRemotePaneCommand } from './commandRegistry';
+import { isRemotePaneCommand, paneCommandCaller } from './commandRegistry';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { normalizeRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
@@ -8,6 +8,7 @@ import { isWatchedComputer, linkToMark, type ComputerOs, type ComputerRoutesRepo
 import type { RelayComputer } from '../../../shared/types/relay';
 import type { AppConfig } from '../types/config';
 import { stopSshRoute } from './sshRoute';
+import { isKeptSeparate } from '../services/computerSeparation';
 
 /** Where this computer's routes come from: the relay while phone access is on, the Tailscale listener while it serves. */
 export interface RoutesReportSources {
@@ -16,7 +17,7 @@ export interface RoutesReportSources {
 }
 
 interface ComputerCommandsConfig {
-  getConfig(): Pick<AppConfig, 'machineId' | 'remoteDaemon'>;
+  getConfig(): Pick<AppConfig, 'machineId' | 'remoteDaemon' | 'keepSeparate'>;
   updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>): Promise<object>;
 }
 
@@ -27,6 +28,10 @@ const COMPUTER_COMMANDS = {
   routesReport: 'computers:routes-report',
   setPublicUrl: 'computers:set-public-url',
   setMine: 'computers:set-mine',
+  /** → `{separate}`: whether "Keep this computer separate" is on. */
+  separate: 'computers:separate',
+  /** `{separate}` → `{separate}`. Answers only this computer; an agent's tab can turn it on, never off. */
+  setSeparate: 'computers:set-separate',
 } as const;
 
 let currentSources: { config: ComputerCommandsConfig; sources: RoutesReportSources } | null = null;
@@ -61,6 +66,8 @@ export function buildRoutesReport(): ComputerRoutesReport | undefined {
   }
   const publicUrl = normalizeRemoteDaemonConfig(config.getConfig().remoteDaemon).host.publicUrl;
   if (publicUrl) report.publicUrl = publicUrl;
+  // Only said when on, so clients show it and link nothing with this computer; the refusals here do not depend on them.
+  if (isKeptSeparate(config.getConfig())) report.separate = true;
   return report;
 }
 
@@ -176,5 +183,24 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
       return { remoteDaemon: { ...remote, host } };
     });
     return buildRoutesReport() ?? null;
+  });
+
+  registry.register(COMPUTER_COMMANDS.separate, () => {
+    onThisComputerOnly();
+    return { separate: isKeptSeparate(config.getConfig()) };
+  });
+  registry.register(COMPUTER_COMMANDS.setSeparate, async (request: PaneCommandValue) => {
+    // Never a phone, a linked computer or a workspace caller: any of them could otherwise undo it from afar.
+    if (isRemotePaneCommand()) {
+      throw new PaneError('ERR_SEPARATE_LOCAL_ONLY', 'Keep this computer separate can be changed only on the computer itself, so nothing changed.', 'Open Pane on that computer: Settings › Remote Access.');
+    }
+    const { separate } = decodeBoundary(request, boundary.object({ separate: boundary.boolean }));
+    // Turning it off is the person's choice. An agent's tab names itself on the control socket, so this stops an agent
+    // that follows the rules; one that hides its tab, or edits config.json, is not stopped here.
+    if (!separate && paneCommandCaller()) {
+      throw new PaneError('ERR_SEPARATE_PERSON_ONLY', 'Only the person can turn off Keep this computer separate, so nothing changed.', 'Ask them to turn it off on this computer: Settings › Remote Access.');
+    }
+    await config.updateConfigWith(() => ({ keepSeparate: separate }));
+    return { separate: isKeptSeparate(config.getConfig()) };
   });
 }

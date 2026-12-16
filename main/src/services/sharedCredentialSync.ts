@@ -10,6 +10,7 @@ import {
   sharedNotifySwitchSchema,
 } from './sharedCredentials';
 import { paneSecretStore, type PaneSecretStore } from './paneSecrets';
+import { isKeptSeparate } from './computerSeparation';
 import { decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import {
@@ -26,6 +27,9 @@ const SYNC_DEBOUNCE_MS = 500;
  * every host the desktop has saved, over the desktop's one connection to each.
  * Syncs on start, when either changes here, when a saved host (re)connects, and
  * when it reports a settings change. No timer.
+ *
+ * A computer kept separate syncs with none of them: it calls no saved host, for keys or for the switch.
+ * Turning the switch off syncs at once.
  */
 export class SharedCredentialSync {
   private timer: NodeJS.Timeout | null = null;
@@ -84,6 +88,8 @@ export class SharedCredentialSync {
     }
     this.running = true;
     try {
+      // Before any saved host is read: nothing of theirs comes here and nothing of this computer's goes there.
+      if (isKeptSeparate(this.configManager.getConfig())) return;
       const local: SharedCredentialHost = {
         read: async () => ({
           ...readSharedCredentials(this.configManager.getConfig()),
@@ -126,7 +132,7 @@ export class SharedCredentialSync {
   /** Changes when any shared key or Pane secret here is set or cleared, or the switch changes; never contains a value. */
   private fingerprint(): string {
     const config = this.configManager.getConfig();
-    return JSON.stringify([config.sharedCredentials ?? {}, config.paneSecrets ?? {}, config.paneSecretReferences ?? {}, config.paneLogins ?? {}, config.paneSecretSites ?? {}, this.switchFingerprint()]);
+    return JSON.stringify([config.sharedCredentials ?? {}, config.paneSecrets ?? {}, config.paneSecretReferences ?? {}, config.paneLogins ?? {}, config.paneSecretSites ?? {}, this.switchFingerprint(), isKeptSeparate(config)]);
   }
 
   private switchFingerprint(): string {

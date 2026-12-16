@@ -70,7 +70,7 @@ export interface RemoteDaemonTransport {
 }
 
 export type RemoteDaemonClientEvent =
-  | { type: 'ready'; timestamp: string }
+  | { type: 'ready'; timestamp: string; computer?: { separate: boolean } }
   | { type: 'heartbeat'; payload: RemoteDaemonHeartbeatPayload }
   | { type: 'daemon-event'; payload: RemoteDaemonEventEnvelope };
 
@@ -769,7 +769,8 @@ export class RemoteDaemonClient {
       this.hostDeduplicates = readyDeduplicatesRequestIds(event.data);
       const now = new Date().toISOString();
       this.setState({ lastSeenAt: now });
-      this.emitEvent({ type: 'ready', timestamp: now });
+      const computer = readyComputerReport(event.data);
+      this.emitEvent(computer ? { type: 'ready', timestamp: now, computer } : { type: 'ready', timestamp: now });
     }
   }
 
@@ -926,6 +927,16 @@ function readyDeduplicatesRequestIds(data: string): boolean {
     return decodeBoundary(JSON.parse(data), boundary.object({ deduplicatesRequestIds: boundary.optional(boundary.boolean) })).deduplicatesRequestIds === true;
   } catch {
     return false;
+  }
+}
+
+/** What the ready event's `computer` report says about "Keep this computer separate"; nothing when a host sends no report. */
+function readyComputerReport(data: string): { separate: boolean } | undefined {
+  try {
+    const decoded = decodeBoundary(JSON.parse(data), boundary.object({ computer: boundary.optional(boundary.object({ separate: boundary.optional(boundary.boolean) })) }));
+    return decoded.computer ? { separate: decoded.computer.separate === true } : undefined;
+  } catch {
+    return undefined;
   }
 }
 
