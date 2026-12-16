@@ -7,7 +7,7 @@ import { machineOfItem, todoKey, todoKeyOfItem, todoKeyOfRow, type TodoKey } fro
  * A Session's to-dos (T-22, T-23): the top-level to-dos it requested (its orchestrator created them), or, for a
  * to-do's own hidden Session, that to-do. Any state, in list order; callers that need only open ones filter.
  */
-export function sessionTodos(rows: readonly TodoListRow[], sessionId: string): TodoListRow[] {
+export function sessionTodos<Row extends Pick<TodoListRow, 'todo'>>(rows: readonly Row[], sessionId: string): Row[] {
   return rows.filter(({ todo }) => todo.parentNumber === null
     && (todo.sessionId === sessionId || (todo.requester.kind === 'orchestrator' && todo.requester.sessionId === sessionId)));
 }

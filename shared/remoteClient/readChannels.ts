@@ -19,6 +19,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Autopilot's state and its documents; nothing on the host changes.
   'autopilot:snapshot',
   'autopilot:read-doc',
+  'autopilot:doc-preview',
   // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
   'runpane:update:progress',
@@ -65,6 +66,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:list',
   'orchestration-sessions:get',
   'orchestration-sessions:overview',
+  // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
+  'orchestration-sessions:files',
   'orchestration-sessions:runtimes',
   'orchestration-sessions:archive-preview',
   // Host snapshots: reads only, creates no tab and starts no agent.

@@ -30,7 +30,7 @@ These commands ship in the npm CLI (`npm i -g runpane`, or `npx --yes runpane@la
 
 `workspace <machine> <runpane command>` runs any command that talks to Pane, such as `sessions list`, `panes list`, or `workspace state`, against that machine's Pane. Commands that only make sense on the machine you type them on (`doctor`, `agent-context`, `mcp`, `docs`, `install`) are refused with the alternative: run them there with `runpane workspace <machine> exec -- 'runpane doctor'`.
 
-The MCP tools that look (`workspace_state`, `sessions_list`, `sessions_get`, `sessions_overview`, `panes_list`, `panels_list`, `panels_screen`, `panels_output`, `panels_last_message`, `agents_status`, `repos_list`, `todos_list`, `todos_show`, `loops_list`) take a `machine` input that does the same.
+The MCP tools that look (`workspace_state`, `sessions_list`, `sessions_get`, `sessions_overview`, `panes_list`, `panels_list`, `panels_screen`, `panels_output`, `panels_last_message`, `agents_status`, `repos_list`, `loops_list`) take a `machine` input that does the same.
 
 ## A read-only computer
 
@@ -40,7 +40,7 @@ The MCP tools that look (`workspace_state`, `sessions_list`, `sessions_get`, `se
 |---|---|
 | What its agents are doing | `sessions list`, `sessions get`, `sessions overview`, `agents status`, `workspace state` |
 | Panes, tabs and what they print | `repos list`, `panes list`, `panels list`, `panels screen`, `panels output`, `panels last-message` |
-| Work lists | `todos list`, `todos show`, `loops list` |
+| Scheduled work | `loops list` |
 
 Every other command, such as `exec`, `read`, `write`, `panes create`, `panels submit` and `ask --machine`, exits 1 with `ERR_READ_ONLY_ACCESS`, says nothing was run or changed, and gives the next step: ask its owner for full access. Their Pane refuses it, so the MCP tools get the same error. `watch` prints it as a `WATCH ERROR` line, with no next step, and exits 2: to follow a read-only computer, poll `workspace state` or `agents status`.
 
@@ -110,7 +110,7 @@ Every admitted login can also reach any port listening on the machine from deskt
 
 ## Workers on another machine join your Session
 
-A Session orchestrator on this computer can run workers on your other machines. `runpane workspace parsa-devbox panes create --repo "Pane (win)" --tool-command "codex -m gpt-5.5" --prompt "..." --json`, run from inside a Session, creates the Pane on that machine and adds it to this computer's Session; `association.machine` names the machine. Pick a saved WSL repository there to run the worker in WSL. Its `runpane report` states, blocked questions and tab exits reach this computer's `runpane watch --session`, Approvals and phone, and an answer you give goes back to its tab. `sessions overview` and the Session's Overview tab list it with its machine; a machine that doesn't answer shows its workers as unreachable.
+A Session orchestrator on this computer can run workers on your other machines. `runpane workspace parsa-devbox panes create --repo "Pane (win)" --tool-command "codex -m gpt-5.5" --prompt "..." --json`, run from inside a Session, creates the Pane on that machine and adds it to this computer's Session; `association.machine` names the machine. Pick a saved WSL repository there to run the worker in WSL. Its `runpane report` states, blocked questions and tab exits reach this computer's `runpane watch --session`, Approvals and phone, and an answer you give goes back to its tab. `sessions overview` and the Session's Overview list it with its machine; a machine that doesn't answer shows its workers as unreachable.
 
 The machine must be saved on this computer (the machine switcher > **Add a device…**): only saved machines send their workers' reports here, over the connection All machines already uses. Creating a Pane on an unsaved machine still works and returns `association.ok: false` with `ERR_MACHINE_NOT_SAVED`. Both machines need a Pane release with remote Session members; a machine on an older one returns `association.code: ERR_MACHINE_OLDER_PANE`, and its row says to update it. Reports sent while either computer was asleep or offline arrive when they reconnect, once each and in order.
 

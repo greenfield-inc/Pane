@@ -31,6 +31,7 @@ import { useNow } from '../notify/useNow';
 import { FindBar } from '../find/FindBar';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
 import { approvalFindId, useSurfaceFind } from '../find/surfaceFind';
+import { noteFindInteraction } from '../find/findRouter';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { enterHeld, holdEnterUntilReleased } from './heldEnter';
 import { choiceStep, highlightOf, isChoiceEnter, stepHighlight } from './choiceCursor';
@@ -43,7 +44,7 @@ import { showActionError } from '../../stores/errorStore';
 import { notifyReadsFilesHere } from '../../stores/notifyStore';
 import { ExpandableRegion } from '../expand/ExpandableRegion';
 import { ExpandButton } from '../expand/ExpandButton';
-import { approvalExpandId } from '../../stores/expandedTabStore';
+import { approvalExpandId, useIsExpanded } from '../../stores/expandedTabStore';
 import {
   askedBy, cardChip, cardTabs, dotTone, markedQuestions, previousVersion, replyLine,
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
@@ -231,6 +232,10 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
   const expandId = tab && canExpand(tab) ? approvalExpandId(surface, item?.id ?? itemId, tab.key) : undefined;
   // ⌘F searches what the column shows; on the Approvals screen, the screen searches it with its list.
   useSurfaceFind(approvalFindId(surface), rootRef, surface !== 'approvals');
+  const expanded = useIsExpanded(expandId ?? '');
+  const expandedBar = expanded && <FindBar panelId={approvalFindId(surface)} />;
+  // A card opened here (from a chat's card, the list, the pager) is what ⌘F searches next.
+  useEffect(() => { noteFindInteraction(approvalFindId(surface)); }, [surface, itemId]);
 
   if (!item) {
     return (
@@ -259,17 +264,18 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
       <TabBar tabs={tabs} active={tab?.key ?? 'qa'} focused={focused} onPick={(key) => setTab(surface, itemId, key)} menuFor={menuFor} trailing={expandId && <ExpandButton id={expandId} className="mr-2 self-center" />} />
       {sentBefore && <SentBefore item={sentBefore} left={left} onUndo={() => { runNotify({ type: 'undo', id: sentBefore.id }); select(sentBefore.id); }} />}
       <ApprovalCardMotion surface={surface} itemId={itemId} order={pager} className="relative min-h-0 flex-1 overflow-hidden">
-        {surface !== 'approvals' && <FindBar panelId={approvalFindId(surface)} />}
+        {/* Expanded, a page covers the column and makes it inert: its bar shows inside the page instead. */}
+        {surface !== 'approvals' && !expanded && <FindBar panelId={approvalFindId(surface)} />}
         {(tab?.kind ?? 'qa') === 'qa' && (
           nested
             ? <NestedApproval item={nested} onBack={() => openNested(surface, itemId, undefined)} />
             // A new version starts afresh: its options may have changed under the picks.
             : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} fromCard={sendRecommendedFromCard} />
         )}
-        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Explainer: ${item.title}`}><SummaryTab key={item.id} item={item} /></ExpandableRegion>}
+        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Explainer: ${item.title}`}><SummaryTab key={item.id} item={item} />{expandedBar}</ExpandableRegion>}
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
         {tab?.kind === 'link' && isTabLink(tab.link) && <ApprovalTabLink key={tab.key} item={item} link={tab.link} />}
-        {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} /></ExpandableRegion>}
+        {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} />{expandedBar}</ExpandableRegion>}
         {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
       </ApprovalCardMotion>
     </div>
@@ -432,9 +438,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
   // Nothing starts selected, recommended or not (D-385): only the person's own picks show.
   const reply = useApprovalReply(item);
   const { picks, text } = reply;
-  // Files sent with the reply (T-152), copied to the asking Pane as a chat's are.
-  const activeMachineId = useAllMachinesStore((state) => state.entries.find((entry) => entry.active)?.id ?? LOCAL_MACHINE_ID);
-  const attachTarget = replyAttachTarget(item, activeMachineId);
+  // Files sent with the reply (T-152), copied to the asking Pane on its machine as a chat's are.
+  const attachTarget = replyAttachTarget(item);
   const canAttach = 'paneId' in attachTarget;
   const attach = useReplyAttachments(item.id, attachTarget);
   const { dropProps, overlay: dropOverlay } = useReplyDrop(attach, canAttach);
@@ -1030,7 +1035,7 @@ function QuestionBlock({ question, label, picked, highlighted, onHighlight, disa
             </button>
             {selected && words && (
               // Outside the radio button, so its own text box and mic are controls of their own.
-              <div className="pb-3 pl-10 pr-3" data-option-words={words.at}>
+              <div className="pb-3 pl-10 pr-3 pt-1.5" data-option-words={words.at}>
                 <ReplyBox card={words.card} box={words.box} label={choice.label} placeholder="What should change?" onSend={words.onSend} canSend={words.canSend} sendTip={words.sendTip}
                   testId="approval-option-words" fieldTestId="approval-option-words-text" sendTestId="approval-option-send" />
               </div>

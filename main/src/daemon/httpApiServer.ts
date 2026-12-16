@@ -21,7 +21,7 @@ import {
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { PaneCommandRegistry } from './commandRegistry';
 import { buildRoutesReport } from './computerCommands';
-import type { ComputerRoutesReport } from '../../../shared/types/remoteComputers';
+import { callerOwner, type CallerOwner, type ComputerRoutesReport } from '../../../shared/types/remoteComputers';
 import { authenticateRemoteDaemonBearerToken, authenticateWorkspaceRequest, isWorkspaceRequestAdmitted, type WorkspaceAccessPolicy } from './auth';
 
 export type { WorkspaceAccessPolicy } from './auth';
@@ -171,6 +171,13 @@ interface RemoteReadyEventPayload {
   computer?: ComputerRoutesReport;
   /** This host sends `workspace:entry` events, so a Session on another computer hears its members. Hosts before it omit it. */
   workspaceEntries: true;
+  /**
+   * Whether this caller may switch and reload a Session's profile here: true only for the owner's own
+   * computer (`ownerOf`). Hosts before it omit it, and refuse both.
+   */
+  profileChanges: boolean;
+  /** With `profileChanges` false: this is the owner's Tailscale login, refused because a saved computer here is turned off. */
+  profileChangesLoginOff?: true;
 }
 
 interface RemoteHealthPayload {
@@ -188,6 +195,8 @@ type RemoteRequestAuthResult =
       label: string;
       /** "computer" for a computer linked through QR pairing. */
       kind?: 'glasses' | 'computer';
+      /** Linked computers only: the computer's relay id. */
+      computerId?: string;
       /** "read" for a device paired Read only; absent for full access. */
       access?: ReadOnlyMark;
       /** A read-only token another computer handed out: that computer's relay id, and its name. */
@@ -1044,7 +1053,7 @@ export class PaneRemoteHttpApiServer {
       const result = await this.commandRegistry.invokeRemote(
         invokeRequest.channel,
         this.getInvokeArgsForRequest(invokeRequest, auth, request),
-        { teammate, readOnly: access === 'read', caller: invokeRequest.caller },
+        { teammate, readOnly: access === 'read', owner: this.ownerOf(request, auth), caller: invokeRequest.caller },
       );
       const compacted = compactRemoteInvokeResult(invokeRequest.channel, result);
       return access === 'read' ? readableResult(invokeRequest.channel, serializeJsonTransport(compacted ?? null, boundary.json)) : compacted;
@@ -1166,13 +1175,16 @@ export class PaneRemoteHttpApiServer {
     response.flushHeaders();
     const stream = compress ? createSseGzipStream(response) : response;
     stream.write('retry: 1000\n\n');
+    const owner = this.ownerOf(request, auth);
     const ready: RemoteReadyEventPayload = {
       replay: 'none',
       resync: 'refetch-state-after-reconnect',
       timestamp: new Date().toISOString(),
       deduplicatesRequestIds: true,
       workspaceEntries: true,
+      profileChanges: owner === 'own',
     };
+    if (owner === 'login-off') ready.profileChangesLoginOff = true;
     const access: CallerAccess = glassesClient ? 'glasses' : accessOf(auth);
     if (this.paneVersion) ready.paneVersion = this.paneVersion;
     const hostMachineId = this.configManager.getConfig().machineId;
@@ -1457,7 +1469,7 @@ export class PaneRemoteHttpApiServer {
             'These glasses started a Session on this computer less than 30 seconds ago, so this one was not created.', 429, `Try again in ${seconds} s.`);
         }
         // Glasses never show the orchestrator's tab, so the Session starts as the person's settings say.
-        return this.commandRegistry.invokeRemote(channel, [input, { chatTabs: true, chatAgents: true }]);
+        return this.commandRegistry.invokeRemote(channel, [input, { chatTabs: true, chatAgents: true }], { glasses: true });
       });
       return;
     }
@@ -1471,7 +1483,7 @@ export class PaneRemoteHttpApiServer {
         return;
       }
       // Which glasses: the token's own record, never names, ids or computers from the request.
-      const { answer } = await answerInvoke(() => this.commandRegistry.invokeRemote(channel, [{ deviceId: client.id }]));
+      const { answer } = await answerInvoke(() => this.commandRegistry.invokeRemote(channel, [{ deviceId: client.id }], { glasses: true }));
       // The vouch takes seconds; glasses revoked meanwhile get none of the secrets it minted.
       if (!this.isStillAdmitted(glassesIdentity(client))) {
         refuse(403, 'ERR_GLASSES_ACCESS_WITHDRAWN', 'These glasses lost access to this computer while it asked your other computers for them; no pairing code was sent.',
@@ -1481,7 +1493,7 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, answer.statusCode, answer.payload, request);
       return;
     }
-    await this.respondToInvoke(request, response, invokeRequest.requestId, client.id, () => this.commandRegistry.invokeRemote(channel, args));
+    await this.respondToInvoke(request, response, invokeRequest.requestId, client.id, () => this.commandRegistry.invokeRemote(channel, args, { glasses: true }));
   }
 
   /** Trades the glasses' pairing secret for their device token. */
@@ -1836,6 +1848,18 @@ export class PaneRemoteHttpApiServer {
     const login = decodeOptionalBoundary(request.headers['tailscale-user-login'], boundary.string)?.trim().toLowerCase();
     const owner = this.workspace?.access()?.ownerLogin;
     return owner && login === owner.toLowerCase() ? login : null;
+  }
+
+  /**
+   * Whose device a request comes from: 'own' only when it is proved to come from the owner's own full-access device: their Tailscale login,
+   * or the token of a linked computer they marked as theirs (`callerOwner`). Every other caller is not:
+   * glasses; a Read only device; a paired phone or connection code, whose token doesn't say whose device
+   * holds it (a teammate can scan a code too); a web page let in without pairing.
+   */
+  private ownerOf(request: IncomingMessage, auth: RemoteRequestAuthResult): CallerOwner {
+    if (!auth.ok || accessOf(auth) !== 'full') return 'unknown';
+    if (auth.client && (auth.client.kind !== 'computer' || auth.client.computerId === undefined)) return 'unknown';
+    return callerOwner(this.getRemoteConfig().client.computers, auth.client, this.workspaceOwnerLogin(request) !== null);
   }
 
   /**
@@ -2289,7 +2313,7 @@ function getClientLabelFromRequest(request: IncomingMessage, fallback?: string |
 function getClientDeviceLabelFromHeaders(request: IncomingMessage): string | null {
   const value = getSingleHeaderValue(request.headers['x-pane-client-device-label']);
   if (!value) return value;
-  // Phones percent-encode their name; desktops send a plain hostname.
+  // Clients percent-encode their name; an older desktop sends a plain hostname.
   try {
     return decodeURIComponent(value).slice(0, 80);
   } catch {

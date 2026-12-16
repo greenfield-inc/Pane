@@ -66,6 +66,18 @@ describe('NotifyQueue', () => {
     expect(back.find(item => item.title === sessionStore.title)?.todo).toEqual({ number: 1, title: 'Invoice PDFs' });
   });
 
+  it('still shows a card To-dos raised on a linked computer with an older Pane, which still runs To-dos, and sends the answer there', async () => {
+    const env = { settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] };
+    const older = new NotifyQueue(env);
+    const here = new NotifyQueue({ ...env, todosOff: () => true });
+    void ask(older, { ui: 'options', title: 'Review it', choices: [{ label: 'Accept' }, { label: 'Ask for changes' }], todo: { number: 1, title: 'Invoice PDFs', kind: 'review' } }, { name: 'T-1', agent: 'Pane' });
+    here.setRemote('studio', { machine: 'mac-studio', online: true, state: older.sharedState() });
+    const [card] = here.snapshot().items;
+    expect(card).toMatchObject({ title: 'Review it', state: 'waiting', machineId: 'studio' });
+    expect(here.snapshot().queue).toEqual([card.id]);
+    expect(here.remoteTarget(card.id)).toMatchObject({ machineId: 'studio', online: true });
+  });
+
   it('withdraws the cards of paused tabs, leaving nothing in Notify and telling their agents', async () => {
     const { queue } = makeQueue();
     const paused = ask(queue, sessionStore, claude);
@@ -78,6 +90,21 @@ describe('NotifyQueue', () => {
     expect(paused.result).toMatchObject({ unavailable: 'Its tab was paused in Pane.' });
     expect(queue.hasOpenFor(['panel-1'])).toBe(false);
     expect(queue.snapshot().items.map(item => item.source.panelId)).toEqual(['panel-2']);
+  });
+
+  it("lets go of a put-away loop tab's call and keeps its card waiting for the answer", async () => {
+    const { queue } = makeQueue();
+    const call = ask(queue, sessionStore, claude);
+    const id = onlyId(queue);
+
+    queue.letGoForPanels(['panel-1']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.result).toMatchObject({ waiting: true, id });
+    expect(queue.snapshot().queue).toEqual([id]);
+
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(queue.snapshot().items.find(item => item.id === id)).toMatchObject({ state: 'answered', answerSummary: 'Keep Redis' });
   });
 
   it('a dismissed card passes the move check, then ends like any other when the move pauses its tab', async () => {

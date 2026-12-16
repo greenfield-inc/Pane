@@ -77,6 +77,10 @@ interface RemoteConnectionStateMetadata {
   hostMachineId?: string;
   /** Whether the host sends `workspace:entry` events; false from hosts before remote Session members. */
   hostWorkspaceEntries?: boolean;
+  /** Whether the host lets this computer change its Sessions' profiles; undefined from hosts that let no other computer. */
+  hostProfileChanges?: boolean;
+  /** Why not, when it is the owner's Tailscale login and a computer saved on the host is turned off. */
+  hostProfileChangesLoginOff?: boolean;
   /** What the host reported about itself on its ready event: its install id and routes. Older hosts omit it. */
   hostRoutes?: ComputerRoutesReport;
   /** The route the connection is on (`ComputerRoute.id`); absent for a connection with one route. */
@@ -122,6 +126,8 @@ interface RemotePaneClientOptions {
   onResyncRequired?: () => void | Promise<void>;
   /** Resolves the host's name before the Tailscale fallback; the system resolver unless a test fakes it. */
   dnsLookup?: LookupFunction;
+  /** This computer's name, sent to the host as its device label; the OS hostname unless a test fakes it. */
+  hostname?: () => string;
   /**
    * The computer's routes, nearest first (D-51). The client connects on the first that answers,
    * moves to the next when one drops, and moves back when a nearer one answers again. Absent: the
@@ -193,6 +199,8 @@ interface RemoteReadyEventPayload {
   /** `ComputerRoutesReport`, decoded where it is used. */
   computer?: JsonValue;
   workspaceEntries?: boolean;
+  profileChanges?: boolean;
+  profileChangesLoginOff?: boolean;
 }
 
 const remoteInvokeResponseSchema: BoundarySchema<RemoteInvokeResponsePayload> = boundary.union(
@@ -221,6 +229,8 @@ const remoteReadyEventSchema: BoundarySchema<RemoteReadyEventPayload> = boundary
   machineId: boundary.optional(boundary.string),
   computer: boundary.optional(boundary.json),
   workspaceEntries: boundary.optional(boundary.boolean),
+  profileChanges: boundary.optional(boundary.boolean),
+  profileChangesLoginOff: boundary.optional(boundary.boolean),
 });
 const remoteHeartbeatSchema: BoundarySchema<RemoteDaemonHeartbeatPayload> = boundary.object({
   timestamp: boundary.nonEmptyString,
@@ -341,6 +351,7 @@ export class RemotePaneClient {
   ) => void;
   private readonly onResyncRequired?: () => void | Promise<void>;
   private readonly dnsLookup: LookupFunction;
+  private readonly hostname: () => string;
   /** A relay profile's direct QUIC path and the probes that pick between it and the relay; null without `pane-direct`. */
   private readonly direct: DirectPath | null;
   /**
@@ -408,6 +419,7 @@ export class RemotePaneClient {
     this.onConnectionStateChange = options.onConnectionStateChange;
     this.onResyncRequired = options.onResyncRequired;
     this.dnsLookup = options.dnsLookup ?? defaultLookup;
+    this.hostname = options.hostname ?? getOsHostname;
     // The direct QUIC path rides on the relay route only.
     const relayRoute = this.routes.find((route) => route.kind === 'relay' && route.profile.relay);
     const directBin = relayRoute ? findPaneDirect() : null;
@@ -1052,7 +1064,8 @@ export class RemotePaneClient {
         ...this.authorizationHeader(),
         Accept: 'text/event-stream',
         'X-Pane-Client-Label': this.profile.label,
-        'X-Pane-Client-Device-Label': getRemoteClientDeviceLabel(),
+        // Percent-encoded: a Mac's name ("Sam’s MacBook Pro") is not a valid raw header value. The host decodes it.
+        'X-Pane-Client-Device-Label': encodeURIComponent(getRemoteClientDeviceLabel(this.hostname)),
         'X-Pane-Remote-Runtime-Id': REMOTE_RUNTIME_ID,
       };
       // Names this install, so the host knows it reads its cards ("Show cards on").
@@ -1096,10 +1109,12 @@ export class RemotePaneClient {
               this.markRemoteSeen();
               armTimeout(this.restoreTimeoutMs, `Workspace restoration timed out after ${this.restoreTimeoutMs}ms`);
               if (resolveOnReady && !settled) { settled = true; resolve(); }
-              const host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries'> = {
+              const host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries' | 'hostProfileChanges' | 'hostProfileChangesLoginOff'> = {
                 hostVersion: readyPayload.paneVersion,
                 hostMachineId: readyPayload.machineId,
                 hostWorkspaceEntries: readyPayload.workspaceEntries === true,
+                hostProfileChanges: readyPayload.profileChanges,
+                hostProfileChangesLoginOff: readyPayload.profileChangesLoginOff,
               };
               const hostRoutes = decodeComputerRoutesReport(readyPayload.computer);
               if (hostRoutes) host.hostRoutes = hostRoutes;
@@ -1295,7 +1310,7 @@ export class RemotePaneClient {
     status: RemotePaneConnectionStatus,
     reason: string,
     errorMessage: string | null = null,
-    host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries'> = {},
+    host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries' | 'hostProfileChanges' | 'hostProfileChangesLoginOff'> = {},
   ): void {
     const route = this.routes[this.routeIndex];
     console.info(`[Pane remote daemon] ${this.profile.label}: ${status}${this.routes.length > 1 ? ` on ${route.kind}` : ''} (${reason})`);
@@ -2867,8 +2882,8 @@ function extractRemoteErrorMessage(body: string): string | null {
   }
 }
 
-function getRemoteClientDeviceLabel(): string {
-  const localHostname = getOsHostname().trim();
+function getRemoteClientDeviceLabel(hostname: () => string): string {
+  const localHostname = hostname().trim();
   if (localHostname) {
     return localHostname.slice(0, 80);
   }

@@ -130,6 +130,8 @@ export interface NotifyServiceDependencies {
   importOutcome?: JsonStoreImportOutcome;
   /** Why this item's Pane or tab can no longer take an answer. */
   askerPaneGone?: (item: NotifyItem) => string | undefined;
+  /** See NotifyQueueEnvironment. */
+  askerClosing?: NotifyQueueEnvironment['askerClosing'];
   /** Hears Panes and tabs closing, which can end their items. */
   onAskersChanged?: (listener: () => void) => () => void;
   /** Types into an asker's tab once an agent is at its prompt; outcomes as NotifyQueueEnvironment's. */
@@ -217,6 +219,7 @@ export class NotifyService {
       projectOf: deps.projectOf,
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
+      askerClosing: deps.askerClosing,
       todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
       screenReader: deps.headless ? undefined : () => app.accessibilitySupportEnabled,
@@ -255,12 +258,7 @@ export class NotifyService {
       this.syncInUsePoll();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
-    let todosOn = todosEnabled(deps.configManager.getConfig());
     deps.configManager.on('config-updated', (config: AppConfig) => {
-      if (todosEnabled(config) !== todosOn) {
-        todosOn = todosEnabled(config);
-        this.queue.todosSwitched();
-      }
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;
@@ -354,7 +352,8 @@ export class NotifyService {
         at,
         // The Session it was filed in, even after the worker has moved or the Session closed.
         connected: { kind: 'session', id: entry.sessionId, name: session?.name ?? 'Closed Session', paneId: session?.paneId ?? '' },
-        links: card.links,
+        // Its files are over there: the same path here is another file.
+        links: machine ? card.links?.map(link => ('path' in link ? { ...link, machine } : link)) : card.links,
         context: card.context,
         choices: card.choices,
         questions: card.questions,

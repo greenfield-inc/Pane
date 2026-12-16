@@ -49,7 +49,7 @@ every route.
 | Access | What the device can do |
 |---|---|
 | **Full access** (selected) | Everything you can do there: type, run agents, approve, open files. For your own devices. |
-| **Read only** | Sees Sessions, Panes, agent status, transcripts, terminal output, to-dos and loops, live. Can't type, run, approve, open files or see your keys. For a teammate. |
+| **Read only** | Sees Sessions, Panes, agent status, transcripts, terminal output and loops, live. Can't type, run, approve, open files or see your keys. For a teammate. |
 
 A read-only device sees everything your agents and terminals print, including
 any key or password that appears on screen. Pane shows that text as it is.
@@ -62,7 +62,7 @@ These stay with you:
   folder and size;
 - file, diff, browser and log tabs.
 
-An agent's question that waits on you still shows in its to-do and in its report, as
+An agent's question that waits on you still shows in its report, as
 the agent wrote it; you answer it on your own devices.
 
 The computer checks each request, on every route. It answers the reads above
@@ -135,7 +135,9 @@ Expand a row to see its routes in order, drag them to reorder, add one with
 **Add route** (it opens **Add a device › Computer**), and see who linked it ("Linked by Ana's iPhone"). **This is my computer** says
 whether the computer's chats are kept on this one to switch to at once: on by
 itself when its Tailscale owner is your login here, and yours to turn on (a
-relay-only computer) or off; **Use Tailscale** goes back to the check. With
+relay-only computer) or off; **Use Tailscale** goes back to the check. Turning it
+on yourself also lets the computer change the profiles of this one's Sessions over
+its current link; turning it off refuses that on every route. With
 Tailscale signed out here, the row says Pane can't tell whose computer it is
 ([SESSIONS.md](SESSIONS.md)). **Also linked** lists
 computers that reach this one but that this one doesn't list; link them back

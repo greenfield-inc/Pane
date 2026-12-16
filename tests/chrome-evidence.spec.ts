@@ -200,6 +200,7 @@ test('flat chrome preserves the primary navigation hierarchy', async ({ page }, 
   await attachScreenshot(page, testInfo, 'chrome-expanded');
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
   await expect(sidebar.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
   await expect(sidebar.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Feedback', exact: true })).toHaveCount(0);

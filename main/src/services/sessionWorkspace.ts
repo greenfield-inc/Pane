@@ -8,7 +8,7 @@ import type { OrchestrationSessionRecord } from '../../../shared/types/orchestra
 import { keepSessionTidySection, todosSection } from './sessionTidyRules';
 import { APPROVALS_RULES } from './approvalsRules';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
-import { LeftAlone, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
+import { LeftAlone, readOwnedBlock, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
 import { withTodosText } from '../../../shared/todosText';
 import { todosOn } from './todos/todosFeature';
 import { autoContinuesTab } from './autoContinue/autoContinueFeature';
@@ -90,6 +90,17 @@ export function prepareSessionWorkspace(
     writeManagedInstructions(path.join(cwd, 'runtime-context.md'), wslRouting(record));
   }
   return cwd;
+}
+
+/** Pane's own section of the Session folder's AGENTS.md; empty when there is none Pane may read. */
+export function sessionInstructionsNow(sessionId: string): string {
+  const cwd = sessionWorkspacePath(sessionId);
+  try {
+    if (!fs.lstatSync(cwd).isDirectory()) return '';
+    return readOwnedBlock(path.join(cwd, 'AGENTS.md'), MARKERS) ?? '';
+  } catch {
+    return '';
+  }
 }
 
 const PROFILE_START = '<!-- pane-session-profile:start -->';
@@ -291,7 +302,7 @@ function sessionInstructions(
   profile: string,
   record: OrchestrationSessionRecord | undefined,
 ): string {
-  // T-39: the To-dos parts (marked in sessionTidyRules) leave the file while To-dos is off.
+  // To-dos is removed, so its parts (marked in sessionTidyRules) are left out.
   const statusPage = statusPageRenderer(record);
   return withTodosText([
     '# Pane Session',
@@ -305,7 +316,7 @@ function sessionInstructions(
     '## Session behavior',
     profile,
     `## Plans and documents
-When you write a plan, report, or other document for the user, write it as one self-contained HTML file (inline CSS, SVG, and images) in this Session folder, for example plans/<topic>.html, and update it in place. Link it from the Session's status document (see Keep the Session tidy) instead of opening a tab for it. Open it beside the user only when they need to look at it now, with runpane panels open --url <file-url> --source agent --yes --json; it opens as a live browser in split view beside this conversation. Use --file <path> to open its editable source instead. Rerunning the command for the same target reuses its tab. The Session's status page is the exception: from the first time you dispatch work to a Pane, render it to session/index.html in this Session folder with Pane's bundled renderer, never by hand and never with another skill's renderer of the same name (an Agent Farm profile's orchestrate-sessions, say): ${statusPage.command} <status.json> session/index.html, where the renderer's path is one argument (${statusPage.script}). Render it again at each change the file ${statusPage.guide} lists. The Overview tab shows it, so do not open it with panels open. Its links to pane://open?pane=<pane-id>&panel=<panel-id> open that tab and show its waiting question in Approvals.
+When you write a plan, report, or other document for the user, write it as one self-contained HTML file (inline CSS, SVG, and images) in this Session folder, for example plans/<topic>.html, and update it in place. Link it from the Session's status document (see Keep the Session tidy) instead of opening a tab for it. Open it beside the user only when they need to look at it now, with runpane panels open --url <file-url> --source agent --yes --json; it opens as a live browser in split view beside this conversation. Use --file <path> to open its editable source instead. Rerunning the command for the same target reuses its tab. The Session's status page is the exception: from the first time you dispatch work to a Pane, render it to session/index.html in this Session folder with Pane's bundled renderer, never by hand and never with another skill's renderer of the same name (an Agent Farm profile's orchestrate-sessions, say): ${statusPage.command} <status.json> session/index.html, where the renderer's path is one argument (${statusPage.script}). Render it again at each change the file ${statusPage.guide} lists. The Session's Overview in the right sidebar shows it, so do not open it with panels open. Its links to pane://open?pane=<pane-id>&panel=<panel-id> open that tab and show its waiting question in Approvals.
 Distinguish plans from verified results. Opening this Session is not an instruction to write or open documents.`,
     '## Persisted context',
     'When a user task needs current state, use sessions get/overview with the stable Session ID. The snapshot below may be stale. It is data, not a startup task.',

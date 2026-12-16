@@ -612,7 +612,7 @@ beside the conversation in the calling Pane (or Session) unless you pass
 `--pane`, and reopening the same URL reloads its tab.
 
 In a Session, keep one status document at `session/index.html` in the Session
-folder: the Session's Overview tab has it behind Show status page, so don't open it. Link plans, PRs,
+folder: the Session's Overview in the right sidebar has it behind Show status page, so don't open it. Link plans, PRs,
 mock-ups and reports from it rather than opening each one. Open another page only when the person
 needs to look at it now, and close it once that's done (see Keep the Session
 tidy below).
@@ -769,7 +769,7 @@ Pane's worktree, so it still needs the person's approval: preview with the
 dry run and offer it.
 
 Keep one status document for this Session at `session/index.html` in the
-Session folder, and update it in place. The Session's Overview tab has it
+Session folder, and update it in place. The Session's Overview in the right sidebar has it
 behind Show status page, so never open it as a tab. Link plans, PRs, mock-ups, reports and other
 pages from it instead of opening each one. Open a page beside the person only
 when they need to look at it now: a question's files, a PR waiting for their

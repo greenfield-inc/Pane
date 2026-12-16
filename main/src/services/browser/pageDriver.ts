@@ -6,6 +6,7 @@ import { attachDebugger, type DebuggableContents } from '../debuggerLifetime';
 import { LOGIN_MARK, loginWorldScript } from './loginScript';
 import { PANE_WORLD_ID, pageCall } from './pageScript';
 import type { BrowserPageSize } from '../../../../shared/types/panels';
+import { pageZoomer, type PageZoomer, type ZoomableContents } from './pageZoom';
 import type { BrowserInput, BrowserInputResult } from '../../../../shared/types/browserStream';
 
 /**
@@ -34,6 +35,7 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
   'Emulation.setDeviceMetricsOverride',
   'Emulation.clearDeviceMetricsOverride',
   'Emulation.setTouchEmulationEnabled',
+  'Emulation.setPageScaleFactor',
   'Page.startScreencast',
   'Page.stopScreencast',
   'Page.screencastFrameAck',
@@ -41,7 +43,7 @@ export const ALLOWED_CDP_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 /** The parts of a browser tab's WebContents the driver uses (Electron's WebContents fits). */
-export interface BrowserPageContents extends DebuggableContents {
+export interface BrowserPageContents extends DebuggableContents, Pick<ZoomableContents, 'setVisualZoomLevelLimits'> {
   readonly id: number;
   getURL(): string;
   getTitle(): string;
@@ -150,6 +152,8 @@ const EVALUATE_TIMEOUT_MS = 30_000;
 const EVALUATE_RESULT_LIMIT = 64 * 1024;
 /** How long a screenshot may wait for the page to paint. */
 const CAPTURE_MS = 15_000;
+/** How long a page that answers may take to be laid out at a size its window took. */
+const SIZE_SHOWN_MS = 2_000;
 export const WAIT_DEFAULT_MS = 10_000;
 export const WAIT_MAX_MS = 120_000;
 
@@ -198,8 +202,8 @@ export function syntheticInputInFlight(webContentsId: number): boolean {
 }
 
 /**
- * Drives one browser tab's page for agents. It is the only module that sends debugger commands,
- * and it sends only ALLOWED_CDP_METHODS, attached through attachDebugger. Reading the page and
+ * Drives one browser tab's page for agents. With pageZoom.ts, it is the only module that sends
+ * debugger commands to a tab, and it sends only ALLOWED_CDP_METHODS, attached through attachDebugger. Reading the page and
  * resolving refs runs in an isolated world (pageScript.ts); input goes through the debugger as
  * real mouse and key events, aimed at this page only, so it never lands in Pane's own window.
  */
@@ -217,6 +221,13 @@ export class PageDriver {
   private awakeChanges: Promise<void> = Promise.resolve();
   private unfocusTimer: NodeJS.Timeout | undefined;
   private screenshots: Promise<void> = Promise.resolve();
+  /** The newest resize of the page's hidden window, how often one was applied, and the one waiting its turn. */
+  private resize: (() => void) | undefined;
+  private resizes = 0;
+  private resizing: Promise<void> | undefined;
+  /** The read of the page's size it has not answered yet, and what ends it without an answer. */
+  private sizeRead: Promise<{ width: number; height: number } | 'retry' | undefined> | undefined;
+  private dropSizeRead: (() => void) | undefined;
   private actions: Promise<void> = Promise.resolve();
   private readonly dialogWaiters = new Set<() => void>();
   /** Hear each debugger event the page sends (a dialog or file picker opening), for viewers' state. */
@@ -239,10 +250,20 @@ export class PageDriver {
   /** What an action's result must say about something Pane stopped. */
   private notice: string | undefined;
 
+  /** Sizes still waiting their turn: until they ran, `size` is not the one the page ends with. */
+  private sizing = 0;
+
+  /** The page's zoom, which it shares with the tab's toolbar. */
+  private readonly zoomer: PageZoomer;
+
   /** `captureMs`: how long a screenshot may wait for the page to paint before the queue gives up on it. */
   constructor(private readonly contents: BrowserPageContents, private readonly captureMs = CAPTURE_MS) {
+    this.zoomer = pageZoomer(contents);
     drivers.set(contents.id, this);
+    // A new document never answers what the one before it was asked.
+    contents.on('did-stop-loading', () => this.dropSizeRead?.());
     contents.once('destroyed', () => {
+      this.dropSizeRead?.();
       clearTimeout(this.unfocusTimer);
       this.unfocusTimer = undefined;
       if (drivers.get(contents.id) === this) drivers.delete(contents.id);
@@ -257,6 +278,24 @@ export class PageDriver {
   onEvent(listener: (method: string) => void): () => void {
     this.eventListeners.add(listener);
     return () => this.eventListeners.delete(listener);
+  }
+
+  /** The page's zoom, 1 being 100%; undefined while a phone's layout sets its scale. */
+  get zoom(): number | undefined {
+    return this.size?.mobile ? undefined : this.zoomer.zoom;
+  }
+
+  onZoom(listener: () => void): void {
+    this.zoomer.onChange(listener);
+  }
+
+  /**
+   * A point of the picture of the page (a frame, a screenshot, the tab) as the debugger takes it:
+   * Chromium multiplies a mouse event's position by the page's zoom.
+   */
+  private async fromShown({ x, y }: PagePoint): Promise<{ x: number; y: number } & JsonObject> {
+    await this.zoomer.settled();
+    return { x: x / this.zoomer.zoom, y: y / this.zoomer.zoom };
   }
 
   /** Starts listening for the page's dialogs and file pickers now, before any call needs it. */
@@ -441,16 +480,37 @@ export class PageDriver {
    * own view again. Agents' calls never change it.
    */
   async setPageSize(size: BrowserPageSize | undefined): Promise<void> {
-    if (JSON.stringify(size ?? null) === JSON.stringify(this.size ?? null)) return;
-    await this.attach();
-    if (size) {
-      await this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: size.scale ?? 0, mobile: size.mobile });
-      await this.send('Emulation.setTouchEmulationEnabled', size.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
-    } else {
-      await this.send('Emulation.clearDeviceMetricsOverride');
-      await this.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    const has = () => JSON.stringify(size ?? null) === JSON.stringify(this.size ?? null);
+    if (!this.sizing && has()) return;
+    this.sizing += 1;
+    try {
+      await this.attach();
+      // Clearing a size puts a zoomed page back to 100%.
+      await this.zoomer.keeping(async () => { if (!has()) await this.sizePage(size); });
+    } finally {
+      this.sizing -= 1;
     }
+  }
+
+  private async sizePage(size: BrowserPageSize | undefined): Promise<void> {
+    this.zoomer.hold(size?.mobile === true);
+    await this.sendSize(size);
+    await this.send('Emulation.setTouchEmulationEnabled', size?.mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
     this.size = size;
+  }
+
+  private sendSize(size: BrowserPageSize | undefined): Promise<JsonValue> {
+    if (!size) return this.send('Emulation.clearDeviceMetricsOverride');
+    return this.send('Emulation.setDeviceMetricsOverride', { width: size.width, height: size.height, deviceScaleFactor: size.scale ?? 0, mobile: size.mobile });
+  }
+
+  /**
+   * Chromium holds a page at one size while it captures it, and for good when the capture never ends
+   * (the page reloaded meanwhile). Not waited for: a page that is blocked answers late.
+   */
+  private releaseSize(): void {
+    if (this.contents.isDestroyed() || !this.contents.debugger.isAttached()) return;
+    void this.sendSize(this.size).then(() => this.zoomer.restore()).catch(() => undefined);
   }
 
   /** A PNG of what the tab shows, or of the whole page. One capture per tab at a time. */
@@ -475,7 +535,9 @@ export class PageDriver {
       const size = this.size ?? view;
       // No larger than the frames: a Retina host would otherwise send a 2560 px still on every load.
       const scale = settings ? Math.min(1, settings.maxWidth / (size.width * view.ratio), settings.maxHeight / (size.height * view.ratio)) : 1;
-      const shot = decodeBoundary(await this.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: view.x, y: view.y, width: size.width, height: size.height, scale } }), screenshotSchema);
+      // A clip is a box of the page at 100%, so a zoomed page is captured as it shows.
+      const clip = { x: view.x, y: view.y, width: size.width, height: size.height, scale };
+      const shot = decodeBoundary(await this.send('Page.captureScreenshot', this.zoomer.zoom === 1 ? { format: 'jpeg', quality, clip } : { format: 'jpeg', quality }), screenshotSchema);
       return { data: shot.data, width: size.width, height: size.height };
     });
   }
@@ -489,12 +551,26 @@ export class PageDriver {
       const cast = this.cast;
       if (cast) await this.send('Page.stopScreencast').catch(() => undefined);
       let timer: NodeJS.Timeout | undefined;
-      // A page that never paints never answers a capture: give up, so the queue never jams.
-      const late = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new PaneError('ERR_BROWSER_SCREENSHOT_TIMEOUT', `The page gave no picture within ${this.captureMs / 1000} seconds. Pane's window on this computer may be minimized or covered, and the page doesn't paint then. Nothing was saved.`, 'Read the page with browser_snapshot instead, or ask the person to bring Pane\'s window forward and try again.')), this.captureMs);
-      });
       try {
-        return await Promise.race([work(), late]);
+        return await this.zoomer.keeping(() => {
+          let gaveUp = false;
+          // A page that never paints never answers a capture: give up, so the queue never jams.
+          const late = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => { gaveUp = true; this.releaseSize(); reject(new PaneError('ERR_BROWSER_SCREENSHOT_TIMEOUT', `The page gave no picture within ${this.captureMs / 1000} seconds. Pane's window on this computer may be minimized or covered, and the page doesn't paint then. Nothing was saved.`, 'Read the page with browser_snapshot instead, or ask the person to bring Pane\'s window forward and try again.')); }, this.captureMs);
+          });
+          const resizes = this.resizes;
+          const shooting = work();
+          // One that answers after Pane gave up on it can still put the page back to 100%, and to the
+          // size it had when the capture began.
+          const ended = () => {
+            if (!gaveUp) return;
+            void this.zoomer.restore();
+            void this.zoomer.keeping(() => this.sendSize(this.size)).catch(() => undefined);
+            if (this.resize && this.resizes !== resizes) void this.resizeWindow(this.resize).catch(() => undefined);
+          };
+          shooting.then(ended, ended);
+          return Promise.race([shooting, late]);
+        });
       } finally {
         clearTimeout(timer);
         if (cast && this.cast === cast && !this.contents.isDestroyed()) await this.send('Page.startScreencast', { format: 'jpeg', ...cast.settings, everyNthFrame: 1 }).catch(() => undefined);
@@ -502,6 +578,64 @@ export class PageDriver {
     });
     this.screenshots = run.then(() => undefined, () => undefined);
     return run;
+  }
+
+  /**
+   * Runs `resize`, which resizes the hidden window the page is in. Chromium drops a resize that lands
+   * during a capture, so it waits for the captures asked for before it, and only the newest one
+   * waiting runs. It waits no longer than one capture may take: then it runs anyway, and once more
+   * when its turn comes, as the capture it overlapped may have dropped it.
+   */
+  resizeWindow(resize: () => void): Promise<void> {
+    this.resize = resize;
+    if (this.resizing) return this.resizing;
+    const apply = () => {
+      this.resizes += 1;
+      if (!this.contents.isDestroyed()) this.resize?.();
+    };
+    const turn = this.screenshots;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<'late'>(resolve => { timer = setTimeout(() => resolve('late'), this.captureMs); });
+    const first = Promise.race([turn, late]).finally(() => clearTimeout(timer));
+    const applied = first.then(() => {
+      this.resizing = undefined;
+      apply();
+    });
+    this.resizing = applied;
+    this.screenshots = turn.then(async () => {
+      await applied;
+      if (await first === 'late') apply();
+    }).catch(() => undefined);
+    return applied;
+  }
+
+  /**
+   * Whether the page is laid out at `size`, within a pixel of its display's rounding. A page that is
+   * loading, busy or showing a dialog has not answered, so this waits for it; once it answers, the
+   * page has SIZE_SHOWN_MS to get there.
+   */
+  async showsSize(size: { width: number; height: number }): Promise<boolean> {
+    let deadline: number | undefined;
+    while (!this.contents.isDestroyed()) {
+      const now = await this.readSize();
+      if (now === 'retry') continue;
+      if (now && Math.abs(now.width - size.width) <= 1 && Math.abs(now.height - size.height) <= 1) return true;
+      deadline ??= Date.now() + SIZE_SHOWN_MS;
+      if (Date.now() >= deadline) return false;
+      await sleep(50);
+    }
+    return false;
+  }
+
+  /** The page's size, from one read at a time; `retry` when the page loaded or closed before it answered. */
+  private readSize(): Promise<{ width: number; height: number } | 'retry' | undefined> {
+    if (this.sizeRead) return this.sizeRead;
+    const answer = this.contents.executeJavaScriptInIsolatedWorld(PANE_WORLD_ID, [{ code: '({ width: innerWidth, height: innerHeight })' }], false)
+      .then(value => decodeOptionalBoundary(value, sizeSchema), () => undefined);
+    const gone = new Promise<'retry'>(resolve => { this.dropSizeRead = () => resolve('retry'); });
+    const read = Promise.race([answer, gone]).finally(() => { this.sizeRead = undefined; });
+    this.sizeRead = read;
+    return read;
   }
 
   /**
@@ -600,7 +734,7 @@ export class PageDriver {
     await this.attach();
     this.forwarding += 1;
     try {
-      await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await this.fromShown({ x, y }), button: 'none' });
     } finally {
       this.forwarding -= 1;
       this.lastForwardEnd = Date.now();
@@ -612,17 +746,23 @@ export class PageDriver {
     switch (input.kind) {
       case 'mouse': {
         const type = input.action === 'move' ? 'mouseMoved' : input.action === 'down' ? 'mousePressed' : 'mouseReleased';
-        await this.send('Input.dispatchMouseEvent', { type, x: input.x, y: input.y, button: input.button, clickCount: input.clicks, modifiers: input.modifiers });
+        await this.send('Input.dispatchMouseEvent', { type, ...await this.fromShown(input), button: input.button, clickCount: input.clicks, modifiers: input.modifiers });
         return undefined;
       }
       case 'wheel':
-        await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: input.x, y: input.y, deltaX: input.dx, deltaY: input.dy });
+        await this.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await this.fromShown(input), deltaX: input.dx, deltaY: input.dy });
         return undefined;
       case 'touch': {
         const type = input.action === 'start' ? 'touchStart' : input.action === 'move' ? 'touchMove' : 'touchEnd';
-        await this.send('Input.dispatchTouchEvent', { type, touchPoints: input.action === 'end' ? [] : [{ x: input.x, y: input.y }] });
+        await this.send('Input.dispatchTouchEvent', { type, touchPoints: input.action === 'end' ? [] : [await this.fromShown(input)] });
         return undefined;
       }
+      case 'zoom':
+        await this.zoomer.step(input.step);
+        return undefined;
+      case 'pinch':
+        await this.zoomer.pinch(input);
+        return undefined;
       case 'key': {
         // A lone modifier, or a key Pane has no name for (F5, media keys), changes nothing in the page.
         if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Dead', 'Unidentified', 'Process'].includes(input.key)) return undefined;
@@ -695,7 +835,9 @@ export class PageDriver {
 
   private async clickNow(target: ClickTarget, button: 'left' | 'right' | 'middle', double: boolean): Promise<ActionOutcome & { x: number; y: number }> {
     this.refuseWhileDialog();
-    const { x, y } = 'ref' in target ? await this.actionablePoint(target.ref) : target;
+    await this.zoomer.settled();
+    const { x, y } = 'ref' in target ? await this.actionablePoint(target.ref) : await this.fromShown(target);
+    const shown = 'ref' in target ? { x: x * this.zoomer.zoom, y: y * this.zoomer.zoom } : { x: target.x, y: target.y };
     const outcome = await this.input(async () => {
       await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
       for (let count = 1; count <= (double ? 2 : 1); count += 1) {
@@ -703,7 +845,8 @@ export class PageDriver {
         await this.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button, clickCount: count });
       }
     }, true);
-    return { ...outcome, x, y };
+    // Where it shows, for the agent's cursor.
+    return { ...outcome, ...shown };
   }
 
   private async typeNow(ref: string, text: string, clear: boolean, submit: boolean): Promise<ActionOutcome> {
@@ -1027,7 +1170,7 @@ export class PageDriver {
   private async viewportCenter(): Promise<PagePoint> {
     await this.attach();
     const viewport = decodeBoundary(await this.send('Page.getLayoutMetrics'), layoutSchema).cssLayoutViewport;
-    return { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+    return this.fromShown({ x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 });
   }
 
   /**

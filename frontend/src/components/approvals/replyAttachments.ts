@@ -3,7 +3,7 @@ import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import type { UploadProgress } from '../../../../shared/chunkedUpload';
 import { ChatAttachmentAdapter, type SaveChatFile } from '../chatTab/chatAttachments';
-import { uploadFileToHost } from '../../utils/hostUpload';
+import { uploadFileToHost, uploadToMachine } from '../../utils/hostUpload';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { notifyReadsFilesHere } from '../../stores/notifyStore';
 
@@ -19,17 +19,16 @@ export interface ReplyAttachment {
 
 /**
  * Whether files can go with a reply to this approval, and why not. They are copied into the asking
- * Pane's folder, as a chat's are (D-139), so the approval needs a Pane on this computer.
+ * Pane's folder on the machine that asked, as a chat's are (D-139), so the approval needs a Pane.
  */
-export function replyAttachTarget(item: Pick<NotifyItem, 'source' | 'machineId' | 'machine'>, activeMachineId: string): { paneId: string } | { why: string } {
+export function replyAttachTarget(item: Pick<NotifyItem, 'source' | 'machineId'>): ReplyAttachTarget {
   if (!notifyReadsFilesHere() || !globalThis.window?.electronAPI) return { why: 'Nothing was attached: files can be attached to a reply only in the desktop app.' };
-  if ((item.machineId ?? LOCAL_MACHINE_ID) !== LOCAL_MACHINE_ID || activeMachineId !== LOCAL_MACHINE_ID) {
-    return { why: `Nothing was attached: this approval is from ${item.machine ?? 'another machine'}. Attach files from Pane on that machine.` };
-  }
   const paneId = item.source.paneId;
   if (!paneId) return { why: `Nothing was attached: ${item.source.name} asked from outside a Pane, so there is no folder to copy files to. Reply with a path instead.` };
-  return { paneId };
+  return { paneId, machineId: item.machineId ?? LOCAL_MACHINE_ID };
 }
+
+export type ReplyAttachTarget = { paneId: string; machineId: string } | { why: string };
 
 /**
  * The reply as sent: the words, then each attached file's path on its own line, as a chat message
@@ -95,18 +94,20 @@ export interface ReplyAttachments {
  * file, images included, is copied to the asker's Pane and its path goes with the reply, since the
  * reply reaches the agent as text in its terminal. `save` stands in for the copy in tests.
  */
-export function useReplyAttachments(draftKey: string, target: { paneId: string } | { why: string }, save?: SaveChatFile): ReplyAttachments {
+export function useReplyAttachments(draftKey: string, target: ReplyAttachTarget, save?: SaveChatFile): ReplyAttachments {
   const snapshot = useCallback(() => draftAttachments(draftKey), [draftKey]);
   const attachments = useSyncExternalStore(subscribe, snapshot, snapshot);
   const [problems, setProblems] = useState<string[]>([]);
   const paneId = 'paneId' in target ? target.paneId : undefined;
+  const machineId = 'machineId' in target ? target.machineId : LOCAL_MACHINE_ID;
   const adapter = useMemo(() => {
     if (!paneId) return undefined;
+    // Copied to the machine that asked, this one or another, by the same chunked copy a chat's paste uses.
     const saveFile: SaveChatFile = save ?? ((file, onProgress, signal) => uploadFileToHost({
-      invoke: (channel, args) => window.electronAPI.invoke(channel, ...args), file, sessionId: paneId, keepName: true, onProgress, signal,
+      invoke: uploadToMachine(machineId), file, sessionId: paneId, keepName: true, onProgress, signal,
     }));
     return new ChatAttachmentAdapter({ images: false, saveFile, onProgress: noteProgress });
-  }, [paneId, save]);
+  }, [paneId, machineId, save]);
 
   const add = (files: readonly File[]) => {
     if (files.length === 0) return;
