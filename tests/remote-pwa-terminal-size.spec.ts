@@ -121,10 +121,10 @@ test('a layout change after a failed resize is still reported', async ({ page })
   await page.setViewportSize({ width: viewport.width, height: viewport.height - 120 });
   await expect.poll(() => sizes().length).toBeGreaterThan(before);
   const failed = sizes().at(-1);
-  // The host never took that size, and the screen changes again: that size goes out too.
+  // The host never took that size, and the screen changes again: the new size goes out too.
+  // (The refused size may be sent again first; only a different one shows the change was reported.)
   await page.setViewportSize({ width: viewport.width, height: viewport.height - 240 });
-  await expect.poll(() => sizes().slice(before + 1)).not.toHaveLength(0);
-  expect(sizes().at(-1)).not.toBe(failed);
+  await expect.poll(() => sizes().slice(before + 1).some(size => size !== failed)).toBe(true);
 });
 
 for (const how of ['typing', 'the input bar'] as const) {
