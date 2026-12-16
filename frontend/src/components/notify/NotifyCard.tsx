@@ -12,8 +12,6 @@ import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { askedBy, leaseRemoteMachine, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs, unreachableText } from './notifyFormat';
 import { QuestionPicks } from './QuestionPicks';
-import { ShelfChoices } from './ShelfChoices';
-import { compactText } from '../../../../shared/approvalCompact';
 import { useNow } from './useNow';
 import { SecretValueInput } from '../ui/SecretValueInput';
 import { ClampedText } from './ClampedText';
@@ -603,8 +601,6 @@ function QuestionCard({
     setCursor(null);
     if (needsText(item, 0, label)) focusBox();
   };
-  // The shelf: the reply box shows in place of the detail line once asked for.
-  const [replying, setReplying] = useState(false);
   // The secret typed on a secret card; it is never kept.
   const [text, setText] = useState('');
   const [closing, setClosing] = useState(false);
@@ -742,22 +738,7 @@ function QuestionCard({
   );
 
   let body: ReactNode = null;
-  if (form === 'shelf' && item.ui === 'options' && !item.questions?.length) {
-    const words = compactText(item).words.map((word) => word.text);
-    body = (
-      <ShelfChoices
-        item={item}
-        choices={choices}
-        words={choices.map((choice, index) => words[index] ?? choice.label)}
-        selected={selected}
-        lit={lit}
-        needsWords={(choice) => needsText(item, 0, choice.label)}
-        onSelect={select}
-        onSend={sendReply}
-        box={box !== 'reply' || replying ? <div className="px-4 pt-2.5">{replyBox(takesReply ? 'Reply, or ask about it' : `Add a note for ${item.source.agent}`)}</div> : undefined}
-      />
-    );
-  } else if (item.ui === 'options' && expanded && !item.questions?.length) {
+  if (item.ui === 'options' && expanded && !item.questions?.length) {
     body = (
       <>
         <div role="group" aria-label="Choices" className={cn('grid gap-x-3 gap-y-2.5 px-3.5 pb-4 pt-3', form === 'inbox' ? 'grid-cols-1' : narrow ? 'grid-cols-2' : 'grid-cols-3')}>
@@ -924,7 +905,6 @@ function QuestionCard({
   }
 
   const queued = queue && queue.total > 1 ? queue : undefined;
-  const shelfSend = form === 'shelf' && item.ui === 'options' && !item.questions?.length;
   // Snooze hides a card from the strip, so a card docked in its terminal has none.
   const snooze = form === 'docked' ? null : <SnoozeButton item={item} onCommand={onCommand} menuPlacement={menuPlacement} />;
   let footer: ReactNode = null;
@@ -933,25 +913,10 @@ function QuestionCard({
     footer = (
       <div className="flex items-center gap-1 pb-[18px] pl-4 pr-[18px] pt-3.5 text-[12.5px] text-text-tertiary">
         {openInPane && <button type="button" onClick={openInPane} className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[9px] px-2 hover:bg-surface-hover hover:text-text-primary">Open in Pane<ExternalLink className="h-[13px] w-[13px]" /></button>}
-        {shelfSend && takesReply && box === 'reply' && !replying && (
-          <button type="button" onClick={() => { setReplying(true); focusBox(); }} className="inline-flex h-9 items-center whitespace-nowrap rounded-[9px] px-2 hover:bg-surface-hover hover:text-text-primary">Reply</button>
-        )}
         {snooze}
         <button type="button" onClick={onLater} className="ml-auto inline-flex h-9 items-center gap-[7px] whitespace-nowrap rounded-[10px] px-2.5 text-[13px] hover:bg-surface-hover hover:text-text-primary">
           <KeyCap>Esc</KeyCap>Later
         </button>
-        {shelfSend && (
-          <button
-            type="button"
-            disabled={!reply.canSend || !!item.unreachable}
-            onClick={() => sendReply()}
-            data-testid="shelf-send"
-            className="inline-flex h-9 w-[156px] items-center justify-center gap-2 rounded-[11px] bg-interactive px-2.5 text-[13.5px] font-semibold text-text-on-interactive hover:bg-interactive-hover disabled:bg-surface-tertiary disabled:text-text-tertiary"
-          >
-            <span className="truncate">{selected >= 0 ? (compactText(item).words[selected]?.text ?? choices[selected].label) : reply.canSend ? 'Send' : 'Pick one'}</span>
-            <KeyCap className="h-[18px] min-w-[18px] border-current opacity-80">↩</KeyCap>
-          </button>
-        )}
       </div>
     );
   } else if (form !== 'inbox' && item.ui === 'options' && expanded) {

@@ -159,7 +159,7 @@ const IN_USE_SECONDS = 120;
 const IN_USE_POLL_MS = 5_000;
 const SWEEP_MS = 60_000;
 /** How long the shelf's page takes to end on All clear (the last card leaving, the pill, its fade). */
-const SHELF_ALL_CLEAR_MS = 2_600;
+const SHELF_ALL_CLEAR_MS = 4_200;
 /** Bursts of Pane and Session events settle before one sweep. */
 const SWEEP_SETTLE_MS = 500;
 

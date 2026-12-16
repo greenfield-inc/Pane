@@ -31,27 +31,30 @@ test.describe('The approvals shelf', () => {
     await openShelf(page);
     const shelf = page.getByRole('region', { name: 'Approvals' });
     await expect(shelf.getByRole('button', { name: /3 waiting/ })).toBeVisible();
-    for (const title of ['Which session store should the refactor use?', 'Apply migration 0042 to staging?', 'What should the 2.5 release headline say?']) {
-      await expect(shelf.getByRole('button', { name: title })).toBeVisible();
+    for (const headline of [/^Which session store/, /^Apply migration 0042/, /^What should the 2\.5 release/]) {
+      await expect(shelf.getByRole('button', { name: headline })).toBeVisible();
     }
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
     await page.mouse.move(5, 5);
-    await shelf.getByRole('button', { name: 'Apply migration 0042 to staging?' }).hover();
+    await shelf.getByRole('button', { name: /^Apply migration 0042/ }).hover();
     await page.mouse.move(5, 5, { steps: 3 });
     await expect.poll(() => shelfCalls(page)).toEqual(['mouse-on', 'mouse-off']);
   });
 
-  test('the shortcut opens the next card, number keys and Enter answer it, and Esc gives the keyboard back', async ({ page }) => {
+  test('the shortcut opens the next card, a letter or number key and Enter answer it, and Esc gives the keyboard back', async ({ page }) => {
     await openShelf(page);
     // SAFETY: installElectronApiMock installs this test-only control on the page before it loads.
     await page.evaluate(() => (window as MockWindow).__paneTestElectronMock.openShelfCard({}));
-    const card = page.getByRole('dialog', { name: 'Which session store should the refactor use?' });
+    const card = page.getByRole('dialog', { name: /^Which session store/ });
     await expect(card).toBeVisible();
     await expect(card.getByRole('radio', { checked: true })).toHaveCount(0);
 
+    await page.keyboard.press('c');
+    await expect(card.getByRole('radio', { name: 'C: Stateless JWT' })).toHaveAttribute('aria-checked', 'true');
     await page.keyboard.press('2');
-    await expect(card.getByRole('radio', { name: /2: Keep Redis/ })).toHaveAttribute('aria-checked', 'true');
+    await expect(card.getByRole('radio', { name: 'B: Keep Redis' })).toHaveAttribute('aria-checked', 'true');
+    await expect(card.getByTestId('shelf-send')).toHaveText(/Go with B/);
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
 
@@ -61,16 +64,26 @@ test.describe('The approvals shelf', () => {
 
   test('a click on a thumbnail opens its card out of it with its keys; Later puts it back unanswered', async ({ page }) => {
     await openShelf(page);
-    await page.getByRole('button', { name: 'What should the 2.5 release headline say?' }).click();
-    await expect(page.getByRole('dialog', { name: 'What should the 2.5 release headline say?' })).toBeVisible();
+    await page.getByRole('button', { name: /^What should the 2\.5 release/ }).click();
+    await expect(page.getByRole('dialog', { name: /^What should the 2\.5 release/ })).toBeVisible();
     await expect.poll(() => shelfCalls(page)).toContain('focus');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Which session store should the refactor use?' }).click();
-    await expect(page.getByRole('dialog', { name: 'Which session store should the refactor use?' })).toBeVisible();
+    await page.getByRole('button', { name: /^Which session store/ }).click();
+    await expect(page.getByRole('dialog', { name: /^Which session store/ })).toBeVisible();
     await page.keyboard.press('3');
     await page.keyboard.press('Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Stateless JWT'] }, version: 1 }]);
+  });
+
+  test('Y and Enter approve an approval card', async ({ page }) => {
+    await openShelf(page);
+    await page.getByRole('button', { name: /^Apply migration 0042/ }).click();
+    const card = page.getByRole('dialog', { name: /^Apply migration 0042/ });
+    await page.keyboard.press('y');
+    await expect(card.getByTestId('shelf-send')).toHaveText(/Approve/);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-approve', answer: { picks: ['Approve'] }, version: 1 }]);
   });
 });

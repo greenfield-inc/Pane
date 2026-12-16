@@ -8,26 +8,30 @@ import { isMac, isWindows } from '../../utils/platformUtils';
 import { isTypingTarget } from '../../utils/typingTarget';
 import { cn } from '../../utils/cn';
 import { CARD_FOCUS_TARGET, NotifyCard } from './NotifyCard';
-import { NOTIFY_KIND_DOT, relativeAge, shortcutLabel } from './notifyFormat';
+import { relativeAge, shelfAgentName, shelfDrawsCard, shortcutLabel } from './notifyFormat';
 import { useNow } from './useNow';
-import { useChoicePictures } from './ShelfChoices';
+import { useChoicePictures } from './choicePictures';
+import { ShelfCard } from './ShelfCard';
 import {
-  ALL_CLEAR_HOLD_MS, COLLAPSE, CROSSFADE_MS, EXPAND_DWELL_MS, IDLE_MS, NEXT_CARD_MS, OPEN, prefersReducedMotion,
-  SENT_HOLD_MS, SLOT_STAGGER_MS, TUCK, UNDO_MS,
+  ALL_CLEAR_HOLD_MS, COLLAPSE, CROSSFADE_MS, EXPAND_DWELL_MS, FOLD_DELAY_MS, IDLE_MS, NEXT_CARD_MS, OPEN, prefersReducedMotion,
+  SENT_HOLD_MS, SLOT_STAGGER_MS, TUCK,
 } from './shelfMotion';
 
 /** The shelf's row: its height and its gap to the window's bottom edge. */
-const SHELF_HEIGHT = 104;
+const SHELF_HEIGHT = 80;
 const SHELF_BOTTOM = 18;
-/** Between the shelf and the open card above it. */
-const CARD_GAP = 14;
-/** Idle: the shelf sinks this far, leaving a 38 px edge of each slot above the screen's edge. */
-const TUCK_DEPTH = 66;
-const COUNTER_WIDTH = 124;
-const SLOT_GAP = 10;
-const THUMB_MAX = 188;
-const THUMB_MIN = 150;
-const SENT_PILL = 56;
+/** The tray behind the slots reaches this far past them on every side. */
+const TRAY_PAD = 12;
+/** From the top of the slots to the open card above them: the tray's edge, then 12 px. */
+const CARD_GAP = 24;
+/** Idle: the shelf sinks this far, leaving a 32 px edge of each slot above the screen's edge. */
+const TUCK_DEPTH = 48;
+const COUNTER_WIDTH = 56;
+const SLOT_GAP = 8;
+const THUMB_MAX = 192;
+const THUMB_MIN = 140;
+/** The folded card: one centered Sent line. */
+const SENT_PILL = 80;
 /** The window's sides, kept clear so the card's shadow isn't cut. */
 const SIDE_ROOM = 12;
 
@@ -35,13 +39,17 @@ type SlotState = 'waiting' | 'sent' | 'leaving';
 interface Slot {
   id: string;
   state: SlotState;
-  /** When its Undo started (epoch ms). */
-  sentAt?: number;
 }
 
 /** The parts of the shelf that take the mouse; clicks anywhere else pass through to the app beneath. */
 const HIT = 'data-shelf-hit';
 const hit = { [HIT]: '' } as const;
+/**
+ * Linux X11: the window's shape limits what it draws as well as where it takes clicks, so parts that
+ * only show (the tray, All clear, a folding card) join the shape too, each with room for its shadow in px.
+ */
+const PAINT = 'data-shelf-paint';
+const paint = (shadow: number) => ({ [PAINT]: String(shadow) });
 
 const onLinux = (): boolean => !isMac() && !isWindows();
 
@@ -55,13 +63,13 @@ function waitingIds(snapshot: NotifySnapshot): string[] {
  * The shelf's slots, kept in place across snapshots: a new approval joins at the front (the queue
  * is newest first), an answered one stays as its Sent pill while Undo runs, then leaves.
  */
-function nextSlots(previous: Slot[], snapshot: NotifySnapshot, now: number): Slot[] {
+function nextSlots(previous: Slot[], snapshot: NotifySnapshot): Slot[] {
   const waiting = waitingIds(snapshot);
   const known = new Set(previous.map((slot) => slot.id));
   const kept = previous.flatMap((slot): Slot[] => {
     if (waiting.includes(slot.id)) return [{ id: slot.id, state: 'waiting' }];
     const item = notifyItem(snapshot, slot.id);
-    if (item?.state === 'sent' && slot.state !== 'leaving') return [{ id: slot.id, state: 'sent', sentAt: slot.sentAt ?? now }];
+    if (item?.state === 'sent' && slot.state !== 'leaving') return [{ id: slot.id, state: 'sent' }];
     return slot.state === 'leaving' ? [slot] : [{ id: slot.id, state: 'leaving' }];
   });
   const arrivals = waiting.filter((id) => !known.has(id)).map((id): Slot => ({ id, state: 'waiting' }));
@@ -115,9 +123,11 @@ function useHitAreas(rootRef: React.RefObject<HTMLDivElement | null>, key: strin
     const root = rootRef.current;
     if (!api || !root || !onLinux()) return;
     let live = true;
-    const rects = () => [...root.querySelectorAll(`[${HIT}]`)].map((element) => {
+    const rects = () => [...root.querySelectorAll(`[${HIT}], [${PAINT}]`)].map((element) => {
       const box = element.getBoundingClientRect();
-      return { x: box.x, y: box.y, width: box.width, height: box.height };
+      // A part's ring and shadow draw outside its box.
+      const room = Number(element.getAttribute(PAINT) ?? 2);
+      return { x: box.x - room, y: box.y - room, width: box.width + 2 * room, height: box.height + 2 * room };
     }).filter((box) => box.width > 0 && box.height > 0);
     // During a morph the shape covers where things start and where they end.
     const start = rects();
@@ -148,35 +158,43 @@ function useHasKeys(): boolean {
   return keys;
 }
 
-function ThumbFace({ item, compact }: { item: NotifyItem; compact?: boolean }) {
+/** The picture a thumbnail shows: the recommended option's, else the first one's. */
+function thumbPicture(item: NotifyItem): number {
+  const choices = item.choices ?? [];
+  const recommended = choices.findIndex((choice) => choice.recommended && choice.image);
+  return recommended >= 0 ? recommended : choices.findIndex((choice) => choice.image);
+}
+
+function ThumbFace({ item }: { item: NotifyItem }) {
   const now = useNow();
-  const text = compactText(item);
-  const pictures = useChoicePictures(item, compact ? [] : (item.choices ?? []).slice(0, 2));
-  const urls = [...pictures.values()].filter((url) => url !== 'loading' && url !== 'failed');
-  const more = (item.choices?.length ?? 0) - 2;
+  const at = thumbPicture(item);
+  const pictures = useChoicePictures(item, at >= 0 ? [item.choices![at]] : []);
+  const url = pictures.get(0);
   return (
-    <>
-      <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-text-tertiary">
-        <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', NOTIFY_KIND_DOT[item.ui])} aria-hidden="true" />
-        <span className="truncate font-medium text-text-secondary">{item.source.agent}</span>
-        <span className="ml-auto shrink-0">{relativeAge(item.createdAt, now)}</span>
-      </div>
-      <div className={cn('text-[13px] font-semibold leading-[1.3] tracking-[-0.005em] text-text-primary', compact ? 'line-clamp-1' : 'line-clamp-2')}>
-        {text.headline.text}
-      </div>
-      {!compact && (
-        <div className="flex min-w-0 items-center gap-1 self-end">
-          {urls.length > 0
-            ? urls.map((url) => <img key={url.slice(-32)} src={url} alt="" className="h-7 w-[50px] rounded-[5px] object-cover ring-1 ring-border-secondary" />)
-            : <span className="truncate text-[11.5px] text-text-tertiary">{text.words.slice(0, 2).map((word) => word.text).join(' · ')}</span>}
-          {more > 0 && <span className="ml-0.5 shrink-0 text-[11.5px] text-text-tertiary">+{more}</span>}
-        </div>
+    <div className="flex h-full items-center gap-2.5 pl-3 pr-3.5">
+      {url && url !== 'loading' && url !== 'failed' && (
+        <img src={url} alt="" draggable={false} className="h-[52px] w-11 shrink-0 rounded-[9px] object-cover object-top ring-1 ring-border-secondary" />
       )}
-    </>
+      <div className="grid min-w-0 gap-[3px]">
+        <div className="line-clamp-2 text-[14px] font-semibold leading-[1.3] tracking-[-0.005em] text-text-primary">{compactText(item).headline.text}</div>
+        <div className="text-[13px] tabular-nums text-text-secondary">{relativeAge(item.createdAt, now)}</div>
+      </div>
+    </div>
   );
 }
 
-const FACE = 'absolute inset-0 rounded-2xl bg-surface-primary ring-1 ring-border-secondary shadow-card';
+/** The idle strip: one line each. */
+function ThumbStrip({ item }: { item: NotifyItem }) {
+  const now = useNow();
+  return (
+    <div className="flex min-w-0 items-baseline gap-2">
+      <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-text-primary">{compactText(item).headline.text}</span>
+      <span className="shrink-0 text-[13px] tabular-nums text-text-secondary">{relativeAge(item.createdAt, now)}</span>
+    </div>
+  );
+}
+
+const FACE = 'absolute inset-0 rounded-2xl bg-surface-primary ring-1 ring-border-secondary';
 
 /** Idle: each slot sinks into the screen edge, one after another; it comes back on the shelf's spring. */
 function tuckStyle(tucked: boolean, index: number): CSSProperties {
@@ -202,7 +220,6 @@ interface ThumbProps {
 
 function Thumb({ slot, item, index, width, open, tucked, onOpen, onUndo }: ThumbProps) {
   const sent = slot.state === 'sent';
-  const left = sent && slot.sentAt ? Math.max(0, UNDO_MS - (Date.now() - slot.sentAt)) : 0;
   return (
     <div
       className="relative shrink-0"
@@ -217,7 +234,7 @@ function Thumb({ slot, item, index, width, open, tucked, onOpen, onUndo }: Thumb
           {...hit}
           role="button"
           tabIndex={-1}
-          aria-label={sent ? `Sent to ${item.source.agent}: ${item.title}` : item.title}
+          aria-label={sent ? `Sent to ${shelfAgentName(item)}: ${item.title}` : compactText(item).headline.text}
           aria-expanded={open}
           data-shelf-face=""
           onMouseDown={(event) => event.preventDefault()}
@@ -234,31 +251,28 @@ function Thumb({ slot, item, index, width, open, tucked, onOpen, onUndo }: Thumb
           }}
           className={cn(FACE, 'cursor-pointer overflow-hidden transition-[opacity,transform] duration-200 hover:-translate-y-[3px]', open && 'opacity-0 hover:translate-y-0', sent && 'hover:translate-y-0')}
         >
-          <div className={cn('grid h-full grid-rows-[auto_auto_1fr] gap-[3px] px-3 pb-[9px] pt-2.5 transition-opacity duration-200', (sent || tucked) && 'opacity-0')}>
+          <div className={cn('h-full transition-opacity duration-200', (sent || tucked) && 'opacity-0')}>
             <ThumbFace item={item} />
           </div>
           {/* The strip: one line each while the shelf is shrunk. */}
-          <div className={cn('pointer-events-none absolute inset-x-0 top-0 grid h-14 gap-[3px] px-3 pt-2.5 transition-opacity duration-150', tucked && !sent ? 'opacity-100' : 'opacity-0')} aria-hidden="true">
-            <ThumbFace item={item} compact />
+          <div className={cn('pointer-events-none absolute inset-x-0 top-0 h-8 px-3 pt-2 transition-opacity duration-150', tucked && !sent ? 'opacity-100' : 'opacity-0')} aria-hidden="true">
+            <ThumbStrip item={item} />
           </div>
           {sent && (
-            <div className="absolute inset-0 px-3 pt-3" role="status">
-              <div className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-text-primary">
-                <SentCheck />
-                <span className="truncate">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${item.source.agent}`}</span>
-              </div>
-              <div className="truncate pl-7 text-[12px] text-text-tertiary">Back at work</div>
-              <span className="absolute bottom-4 left-10 right-[78px] truncate text-[12px] text-text-secondary">{item.answerSummary}</span>
+            <div className="absolute inset-0 flex items-center justify-center gap-2 px-3" role="status">
+              <span className="inline-flex min-w-0 items-center gap-[7px] text-[14px] font-semibold text-text-primary">
+                <Check className="h-[15px] w-[15px] shrink-0 text-status-success" strokeWidth={3.2} aria-hidden="true" />
+                <span className="truncate">{item.answeredOn ? `Answered on ${item.answeredOn}` : 'Sent'}</span>
+              </span>
               <button
                 type="button"
                 tabIndex={-1}
                 data-shelf-undo=""
                 onClick={onUndo}
-                className="absolute bottom-3 right-2.5 h-[26px] rounded-lg bg-surface-tertiary px-2.5 text-[12.5px] font-semibold text-text-primary hover:ring-1 hover:ring-inset hover:ring-border-primary"
+                className="h-6 shrink-0 rounded-lg px-2 text-[12.5px] font-medium text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
               >
                 Undo
               </button>
-              <UndoBar ms={left} className="bottom-1.5 left-3 right-3" />
             </div>
           )}
         </div>
@@ -269,25 +283,23 @@ function Thumb({ slot, item, index, width, open, tucked, onOpen, onUndo }: Thumb
 
 function SentCheck() {
   return (
-    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-status-success text-text-on-status-success" aria-hidden="true">
-      <Check className="h-3 w-3" strokeWidth={3} />
+    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-status-success text-text-on-status-success" aria-hidden="true">
+      <Check className="h-2.5 w-2.5" strokeWidth={3.2} />
     </span>
   );
 }
 
-/** Undo's 3 s, emptying linearly; it still counts down with reduced motion. */
-function UndoBar({ ms, className }: { ms: number; className?: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const total = UNDO_MS;
-    const animation = animate(ref.current, [{ transform: `scaleX(${ms / total})` }, { transform: 'scaleX(0)' }], { duration: ms, easing: 'linear', fill: 'forwards' });
-    return () => animation?.cancel();
-  }, [ms]);
-  return <span ref={ref} aria-hidden="true" className={cn('absolute h-[3px] origin-left rounded-sm bg-status-success opacity-85', className)} />;
+/** Two stacked cards: the queue. */
+function StackIcon() {
+  return (
+    <span className="relative h-4 w-[18px] shrink-0" aria-hidden="true">
+      <i className="absolute left-1 top-0 h-[11px] w-[14px] rounded-[3.5px] ring-[1.6px] ring-inset ring-text-tertiary" />
+      <i className="absolute left-0 top-[5px] h-[11px] w-[14px] rounded-[3.5px] bg-surface-primary ring-[1.6px] ring-inset ring-text-secondary" />
+    </span>
+  );
 }
 
-function Counter({ waiting, sent, shortcut, tucked, onClick }: { waiting: number; sent: number; shortcut: string; tucked: boolean; onClick: () => void }) {
-  const label = waiting ? `${waiting} waiting` : sent ? `${sent} sent` : 'Done';
+function Counter({ waiting, shortcut, tucked, onClick }: { waiting: number; shortcut: string; tucked: boolean; onClick: () => void }) {
   return (
     <div className="relative shrink-0" style={{ width: COUNTER_WIDTH, height: SHELF_HEIGHT }} data-shelf-slot="counter">
       <div className="relative h-full" style={tuckStyle(tucked, 0)}>
@@ -295,17 +307,15 @@ function Counter({ waiting, sent, shortcut, tucked, onClick }: { waiting: number
           {...hit}
           type="button"
           tabIndex={-1}
-          aria-label={waiting ? `${label}: open the next approval` : label}
+          aria-label={waiting ? `${waiting} waiting: open the next one (${shortcut})` : 'Nothing waiting'}
+          title={`Open the next one: ${shortcut}`}
           onMouseDown={(event) => event.preventDefault()}
           onClick={onClick}
-          className={cn(FACE, 'grid content-start justify-items-start gap-[7px] px-3.5 pt-4 text-left')}
+          className={cn(FACE, 'flex justify-center')}
         >
-          <span className="flex items-center gap-2">
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-text-primary text-[11px] font-extrabold text-bg-primary" aria-hidden="true">P</span>
-            <span className="whitespace-nowrap text-[14.5px] font-semibold tabular-nums tracking-[-0.01em] text-text-primary">{label}</span>
-          </span>
-          <span className={cn('flex items-center transition-opacity duration-150', tucked && 'opacity-0')}>
-            <span className="inline-flex h-5 items-center rounded-md border border-border-primary px-1.5 font-mono text-[11.5px] text-text-tertiary">{shortcut}</span>
+          <span className={cn('flex items-center gap-1.5 text-[16px] font-semibold tabular-nums text-text-primary transition-[padding] duration-150', tucked ? 'flex-row self-start pt-2.5' : 'flex-col self-center')}>
+            <StackIcon />
+            {waiting}
           </span>
         </button>
       </div>
@@ -349,7 +359,6 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
   const ghostRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   const slicesRef = useRef<HTMLDivElement>(null);
-  const [sentAt] = useState(() => Date.now());
 
   // Open: grow out of the thumbnail. The card takes the focus inside the shelf's window, so its keys
   // reach it (the window itself has the keyboard only when the person gave it).
@@ -396,8 +405,8 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
     // oxlint-disable-next-line react/exhaustive-deps -- runs once as the phase turns to closing
   }, [phase]);
 
-  // Send, as in the clip: the content gives way to a Sent line, the card folds down onto it, holds,
-  // then goes back into its slot on the shelf. Undo stays for 3 s throughout.
+  // Send, as in the clip: the pick lands on the button, the content gives way to one centered Sent
+  // line, the card folds down onto it, holds, then goes back into its slot. Undo stays for 3 s throughout.
   useLayoutEffect(() => {
     if (phase !== 'sending') return;
     const card = rootRef.current;
@@ -409,18 +418,20 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
     const fold = height - SENT_PILL;
     if (bgRef.current) bgRef.current.style.opacity = '0';
     slices.style.display = 'block';
-    const [top, middle] = [slices.children[0], slices.children[2]];
-    const timing = { duration: reduced ? CROSSFADE_MS : COLLAPSE.duration, easing: reduced ? 'linear' : COLLAPSE.easing, delay: 40, fill: 'both' as const };
+    const timing = { duration: reduced ? CROSSFADE_MS : COLLAPSE.duration, easing: reduced ? 'linear' : COLLAPSE.easing, delay: reduced ? 0 : FOLD_DELAY_MS, fill: 'both' as const };
     if (!reduced) {
-      animate(top, [{ transform: 'none' }, { transform: `translateY(${fold}px)` }], timing);
-      animate(middle, [{ transform: 'none' }, { transform: `scaleY(${(SENT_PILL - 2 * radius + 2) / Math.max(1, height - 2 * radius + 2)})` }], timing);
+      // Each layer folds the same way: a shadowed one beneath, a plain one over it, so no seam shows.
+      slices.querySelectorAll('[data-slice="top"]').forEach((top) => animate(top, [{ transform: 'none' }, { transform: `translateY(${fold}px)` }], timing));
+      slices.querySelectorAll('[data-slice="middle"]').forEach((middle) => animate(middle, [{ transform: 'none' }, { transform: `scaleY(${(SENT_PILL - 2 * radius + 2) / Math.max(1, height - 2 * radius + 2)})` }], timing));
+      animate(pillRef.current, [{ transform: `translateY(${-fold / 2}px)` }, { transform: 'none' }], timing);
+      animate(card.querySelector('[data-testid="shelf-send"]'), [{ transform: 'scale(.96)' }, { transform: 'none' }], { duration: OPEN.duration, easing: OPEN.easing });
     } else {
       animate(slices, [{ opacity: 1 }, { opacity: 0 }], { duration: CROSSFADE_MS, easing: 'linear', fill: 'forwards' });
     }
-    animate(bodyRef.current, [{ opacity: 1 }, { opacity: 0 }], { duration: 70, easing: 'linear', fill: 'forwards' });
-    animate(pillRef.current, [{ opacity: 0 }, { opacity: 1 }], { duration: 90, delay: 30, easing: 'linear', fill: 'both' });
+    animate(bodyRef.current, [{ opacity: 1 }, { opacity: 0 }], { duration: 90, delay: reduced ? 0 : 110, easing: 'linear', fill: 'forwards' });
+    animate(pillRef.current, [{ opacity: 0 }, { opacity: 1 }], { duration: 120, delay: reduced ? 0 : 170, easing: 'linear', fill: 'both' });
     const hold = window.setTimeout(() => {
-      // Goes back into its slot, which now reads Sent with the rest of the Undo bar.
+      // Goes back into its slot, which says Sent once it lands.
       const thumb = document.querySelector(`[data-shelf-slot="${CSS.escape(item.id)}"] [data-shelf-face]`);
       const pill = pillRef.current;
       if (!thumb || !pill || reduced) {
@@ -438,11 +449,24 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
     // oxlint-disable-next-line react/exhaustive-deps -- runs once as the phase turns to sending
   }, [phase]);
 
-  const sentEdge = 'absolute inset-x-0 bg-surface-primary';
+  const slice = (layer: 'shade' | 'cover', part: 'top' | 'bottom' | 'middle') => (
+    <div
+      key={`${layer}-${part}`}
+      data-slice={part}
+      className={cn(
+        'absolute inset-x-0 bg-surface-primary',
+        part === 'top' && 'top-0 h-6 origin-top-left rounded-t-[24px]',
+        part === 'bottom' && 'bottom-0 h-6 rounded-b-[24px]',
+        part === 'middle' && 'bottom-[23px] top-[23px] origin-bottom',
+        layer === 'shade' && 'shadow-modal ring-1 ring-border-secondary',
+      )}
+    />
+  );
   return (
     <div
       ref={rootRef}
       {...(phase === 'open' ? hit : {})}
+      {...paint(40)}
       role="dialog"
       aria-labelledby={`shelf-title-${item.id}`}
       inert={phase !== 'open' || undefined}
@@ -453,37 +477,38 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
       <div ref={bgRef} className="absolute inset-0 origin-top-left rounded-[24px] bg-surface-primary shadow-modal ring-1 ring-border-secondary" />
       {/* The fold: slices that fold without bending the corners. */}
       <div ref={slicesRef} className="absolute inset-0 hidden" aria-hidden="true">
-        <div className={cn(sentEdge, 'top-0 h-6 origin-top-left rounded-t-[24px] ring-1 ring-border-secondary')} />
-        <div className={cn(sentEdge, 'bottom-0 h-6 rounded-b-[24px] ring-1 ring-border-secondary')} />
-        <div className={cn(sentEdge, 'bottom-[23px] top-[23px] origin-bottom border-x border-border-secondary')} />
+        {(['shade', 'cover'] as const).flatMap((layer) => (['top', 'bottom', 'middle'] as const).map((part) => slice(layer, part)))}
       </div>
-      <div ref={ghostRef} className="pointer-events-none absolute left-0 top-0 grid origin-top-left grid-rows-[auto_auto_1fr] gap-1 overflow-hidden px-3 py-[11px] opacity-0" aria-hidden="true">
+      <div ref={ghostRef} className="pointer-events-none absolute left-0 top-0 origin-top-left overflow-hidden opacity-0" aria-hidden="true">
         <ThumbFace item={item} />
       </div>
       <div ref={bodyRef} className="relative origin-top-left overflow-y-auto" style={{ maxHeight }}>
-        <NotifyCard
-          item={item}
-          view="question"
-          form="shelf"
-          onCommand={onCommand}
-          queue={{ ...queue, next: undefined }}
-          onLater={onLater}
-          onFieldFocusRequest={onFieldFocusRequest}
-          menuPlacement="above"
-          onOpenUrl={(url) => void onCommand({ type: 'open-url', id: item.id, url })}
-        />
+        {shelfDrawsCard(item) ? (
+          <ShelfCard item={item} onCommand={onCommand} onLater={onLater} onFieldFocusRequest={onFieldFocusRequest} sent={phase === 'sending'} />
+        ) : (
+          <NotifyCard
+            item={item}
+            view="question"
+            form="shelf"
+            onCommand={onCommand}
+            queue={{ ...queue, next: undefined }}
+            onLater={onLater}
+            onFieldFocusRequest={onFieldFocusRequest}
+            menuPlacement="above"
+            onOpenUrl={(url) => void onCommand({ type: 'open-url', id: item.id, url })}
+          />
+        )}
       </div>
       {phase === 'sending' && (
-        <div ref={pillRef} className="pointer-events-auto absolute inset-x-0 bottom-0 flex h-14 items-center gap-[9px] pl-5 pr-3 text-[14px] text-text-tertiary opacity-0" role="status" {...hit}>
-          <SentCheck />
+        <div ref={pillRef} className="pointer-events-auto absolute inset-x-0 bottom-0 flex items-center justify-center gap-2.5 px-6 text-[16px] text-text-primary opacity-0" style={{ height: SENT_PILL }} role="status" {...hit}>
+          <Check className="h-[18px] w-[18px] shrink-0 text-status-success" strokeWidth={3.2} aria-hidden="true" />
           <span className="min-w-0 truncate">
-            <b className="font-semibold text-text-primary">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${item.source.agent}`}</b>
-            {' · back at work'}{item.answerSummary ? ` · ${item.answerSummary}` : ''}
+            <b className="font-semibold">{item.answeredOn ? `Answered on ${item.answeredOn}` : `Sent to ${shelfAgentName(item)}`}</b>
+            <span className="text-text-tertiary"> · back at work</span>
           </span>
-          <button type="button" tabIndex={-1} onClick={onUndo} className="ml-auto h-8 shrink-0 rounded-[10px] bg-surface-tertiary px-3 text-[13px] font-semibold text-text-primary hover:ring-1 hover:ring-inset hover:ring-border-primary">
+          <button type="button" tabIndex={-1} onClick={onUndo} className="ml-1.5 h-8 shrink-0 rounded-[10px] px-3 text-[15px] font-medium text-text-secondary ring-1 ring-inset ring-border-primary hover:bg-surface-hover hover:text-text-primary">
             Undo
           </button>
-          <UndoBar ms={Math.max(0, UNDO_MS - (Date.now() - sentAt))} className="bottom-1.5 left-5 right-5" />
         </div>
       )}
     </div>
@@ -499,7 +524,7 @@ function OpenCard({ item, phase, width, maxHeight, queue, onCommand, onLater, on
  */
 export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const [slots, setSlots] = useState<Slot[]>(() => nextSlots([], snapshot, Date.now()));
+  const [slots, setSlots] = useState<Slot[]>(() => nextSlots([], snapshot));
   const [openId, setOpenId] = useState<string | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
   const [sending, setSending] = useState<string | null>(null);
@@ -527,7 +552,7 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
   // Snapshots move the slots; a leaving slot fades, then goes once no card is in the way.
   useEffect(() => {
     setSlots((previous) => {
-      const next = nextSlots(previous, snapshot, Date.now());
+      const next = nextSlots(previous, snapshot);
       return sameSlots(previous, next) ? previous : next;
     });
   }, [snapshot]);
@@ -722,14 +747,20 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
   const items = new Map(snapshot.items.map((item) => [item.id, item]));
   const shown = slots.filter((slot) => items.has(slot.id));
   // Thumbnails share what is left of the window's width after the counter; what doesn't fit waits, counted.
-  const room = size.width - 2 * SIDE_ROOM - COUNTER_WIDTH - SLOT_GAP;
+  const room = size.width - 2 * (SIDE_ROOM + TRAY_PAD) - COUNTER_WIDTH - SLOT_GAP;
   const fits = Math.max(1, Math.floor((room + SLOT_GAP) / (THUMB_MIN + SLOT_GAP)));
   const visible = shown.slice(0, fits);
   const thumbWidth = Math.min(THUMB_MAX, Math.floor((room - SLOT_GAP * (visible.length - 1)) / Math.max(1, visible.length)));
   const openItem = openId ? items.get(openId) : undefined;
   const closingItem = closing ? items.get(closing) : undefined;
   const sendingItem = sending ? items.get(sending) : undefined;
-  const cardWidth = (item: NotifyItem) => Math.min(item.choices?.some((choice) => choice.image) ? 680 : 600, size.width - 2 * SIDE_ROOM - 20);
+  const cardWidth = (item: NotifyItem) => {
+    const pictures = item.choices?.filter((choice) => choice.image).length ?? 0;
+    const wanted = !shelfDrawsCard(item) ? 560 : pictures >= 3 ? 640 : pictures > 0 ? 600 : 520;
+    return Math.min(wanted, size.width - 2 * SIDE_ROOM - 20);
+  };
+  // The tray: one surface behind the counter and the thumbnails, sized to what it holds.
+  const trayWidth = COUNTER_WIDTH + visible.length * (thumbWidth + SLOT_GAP) + 2 * TRAY_PAD;
   const cardMax = size.height - SHELF_BOTTOM - SHELF_HEIGHT - CARD_GAP - 24;
   const shortcut = shortcutLabel(snapshot.settings.shortcut, isMac());
   const position = (id: string) => ({ index: Math.max(1, waiting.findIndex((slot) => slot.id === id) + 1), total: Math.max(1, waiting.length) });
@@ -764,11 +795,11 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
       onPointerOver={pointerOver}
       onPointerOut={pointerOut}
     >
+      {visible.length > 0 && <Tray width={trayWidth} tucked={tucked} />}
       {visible.length > 0 && (
         <div className="absolute inset-x-0 flex items-end justify-center" style={{ bottom: SHELF_BOTTOM, height: SHELF_HEIGHT, gap: SLOT_GAP }}>
           <Counter
             waiting={waiting.length}
-            sent={slots.filter((slot) => slot.state === 'sent').length}
             shortcut={shortcut}
             tucked={tucked}
             onClick={() => {
@@ -787,7 +818,7 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
                   item={item}
                   index={index + 1}
                   width={thumbWidth}
-                  open={slot.id === openId || slot.id === closing}
+                  open={slot.id === openId || slot.id === closing || slot.id === sending}
                   tucked={tucked}
                   onOpen={() => {
                     void takeKeys();
@@ -809,6 +840,25 @@ export function NotifyShelf({ snapshot }: { snapshot: NotifySnapshot }) {
   );
 }
 
+/** One surface behind the shelf's slots. It resizes with a scale on the shelf's spring, never a width animation. */
+function Tray({ width, tucked }: { width: number; tucked: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const last = useRef(width);
+  useLayoutEffect(() => {
+    const before = last.current;
+    last.current = width;
+    if (before === width || prefersReducedMotion()) return;
+    animate(ref.current, [{ transform: `scaleX(${before / width})` }, { transform: 'none' }], { duration: OPEN.duration, easing: OPEN.easing });
+  }, [width]);
+  return (
+    <div className="pointer-events-none absolute inset-x-0" style={{ bottom: SHELF_BOTTOM - TRAY_PAD, height: SHELF_HEIGHT + 2 * TRAY_PAD }} aria-hidden="true">
+      <div className="h-full" style={tuckStyle(tucked, 0)}>
+        <div ref={ref} {...paint(8)} className="mx-auto h-full rounded-[26px] bg-surface-secondary shadow-sm ring-1 ring-border-secondary" style={{ width }} />
+      </div>
+    </div>
+  );
+}
+
 function AllClear() {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -823,8 +873,9 @@ function AllClear() {
     <div
       ref={ref}
       role="status"
+      {...paint(8)}
       data-testid="shelf-all-clear"
-      className="absolute left-1/2 -ml-[70px] flex h-10 w-[140px] items-center justify-center gap-[9px] rounded-[20px] bg-surface-primary text-[14.5px] font-semibold shadow-card ring-1 ring-border-secondary"
+      className="absolute left-1/2 -ml-[92px] flex h-10 w-[184px] items-center justify-center gap-2 rounded-[20px] bg-surface-primary text-[15px] font-medium text-text-primary shadow-sm ring-1 ring-border-secondary"
       style={{ bottom: SHELF_BOTTOM }}
     >
       <SentCheck />

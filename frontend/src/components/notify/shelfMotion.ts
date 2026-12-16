@@ -26,12 +26,12 @@ export const OPEN = spring(30);
 export const COLLAPSE = spring(26);
 /** Shelf slots move one after another, this far apart. */
 export const SLOT_STAGGER_MS = 16;
-/** The Sent pill holds still this long, as in the clip. */
-export const SENT_HOLD_MS = 720;
-/** From the pill leaving to the next card starting to grow. */
-export const NEXT_CARD_MS = 480;
-/** Undo, as everywhere in Approvals. */
-export const UNDO_MS = 3_000;
+/** After Send, the emptied card holds its Sent line at full size this long, then folds onto it. */
+export const FOLD_DELAY_MS = 330;
+/** From the pick until the folded card goes back into its slot. */
+export const SENT_HOLD_MS = 1_100;
+/** From the folded card leaving to the next card starting to grow. */
+export const NEXT_CARD_MS = 360;
 /** Nothing happening for this long: the shelf sinks to its strip (D-48). */
 export const IDLE_MS = 5_000;
 /** The pointer rests on the strip this long before it expands, so passing to the Dock doesn't. */
@@ -39,7 +39,7 @@ export const EXPAND_DWELL_MS = 150;
 /** The idle shrink: slot by slot into the screen edge. */
 export const TUCK = { duration: 560, easing: 'cubic-bezier(.45,0,.2,1)', stagger: 24 } as const;
 /** All clear holds this long before it fades. */
-export const ALL_CLEAR_HOLD_MS = 1_600;
+export const ALL_CLEAR_HOLD_MS = 3_000;
 /** Reduced motion: every morph is a short crossfade. */
 export const CROSSFADE_MS = 120;
 

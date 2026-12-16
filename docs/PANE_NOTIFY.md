@@ -496,14 +496,23 @@ waiting approval over any app. It sits at the bottom center of the main screen
 (the one with the menu bar on macOS, the primary display on Windows and Linux)
 and stays there; it never follows the pointer.
 
-- **Small cards**: each approval is a small card with the agent, the headline
-  and its age. Click one and it grows into the full card. Options with
-  pictures (`image`) show the pictures as the options.
-- **Keys**: number keys pick, ↩ sends, ← and → switch cards, and Esc is
-  **Later**: the card closes and keeps waiting on the shelf, and the keyboard
-  goes back to your app. ✕ on the open card is Later too.
+- **Small cards**: each approval is a small card with its headline and age,
+  and a picture when its options have them. The number beside them counts
+  what waits. Click one and it grows into the full card.
+- **The card**: it shows the approval's headline and subhead (its `--headline`
+  and `--subhead`, else a shortened title and context), the options by letter,
+  one line about the picked option, and one button that names the pick: **Go
+  with B**. Options with pictures (`image`) show the pictures as the options.
+  **···** shows the full title, the context and the links. **Ask** and
+  **Note** take words for the agent, and **None of these** asks what to do
+  instead. A question with several parts, a lease or a secret shows the card
+  from Approvals.
+- **Keys**: a letter or its number picks (A or 1, B or 2), Y and N answer an
+  approval, ↩ sends, ← and → switch cards, and Esc is **Later**: the card
+  closes and keeps waiting on the shelf, and the keyboard goes back to your
+  app. ✕ on the open card is Later too.
 - **Sending**: the card folds into "Sent to <agent>" with **Undo** for 3
-  seconds before the agent gets it. ⌘Z (Ctrl+Z on Windows and Linux) undoes the
+  seconds before the agent gets it, then goes back into its small card. ⌘Z (Ctrl+Z on Windows and Linux) undoes the
   last one.
 - **Resting**: after 5 seconds with nothing happening, the shelf shrinks to a
   thin strip. Resting the pointer on it, a new approval or the shortcut
