@@ -8,7 +8,7 @@ import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
 import { switchMark } from '../../../shared/switchMarks';
 import { useAllMachinesStore } from '../stores/allMachinesStore';
 import { machineMirrorApi, useMachineMirrorStore } from '../stores/machineMirrorStore';
-import { heldRemoteChat, remoteChatClient, showFullRemoteChat, remoteSessionKey, useRemoteSessionView, type RemoteSessionEntry, type RemoteSessionTarget } from '../stores/remoteSessionView';
+import { heldRemoteChat, remoteChatClient, showFullRemoteChat, shownRemoteChat, remoteSessionKey, useRemoteSessionView, type RemoteSessionEntry, type RemoteSessionTarget } from '../stores/remoteSessionView';
 import { clickEngages, dismissKept, engageKey, engageRemoteSession, holdRemoteText, keptEngage, useRemoteEngage, type EngageCause, type HeldText } from '../services/remoteEngage';
 import type { MachineMirrorListing, MachineMirrorSync } from '../../../shared/types/machineMirror';
 import type { MachineState } from '../../../shared/types/machineConnections';
@@ -94,8 +94,8 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
     viewer.setStartOnRead(false);
     // Left, it keeps nothing and pushes none of this computer's kept chats out; the next visit paints the mirror's window.
     viewer.setKeepOnClose(false);
-    viewer.prime(firstPaintWindow(chat), performance.now());
-  }, [client, chat]);
+    viewer.prime(firstPaintWindow(shownRemoteChat(machineId, entry) ?? chat), performance.now());
+  }, [client, chat, machineId, entry]);
   const panelId = chat?.panelId;
   useEffect(() => {
     if (!panelId || held) return undefined;

@@ -19,6 +19,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Autopilot's state and its documents; nothing on the host changes.
   'autopilot:snapshot',
   'autopilot:read-doc',
+  'autopilot:doc-preview',
   // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
   'runpane:update:progress',
@@ -29,8 +30,9 @@ export const REMOTE_READ_CHANNELS = new Set([
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
-  // A machine's usage report (Usage & Limits, the leaderboard); nothing on the host changes.
+  // A machine's usage (Usage & Limits, the leaderboard); nothing on the host changes.
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   // A device tab's screen, controls, log and frame rate: a remote tab reads them twice a second;
   // a frame is too large to keep as a write's answer, and nothing on the host changes.
   'devices:frame',
@@ -64,6 +66,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:list',
   'orchestration-sessions:get',
   'orchestration-sessions:overview',
+  // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
+  'orchestration-sessions:files',
   'orchestration-sessions:runtimes',
   'orchestration-sessions:archive-preview',
   // Host snapshots: reads only, creates no tab and starts no agent.

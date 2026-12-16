@@ -14,7 +14,7 @@ import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { forwardedKeydownInit, type ForwardedKey } from '../../shared/utils/forwardedKey';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
   type WindowControlsOverlayColors,
@@ -60,7 +60,7 @@ import type {
   OrchestrationSessionCreateInput,
   OrchestrationSessionArchiveSelection,
   OrchestrationSessionSelector,
-  OrchestrationSessionProfileSwitchRequest,
+  OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest,
   SessionActivity,
   OrchestrationSessionUpdateInput,
 } from '../../shared/types/orchestrationSession';
@@ -245,13 +245,16 @@ const DOM_EVENT_CHANNELS = [
   'browser-panel:agent-cursor',
   // A browser tab's page took keyboard focus (a click inside it never reaches this DOM).
   'browser-panel:page-focused',
-  // Escape pressed in a browser tab's page while its Pane find bar is open.
+  // Escape pressed in a page (a browser tab's, an approval's) while the Pane find bar searching it is open.
   'browser-panel:find-escape',
   'browser-panel:file-refused',
   // A line under a browser tab's address bar: an app link to confirm, a sign-in sent out, a download.
   BROWSER_TAB_NOTICE_CHANNEL,
   // View live from a browser tab's page menu.
   BROWSER_VIEW_LIVE_CHANNEL,
+  // A browser tab's zoom changed, and a zoom key meant for its page.
+  BROWSER_PAGE_ZOOM_CHANNEL,
+  BROWSER_PAGE_ZOOM_KEY_CHANNEL,
   // A docs page's link that opens a new window.
   'docs:open-link',
 ];
@@ -583,7 +586,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
     switchProfile: (selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:switch-profile', selector, request),
-    reloadProfile: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector),
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: OrchestrationSessionProfileReloadRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector, request),
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:associate', selector, association),
     detach: (selector: OrchestrationSessionSelector, paneId?: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:detach', selector, paneId),
     overview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:overview', selector),
@@ -612,7 +615,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     join: (): Promise<IPCResponse> => invokeIpc('leaderboard:join'),
     leave: (): Promise<IPCResponse> => invokeIpc('leaderboard:leave'),
     sendNow: (): Promise<IPCResponse> => invokeIpc('leaderboard:send-now'),
-    fetch: (): Promise<IPCResponse> => invokeIpc('leaderboard:fetch'),
+    fetch: (window?: '7d' | '30d'): Promise<IPCResponse> => invokeIpc('leaderboard:fetch', window),
   },
 
   // Image export (save-to-file / OS share sheet)
@@ -992,6 +995,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),
     onSessionDeleted: on<[session: Pick<Session, 'id'>]>('session:deleted'),
     onSessionsLoaded: on<[sessions: Session[]]>('sessions:loaded'),
+    onSessionFilesChanged: on<[data: { sessionId: string; paths: string[] | null }]>('session:files-changed'),
     onGitStatusUpdated: on<[data: GitStatusUpdateData]>('git-status-updated'),
     onGitStatusLoading: on<[data: { sessionId: string }]>('git-status-loading'),
     onSessionOutput: on<[output: SessionOutputData]>('session:output'),
@@ -1000,7 +1004,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSessionOutputAvailable: on<[info: { sessionId: string; hasNewOutput: boolean }]>('session:output-available'),
     onOrchestrationSessionsChanged: on<[change: { sessionId: string; kind: string; selectionChanged?: boolean }]>('orchestration-sessions:changed'),
     onOrchestrationSessionActivity: on<[activity: SessionActivity]>('orchestration-sessions:activity'),
-    onOrchestrationSessionsOverviewUpdated: on<[change: { panelId: string; sessionId?: string; state: string }]>('orchestration-sessions:overview-updated'),
+    onOrchestrationSessionsOverviewUpdated: on<[change: { sessionId?: string; panelId?: string; state?: string }]>('orchestration-sessions:overview-updated'),
     
     // Project events
     onProjectUpdated: on<[project: Project]>('project:updated'),

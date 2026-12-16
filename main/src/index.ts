@@ -7,6 +7,8 @@ import './scriptLaunch';
 import './asarGuard';
 import { getChatTabManager } from './services/chatTabs';
 import { syntheticInputInFlight } from './services/browser/pageDriver';
+import { pageZoomer } from './services/browser/pageZoom';
+import type { ZoomStep } from '../../shared/utils/zoomSteps';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
 import { acknowledgeUpdateQuiescence } from './services/updateShutdown';
 
@@ -89,6 +91,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  pageZoomForInput,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
   isWindowCloseInput,
@@ -172,7 +175,7 @@ import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignI
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
@@ -194,6 +197,10 @@ function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
 
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
+/** Pages shown inside one of Pane's find surfaces (an approval's linked page): Pane's find keys are Pane's there. */
+const paneFindWebviews = new Set<number>();
+/** The browser tab with focus in Pane's window but not in its page (its toolbar, find bar or streamed page): the zoom keys are its. */
+let focusedBrowserTab: string | undefined;
 
 let devToolsHandlersRegistered = false;
 let appearanceConfigSyncRegistered = false;
@@ -718,14 +725,16 @@ async function createWindow() {
     wvContents.setBackgroundThrottling(true);
     // One cleanup per guest, however many times its find bar opens and closes.
     const guestId = wvContents.id;
-    wvContents.once('destroyed', () => findActiveWebviews.delete(guestId));
+    wvContents.once('destroyed', () => { findActiveWebviews.delete(guestId); paneFindWebviews.delete(guestId); });
 
     // Forward Pane's hotkeys from webview to renderer (see webviewKeyForwarding.ts).
     // Webviews are separate processes — keyboard events inside them never reach
     // the renderer's window listener where the hotkey system lives. Pane's find
     // keys (Cmd/Ctrl+F, Cmd/Ctrl+G, Shift+Cmd/Ctrl+G) are taken from browser
-    // tabs only, and Escape only while that tab's find bar is open; the Docs
-    // dialog webview and every other key stay with the page.
+    // tabs and from pages inside a Pane find surface (an approval's pages, which
+    // the renderer names with browser-panel:set-pane-find), and Escape
+    // only while the find bar searching that page is open; every other key
+    // stays with the page.
     // A page keeps the first step of a two-step key (⌘K is many sites' search);
     // this remembers it so ⌘K ⌘M still reaches Pane (D-250).
     // Clicks inside a page never reach Pane's DOM, so the split it sits in
@@ -735,6 +744,16 @@ async function createWindow() {
       if (context) mainWindow?.webContents.send('browser-panel:page-focused', { panelId: context.panelId });
     });
     const keySequence = createWebviewSequenceState();
+    const zoomer = pageZoomer(wvContents);
+    zoomer.onChange(zoom => {
+      const context = webviewContextMap.get(wvContents.id);
+      if (context) mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_CHANNEL, { panelId: context.panelId, zoom });
+    });
+    wvContents.on('input-event', (_event, input) => {
+      if (input.type !== 'mouseWheel' || !input.modifiers?.includes('control')) return;
+      if (!webviewContextMap.has(wvContents.id) || syntheticInputInFlight(wvContents.id)) return;
+      void zoomer.personPinched().catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+    });
     wvContents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
       // An agent's keys belong to the page: Meta+W from browser_press never closes a Pane tab.
@@ -743,10 +762,18 @@ async function createWindow() {
       const forwarded = webviewKeysToForward(input, {
         config: configManager.getConfig(),
         isBrowserTab,
-        findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
+        // An approval's linked page or web page: Pane's find searches it. Any other page keeps its keys.
+        paneFind: isBrowserTab || paneFindWebviews.has(wvContents.id),
+        findActive: findActiveWebviews.has(wvContents.id),
       }, keySequence);
       if (forwarded.length === 0) {
-        // ⌘= / ⌘- / ⌘⇧0 in a page zoom Pane's window, not the page (T-125).
+        // ⌘= / ⌘- / ⌘⇧0 zoom a browser tab's page, and from any other page (the docs dialog's) Pane's window.
+        const pageZoom = isBrowserTab ? pageZoomForInput(input, configManager.getConfig()) : null;
+        if (pageZoom) {
+          event.preventDefault();
+          void zoomer.step(pageZoom).catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+          return;
+        }
         const zoom = appZoomForInput(input, configManager.getConfig());
         if (zoom && mainWindow && !mainWindow.isDestroyed()) {
           event.preventDefault();
@@ -759,7 +786,8 @@ async function createWindow() {
       if (input.key === 'Escape') {
         // Names the tab, since focus in Pane's window may be anywhere while the page has it.
         const context = webviewContextMap.get(wvContents.id);
-        if (context) mainWindow?.webContents.send('browser-panel:find-escape', { panelId: context.panelId });
+        // A browser tab is named by its tab; an approval's page by its guest, which its surface searches.
+        mainWindow?.webContents.send('browser-panel:find-escape', context ? { panelId: context.panelId } : { webContentsId: wvContents.id });
         return;
       }
       for (const press of forwarded) {
@@ -826,11 +854,33 @@ async function createWindow() {
       return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : 'Pane could not open the app' };
     }
   });
+  ipcMain.handle('browser-panel:set-pane-find', (_, wcId: number) => {
+    // The guest's 'destroyed' handler (did-attach-webview) removes it when it goes.
+    const guest = webContents.fromId(wcId);
+    if (guest && !guest.isDestroyed()) paneFindWebviews.add(wcId);
+    return { success: true };
+  });
   ipcMain.handle('browser-panel:set-find-active', (_, wcId: number, active: boolean) => {
     // The guest's 'destroyed' handler (did-attach-webview) removes it when it goes.
     const guest = webContents.fromId(wcId);
     if (active && guest && !guest.isDestroyed()) findActiveWebviews.add(wcId);
     else findActiveWebviews.delete(wcId);
+    return { success: true };
+  });
+  ipcMain.handle('browser-panel:zoom', async (_, wcId: number, step: ZoomStep) => {
+    const guest = webviewContextMap.has(wcId) ? webContents.fromId(wcId) : undefined;
+    if (!guest || guest.isDestroyed()) return { success: false, error: 'The page is not open yet' };
+    try {
+      await pageZoomer(guest).step(step);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Pane could not zoom the page' };
+    }
+  });
+  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom keys.
+  ipcMain.handle('browser-panel:set-focused', (_, panelId: string, focused: boolean) => {
+    if (focused) focusedBrowserTab = panelId;
+    else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
     return { success: true };
   });
   ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
@@ -867,6 +917,8 @@ async function createWindow() {
   // re-emit the key as a DOM keydown via IPC so the renderer's hotkey system sees it.
   // View › Zoom's keys are answered here too, on this window (appZoomForInput).
   const menuKeys = createMenuKeyState();
+  // A reloaded window has no focus until its tabs report it again.
+  mainWindow.webContents.on('did-finish-load', () => { focusedBrowserTab = undefined; });
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const config = configManager.getConfig();
     const shortcutsOn = areKeyboardShortcutsEnabled(config);
@@ -881,6 +933,12 @@ async function createWindow() {
         shiftKey: input.shift,
         altKey: input.alt,
       });
+      return;
+    }
+    const pageZoom = focusedBrowserTab ? pageZoomForInput(input, config) : null;
+    if (pageZoom) {
+      event.preventDefault();
+      mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_KEY_CHANNEL, { panelId: focusedBrowserTab, step: pageZoom });
       return;
     }
     // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
@@ -1300,6 +1358,7 @@ async function initializeServices() {
 
   leaderboardService = new LeaderboardService(configManager);
   registerLeaderboardHandlers(ipcMain, leaderboardService);
+  usageManager.onScanComplete(() => { void leaderboardService.submitAfterScan(); });
 
   // One connection per saved machine, shared by key sharing and All machines; started with key sharing.
   const { commandRegistry } = paneDaemonHost;
@@ -1739,11 +1798,9 @@ if (launchRemoteSetup) {
   // Index agent CLI transcripts for the usage page. Read-only, and deferred so
   // a first pass over a large ~/.claude never delays window creation.
   setTimeout(() => {
-    void usageManager.start()
-      .then(() => leaderboardService.submitOnAppOpen())
-      .catch(error => {
-        console.warn('[Usage] Failed to start transcript indexing:', error);
-      });
+    void usageManager.start().catch(error => {
+      console.warn('[Usage] Failed to start transcript indexing:', error);
+    });
   }, 8000);
 
     app.on('activate', () => {
@@ -1940,9 +1997,10 @@ if (launchRemoteSetup) {
         const sessionDurationSeconds = Math.floor((Date.now() - appStartTime) / 1000);
 
         const { net } = await import('electron');
-        await net.fetch(`${host}/capture/`, {
+        const response = await net.fetch(`${host}/capture/`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(1_500),
           body: JSON.stringify({
             api_key: apiKey,
             event: 'app_closed',
@@ -1964,6 +2022,7 @@ if (launchRemoteSetup) {
             timestamp: new Date().toISOString(),
           }),
         });
+        await response.body?.cancel().catch(() => undefined);
       } catch (error) {
         console.error('[Analytics] Failed to track app_closed event:', error);
       }

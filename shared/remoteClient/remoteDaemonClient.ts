@@ -32,7 +32,7 @@ interface RemoteByteStreamReader {
 export interface RemoteFetchResponse {
   ok: boolean;
   status: number;
-  body: { getReader(): RemoteByteStreamReader } | null;
+  body: { getReader(): RemoteByteStreamReader; cancel?(): Promise<void> } | null;
   json(): Promise<JsonValue>;
 }
 
@@ -156,7 +156,10 @@ const invokeResponseSchema = boundary.union(
 );
 
 const HEALTH_CHECK_ATTEMPTS = 5;
-const REQUEST_RETRY_DELAY_MS = 2_000;
+const HEALTH_CHECK_ATTEMPT_TIMEOUT_MS = 8_000;
+const PERMANENT_HEALTH_STATUSES = new Set([400, 404, 405, 410]);
+/** Default per-attempt deadline for streamless bookkeeping channels so unreachable hosts never hang sign-out or background tasks. */
+const STREAMLESS_ATTEMPT_TIMEOUT_MS = 15_000;
 /** A request safe to repeat keeps retrying as long as an outage may last. */
 const REQUEST_RETRY_BUDGET_MS = 300_000;
 /** A restore that has not finished by then is treated as a broken connection. */
@@ -348,6 +351,7 @@ export class RemoteDaemonClient {
       const attempt = abortSignalAny([probes.signal], this.schedule, WAKE_PROBE_TIMEOUT_MS);
       const sentAt = Date.now();
       this.fetch(this.endpoint('health'), { signal: attempt.signal, cache: 'no-store' }).then(response => {
+        cancelResponseBody(response);
         if (!live() || !response.ok) return;
         probes.abort();
         this.noteWakeAnswer();
@@ -425,7 +429,10 @@ export class RemoteDaemonClient {
     }
   }
 
-  async invoke<T = unknown>(channel: string, args: unknown[] = []): Promise<T> {
+  async invoke<T = unknown>(channel: string, args: unknown[] = [], options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<T> {
+    if (options?.timeoutMs !== undefined || options?.signal !== undefined) {
+      return this.invokeRequest<T>(channel, args, options.signal, options.timeoutMs);
+    }
     // SAFETY: The named IPC/API channel contract establishes this response payload type.
     return this.inputQueue.invoke(channel, args) as Promise<T>;
   }
@@ -461,10 +468,12 @@ export class RemoteDaemonClient {
     const stream = this.streamController;
     const signal = inputSignal ?? connection?.signal;
     const retryableRead = REMOTE_READ_CHANNELS.has(channel);
+    const streamless = REMOTE_STREAMLESS_CHANNELS.has(channel);
     const deadlinedRead = retryableRead && !BILLED_READS.has(channel);
     // Reads and de-duplicated writes retry with backoff; heartbeats, not their failures, decide liveness.
     // A timed read is sent once: its caller polls again.
     const retries = attemptTimeoutMs === undefined && (retryableRead || deduplicated || requestId !== undefined);
+    const effectiveAttemptTimeoutMs = attemptTimeoutMs ?? (streamless ? STREAMLESS_ATTEMPT_TIMEOUT_MS : undefined);
     let timedOut = false;
     /** The deadline the last read attempt ran out of, or 0. */
     let readDeadlineMs = 0;
@@ -480,8 +489,8 @@ export class RemoteDaemonClient {
             break;
           }
           attemptSignal = abortSignalAny([signal, this.resendAttempts.signal], this.schedule, RESENT_WRITE_ATTEMPT_TIMEOUT_MS);
-        } else if (attemptTimeoutMs !== undefined) {
-          attemptSignal = abortSignalAny([signal], this.schedule, attemptTimeoutMs);
+        } else if (effectiveAttemptTimeoutMs !== undefined) {
+          attemptSignal = abortSignalAny([signal], this.schedule, effectiveAttemptTimeoutMs);
         } else if (deadlinedRead) {
           attemptSignal = abortSignalAny([signal], this.schedule, Math.min(READ_ATTEMPT_TIMEOUT_MS * 2 ** attempt, READ_ATTEMPT_TIMEOUT_MAX_MS));
         }
@@ -542,7 +551,7 @@ export class RemoteDaemonClient {
         }
         lastError = error instanceof Error ? error : new Error('Remote request failed');
         lostInTransit = true;
-        timedOut = attemptTimeoutMs !== undefined && attemptSignal.signal?.aborted === true;
+        timedOut = effectiveAttemptTimeoutMs !== undefined && attemptSignal.signal?.aborted === true;
         readDeadlineMs = deadlinedRead && attemptSignal.signal?.aborted === true
           ? Math.min(READ_ATTEMPT_TIMEOUT_MS * 2 ** attempt, READ_ATTEMPT_TIMEOUT_MAX_MS)
           : 0;
@@ -560,10 +569,18 @@ export class RemoteDaemonClient {
       this.noteFailedRequest(lastError?.message ?? 'no response');
     }
     if (timedOut || readDeadlineMs > 0) {
-      throw new PaneError(
-        'ERR_REMOTE_READ_TIMEOUT',
-        `${this.profile.label} did not answer within ${Math.round((attemptTimeoutMs ?? readDeadlineMs) / 1000)} s. Nothing changed there.`,
-        'Check that Pane is open on it and that this device can reach it; the next refresh tries again.',
+      const timeoutSeconds = Math.round((effectiveAttemptTimeoutMs ?? readDeadlineMs) / 1000);
+      if (retryableRead) {
+        throw new PaneError(
+          'ERR_REMOTE_READ_TIMEOUT',
+          `${this.profile.label} did not answer within ${timeoutSeconds} s. Nothing changed there.`,
+          'Check that Pane is open on it and that this device can reach it; the next refresh tries again.',
+        );
+      }
+      throw new RemoteUnconfirmedResultError(
+        `Delivery unknown: ${this.profile.label} did not answer within ${timeoutSeconds} s. ` +
+        'The request may have reached the host, but its result could not be confirmed. ' +
+        'Check the current state before trying again.',
       );
     }
     if (requestId !== undefined) {
@@ -598,22 +615,29 @@ export class RemoteDaemonClient {
   private async checkHealth(signal: AbortSignal): Promise<void> {
     let lastError: Error | null = null;
     for (let attempt = 1; attempt <= HEALTH_CHECK_ATTEMPTS; attempt += 1) {
+      const attemptSignal = abortSignalAny([signal], this.schedule, HEALTH_CHECK_ATTEMPT_TIMEOUT_MS);
       try {
-        const response = await this.fetch(this.endpoint('health'), { signal, cache: 'no-store' });
+        const response = await this.fetch(this.endpoint('health'), { signal: attemptSignal.signal, cache: 'no-store' });
+        cancelResponseBody(response);
         if (isAuthFailureResponse(response.status)) throw new RemoteAuthError(getRemoteAuthFailureMessage());
         if (response.ok) {
           return;
         }
+        if (PERMANENT_HEALTH_STATUSES.has(response.status)) {
+          throw new RemoteRequestError(`Remote health check failed with ${response.status}`, response.status, null);
+        }
         lastError = new Error(`Remote health check failed with ${response.status}`);
       } catch (error) {
-        if (signal.aborted || error instanceof RemoteAuthError) {
+        if (signal.aborted || error instanceof RemoteAuthError || error instanceof RemoteRequestError) {
           throw error;
         }
         lastError = error instanceof Error ? error : new Error('Remote health check failed');
+      } finally {
+        attemptSignal.done();
       }
 
       if (attempt < HEALTH_CHECK_ATTEMPTS) {
-        await delay(this.schedule, REQUEST_RETRY_DELAY_MS * attempt, signal);
+        await delay(this.schedule, backoffDelayMs(attempt - 1), signal);
       }
     }
 
@@ -928,6 +952,10 @@ function abortSignalAny(signals: Array<AbortSignal | undefined>, schedule: Remot
       for (const signal of live) signal.removeEventListener('abort', abort);
     },
   };
+}
+
+function cancelResponseBody(response: RemoteFetchResponse): void {
+  void response.body?.cancel?.().catch(() => undefined);
 }
 
 function isRetryableResponse(status: number): boolean {

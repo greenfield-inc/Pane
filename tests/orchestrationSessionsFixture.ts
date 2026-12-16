@@ -6,6 +6,7 @@ import { installElectronApiMock, type ElectronApiMockOptions } from './electronA
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
+import type { OrchestrationPanePr, OrchestrationSessionOverview } from '../shared/types/orchestrationSession';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
 export type UiAssociationFixture = {
@@ -31,7 +32,13 @@ export type UiPaneOverviewFixture = {
     state: string;
     hasUncommittedChanges?: boolean;
   };
+  pr?: OrchestrationPanePr;
+  report?: OrchestrationSessionOverview['panes'][number]['report'];
+  machine?: OrchestrationSessionOverview['panes'][number]['machine'];
 };
+
+/** What the live board reads beside a Session's Panes. */
+export type UiOverviewFacts = Partial<Pick<OrchestrationSessionOverview, 'activity' | 'previousOpenedAt' | 'statusFile'>>;
 
 export type UiSessionFixture = {
   runtime?: 'windows' | 'wsl';
@@ -78,6 +85,7 @@ export type SessionFixtureOptions = {
   listDelayMs?: number;
   getDelayMs?: number;
   overviewPanes?: Record<string, UiPaneOverviewFixture[]>;
+  overviewFacts?: Record<string, UiOverviewFacts>;
   defaultOrchestratorAgent?: UiSessionFixture['agent'];
   initialConfig?: JsonObject;
   rememberPaneLayouts?: boolean;
@@ -87,8 +95,7 @@ export type SessionFixtureOptions = {
   initialLayout?: JsonObject;
   /** Machines for All machines (T-45): the other machines, their reads, and this computer's name. */
   machines?: Pick<NonNullable<Parameters<typeof installElectronApiMock>[1]>, 'initialPreferences' | 'machineConnections' | 'workspaceAccess' | 'platform' | 'machineRunAnswers'>;
-  /** To-dos and saved machines, for a Session whose to-dos meet another machine's (T-51). */
-  todos?: ElectronApiMockOptions['todos'];
+  /** Saved machines, for a Session that meets another machine's. */
   machineConnections?: ElectronApiMockOptions['machineConnections'];
   computers?: ElectronApiMockOptions['computers'];
   /** The host's Session activity baseline (orchestration-sessions:activity-list); absent, the host has none. */
@@ -180,8 +187,7 @@ export async function installSessionsFixture(
   fixtureOptions: SessionFixtureOptions = {},
 ): Promise<void> {
   await installElectronApiMock(page, {
-    // Session layouts as they are with To-dos on (T-39); a spec that checks To-dos off passes todosEnabled: false.
-    initialConfig: { defaultOrchestratorAgent: fixtureOptions.defaultOrchestratorAgent ?? 'claude', todosEnabled: true, ...fixtureOptions.initialConfig },
+    initialConfig: { defaultOrchestratorAgent: fixtureOptions.defaultOrchestratorAgent ?? 'claude', ...fixtureOptions.initialConfig },
     initialProjects: fixtureOptions.projects ?? [{ id: 1, name: 'Pane fixtures', path: '/tmp/pane-fixtures', active: true }],
     activeProjectId: fixtureOptions.activeProjectId,
     initialSessions: paneSessions,
@@ -190,14 +196,13 @@ export async function installSessionsFixture(
     notifySnapshot: fixtureOptions.notifySnapshot,
     initialPanels: fixtureOptions.initialPanels,
     initialLayout: fixtureOptions.initialLayout,
-    todos: fixtureOptions.todos,
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,
     agentFarmProfiles: fixtureOptions.agentFarmProfiles,
     profileEditor: fixtureOptions.profileEditor,
     ...fixtureOptions.machines,
   });
-  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, distributions, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; distributions: string[]; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
+  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
     type SessionRecord = UiSessionFixture;
     type Selector = { sessionId?: string; name?: string };
     type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume'>> & { expectedRevision?: number };
@@ -528,7 +533,7 @@ export async function installSessionsFixture(
       overview: async (selector: Selector) => {
         const record = find(selector);
         overviewCalls += 1;
-        return success({ session: clone(record), status: 'unassociated', panes: clone(overviewPanes[record.id] ?? []), activity: clone(record.activity), refreshedAt: new Date().toISOString() });
+        return success({ session: clone(record), status: 'unassociated', panes: clone(overviewPanes[record.id] ?? []), activity: clone(record.activity), refreshedAt: new Date().toISOString(), ...clone(overviewFacts[record.id] ?? {}) });
       },
     };
 
@@ -580,7 +585,7 @@ export async function installSessionsFixture(
         selectedSessionId = sessions.find(session => !session.archived)?.id;
       },
     });
-  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, distributions: fixtureOptions.distributions ?? [], sessionActivity: fixtureOptions.sessionActivity ?? null });
+  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], sessionActivity: fixtureOptions.sessionActivity ?? null });
 }
 
 export async function dismissStartupDialogs(page: Page): Promise<void> {

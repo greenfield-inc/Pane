@@ -4,6 +4,7 @@ import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHi
 
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
+import { WATCH_OPEN } from '@/features/watch/watchAnswers';
 
 import { buildHoldMenu, type OpenedPane } from './holdMenu';
 import { versionedValue, WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetLive, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
@@ -162,6 +163,7 @@ function choiceButton(choice: { label: string }, recommended: boolean): WidgetQu
 /**
  * Every answer one tap can give, for the watch app (`options` in widgetSnapshot.ts). A choice the
  * asker marked as recommended comes first; nothing says an unmarked first choice is preferred.
+ * A choice that needs the person's words is left out: it is answered on the card.
  */
 export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
   // An agent's own prompt (allow this command?) is never one tap: what is being allowed is in
@@ -171,12 +173,19 @@ export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
     return [{ label: 'Approve', value: 'approve', recommended: true }, { label: 'Deny', value: 'deny' }];
   }
   if (item.ui === 'options' && !item.questions) {
-    const choices = item.choices ?? [];
+    const choices = (item.choices ?? []).filter(choice => !choice.needsText);
     const marked = choices.filter(choice => choice.recommended);
     const preferred = marked.length === 1 ? marked[0] : undefined;
     return [...choices.filter(choice => choice === preferred), ...choices.filter(choice => choice !== preferred)].map(choice => choiceButton(choice, choice === preferred));
   }
   return [];
+}
+
+/** The watch's buttons: the one-tap answers and, when an option needs the person's words, the card on the iPhone for it. */
+function watchOptions(item: Answerable, versioned: (answer: WidgetQuickAnswer) => WidgetQuickAnswer): WidgetQuickAnswer[] {
+  const answers = oneTapAnswers(item).map(versioned);
+  // With no answers at all the watch draws this button itself.
+  return answers.length > 0 && item.choices?.some(choice => choice.needsText) ? [...answers, { label: 'Open on iPhone', value: WATCH_OPEN }] : answers;
 }
 
 /** The two one-tap answers the card offers, or none (`quick` in widgetSnapshot.ts says when). */
@@ -189,7 +198,7 @@ export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
   }
   if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
     const [first, second] = item.choices;
-    if (!first || !second) return [];
+    if (!first || !second || first.needsText || second.needsText) return [];
     // Only a choice the asker marked is filled, and it goes last, on the right. Nothing says the
     // first choice is the one to prefer.
     if (first.recommended && !second.recommended) return [choiceButton(second, false), choiceButton(first, true)];
@@ -230,7 +239,7 @@ function question(row: WaitingRow, reachable: boolean): WidgetQuestion {
     at: row.at,
     choices: (item.choices ?? []).map(choice => choice.label).slice(0, 3),
     quick,
-    options: oneTapAnswers(item).map(versioned),
+    options: watchOptions(item, versioned),
     reply: item.ui === 'ask',
     headline,
     subhead: small.subhead ? cutAtWord(small.subhead.text, COMPACT_SUBHEAD_MAX) : null,

@@ -4,6 +4,7 @@ import type { SessionManager } from './sessionManager';
 import type { WorkspaceJournal } from './workspaceJournal';
 import type { Logger } from '../utils/logger';
 import type { RunpaneWorkspaceEntry } from '../../../shared/types/runpaneOrchestration';
+import type { OrchestrationPanePr, OrchestrationPrChecks } from '../../../shared/types/orchestrationSession';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError } from '../../../shared/paneError';
 import { GithubWatchClient, GithubWatchError, githubPrKey, type GithubPrDetails, type GithubPrTarget } from './githubWatchClient';
@@ -22,6 +23,9 @@ const baselineSchema = boundary.object({
   feedbackComplete: boundary.optional(boundary.boolean),
   base: boundary.optional(boundary.string), baseExists: boundary.optional(boundary.boolean),
   comments: boundary.array(boundary.string), reviews: boundary.array(boundary.string),
+  // Read by the live board. Absent in a baseline written before it, until the next full read.
+  checks: boundary.optional(boundary.enumeration('passed', 'failed', 'pending')),
+  createdAt: boundary.optional(boundary.string), closedAt: boundary.optional(boundary.string),
 });
 const recordSchema = boundary.object({
   paneId: boundary.string, target: targetSchema, explicit: boundary.boolean,
@@ -45,6 +49,8 @@ interface Options {
   intervalMs?: number;
   random?: () => number;
   now?: () => number;
+  /** A Pane's pull request, its state or its checks changed. */
+  onPullRequest?: (paneId: string) => void;
 }
 
 function parseGithubPrUrl(value: string): GithubPrTarget {
@@ -116,6 +122,29 @@ export class SessionPrMonitor {
 
   list(paneId?: string): WatchRecord[] {
     return [...this.records.values()].filter(record => !paneId || record.paneId === paneId).map(record => structuredClone(record));
+  }
+
+  /**
+   * The Pane's own pull request for the live board: the open one, else the newest, as last read. One it
+   * was only told to watch counts when it is its branch's: another Pane's merging is not this work done.
+   * Until the branch's is read (a cold cache), an open one counts, which can't mark the work done.
+   */
+  pullRequestOf(paneId: string): OrchestrationPanePr | undefined {
+    const cached = this.options.gitStatus.getCachedStatus(paneId);
+    const branchUrl = cached?.status.prUrl;
+    const own = branchUrl ? key(paneId, parseGithubPrUrl(branchUrl)) : undefined;
+    const [record] = [...this.records].filter(([identity, candidate]) => candidate.paneId === paneId && (!candidate.explicit || identity === own || (!cached && prStateOf(candidate) === 'open'))).map(([, candidate]) => candidate).sort((left, right) =>
+      Number(prStateOf(right) === 'open') - Number(prStateOf(left) === 'open')
+      || right.target.number - left.target.number);
+    if (!record) return undefined;
+    const { target, baseline } = record;
+    const checks = baseline?.checks ?? (baseline?.passed ? 'passed' : baseline?.failed.length ? 'failed' : undefined);
+    return {
+      number: target.number, url: `https://${target.host}/${target.owner}/${target.repo}/pull/${target.number}`, state: prStateOf(record),
+      ...(checks && { checks }),
+      ...(baseline?.createdAt && { openedAt: baseline.createdAt }),
+      ...(baseline?.closedAt && { endedAt: baseline.closedAt }),
+    };
   }
 
   start(): void { if (this.stopped) { this.stopped = false; this.schedule(0); } }
@@ -213,10 +242,15 @@ export class SessionPrMonitor {
       : Boolean(check.conclusion && failedConclusions.has(check.conclusion))).map(check => check.name ?? check.context ?? 'check'))].sort();
     const required = pr.checks.filter(check => check.isRequired);
     const relevant = required.length ? required : pr.checks;
+    const green = (check: GithubPrDetails['checks'][number]) => check.__typename === 'StatusContext' ? check.state === 'SUCCESS'
+      : check.status === 'COMPLETED' && ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(check.conclusion ?? '');
     const passed = pr.complete && pr.feedbackComplete && relevant.length > 0 && ['CLEAN', 'UNSTABLE'].includes(pr.mergeStateStatus)
-      && relevant.every(check => check.__typename === 'StatusContext' ? check.state === 'SUCCESS'
-        : check.status === 'COMPLETED' && ['SUCCESS', 'NEUTRAL', 'SKIPPED'].includes(check.conclusion ?? ''));
+      && relevant.every(green);
     if (record.explicit && !record.head) record.head = pr.headRefOid;
+    // Unlike `passed`, which also says the PR can merge: a draft's checks pass too.
+    // None reported says nothing: they may not have started, or the repo has none.
+    const checks: OrchestrationPrChecks | undefined = relevant.length === 0 ? undefined : relevant.some(check => failures.includes(check.name ?? check.context ?? 'check')) ? 'failed'
+      : pr.complete && relevant.every(green) ? 'passed' : 'pending';
     const events: Event[] = [];
     const event = (kind: Event['kind'], reason?: string): Event => ({ ...this.event(record, kind, reason), pr: { number: pr.number, url: pr.url, headOid: pr.headRefOid } });
     if (record.unavailable) events.push(event('github.recovered', 'GitHub reads resumed.'));
@@ -259,9 +293,10 @@ export class SessionPrMonitor {
     }
     record.baseline = { state: pr.state, head: pr.headRefOid, mergeable: pr.mergeable === 'UNKNOWN' ? previous?.mergeable ?? 'UNKNOWN' : pr.mergeable,
       failed: failures, passed: passed && (!record.head || record.head === pr.headRefOid), feedbackComplete: pr.feedbackComplete,
-      base: pr.baseRefName, baseExists: pr.baseRefExists, comments: pr.comments, reviews: pr.reviews };
+      base: pr.baseRefName, baseExists: pr.baseRefExists, comments: pr.comments, reviews: pr.reviews, checks, createdAt: pr.createdAt, closedAt: pr.closedAt };
     record.fingerprint = fingerprint; record.fullReadAt = this.now(); record.errors = 0; record.retryAt = 0; record.unavailable = false;
     this.commit(events);
+    if (previous?.state !== pr.state || previous.checks !== checks) this.options.onPullRequest?.(record.paneId);
   }
 
   private event(record: WatchRecord, kind: Event['kind'], reason?: string): Event {
@@ -310,4 +345,9 @@ export class SessionPrMonitor {
     }, delay + Math.floor((this.options.random ?? Math.random)() * (delay ? 10_000 : 0)));
     this.timer.unref?.();
   }
+}
+
+function prStateOf(record: WatchRecord): OrchestrationPanePr['state'] {
+  const state = record.baseline?.state ?? record.stopped?.toUpperCase();
+  return state === 'MERGED' ? 'merged' : state === 'CLOSED' ? 'closed' : 'open';
 }

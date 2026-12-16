@@ -1,5 +1,6 @@
 import { DOCUMENT_BYTES_LIMIT, documentFileName } from '../../../../shared/utils/documentFile';
 import { formatBytes } from '../../../../shared/utils/formatBytes';
+import { nextZoom } from '../../../../shared/utils/zoomSteps';
 
 /**
  * What the document surfaces share for a PDF or another file that isn't text: the words they say,
@@ -103,8 +104,7 @@ export const PDF_ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
 
 /** The next zoom step up or down from `zoom`; the same value at either end. */
 export function nextPdfZoom(zoom: number, direction: 1 | -1): number {
-  if (direction === 1) return PDF_ZOOM_STEPS.find((step) => step > zoom + 0.001) ?? zoom;
-  return [...PDF_ZOOM_STEPS].reverse().find((step) => step < zoom - 0.001) ?? zoom;
+  return nextZoom(PDF_ZOOM_STEPS, zoom, direction);
 }
 
 /** The widest a page is drawn at "fit": a wide desktop column doesn't blow a page up past reading size. */

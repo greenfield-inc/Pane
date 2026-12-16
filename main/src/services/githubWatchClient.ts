@@ -82,7 +82,7 @@ export class GithubWatchClient {
       const data = await this.query(target.host, `query {
         repository(owner:${JSON.stringify(target.owner)},name:${JSON.stringify(target.repo)}) {
           pullRequest(number:${target.number}) {
-            number url state mergeable mergeStateStatus headRefOid baseRefName baseRef { id }
+            number url state createdAt closedAt mergeable mergeStateStatus headRefOid baseRefName baseRef { id }
             comments(last:100) { pageInfo { hasPreviousPage } nodes { id updatedAt } }
             reviews(last:100) { pageInfo { hasPreviousPage } nodes { id submittedAt lastEditedAt state } }
             reviewThreads(last:100) { pageInfo { hasPreviousPage } nodes { id isResolved isOutdated comments(last:100) { pageInfo { hasPreviousPage } nodes { id updatedAt } } } }
@@ -106,7 +106,7 @@ export class GithubWatchClient {
       }
       const contexts = commit.statusCheckRollup?.contexts;
       if (!detail) detail = {
-        number: pr.number, url: pr.url, state: pr.state, mergeable: pr.mergeable,
+        number: pr.number, url: pr.url, state: pr.state, createdAt: pr.createdAt, closedAt: pr.closedAt ?? undefined, mergeable: pr.mergeable,
         headRefOid: pr.headRefOid, mergeStateStatus: pr.mergeStateStatus, baseRefName: pr.baseRefName,
         // GitHub keeps baseRefName after the branch is deleted; only baseRef goes null.
         baseRefExists: pr.baseRef !== null, checks: [], complete: false,
@@ -212,6 +212,7 @@ const checkSchema = boundary.object({
 const detailResponseSchema = boundary.object({
   repository: boundary.nullable(boundary.object({ pullRequest: boundary.nullable(boundary.object({
     number: boundary.number, url: boundary.string, state: boundary.string,
+    createdAt: boundary.optional(boundary.string), closedAt: boundary.optional(boundary.nullable(boundary.string)),
     mergeable: boundary.string, mergeStateStatus: boundary.string, headRefOid: boundary.string,
     baseRefName: boundary.string, baseRef: boundary.nullable(boundary.object({ id: boundary.string })),
     comments: boundary.object({ pageInfo: previousPageSchema, nodes: boundary.array(commentSchema) }),
@@ -233,6 +234,7 @@ const detailResponseSchema = boundary.object({
 });
 export interface GithubPrDetails {
   number: number; url: string; state: string; mergeable: string; headRefOid: string;
+  createdAt?: string; closedAt?: string;
   mergeStateStatus: string;
   baseRefName: string; baseRefExists: boolean;
   checks: Array<ReturnType<typeof checkSchema.decode>>; complete: boolean;

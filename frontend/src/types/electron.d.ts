@@ -73,7 +73,7 @@ import type {
   OrchestrationSessionView,
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
-import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult } from '../../../shared/types/leaderboard';
+import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
@@ -344,7 +344,7 @@ interface ElectronAPI {
     /** Switch profile (T-63): runs `request.ref` from the agent's next start, after its current reply; refused when `request.expect` no longer holds. */
     switchProfile: (selector: OrchestrationSessionSelector, request: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitchRequest) => Promise<IPCResponse<import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileSwitch>>;
     /** Reload profile (T-63): takes the profile's saved files at the agent's next start, keeping the conversation. */
-    reloadProfile: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: import('../../../shared/types/orchestrationSession').OrchestrationSessionProfileReloadRequest) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     detach: (selector: OrchestrationSessionSelector, paneId?: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     overview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionOverview>>;
@@ -374,7 +374,7 @@ interface ElectronAPI {
     join: () => Promise<IPCResponse<LeaderboardSubmitResult>>;
     leave: () => Promise<IPCResponse>;
     sendNow: () => Promise<IPCResponse<LeaderboardSubmitResult>>;
-    fetch: () => Promise<IPCResponse<LeaderboardResponse>>;
+    fetch: (window?: LeaderboardWindow) => Promise<IPCResponse<LeaderboardResponse>>;
   };
 
   // Image export (save-to-file / OS share sheet)
@@ -713,7 +713,8 @@ interface ElectronAPI {
     onSessionOutputAvailable: (callback: (info: { sessionId: string; hasNewOutput: boolean }) => void) => () => void;
     onOrchestrationSessionsChanged?: (callback: (change: { sessionId: string; kind: string; selectionChanged?: boolean }) => void) => () => void;
     onOrchestrationSessionActivity?: (callback: (activity: SessionActivity) => void) => () => void;
-    onOrchestrationSessionsOverviewUpdated?: (callback: (change: { panelId: string; sessionId?: string; state: string }) => void) => () => void;
+    onOrchestrationSessionsOverviewUpdated?: (callback: (change: { sessionId?: string; panelId?: string; state?: string }) => void) => () => void;
+    onSessionFilesChanged?: (callback: (data: { sessionId: string; paths: string[] | null }) => void) => () => void;
     onGitStatusUpdated: (callback: (data: { sessionId: string; gitStatus: GitStatus }) => void) => () => void;
     onGitStatusLoading: (callback: (data: { sessionId: string }) => void) => () => void;
     onGitStatusLoadingBatch?: (callback: (sessionIds: string[]) => void) => () => void;

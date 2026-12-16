@@ -64,6 +64,8 @@ export type HtmlFileOpenMode = 'preview' | 'source';
 export interface AppConfig {
   // Chat tabs (Claude and Codex over ACP, no terminal). On for a fresh install; see ConfigManager.
   chatTabsEnabled?: boolean;
+  /** Offer the agent's predicted follow-up in an empty chat box. On by default. */
+  chatPromptSuggestions?: boolean;
   /** Settings > Devices (docs/DEVICES.md). */
   devices?: Partial<DeviceSettings>;
   /** Settings > Browser. */
@@ -193,8 +195,10 @@ export interface AppConfig {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
-  // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
+  // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
+  // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.
+  autoContinueSessions?: boolean;
   // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).
@@ -284,6 +288,7 @@ export interface UpdateConfigRequest {
   defaultModel?: string;
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;
+  chatPromptSuggestions?: boolean;
   autopilotEnabled?: boolean;
   autoCheckUpdates?: boolean;
   autoStartOnBoot?: boolean;
@@ -319,8 +324,10 @@ export interface UpdateConfigRequest {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
-  // Experimental: To-dos (docs/TODOS.md), every screen, `runpane todos`, the supervisor and the agents' To-dos instructions (off by default).
+  // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
+  // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.
+  autoContinueSessions?: boolean;
   // Experimental: Profiles (T-63, docs/CHAT_TABS.md#profiles-switch): Pane's own Agent Farm everywhere and its telemetry switch (off by default). Not the removed engine's profilesEnabled.
   sessionProfilesEnabled?: boolean;
   // Claude tabs Pane starts ask their permission and plan prompts in Notify and on the phone too (on when absent).

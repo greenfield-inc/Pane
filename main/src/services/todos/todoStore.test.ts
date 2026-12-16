@@ -17,6 +17,19 @@ describe('TodoStore', () => {
   });
   afterEach(() => db.close());
 
+  it('still serves files attached by an earlier build, whatever this machine was called then, and never one another machine holds', () => {
+    const todo = store.create({ title: 'One', requester: person, createdBy: 'you', now: 1 });
+    db.prepare('ALTER TABLE todo_attachments DROP COLUMN elsewhere').run();
+    db.prepare("INSERT INTO todo_attachments (todo_id, kind, target, machine, label, added_by, source, added_at) VALUES (?, 'plan', '/old.html', 'old-name', 'old', 'you', 'attached', 1)").run(todo.number);
+    const upgraded = new TodoStore(db);
+    const attach = (target: string, elsewhere: boolean) => upgraded.attach({ todoNumber: todo.number, kind: 'plan', target, machine: 'Mac mini', elsewhere, label: target, addedBy: 'ui', source: 'approval', now: 2 });
+    expect(attach('/far.html', true).elsewhere).toBe(true);
+    attach('/both.html', true);
+    attach('/both.html', false);
+    expect(upgraded.attachedFiles().sort()).toEqual(['/both.html', '/old.html']);
+    expect([upgraded.hasTarget(todo.number, '/far.html'), upgraded.hasTarget(todo.number, '/far.html', true)]).toEqual([false, true]);
+  });
+
   it('numbers to-dos T-1, T-2 … and never hands a number out twice, even after a closed one is deleted', () => {
     const first = store.create({ title: 'One', requester: person, createdBy: 'you', now: 1 });
     const second = store.create({ title: 'Two', requester: person, createdBy: 'you', now: 2 });

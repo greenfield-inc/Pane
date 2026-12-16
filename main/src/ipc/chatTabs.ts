@@ -407,7 +407,7 @@ function switchPorts(services: AppServices, registry: PaneCommandRegistry): Swit
         return Promise.race([manager.ensure(id), limit]).finally(() => clearTimeout(timer));
       },
       banner: id => manager.view(id, 0, false).banner,
-      close: async id => { await manager.close(id); await panelManager.deletePanel(id); },
+      close: id => manager.close(id, () => panelManager.deletePanel(id)),
       activate: async id => {
         const panel = panelManager.getPanel(id);
         if (panel) await panelManager.setActivePanel(panel.sessionId, id);

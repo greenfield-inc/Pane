@@ -29,6 +29,8 @@ export interface RemotePwaMockOptions {
   ports?: ListeningPortsSnapshot;
   /** Worktree files by relative path, served through `file:*`; adds the Explorer tab last. Binary files are `null`. */
   files?: Record<string, string | null>;
+  /** Answers the text file commands instead of `files`, as a host with a real folder does. */
+  fileCommands?: (channel: string, args: JsonValue[]) => Promise<JsonValue>;
   /** Agent statuses the host already reports when the PWA connects. */
   agentStatuses?: RemotePwaMockHost['agentStatuses'];
   /** Each Session's activity the host reports; null for a host too old to have it. */
@@ -47,6 +49,7 @@ export interface RemotePwaMockHost {
   sessions: OrchestrationSessionRecord[];
   /** The selected pane's worktree; `file:write` changes it. */
   files: Record<string, string | null>;
+  fileCommands?: RemotePwaMockOptions['fileCommands'];
   /** The host's last-used tab per Pane, as `panels:set-active` and host activations leave it. */
   activePanelIds: Record<string, string>;
   /** Extra panels in each Session's workspace Pane (keyed by Session id), after its agent chats. */
@@ -190,6 +193,7 @@ function buildFixtures(options: RemotePwaMockOptions) {
     archivedPanes: [],
     sessions: (options.orchestrationSessionNames ?? []).map(buildOrchestrationSession),
     files: { ...options.files },
+    fileCommands: options.fileCommands,
     activePanelIds: Object.fromEntries(sessions.map(pane => [pane.id, panelsByPane[pane.id][options.activePanelIndex ?? 0].id])),
     sessionTools: {},
     held: {},
@@ -616,7 +620,11 @@ async function installRemoteHostRoute(
         result = { success: true, files: listMockFolder(host.files, folder) };
         break;
       }
+      case 'file:close-kept':
+        result = host.fileCommands ? await host.fileCommands(body.channel, args) : { success: true };
+        break;
       case 'file:read': {
+        if (host.fileCommands) { result = await host.fileCommands(body.channel, args); break; }
         // SAFETY: the PWA sends a FileReadRequest first.
         const content = host.files[(args[0] as { filePath: string }).filePath];
         result = content === undefined ? { success: false, error: 'ENOENT' }
@@ -625,6 +633,7 @@ async function installRemoteHostRoute(
         break;
       }
       case 'file:write': {
+        if (host.fileCommands) { result = await host.fileCommands(body.channel, args); break; }
         // SAFETY: the PWA sends a FileWriteRequest first.
         const request = args[0] as { filePath: string; content: string };
         host.files[request.filePath] = request.content;

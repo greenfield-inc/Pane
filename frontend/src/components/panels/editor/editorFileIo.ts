@@ -1,6 +1,9 @@
 /**
  * IPC reads for a center editor tab: text bodies, streamed read-only previews, or a binary notice and the git status badge.
  */
+import { OpenTextFile } from '../../../services/openTextFile';
+import { useConfigStore } from '../../../stores/configStore';
+import { getActiveRemoteHostId } from '../../../../../shared/types/remoteDaemon';
 import { filePreviewKind, type FilePreviewKind } from '../../../../../shared/utils/filePreview';
 
 export interface FileItem {
@@ -12,20 +15,33 @@ export interface FileItem {
 export type GitFileStatus = 'clean' | 'modified' | 'untracked';
 
 export type EditorFileContent =
-  | { kind: 'text'; content: string }
+  | { kind: 'text'; text: OpenTextFile }
   | { kind: 'media'; mediaKind: 'video' | 'audio' }
   | { kind: 'unsupported' }
   | { kind: 'preview'; previewKind: FilePreviewKind }
   | { kind: 'error'; message: string };
 
-export async function readEditorFile(sessionId: string, filePath: string): Promise<EditorFileContent> {
+/** After this long without typing, the text is saved. */
+const AUTOSAVE_MS = 1000;
+
+export async function readEditorFile(sessionId: string, filePath: string, machine: () => string | null = () => null): Promise<EditorFileContent> {
   const previewKind = filePreviewKind(filePath);
   if (previewKind === 'video' || previewKind === 'audio') return { kind: 'media', mediaKind: previewKind };
   if (previewKind) return { kind: 'preview', previewKind };
-  const result = await window.electronAPI.invoke('file:read', { sessionId, filePath });
-  if (result.binary) return { kind: 'unsupported' };
-  if (!result.success) return { kind: 'error', message: result.error };
-  return { kind: 'text', content: result.content };
+  const config = useConfigStore.getState().config;
+  const computer = (config && getActiveRemoteHostId(config.remoteDaemon)) ?? '';
+  const opened = await OpenTextFile.open({
+    host: {
+      read: writer => window.electronAPI.invoke('file:read', { sessionId, filePath, writer }),
+      write: request => window.electronAPI.invoke('file:write', { sessionId, filePath, ...request }),
+      closeKept: async id => { await window.electronAPI.invoke('file:close-kept', { sessionId, id }); },
+    },
+    draftKey: `${computer}:${sessionId}:${filePath}`,
+    autosaveMs: AUTOSAVE_MS,
+    machine,
+  });
+  if (opened instanceof OpenTextFile) return { kind: 'text', text: opened };
+  return opened.binary ? { kind: 'unsupported' } : { kind: 'error', message: opened.error ?? 'Could not read the file' };
 }
 
 export async function fetchGitFileStatus(sessionId: string, filePath: string): Promise<GitFileStatus | null> {

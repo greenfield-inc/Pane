@@ -1,6 +1,6 @@
 import { AttachmentPrimitive, ComposerPrimitive, useAuiState } from '@assistant-ui/react-native';
 import { useState, type ReactNode } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
 
 import type { ComposerMark } from '@shared/composerMentions';
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -10,9 +10,9 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { useAutocorrectInputProps } from '../composer/autocorrectPreference';
 import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
-import { DictationMic } from '../voice/DictationMic';
+import { DictationKeys } from '../voice/DictationKeys';
+import { DictationMic, RecordingTime } from '../voice/DictationMic';
 import { showsChatMic } from '../voice/dictationRules';
-import { isNarrowRow } from '../voice/dictationRules';
 import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
 
@@ -40,6 +40,11 @@ function markedText(text: string, marks: readonly ComposerMark[], tint: string) 
   }
   if (at < text.length) parts.push(<RNText key={at}>{text.slice(at)}</RNText>);
   return parts;
+}
+
+/** What the last button does: an arrow sends now; a list with a plus waits behind the running turn. */
+function SendGlyph({ queues, color }: { queues: boolean; color: string }) {
+  return queues ? <Icon ios="text.badge.plus" android="playlist_add" size={16} color={color} /> : <Icon ios="arrow.up" android="arrow_upward" size={16} color={color} />;
 }
 
 export interface ChatTabComposerProps {
@@ -85,6 +90,8 @@ export interface ChatTabComposerProps {
  * the attached images and hands a send to the screen's onNew. Pane draws it.
  * While dictating, the box shows the draft and the words heard so far, dimmed
  * and read-only, without changing the draft; the finished text goes in after.
+ * Its last button is the one thing Return would do: Send, Stop while the agent works on an empty
+ * box, or Queue once there is something to queue. During a dictation it sends the words with the box.
  */
 export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
   const theme = useTheme();
@@ -93,10 +100,12 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
   const text = useAuiState(state => state.composer.text);
   const voiceBusy = voice.phase !== 'idle';
   const previewing = voiceBusy && voice.preview.length > 0;
+  const recording = voice.phase === 'listening';
   const sendDisabled = disabled || pending || empty || voiceBusy;
-  const [width, setWidth] = useState(0);
-  // On a narrow box the model label gives way to the timer, so every 44 pt target keeps its size.
-  const showSettings = settings && !(voice.phase === 'listening' && isNarrowRow(width));
+  /** The words of a dictation being sent are on their way: the button waits with them. */
+  const [sendingWords, setSendingWords] = useState(false);
+  if (sendingWords && !voiceBusy) setSendingWords(false);
+  const stops = working && empty && !voiceBusy;
   // Settings › Autocorrect (D-155). A message is prose, so it keeps sentence capitals and
   // smart punctuation, unlike the terminal's box.
   const autocorrect = useAutocorrectInputProps();
@@ -111,7 +120,7 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
   const shown = previewing
     ? { value: dictationPreview(text, voice.preview), children: undefined, onChangeText: () => undefined }
     : marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined;
-  return <ComposerPrimitive.Root onLayout={event => setWidth(event.nativeEvent.layout.width)} style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
+  return <ComposerPrimitive.Root style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>
       <ComposerPrimitive.Attachments>{() => <ChatAttachment locked={pending} />}</ComposerPrimitive.Attachments>
     </ScrollView>}
@@ -120,44 +129,53 @@ export function ChatTabComposer({ agent, placeholder, disabled, pending, stopped
       onChange={event => { if (!previewing) onDraft(event.nativeEvent.text); }}
       onSelectionChange={event => { if (!previewing) onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end); }}
       selection={caret === undefined || previewing ? undefined : { start: caret, end: caret }}
-      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { color: previewing ? theme.chat.mutedForeground : theme.chat.foreground }]}
+      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { minHeight: 2 * styles.input.lineHeight * theme.uiScale + 2 * styles.input.paddingVertical, color: previewing ? theme.chat.mutedForeground : theme.chat.foreground }]}
       {...shown} />
     <View style={styles.actions}>
-      {canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach} android_ripple={ripple}
+      {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View>
+        : canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach} android_ripple={ripple}
         style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
-        <Icon ios="plus" android="add" size={22} color={theme.chat.foreground} />
+        <Icon ios="paperclip" android="attach_file" size={20} color={theme.chat.foreground} />
       </ComposerPrimitive.AddAttachment>}
       {riskyMode && <View testID="chat-risky-mode" accessible accessibilityRole="image" accessibilityLabel={`Permissions: ${riskyMode}`} style={styles.marker}>
         <Icon ios="shield.slash" android="remove_moderator" size={15} color={theme.colors.warning} />
       </View>}
-      {/* A recording already running keeps its stop key. */}
-      {showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="after" />}
       <View style={styles.spacer} />
-      {showSettings && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
+      {/* The settings give way to a recording's keys. */}
+      {settings && !recording && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
         disabled={!canConfigure || disabled} onPress={onSettings} style={({ pressed }) => [styles.model, { backgroundColor: pressed ? theme.chat.muted : 'transparent', opacity: !canConfigure || disabled ? 0.5 : 1 }]}>
         {model || effort
           ? <>{model && <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>{model}</Text>}
             {effort && <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.mutedForeground }]}>{effort}</Text>}</>
           : <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>Agent settings</Text>}
       </Pressable>}
-      {/* Stop cancels the host's turn; the runtime never runs, since the host queues a message sent meanwhile. */}
-      {working && <Pressable testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} android_ripple={rippleOnTop}
-        style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
-        <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
-      </Pressable>}
-      <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} android_ripple={rippleOnTop}
-        style={({ pressed }) => [styles.target, { opacity: sendDisabled ? 0.5 : pressedOpacity(pressed) }]}>
-        <View style={[styles.send, { backgroundColor: working ? theme.chat.muted : theme.chat.primary }]}><Icon ios="arrow.up" android="arrow_upward" size={16} color={working ? theme.chat.foreground : theme.chat.onPrimary} /></View>
-      </ComposerPrimitive.Send>
+      {/* A recording already running keeps its keys. */}
+      {recording ? <DictationKeys testID="chat-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
+        : showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
+      {voiceBusy ? <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={sendingWords ? 'Sending once your words are ready' : working ? 'Queue message' : 'Send message'} accessibilityState={{ busy: sendingWords }} disabled={disabled || pending || sendingWords}
+        onPress={() => { setSendingWords(true); voice.finish(true); }} android_ripple={rippleOnTop}
+        style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
+        <View style={[styles.send, { backgroundColor: theme.chat.primary }]}>{sendingWords ? <ActivityIndicator size="small" color={theme.chat.onPrimary} /> : <SendGlyph queues={working} color={theme.chat.onPrimary} />}</View>
+      </Pressable>
+        // Stop cancels the host's turn; the runtime never runs, since the host queues a message sent meanwhile.
+        : stops ? <Pressable testID="chat-stop" accessibilityRole="button" accessibilityLabel="Stop" disabled={!canStop} onPress={onStop} android_ripple={rippleOnTop}
+          style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
+          <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
+        </Pressable>
+          : <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} android_ripple={rippleOnTop}
+            style={({ pressed }) => [styles.target, { opacity: sendDisabled ? 0.5 : pressedOpacity(pressed) }]}>
+            <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><SendGlyph queues={working} color={theme.chat.onPrimary} /></View>
+          </ComposerPrimitive.Send>}
     </View>
   </ComposerPrimitive.Root>;
 }
 
 const styles = StyleSheet.create({
   composer: { borderWidth: 1, borderRadius: 24, padding: 8, gap: 4 },
-  input: { minHeight: 40, maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
+  input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
+  time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },
   marker: { width: 28, height: 44, alignItems: 'center', justifyContent: 'center' },
   model: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 8, borderRadius: 12 },
   modelText: { fontSize: 16, flexShrink: 1 },

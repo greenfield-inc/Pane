@@ -6,7 +6,8 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isTodosEnabled } from '../../../stores/configStore';
+import { autoContinueEnabled } from '../../../../../shared/autoContinue';
+import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
 import { useAutopilotStore } from '../../../stores/autopilotStore';
@@ -209,15 +210,15 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           />
         </SettingRow>
         <SettingRow
-          settingId="todos"
-          label="To-dos"
-          description="Add To-dos: the work list Pane keeps moving, with its page, each Session's To-dos tab, to-do approvals, and runpane todos for agents. Turning it off hides it and stops its reminders; every saved to-do and its Session is kept. New Sessions and agents pick up the change."
-          saveState={persistence.saveStates.todos}
+          settingId="auto-continue"
+          label="Auto-continue Sessions"
+          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. It applies to the Sessions on this computer whose orchestrator is in a chat tab, or is Claude Code or Codex in a terminal.${platform === 'win32' ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
+          saveState={persistence.saveStates['auto-continue']}
         >
           <ImmediateToggle
-            label="To-dos"
-            value={isTodosEnabled(config)}
-            onSave={(value) => persistence.saveConfig('todos', { todosEnabled: value })}
+            label="Auto-continue Sessions"
+            value={autoContinueEnabled(config)}
+            onSave={(value) => persistence.saveConfig('auto-continue', { autoContinueSessions: value })}
           />
         </SettingRow>
         <SettingRow

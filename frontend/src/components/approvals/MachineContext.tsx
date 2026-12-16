@@ -6,7 +6,8 @@ import { FittedImage } from '../autopilot/AutopilotDocument';
 import { RemoteFileCard } from '../autopilot/FileCard';
 import type { FileBytesSource } from '../autopilot/useFileSave';
 import { PdfDocument } from '../autopilot/PdfDocument';
-import { ATTACHMENT_FRAME_SANDBOX } from '../todos/page/attachmentPage';
+import { FIND_FRAME_ATTRIBUTE } from '../find/surfaceFind';
+import { SUMMARY_FRAME_SANDBOX, withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { machineDocFailure, machineFileLinks, readMachineDoc, readMachineFileBytes, type MachineDoc } from './machineDoc';
 
 /**
@@ -43,8 +44,9 @@ export function MachineDocView({ doc, label, machine, onRetry, path, readBytes }
   return (
     <SkeletonSwap loading={!doc} skeleton={skeleton}>
       {doc?.kind === 'html'
-        // Another machine's page, sent as text: no scripts (Pane's own content policy would block them anyway), no forms, no navigation.
-        ? <iframe title={label} srcDoc={doc.html} sandbox={ATTACHMENT_FRAME_SANDBOX} className="min-h-0 w-full flex-1 border-0" data-testid="approvals-machine-page" />
+        // Another machine's page, sent as text, framed as the Explainer is: no scripts, no forms, no
+        // navigation, nothing fetched; same-origin only so Pane's ⌘F can read and highlight it.
+        ? <iframe title={label} srcDoc={withSummaryPolicy(doc.html)} sandbox={SUMMARY_FRAME_SANDBOX} {...{ [FIND_FRAME_ATTRIBUTE]: '' }} className="min-h-0 w-full flex-1 border-0" data-testid="approvals-machine-page" />
         : doc?.kind === 'image'
           ? <FittedImage src={doc.dataUrl} label={label} />
           : doc && <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-[12.5px] leading-relaxed text-text-primary" data-testid="approvals-machine-text">

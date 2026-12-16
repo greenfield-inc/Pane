@@ -50,6 +50,8 @@ const pairingSecretRequestSchema = boundary.object({
   phoneId: boundary.nonEmptyString,
   unlessRevoked: boundary.optional(boundary.boolean),
 });
+/** Added by the HTTP transport: the paired device that asks. */
+const glassesCallerSchema = boundary.optional(boundary.nullable(boundary.object({ clientId: boundary.nonEmptyString })));
 const vouchRequestSchema = boundary.object({ deviceId: boundary.nonEmptyString });
 const revokeGlassesRequestSchema = boundary.object({ id: boundary.nonEmptyString });
 const setGlassesOriginRequestSchema = boundary.object({ origin: boundary.nonEmptyString, allowed: boundary.boolean });
@@ -130,9 +132,12 @@ export function registerWorkspaceCommands(
   // Describe answers clients admitted by visibility and password checks.
   registry.register('runpane:workspaces:describe', describe);
   // The HTTP transport serves these only to the owner's own devices without a glasses token.
-  registry.register(GLASSES_COMMANDS.createPairingSecret, (request: PaneCommandValue): GlassesPairingSecretResult => {
+  registry.register(GLASSES_COMMANDS.createPairingSecret, (request: PaneCommandValue, caller: PaneCommandValue): GlassesPairingSecretResult => {
     const { deviceName, phoneId, unlessRevoked } = decodeBoundary(request, pairingSecretRequestSchema);
-    return host.glasses.createPairingSecret(deviceName, phoneId, { unlessRevoked });
+    const clientId = decodeBoundary(caller, glassesCallerSchema)?.clientId;
+    // The transport sends the paired device that asks. Without one, only the owner can ask: on this computer, or over their own login.
+    // Another of your computers asking for these glasses names no device, so they go with none.
+    return host.glasses.createPairingSecret(deviceName, phoneId, { unlessRevoked, by: clientId ? { clientId } : unlessRevoked ? undefined : 'owner' });
   });
   registry.register(GLASSES_COMMANDS.list, (): GlassesListResult => ({
     devices: host.glasses.list(),
@@ -142,10 +147,10 @@ export function registerWorkspaceCommands(
   // The HTTP transport serves this only to glasses, and sends only the calling token's own device id.
   registry.register(GLASSES_COMMANDS.vouch, async (request: PaneCommandValue): Promise<GlassesVouchResult> => {
     const device = host.glasses.device(decodeBoundary(request, vouchRequestSchema).deviceId);
-    if (!device?.phoneId) {
+    if (!device?.phoneId || !host.glasses.mayJoinOthers(device.id)) {
       throw new PaneError(
         'ERR_GLASSES_VOUCH_NOT_PAIRED',
-        'These glasses are not paired from a Pane phone app on this computer, so it asked no other computer for them.',
+        'These glasses were not paired by a phone that paired with this computer itself, or were paired before an update, so it asked no other computer for them.',
         'Pair the glasses again from the Pane phone app: Settings › Glasses › Pair glasses.',
       );
     }

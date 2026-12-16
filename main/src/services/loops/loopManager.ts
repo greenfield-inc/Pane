@@ -267,8 +267,11 @@ export class LoopManager {
       this.options.onChange?.();
       const { sessionId, warning, recovered } = await this.options.startRun(loop, slotAtMs);
       repo.finishRun(run.id, { status: 'started', error: warning ?? null, sessionId });
-      this.dropStaleFailure(loop.id);
+      // A Session loop's run that was held never reached the agent: it gets the failure card's fixes.
+      const held = warning !== undefined && Boolean(loop.orchestrationSessionId);
+      if (!held) this.dropStaleFailure(loop.id);
       if (recovered) this.recovered(loop, recovered, warning);
+      else if (held) this.failed(loop, warning);
       const where = sessionId ? `as Pane ${sessionId}` : `for Session ${recovered?.sessionId ?? loop.orchestrationSessionId}`;
       this.options.logger?.info(`[Loops] Started "${loop.name}" ${where}${warning ? `; it needs attention: ${warning}` : '.'}`);
     } catch (error) {

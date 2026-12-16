@@ -14,7 +14,7 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 
 | `ui` | Card | Result |
 | --- | --- | --- |
-| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?}`), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The strip shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
+| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, needsText?}`), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The strip shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
 | `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
@@ -70,7 +70,7 @@ page's own folder, or, when the page is inside the worktree of the Pane that
 asked or that approval's Session folder, anywhere in that folder. The scope is
 the approval's own: a screen asks for a linked file by its approval
 (`autopilot:read-doc` with `approval`), and only that approval's links are
-served; a to-do's attachment, Autopilot's own page or a read that names no
+served; Autopilot's own page or a read that names no
 approval gets its folder only. The post-time check uses the scope of the item
 that will be served (the card an `--update` changes keeps its own). Links are
 followed, and the file read is the one that was checked: opened without
@@ -98,7 +98,8 @@ is, not only its id; the current state, what each option does and the risk of
 waiting; the system or document it changes, linked. It has a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
-(`detail`) and exactly one `recommended`, and links to every reference: files,
+(`detail`) and exactly one `recommended` (a choice that needs the person's
+words, such as "Change something", carries `needsText: true`), and links to every reference: files,
 PRs and other approvals. Its links are what the person reviews (PRs, HTML
 pages, mock-ups, screenshots), not files written for agents (Markdown briefs,
 status JSON, logs, handoff notes, review findings) unless the decision needs
@@ -243,21 +244,6 @@ Session go under "Not in a Session". Items Autopilot asks itself go under
 Claude's permission prompts and chat tab prompts (below) still come straight
 from the asking tab, filed under its Session.
 
-### Questions about a to-do
-
-A question can be linked to a [to-do](TODOS.md): an agent adds `--todo T-n`
-to `runpane notify` or `runpane report --state blocked`, or Pane links it
-when the asking tab works on exactly one open to-do. A linked approval is
-labelled with the to-do ("T-14 · Build the sheet…") instead of its hidden
-Session's name, shows as a card in the to-do's chat, and makes the to-do
-and its parent read Waiting on you, which pauses the to-do's supervisor.
-Answering in Approvals or in the to-do's chat answers the same item. A
-to-do's orchestrator asks its requester first (`runpane todos ask`), so a
-question reaches you only when you are the requester or the requester can't
-settle it. Review cards (`runpane todos review`, with Accept and Ask for
-changes) and the supervisor's stuck cards are linked approvals too. Pane
-stores the link in the `todo_id` column of the `approvals` table.
-
 Each row also names the machine that wrote it twice: `machine`, its
 hostname-style name, which macOS changes with the network (`Mac`,
 `Tylers-MacBook-Pro`, `tylers-mbp`), and `install_id`, the stable install id
@@ -388,8 +374,10 @@ asker stopped waiting").
   newest first, each row naming its Session and machine; **Sidebar order**
   groups by Session in the order the sidebar shows them (the All machines
   arrangement when that's on), following a drag there, with Sessions the
-  sidebar doesn't show last, newest first. Each group is boxed under a header
-  with its name, machine mark and waiting count. Waiting sorts by when it was asked and Done today by when it was
+  sidebar doesn't show last, newest first. Each group sits under a
+  one-row header: its computer's mark (point at it for the computer's name),
+  its full name and its waiting count. Under a Session's header a row shows only
+  its question, on up to two lines; elsewhere it also names who asked and where. Waiting sorts by when it was asked and Done today by when it was
   answered. A new item never moves the selection or the selected row. The
   list stays compact rows, each with a chip for "Reading your reply…",
   "Getting more context…" or "Updated · ready again". The selected item opens
@@ -404,7 +392,8 @@ asker stopped waiting").
   which lists the last 24 hours, updates (`ui info`) included. **Archive**
   closes a waiting item without opening it: hover a row (or move the key
   focus to it) and click the archive button where its age sits, press ⌫ on
-  the focused row, or choose **Archive all** on a group's header. Nothing
+  the focused row, or choose **Archive all** in a group header's **⋯** menu, shown in
+  the count's place while you point at the header. Nothing
   asks first: the items leave the list and every count at once, a toast
   offers **Undo** for 5 seconds (it brings the items and the selection back),
   and when it ends each asker is told the person closed it, as by the
@@ -425,7 +414,7 @@ asker stopped waiting").
   row; keyboard focus goes to that row. Its tabs are **Decide** (the
   subtitle, each question with its why and options, recommended ones
   marked but none selected until you pick, the references and one reply box that grows up to half the
-  column), **Explainer** (one HTML page: the asker's own, an `.html` passed as a
+  column; see [Picking, typing and sending](#picking-typing-and-sending)), **Explainer** (one HTML page: the asker's own, an `.html` passed as a
   worker's `--summary-file` or `summary` in `needs_you`, else one Pane writes
   from the card and the worker's status file; it renders with scripts and
   network off, the same on the Mac, from another machine and on the phone),
@@ -447,20 +436,22 @@ asker stopped waiting").
   option, Tab goes to the next question and then the reply box, and ⌘↩ sends
   from anywhere in the approval. J and K move a highlight to the next and
   previous option of the focused question without picking it, stopping at the
-  ends; it starts on the recommended option (else the first), and ↩ on an
-  option sends each question's pick, else its highlighted option, so ↩ with no
-  J or K sends what ⇧↩ would. J, K and ↩ never act in a text field or with
-  ⌘, Ctrl or ⌥ held. With nothing picked or typed, ⇧↩ sends each
-  question's recommended option (its chip reads "Recommended · ⇧↩ sends");
-  nothing starts picked, so it is the person's own key. When a question has no
-  recommendation it sends nothing and says which. It never fires in a text
-  field or while the Close form is open, and holding it answers one card: the
-  next one needs a fresh press. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
+  ends; it starts on the recommended option (else the first). ↩ on an option
+  picks it, and ↩ on the picked one sends the card: only what is picked and
+  shown ever goes. J, K and ↩ never act in a text field or with ⌘, Ctrl or ⌥
+  held. With nothing picked or typed, ⇧↩ picks each question's recommended
+  option (its chip reads "Recommended · ⇧↩ picks") and ↩ then sends them. When
+  a question has no recommendation it picks nothing and says which. It never
+  fires in a text field or while the Close form is open, and a held ↩ acts
+  once: the next step needs a fresh press. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
-  while Pane is in front. ⌘F finds text in Decide, the Explainer (the frame
-  shares Pane's origin so it can be searched, with scripts still off) and
-  each reference. ⌘/ lists every key. The right
-  sidebar (Files, Changes, To-dos) is never covered. The Session's title
+  while Pane is in front. ⌘F finds text in Decide, the Explainer and each
+  reference, a linked page or web page included (the Explainer and another
+  computer's page share Pane's origin so they can be searched, with scripts
+  still off), wherever focus is: the sidebar just after opening Approvals,
+  the reply box, or inside a page. A card opened from a chat takes ⌘F in its
+  column. ⌘/ lists every key. The right
+  sidebar (Files, Changes) is never covered. The Session's title
   bar shows **Approvals n · n ready**, and a Session row's count in the
   sidebar opens the newest ready-again approval, or the first waiting one. A
   Session's orchestrator chat docks one compact card above its composer, for
@@ -484,11 +475,12 @@ asker stopped waiting").
   Session, and a worker's or a Pane's item shows the tab that asked.
 - **The strip**: with Show outside Pane on, while Pane isn't in front, a borderless card at the bottom
   center of the screen with the pointer. It never takes keyboard focus when it
-  appears; click a choice to answer, or click its text field to type. With
-  the pointer on it (or after a click), number keys answer, J and K move a
-  highlight between the choices (from the recommended one, stopping at the
-  ends) and ↩ sends the highlighted one. After
-  you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
+  appears; click a choice to pick it, or click its text field to type, then
+  **Send**. With the pointer on it (or after a click), number keys pick, J and
+  K move a highlight between the choices (from the recommended one, stopping at
+  the ends), ↩ picks the highlighted one, and ↩ on your pick sends it. With
+  nothing picked or typed, ⇧↩ picks the recommended one; the card and Answer
+  all take the same keys. After you answer, it shows "Sent to <agent>" with **Undo** for 3 seconds before
   the agent gets it. Only one strip is ever on screen, oldest question first.
   **Open in Pane** brings Pane to the front on Approvals with that item
   selected.
@@ -505,9 +497,41 @@ asker stopped waiting").
   menu lists them and holds Show outside Pane, Pause for 1 hour, a way into
   Approvals, and its settings.
 
+### Picking, typing and sending
+
+The same on every card inside Pane: the column, the strip, the round, Autopilot's
+chat, the browser and the phone app.
+
+- **A pick never sends.** A click or tap picks an option (again takes it back),
+  and **Send** sends it, on Approve and Deny too. Nothing starts picked. Only
+  the buttons on a phone alert, the Watch and widgets answer in one tap. Cards
+  for a secret, a secret lease and the Mac's health keep their own buttons.
+- **An option that needs your words** (`needsText`, such as "Change something")
+  opens its own text box when you pick it, and Send waits until it has words.
+  With several questions, each such option has its own box; the pop-up and
+  Answer all list each question with what is picked, and the options are in
+  Pane. The agent gets them
+  as a reply with the pick, each named by its question when there are several.
+  An alert and the Watch open the card for such an option.
+  Pane refuses that option with no words (`ERR_NOTIFY_NEEDS_WORDS`), so an
+  older phone app or Watch can't send it bare: the card stays open and a typed
+  reply still answers it.
+- **The mic** sits just left of Send in every box. While it records, ✕ throws
+  the words away, ✓ puts them in the box, and Send stops, adds the words and
+  sends the reply as one message. If the words can't be read, nothing is sent
+  and the box keeps what it had. Leaving the card stops the recording and
+  keeps the words on that card. A box for a secret has no mic.
+- **An unsent reply is kept** on the device it was typed on, through a reload
+  and through an update to the card, for 30 days. A pick stays only if its
+  option still reads the same; when the question itself is reworded, only an
+  option with words already written keeps its pick. Sending it clears it.
+- **Files**: attach them with **+**, a paste or a drop in the desktop app, and
+  with **+** in the phone app. They are copied to the asking Pane's computer
+  and go with the reply.
+
 **Keys on a card.** With the pointer over a card in Approvals, its keys work:
-a choice's number answers it, Y approves, N starts a denial, and typing starts
-an ask's answer. Keys typed into a field (a terminal, a chat composer, a search
+a choice's number picks it, Y picks Approve, N picks Deny, ↩ sends your pick, and typing
+starts an ask's answer. Keys typed into a field (a terminal, a chat composer, a search
 box) stay there, even with the pointer over a card. The floating strip over
 another app takes keys once you click it, so typing in that app never answers
 by accident. Keys work whatever Pane's keyboard-shortcuts setting says. On
@@ -552,7 +576,11 @@ each item it clears whose answer Pane could not type into the worker's tab, it p
 the answer, why, and the `runpane panels submit` command that passes it on
 (`undelivered` in `--json`). An answer still queued for the tab is not
 listed: Pane types it at the tab's next prompt, and passing it on too would
-deliver it twice. An
+deliver it twice. A chat tab counts as closing from the moment you close it or
+archive its Pane: nothing is typed into it and no agent starts in it. An answer
+or a typed reply given in that time also skips a call the tab's agent still has
+open, and ends as "its tab closed". If the close fails, the tab takes messages
+again and the answer is typed into it. An
 asker that posts the same question again from the same tab (same Q-n or title)
 joins the waiting card instead of adding one.
 
@@ -567,10 +595,35 @@ retries on the next start.
 
 An approval has one reply box. Picks alone are an answer, as before: the call
 returns `{answer}`, or Pane types `answer: Q-20 → Yes, turn it on · One train
-(by you)`. Anything typed is a **reply**. Pane records it as the answer once
+(by you)`. Anything typed in the reply box is a **reply**. Pane records it as the answer once
 its reader gets it, and the approval closes with the typed text, like a pick.
 When the reply asks a question instead, the reader reopens the approval
 (D-245, D-258).
+
+**Words for one question.** On an approval that asks several questions, a
+screen can also send a pick or typed words for each (`{answers: [{pick?,
+words?}]}`). With every question covered that is an answer, not a reply: it is
+held for Undo like picks, then delivered once, with no `--took`. The call
+returns one entry per question in `answers`: the pick, the words as typed, or
+`<pick> — "<words>"` for both. `answer` and the tab's line join them, with
+words of their own in quotes:
+
+```text
+answer: Q-21 → Monday · "Sam, by email" · Yes (by you)
+```
+
+Such an answer must name the card's version it was typed on. Without one it is
+refused (`ERR_NOTIFY_INVALID`, or `ERR_NOTIFY_CHANGED` once the card has been
+updated), so words never land on another question. An Override and Autopilot's
+answer don't take this shape.
+
+A card takes these when its item in the machine's snapshot has
+`takesQuestionWords`. An older machine never sets it, and refuses the shape
+outright rather than lose the words, so a screen sends that machine one reply
+that names each question instead (`questionsAnswer` in
+`shared/approvalReply.ts`). So does a card with a question still open, or with
+the reply box used too. The desktop and today's phone app don't offer a box per
+question yet, apart from options that ask for words, which go as a reply.
 
 **The lines.** The reader's open call returns `{reply, picks?, id, replyId,
 next}`. Only that call is given `replyId`: it is private to the call, kept
@@ -707,7 +760,9 @@ An approval exists only while you can act on it and someone can take the answer
 | You or Autopilot answered | Done today lists it for 24 hours. |
 
 The store keeps answered and closed items 7 days for the record and for
-orchestrators catching up on decisions (`runpane inbox`), then drops them. On the
+orchestrators catching up on decisions (`runpane inbox`), then drops them. Their
+linked files can be listed (`orchestration-sessions:files`) and read
+(`autopilot:read-doc`) for the same 7 days. On the
 first start of a build with this table, a one-time cleanup closes every item
 whose asker is gone ("closed on upgrade: <reason>"), and one summary card lists
 what's left, oldest first, with **Close all** and **Keep**.
@@ -818,7 +873,9 @@ the agent:
   name, or the folder name for a call from outside Pane; on iPhone the line
   under the title), then its subhead, with up to three buttons carrying the
   choices' button words; a card with more choices or several questions has no
-  buttons and its text ends with "Open · 4 choices" or "Open · 4 questions".
+  buttons and its text ends with "Open · 4 choices" or "Open · 4 questions". A
+  choice that needs the person's words gets no button, and the text ends with
+  "Open · n choices".
   The headline, subhead and words are the agent's (`--headline`, `--subhead`,
   `short`) or cut down from the card, and a button word answers for its
   choice. Every card's headline is sent, a secret's included; updates
