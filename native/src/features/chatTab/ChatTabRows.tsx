@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View, type TextStyle, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { referenceSegments } from '@shared/composerMentions';
@@ -11,7 +11,7 @@ import { imageOf, planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
 
 import { monoFontFamily, useTheme } from '@/theme';
-import { Icon, pressedOpacity, Skeleton, Text } from '@/ui';
+import { Icon, pressedOpacity, SelectableText, Skeleton, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 
@@ -54,7 +54,7 @@ function CodeBlock({ code, containerStyle, textStyle }: { code: string; containe
   return <View testID="chat-code-block" style={[styles.codeBlock, { borderRadius: containerStyle?.borderRadius }]}>
     <ScrollView horizontal contentContainerStyle={[containerStyle, styles.codeContent]}>
       {/* The library's own wrapper: a Text straight inside a horizontal ScrollView can't be measured. */}
-      <View><RNText selectable style={textStyle}>{code}</RNText></View>
+      <View><SelectableText selectable style={textStyle}>{code}</SelectableText></View>
     </ScrollView>
     <View style={[styles.codeCopy, { backgroundColor: theme.chat.muted }]}>
       <CopyAction testID="chat-copy-code" label="Copy code" text={code} />
@@ -104,7 +104,7 @@ const NO_SKILLS: ReadonlySet<string> = new Set();
 function UserText({ text, actions }: { text: string; actions: ChatRowActions }) {
   const theme = useTheme();
   const tint = { color: theme.chat.foreground, backgroundColor: theme.chat.border };
-  return <Text selectable style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
+  return <Text selectParts style={{ color: theme.chat.foreground }}>{referenceSegments(text, actions.skills ?? NO_SKILLS).map(segment => {
     const { reference } = segment;
     if (!reference) return segment.text;
     if (reference.kind !== 'file' || !actions.onOpenFile) return <Text key={segment.start} style={tint}>{segment.text}</Text>;
@@ -149,7 +149,7 @@ function StepLine({ group, actions }: { group: StepGroup; actions: ChatRowAction
     </Pressable>
     {(running && output) || open ? <View style={styles.details}>
       {group.steps.length > 1 && group.steps.map(step => <Text key={step.id} variant="footnote" numberOfLines={1} style={{ color: theme.chat.mutedForeground, fontFamily: monoFontFamily }}>{step.kind === 'run' ? step.command : step.path ?? step.title}</Text>)}
-      {output ? <Text selectable variant="caption" style={[styles.output, { color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily }]}>{running ? output.split('\n').slice(-8).join('\n') : output.slice(0, 8000)}</Text> : null}
+      {output ? <Text selectParts variant="caption" style={[styles.output, { color: theme.chat.foreground, backgroundColor: theme.chat.muted, fontFamily: monoFontFamily }]}>{running ? output.split('\n').slice(-8).join('\n') : output.slice(0, 8000)}</Text> : null}
     </View> : null}
   </View>;
 }
@@ -191,7 +191,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
         {copy ? <CopyAction testID="chat-copy-message" label="Copy message" text={copy} /> : null}
       </View>;
     }
-    // Selectable text (react-native-marked's default): a long press selects part of the reply; the turn's Copy button copies all of it.
+    // Drawn as SelectableText by the link renderer: a long press selects part of the reply; the turn's Copy button copies all of it.
     case 'text': return <Markdown text={row.text} />;
     case 'time': return <Text testID="chat-turn-time" accessibilityLabel={row.full} variant="footnote" style={{ color: theme.chat.mutedForeground }}>{row.short}</Text>;
     case 'copy': return <CopyAction testID="chat-copy-response" label="Copy response" text={row.text} />;

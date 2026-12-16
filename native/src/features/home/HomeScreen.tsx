@@ -16,16 +16,20 @@ import { sessionKey } from '@/features/approvals/approvals';
 import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { approvalRowSpoken, ApprovalRowLines } from '@/features/approvals/ApprovalRowLines';
-import { autopilotEntries } from '@/features/autopilot/autopilot';
+import { autopilotEntries, autopilotRowState, startBlocked } from '@/features/autopilot/autopilot';
+import type { StripMenuItem } from '@/features/layout/StripMenuLayer';
 import { AutopilotRow } from '@/features/autopilot/AutopilotRow';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { Focusable } from '@/features/controller/Focusable';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useFocusList } from '@/features/controller/useFocusList';
-import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
+import { useAutopilot, useAutopilotControl, useAutopilotSentinel, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ConnectionBar, Dimmed } from '@/features/hosts/ConnectionStatus';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
+import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { badgeCount, hasStatusColumn } from '@/features/layout/statusColumn';
+import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { MachineChips } from '@/features/machines/MachineChips';
 import { ReplayLogo } from '@/features/launch/ReplayLogo';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
@@ -43,8 +47,8 @@ import { InColumn, screenId, useOpenFromHome, useRail, useWideLayout } from '@/f
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
-import { useTheme } from '@/theme';
-import { GroupedRow, Icon, pageStyle, SkeletonSwap, Text } from '@/ui';
+import { symbolOn, useTheme } from '@/theme';
+import { GroupedRow, Icon, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 import { ActivityRow, ApprovalRow, BoardHeader, BoardSkeleton, Card, CardSkeleton, EmptyCard, GroupRow, HistoryLine } from './BoardRows';
@@ -66,6 +70,9 @@ type HomeRow =
 
 const CLOSED: Record<SidebarSection, boolean> = { pinned: false, sessions: false, repositories: false, archived: false };
 
+/** How many of the last opened a held Recent button offers. */
+const RECENT_HELD = 5;
+
 const SECTION_ROWS: ReadonlyArray<{ section: Exclude<SidebarSection, 'pinned'>; title: string; icon: Pick<IconProps, 'ios' | 'android'> }> = [
   { section: 'sessions', title: 'Sessions', icon: { ios: 'bubble.left', android: 'chat_bubble' } },
   { section: 'repositories', title: 'Repositories', icon: { ios: 'folder', android: 'folder' } },
@@ -83,6 +90,13 @@ const SECTION_ROWS: ReadonlyArray<{ section: Exclude<SidebarSection, 'pinned'>; 
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // On the iPhone Duo, Home's buttons are in the sidebar (ControlStrip), and folded its rows stop at the sidebar.
+  const strip = useControlStrip();
+  const keptSidebar = useSidebarInset();
+  // The same Home on both of the Duo's displays: Recent and Autopilot are buttons, in the sidebar when Home has it and in Home's bar when it doesn't (docked beside an open screen, or over a Pane).
+  const duo = hasStatusColumn(insets);
+  const barButtons = duo && !strip;
+  const [brandWidth, setBrandWidth] = useState<number | null>(null);
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -401,7 +415,8 @@ export function HomeScreen() {
     </OpenMark>
     </GroupedRow>
   );
-  const recent = recentRows.length > 0 ? (
+  // On the iPhone Duo, Recent is a sidebar button, so Pinned leads the list.
+  const recent = recentRows.length > 0 && !duo ? (
     <Card testID="home-recent" style={styles.cardGap}>
       <GroupRow testID="home-recent-header" icon={{ ios: 'clock', android: 'schedule' }} title="Recent" />
       {shownRecent.map(recentRow)}
@@ -496,7 +511,7 @@ export function HomeScreen() {
     <View>
       <StatusTiles counts={counts} fresh={fresh.total} selected={tile} onSelect={selectTile} />
       <View style={styles.below}>
-        {autopilotBars}
+        {duo ? null : autopilotBars}
         {tile === 'needs' ? needsYou
           : tile === 'all' ? (all ? <>{recent}<BoardHeader title={allOffline(feeds) ? 'Last seen' : 'All panes'} count={counts?.all} /></> : allPanes)
           : <BoardHeader title={tileTitle} count={counts?.[tile]} right={<Text variant="rowDetail" tone="muted">Newest first</Text>} />}
@@ -554,6 +569,51 @@ export function HomeScreen() {
     </SkeletonSwap>
   );
 
+  const requestSearch = useWideLayout(state => state.requestSearch);
+  const openAutopilot = firstAutopilot ? () => (firstAutopilot.here
+    ? open({ pathname: '/autopilot', params: {} })
+    : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined;
+  const autopilotState = firstAutopilot ? autopilotRowState(firstAutopilot.snapshot) : undefined;
+  // What Autopilot has put to the person and not had answered.
+  const autopilotNeeds = firstAutopilot && firstAutopilot.snapshot.state !== 'stopped' ? firstAutopilot.snapshot.stack.entries.filter(entry => entry.doneAt === undefined).length : 0;
+  // Held, Autopilot's button offers its controls for the connected computer's Autopilot; held, Settings offers its pages.
+  const pauseAutopilot = useAutopilotControl('pause');
+  const resumeAutopilot = useAutopilotControl('go-on');
+  const startAutopilot = useAutopilotControl('start');
+  const sentinel = useAutopilotSentinel();
+  const autopilotHeld: StripMenuItem[] = [];
+  if (openAutopilot && firstAutopilot) {
+    const snapshot = firstAutopilot.snapshot;
+    autopilotHeld.push({ id: 'open', title: 'Open Autopilot', ios: 'airplane', android: 'flight', onPress: openAutopilot });
+    if (firstAutopilot.here) {
+      if (snapshot.state === 'running') autopilotHeld.push({ id: 'pause', title: 'Pause', ios: 'pause', android: 'pause', onPress: () => pauseAutopilot.mutate([], { onError: error => toastFailure('Autopilot didn’t pause', error) }) });
+      if (snapshot.state === 'paused') autopilotHeld.push({ id: 'go-on', title: 'Go on', ios: 'play', android: 'play_arrow', onPress: () => resumeAutopilot.mutate([], { onError: error => toastFailure('Autopilot didn’t go on', error) }) });
+      if (snapshot.state === 'stopped' && !startBlocked(snapshot)) autopilotHeld.push({ id: 'start', title: 'Start Autopilot', ios: 'play', android: 'play_arrow', onPress: () => startAutopilot.mutate([], { onError: error => toastFailure('Autopilot didn’t start', error) }) });
+      if (snapshot.sentinel) autopilotHeld.push({ id: 'sentinel-off', title: 'Turn Sentinel off', ios: 'shield.slash', android: 'remove_moderator', onPress: () => sentinel.mutate([false], { onError: error => toastFailure('Sentinel didn’t turn off', error) }) });
+      else if (!startBlocked(snapshot)) autopilotHeld.push({ id: 'sentinel-on', title: 'Turn Sentinel on', ios: 'shield', android: 'shield', onPress: () => sentinel.mutate([true], { onError: error => toastFailure('Sentinel didn’t turn on', error) }) });
+    }
+    if (autopilotNeeds > 0) autopilotHeld.push({ id: 'needs', title: `Answer ${autopilotNeeds} waiting`, ios: 'bubble.left', android: 'chat_bubble', onPress: openAutopilot });
+  }
+  const settingsHeld: StripMenuItem[] = [
+    { id: 'settings', title: 'Settings', ios: 'gearshape', android: 'settings', onPress: () => router.push('/settings') },
+    { id: 'theme', title: 'Theme', ios: 'paintbrush', android: 'palette', onPress: () => router.push('/settings/theme') },
+    { id: 'notifications', title: 'Notifications', ios: 'bell', android: 'notifications', onPress: () => router.push('/settings/notifications') },
+    { id: 'voice', title: 'Dictation', ios: 'mic', android: 'mic', onPress: () => router.push('/settings/voice') },
+    { id: 'shortcuts', title: 'Shortcuts', ios: 'bolt', android: 'bolt', onPress: () => router.push('/settings/shortcuts') },
+    { id: 'computers', title: 'Computers', ios: 'desktopcomputer', android: 'computer', onPress: () => router.push('/computers') },
+  ];
+  // Held, New starts one kind or the other, and Recent opens one of the last few straight away.
+  const newHeld: StripMenuItem[] = [
+    { id: 'session', title: 'New Session', ios: 'bubble.left', android: 'chat_bubble', onPress: () => router.push({ pathname: '/new', params: { kind: 'session' } }) },
+    { id: 'pane', title: 'New Pane', ios: 'apple.terminal', android: 'terminal', onPress: () => router.push({ pathname: '/new', params: { kind: 'pane' } }) },
+  ];
+  const recentHeld: StripMenuItem[] = recentRows.slice(0, RECENT_HELD).map(row => ({
+    id: row.key,
+    title: row.type === 'pane' ? row.pane.name : row.session.name || 'Untitled',
+    ios: row.type === 'pane' ? 'apple.terminal' : 'bubble.left',
+    android: row.type === 'pane' ? 'terminal' : 'chat_bubble',
+    onPress: () => openRecentRow(row, profile.id, actions, sayOffline),
+  }));
   if (rail) {
     return (
       <HomeRail
@@ -573,27 +633,32 @@ export function HomeScreen() {
           setCollapsed(false);
         }}
         onSearch={() => setCollapsed(false, { search: true })}
-        onAutopilot={firstAutopilot ? () => (firstAutopilot.here
-          ? open({ pathname: '/autopilot', params: {} })
-          : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined}
+        onAutopilot={openAutopilot}
         canCreate={canCreate}
       />
     );
   }
 
   return (
-    <View style={[styles.fill, pageStyle(theme.colors, true)]}>
+    <KeepsSidebar>
+    <View style={[styles.fill, pageStyle(theme.colors, true), keptSidebar]}>
+      {/* Everything but the strip is in this view, which ends at the sidebar: padding alone does not hold back
+          what is placed on the root's edges (the search bar across all computers, the Undo toast). */}
+      <View style={styles.fill}>
+      <BesideColumn>
       <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
         <View
           // Flows wait on the connection through this id.
           testID={`connection-status-${presence}`}
           style={styles.brand}
+          onLayout={({ nativeEvent: { layout } }) => setBrandWidth(layout.width)}
           accessible
           accessibilityRole="header"
           accessibilityLabel={`Pane on ${current?.name ?? profile.label}`}
         >
           <ReplayLogo />
-          <Text variant="title" numberOfLines={1} style={styles.brandTitle}>Pane</Text>
+          {/* Beside a row of buttons in a narrow column the name has no room: the mark alone, rather than "P…". */}
+          {brandWidth !== null && brandWidth < BRAND_ROOM * theme.uiScale ? null : <Text variant="title" numberOfLines={1} style={styles.brandTitle}>Pane</Text>}
         </View>
         {!all && current?.readOnly ? <ReadOnlyChip /> : null}
         <DemoBadge />
@@ -610,7 +675,41 @@ export function HomeScreen() {
             <Icon ios="sidebar.left" android="left_panel_close" size={17} color={theme.colors.text} />
           </Pressable>
         ) : null}
-        <Pressable
+        {barButtons && openAutopilot && autopilotState ? (
+          <Pressable
+            testID="home-bar-autopilot"
+            accessibilityRole="button"
+            accessibilityLabel={['Autopilot', autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'paused' ? 'paused' : autopilotState.kind === 'sentinel' ? 'Sentinel on' : 'running', autopilotNeeds > 0 ? `${autopilotNeeds} waiting for you` : null].filter(Boolean).join(', ')}
+            hitSlop={4}
+            onPress={openAutopilot}
+            style={({ pressed }) => [styles.roundButton, { backgroundColor: autopilotState.kind === 'start' ? (pressed ? theme.colors.surfacePressed : theme.colors.card) : theme.colors.autopilot, opacity: pressed ? 0.8 : 1 }]}
+          >
+            <Icon
+              ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
+              android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
+              size={17}
+              color={autopilotState.kind === 'start' ? theme.colors.autopilot : symbolOn(theme.colors.autopilot)}
+            />
+            {autopilotNeeds > 0 ? (
+              <View style={[styles.barBadge, { backgroundColor: theme.colors.card, borderColor: theme.colors.autopilot }]}>
+                <Text maxScale={1.2} numberOfLines={1} style={[styles.barBadgeText, { color: theme.colors.text }]}>{badgeCount(autopilotNeeds)}</Text>
+              </View>
+            ) : null}
+          </Pressable>
+        ) : null}
+        {barButtons ? (
+          <Pressable
+            testID="home-bar-recent"
+            accessibilityRole="button"
+            accessibilityLabel="Recent"
+            hitSlop={4}
+            onPress={() => router.push('/recent')}
+            style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
+          >
+            <Icon ios="clock" android="schedule" size={17} color={theme.colors.text} />
+          </Pressable>
+        ) : null}
+        {strip ? null : <Pressable
           testID="open-settings"
           accessibilityRole="button"
           accessibilityLabel="Settings"
@@ -619,9 +718,10 @@ export function HomeScreen() {
           style={({ pressed }) => [styles.roundButton, { backgroundColor: pressed ? theme.colors.surfacePressed : theme.colors.card }]}
         >
           <Icon ios="gearshape" android="settings" size={17} color={theme.colors.text} />
-        </Pressable>
+        </Pressable>}
       </View>
       <MachineChips machines={chipMachines} showAll={home.showAll} />
+      </BesideColumn>
       <ConnectionBar notice={notice} onRetry={retry} />
       {all ? (
         <>
@@ -644,15 +744,50 @@ export function HomeScreen() {
       )}
       {all ? <HomeBottomBar query={query} onQuery={setQuery} canCreate={canCreate} /> : null}
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={bottomBarHeight(insets.bottom) + 8} />
+      </View>
+      {/* The iPhone Duo's sidebar: Settings under the status column; at the bottom Autopilot on its own, then New, search, Recent and History as one group. */}
+      <ControlStrip
+        // Autopilot on its own above the group, in its colour. It shows its state, and moves while there is
+        // something to know: a slow ring while Sentinel is on, a quick one and a count while it waits for an answer.
+        more={openAutopilot && autopilotState ? (
+          <StripButton
+            testID="home-strip-autopilot"
+            ios={autopilotState.kind === 'sentinel' ? 'shield.fill' : autopilotState.kind === 'paused' ? 'pause.fill' : 'airplane'}
+            android={autopilotState.kind === 'sentinel' ? 'shield' : autopilotState.kind === 'paused' ? 'pause' : 'flight'}
+            label={['Autopilot', autopilotState.kind === 'start' ? 'not started' : autopilotState.kind === 'paused' ? 'paused' : autopilotState.kind === 'sentinel' ? 'Sentinel on' : 'running', autopilotNeeds > 0 ? `${autopilotNeeds} waiting for you` : null].filter(Boolean).join(', ')}
+            fill={autopilotState.kind === 'start' ? undefined : theme.colors.autopilot}
+            tint={theme.colors.autopilot}
+            badge={badgeCount(autopilotNeeds)}
+            pulse={autopilotNeeds > 0 ? 'urgent' : autopilotState.kind === 'sentinel' ? 'calm' : undefined}
+            held={autopilotHeld}
+            onPress={openAutopilot}
+          />
+        ) : undefined}
+        group={[
+          // Like the + under Dimmed: nothing to start on a computer that isn't connected.
+          canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} disabled={dimmed} held={dimmed ? undefined : newHeld} onPress={() => router.push('/new')} /> : null,
+          <StripButton key="search" testID="home-strip-search" ios="magnifyingglass" android="search" label="Search panes" onPress={requestSearch} />,
+          <StripButton key="recent" testID="home-strip-recent" ios="clock" android="schedule" label="Recent" held={recentHeld} onPress={() => router.push('/recent')} />,
+          <StripButton key="history" testID="home-strip-history" ios="tray.full" android="inventory_2" label="History" onPress={() => router.push('/history')} />,
+        ]}
+      >
+        <StripButton testID="open-settings" ios="gearshape" android="settings" label="Settings" held={settingsHeld} onPress={() => router.push('/settings')} />
+      </ControlStrip>
     </View>
+    </KeepsSidebar>
   );
 }
+
+/** The least width that holds the mark and "Pane" whole, at the default text size. */
+const BRAND_ROOM = 100;
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 16, paddingBottom: 8 },
   brand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9 },
   brandTitle: { flexShrink: 1, fontSize: 21, letterSpacing: -0.2, fontWeight: '700' },
+  barBadge: { position: 'absolute', top: -4, right: -6, minWidth: 18, height: 18, borderRadius: 9, borderWidth: 1.5, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center' },
+  barBadgeText: { fontSize: 10, lineHeight: 13, fontWeight: '700' },
   roundButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   // The tiles bring their own 12 pt sides; everything below them sits in the same column.
   below: { paddingHorizontal: 12 },

@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useWideLayout } from '@/features/layout/wideLayout';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
-import { Button, Icon, Text, useGlass } from '@/ui';
+import { Button, Glass, Icon, Text } from '@/ui';
 
 import { DeckStepTouch, type ApprovalDeckHandle } from './ApprovalDeck';
 import { pagerShowsLabels } from './pagerLayout';
@@ -36,7 +36,6 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
   const { colors } = theme;
   const wide = useWideLayout(state => state.wide);
   const keyboardVisible = useKeyboardVisible();
-  const glass = useGlass();
   const { fontScale } = useWindowDimensions();
   const [barWidth, setBarWidth] = useState<number | null>(null);
   if (keyboardVisible) return null;
@@ -91,11 +90,11 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
   );
 
   return (
-    <View
+    <Glass
       testID="approval-pager"
       onLayout={({ nativeEvent: { layout } }) => setBarWidth(layout.width)}
       // The glass island (Layers, muted): it floats over the card, which scrolls on under it.
-      style={[styles.bar, labels ? styles.barLabels : styles.barArrows, glass.style, { borderRadius: theme.radius.hero }]}
+      style={[styles.bar, labels ? styles.barLabels : styles.barArrows, { borderRadius: theme.radius.hero }]}
     >
       {labels ? (
         <>
@@ -110,7 +109,7 @@ export function ApprovalPagerBar({ pager, onPrevious, onNext, held, onOpenList, 
           <View style={styles.arrowButton}>{next}</View>
         </>
       )}
-    </View>
+    </Glass>
   );
 }
 

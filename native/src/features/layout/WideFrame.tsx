@@ -1,6 +1,6 @@
 import { useNavigationContainerRef } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import Animated, { Easing, ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -12,10 +12,13 @@ import { HomeScreen } from '@/features/home/HomeScreen';
 import { useReducedTransparency, useTheme } from '@/theme';
 import { GLASS_MOTION, pageStyle, SPRING } from '@/ui';
 
+import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
+import { StripHost } from './ControlStrip';
 import { ColumnHandle } from './ColumnHandle';
 import { HomeOver } from './HomeOver';
+import { columnWidth, hasStatusColumn } from './statusColumn';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
-import { columnRange, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
+import { columnRange, columnStops, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
 /**
  * The signed-in app's frame. In a wide window Home is docked in a column to the left of the stack;
@@ -40,7 +43,9 @@ export function WideFrame({ children }: { children: ReactNode }) {
   const dragged = useWideLayout(state => state.columnWidths[orientation]);
   const setColumnWidth = useWideLayout(state => state.setColumnWidth);
   const rail = useRail();
-  const column = homeColumnWidth(width, dragged);
+  // On iOS the column rests on a few standard widths; Android keeps any width the person drags it to (D-3).
+  const snaps = Platform.OS === 'ios';
+  const column = homeColumnWidth(width, dragged, snaps);
   const range = columnRange(width);
   const setWindow = useWideLayout(state => state.setWindow);
   const setStack = useWideLayout(state => state.setStack);
@@ -107,6 +112,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
   // Home over a Pane, on a folded phone: 0 closed, 1 open. The Pane recedes to 92%, rounds its
   // corners and dims under it; with Reduce Motion it only dims, and Home fades in (HomeOver).
   const homeOver = useWideLayout(state => state.homeOver);
+  const nothingOpen = useWideLayout(state => state.open === null);
   const over = useSharedValue(0);
   useEffect(() => {
     const duration = reduced ? GLASS_MOTION.crossfade : homeOver ? GLASS_MOTION.homeOver.in : GLASS_MOTION.homeOver.out;
@@ -128,16 +134,27 @@ export function WideFrame({ children }: { children: ReactNode }) {
     ? { left: left + (flying.value ? basisLeft.value : edge.value), opacity: fade.value, borderRadius: 0, transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }, { scale: 1 }] }
     : { left: 0, opacity: 1, borderRadius: over.value * recede * hero, transform: [{ translateX: 0 }, { scale: 1 - (1 - GLASS_MOTION.homeOver.scale) * over.value * recede }] }));
 
-  const frameWidth = width - insets.left - insets.right;
+  // On the folded iPhone Duo the right inset is the status column alone: screens run the full width,
+  // as before the sides were padded for a phone on its side, and what rests beside the column keeps
+  // clear of it itself (`BesideColumn`).
+  const beside = columnWidth(insets, wide);
+  const sides = beside > 0 ? null : { paddingLeft: insets.left, paddingRight: insets.right };
+  const frameWidth = beside > 0 ? width : width - insets.left - insets.right;
+  // Unfolded, the Duo keeps its status column and the window's sides are padded: the open screen's
+  // Back and symbol buttons go in that padding, under the column, instead of leaving it empty.
+  const stripInPadding = wide && hasStatusColumn(insets);
   return (
+    <StatusColumnWidth value={beside}>
     <ArchiveHoldProvider>
-      <View style={[styles.row, { paddingLeft: insets.left, paddingRight: insets.right }, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+      <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+        <StripHost enabled={stripInPadding}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
             <Animated.View style={[{ width: target, flex: 1 }, contentStyle]}>
               <InColumn value>
                 <ScreenFocus value>
-                  <HomeScreen />
+                  {/* Docked Home stops at the open screen, so its buttons stay in its bar; with nothing open the window's strip is free, and Home's buttons go there. */}
+                  <ReachesColumn value={stripInPadding && nothingOpen}><HomeScreen /></ReachesColumn>
                 </ScreenFocus>
               </InColumn>
             </Animated.View>
@@ -160,6 +177,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
             width={column}
             min={range.min}
             max={range.max}
+            stops={snaps ? columnStops(width) : undefined}
             onRelease={(next, v) => {
               // A release on the width it already has starts no flight, so it must leave no speed behind.
               velocity.current = next === column ? 0 : v;
@@ -168,8 +186,10 @@ export function WideFrame({ children }: { children: ReactNode }) {
             onReset={() => setColumnWidth(orientation, null)}
           />
         ) : null}
+        </StripHost>
       </View>
     </ArchiveHoldProvider>
+    </StatusColumnWidth>
   );
 }
 
