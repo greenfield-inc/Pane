@@ -55,10 +55,11 @@ describe('Markdown drawn with the link renderer', () => {
       'Plain words, **bold**, *italic*, ~~struck~~, `inline_code()` and [a link](https://example.com).',
       '- a list item with **bold**',
       '| Column |\n| --- |\n| a cell |',
+      '```\nfenced_code()\n```',
     ].join('\n\n'));
     const types = new Set(drawn.filter(element => words(element.props.children) !== '' && typeof element.props.children === 'string').map(element => element.type));
     expect([...types]).toEqual(['SelectableText']);
-    for (const text of ['A heading', 'bold', 'italic', 'struck', 'inline_code()', 'a link', 'a cell']) {
+    for (const text of ['A heading', 'bold', 'italic', 'struck', 'inline_code()', 'a link', 'a cell', 'fenced_code()']) {
       expect(drawn.some(element => element.type === 'SelectableText' && words(element) === text), text).toBe(true);
     }
   });

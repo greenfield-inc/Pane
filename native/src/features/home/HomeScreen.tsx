@@ -764,7 +764,8 @@ export function HomeScreen() {
           />
         ) : undefined}
         group={[
-          canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} held={newHeld} onPress={() => router.push('/new')} /> : null,
+          // Like the + under Dimmed: nothing to start on a computer that isn't connected.
+          canCreate ? <StripButton key="new" testID="home-new" ios="plus" android="add" label="New" hint="Starts a Session or a Pane" tint={theme.colors.accent} disabled={dimmed} held={dimmed ? undefined : newHeld} onPress={() => router.push('/new')} /> : null,
           <StripButton key="search" testID="home-strip-search" ios="magnifyingglass" android="search" label="Search panes" onPress={requestSearch} />,
           <StripButton key="recent" testID="home-strip-recent" ios="clock" android="schedule" label="Recent" held={recentHeld} onPress={() => router.push('/recent')} />,
           <StripButton key="history" testID="home-strip-history" ios="tray.full" android="inventory_2" label="History" onPress={() => router.push('/history')} />,

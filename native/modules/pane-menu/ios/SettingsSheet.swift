@@ -31,10 +31,13 @@ struct SettingsSheet {
   var title: String
   var disabled: Bool
   var groups: [Group]
+  /// Why the last change failed.
+  var error: String?
 
   init(_ config: [String: Any]) {
     title = config["title"] as? String ?? ""
     disabled = config["disabled"] as? Bool ?? false
+    error = config["error"] as? String
     let raw = config["groups"] as? [[[String: Any]]] ?? []
     groups = raw.map { group in
       let controls = group.map { control in
@@ -119,6 +122,14 @@ struct SettingsSheetView: View {
   var body: some View {
     NavigationStack {
       Form {
+        if let error = model.settings.error {
+          Section {
+            Label(error, systemImage: "exclamationmark.triangle.fill")
+              .foregroundStyle(Color(uiColor: .systemRed))
+              .textSelection(.enabled)
+              .accessibilityIdentifier("chat-config-error")
+          }
+        }
         ForEach(Array(model.settings.groups.enumerated()), id: \.element.id) { groupIndex, group in
           if group.controls.first?.isSwitch == true {
             Section {

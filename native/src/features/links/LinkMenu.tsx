@@ -1,7 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { cloneElement, createContext, createElement, isValidElement, use, type ReactNode } from 'react';
-import { Text as RNText, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { Text as RNText, ScrollView, View, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer } from 'react-native-marked';
 
 import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
@@ -115,9 +115,11 @@ class LinkMenuRenderer extends Renderer {
     return selectable(super.br());
   }
 
-  override code(text: string, language?: string, containerStyle?: ViewStyle, textStyle?: TextStyle): ReactNode {
-    if (!this.renderCode) return super.code(text, language, containerStyle, textStyle);
-    return this.renderCode(text, `code-${this.codeBlocks++}`, containerStyle, textStyle);
+  override code(text: string, _language?: string, containerStyle?: ViewStyle, textStyle?: TextStyle): ReactNode {
+    const key = `code-${this.codeBlocks++}`;
+    if (this.renderCode) return this.renderCode(text, key, containerStyle, textStyle);
+    // The library's block, with its text selectable in part. The View lets the Text be measured inside a horizontal ScrollView.
+    return <ScrollView key={key} horizontal contentContainerStyle={containerStyle}><View><SelectableText selectable style={textStyle}>{text}</SelectableText></View></ScrollView>;
   }
 
   override link(children: string | ReactNode[], href: string, styles?: TextStyle, title?: string): ReactNode {

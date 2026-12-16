@@ -98,6 +98,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** A message tapped while the connection comes back waits for it; nothing else goes out meanwhile. */
   const [awaitingConnection, setAwaitingConnection] = useState(false);
   const [settings, setSettings] = useState(false);
+  /** Why the last change in the system settings sheet failed: the chat's banner is behind the sheet. */
+  const [configureError, setConfigureError] = useState<string>();
   // A Pane's "…" menu can open the sheet too.
   useEffect(() => onChatSettingsRequest(panelId, () => setSettings(true)), [panelId]);
   const [menu, setMenu] = useState<ComposerMenuState>(CLOSED_MENU);
@@ -320,16 +322,20 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const arranged = arrangeComposerControls(view?.controls ?? []);
   // On iPhone the settings open as the system's sheet: it drags closed from anywhere and wears the system's material.
   const settingsDisabled = disabled || busy || view?.status !== 'idle';
-  const sheetConfig = { title: 'Model and options', disabled: settingsDisabled, groups: settingsSheetGroups(arranged), scheme: theme.scheme, tint: theme.colors.accent };
+  const sheetConfig = { title: 'Model and options', disabled: settingsDisabled, groups: settingsSheetGroups(arranged), error: configureError, scheme: theme.scheme, tint: theme.colors.accent };
   const sheetJson = JSON.stringify(sheetConfig);
   const configureRef = useRef<(id: string, value: string) => void>(() => undefined);
   useEffect(() => {
-    configureRef.current = (id, value) => void act(() => chat.configure(panelId, id, value));
+    configureRef.current = (id, value) => void act(async () => {
+      setConfigureError(undefined);
+      try { await chat.configure(panelId, id, value); }
+      catch (error) { setConfigureError(errorText(error)); throw error; }
+    });
   });
   useEffect(() => {
     if (!settings || !nativeMenus) return;
     // SAFETY: sheetJson is this render's own config, serialized above.
-    return presentSettings(JSON.parse(sheetJson) as typeof sheetConfig, { onChange: (id, value) => configureRef.current(id, value), onDismiss: () => setSettings(false) });
+    return presentSettings(JSON.parse(sheetJson) as typeof sheetConfig, { onChange: (id, value) => configureRef.current(id, value), onDismiss: () => { setSettings(false); setConfigureError(undefined); } });
     // The open sheet takes later values through updateSettings, below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);

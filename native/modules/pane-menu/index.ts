@@ -21,6 +21,8 @@ export interface SettingsSheetConfig {
   disabled: boolean;
   /** Each group is a section; switches that are neighbours share one. */
   groups: SheetControl[][];
+  /** Why the last change failed, shown above the controls. */
+  error?: string;
   /** The app's theme, which need not be the phone's. */
   scheme: 'light' | 'dark';
   /** The accent colour, `#rrggbb`. */
