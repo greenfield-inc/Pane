@@ -117,6 +117,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
   const onStepped = (to: number, seq: number) => {
     // The id now, from the list the step was played on: one arriving meanwhile shifts the indexes.
     const id = latest.current.order[to];
+    if (id) store.pend(id);
     if (latest.current.timer) clearTimeout(latest.current.timer);
     latest.current.timer = setTimeout(() => {
       latest.current.timer = null;

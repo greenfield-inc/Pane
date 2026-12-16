@@ -74,7 +74,7 @@ vi.mock('./ApprovalDeck', () => ({
   DeckStepTouch: ({ children }: { children: ReactNode }) => children,
   useApprovalDeck: () => ({ store: { caughtUp: () => undefined }, step: () => undefined }),
 }));
-vi.mock('./approvalDeckStore', () => ({ useShownApproval: (_store: unknown, routeId: string) => routeId }));
+vi.mock('./approvalDeckStore', () => ({ usePendingApproval: () => null, useShownApproval: (_store: unknown, routeId: string) => routeId }));
 vi.mock('@/features/terminal/PanelTabs', async () => {
   const View = await Shown();
   return { offerClose: () => undefined, TAB_TYPES: {}, PanelTabs: () => createElement(View, { testID: 'tabs' }) };
@@ -98,7 +98,7 @@ vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined
 vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));
 vi.mock('@/features/approvals/ApprovalFooter', () => ({ OnwardFooter: () => null }));
 vi.mock('@/features/approvals/approvalSortPreference', () => ({ useApprovalSort: () => 'newest' }));
-vi.mock('@/features/approvals/approvalWalk', () => ({ approvalStops: () => [], keptInPlace: (stops: unknown[], kept: unknown[]) => [...stops, ...kept], walkApprovals: () => ({}) }));
+vi.mock('@/features/approvals/approvalWalk', async (importOriginal: () => Promise<object>) => ({ ...(await importOriginal()), approvalStops: () => [], walkApprovals: () => ({}) }));
 vi.mock('@/features/approvals/openApproval', () => ({}));
 vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
 vi.mock('@/features/approvals/SessionApprovalsTab', () => ({}));

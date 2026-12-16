@@ -20,7 +20,7 @@ import { BottomGap, ErrorState, KeyboardAvoider, Skeleton, SkeletonSwap, Text } 
 import { AnsweringProvider } from './Answering';
 import { OnwardFooter } from './ApprovalFooter';
 import { ApprovalDeck, DeckStepTouch, useApprovalDeck } from './ApprovalDeck';
-import { useShownApproval } from './approvalDeckStore';
+import { usePendingApproval, useShownApproval } from './approvalDeckStore';
 import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
@@ -70,8 +70,10 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   });
   useEffect(() => { if (item) deck.store.caughtUp(routeKey); }, [deck.store, routeKey, item]);
   const shownKey = useShownApproval(deck.store, routeKey);
-  const stepped = lastDeck.find(stop => stopKey(stop) === shownKey);
-  const deckStops = keptInPlace(stops, [...(item ? [current] : []), ...(stepped ? [stepped] : [])], lastDeck);
+  // The one on screen, and one stepped to that React hasn't been told of yet (its motion is still playing).
+  const pendingKey = usePendingApproval(deck.store);
+  const stepped = lastDeck.filter(stop => stopKey(stop) === shownKey || stopKey(stop) === pendingKey);
+  const deckStops = keptInPlace(stops, [...(item ? [current] : []), ...stepped], lastDeck);
   if (orderKey(lastDeck) !== orderKey(deckStops)) setLastDeck(deckStops);
   const order = deckStops.map(stopKey);
 
