@@ -36,7 +36,7 @@ import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
 import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, takesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
-import { useHeldVoice, useLiveBox, useReplyOpening } from './ReplyVoice';
+import { useApprovalVoice, useHeldVoice, useLiveBox, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
@@ -85,6 +85,11 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   // On Questions a recording always shows in its box, wherever it was started.
   const recorded = live && boxStands(item, live) ? { item, target: { itemId: item.id, at: boxQuestion(item, live), box: live }, done: () => setTarget(null) } : null;
   const answering = reworded ? null : typing ?? (part === 'questions' ? recorded : null);
+  // Opening another box ends the recording, and its words go in where it was recording.
+  const recording = useApprovalVoice(reply.card);
+  const endRecording = useEffectEvent(() => recording.finish());
+  const typingBox = typing?.target.box;
+  useEffect(() => { if (typingBox && live && typingBox !== live) endRecording(); }, [typingBox, live]);
   const stopAnswering = useEffectEvent(() => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
     typing?.done();
