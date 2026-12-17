@@ -57,7 +57,6 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: () => void did.p
 vi.mock('./sessionApprovalRows', () => ({ sessionApprovalRows: () => tabRows }));
 vi.mock('./useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
 vi.mock('./SummaryTab', () => ({}));
-vi.mock('./undoInView', () => ({ UndoFrame: 'RCTView', useUndoInView: () => ({ current: null }) }));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: false, send: () => void did.push('sent'), sendPicks: (picks: string[]) => void did.push(`sent ${picks.join()}`), undo: () => void did.push('undone') }) }));
 
@@ -69,7 +68,7 @@ const { useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 let asked = 0;
 const ask = (state: NotifyItem['state'] = 'waiting'): NotifyItem => ({ id: `q${++asked}`, ui: 'options', title: 'Merge it?', state, answerSummary: state === 'waiting' ? undefined : 'Merge', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Merge', recommended: true }, { label: 'Wait' }] });
-const row = (item: NotifyItem) => createElement(WaitingApprovalRow, { item, held: item.state === 'sent', place: 'recent', onHeldEnd: () => undefined, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: () => void did.push('opened'), testID: 'row' });
+const row = (item: NotifyItem) => createElement(WaitingApprovalRow, { item, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: () => void did.push('opened'), testID: 'row' });
 const card = (item: NotifyItem, inChat = false) => createElement(AnswerCard, { item, sessionId: 's1', inChat });
 const page = (item: NotifyItem) => createElement(ApprovalPage, {
   item, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false,
@@ -93,14 +92,11 @@ afterEach(() => vi.useRealTimers());
 
 describe.each([
   { where: 'an answer on the Approvals list, on a row with no swipes', button: 'row-answer-0', show: row, does: 'sent Merge' },
-  { where: 'Undo on an answered row', button: 'row-undo', state: 'sent' as const, show: row, does: 'undone' },
   { where: 'the row itself', button: 'row', show: row, does: 'opened' },
   { where: 'Take recommended on a card in the chat', button: 'answer-recommended-ID', show: (item: NotifyItem) => card(item, true), does: 'sent Merge' },
   { where: 'Send on a card in the Approvals tab', button: 'answer-send-ID', show: picked(card), does: 'sent' },
-  { where: 'Undo on an answered card', button: 'answered-undo-ID', state: 'sent' as const, show: card, does: 'undone' },
   { where: 'an answered row at the bottom of the Approvals tab', button: 'answered-row-ID', state: 'answered' as const, show: answeredRow, does: 'opened' },
   { where: 'Send on the approval’s page', button: 'notify-reply-send', show: picked(page), does: 'sent' },
-  { where: 'Undo on the approval’s page', button: 'notify-undo', state: 'sent' as const, show: page, does: 'undone' },
 ])('$where', ({ button, state, show, does }) => {
   const draw = () => {
     const item = ask(state);

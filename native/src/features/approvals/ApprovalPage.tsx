@@ -37,7 +37,6 @@ import { useReplyUploads } from './ReplyUploads';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
-import { UndoFrame } from './undoInView';
 import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
 
@@ -139,7 +138,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   let body: ReactNode;
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
   else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} />;
-  else if (!waiting) body = <SentPart item={item} undoing={answer.undoing} onUndo={answer.undo} />;
+  else if (!waiting) body = <SentPart item={item} />;
   else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} />;
   else if (item.ui === 'secret' || item.lease) {
     body = (
@@ -162,7 +161,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>
-      <UndoFrame style={styles.fill}>
+      <View style={styles.fill}>
       <ScrollView
         {...boxInView}
         key={part}
@@ -177,7 +176,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
         <RowTouch>{body}</RowTouch>
         {command.isError ? <View style={styles.form}><Notice testID="notify-error" danger message={command.error.message} /></View> : null}
       </ScrollView>
-      </UndoFrame>
+      </View>
       {/* Send becomes Next approval in the same place. */}
       <TapGuard value={settled}>{footer}</TapGuard>
     </View>

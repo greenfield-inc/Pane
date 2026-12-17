@@ -21,8 +21,6 @@ import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { useGuardedPress } from './tapGuard';
-import { useUndoInView } from './undoInView';
-import { useUndoTime } from './undoTime';
 import { useSendAnswer } from './useSendAnswer';
 
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
@@ -259,24 +257,17 @@ function PillButton({ title, hint, primary = false, quiet = false, disabled = fa
   );
 }
 
-/** An answered approval: a check, its title and what was sent, with Undo while the computer holds it. */
+/** An answered approval: a check, its title and what was sent. Undo is on the toast (D-653). */
 function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
-  const { live } = useAnsweringState();
-  const answer = useSendAnswer(item, useApprovalReply(item));
-  const open = useUndoTime(item.id, answer.undoing);
-  const held = live && open && item.state === 'sent';
-  const undoPart = useUndoInView(item.id, held);
   return (
     <RowTouch testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={['Answered', item.title, item.answerSummary].filter(Boolean).join(', ')} accessibilityHint="Opens the approval in full"
-        accessibilityActions={held && !answer.busy ? [{ name: 'undo', label: 'Undo' }] : undefined} onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'undo') answer.undo(); }}
         onPress={onOpen} style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
-        <View ref={undoPart} collapsable={false} style={styles.kind}>
+        <View style={styles.kind}>
           <Icon ios="checkmark" android="check" size={15} color={colors.success} />
           <Text variant="subhead" style={[styles.fill, styles.bold, { color: colors.success }]}>Answered</Text>
-          {held ? <Pressable testID={`answered-undo-${item.id}`} accessibilityState={{ disabled: answer.busy, busy: answer.undoing }} disabled={answer.busy} hitSlop={12} onPress={answer.undo}><Text variant="callout" tone={answer.undoing ? 'muted' : 'accent'} style={styles.bold}>Undo</Text></Pressable> : null}
         </View>
         <Text variant="headline">{item.title}</Text>
         {item.answerSummary ? <Text variant="subhead" tone="muted" numberOfLines={4}>{item.answerSummary}</Text> : null}

@@ -85,7 +85,6 @@ vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));
 vi.mock('@/features/approvals/AnswerComposer', () => ({ AnswerComposer: () => null }));
 // The Approvals tab's guard against a tap landing on a row that just moved, and its frame for Undo.
 vi.mock('@/features/approvals/tapGuard', async () => ({ TapGuard: (await import('react')).createContext(() => 0), useTapGuard: () => () => 0 }));
-vi.mock('@/features/approvals/undoInView', async () => ({ UndoFrame: await Shown() }));
 vi.mock('@/features/approvals/SessionApprovalsPill', () => ({ openSessionApproval: () => undefined }));
 vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
 vi.mock('@/features/chatTab/ChatTabRows', () => ({ CHAT_LIST: {}, ChatRowsSkeleton: () => null }));
