@@ -1782,13 +1782,15 @@ export class OrchestrationSessionManager extends EventEmitter {
    * chat runs (`sessions pause` leaves chats running). Its agent's chat tab counts too: auto-pause
    * and a move mark only the chat tab's state (T-134 QA F-1), so a chat-only Pane is paused when its
    * chat is; with terminal tabs beside it, those must be paused too, and the later mark is the Pane's.
+   * A chat woken (by a message or by opening it) after its terminal tabs paused makes the Session awake.
    */
   private ownPanePausedMark(record: OrchestrationSessionSummary): TerminalPausedMark | undefined {
     const paneMark = this.sessionManager.getSession(record.internalSessionId)?.paused;
     const agent = panelManager.getPanel(record.panelIds[record.agent]);
     if (agent?.type !== 'chat') return paneMark;
-    const chatMark = decodeChatPanelState(agent.state.customState)?.paused;
-    if (!chatMark) return paneMark;
+    const chat = decodeChatPanelState(agent.state.customState);
+    const chatMark = chat?.paused;
+    if (!chatMark) return paneMark && chat?.resumedAt && chat.resumedAt > paneMark.at ? undefined : paneMark;
     const hasTerminals = databaseService.getPanelTypesForSession(record.internalSessionId).some(panel => panel.type === 'terminal');
     if (!hasTerminals) return chatMark;
     if (!paneMark) return undefined;

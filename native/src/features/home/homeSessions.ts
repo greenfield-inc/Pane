@@ -122,13 +122,14 @@ function describeWaiting(list: Pick<AllMachinesList, 'waiting' | 'recent'>): Map
 }
 
 /** Home's filter: every Session, the working ones, or one machine's (its key). */
-export type SessionFilter = 'all' | 'working' | (string & {});
+/** `needs`: the Sessions that wait on you (the folded iPhone Duo's filters). */
+export type SessionFilter = 'all' | 'working' | 'needs' | (string & {});
 
 /** The rows a filter keeps whose name and latest message hold every word of `query`. */
 export function filterSessions(rows: readonly SessionRow[], filter: SessionFilter, query: string): SessionRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter(row => {
-    if (filter === 'working' ? !row.working : filter !== 'all' && row.machineKey !== filter) return false;
+    if (filter === 'working' ? !row.working : filter === 'needs' ? row.waiting === 0 : filter !== 'all' && row.machineKey !== filter) return false;
     const text = `${row.session.name} ${row.message ?? ''}`.toLowerCase();
     return words.every(word => text.includes(word));
   });

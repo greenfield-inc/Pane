@@ -19,6 +19,8 @@ Canonical repo: `greenfield-inc/Pane` (`dcouple/Pane` redirects to it).
   Never point a dev build, test run or script at your real `~/.pane`, or `rm` a
   `/tmp/pane-daemon-*` glob. Never release, publish, deploy or migrate real data
   unless asked.
+- Any launch of Pane or Electron for a test, benchmark or script sets
+  `PANE_TEST_NO_ACTIVATE=1`, so it never takes focus from the person's app.
 - `PANE_DIR` does not isolate Electron's browser profile: see
   [Running a dev build safely](CONTRIBUTING.md#running-a-dev-build-safely).
 - Start programs through `CommandRunner`/`CommandExecutor`, or name the program

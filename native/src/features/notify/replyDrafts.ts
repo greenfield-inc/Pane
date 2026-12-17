@@ -79,7 +79,8 @@ export const addWords = (words: string) => (held: string) => [held.trimEnd(), wo
 /** A copied file's path on the asker's computer, on its own line. */
 export const addPath = (path: string) => (held: string) => [held.trimEnd(), path].filter(Boolean).join('\n');
 
-const cardOf = (profileId: string, itemId: string) => `approval/${profileId}/${itemId}`;
+/** The draft key of an approval on a machine. */
+export const cardOf = (profileId: string, itemId: string) => `approval/${profileId}/${itemId}`;
 const OVERRIDE = '/override';
 
 /** The approval a card of this computer is for. */

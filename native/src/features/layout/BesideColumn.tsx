@@ -33,8 +33,37 @@ export function useSidebarInset(): { paddingRight: number } | null {
   return column > 0 && reaches ? { paddingRight: column } : null;
 }
 
-export function KeepsSidebar({ children }: { children: ReactNode }) {
-  return <SidebarKept value={useSidebarInset() !== null}>{children}</SidebarKept>;
+/**
+ * Whether the screen is on the folded iPhone Duo and reaches its status column. Home and a Session run
+ * the full width there, under the column, and the strip's buttons float over them in glass.
+ */
+export function useFolded(): boolean {
+  return useSidebarInset() !== null;
+}
+
+/**
+ * The column's width for a part of a full-width screen that stays clear of it all the way down (a
+ * terminal and its box: output under the buttons would be lost), unless the screen already keeps it.
+ */
+export function useClearOfColumn(): number {
+  const kept = use(SidebarKept);
+  const column = useSidebarInset()?.paddingRight ?? 0;
+  return kept ? 0 : column;
+}
+
+/**
+ * Keeps what it holds clear of the column on a full-width screen: a bar or note with a button at its
+ * right end (Retry now, Try again) that would otherwise sit under the clock, where iOS takes the tap.
+ */
+export function BesideClock({ children }: { children: ReactNode }) {
+  const clear = useClearOfColumn();
+  return <View style={clear > 0 ? { paddingRight: clear } : null}>{children}</View>;
+}
+
+/** `keeps` off: a full-width screen, whose rows near the top step aside themselves (`BesideColumn`). */
+export function KeepsSidebar({ keeps = true, children }: { keeps?: boolean; children: ReactNode }) {
+  const kept = useSidebarInset() !== null;
+  return <SidebarKept value={keeps && kept}>{children}</SidebarKept>;
 }
 
 /**
