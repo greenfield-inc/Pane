@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useRef, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View, type TextInput } from 'react-native';
 
-import { needsText, optionBox, questionsOf } from '@shared/approvalReply';
+import { missesWords, questionsOf } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyChoice, NotifyItem, NotifyLeaseTarget } from '@shared/types/notify';
 
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
@@ -37,7 +37,8 @@ export const accepted = (sent: Promise<unknown>): Promise<boolean> => sent.then(
  * A question's answer controls, shared by the approval's page and Autopilot's card:
  * `fields` (options, the detail disclosure, suggestions, the reply box with its mic and Send) and
  * `actions` (a secret's and a lease's buttons, or Send where there is no box to hold it). An option
- * is picked with a tap and goes only with Send; one that needs words opens its own box.
+ * is picked with a tap and goes only with Send; one that needs words holds Send until the reply box has
+ * some, and the pick moves there.
  */
 export function QuestionForm({ item, answer, busy, override = false, children }: {
   item: NotifyItem;
@@ -49,6 +50,7 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
 }) {
   const theme = useTheme();
   const reply = useApprovalReply(item, override);
+  const replyInput = useRef<TextInput>(null);
   const [secret, setSecret] = useState('');
   const uploads = useReplyUploads(reply.card, item.source.paneId);
   const lease = item.ui === 'approve' && item.lease;
@@ -62,7 +64,7 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
     const { answer: value, sent } = reply.read();
     if (value && !busy && !copying) void answer(value).then(took => { if (took) reply.clear(sent); });
   };
-  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
+  const voice = useCardVoice(reply.card, answerBoxes(item), deliver);
   // Every Send on the card goes through here, once a dictation's words and the files are in.
   const canSend = !copying && voice.phase !== 'starting' && (reply.canSend || voice.phase !== 'idle');
   const send = () => { if (canSend && !voice.finishAndSend()) deliver(); };
@@ -98,11 +100,7 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
             const selected = reply.picks[at] === choice.label;
             return (
               <ChoiceRow key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
-                choice={choice} selected={selected} disabled={busy} onPress={() => reply.pick(at, selected ? '' : choice.label)}>
-                {selected && needsText(item, at, choice.label) ? (
-                  <ReplyBox testID={`notify-words-${at}`} card={reply.card} box={optionBox(item, at, choice.label)} label={choice.label} placeholder="What should change?" canSend={canSend} busy={busy} onSend={send} autoFocus />
-                ) : null}
-              </ChoiceRow>
+                choice={choice} selected={selected} disabled={busy} onPress={() => { if (reply.pick(at, selected ? '' : choice.label)) replyInput.current?.focus(); }} />
             );
           })}
           {/* Words typed for this question on the Session's card: shown, edited and sent here too. */}
@@ -172,8 +170,10 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
       {reply.changed ? <ChangedLine onKeep={reply.keep} /> : null}
       {replies ? (
         <ReplyBox testID="notify-reply" card={reply.card} box="reply" asked={askedTitle(item)} label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
-          canSend={canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} dictatesByController />
+          canSend={canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} inputRef={replyInput} dictatesByController />
       ) : null}
+      {/* A picked option that needs words holds Send until the reply says what to change. */}
+      {replies && missesWords(item, reply.picks, reply.text) ? <Text testID="notify-needs-words" variant="footnote" tone="accent">Say what to change first</Text> : null}
     </>
   );
   return children({ fields, actions });
@@ -200,8 +200,8 @@ function LeaseLines({ lease, error }: { lease: NotifyLeaseTarget; error?: string
   );
 }
 
-/** One option: a tap picks it, Send sends it. `children` is the picked option's own box. A reworded one says what it was. */
-function ChoiceRow({ choice, testID, selected, disabled, onPress, children }: { choice: NotifyChoice; testID: string; selected: boolean; disabled: boolean; onPress: () => void; children?: ReactNode }) {
+/** One option: a tap picks it, Send sends it. A reworded one says what it was. */
+function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: NotifyChoice; testID: string; selected: boolean; disabled: boolean; onPress: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
   return (
@@ -231,7 +231,6 @@ function ChoiceRow({ choice, testID, selected, disabled, onPress, children }: { 
           <View style={styles.check14}>{selected ? <Icon ios="checkmark" android="check" size={14} color={colors.accentText} /> : null}</View>
         </Pressable>
       </Focusable>
-      {children ? <View style={styles.words}>{children}</View> : null}
     </View>
   );
 }
@@ -284,7 +283,6 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   pill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
   check14: { width: 14, height: 14 },
-  words: { paddingHorizontal: 10, paddingBottom: 10 },
   block: { padding: 12, borderWidth: 1 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1 },

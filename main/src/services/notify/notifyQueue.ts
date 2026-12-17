@@ -2895,8 +2895,11 @@ function toResult(item: NotifyItem, given: NotifyAnswer): NotifyResult {
   if ('choice' in answer) requireWords(item, [answer.choice], answer.note);
   if ('picks' in answer) {
     const text = answer.text?.trim();
-    // A built-in question's typed reply is the answer itself (J12).
-    if (text && item.replyIsAnswer) return { answer: text };
+    // A built-in question's typed reply is the answer itself (J12); typed beside a pick, it is the pick's note.
+    if (text && item.replyIsAnswer) {
+      const [pick] = answer.picks;
+      return pick ? { answer: pick, note: text } : { answer: text };
+    }
     if (item.ui === 'approve' && answer.picks.length === 1 && (answer.picks[0] === 'Approve' || answer.picks[0] === 'Deny')) return { approved: answer.picks[0] === 'Approve' };
     const questions = item.questions ?? (item.choices ? [{ title: item.title, choices: item.choices }] : []);
     if (questions.length > 0 && answer.picks.length === questions.length && answer.picks.every((pick, index) => questions[index].choices.some(choice => choice.label === pick))) {

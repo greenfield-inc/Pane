@@ -196,34 +196,25 @@ test.describe('Approvals in the main window', () => {
     await expect.poll(() => commands(page)).toContainEqual({ type: 'override', id: 'q-overridable', answer: { choice: 'Keep Redis' } });
   });
 
-  test('an option that needs words opens its own box, and what is unsent survives a reload', async ({ page }) => {
+  test('an option that needs words moves to the reply box and holds Send until it has words, through a reload', async ({ page }) => {
     const fixture = notifyFixture();
-    const change = { ...fixture, items: fixture.items.map(item => item.id === 'q-options' ? { ...item, choices: [...(item.choices ?? []), { label: 'Change something', needsText: true }, { label: 'Ask someone else', needsText: true }] } : item) };
+    const change = { ...fixture, items: fixture.items.map(item => item.id === 'q-options' ? { ...item, choices: [...(item.choices ?? []), { label: 'Change something', needsText: true }] } : item) };
     await boot(page, change);
     await page.getByTestId('approvals-nav').click();
     const column = page.getByTestId('approval-column');
-    await expect(column.getByTestId('approval-option-words')).toHaveCount(0);
     await column.getByRole('radio', { name: /Change something/ }).click();
-    const words = column.getByTestId('approval-option-words-text');
-    await expect(words).toBeFocused();
+    const reply = column.getByTestId('approval-reply-box');
+    await expect(reply).toBeFocused();
     await expect(column.getByTestId('approval-send')).toBeDisabled();
-    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
-    await words.fill('Use SQLite on the laptop build');
-    await expect(column.getByTestId('approval-option-send')).toBeEnabled();
+    await reply.fill('Use SQLite on the laptop build');
+    await expect(column.getByTestId('approval-send')).toBeEnabled();
     expect(await commands(page)).toEqual([]);
-
-    // Another option's box starts empty; the words stay with the option they were written for.
-    await column.getByRole('radio', { name: /Ask someone else/ }).click();
-    await expect(words).toHaveValue('');
-    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
-    await column.getByRole('radio', { name: /Change something/ }).click();
-    await expect(words).toHaveValue('Use SQLite on the laptop build');
 
     await page.reload();
     await page.getByTestId('approvals-nav').click();
     await expect(column.getByRole('radio', { name: /Change something/ })).toHaveAttribute('aria-checked', 'true');
-    await expect(words).toHaveValue('Use SQLite on the laptop build');
-    await column.getByTestId('approval-option-send').click();
+    await expect(reply).toHaveValue('Use SQLite on the laptop build');
+    await column.getByTestId('approval-send').click();
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Change something'], text: 'Use SQLite on the laptop build' }, version: 1 }]);
   });
 

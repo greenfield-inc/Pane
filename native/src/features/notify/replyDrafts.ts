@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { boxText, isEmptyDraft, needsText, notedAnswer, optionBox, parseStoredDraft, pickedWords, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, isEmptyDraft, needsText, notedAnswer, parseStoredDraft, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
@@ -192,7 +192,7 @@ export interface ApprovalReply {
   text: string;
   /** Everything picked and typed, by box. */
   draft: ApprovalDraft;
-  /** Picks `label` on question `at`; '' clears it. Nothing is sent. Returns the box the pick asks for words in, if any. */
+  /** Picks `label` on question `at`; '' clears it. Nothing is sent. Returns 'reply' when the pick needs the person's words there, else null. */
   pick: (at: number, label: string) => ReplyBoxName | null;
   /** Fills an open question with a suggestion, or takes it off ('') and brings back what was typed before it. */
   suggest: (label: string) => void;
@@ -211,7 +211,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
   const card = `${cardOf(profile.id, item.id)}${override ? OVERRIDE : ''}`;
   const draft = useReplyDraft(card);
   const picks = standingPicks(item, draft);
-  const answerOf = (from: ApprovalDraft, going: string[]) => (override ? notedAnswer(item, going, pickedWords(item, going, from), from.text) : draftAnswer(item, going, from));
+  const answerOf = (from: ApprovalDraft, going: string[]) => (override ? notedAnswer(item, going, from.text) : draftAnswer(item, going, from));
   return {
     card,
     picks,
@@ -223,7 +223,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
       if (started) started.was = undefined;
       putBack.delete(questionOf(card, at));
       setDraft(card, withPick(item, draftOf(card), at, label));
-      return needsText(item, at, label) ? optionBox(item, at, label) : null;
+      return needsText(item, at, label) ? 'reply' : null;
     },
     suggest: label => {
       if (label) tapped.set(card, {});

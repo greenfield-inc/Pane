@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, CornerDownLeft, ExternalLink, Maximize2, Mic, MoreHorizontal, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyChoice, type NotifyCommand, type NotifyItem } from '../../../../shared/types/notify';
-import { boxText, needsText, optionBox, type ReplyBoxName } from '../../../../shared/approvalReply';
+import { boxText, needsText } from '../../../../shared/approvalReply';
 import { compactText } from '../../../../shared/approvalCompact';
 import { addBoxWords, setBoxText, useApprovalDrafts, approvalDraft } from '../../stores/approvalDrafts';
 import { registerControllerTarget } from '../../controller/controllerTargets';
@@ -40,29 +40,28 @@ function RecommendedTag({ className }: { className?: string }) {
 type NoteKind = 'ask' | 'note' | 'instead';
 
 /** The footer's field: the card's draft, which dictation writes into as it does in Approvals. */
-function NoteField({ card, box, placeholder, inputRef, onSend, onFieldFocusRequest }: {
+function NoteField({ card, placeholder, inputRef, onSend, onFieldFocusRequest }: {
   card: string;
-  box: ReplyBoxName;
   placeholder: string;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onSend: () => void;
   onFieldFocusRequest?: () => Promise<void>;
 }) {
-  const text = useApprovalDrafts((state) => boxText(state.drafts[card] ?? approvalDraft(card), box));
+  const text = useApprovalDrafts((state) => boxText(state.drafts[card] ?? approvalDraft(card), 'reply'));
   const root = useRef<HTMLDivElement>(null);
   const latestSend = useRef(onSend);
   useEffect(() => { latestSend.current = onSend; });
   useEffect(() => {
     if (!root.current) return;
     return registerControllerTarget(root.current, {
-      panelId: replyBoxId(card, box),
+      panelId: replyBoxId(card, 'reply'),
       kind: 'reply',
-      insertText: (words) => addBoxWords(card, box, words),
+      insertText: (words) => addBoxWords(card, 'reply', words),
       send: () => latestSend.current(),
       sendsOnStop: () => true,
       jumpToBottom: () => undefined,
     });
-  }, [card, box]);
+  }, [card]);
   return (
     <div ref={root} className="min-w-0 flex-1">
       <input
@@ -71,7 +70,7 @@ function NoteField({ card, box, placeholder, inputRef, onSend, onFieldFocusReque
         aria-label={placeholder}
         placeholder={placeholder}
         data-testid="shelf-note"
-        onChange={(event) => setBoxText(card, box, event.target.value)}
+        onChange={(event) => setBoxText(card, 'reply', event.target.value)}
         onMouseDown={(event) => {
           if (!onFieldFocusRequest || document.activeElement === inputRef.current) return;
           // The shelf's window takes the keyboard only when asked: ask first, then focus the field.
@@ -251,12 +250,11 @@ export function ShelfCard({ item, onCommand, onLater, onFieldFocusRequest, sent 
   const [hovered, setHovered] = useState<number | null>(null);
   const [menu, setMenu] = useState(false);
   const [noting, setNoting] = useState<NoteKind | null>(null);
-  // A picked option that asks for words takes them in the note field.
+  // A picked option that asks for words takes them in the note field, and Send waits for them.
   const optionWords = selected >= 0 && needsText(item, 0, choices[selected].label);
-  const box: ReplyBoxName = optionWords ? optionBox(item, 0, choices[selected].label) : 'reply';
   const takesWords = !item.agentPrompt && !item.optionsOnly;
-  const note = useApprovalDrafts((state) => boxText(state.drafts[reply.card] ?? approvalDraft(reply.card), box)).trim();
-  const dictation = usePanelDictation(replyBoxId(reply.card, box), false);
+  const note = reply.text.trim();
+  const dictation = usePanelDictation(replyBoxId(reply.card, 'reply'), false);
   const agent = shelfAgentName(item);
 
   const focusNote = () => requestAnimationFrame(() => {
@@ -278,7 +276,10 @@ export function ShelfCard({ item, onCommand, onLater, onFieldFocusRequest, sent 
   const send = () => {
     if (sent || reply.finishDictation()) return;
     const { answer, sent: draft } = reply.read();
-    if (!answer) return;
+    if (!answer) {
+      if (optionWords) { setNoting('note'); focusNote(); }
+      return;
+    }
     void Promise.resolve(onCommand(notifyAnswerCommand(item, answer))).then((accepted) => { if (accepted !== false) reply.clear(draft); });
   };
   const mic = () => {
@@ -367,9 +368,7 @@ export function ShelfCard({ item, onCommand, onLater, onFieldFocusRequest, sent 
       <div className="mt-6 flex items-center gap-2 p-4 shadow-[inset_0_1px_0_var(--color-border-secondary)]">
         {noting || optionWords ? (
           <NoteField
-            key={box}
             card={reply.card}
-            box={box}
             placeholder={optionWords ? 'What should change?' : noting === 'ask' ? `Ask ${agent}` : noting === 'instead' ? 'What should it do instead?' : 'Add a note'}
             inputRef={noteRef}
             onSend={send}

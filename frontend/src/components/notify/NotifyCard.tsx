@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
-import { boxText, needsText, optionBox } from '../../../../shared/approvalReply';
+import { boxText, missesWords, needsText } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
@@ -434,7 +434,7 @@ interface ChipProps {
   detail?: string;
   /** The person's pick, on a chip that can be picked; Send sends it. */
   selected?: boolean;
-  /** Picking it asks for words, so its label ends in an ellipsis. */
+  /** Picking it asks for words in the reply box, so its label ends in an ellipsis. */
   needsText?: boolean;
   /** Marked "Recommended" on a tall chip; never selected for the person (D-385). */
   recommended?: boolean;
@@ -588,10 +588,10 @@ function QuestionCard({
   const lit = cursor !== null && cursor < shownChoices ? cursor : highlightOf(selected, choices.slice(0, shownChoices));
   // The pick before the last click on a tall chip, for the double click that only selects a word.
   const selectedBefore = useRef(selected);
-  // One box: the picked option's own words when it needs them, else the reply.
-  const box = needsText(item, 0, reply.picks[0]) ? optionBox(item, 0, reply.picks[0]) : 'reply';
+  // A picked option that needs words holds Send until the reply box has some.
+  const wordsMissing = missesWords(item, reply.picks, reply.text);
   const replyField = useRef<HTMLTextAreaElement>(null);
-  // Once drawn: picking an option that needs words swaps the box.
+  // Once drawn: picking an option that needs words moves to the reply box.
   const focusBox = () => { requestAnimationFrame(() => focusAfterRequest(replyField.current, onFieldFocusRequest)); };
   const select = (index: number) => {
     const label = choices[index]?.label ?? '';
@@ -618,7 +618,7 @@ function QuestionCard({
     if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
     if (!answer) {
-      if (box !== 'reply') focusBox();
+      if (wordsMissing) focusBox();
       return;
     }
     // A refused answer keeps the words; only what was sent is cleared.
@@ -710,14 +710,13 @@ function QuestionCard({
   const takesReply = !item.agentPrompt && !item.optionsOnly;
   const replyBox = (placeholder: string) => (
     <ReplyBox
-      key={box}
       card={reply.card}
-      box={box}
-      label={box === 'reply' ? 'Reply' : choices[selected]?.label ?? 'Reply'}
-      placeholder={box === 'reply' ? placeholder : 'What should change?'}
+      box="reply"
+      label="Reply"
+      placeholder={wordsMissing ? 'What should change?' : placeholder}
       onSend={sendReply}
       canSend={reply.canSend && !item.unreachable}
-      sendTip={item.unreachable ? unreachableText(item) : reply.canSend ? 'Send reply · Enter' : 'Send reply'}
+      sendTip={item.unreachable ? unreachableText(item) : reply.canSend ? 'Send reply · Enter' : wordsMissing ? 'Say what to change first' : 'Send reply'}
       enterSends
       boxRef={replyField}
       onFieldFocusRequest={onFieldFocusRequest}

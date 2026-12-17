@@ -49,7 +49,7 @@ import {
   askedBy, cardChip, cardTabs, dotTone, markedQuestions, previousVersion, replyLine,
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
 } from './approvalCard';
-import { canSendReply, missesWords, needsText, optionBox, pickedAnswer, pickedWords, questionsOf, replyBeingRead, standingPicks } from '../../../../shared/approvalReply';
+import { canSendReply, missesWords, needsText, pickedAnswer, questionsOf, replyBeingRead, standingPicks } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
@@ -463,17 +463,16 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     // Read from the store: dictated words may have joined the box since this render.
     const sent = approvalDraft(item.id);
     const going = standingPicks(item, sent);
-    const words = pickedWords(item, going, sent);
-    const wordless = going.findIndex((pick, at) => needsText(item, at, pick) && !words[at].trim());
-    if (wordless >= 0) {
-      focusWords(wordless);
+    // A pick that needs words holds Send until the reply box has some.
+    if (missesWords(item, going, sent.text)) {
+      toReplyBox();
       return;
     }
     // Attached files go as their paths after the words, as a chat message carries them (T-152).
     const attached = attach.attachments;
     const typed = replyWithAttachments(sent.text, attached);
-    if (sending || !canSendReply(item, going, words, typed)) return;
-    const answer = pickedAnswer(item, going, words, typed);
+    if (sending || !canSendReply(item, going, typed)) return;
+    const answer = pickedAnswer(item, going, typed);
     if (!answer) return;
     setSending(true);
     let accepted = false;
@@ -530,11 +529,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     return registerApprovalSend(root, () => void latestSend.current());
   }, [sendable, latestSend]);
   const sendKeys = useHotkeyStore((state) => state.hotkeys.get('send-approval')?.keys ?? '');
-  // A picked option's own box takes the focus once it is drawn. The arrow keys leave it on the options.
-  const focusWords = (at: number) => {
-    requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-option-words="${at}"] textarea`)?.focus());
-  };
-  // Tab from the last question goes on to the reply box, past the links that repeat the tabs.
+  // Tab from the last question goes on to the reply box, past the links that repeat the tabs; so does
+  // picking an option that needs the person's words. The arrow keys leave the focus on the options.
   const toReplyBox = () => {
     if (!replyBox.current) return false;
     replyBox.current.focus();
@@ -554,11 +550,10 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     event.stopPropagation();
     pickOption(groups.indexOf(group), label, option);
   };
-  /** Picks for a key press, and puts the focus where the next one belongs: the option, or the box it opens. */
+  /** Picks for a key press, and puts the focus where the next one belongs: the option, or the reply box when it needs words. */
   const pickOption = (at: number, label: string, option?: HTMLElement | null) => {
     reply.pick(at, label);
-    if (needsText(item, at, label)) focusWords(at);
-    else option?.focus();
+    if (!(needsText(item, at, label) && toReplyBox())) option?.focus();
   };
 
   // J/K move the highlight within the question with focus, else the first (T-113), and stop at the
@@ -648,8 +643,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
   const recommendedKey = recommended && 'picks' in recommended ? formatKeyDisplay('shift+Enter') : undefined;
   // The reply box: a question an agent asks in its own words takes a reply, a permission prompt or options-only one doesn't.
   const composing = !plain && !ended && waiting && !item.agentPrompt && !item.optionsOnly;
-  const wordsMissing = missesWords(item, picks, reply.words);
-  const hasAnswer = reply.canSend || (attach.attachments.length > 0 && !wordsMissing && canSendReply(item, picks, reply.words, replyWithAttachments(text, attach.attachments)));
+  const wordsMissing = missesWords(item, picks, text);
+  const hasAnswer = reply.canSend || (attach.attachments.length > 0 && !wordsMissing && canSendReply(item, picks, replyWithAttachments(text, attach.attachments)));
   const sendDisabled = sending || attach.copying || !hasAnswer || !!item.unreachable;
   const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : wordsMissing ? 'Say what to change first' : 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
   // Without a reply box, the row below has a Send button of its own.
@@ -735,11 +730,10 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
                 onPick={(label) => {
                   const next = picks[at] === label ? '' : label;
                   reply.pick(at, next);
-                  if (needsText(item, at, next)) focusWords(at);
+                  if (needsText(item, at, next)) toReplyBox();
                 }}
                 onChoose={(label) => reply.pick(at, label)}
-                words={composing && needsText(item, at, picks[at]) ? { card: reply.card, box: optionBox(item, at, picks[at]), at, canSend: !sendDisabled, sendTip, onSend: () => void send() } : undefined}
-                onTabOut={at === questions.length - 1 && !needsText(item, at, picks[at]) ? toReplyBox : undefined}
+                onTabOut={at === questions.length - 1 ? toReplyBox : undefined}
                 recommendedKey={recommendedKey}
                 showTitle={questions.length > 1 || question.title !== item.title}
               />
@@ -945,15 +939,13 @@ function radioGroupKey(event: React.KeyboardEvent<HTMLDivElement>, onChoose: (la
   }
 }
 
-function QuestionBlock({ question, label, picked, highlighted, onHighlight, disabled, onPick, onChoose, onTabOut, showTitle, recommendedKey, words }: {
+function QuestionBlock({ question, label, picked, highlighted, onHighlight, disabled, onPick, onChoose, onTabOut, showTitle, recommendedKey }: {
   question: CardQuestion; label: string; picked?: string; disabled: boolean; onPick: (label: string) => void;
   /** The option J/K move to and Enter picks (T-113); ringed while the card has the keyboard. */
   highlighted: number; onHighlight: (index: number) => void;
   onChoose: (label: string) => void; onTabOut?: () => boolean; showTitle: boolean;
   /** ⇧↩ would pick the recommended options now: the chip names the key (T-88). */
   recommendedKey?: string;
-  /** The picked option asks for the person's words: the box it opens, and the card's Send. */
-  words?: { card: string; box: string; at: number; canSend: boolean; sendTip: React.ReactNode; onSend: () => void };
 }) {
   // Roving focus: the picked option is the group's one Tab stop, else the highlighted one (T-113).
   const stop = question.choices.some((choice) => choice.label === picked) ? picked : (question.choices[highlighted] ?? question.choices[0])?.label;
@@ -1033,13 +1025,6 @@ function QuestionBlock({ question, label, picked, highlighted, onHighlight, disa
               </span>
               {digit && !disabled && <Kbd size="xs" className="mt-0.5 shrink-0 text-text-tertiary">{digit}</Kbd>}
             </button>
-            {selected && words && (
-              // Outside the radio button, so its own text box and mic are controls of their own.
-              <div className="pb-3 pl-10 pr-3 pt-1.5" data-option-words={words.at}>
-                <ReplyBox card={words.card} box={words.box} label={choice.label} placeholder="What should change?" onSend={words.onSend} canSend={words.canSend} sendTip={words.sendTip}
-                  testId="approval-option-words" fieldTestId="approval-option-words-text" sendTestId="approval-option-send" />
-              </div>
-            )}
             </div>
           );
         })}
