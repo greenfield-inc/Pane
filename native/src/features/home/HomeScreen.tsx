@@ -28,7 +28,7 @@ import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
 import { useAssignGroup, useGroupView, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
-import { DragGhost, DragToGroup } from '@/features/sessionGroups/DragToGroup';
+import { DragGhost } from '@/features/sessionGroups/DragToGroup';
 import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
 import { listedRows, snoozedRows, waitingByGroup } from '@/features/sessionGroups/sessionGroups';
 import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
@@ -278,7 +278,6 @@ export function HomeScreen() {
               const { session } = row;
               return (
                 <OpenMark open={isOpen('/session/[sessionId]', session.id, row.machineKey)}>
-                  <DragToGroup name={session.name || 'Untitled'} enabled={onCurrent && groups.length > 0} onDrop={target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error))}>
                   <SessionRowView
                     row={row}
                     machine={chipMachines.find(machine => machine.key === row.machineKey)}
@@ -293,8 +292,8 @@ export function HomeScreen() {
                       pause: { paused: row.paused, onToggle: () => actions.setSessionPaused(session.id, !row.paused) },
                       snooze: { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) },
                     } : undefined}
+                    onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
                   />
-                  </DragToGroup>
                 </OpenMark>
               );
             }}

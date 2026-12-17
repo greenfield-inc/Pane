@@ -8,6 +8,7 @@ import type { Machine } from '@/features/machines/machines';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import type { SwipeRowActions } from '@/features/panes/rowGestures';
+import { DragToGroup } from '@/features/sessionGroups/DragToGroup';
 import { SessionClock } from '@/features/sessionGroups/SnoozeParts';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, RowShape, Skeleton, Text } from '@/ui';
@@ -56,7 +57,7 @@ export function WorkingRing({ size }: { size: number }) {
  * two lines of what, and how much waits on you in it. The count is a button of its own where
  * `onOpenWaiting` is given: the Session on its newest approval.
  */
-export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting, swipe }: {
+export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting, swipe, onDropOnGroup }: {
   row: SessionRow;
   machine: Pick<Machine, 'name' | 'slot'> | undefined;
   now: number;
@@ -66,6 +67,8 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
   onOpenWaiting?: () => void;
   /** Pin, pause and archive, on the machine the phone is on. */
   swipe?: SwipeRowActions;
+  /** Given while there are Session Groups: hold and drag the row onto a tile to move it there. */
+  onDropOnGroup?: (groupId: string | null) => void;
 }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -125,7 +128,9 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
   );
   return (
     <Focusable onActivate={onOpen}>
-      {swipe ? <RowShape value={SQUARE}><SwipeRow testIDPrefix="session" id={row.session.id} {...swipe}>{content}</SwipeRow></RowShape> : <RowTouch>{content}</RowTouch>}
+      <DragToGroup name={name} enabled={onDropOnGroup !== undefined} onDrop={groupId => onDropOnGroup?.(groupId)} onHold={menu.onLongPress}>
+        {swipe ? <RowShape value={SQUARE}><SwipeRow testIDPrefix="session" id={row.session.id} {...swipe}>{content}</SwipeRow></RowShape> : <RowTouch>{content}</RowTouch>}
+      </DragToGroup>
     </Focusable>
   );
 }

@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { makeMutable, useAnimatedStyle } from 'react-native-reanimated';
+import Animated, { makeMutable, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { useTheme } from '@/theme';
@@ -14,15 +14,36 @@ import { tileAt } from './sessionGroups';
 /** The finger, in window coordinates, while a Session is dragged; one drag at a time. */
 const finger = makeMutable({ x: 0, y: 0, lifted: false });
 
-/** Held this long before a move starts a drag; holding still a little longer opens the row's menu. */
+/** Held this long, the row is lifted: a move then drags it, and staying still opens its menu. */
 const HOLD_MS = 300;
+
+/** A held finger that moves this far drags; one that stays this still opens the menu. */
+const DRAG_SLOP = 8;
+/** After the hold, how long a still finger waits before the menu opens. */
+const MENU_AFTER_MS = 250;
 
 /**
  * Hold a Session's row and drag it onto a group tile to move it there (onto All: out of its group).
- * The row lifts as a label under the finger. A plain hold still opens the menu, and a swipe that
- * starts at once still pins or archives.
+ * The row lifts as a label under the finger. Held still, it opens the row's menu (`onHold`) as a
+ * plain long press does; a swipe that starts at once still pins or archives.
  */
-export function DragToGroup({ name, enabled, onDrop, children }: { name: string; enabled: boolean; onDrop: (groupId: string | null) => void; children: ReactNode }) {
+export function DragToGroup({ name, enabled, onDrop, onHold, children }: {
+  name: string;
+  enabled: boolean;
+  onDrop: (groupId: string | null) => void;
+  onHold?: () => void;
+  children: ReactNode;
+}) {
+  // 'held' until the finger moves (a drag) or stays still long enough (the menu).
+  const mode = useSharedValue<'idle' | 'held' | 'drag' | 'menu'>('idle');
+  const from = useSharedValue({ x: 0, y: 0 });
+  const held = () => {
+    setTimeout(() => {
+      if (mode.value !== 'held') return;
+      mode.value = 'menu';
+      onHold?.();
+    }, MENU_AFTER_MS);
+  };
   const start = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     useGroupView.setState({ dragging: name, over: undefined });
@@ -41,15 +62,24 @@ export function DragToGroup({ name, enabled, onDrop, children }: { name: string;
     .enabled(enabled)
     .activateAfterLongPress(HOLD_MS)
     .onStart(event => {
-      finger.value = { x: event.absoluteX, y: event.absoluteY, lifted: true };
-      scheduleOnRN(start);
+      mode.value = 'held';
+      from.value = { x: event.absoluteX, y: event.absoluteY };
+      scheduleOnRN(held);
     })
     .onUpdate(event => {
+      if (mode.value === 'held' && Math.hypot(event.absoluteX - from.value.x, event.absoluteY - from.value.y) > DRAG_SLOP) {
+        mode.value = 'drag';
+        scheduleOnRN(start);
+      }
+      if (mode.value !== 'drag') return;
       finger.value = { x: event.absoluteX, y: event.absoluteY, lifted: true };
       scheduleOnRN(move, event.absoluteX, event.absoluteY);
     })
-    .onEnd(event => scheduleOnRN(end, event.absoluteX, event.absoluteY))
+    .onEnd(event => {
+      if (mode.value === 'drag') scheduleOnRN(end, event.absoluteX, event.absoluteY);
+    })
     .onFinalize(() => {
+      mode.value = 'idle';
       finger.value = { ...finger.value, lifted: false };
       scheduleOnRN(settle);
     });

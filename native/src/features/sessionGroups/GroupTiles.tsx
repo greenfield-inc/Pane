@@ -20,7 +20,7 @@ export function GroupTiles({ groups, waiting }: { groups: readonly SessionGroup[
   const choose = useGroupView(state => state.choose);
   if (groups.length === 0) return null;
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} testID="group-tiles" accessibilityRole="tablist" accessibilityLabel="Session Groups">
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.strip} contentContainerStyle={styles.row} testID="group-tiles" accessibilityRole="tablist" accessibilityLabel="Session Groups">
       <Tile id={null} name="All" chosen={chosen === null} onPress={() => choose(null)} />
       {groups.map(group => (
         <Tile key={group.id} id={group.id} name={group.name} group={group} count={waiting.get(group.id) ?? 0} chosen={chosen === group.id} onPress={() => choose(chosen === group.id ? null : group.id)} />
@@ -83,6 +83,8 @@ function GroupMark({ group, size = TILE - 8 }: { group?: SessionGroup; size?: nu
 }
 
 const styles = StyleSheet.create({
+  // A horizontal ScrollView in Home's column would otherwise take all the height the list leaves.
+  strip: { flexGrow: 0 },
   row: { paddingHorizontal: 12, paddingBottom: 8, gap: 4 },
   tile: { width: TILE + 16, alignItems: 'center', gap: 2 },
   box: { width: TILE, height: TILE, alignItems: 'center', justifyContent: 'center', borderWidth: 2 },
