@@ -1004,10 +1004,8 @@ describe('RemotePaneClientController', () => {
     for (const channel of ['sessions:get-pane-order', 'sessions:get-resumable', 'archive:get-progress', 'ssh-hosts:list', 'terminal:get-shell-settings', 'pane-chat:intro-offer', 'sessions:set-active-session']) {
       await expect(controller.invoke(channel, [], local)).resolves.toMatchObject({ channel });
     }
-    // The Session a switch lands on opens, and its chat reads its messages, without waiting for the restore (D-658).
-    for (const channel of ['orchestration-sessions:open', 'agent-messages:for-panel']) {
-      await expect(controller.invoke(channel, [], local)).resolves.toMatchObject({ channel });
-    }
+    // The chat a switch lands on reads its messages without waiting for the restore (D-658).
+    await expect(controller.invoke('agent-messages:for-panel', [], local)).resolves.toMatchObject({ channel: 'agent-messages:for-panel' });
     // A write may name a tab of the machine the window just left, so it waits for the restore.
     await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).rejects.toMatchObject({ code: 'ERR_REMOTE_OFFLINE' });
 

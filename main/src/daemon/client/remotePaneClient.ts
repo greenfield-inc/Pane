@@ -69,9 +69,6 @@ import {
   type ProbeOutcome,
 } from './connectionChecks';
 
-/** The open a switch's landing makes (frontend sessionViewCache), allowed while the window restores. */
-const LANDING_OPEN_CHANNEL = 'orchestration-sessions:open';
-
 interface RemoteConnectionStateMetadata {
   lastSeenAt?: string | null;
   /** The host's Pane version from its ready event; absent before ready and from older hosts. */
@@ -1675,10 +1672,7 @@ export class RemotePaneClientController extends EventEmitter {
     }
     // A host that de-duplicates writes lets one issued while reconnecting wait for the connection.
     const waits = this.state.status === 'reconnecting' && client.resendsWrites;
-    // The Session a switch lands on opens while the rest of the window restores: the link is up by
-    // then, and opening it twice only selects it again and starts its agent once.
-    const lands = this.state.status === 'restoring' && channel === LANDING_OPEN_CHANNEL;
-    if (this.state.status !== 'connected' && !waits && !lands && !REMOTE_READ_CHANNELS.has(channel)
+    if (this.state.status !== 'connected' && !waits && !REMOTE_READ_CHANNELS.has(channel)
       && !REMOTE_RESTORE_CHANNELS.has(channel)) {
       console.info(`[Pane remote daemon] ${client.profile.label}: ${channel} was not sent while ${this.state.status}`);
       throw new PaneError('ERR_REMOTE_OFFLINE', 'Remote connection interrupted: the action was not sent while the workspace is disconnected.', 'Wait for restoration before submitting it.');
