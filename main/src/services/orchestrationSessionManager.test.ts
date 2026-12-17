@@ -1,3 +1,4 @@
+import { SessionTimers } from './sessionTimers';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -3268,6 +3269,33 @@ describe('OrchestrationSessionManager', () => {
     await fixture.manager.setMoveMark(sessionId, undefined);
     expect(fixture.manager.isMoving(sessionId)).toBe(false);
     expect(fixture.manager.timers()).toEqual([expect.objectContaining({ id: sessionId, later: [expect.objectContaining({ message: 'Status, please.' })] })]);
+  });
+
+  it('sends a held message once a move that never froze ends, without another Session changing', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Move that failed' });
+    const sessionId = named.session.id;
+    await fixture.manager.sendLater({ sessionId }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    fixture.manager.holdTimersForMove(sessionId, true);
+    const deliver = vi.fn(async () => 'delivered' as const);
+    const timers = new SessionTimers({
+      timers: () => fixture.manager.timers(),
+      wake: async () => undefined,
+      settleLater: (id, laterId, outcome) => fixture.manager.settleLater(id, laterId, outcome),
+      deliver,
+      onChanged: listener => { fixture.manager.on('changed', listener); return () => { fixture.manager.off('changed', listener); }; },
+      now: () => Date.parse('2030-01-03T00:00:00.000Z'),
+    });
+    timers.start();
+    try {
+      await timers.tick();
+      expect(deliver).not.toHaveBeenCalled();
+      // The move fails or is cancelled: releasing the hold alone re-arms the timer.
+      fixture.manager.holdTimersForMove(sessionId, false);
+      await vi.waitFor(() => expect(deliver).toHaveBeenCalledWith(sessionId, 'Status, please.'));
+    } finally {
+      timers.stop();
+    }
   });
 
   it('snoozes a Session, keeps it across a restart, and ends it for good on a worker report, queueing its message', async () => {

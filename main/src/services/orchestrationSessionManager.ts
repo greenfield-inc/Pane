@@ -425,7 +425,8 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   holdTimersForMove(sessionId: string, held: boolean): void {
     if (held) this.movingNow.add(sessionId);
-    else this.movingNow.delete(sessionId);
+    // A move that failed, was cancelled or rolled back: the host's timer re-arms for what is due.
+    else if (this.movingNow.delete(sessionId)) this.emit('changed', { sessionId, kind: 'updated' });
   }
 
   /** True while a move has stopped, packed, frozen or received this Session. */
