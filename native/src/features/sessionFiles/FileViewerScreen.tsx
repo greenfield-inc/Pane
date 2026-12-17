@@ -27,6 +27,7 @@ import { Empty, useClock } from '../home/HomeNotes';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { takesReply } from '../approvals/QuestionsPart';
+import { useHeldVoice } from '../approvals/ReplyVoice';
 import { useVoiceReply, VoiceReplyExtras, VoiceReplyRow } from '../approvals/VoiceReply';
 import { BesideColumn } from '../layout/BesideColumn';
 import { useWideLayout } from '../layout/wideLayout';
@@ -168,7 +169,10 @@ const ActionsLive = createContext(true);
  * only the recording row shows, while there is one.
  */
 function VoiceActions({ item, full, children }: { item: NotifyItem; full: boolean; children: (mic: ReactNode) => ReactNode }) {
-  const reply = useVoiceReply(item, useApprovalReply(item).card, goBack);
+  const { card } = useApprovalReply(item);
+  // A file opened over the approval keeps its recording going.
+  useHeldVoice(card);
+  const reply = useVoiceReply(item, card, goBack);
   const away = reply.shows !== 'mic';
   const mic = <Action testID="voice-reply-mic" label={reply.mic.look === 'setup' ? 'Set up dictation' : 'Reply by voice'} busy={reply.mic.press === null} icon={{ ios: 'mic', android: 'mic' }} onPress={reply.press} />;
   return (

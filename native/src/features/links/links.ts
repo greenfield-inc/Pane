@@ -30,7 +30,7 @@ export type IncomingLink =
    * header and counts). `tile=ready`, from a widget on a build before Pinned replaced Ready, reads as All panes.
    */
   | { type: 'home'; tile?: HomeTile }
-  /** `pane://new?host=<computer>`: New, on Pane, with that computer picked (the hold menu's New Pane). */
+  /** `pane://new?host=<computer>`: New, on Session, with that computer picked (the hold menu's New Session). */
   | { type: 'new'; host?: string }
   /** `pane://recent`: the Recent list (the Recent Panes widget's header). */
   | { type: 'recent' }
@@ -195,7 +195,7 @@ const GLASSES_LINK = /^(?:https:\/\/[^/?#\s]+|pane:\/)\/glasses\/?(?:[?#].*)?$/u
  * - `pane://home` and `pane://home?tile=all|needs|working|pinned`: Home, on one of its counts
  *   (`tile=ready`, from older widgets: All panes)
  * - `pane://recent`: the Recent list
- * - `pane://new?host=<computer>`: New Pane, on that computer when it can take one
+ * - `pane://new?host=<computer>`: New Session, on that computer when it can take one
  *
  * `pane-remote://` pairing links are handled in features/pairing.
  */

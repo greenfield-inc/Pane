@@ -67,8 +67,15 @@ vi.mock('./ApprovalPage', () => ({
     return null;
   },
 }));
-vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then() }));
+vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
 vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, ApprovalStrip: () => null, NavButton: () => null }));
+// The deck draws the card the route names; its motion runs on the UI thread, which isn't here.
+vi.mock('./ApprovalDeck', () => ({
+  ApprovalDeck: ({ routeId, renderCard }: { routeId: string; renderCard: (key: string) => ReactNode }) => renderCard(routeId),
+  DeckStepTouch: ({ children }: { children: ReactNode }) => children,
+  useApprovalDeck: () => ({ store: { caughtUp: () => undefined }, step: () => undefined }),
+}));
+vi.mock('./approvalDeckStore', () => ({ usePendingApproval: () => null, useShownApproval: (_store: unknown, routeId: string) => routeId }));
 vi.mock('@/features/terminal/PanelTabs', async () => {
   const View = await Shown();
   return { offerClose: () => undefined, TAB_TYPES: {}, PanelTabs: () => createElement(View, { testID: 'tabs' }) };
@@ -92,7 +99,7 @@ vi.mock('@/features/perf/usePerfMarks', () => ({ useJourneyMark: () => undefined
 vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));
 vi.mock('@/features/approvals/ApprovalFooter', () => ({ OnwardFooter: () => null }));
 vi.mock('@/features/approvals/approvalSortPreference', () => ({ useApprovalSort: () => 'newest' }));
-vi.mock('@/features/approvals/approvalWalk', () => ({ approvalStops: () => [], walkApprovals: () => ({}) }));
+vi.mock('@/features/approvals/approvalWalk', async (importOriginal: () => Promise<object>) => ({ ...(await importOriginal()), approvalStops: () => [], walkApprovals: () => ({}) }));
 vi.mock('@/features/approvals/openApproval', () => ({}));
 vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
 vi.mock('@/features/approvals/SessionApprovalsTab', () => ({}));

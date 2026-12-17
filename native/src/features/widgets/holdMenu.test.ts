@@ -35,34 +35,34 @@ describe('buildHoldMenu', () => {
   it('lists no Pane twice: the pin slot takes the next pin, and an opened Pane already listed is skipped', () => {
     const top = pane('fix-checkout-race');
     const items = menu({ lastOpened: { row: top, at: 590 }, pinned: [top, pane('docs')], opened: [{ row: top, at: 590 }, { row: pane('docs'), at: 500 }] });
-    expect(items.map(item => item.title)).toEqual(['2 need you', 'fix-checkout-race', 'docs', 'New Pane']);
+    expect(items.map(item => item.title)).toEqual(['2 need you', 'fix-checkout-race', 'docs', 'New Session']);
     expect(new Set(items.map(item => item.link)).size).toBe(items.length);
   });
 
   it('gives the slot to a Pane waiting in its terminal when no approval waits, and lists that Pane once', () => {
     const stuck = pane('codex-run', 'needs');
     const waiting: WidgetQuestion = { id: stuck.id, kind: 'terminal', from: 'codex-run', question: 'Waiting in its terminal', title: 'Waiting in its terminal', at: 600, choices: [], link: stuck.link, quick: [], options: [], reply: false, headline: 'Waiting in its terminal', subhead: null, words: [], open: null, revision: 1, answerable: false };
-    expect(titles({ waiting: [waiting], lastOpened: { row: stuck, at: 601 }, pinned: [stuck] })).toEqual(['2 need you', 'codex-run', 'New Pane']);
+    expect(titles({ waiting: [waiting], lastOpened: { row: stuck, at: 601 }, pinned: [stuck] })).toEqual(['2 need you', 'codex-run', 'New Session']);
     expect(menu({ waiting: [waiting] })[1]).toMatchObject({ icon: 'terminal', subtitle: 'Waiting in its terminal · 10:00' });
   });
 
-  it('with nothing waiting and nothing pinned shows counts, then Panes opened lately, then New Pane', () => {
+  it('with nothing waiting and nothing pinned shows counts, then Panes opened lately, then New Session', () => {
     const counts = { all: 3, needs: 0, working: 0, ready: 0, pinned: 0 };
     expect(menu({ counts, opened: [{ row: pane('a'), at: 2 }] }).map(item => [item.title, item.subtitle])).toEqual([
       ['Nothing needs you', '0 working · 0 pinned · 3 all'],
       ['a', 'Last opened 0:02'],
-      ['New Pane', 'On build-box'],
+      ['New Session', 'On build-box'],
     ]);
   });
 
-  it("names the computer in New Pane's Android label, as Android has no second line", () => {
-    expect(menu({ counts: { all: 0, needs: 0, working: 0, ready: 0, pinned: 0 } }).at(-1)).toMatchObject({ title: 'New Pane', label: 'New Pane on build-box' });
+  it("names the computer in New Session's Android label, as Android has no second line", () => {
+    expect(menu({ counts: { all: 0, needs: 0, working: 0, ready: 0, pinned: 0 } }).at(-1)).toMatchObject({ title: 'New Session', label: 'New Session on build-box' });
   });
 
-  it('fills free slots with more pins, then Panes opened lately, and keeps New Pane out when the menu is full', () => {
+  it('fills free slots with more pins, then Panes opened lately, and keeps New Session out when the menu is full', () => {
     const pins = ['p1', 'p2', 'p3'].map(name => pane(name));
     expect(titles({ pinned: pins, opened: [{ row: pane('o1'), at: 1 }] })).toEqual(['2 need you', 'p1', 'p2', 'p3']);
-    expect(titles({ pinned: pins.slice(0, 1), opened: [{ row: pane('o1'), at: 1 }] })).toEqual(['2 need you', 'p1', 'o1', 'New Pane']);
+    expect(titles({ pinned: pins.slice(0, 1), opened: [{ row: pane('o1'), at: 1 }] })).toEqual(['2 need you', 'p1', 'o1', 'New Session']);
   });
 
   it('says one computer is offline in place of counts it cannot vouch for', () => {
@@ -70,9 +70,9 @@ describe('buildHoldMenu', () => {
     expect(menu({ counts, lost: { name: 'studio-mac', since: '9:30' } })[0]).toMatchObject({ icon: 'offline', title: 'studio-mac is offline', subtitle: 'Last heard 9:30', label: 'studio-mac is offline' });
   });
 
-  it('is never empty: Pair a computer when unpaired, New Pane before the first read', () => {
+  it('is never empty: Pair a computer when unpaired, New Session before the first read', () => {
     expect(titles({ state: 'unpaired', newOn: null })).toEqual(['Pair a computer']);
-    expect(titles({ state: 'loading' })).toEqual(['New Pane']);
+    expect(titles({ state: 'loading' })).toEqual(['New Session']);
     expect(titles({ state: 'loading', newOn: null })).toEqual(['Needs you']);
     expect(titles({ newOn: null })).toEqual(['2 need you']);
   });

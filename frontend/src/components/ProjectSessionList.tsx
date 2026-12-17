@@ -769,7 +769,7 @@ export function LoopsNavRow({ active }: { active: boolean }) {
         SIDEBAR_ROW_BASE,
         SIDEBAR_ROW_GAP,
         SIDEBAR_ROW_PADDING,
-        'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+        'h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary',
         active ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
       )}
     >
@@ -811,7 +811,7 @@ export function ApprovalsNavRow() {
         SIDEBAR_ROW_BASE,
         SIDEBAR_ROW_GAP,
         SIDEBAR_ROW_PADDING,
-        'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+        'h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary',
         nav.open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
       )}
     >

@@ -12,7 +12,7 @@ import { useWideLayout } from '@/features/layout/wideLayout';
  * again when it comes back into view. In a wide window Home is the docked column and this says
  * nothing is open. A widget's link to a count (`pane://home?tile=needs`) arrives as `tile`: needs opens
  * Approvals, pinned opens Panes, and working and all pick Home's filter; a link to Recent (`pane://recent`) arrives as `sheet=recent` and opens
- * that sheet over Home, and one to New Pane (`pane://new?host=<computer>`) as `sheet=new`, which
+ * that sheet over Home, and one to New Session (`pane://new?host=<computer>`) as `sheet=new`, which
  * opens New on Pane with that computer as `host`.
  */
 export default function Home() {
@@ -38,7 +38,7 @@ export default function Home() {
       router.push('/recent');
     } else if (sheet === 'new') {
       router.setParams({ sheet: undefined, host: undefined });
-      router.push({ pathname: '/new', params: host ? { kind: 'pane', host } : { kind: 'pane' } });
+      router.push({ pathname: '/new', params: host ? { kind: 'session', host } : { kind: 'session' } });
     }
   }, [sheet, host]);
   const wide = useWideLayout(state => state.wide);

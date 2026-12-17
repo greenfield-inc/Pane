@@ -30,11 +30,11 @@ import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
 import { Button, Icon, SkeletonSwap } from '@/ui';
 
+import { bottomBarHeight, HomeBottomBar } from './HomeBottomBar';
 import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
 import { Empty, OfflineNote, useClock } from './HomeNotes';
 import { filterSessions, homeSessions, noSessions, offlineWords, railCounts, sessionsMissed, workingSessions, type SessionRow } from './homeSessions';
 import { useHomeView } from './homeView';
-import { SearchField } from './SearchField';
 import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
 import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
@@ -202,13 +202,10 @@ export function HomeScreen() {
         all={all}
         current={currentName}
         presence={presence}
-        waiting={waiting}
-        canCreate={canCreate && !strip}
         // With nothing open beside Home there is nothing to widen.
         onCollapse={openNow ? () => setCollapsed(true) : undefined}
       />
       <HomeTitle />
-      {sessions.length > 0 || loading ? <SearchField query={query} onQuery={setQuery} label="Search Sessions" testID="sessions-search" takesRequests /> : null}
       {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
       <ConnectionBar notice={bar} onRetry={retry} />
       {offline.length > 0 && !bar && none !== 'unreachable' ? (
@@ -244,7 +241,7 @@ export function HomeScreen() {
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             style={styles.fill}
-            contentContainerStyle={[{ paddingBottom: insets.bottom + 16 }, none ? styles.centered : undefined]}
+            contentContainerStyle={[{ paddingBottom: bottomBarHeight(insets.bottom) + 16 }, none ? styles.centered : undefined]}
             ListEmptyComponent={none
               ? <NoSessions none={none} machine={all ? undefined : currentName} canCreate={canCreate} onRetry={() => feeds.forEach(feed => feed.retry())} />
               : searching
@@ -275,6 +272,7 @@ export function HomeScreen() {
           />
         </FocusListContext>
       </SkeletonSwap>
+      <HomeBottomBar query={query} onQuery={setQuery} waiting={waiting} canCreate={canCreate && !strip} searchable={sessions.length > 0 || loading} />
       </View>
       <ControlStrip group={[canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : null]} />
     </View>

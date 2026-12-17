@@ -61,6 +61,23 @@ export function walkApprovals(stops: readonly ApprovalStop[], current: ApprovalS
   };
 }
 
+/**
+ * The order the approval screen's deck walks: `stops`, with each of `kept` that has left the list
+ * back where it was in `before` (ahead of the next one still listed, else last), so the approval
+ * on screen keeps its neighbours after it is answered.
+ */
+export function keptInPlace(stops: readonly ApprovalStop[], kept: readonly ApprovalStop[], before: readonly ApprovalStop[]): ApprovalStop[] {
+  let order = [...stops];
+  for (const stop of kept) {
+    if (order.some(candidate => sameStop(candidate, stop))) continue;
+    const then = before.findIndex(candidate => sameStop(candidate, stop));
+    const after = then < 0 ? undefined : before.slice(then + 1).find(candidate => order.some(listed => sameStop(listed, candidate)));
+    const at = after ? order.findIndex(candidate => sameStop(candidate, after)) : -1;
+    order = at < 0 ? [...order, stop] : [...order.slice(0, at), stop, ...order.slice(at)];
+  }
+  return order;
+}
+
 /** What Back says, from the screen under this one. */
 export function backLabel(under: string | undefined): string {
   if (under === 'approvals') return 'Approvals';

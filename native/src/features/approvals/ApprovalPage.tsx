@@ -36,7 +36,7 @@ import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
 import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, takesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
-import { useApprovalVoice, useHeldVoice, useLiveBox, useReplyOpening } from './ReplyVoice';
+import { useApprovalVoice, useLiveBox, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
@@ -75,8 +75,6 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
-  // A recording goes on while the person reads the other parts, and the files opened over them.
-  useHeldVoice(reply.card);
   const live = useLiveBox(reply.card);
   const { setTarget } = useAnsweringState();
   const typing = useAnswering([item]);

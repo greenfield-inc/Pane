@@ -587,6 +587,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
     page.on('input-event', (_event, input) => {
       if (!['mouseDown', 'rawKeyDown', 'keyDown', 'mouseWheel', 'touchStart', 'gestureScrollBegin'].includes(input.type)) return;
       const driver = pages.get(page.id);
+      if (input.type === 'mouseDown' || input.type === 'touchStart') driver?.notePress();
       // Input from another screen took over through browser:input already.
       if (!driver || driver.isAgentInput() || driver.isForwardedInput()) return;
       // The person changed the page under the agent's refs, so they go stale either way.

@@ -211,7 +211,7 @@ describe('parseIncomingLink', () => {
     expect(parseIncomingLink('pane://recent')).toEqual({ type: 'recent' });
   });
 
-  it('opens New Pane, on the computer the link names', () => {
+  it('opens New Session, on the computer the link names', () => {
     expect(parseIncomingLink('pane://new?host=studio-mac')).toEqual({ type: 'new', host: 'studio-mac' });
     expect(parseIncomingLink('pane://new?host=a%20b')).toEqual({ type: 'new', host: 'a b' });
     expect(parseIncomingLink('pane://new')).toEqual({ type: 'new' });
@@ -291,7 +291,7 @@ describe('placeHref', () => {
     expect(placeHref({ type: 'recent' })).toBe('/?sheet=recent');
   });
 
-  it('routes New Pane links through Home, which opens the sheet with the computer', () => {
+  it('routes New Session links through Home, which opens the sheet with the computer', () => {
     expect(placeHref({ type: 'new', host: 'a b' })).toBe('/?sheet=new&host=a%20b');
     expect(placeHref({ type: 'new' })).toBe('/?sheet=new');
   });

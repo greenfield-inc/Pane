@@ -25,6 +25,7 @@ vi.mock('@/theme', () => ({ monoFontFamily: '', viewerColors: { fill: 'dark', te
 vi.mock('@/ui', () => ({ Button: 'Button', ErrorState: 'ErrorState', Icon: 'Icon', Skeleton: 'Skeleton', Text: 'Text', pressedOpacity: () => 1, SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children) }));
 vi.mock('@/ui/toast', () => ({}));
 vi.mock('../approvals/VoiceReply', () => ({}));
+vi.mock('../approvals/ReplyVoice', () => ({}));
 vi.mock('../approvals/QuestionsPart', () => ({ takesReply: () => false }));
 vi.mock('../notify/replyDrafts', () => ({}));
 vi.mock('@/features/browser/browserPage', () => ({ browserPage: () => ({ kind: 'loading' }) }));

@@ -14,7 +14,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { askedTitle } from './answerInPlace';
 import { ApprovalFooter } from './ApprovalFooter';
-import { useApprovalVoice, useHeldVoice, useOpenReply, useWordsAdded } from './ReplyVoice';
+import { useApprovalVoice, useOpenReply, useWordsAdded } from './ReplyVoice';
 
 /** Long enough to read the note and reach Open reply. */
 const ADDED_MS = 5000;
@@ -30,7 +30,6 @@ type VoiceReply = ReturnType<typeof useVoiceReply>;
  * puts the words in the reply, unsent, and the bar says so for a few seconds with Open reply.
  */
 export function useVoiceReply(item: NotifyItem, card: string, onOpenReply?: () => void) {
-  useHeldVoice(card);
   const voice = useApprovalVoice(card, askedTitle(item));
   const sheets = useDictationSheets();
   const added = useWordsAdded(card);
