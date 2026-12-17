@@ -142,6 +142,7 @@ import { agentReportData, readPanelAgentReport } from './agentReport';
 import { paneChatFirstPrompt } from './paneChatMigrateOffer';
 import { readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { PaneError, reasonOf } from '../../../shared/paneError';
+import { claudeCheckBacks } from './claudePrompts/claudeCheckBacks';
 import { transcriptPrompt } from './chatTabs/transcriptFile';
 import { readSessionStatusFile } from './sessionStatusFile';
 import type { SessionMoveMark } from '../../../shared/types/sessionMove';
@@ -312,6 +313,12 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.emitChanged(next, 'updated', selectedSessionId !== data.selectedSessionId);
       return this.withComputed(clone(next));
     });
+  }
+
+  /** A Claude check-back was set or cleared in `panelId`: its Session's row shows or drops its clock. */
+  notifyCheckBack(panelId: string): void {
+    const record = this.store.read().sessions.find(session => Object.values(session.panelIds).includes(panelId));
+    if (record) this.emit('changed', { sessionId: record.id, kind: 'updated' });
   }
 
   /**
@@ -1845,7 +1852,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     const lead = panelManager.getPanel(record.panelIds[record.agent]);
     const refused = lead?.type === 'terminal' ? this.terminalProfileRefusal(record, lead) : undefined;
     const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
-    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead };
+    const ownCheckBack = Object.values(record.panelIds).map(panelId => claudeCheckBacks.of(panelId)).filter(item => item !== undefined).sort((first, second) => first.at - second.at)[0];
+    const checkBack = ownCheckBack ? { at: new Date(ownCheckBack.at).toISOString(), ...(ownCheckBack.reason && { reason: ownCheckBack.reason }) } : undefined;
+    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;

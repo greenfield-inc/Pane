@@ -115,6 +115,7 @@ import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeatu
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { SessionTimers } from '../services/sessionTimers';
+import { claudeCheckBacks } from '../services/claudePrompts/claudeCheckBacks';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
@@ -923,6 +924,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     log: (message, error) => logger.warn(message, error instanceof Error ? error : undefined),
   });
   sessionTimers.start();
+  // Claude check-backs: a clock on the Session row until its agent wakes by itself.
+  claudeCheckBacks.on('changed', (panelId: string) => orchestrationSessionManager.notifyCheckBack(panelId));
+  void claudeCheckBacks.start().catch(error => logger.warn('[Check-backs] Pane could not listen for Claude check-backs:', error instanceof Error ? error : undefined));
   services.notifyService?.queue.on('asked', (sessionId: string) => {
     void orchestrationSessionManager.wake({ sessionId }, 'question').catch(() => undefined);
   });
@@ -1168,6 +1172,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       // First, so no run starts while the services it needs are closing.
       loopManager.stop();
       sessionTimers.stop();
+      claudeCheckBacks.stop();
       clearInterval(agentMessageTimer);
       machineHealth.stop();
       finishedPanes.stop();

@@ -154,6 +154,8 @@ export interface OrchestrationSessionRecord {
   snooze?: SessionSnooze;
   /** Messages the host sends the Session's agent at their time (Send a message later, a snooze's wake-up message), soonest first. Stored. */
   later?: SessionLaterMessage[];
+  /** When the Session's own Claude agent checks back by itself (its ScheduleWakeup), while ahead. Computed when read, never stored. */
+  checkBack?: { at: string; reason?: string };
   /** The Session Group it belongs to, if any (one at most). Stored. */
   groupId?: string;
   /** Set while the Session's chat and every Pane in it are paused. Computed when read, never stored. */
