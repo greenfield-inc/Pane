@@ -499,6 +499,8 @@ export class NotifyQueue extends EventEmitter {
 
     // Newest on top, like a stack (T-88).
     this.enqueue(item);
+    // A question from a snoozed Session wakes it (docs/SESSIONS.md, "Snooze a Session").
+    if (source.session?.id) this.emit('asked', source.session.id);
     // A question never waits behind an update; the update stays under For your information.
     if (this.transient?.view.kind === 'info') this.clearTransient();
     this.chime(item.id);

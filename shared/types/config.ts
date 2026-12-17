@@ -134,6 +134,8 @@ export interface AppConfig {
   archiveRetentionDays?: number;
   // Under the same switch: stop a chat tab's agent after this many idle minutes (default 30; whole minutes 5 to 1440)
   chatIdleReleaseMinutes?: number;
+  // Snooze and Send a message later: the time a day lands on ("tomorrow", "fri"), in minutes after midnight (default 540, 9:00 AM)
+  snoozeMorningMinutes?: number;
   // Theme preference
   appearanceMode?: AppearanceMode;
   theme?: ThemeChoice;
@@ -312,6 +314,7 @@ export interface UpdateConfigRequest {
   autoPauseAfterHours?: number;
   archiveRetentionDays?: number;
   chatIdleReleaseMinutes?: number;
+  snoozeMorningMinutes?: number;
   theme?: AppConfig['theme'];
   appearanceMode?: AppearanceMode;
   systemLightTheme?: ThemeChoice;

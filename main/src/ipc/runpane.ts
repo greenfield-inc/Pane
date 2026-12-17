@@ -1,3 +1,6 @@
+import type { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { bestSessionWhen, sessionWhenExact, SESSION_WHEN_HINT, type SessionWhenReading } from '../../../shared/utils/sessionWhen';
+import { isKnownZone, isoInZone } from '../services/todos/snoozeClock';
 import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { createHash } from 'crypto';
 import type { OutgoingMessage } from '../services/agentMessages/agentMessageService';
@@ -358,6 +361,9 @@ const RUNPANE_CHANNELS = [
   'runpane:panes:resume',
   'runpane:sessions:pause',
   'runpane:sessions:resume',
+  'runpane:sessions:snooze',
+  'runpane:sessions:wake',
+  'runpane:sessions:send-later',
   'runpane:panels:last-message',
   'runpane:report',
   'runpane:panels:conversation',
@@ -1770,6 +1776,55 @@ export function registerRunpaneHandlers(
       const paneIds = requireOrchestrationSessionManager(services).pausablePaneIds(record.id);
       return resumeTabs(services, commandRegistry, { kind: 'session', sessionId: record.id, sessionName: record.name }, paneIds);
     }, pauseActionMetrics);
+  });
+
+  // Snooze and Send a message later (docs/SESSIONS.md): `--until` and `--at` are read here, with the
+  // snooze box's reader, in the zone the CLI runs in; the reply says the exact time it chose.
+  commandRegistry.register('runpane:sessions:snooze', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
+    return withRunpaneAction(services, 'sessions:snooze', {}, async () => {
+      const input = decodeBoundary(request, runpaneSessionTimerSchema);
+      const manager = requireOrchestrationSessionManager(services);
+      const selector = runpaneTimerSession(manager, input);
+      const reading = readRunpaneWhen(services, input.when, input.zone, '--until');
+      const record = await manager.snooze(selector, { until: reading.at, message: input.message, source: 'agent' });
+      const when = runpaneWhenText(reading.at, input.zone);
+      return {
+        ok: true, sessionId: record.id, sessionName: record.name, at: new Date(reading.at).toISOString(), reading: reading.label,
+        message: `Snoozed Session ${record.name} until ${when}${input.message?.trim() ? ', with a message for when it wakes' : ''}.`,
+        nextCommand: `runpane sessions wake --session ${record.id}`,
+      };
+    });
+  });
+
+  commandRegistry.register('runpane:sessions:wake', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
+    return withRunpaneAction(services, 'sessions:wake', {}, async () => {
+      const input = decodeBoundary(request, runpaneSessionWakeSchema);
+      const manager = requireOrchestrationSessionManager(services);
+      const selector = runpaneTimerSession(manager, input);
+      const woke = await manager.wake(selector, 'agent');
+      const record = woke ?? await manager.get(selector);
+      return {
+        ok: true, sessionId: record.id, sessionName: record.name,
+        message: woke ? `Woke Session ${record.name}.` : `Session ${record.name} was not snoozed; nothing changed.`,
+        nextCommand: `runpane sessions get --session ${record.id}`,
+      };
+    });
+  });
+
+  commandRegistry.register('runpane:sessions:send-later', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
+    return withRunpaneAction(services, 'sessions:send-later', {}, async () => {
+      const input = decodeBoundary(request, runpaneSessionTimerSchema);
+      if (!input.message?.trim()) throw new PaneError('ERR_RUNPANE_MESSAGE_REQUIRED', 'runpane sessions send-later needs --message. Nothing was scheduled.', 'Pass --message "<text>" with --at.');
+      const manager = requireOrchestrationSessionManager(services);
+      const selector = runpaneTimerSession(manager, input);
+      const reading = readRunpaneWhen(services, input.when, input.zone, '--at');
+      const { session: record, id } = await manager.sendLater(selector, { at: reading.at, message: input.message, source: 'agent' });
+      return {
+        ok: true, sessionId: record.id, sessionName: record.name, at: new Date(reading.at).toISOString(), reading: reading.label, laterId: id,
+        message: `Will send the message to Session ${record.name} at ${runpaneWhenText(reading.at, input.zone)}.`,
+        nextCommand: `runpane sessions get --session ${record.id}`,
+      };
+    });
   });
 
   commandRegistry.register('runpane:panels:resume-many', async (request: PaneCommandValue): Promise<RunpanePanelResumeManyResult> => {
@@ -8137,4 +8192,53 @@ function savedMachineProfile(config: AppConfig, name: string): { id: string; lab
   const wanted = name.trim().toLowerCase().replace(/\..*$/, '');
   return (config.remoteDaemon?.client.computers ?? []).find(computer => [computerTailnetName(computer)?.machine, computer.label, computer.id]
     .some(value => value?.toLowerCase() === wanted || value?.toLowerCase() === name.trim().toLowerCase()));
+}
+
+/** `runpane sessions snooze|wake|send-later`: the Session (else the caller's own), and the typed time with the CLI's zone. */
+const runpaneSessionWakeSchema = boundary.object({
+  sessionId: boundary.optional(boundary.nonEmptyString),
+  callerPanelId: boundary.optional(boundary.nonEmptyString),
+  callerPaneId: boundary.optional(boundary.nonEmptyString),
+});
+const runpaneSessionTimerSchema = boundary.object({
+  sessionId: boundary.optional(boundary.nonEmptyString),
+  callerPanelId: boundary.optional(boundary.nonEmptyString),
+  callerPaneId: boundary.optional(boundary.nonEmptyString),
+  when: boundary.nonEmptyString,
+  zone: boundary.optional(boundary.nonEmptyString),
+  message: boundary.optional(boundary.string),
+});
+
+export interface RunpaneSessionTimerResult {
+  ok: true;
+  sessionId: string;
+  sessionName: string;
+  /** The exact moment chosen, ISO 8601. */
+  at?: string;
+  /** What Pane understood: "Tomorrow", "In 2 days". */
+  reading?: string;
+  laterId?: string;
+  message: string;
+  nextCommand: string;
+}
+
+function runpaneTimerSession(manager: OrchestrationSessionManager, input: { sessionId?: string; callerPanelId?: string; callerPaneId?: string }): OrchestrationSessionSelector {
+  if (input.sessionId) return { sessionId: input.sessionId };
+  const own = input.callerPanelId ? manager.todoSessionOfPanel(input.callerPanelId, input.callerPaneId) : undefined;
+  if (own) return { sessionId: own.sessionId };
+  throw new PaneError('ERR_RUNPANE_SESSION_REQUIRED', 'This command needs a Session: run it inside one of its tabs, or name it. Nothing was changed.', 'Pass --session <id|name> (see `runpane sessions list`).');
+}
+
+function readRunpaneWhen(services: AppServices, typed: string, zone: string | undefined, flag: string): SessionWhenReading {
+  const knownZone = zone && isKnownZone(zone) ? zone : undefined;
+  const reading = bestSessionWhen(typed, { now: Date.now(), zone: knownZone, morningMinutes: services.configManager.getConfig().snoozeMorningMinutes });
+  if (!reading) {
+    throw new PaneError('ERR_RUNPANE_TIME_UNREAD', `${flag} "${typed}" is not a time Pane reads. Nothing was changed.`, `${SESSION_WHEN_HINT}: pass ${flag} "tomorrow", "in 4 hours" or "fri 2pm".`);
+  }
+  return reading;
+}
+
+function runpaneWhenText(at: number, zone: string | undefined): string {
+  const knownZone = zone && isKnownZone(zone) ? zone : undefined;
+  return `${sessionWhenExact(at, Date.now(), knownZone)} (${knownZone ? isoInZone(at, knownZone) : new Date(at).toISOString()})`;
 }

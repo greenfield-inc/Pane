@@ -111,6 +111,9 @@ const associationSchema = boundary.object({
   paneId: boundary.nonEmptyString,
   panelIds: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
+const snoozeSchema = boundary.object({ until: boundary.number, message: boundary.optional(boundary.string) });
+const sendLaterSchema = boundary.object({ at: boundary.number, message: boundary.string, replaces: boundary.optional(boundary.nonEmptyString) });
+const cancelLaterSchema = boundary.object({ id: boundary.nonEmptyString });
 const reorderSchema = boundary.object({
   sessionIds: boundary.array(boundary.nonEmptyString),
 });
@@ -244,6 +247,33 @@ export function registerOrchestrationSessionHandlers(
     });
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:update');
+
+  // Snooze and Send a message later (docs/SESSIONS.md): the desktop and phone read the typed time and send the instant.
+  commandRegistry.register('orchestration-sessions:snooze', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => {
+      const { until, message } = decodeBoundary(request, snoozeSchema);
+      return requireManager().snooze(decodeSelector(value), { until, message, source: 'user' });
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:snooze');
+
+  commandRegistry.register('orchestration-sessions:wake', async (value: PaneCommandValue) => {
+    return invokeSafely(async () => (await requireManager().wake(decodeSelector(value), 'person')) ?? requireManager().get(decodeSelector(value)));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:wake');
+
+  commandRegistry.register('orchestration-sessions:send-later', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => {
+      const { at, message, replaces } = decodeBoundary(request, sendLaterSchema);
+      return (await requireManager().sendLater(decodeSelector(value), { at, message, replaces, source: 'user' })).session;
+    });
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:send-later');
+
+  commandRegistry.register('orchestration-sessions:cancel-later', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => requireManager().cancelLater(decodeSelector(value), decodeBoundary(request, cancelLaterSchema).id, 'user'));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:cancel-later');
 
   commandRegistry.register('orchestration-sessions:archive', async (value: PaneCommandValue, selection?: PaneCommandValue) => {
     return invokeSafely(async (): Promise<OrchestrationSessionArchiveResult> => {

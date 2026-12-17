@@ -3244,6 +3244,42 @@ describe('OrchestrationSessionManager', () => {
     await expect(fixture.manager.recordAgentReport('missing-panel', newer)).resolves.toEqual([]);
   });
 
+  it('snoozes a Session, keeps it across a restart, and ends it for good on a worker report, queueing its message', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Snoozed work' });
+    const pane = paneFixture(fixture, 'snooze-pane', { name: 'Snooze Pane' });
+    const worker = createPanel('snooze-pane-claude', pane.id);
+    await seedPanel(worker);
+    await fixture.manager.associate({ sessionId: named.session.id }, { paneId: pane.id });
+    const until = Date.parse('2030-01-02T17:00:00.000Z');
+    await fixture.manager.snooze({ sessionId: named.session.id }, { until, message: 'Check the nightly run.', source: 'user' });
+
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    expect((await restarted.get({ sessionId: named.session.id })).snooze).toMatchObject({ until: '2030-01-02T17:00:00.000Z', message: 'Check the nightly run.' });
+    expect(restarted.timers()).toEqual([expect.objectContaining({ id: named.session.id, snoozeUntil: until, later: [] })]);
+
+    await restarted.recordAgentReport(worker.id, { state: 'ready', summary: 'Done', reportedAt: '2030-01-01T10:00:00.000Z' });
+    const woken = await restarted.get({ sessionId: named.session.id });
+    expect(woken.snooze).toBeUndefined();
+    expect(woken.later).toEqual([expect.objectContaining({ message: 'Check the nightly run.' })]);
+    // Waking a Session that isn't snoozed changes nothing.
+    await expect(restarted.wake({ sessionId: named.session.id }, 'person')).resolves.toBeUndefined();
+
+    await restarted.settleLater(named.session.id, woken.later![0].id, 'sent');
+    expect((await restarted.get({ sessionId: named.session.id })).later).toBeUndefined();
+  });
+
+  it('schedules, replaces and cancels a message to send later', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Later work' });
+    const { id } = await fixture.manager.sendLater({ sessionId: named.session.id }, { at: Date.parse('2030-01-03T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    await fixture.manager.sendLater({ sessionId: named.session.id }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user', replaces: id });
+    expect((await fixture.manager.get({ sessionId: named.session.id })).later).toEqual([{ id, at: '2030-01-02T22:00:00.000Z', message: 'Status, please.' }]);
+    await fixture.manager.cancelLater({ sessionId: named.session.id }, id, 'user');
+    expect((await fixture.manager.get({ sessionId: named.session.id })).later).toBeUndefined();
+    await expect(fixture.manager.cancelLater({ sessionId: named.session.id }, id, 'user')).rejects.toMatchObject({ code: 'ERR_LATER_MESSAGE_GONE' });
+  });
+
   it('J-2: gives each panel its own latest report, with data only for a complete JSON object summary', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Panel reports' });
