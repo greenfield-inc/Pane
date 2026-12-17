@@ -12,16 +12,14 @@ import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { Button, Icon, pressedOpacity, Text } from '@/ui';
 
-import { answerBoxes, leftLine, takesOwnWords, placedQuestions, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
+import { LEFT_LINE, placedQuestions, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
-import { ChangedLine } from './ChangedLine';
 import { questionStep } from './approvalRules';
 import { linkIcon, OLDER_MACHINE_NOTE } from './approvals';
 import type { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
-import { StrandedWords } from './StrandedWords';
 import type { useSendAnswer } from './useSendAnswer';
 
 /** Whether its questions are answered one at a time here, its picks and words kept in the same draft as the Session's. */
@@ -31,8 +29,8 @@ export function asksQuestions(item: NotifyItem): boolean {
 }
 
 /** Whether it waits with a reply box to dictate into: not a secret, a permission prompt or a choice-only question. */
-export function takesReply(item: NotifyItem): boolean {
-  return item.state === 'waiting' && asksQuestions(item) && takesOwnWords(item);
+export function dictatesReply(item: NotifyItem): boolean {
+  return item.state === 'waiting' && asksQuestions(item) && takesReply(item);
 }
 
 /** An approval's questions as its page and its footer both read them. */
@@ -42,7 +40,7 @@ export function pageQuestions(item: NotifyItem, reply: ApprovalReply): { placed:
   return { placed, names: placed.map((question, at) => ({ name: asked[at]?.title ?? item.title, answered: question.answered })) };
 }
 
-/** One question at a time: bars for how far along it is, its options, and words of the person's own. */
+/** One question at a time: bars for how far along it is, its options, and the card's one reply box. */
 export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: { item: NotifyItem; reply: ApprovalReply; uploads: ReturnType<typeof useReplyUploads>; at: number; busy: boolean; beside: boolean; onAt: (at: number) => void }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -51,7 +49,6 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
   const question = placed[at];
   const asked = questionsOf(item)[at];
   const several = placed.length > 1;
-  const together = replyBesideAnswers(item, reply.picks, reply.draft);
   // The composer shows the files of the box it is typing into.
   const receipts = uploads.receipts.filter(receipt => target?.itemId !== item.id || target.box !== receipt.target?.box);
   if (!question) return null;
@@ -64,14 +61,10 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
       if (target?.itemId === item.id) setTarget(null);
       return;
     }
-    const asksWords = reply.pick(question.at, on ? '' : label);
-    // An option that needs the person's words takes them in the reply box, so the composer opens on it.
-    if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
-    // The question's own words give way to the pick; a reply goes with it, so its box stays open.
-    else if (target?.itemId === item.id && target.at === question.at && target.box !== 'reply') setTarget(null);
+    reply.pick(question.at, on ? '' : label);
   };
-  const own = question.own;
-  const typed = own?.text.trim();
+  const typed = item.ui === 'ask' && item.suggestions?.includes(reply.text) ? '' : reply.text.trim();
+  const replies = item.ui === 'ask' || takesReply(item);
   return (
     <View>
       {several ? (
@@ -100,23 +93,16 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
           <Text testID="notify-detail" selectable variant="subhead" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
         </View>
       ) : null}
-      {question.changed ? <View style={styles.changed}><ChangedLine onKeep={reply.keep} /></View> : !question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`question-left-${at}`} variant="subhead" tone="accent" style={styles.left}>{leftLine(question)}</Text> : null}
+      {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`question-left-${at}`} variant="subhead" tone="accent" style={styles.left}>{LEFT_LINE}</Text> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={title ?? item.title} testID={`notify-question-${at}`} style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
         {choices.map((choice, index) => (
           <Option key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
-            label={choice.label} note={choice.detail} was={choice.was} recommended={choice.recommended} on={choice.on} last={!own && index === choices.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)} />
+            label={choice.label} note={choice.detail} recommended={choice.recommended} on={choice.on} last={!replies && index === choices.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)} />
         ))}
-        {own ? (
-          <Option testID={`notify-own-${at}`} label={typed || (item.ui === 'ask' ? 'Type your answer' : 'Answer in your own words')} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: own.box })} />
+        {replies ? (
+          <Option testID="notify-reply-row" label={typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: 'reply' })} />
         ) : null}
       </View>
-      {together ? (
-        <View style={styles.together}>
-          <Text variant="rowDetail" tone="muted">{together.label}</Text>
-          <Words testID="notify-reply-beside" text={together.text} empty="" disabled={busy} onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
-        </View>
-      ) : null}
-      {strandedWords(item, reply.draft).map(({ box, text, why }) => <View key={box} style={styles.together}><StrandedWords card={reply.card} box={box} text={text} why={why} /></View>)}
       {receipts.length > 0 ? <View style={styles.together}><UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} /></View> : null}
     </View>
   );
@@ -136,7 +122,7 @@ export function QuestionsFooter({ item, reply, copying, answer, at, onAt }: { it
     bringIntoView(item.id, left.at);
     onAt(left.at);
   };
-  const voice = useCardVoice(reply.card, answerBoxes(item), deliver);
+  const voice = useCardVoice(reply.card, ['reply'], deliver);
   const step = questionStep(names, at);
   if (!live) return <OfflineNote testID="answer-offline" text="You can answer when it’s back online." />;
   const { title, ready } = sendLabel(placed, copying);
@@ -170,22 +156,11 @@ function ActInButton({ item, beside }: { item: NotifyItem; beside: boolean }) {
   return <Button testID="approval-act-in" pill title={link.label} icon={<Icon {...linkIcon(link)} size={16} color={theme.colors.onAccent} />} onPress={() => openTabLink(item, link, beside)} />;
 }
 
-/** What was typed on an option, or beside the answers; a tap types it again. */
-function Words({ text, empty, disabled, onPress, testID }: { text: string; empty: string; disabled: boolean; onPress: () => void; testID: string }) {
-  return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityHint="Opens it in the composer" hitSlop={8} disabled={disabled} onPress={onPress} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
-      <Text variant="subhead" tone={text.trim() ? 'secondary' : 'accent'}>{text.trim() ? `“${text.trim()}”` : empty}</Text>
-    </Pressable>
-  );
-}
-
-function Option({ label, note, was, recommended = false, own = false, on, last, disabled, onPress, testID }: {
+function Option({ label, note, recommended = false, own = false, on, last, disabled, onPress, testID }: {
   label: string;
   note?: string;
-  /** What an updated option read before. */
-  was?: string;
   recommended?: boolean;
-  /** The person's own words. */
+  /** The card's reply box, not an option. */
   own?: boolean;
   on: boolean;
   last: boolean;
@@ -194,30 +169,30 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
   testID: string;
 }) {
   const { colors } = useTheme();
-  const reworded = was === undefined ? undefined : was === label ? 'Reworded' : `Reworded, was “${was}”`;
   return (
     <View style={[!last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }, on && { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
       <Focusable preferred={recommended} enabled={!disabled} onActivate={onPress}>
         <Pressable
           testID={testID}
-          accessibilityRole="radio"
-          accessibilityLabel={own && on ? `Your own words: ${label}` : [label, recommended ? 'recommended' : undefined, note, reworded].filter(Boolean).join(', ')}
+          accessibilityRole={own ? 'button' : 'radio'}
+          accessibilityLabel={own && on ? `Your reply: ${label}` : [label, recommended ? 'recommended' : undefined, note].filter(Boolean).join(', ')}
           accessibilityHint={own ? 'Opens the composer' : undefined}
-          accessibilityState={{ checked: on, disabled }}
+          accessibilityState={own ? { disabled } : { checked: on, disabled }}
           disabled={disabled}
           onPress={onPress}
           style={({ pressed }) => [styles.option, { opacity: pressedOpacity(pressed) }]}
         >
-          <View style={[styles.radio, on ? { borderColor: colors.accent, backgroundColor: colors.accent } : { borderColor: colors.border }]}>
-            {on ? <Icon ios="checkmark" android="check" size={12} color={colors.onAccent} /> : null}
-          </View>
+          {own ? null : (
+            <View style={[styles.radio, on ? { borderColor: colors.accent, backgroundColor: colors.accent } : { borderColor: colors.border }]}>
+              {on ? <Icon ios="checkmark" android="check" size={12} color={colors.onAccent} /> : null}
+            </View>
+          )}
           <View style={styles.fill}>
             <View style={styles.labelLine}>
               <Text variant="body" tone={own && !on ? 'muted' : 'primary'} style={styles.label}>{label}</Text>
               {recommended ? <View style={[styles.tag, { backgroundColor: withAlpha(colors.success, 0.14) }]}><Text variant="caption" maxScale={1.5} style={{ color: colors.success }}>Recommended</Text></View> : null}
             </View>
             {note ? <Text variant="subhead" tone="muted">{note}</Text> : null}
-            {reworded ? <Text variant="rowDetail" tone="muted">{reworded}</Text> : null}
           </View>
           {own ? <View style={styles.pencil}><Icon ios="pencil" android="edit" size={17} /></View> : null}
         </Pressable>
@@ -227,7 +202,6 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
 }
 
 const styles = StyleSheet.create({
-  changed: { paddingHorizontal: 16, paddingBottom: 12 },
   left: { paddingHorizontal: 16, paddingBottom: 8, fontWeight: '600' },
   fill: { flex: 1, minWidth: 0 },
   gap: { height: 14 },

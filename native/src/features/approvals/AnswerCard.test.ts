@@ -27,7 +27,6 @@ vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, ta
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
 vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
 vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: (...opened: unknown[]) => void phone.opened.push(opened) }));
-vi.mock('./undoInView', () => ({ UndoFrame: 'UndoFrame', useUndoInView: (id: string, offers: boolean) => { phone.offers.push([id, offers]); return { current: null }; } }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: (_item: NotifyItem, reply: { read: () => { answer: unknown } }) => ({ busy: phone.undoing, undoing: phone.undoing, send: () => void phone.sent.push(reply.read().answer), sendPicks: (picks: string[]) => void phone.sent.push({ picks }), undo: () => undefined }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
@@ -45,12 +44,11 @@ const press = (testID: string, inChat = false) => {
   (button.props.onPress as () => void)();
 };
 const words = (testID: string) => { const found = find(testID); return found && textOf(found); };
-const { answerTaken } = await import('./undoTime');
 
 beforeEach(() => {
   Object.assign(phone, { live: true, copying: [], target: null, opened: [], sent: [], said: [], wanted: null });
   item = {
-    id: `q-${++count}`, ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, context: 'QA passed on both Macs.', takesQuestionWords: true,
+    id: `q-${++count}`, ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, context: 'QA passed on both Macs.',
     questions: [
       { title: 'Merge?', why: 'CI is green.', choices: [{ label: 'Merge', detail: 'Also deletes the old table', recommended: true }, { label: 'Wait' }] },
       { title: 'Announce it?', choices: [{ label: 'Yes', recommended: true }, { label: 'No' }] },
@@ -58,25 +56,10 @@ beforeEach(() => {
   };
 });
 
-it('tells the toast its card offers Undo while the computer holds the answer and can be reached', () => {
+it('shows an answered card with no Undo of its own: the toast has it (D-653)', () => {
   item = { ...item, state: 'sent', answerSummary: 'Merge' };
-  expect(find(`answered-undo-${item.id}`)).toBeDefined();
-  expect(phone.offers.at(-1)).toEqual([item.id, true]);
-  phone.live = false;
+  expect(find(`answered-card-${item.id}`)).toBeDefined();
   expect(find(`answered-undo-${item.id}`)).toBeUndefined();
-  expect(phone.offers.at(-1)).toEqual([item.id, false]);
-  phone.live = true;
-  // The computer took it 2.6 s ago: too late to start offering one.
-  vi.useFakeTimers();
-  answerTaken(item.id);
-  vi.advanceTimersByTime(2_600);
-  expect(find(`answered-undo-${item.id}`)).toBeUndefined();
-  expect(phone.offers.at(-1)).toEqual([item.id, false]);
-  // Tapped in time, and still on its way.
-  phone.undoing = true;
-  expect(find(`answered-undo-${item.id}`)?.props.disabled).toBe(true);
-  phone.undoing = false;
-  vi.useRealTimers();
 });
 
 it('opens the full approval from the chat, where nothing is picked or typed', () => {
@@ -157,18 +140,25 @@ it('ignores a tap on an option or Send while the card has only just moved under 
   expect(phone.sent).toEqual([{ picks: ['Approve'] }]);
 });
 
-it('holds an open question’s reply once the question is reworded, says so, and sends it when kept', () => {
+it('keeps an open question’s reply when the question is reworded, and sends it (D-653)', () => {
   const asked = { id: item.id, source: item.source, createdAt: 1, state: 'waiting', ui: 'ask' } as const;
   item = { ...asked, title: 'Run it on staging?' };
-  setBoxText(`approval/host-1/${item.id}`, 'reply', 'Yes, go ahead', undefined, item.title);
+  setBoxText(`approval/host-1/${item.id}`, 'reply', 'Yes, go ahead');
+  item = { ...asked, title: 'Run it on production?', version: 2 };
   expect(find('answer-changed')).toBeUndefined();
-  item = { ...asked, title: 'Run it on production?' };
-  expect(words('answer-changed')).toContain('The question changed after you wrote this');
-  expect(words('answer-own-0')).toBe('Yes, go ahead');
-  press(`answer-send-${item.id}`);
-  expect(phone.sent).toEqual([]);
-  press('answer-changed-keep');
-  expect(find('answer-changed')).toBeUndefined();
+  expect(words(`answer-reply-${item.id}`)).toBe('“Yes, go ahead”');
   press(`answer-send-${item.id}`);
   expect(phone.sent).toEqual([{ picks: [], text: 'Yes, go ahead' }]);
+});
+
+it('has one reply row for the whole card, which goes with any picks (D-653)', () => {
+  expect(card().filter(element => String(element.props.testID).startsWith('answer-own'))).toEqual([]);
+  expect(words(`answer-reply-${item.id}`)).toBe('Reply, or ask about it');
+  press('answer-option-0-0');
+  setBoxText(`approval/host-1/${item.id}`, 'reply', 'Announce it Monday');
+  expect(words(`answer-reply-${item.id}`)).toBe('“Announce it Monday”');
+  press(`answer-send-${item.id}`);
+  expect(phone.sent).toEqual([{ picks: ['Merge', ''], text: 'Announce it Monday' }]);
+  item = { ...item, optionsOnly: true };
+  expect(find(`answer-reply-${item.id}`)).toBeUndefined();
 });

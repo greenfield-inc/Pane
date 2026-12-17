@@ -2,7 +2,6 @@ import { canSendReply, notedAnswer, pickedAnswer, standingPicks, withPick, type 
 import type { NotifyAnswer, NotifyItem } from '../../../../shared/types/notify';
 import { approvalDraft, clearSentDraft, setApprovalDraft, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { useDictationStore } from '../../stores/dictationStore';
-import { recommendedAnswer } from './approvalCard';
 
 const NOTHING: ApprovalDraft = { picks: [], text: '' };
 
@@ -14,10 +13,6 @@ export interface ApprovalReply {
   text: string;
   /** Picks `label` on question `at`; '' clears it. Nothing is sent. */
   pick: (at: number, label: string) => void;
-  /** What ⇧↩ would pick now (`recommendedAnswer`): the recommended options, the questions without one, or null once an answer is started. */
-  recommended: ReturnType<typeof recommendedAnswer>;
-  /** ⇧↩: picks each question's recommended option on a card with no pick or words yet. Nothing is sent. */
-  pickRecommended: () => void;
   /** Send has something to send, or will once this card's dictated words are in. */
   canSend: boolean;
   /**
@@ -37,7 +32,6 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
   const draft = useApprovalDrafts((state) => state.drafts[card]) ?? NOTHING;
   const picks = standingPicks(item, draft);
   const dictating = useDictationStore((state) => dictatingBox(card, state) !== null);
-  const recommended = recommendedAnswer(item, picks, draft.text);
   const answerOf = override ? notedAnswer : pickedAnswer;
   return {
     card,
@@ -45,10 +39,6 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     text: draft.text,
     pick: (at, label) => {
       setApprovalDraft(card, withPick(item, approvalDraft(card), at, label));
-    },
-    recommended,
-    pickRecommended: () => {
-      if (recommended && 'picks' in recommended) recommended.picks.forEach((label, at) => setApprovalDraft(card, withPick(item, approvalDraft(card), at, label)));
     },
     canSend: dictating || (override ? notedAnswer(item, picks, draft.text) !== null : canSendReply(item, picks, draft.text)),
     finishDictation: () => {

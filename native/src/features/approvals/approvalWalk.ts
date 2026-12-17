@@ -16,9 +16,9 @@ export interface ApprovalStop {
 const sameStop = (a: ApprovalStop, b: ApprovalStop) => a.id === b.id && a.machineKey === b.machineKey;
 
 /** The three parts of the Approvals list. An answer still held for Undo is already with Done today; one in `held` keeps its place in Waiting too. */
-export function approvalTabs(board: Pick<AllMachinesList, 'waiting' | 'answered'>, held: ReadonlySet<string> = new Set()): { waiting: WaitingRow[]; agents: WaitingRow[]; done: WaitingRow[] } {
+export function approvalTabs(board: Pick<AllMachinesList, 'waiting' | 'answered'>): { waiting: WaitingRow[]; agents: WaitingRow[]; done: WaitingRow[] } {
   return {
-    waiting: board.waiting.filter(row => row.waiting || held.has(row.key)),
+    waiting: board.waiting.filter(row => row.waiting),
     agents: board.waiting.filter(row => row.withAgent).sort((a, b) => b.at - a.at),
     done: [...board.waiting.filter(row => row.type === 'question' && row.item.state === 'sent'), ...board.answered].sort((a, b) => b.at - a.at),
   };

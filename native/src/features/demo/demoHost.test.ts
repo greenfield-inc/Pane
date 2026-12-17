@@ -258,7 +258,7 @@ describe('demo host', () => {
     client.disconnect();
   }, 10_000);
 
-  it('reads a typed reply, then takes it as the answer, and takes the person’s fix', async () => {
+  it('reads a typed reply, then takes it as the answer', async () => {
     const { client } = connectDemo();
     await connected(client);
     const read = async () => (await invokeChannel<NotifySharedState>(client, 'notify:remote-snapshot')).items.find(item => item.id === 'demo-q-colors');
@@ -267,8 +267,6 @@ describe('demo host', () => {
     await vi.waitFor(async () => {
       expect(await read()).toMatchObject({ state: 'answered', answerSummary: '“Keep the brand red” (picked: Design-system tokens)', reply: { state: 'answer' } });
     }, { timeout: 5_000 });
-    await invokeChannel(client, 'notify:remote-command', [{ type: 'fix-reply', id: 'demo-q-colors', as: 'question' }]);
-    expect(await read()).toMatchObject({ state: 'waiting', reply: { state: 'question', fixed: 'question' } });
     client.disconnect();
   }, 10_000);
 

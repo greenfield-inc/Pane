@@ -135,12 +135,12 @@ describe('picks and replies (P7)', () => {
   const byId = (tree: ReactElement<Props>[], testID: string) => tree.filter(element => element.props.testID === testID);
   const text = (element: ReactElement<Props> | undefined) => element?.props.children;
 
-  it('shows a revised approval’s What changed and "Updated · ready again", and marks a reworded choice', () => {
+  it('shows a revised approval’s What changed and "Updated · ready again", and no Reworded mark (D-653)', () => {
     const tree = drawn('q-trains');
     expect(text(byId(tree, 'notify-reply-state')[0])).toBe('Updated · ready again');
     expect(text(byId(tree, 'notify-revision-asked')[0])).toBe('You asked: “Can it be undone?”');
     expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Added an undo step']);
-    expect(tree.some(element => element.props.children === 'Reworded, was “Yes”')).toBe(true);
+    expect(tree.some(element => String(element.props.children).startsWith('Reworded'))).toBe(false);
   });
 
   it('shows an update that answers no question without "You asked"', () => {
@@ -168,21 +168,16 @@ describe('picks and replies (P7)', () => {
     expect(picked()).toEqual({ checked: false, disabled: false });
   });
 
-  it('moves a pick that needs words to the reply box, and holds Send until it has some', () => {
+  it('sends a pick an older agent marked needsText on its own (D-653)', () => {
     const form = () => drawn('q-words');
     const tree = form();
     const focus = vi.fn();
     (byId(tree, 'notify-reply')[0]?.props.inputRef as { current: unknown }).current = { focus };
     (byId(tree, 'notify-choice-1')[0]?.props.onPress as () => void)();
-    // The option opens no box of its own: the card's reply box takes the words.
-    expect(focus).toHaveBeenCalledTimes(1);
+    expect(focus).not.toHaveBeenCalled();
     expect(byId(form(), 'notify-choice-1')[0]?.props.accessibilityState).toEqual({ checked: true, disabled: false });
-    expect(byId(form(), 'notify-reply')).toHaveLength(1);
-    expect(byId(form(), 'notify-reply')[0]?.props.canSend).toBe(false);
-    expect(text(byId(form(), 'notify-needs-words')[0])).toBe('Say what to change first');
-    setBoxText(byId(form(), 'notify-reply')[0]?.props.card as string, 'reply', 'Say by Friday');
     expect(byId(form(), 'notify-reply')[0]?.props.canSend).toBe(true);
-    expect(byId(form(), 'notify-needs-words')).toEqual([]);
+    (byId(form(), 'notify-choice-1')[0]?.props.onPress as () => void)();
   });
 
   it('focuses nothing for a pick that needs no words', () => {

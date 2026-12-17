@@ -188,7 +188,10 @@ jobs:
     name: Build for TestFlight
     needs: plan
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.mode != 'promote' }}
-    runs-on: macos-26
+    # The iOS 27.1 SDK (Xcode 27.1) is what lets the app fill an unfolded
+    # iPhone Duo's inner display; built with an older SDK, iOS runs it in an
+    # iPhone 8-sized compatibility window there. macos-26 has only Xcode 26.
+    runs-on: xcode-27
     # The build takes about 20 minutes; waiting for Apple to process the
     # upload can take 30 more.
     timeout-minutes: 130
@@ -202,6 +205,7 @@ jobs:
       ENVIRONMENT: ${{ needs.plan.outputs.environment }}
       # The toolchain that compiles libpane_direct.a (native/modules/pane-direct).
       RUST_VERSION: '1.100.1'
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     # The App Store Connect key lives in the ios-testflight and ios-app-store
     # environments, which only main may use and which wait for their required
     # reviewer. A lane that ships gets the key from its own once approved; every other run gets no environment and so

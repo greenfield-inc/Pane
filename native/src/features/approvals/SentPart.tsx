@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import type { NotifyItem } from '@shared/types/notify';
 
@@ -8,15 +8,10 @@ import { Icon, Text } from '@/ui';
 import { ApprovalActions } from './ApprovalActions';
 import { approvalFrom, sentAnswers } from './approvalRules';
 import { receiptLines } from './approvals';
-import { useUndoInView } from './undoInView';
-import { useUndoTime } from './undoTime';
 
-/** An approval that is dealt with: where the answer went, each question with its answer, and Undo while the computer holds it, wherever it was sent from. */
-export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing: boolean; onUndo: () => void }) {
+/** An approval that is dealt with: where the answer went and each question with its answer. Undo is on the toast (D-653). */
+export function SentPart({ item }: { item: NotifyItem }) {
   const { colors } = useTheme();
-  const open = useUndoTime(item.id, undoing);
-  const held = open && item.state === 'sent';
-  const undoPart = useUndoInView(item.id, held);
   const answers = item.state === 'expired' ? [] : sentAnswers(item);
   const receipts = receiptLines(item);
   const answered = item.state !== 'expired';
@@ -25,14 +20,9 @@ export function SentPart({ item, undoing, onUndo }: { item: NotifyItem; undoing:
   return (
     <View style={styles.part}>
       <View testID="notify-sent" accessibilityLiveRegion="polite" style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
-        <View ref={undoPart} collapsable={false} style={styles.head}>
+        <View style={styles.head}>
           <Icon ios={answered ? 'checkmark' : 'xmark'} android={answered ? 'check' : 'close'} size={17} color={answered ? colors.success : colors.textMuted} />
           <Text variant="sectionLabel" accessibilityRole="header" style={[styles.fill, { color: answered ? colors.success : colors.textSecondary }]}>{title}</Text>
-          {held ? (
-            <Pressable testID="notify-undo" accessibilityRole="button" accessibilityLabel="Undo" accessibilityState={{ disabled: undoing, busy: undoing }} disabled={undoing} hitSlop={14} onPress={onUndo}>
-              <Text variant="callout" tone={undoing ? 'muted' : 'accent'} style={styles.bold}>Undo</Text>
-            </Pressable>
-          ) : null}
         </View>
         {answers.map(({ question, answer }, index) => (
           <View key={`${index}:${question}`} accessible accessibilityLabel={`${question}, ${answer}`} style={[styles.answer, { borderTopColor: colors.border }]}>

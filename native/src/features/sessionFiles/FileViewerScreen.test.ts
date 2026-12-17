@@ -26,7 +26,7 @@ vi.mock('@/ui', () => ({ Button: 'Button', ErrorState: 'ErrorState', Icon: 'Icon
 vi.mock('@/ui/toast', () => ({}));
 vi.mock('../approvals/VoiceReply', () => ({}));
 vi.mock('../approvals/ReplyVoice', () => ({}));
-vi.mock('../approvals/QuestionsPart', () => ({ takesReply: () => false }));
+vi.mock('../approvals/QuestionsPart', () => ({ dictatesReply: () => false }));
 vi.mock('../notify/replyDrafts', () => ({}));
 vi.mock('@/features/browser/browserPage', () => ({ browserPage: () => ({ kind: 'loading' }) }));
 vi.mock('@/features/browser/usePorts', () => ({ usePorts: () => null }));

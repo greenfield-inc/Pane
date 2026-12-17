@@ -14,17 +14,13 @@ import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { answerBoxes, answersInPlace, approvalCount, leftLine, placedQuestions, recommendedPicks, replyBesideAnswers, sendLabel, stillToAnswer, strandedWords, type PlacedQuestion } from './answerInPlace';
+import { answersInPlace, approvalCount, LEFT_LINE, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
-import { ChangedLine } from './ChangedLine';
 import { isWithAgent } from './approvals';
 import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
-import { StrandedWords } from './StrandedWords';
 import { useGuardedPress } from './tapGuard';
-import { useUndoInView } from './undoInView';
-import { useUndoTime } from './undoTime';
 import { useSendAnswer } from './useSendAnswer';
 
 /** Fixed-height controls stop growing here; questions and options grow with the person's text size. */
@@ -116,7 +112,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     AccessibilityInfo.announceForAccessibility(left.message);
     bringIntoView(item.id, left.at);
   };
-  const voice = useCardVoice(reply.card, answerBoxes(item), deliver);
+  const voice = useCardVoice(reply.card, ['reply'], deliver);
   const rule = { borderTopColor: colors.border };
   if (item.agentPrompt) {
     return (
@@ -127,8 +123,8 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   }
   const questions = placedQuestions(item, reply.picks, reply.draft);
   const { title, ready } = sendLabel(questions, uploads.copying);
-  const beside = replyBesideAnswers(item, reply.picks, reply.draft);
-  const stranded = strandedWords(item, reply.draft);
+  const replies = item.ui === 'ask' || takesReply(item);
+  const typed = item.ui === 'ask' && item.suggestions?.includes(reply.text) ? '' : reply.text.trim();
   const dictating = voice.phase !== 'idle';
   const typing = (box: string) => target?.itemId === item.id && target.box === box;
   // The composer shows the files of the box it is typing into.
@@ -139,11 +135,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
       if (target?.itemId === item.id) setTarget(null);
       return;
     }
-    const asksWords = reply.pick(question.at, on ? '' : label);
-    // An option that needs the person's words takes them in the reply box, so the composer opens on it.
-    if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
-    // The question's own words give way to the pick; a reply goes with it, so its box stays open.
-    else if (target?.itemId === item.id && target.at === question.at && target.box !== 'reply') setTarget(null);
+    reply.pick(question.at, on ? '' : label);
   };
   const send = () => {
     if (!voice.finishAndSend()) deliver();
@@ -160,36 +152,29 @@ function AnswerForm({ item }: { item: NotifyItem }) {
         <View key={question.at} testID={`answer-question-${question.at}`} style={[styles.section, rule]}>
           {question.title ? <Text variant="callout" style={styles.question}>{question.title}</Text> : null}
           {question.why ? <Text testID={`answer-why-${question.at}`} selectable variant="footnote" tone="muted">{question.why}</Text> : null}
-          {question.changed ? <ChangedLine onKeep={reply.keep} /> : !question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{leftLine(question)}</Text> : null}
+          {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{LEFT_LINE}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
               <OptionPill key={option.label} testID={`answer-option-${question.at}-${index}`} label={option.label} detail={option.detail} recommended={option.recommended} on={option.on} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />
             ))}
-            {question.own ? (
-              <OptionPill
-                testID={`answer-own-${question.at}`}
-                label={question.own.text.trim() || (item.ui === 'ask' ? 'Type your answer' : 'Your own words')}
-                detail="Type an answer of your own"
-                own
-                on={Boolean(question.own.text.trim())}
-                typing={typing(question.own.box)}
-                disabled={answer.busy}
-                onPress={() => setTarget({ itemId: item.id, at: question.at, box: question.own?.box ?? 'reply' })}
-              />
-            ) : null}
           </View>
           {question.pickedDetail ? <Text testID={`answer-detail-${question.at}`} selectable variant="footnote" tone="muted">{question.pickedDetail}</Text> : null}
         </View>
       ))}
-      {beside ? (
+      {replies ? (
         <View style={[styles.section, rule]}>
-          <Text variant="footnote" tone="muted">{beside.label}</Text>
-          <WordsLine testID="answer-reply" text={beside.text} empty="" onPress={() => setTarget({ itemId: item.id, at: 0, box: 'reply' })} />
+          <OptionPill
+            testID={`answer-reply-${item.id}`}
+            label={typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
+            detail="Opens the composer"
+            own
+            on={Boolean(typed)}
+            typing={typing('reply')}
+            disabled={answer.busy}
+            onPress={() => setTarget({ itemId: item.id, at: Math.max(0, questions.length - 1), box: 'reply' })}
+          />
         </View>
       ) : null}
-      {stranded.map(({ box, text, why }) => (
-        <View key={box} style={[styles.section, rule]}><StrandedWords card={reply.card} box={box} text={text} why={why} /></View>
-      ))}
       <View style={styles.send}>
         <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {live ? (
@@ -214,16 +199,7 @@ function OfflineLine({ machine }: { machine: string }) {
   return <Text testID="answer-offline" variant="subhead" tone="muted">{`You can answer when ${machine} is back online.`}</Text>;
 }
 
-/** What was typed on an option or beside the answers; a tap types it again. */
-function WordsLine({ text, empty, onPress, testID }: { text: string; empty: string; onPress: () => void; testID: string }) {
-  return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityHint="Opens it in the composer" hitSlop={8} onPress={onPress} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
-      <Text variant="subhead" tone={text.trim() ? 'secondary' : 'accent'} numberOfLines={3}>{text.trim() ? `“${text.trim()}”` : empty}</Text>
-    </Pressable>
-  );
-}
-
-/** One option as a pill: a tap picks it, or takes the pick back. `own` is the person's own words. */
+/** One option as a pill: a tap picks it, or takes the pick back. `own` is the card's reply box. */
 function OptionPill({ label, detail, recommended = false, on, own = false, typing = false, disabled, onPress, testID }: {
   label: string;
   detail?: string;
@@ -244,7 +220,7 @@ function OptionPill({ label, detail, recommended = false, on, own = false, typin
       <Pressable
         testID={testID}
         accessibilityRole={own ? 'button' : 'radio'}
-        accessibilityLabel={own ? (on ? `Your own words: ${label}` : label) : recommended ? `${label}, recommended` : label}
+        accessibilityLabel={own ? (on ? `Your reply: ${label}` : label) : recommended ? `${label}, recommended` : label}
         accessibilityHint={detail}
         accessibilityState={own ? { selected: on, disabled } : { checked: on, disabled }}
         disabled={disabled}
@@ -281,24 +257,17 @@ function PillButton({ title, hint, primary = false, quiet = false, disabled = fa
   );
 }
 
-/** An answered approval: a check, its title and what was sent, with Undo while the computer holds it. */
+/** An answered approval: a check, its title and what was sent. Undo is on the toast (D-653). */
 function AnsweredCard({ item, onOpen }: { item: NotifyItem; onOpen: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
-  const { live } = useAnsweringState();
-  const answer = useSendAnswer(item, useApprovalReply(item));
-  const open = useUndoTime(item.id, answer.undoing);
-  const held = live && open && item.state === 'sent';
-  const undoPart = useUndoInView(item.id, held);
   return (
     <RowTouch testID={`answered-card-${item.id}`} style={[styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={['Answered', item.title, item.answerSummary].filter(Boolean).join(', ')} accessibilityHint="Opens the approval in full"
-        accessibilityActions={held && !answer.busy ? [{ name: 'undo', label: 'Undo' }] : undefined} onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'undo') answer.undo(); }}
         onPress={onOpen} style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
-        <View ref={undoPart} collapsable={false} style={styles.kind}>
+        <View style={styles.kind}>
           <Icon ios="checkmark" android="check" size={15} color={colors.success} />
           <Text variant="subhead" style={[styles.fill, styles.bold, { color: colors.success }]}>Answered</Text>
-          {held ? <Pressable testID={`answered-undo-${item.id}`} accessibilityState={{ disabled: answer.busy, busy: answer.undoing }} disabled={answer.busy} hitSlop={12} onPress={answer.undo}><Text variant="callout" tone={answer.undoing ? 'muted' : 'accent'} style={styles.bold}>Undo</Text></Pressable> : null}
         </View>
         <Text variant="headline">{item.title}</Text>
         {item.answerSummary ? <Text variant="subhead" tone="muted" numberOfLines={4}>{item.answerSummary}</Text> : null}

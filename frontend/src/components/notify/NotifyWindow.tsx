@@ -6,14 +6,12 @@ import { readAppearanceCache } from '../../utils/appearanceCache';
 import { sendNotify, subscribeNotify, useNotifyStore } from '../../stores/notifyStore';
 import { DictationLayer } from '../../controller/ControllerDictation';
 import { POPUP_DICTATION } from '../../stores/dictationStore';
-import { NotifyShelf } from './NotifyShelf';
 import { CARD_FOCUS_TARGET } from './NotifyCard';
 import { NotifyRound } from './NotifyRound';
 
 /**
- * The floating Notify windows: `notify.html?view=shelf` (the shelf: one fixed window over other
- * apps, never takes focus until asked) and `notify.html?view=round[&id=...]` (Answer all with
- * "Show outside Pane" off, takes focus). Main sizes the round to the card it reports.
+ * The round, the floating Notify window: `notify.html[?id=...]` (Answer all over another app,
+ * takes focus). Main sizes it to the card it reports.
  */
 
 /** Room around the round for its shadow; included in the size sent to main. */
@@ -54,10 +52,10 @@ function watchTheme(): () => void {
 }
 
 /** Reports the round's outer box (plus the open menu, plus shadow room) whenever it changes. */
-function useReportSize(rootRef: React.RefObject<HTMLDivElement | null>, report: boolean): void {
+function useReportSize(rootRef: React.RefObject<HTMLDivElement | null>): void {
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || !report) return;
+    if (!root) return;
     let last = '';
     const measure = () => {
       const boxes = Array.from(root.querySelectorAll('[data-testid="notify-card"], [data-testid="notify-round"], [data-notify-menu]'))
@@ -94,7 +92,7 @@ function useReportSize(rootRef: React.RefObject<HTMLDivElement | null>, report: 
       resizeObserver.disconnect();
       mutationObserver.disconnect();
     };
-  }, [rootRef, report]);
+  }, [rootRef]);
 }
 
 /**
@@ -124,23 +122,15 @@ function useFocusAfterCard(rootRef: React.RefObject<HTMLDivElement | null>): voi
   }, [rootRef]);
 }
 
-export function NotifyWindow({ view, startId }: { view: 'shelf' | 'round'; startId?: string }) {
+export function NotifyWindow({ startId }: { startId?: string }) {
   const snapshot = useNotifyStore((state) => state.snapshot);
   const rootRef = useRef<HTMLDivElement>(null);
   // Before the first paint, so the card never shows in the wrong theme.
   useLayoutEffect(() => watchTheme(), []);
   useEffect(() => subscribeNotify(), []);
-  useReportSize(rootRef, view === 'round');
+  useReportSize(rootRef);
   useFocusAfterCard(rootRef);
 
-  if (view === 'shelf') {
-    return (
-      <div ref={rootRef} tabIndex={-1} data-testid="notify-window" className="fixed inset-0 outline-none">
-        <DictationLayer transport={POPUP_DICTATION} />
-        {snapshot && <NotifyShelf snapshot={snapshot} />}
-      </div>
-    );
-  }
   return (
     <div
       ref={rootRef}

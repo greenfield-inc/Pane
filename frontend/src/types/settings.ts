@@ -95,7 +95,6 @@ export type SettingsSettingId =
   | 'default-ide-command'
   | 'notify-enabled'
   | 'notify-cards-on'
-  | 'notify-show-outside'
   | 'notify-shortcut'
   | 'notify-updates-hide-after'
   | 'notify-sound'

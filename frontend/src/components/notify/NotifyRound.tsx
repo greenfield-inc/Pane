@@ -1,15 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CornerDownLeft, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
-import { needsText } from '../../../../shared/approvalReply';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { askedBy, leaseSummary, NOTIFY_KIND_DOT, NOTIFY_KIND_LABEL, relativeAge, SECRET_KEPT_OUT, secretSavesAs } from './notifyFormat';
-import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
-import { enterHeld, holdEnterUntilReleased } from '../approvals/heldEnter';
 import { LeaseRows, ShortcutCap, UnreachableNotice } from './NotifyCard';
 import { useNow } from './useNow';
 import { QuestionPicks } from './QuestionPicks';
@@ -120,17 +117,9 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   const labels = ask ? [] : approval ? ['Approve', 'Deny'] : rows.map((row) => row.label);
   const picked = reply.picks[0];
   const selected = ask ? rows.findIndex((row) => row.label === reply.text) : picked ? labels.indexOf(picked) : -1;
-  // An options card's highlight (T-113): where J/K left it, else the pick, else the recommended
-  // choice, else the first. J/K move it and stop at the ends, but never pick (D-385): a pick is
-  // only the person's own click, number or arrow.
-  const choiceRows = !ask && !approval;
   const several = Boolean(item.questions?.length);
-  const [cursor, setCursor] = useState<number | null>(null);
-  // The pick asks for words: the note box stays open, and Send waits for them.
-  const asks = needsText(item, 0, picked);
   const [noteOpen, setNoteOpen] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const focusField = () => { requestAnimationFrame(() => fieldRef.current?.focus()); };
   const setSelected = (index: number) => {
     if (ask) {
       // A suggestion fills the field; ↵ sends it.
@@ -139,10 +128,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     }
     const label = labels[index] ?? '';
     reply.pick(0, label);
-    setCursor(null);
-    if (needsText(item, 0, label)) focusField();
   };
-  const lit = choiceRows ? cursor ?? highlightOf(selected, rows) : selected;
   // The secret typed on a secret card; it is never kept.
   const [text, setText] = useState('');
   const secretRef = useRef<HTMLInputElement>(null);
@@ -165,29 +151,16 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     }
     if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
-    if (!answer) {
-      if (asks) focusField();
-      return;
-    }
+    if (!answer) return;
     // A refused answer keeps the words; only what was sent is cleared.
     void Promise.resolve(onCommand(notifyAnswerCommand(item, answer))).then((accepted) => { if (accepted !== false) reply.clear(sent); });
   };
-  /** A plain Enter outside a text field: the first picks the highlighted choice, and one on the picked choice, or with only words typed and J/K untouched, sends (D-13). */
-  const enter = () => {
-    if (choiceRows && lit >= 0 && lit !== selected && !(cursor === null && reply.canSend)) setSelected(lit);
-    else send();
-  };
-
   // Read the latest state from the key handler without re-binding it each render.
   const sendRef = useRef(send);
-  const enterRef = useRef(enter);
-  const pickRecommendedRef = useRef(reply.pickRecommended);
-  const stateRef = useRef({ selected, lit, asks, setSelected, setCursor });
+  const stateRef = useRef({ selected, setSelected });
   useLayoutEffect(() => {
     sendRef.current = send;
-    enterRef.current = enter;
-    pickRecommendedRef.current = reply.pickRecommended;
-    stateRef.current = { selected, lit, asks, setSelected, setCursor };
+    stateRef.current = { selected, setSelected };
   });
 
   useEffect(() => {
@@ -198,31 +171,13 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         onCommand({ type: 'close-round' });
         return;
       }
-      // The secret field sends on Enter itself.
-      if (event.key === 'Enter' && !event.isComposing && !event.defaultPrevented) {
-        // Enter on a focused control outside the choices (Close, Skip, Send, a link) is that
-        // control's own: it never answers with the highlight (review F-1).
-        const control = event.target instanceof Element ? event.target.closest('button, a[href], [role="button"], select, summary') : null;
-        if (control && !control.closest('[role="listbox"]')) return;
-        // ⇧↩ is a new line in a box, and on the choices picks the recommended one, as in the column. It never sends.
-        const recommends = event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
-        if (recommends && typing) return;
+      // ⌘↩ (Ctrl+↩) sends from anywhere in the round; the reply box and the secret field also send on Enter themselves.
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing && !event.defaultPrevented) {
         event.preventDefault();
-        // A held Enter that answered the last card never answers this one (review F-1).
-        if (event.repeat || enterHeld()) return;
-        holdEnterUntilReleased();
-        if (recommends) {
-          pickRecommendedRef.current();
-          stateRef.current.setCursor(null);
-          return;
-        }
-        const plain = !typing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-        if (plain) enterRef.current();
-        else sendRef.current();
+        if (!event.repeat) sendRef.current();
         return;
       }
-      // A picked option that needs words keeps the note box open, so Tab moves on from it as usual.
-      if (event.key === 'Tab' && !ask && !lease && !stateRef.current.asks) {
+      if (event.key === 'Tab' && !ask && !lease) {
         event.preventDefault();
         setNoteOpen((open) => !open);
         return;
@@ -238,12 +193,6 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         if (event.key === 'n' || event.key === 'N') stateRef.current.setSelected(1);
         return;
       }
-      const step = choiceRows ? choiceStep(event) : null;
-      if (step !== null && rows.length > 0) {
-        event.preventDefault();
-        stateRef.current.setCursor(stepHighlight(stateRef.current.lit, rows.length, step));
-        return;
-      }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         const step = event.key === 'ArrowDown' ? 1 : -1;
@@ -256,14 +205,14 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [approval, ask, choiceRows, item.id, lease, onCommand, rows.length]);
+  }, [approval, ask, item.id, lease, onCommand, rows.length]);
 
   const canSend = !item.unreachable && (secret ? text.trim().length > 0 : lease ? selected >= 0 : reply.canSend);
   const action = canSend ? (secret ? 'Save securely' : `Send to ${item.source.agent}`)
-    : ask ? 'Type your answer' : asks ? 'Say what to change' : approval ? 'Press Y or N' : several ? 'Choose in Pane' : 'Pick a choice';
+    : ask ? 'Type your answer' : approval ? 'Press Y or N' : several ? 'Choose in Pane' : 'Pick a choice';
   const replyBox = (label: string, placeholder: string) => (
     <div className="px-[26px] pb-3">
-      <ReplyBox card={reply.card} box="reply" label={label} placeholder={asks ? 'What should change?' : placeholder} boxRef={fieldRef}
+      <ReplyBox card={reply.card} box="reply" label={label} placeholder={placeholder} boxRef={fieldRef}
         onSend={send} canSend={canSend} enterSends testId="notify-round-reply" />
     </div>
   );
@@ -337,9 +286,6 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
               type="button"
               role="option"
               aria-selected={index === selected}
-              // The panel's keys work on the window, not a focused row: the highlight is aria-current.
-              aria-current={(choiceRows && index === lit) || undefined}
-              data-highlighted={(choiceRows && index === lit) || undefined}
               onClick={() => {
                 setSelected(index);
                 if (ask) fieldRef.current?.focus();
@@ -347,27 +293,24 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
               className={cn(
                 'flex h-[50px] w-full items-center gap-3.5 rounded-xl px-3.5 text-left text-[16px]',
                 index === selected ? 'bg-surface-tertiary' : 'hover:bg-surface-hover',
-                // Highlighted, not picked: a ring, so nothing reads as chosen for the person (D-385).
-                choiceRows && index === lit && index !== selected && 'ring-2 ring-inset ring-focus-ring-subtle',
               )}
             >
               <span className="inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-md border border-border-primary font-mono text-[11px] font-medium text-text-tertiary">{row.key}</span>
-              <span className="text-text-primary">{needsText(item, 0, row.label) ? `${row.label}…` : row.label}</span>
+              <span className="text-text-primary">{row.label}</span>
               {row.detail && <span className="min-w-0 truncate text-[14px] text-text-muted">{row.detail}</span>}
-              {row.recommended && <span className="ml-auto shrink-0 text-[13px] text-text-tertiary">Recommended{reply.recommended && 'picks' in reply.recommended ? ` · ${formatKeyDisplay('shift+Enter')} picks` : ''}</span>}
+              {row.recommended && <span className="ml-auto shrink-0 text-[13px] text-text-tertiary">Recommended</span>}
               {/* The return icon keeps its box on every row so selection never shifts the text. */}
-              <CornerDownLeft className={cn('h-4 w-4 shrink-0 text-text-tertiary', !row.recommended && 'ml-auto', index !== (choiceRows ? lit : selected) && 'invisible')} aria-hidden="true" />
+              <CornerDownLeft className={cn('h-4 w-4 shrink-0 text-text-tertiary', !row.recommended && 'ml-auto', index !== selected && 'invisible')} aria-hidden="true" />
             </button>
           ))}
         </div>
       )}
-      {!ask && !lease && (noteOpen || asks) && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
+      {!ask && !lease && noteOpen && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
 
       <div className="flex items-center gap-[22px] border-t border-border-secondary px-[26px] py-3.5 text-[13.5px] text-text-tertiary">
         <FooterKey label="Close" cap="Esc" onClick={() => onCommand({ type: 'close-round' })} />
         <FooterKey label="Skip" cap={<ArrowRight className="inline h-3 w-3" />} onClick={() => onCommand({ type: 'skip', id: item.id })} />
-        {!ask && !lease && !asks && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
-        {choiceRows && rows.length > 1 && <span className="inline-flex items-center gap-[7px]" data-testid="notify-round-jk">Move <ShortcutCap>J</ShortcutCap><ShortcutCap>K</ShortcutCap></span>}
+        {!ask && !lease && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
         {secret && (
           <button type="button" onClick={() => { setText(''); onCommand(notifyAnswerCommand(item, { approved: false })); }} className="hover:text-text-primary">
             Decline
@@ -382,7 +325,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
             className="inline-flex items-center gap-[7px] font-medium text-text-primary disabled:cursor-default"
           >
             {action}
-            {canSend && <ShortcutCap><CornerDownLeft className="inline h-3 w-3" /></ShortcutCap>}
+            {canSend && <ShortcutCap>{formatKeyDisplay('mod+Enter')}</ShortcutCap>}
           </button>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { receiptLine } from '@shared/approvalReceipts';
-import { needsText, pickedAnswer, questionsOf, replyBeingRead } from '@shared/approvalReply';
+import { questionsOf } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /** What one approval's page says: its questions' buttons, what was sent, and its activity. */
@@ -41,7 +41,7 @@ export function sentAnswers(item: NotifyItem): { question: string; answer: strin
 /** What a toast says went: the answer, then the approval, so two in a row can be told apart. */
 export function answeredLine(item: NotifyItem, answer: NotifyAnswer): string {
   const picks = 'picks' in answer ? answer.picks : 'choice' in answer ? [answer.choice] : 'approved' in answer ? [answer.approved ? 'Approve' : 'Deny'] : [];
-  const count = 'answers' in answer ? answer.answers.length : picks.length;
+  const count = picks.length;
   const pick = item.ui === 'approve' ? { Approve: 'Approved', Deny: 'Denied' }[picks[0]] : picks[0];
   return `${count > 1 ? `Sent ${count} answers` : pick ?? 'Sent'} · ${item.title}`;
 }
@@ -51,17 +51,6 @@ export function doneDetail(item: NotifyItem): string | undefined {
   const receipt = receiptLine(item);
   const byYou = item.answeredBy === undefined || item.answeredBy.by === 'you';
   return [item.answerSummary, item.answerSummary && byYou && !item.undelivered ? undefined : receipt].filter(Boolean).join(' · ') || undefined;
-}
-
-/** The person can ask about it: their words reach whoever asked, which a permission prompt, a secret or a card that takes only its options can't do. */
-export function canAsk(item: NotifyItem): boolean {
-  if (item.state !== 'waiting' || item.relay || item.agentPrompt || item.optionsOnly) return false;
-  return item.ui === 'options' || item.ui === 'ask' || (item.ui === 'approve' && !item.lease);
-}
-
-/** What is asked about it, as a reply with no picks. Null while there is nothing to send, or its reader has the last one. */
-export function askAnswer(item: NotifyItem, text: string): NotifyAnswer | null {
-  return canAsk(item) && text.trim() && !replyBeingRead(item) ? pickedAnswer(item, [], text) : null;
 }
 
 export type ActivityLine =
@@ -117,8 +106,8 @@ const QUICK_MAX = 4;
 
 /**
  * What a waiting row offers under its text: each option of its one question, or one chip that opens
- * it: several questions, or an answer that has to be typed. An option that asks for words opens it
- * too, and so does every answer to a command the row can't show whole.
+ * it: several questions, or an answer that has to be typed. Every answer to a command the row
+ * can't show whole opens it too.
  */
 export function rowAnswers(item: NotifyItem): { kind: 'answers'; answers: QuickAnswer[] } | { kind: 'open'; title: string } {
   const questions = questionsOf(item);
@@ -128,7 +117,7 @@ export function rowAnswers(item: NotifyItem): { kind: 'answers'; answers: QuickA
   if (!question) return { kind: 'open', title: item.ui === 'info' ? 'Open' : item.ui === 'secret' ? 'Enter it' : 'Answer' };
   if (question.choices.length > QUICK_MAX) return { kind: 'open', title: `${question.choices.length} options` };
   const cut = rowCommand(item)?.whole === false;
-  return { kind: 'answers', answers: question.choices.map(choice => ({ label: choice.label, recommended: choice.recommended === true, opens: cut || needsText(item, 0, choice.label) })) };
+  return { kind: 'answers', answers: question.choices.map(choice => ({ label: choice.label, recommended: choice.recommended === true, opens: cut })) };
 }
 
 /** The list's note for a machine that can't be reached, in place of its approvals. */

@@ -32,8 +32,6 @@ export interface ReplyStatus {
   tone: ReplyTone;
   /** A second line: what the reader is doing, or the reply as typed. */
   detail?: string;
-  /** "It was a question" sends `question`; "It was my answer" sends `answer`. */
-  fix?: { as: 'answer' | 'question'; label: string };
 }
 
 /**
@@ -50,14 +48,7 @@ export function replyStatus(item: NotifyItem): ReplyStatus | null {
   const reply = item.reply;
   if (!line || !reply || (item.state === 'waiting' && item.readyAgain !== undefined)) return line;
   const quote = `You wrote: “${reply.text}”${reply.picks?.some(Boolean) ? ` (picked: ${reply.picks.filter(Boolean).join(' · ')})` : ''}`;
-  switch (reply.state) {
-    case 'answer':
-      return { ...line, detail: quote, ...(reply.fixed ? {} : { fix: { as: 'question' as const, label: 'It was a question' } }) };
-    case 'question':
-      return { ...line, detail: quote, ...(reply.fixed ? {} : { fix: { as: 'answer' as const, label: 'It was my answer' } }) };
-    default:
-      return { ...line, detail: quote };
-  }
+  return { ...line, detail: quote };
 }
 
 /** The detail screen's What changed: the version, the person's question, and the asker's lines. */

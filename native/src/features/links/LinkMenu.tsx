@@ -1,5 +1,4 @@
 import * as Clipboard from 'expo-clipboard';
-import * as Linking from 'expo-linking';
 import { cloneElement, createContext, createElement, isValidElement, use, type ReactNode } from 'react';
 import { Text as RNText, ScrollView, View, type ImageStyle, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer } from 'react-native-marked';
@@ -14,6 +13,7 @@ import { useTheme } from '@/theme';
 import { SelectableText, showActionMenu, toastFailure, type MenuAction } from '@/ui';
 
 import { LINK_ACTION_LABELS, linkActions, type LinkAction } from './linkActions';
+import { openOutside } from './openOutside';
 
 const LINK_ACTION_ICONS = {
   pane: { ios: 'rectangle.split.2x1', android: 'open_in_new' },
@@ -188,8 +188,7 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer, { message, linke
     if (action === 'pane' && paneId) {
       mutate([{ paneId, url, placement: 'split', source: 'user' }], { onError: error => toastFailure('Couldn’t open the link in Pane', error) });
     } else if (action === 'browser') {
-      // The link itself stays out of the toast: it can be long, or carry a token.
-      Linking.openURL(url).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'));
+      openOutside(url);
     } else if (action === 'copy') {
       void Clipboard.setStringAsync(url);
     } else if (action === 'share') {

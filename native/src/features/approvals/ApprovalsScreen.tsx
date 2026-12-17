@@ -31,10 +31,9 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalTabs } from './approvalWalk';
 import { notArchivedLine } from './archiveHold';
 import { ArchiveUndoBar } from './ArchiveUndo';
-import { approvalMark, placeInList, useHeldRows } from './heldRows';
+import { approvalMark } from './heldRows';
 import { openFromApprovals } from './openApproval';
 import { TapGuard, useTapGuard } from './tapGuard';
-import { UndoFrame } from './undoInView';
 
 const SCROLL_KEY = 'approvals';
 type Tab = 'waiting' | 'agent' | 'answered';
@@ -68,8 +67,7 @@ export function ApprovalsScreen() {
   const machineOf = (key: string) => chipMachines.find(machine => machine.key === key);
   // On All machines, a screen reader hears each row's machine.
   const nameOf = (key: string) => (all ? machineOf(key)?.name : undefined);
-  const { held: answered, end: endHeld } = useHeldRows(board.waiting);
-  const tabs = approvalTabs(board, answered);
+  const tabs = approvalTabs(board);
   const groups = groupApprovals(tabs.waiting, sort);
   const inTerminal = terminalWaiting(board, held);
   const loading = !feedsAnswered(feeds).approvals;
@@ -99,9 +97,6 @@ export function ApprovalsScreen() {
           origin={origin}
           machine={here ? null : machine?.profile ?? null}
           canAnswer={!machine?.readOnly}
-          held={answered.has(row.key)}
-          place={`${above}/${placeInList(groups, row.key)}`}
-          onHeldEnd={() => endHeld(row.key)}
           // The card's Close with no reason, for this machine's questions it can close.
           onArchive={here && canClose(row.item) ? () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title }) : undefined}
         />
@@ -199,7 +194,7 @@ export function ApprovalsScreen() {
       {/* A machine that isn't connected leaves the list: say why. */}
       <ConnectionBar notice={notice} onRetry={retry} />
       {/* The groups are one block, laid out by the sort, so the list holds it whole. */}
-      <UndoFrame style={styles.fill}>
+      <View style={styles.fill}>
       <LegendList
         key={tab}
         testID="approvals-list"
@@ -215,7 +210,7 @@ export function ApprovalsScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
         renderItem={() => list}
       />
-      </UndoFrame>
+      </View>
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={insets.bottom + 12} />
       <ApprovalStrip testID="approvals-back" />
     </View>

@@ -447,7 +447,7 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
       expect(variant).toContain("--links '[{\"label\":\"Plan\",\"path\":\"<absolute file>\"}");
       expect(variant).toContain('`runpane notify --relays <item> ...`');
       expect(variant).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
-      expect(variant).toContain('`runpane notify --took <id|Q-n> question`');
+      expect(variant).not.toContain('--took');
       expect(variant).toContain('never post a second approval for it');
       expect(variant).toContain('about 80 to 100 characters on one line');
       expect(variant).toContain('`runpane inbox ack <item> --decision <D-n>`');

@@ -30,16 +30,14 @@ vi.mock('./ActivityPart', () => ({}));
 vi.mock('./ApprovalActions', () => ({ ApprovalActions: 'ApprovalActions' }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
-vi.mock('./AskBox', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useAnsweringState: () => ({ setTarget: () => undefined }), useRetitled: () => undefined }));
 vi.mock('./FilesPart', () => ({}));
-vi.mock('./QuestionsPart', () => ({ asksQuestions: (shown: NotifyItem) => shown.ui !== 'secret', takesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
+vi.mock('./QuestionsPart', () => ({ asksQuestions: (shown: NotifyItem) => shown.ui !== 'secret', dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
 vi.mock('./ReplyVoice', () => ({ useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useReplyOpening: () => undefined }));
 vi.mock('./VoiceReply', () => ({ VoiceReplyBar: () => null }));
 vi.mock('./SummaryTab', () => ({}));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
-vi.mock('./undoInView', () => ({ UndoFrame: 'UndoFrame', useUndoInView: (id: string, offers: boolean) => { phone.offers.push([id, offers]); return { current: null }; } }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: phone.undoing, undo: () => { phone.undone += 1; } }) }));
 
 const { ApprovalPage } = await import('./ApprovalPage');
@@ -53,27 +51,9 @@ const draws = (shown: NotifyItem) => draw(createElement(ApprovalPage, {
 }));
 const page = (state: NotifyItem['state']) => draws({ ...item, state }).find(element => element.props.testID === 'notify-undo');
 
-it('offers Undo for a question’s answer while it is held, also one sent from another device', () => {
-  const undo = page('sent');
-  // SAFETY: the button's onPress takes nothing here.
-  (undo?.props.onPress as () => void)();
-  expect(phone.undone).toBe(1);
-  // It tells the toast whether it is the one to offer Undo.
-  expect(phone.offers.at(-1)).toEqual(['q1', true]);
-  expect(page('answered')).toBeUndefined();
-  expect(phone.offers.at(-1)).toEqual(['q1', false]);
-  // The computer took it 2.6 s ago: too late to start offering one.
-  vi.useFakeTimers();
-  answerTaken('q1');
-  vi.advanceTimersByTime(2_600);
+it('shows a sent answer with no Undo of its own: the toast has it (D-653)', () => {
+  expect(draws({ ...item, state: 'sent' }).some(element => element.props.testID === 'notify-sent')).toBe(true);
   expect(page('sent')).toBeUndefined();
-  expect(phone.offers.at(-1)).toEqual(['q1', false]);
-  // Tapped in time, and still on its way.
-  phone.undoing = true;
-  expect(page('sent')?.props.disabled).toBe(true);
-  phone.undoing = false;
-  vi.useRealTimers();
-  answerUndone('q1');
 });
 
 it('says which version of a secret’s request was on screen', () => {

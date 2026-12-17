@@ -51,7 +51,7 @@ import type { PanelActivationRequest, SessionPanelLayout, ToolPanel } from '../.
 import type { PaneChatAgent } from '../../shared/types/paneChat';
 import type { DiffScope, FileDiffRequest } from '../../shared/types/gitDiff';
 import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
-import type { NotifyCommand, NotifyNavigateTarget, NotifyShelfOpen, NotifyShelfRect, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
+import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
 import type { AutopilotDocument, AutopilotInstructionsView, AutopilotSnapshot, AutopilotStackCommand, AutopilotStackPushRequest } from '../../shared/types/autopilot';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
 import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
@@ -1196,18 +1196,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onNavigate: on<[target: NotifyNavigateTarget]>('notify:navigate'),
     /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize): void => ipcRenderer.send('notify:window-size', size),
-    /** The shelf only: take the keyboard (a click on a card, a text field). */
-    focusWindow: (): Promise<void> => invokeIpc('notify:window-focus'),
-    /** The shelf only: give the keyboard back to the app you were in. */
-    releaseWindow: (): Promise<void> => invokeIpc('notify:window-release'),
-    /** The shelf only (macOS, Windows): the pointer is over one of its parts, so the window takes the mouse. */
-    setShelfMouse: (interactive: boolean): void => ipcRenderer.send('notify:shelf-mouse', interactive),
-    /** The shelf only (Linux X11): the parts that take the mouse; clicks anywhere else pass through. */
-    setShelfHitAreas: (rects: NotifyShelfRect[]): void => ipcRenderer.send('notify:shelf-hit-areas', rects),
-    /** The shelf only: the shortcut or the tray asked it to open a card. */
-    onShelfOpen: onSignal('notify:shelf-open'),
-    /** The shelf only: the card asked for, once (null when none is). */
-    takeShelfOpen: (): Promise<NotifyShelfOpen | null> => invokeIpc('notify:shelf-take-open'),
   },
 
   // Every machine the desktop knows: this computer and each saved machine, addressed by id

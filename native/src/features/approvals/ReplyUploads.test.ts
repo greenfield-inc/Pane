@@ -4,7 +4,6 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { miniReact as react } from '@/testing/miniReact';
 
-import { ownWordsBox } from './answerInPlace';
 
 const host = vi.hoisted((): { items: unknown[]; uploads: { sessionId: string; uploadId: string; finish: (path: string) => void; refuse: (why: Error) => void; signal: AbortSignal }[] } => ({ items: [], uploads: [] }));
 
@@ -29,7 +28,6 @@ const { useApprovalReply } = await import('../notify/replyDrafts');
 
 const [CARD, OTHER] = ['approval/host-1/q-1', 'approval/host-1/q-2'];
 const asked = (id: string): NotifyItem => ({ id, ui: 'approve', title: 'Run it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } });
-const box = ownWordsBox(asked('q-1'), 0);
 const reply = (id = 'q-1') => useApprovalReply(asked(id));
 
 function mount() {
@@ -52,7 +50,7 @@ beforeEach(() => {
 it('keeps copying after its composer has gone, holds that card’s Send, and puts the path on that card', async () => {
   const uploadsOf = mount();
   // Picked in a composer that closes at once: nothing of it is left but the provider.
-  await uploadsOf(CARD).attach('files', box, 0);
+  await uploadsOf(CARD).attach('files');
   await vi.waitFor(() => expect(host.uploads).toHaveLength(1));
   expect(host.uploads[0]).toMatchObject({ sessionId: 'pane-1', signal: { aborted: false } });
   expect(uploadsOf(CARD).copying).toEqual(['layout.png']);
@@ -87,24 +85,18 @@ it('stops a card’s files once it stops waiting, and leaves the others', async 
   expect(uploadsOf(OTHER).copying).toEqual(['layout.png']);
 });
 
-it('puts the pick back when the computer refuses the file or its receipt is removed, and takes it off again for Retry', async () => {
+it('keeps the pick while a file is copied, refused, retried or lands beside it', async () => {
   const uploadsOf = mount();
   reply().pick(0, 'Approve');
-  await uploadsOf(CARD).attach('files', box, 0);
-  expect(reply().picks.some(Boolean)).toBe(false);
+  await uploadsOf(CARD).attach('files');
+  expect(reply().picks).toEqual(['Approve']);
   await vi.waitFor(() => expect(host.uploads).toHaveLength(1));
   host.uploads[0].refuse(new Error('No room'));
   await vi.waitFor(() => expect(uploadsOf(CARD).receipts[0].state).toBe('failed'));
   expect(reply().read().answer).toEqual({ picks: ['Approve'] });
 
   uploadsOf(CARD).retry(uploadsOf(CARD).receipts[0].id);
-  expect(reply().picks.some(Boolean)).toBe(false);
   await vi.waitFor(() => expect(host.uploads).toHaveLength(2));
-  uploadsOf(CARD).cancel(uploadsOf(CARD).receipts[0].id);
-  expect(reply().read().answer).toEqual({ picks: ['Approve'] });
-
-  await uploadsOf(CARD).attach('files', box, 0);
-  await vi.waitFor(() => expect(host.uploads).toHaveLength(3));
-  host.uploads[2].finish('/pane/layout.png');
-  await vi.waitFor(() => expect(reply().read().answer).toEqual({ picks: [''], text: '/pane/layout.png' }));
+  host.uploads[1].finish('/pane/layout.png');
+  await vi.waitFor(() => expect(reply().read().answer).toEqual({ picks: ['Approve'], text: '/pane/layout.png' }));
 });
