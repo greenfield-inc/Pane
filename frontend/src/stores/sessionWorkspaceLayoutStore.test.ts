@@ -199,3 +199,62 @@ describe('reset', () => {
     expect(hydrated && tree.tiledSessionIds(hydrated.root)).toEqual(['b1', 'b2']);
   });
 });
+
+describe('a host the window comes back to (D-658)', () => {
+  it('shows the layout it last showed there while the stored one is read', async () => {
+    const { store, tree, setHost } = await loadStore();
+    storedLayouts.set('host-a', tiled(['s1', 's2']));
+    setHost('host-a');
+    await store.getState().hydrate(['s1', 's2'], 's1');
+
+    // Away to host-b, then back to host-a.
+    store.getState().reset();
+    setHost('host-b');
+    await store.getState().hydrate(['t1'], 't1');
+    store.getState().reset();
+    setHost('host-a');
+    let answer!: (value: { success: boolean; data: SessionWorkspaceLayout | null }) => void;
+    vi.stubGlobal('window', { electronAPI: { uiState: {
+      getSessionWorkspaceLayout: () => new Promise(resolve => { answer = resolve; }),
+      saveSessionWorkspaceLayout,
+    } } });
+    const hydrating = store.getState().hydrate(['s1', 's2'], 's1');
+
+    // Before the read answers, host-a's tiles are on screen.
+    const shown = store.getState().layout;
+    expect(shown && tree.tiledSessionIds(shown.root)).toEqual(['s1', 's2']);
+    answer({ success: true, data: tiled(['s2', 's1']) });
+    const hydrated = await hydrating;
+    expect(hydrated && tree.tiledSessionIds(hydrated.root)).toEqual(['s2', 's1']);
+  });
+
+  it('a host with no stored layout opens its selected Session, not the kept one', async () => {
+    const { store, tree, setHost } = await loadStore();
+    storedLayouts.set('host-a', tiled(['s1', 's2']));
+    setHost('host-a');
+    await store.getState().hydrate(['s1', 's2'], 's1');
+    store.getState().reset();
+    storedLayouts.delete('host-a');
+    const hydrated = await store.getState().hydrate(['s1', 's2'], 's2');
+    expect(hydrated && tree.tiledSessionIds(hydrated.root)).toEqual(['s2']);
+  });
+
+  it('draws the kept layout when a restore names the host, before anything is read', async () => {
+    const { store, tree, setHost } = await loadStore();
+    storedLayouts.set('host-a', tiled(['s1', 's2']));
+    setHost('host-a');
+    await store.getState().hydrate(['s1', 's2'], 's1');
+    store.getState().reset();
+    setHost(null);
+    await store.getState().hydrate(['l1'], 'l1');
+
+    store.getState().reset();
+    store.getState().showKept('host-a');
+    const shown = store.getState().layout;
+    expect(shown && tree.tiledSessionIds(shown.root)).toEqual(['s1', 's2']);
+    // A host never shown has nothing kept.
+    store.getState().reset();
+    store.getState().showKept('host-b');
+    expect(store.getState().layout).toBeNull();
+  });
+});

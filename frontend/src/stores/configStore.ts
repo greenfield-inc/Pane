@@ -12,7 +12,15 @@ interface ConfigStore {
   updateConfig: (updates: UpdateConfigRequest) => Promise<AppConfig>;
   /** Follow `config:updated` from main; returns the unsubscribe. */
   subscribeToUpdates: () => () => void;
+  /**
+   * A host restore names the machine before its config is read: that machine's config as this
+   * window last read it is shown now, and the read replaces it. False when there is none (D-658).
+   */
+  showKeptConfig: (machineId: string) => boolean;
 }
+
+/** Each machine's config as this window last read it, by machine id (LOCAL_MACHINE_ID for this computer). */
+const keptConfigs = new Map<string, AppConfig>();
 
 let configUpdateUnsubscribe: (() => void) | null = null;
 
@@ -132,4 +140,15 @@ export const useConfigStore = create<ConfigStore>((set, get) => ({
       throw new Error('Failed to update config');
     }
   },
+
+  showKeptConfig: (machineId) => {
+    const kept = keptConfigs.get(machineId);
+    if (!kept) return false;
+    if (get().config !== kept) set({ config: kept });
+    return true;
+  },
 }));
+
+useConfigStore.subscribe((state, previous) => {
+  if (state.config && state.config !== previous.config) keptConfigs.set(getActiveRemoteHostId(state.config.remoteDaemon) ?? LOCAL_MACHINE_ID, state.config);
+});

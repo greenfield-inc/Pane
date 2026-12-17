@@ -16,7 +16,7 @@ import type {
 import type { Session } from '../types/session';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import { profileReloadRequest } from '../utils/sessionProfileSwitch';
-import { clearSessionViewCache, openSessionView } from './sessionViewCache';
+import { clearSessionViewCache, keepSessionListsFrom, noteSessionListShown, openSessionView, takeKeptSessionList } from './sessionViewCache';
 
 export function isArchivedOrchestrationSession(session: Pick<OrchestrationSessionSummary, 'archived'>): boolean {
   return session.archived === true;
@@ -74,6 +74,12 @@ interface OrchestrationSessionState {
   landOn: (sessionId: string | undefined, options?: { quiet?: boolean }) => void;
   /** A landing waits on the incoming host's list: its switch armed it and no list took it yet. */
   landingArmed: () => boolean;
+  /**
+   * A host switch's restore, with the new host's config read: the list the window showed when it
+   * last left that machine is drawn now (a landing takes it), until the host's own list replaces
+   * it. False when there is none, or a list already arrived (D-658).
+   */
+  showKeptList: () => boolean;
   /** This desktop's remembered Session for the current host, preferred over the host's last-used one. */
   preferSelection: (sessionId: string | undefined) => void;
   /**
@@ -224,6 +230,14 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     heldLanding = undefined;
   },
   landingArmed: () => landing?.armed === true,
+  showKeptList: () => {
+    const kept = takeKeptSessionList();
+    if (!kept || get().availability !== 'idle') return false;
+    // A press on a Session the kept list lacks (made while away) waits for the host's list, so no other Session is opened first.
+    if (landing?.armed && !kept.sessions.some(session => session.id === landing?.sessionId)) return false;
+    applyList(kept, kept.selectedSessionId);
+    return true;
+  },
   settleLanding: () => {
     restoring = false;
     if (heldLanding && heldLanding.until === null) heldLanding.until = Date.now() + LANDING_HOLD_AFTER_RESTORE_MS;
@@ -482,3 +496,11 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     }
   },
 }));
+
+keepSessionListsFrom(() => {
+  const { sessions, selectedSessionId, availability } = useOrchestrationSessionStore.getState();
+  return availability === 'ready' ? { sessions, selectedSessionId } : undefined;
+});
+useOrchestrationSessionStore.subscribe((state, previous) => {
+  if (state.sessions !== previous.sessions && state.availability === 'ready') noteSessionListShown();
+});

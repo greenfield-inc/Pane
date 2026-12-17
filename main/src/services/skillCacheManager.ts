@@ -398,6 +398,9 @@ export class SkillCacheManager {
     }
   }
 
+  /** The guide's text as this run last wrote it (writePaneChatGuide). */
+  private writtenGuide: string | undefined;
+
   async ensurePaneChatGuide(): Promise<string> {
     // The entry skill still works without the bundle, so a failed install
     // shouldn't stop a Session from opening.
@@ -490,6 +493,10 @@ export class SkillCacheManager {
     const todos = todosOn();
     const runtimeContext = withAutoContinueText(withTodosText(await this.buildPaneChatRuntimeContext(), todos), autoContinueOn());
     const orchestratorSkill = withAutoContinueText(withTodosText(this.buildPaneOrchestratorSkill(), todos), autoContinueOn());
+    // Every Session open asks for the guide: unchanged since this run wrote it, and still there, it is left alone.
+    const written = `${runtimeContext}\0${orchestratorSkill}`;
+    if (this.writtenGuide === written && await exists(this.paneChatRuntimeContextPath)) return;
+    this.writtenGuide = undefined;
     await fs.mkdir(this.paneChatRoot, { recursive: true });
     await fs.writeFile(this.paneChatRuntimeContextPath, runtimeContext, 'utf8');
     await this.writeTextFile(this.paneChatOrchestratorSkillPath, orchestratorSkill);
@@ -505,6 +512,7 @@ export class SkillCacheManager {
     await fs.chmod(this.paneWatchScriptPath, 0o755);
     await this.writeTextFile(this.paneIdleWatchScriptPath, this.buildPaneIdleWatchScript());
     await fs.chmod(this.paneIdleWatchScriptPath, 0o755);
+    this.writtenGuide = written;
   }
 
   /** Cursor reads .cursor/rules/*.mdc, not SKILL.md files — swap the frontmatter. */

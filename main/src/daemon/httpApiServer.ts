@@ -532,6 +532,11 @@ export class PaneRemoteHttpApiServer {
     // Phones on slow links send uploads in chunks that can take minutes each;
     // Node's default 300 s per request would cut one off on a bad link.
     server.requestTimeout = REQUEST_TIMEOUT_MS;
+    // A client's connection stays open between calls for longer than Node's 5 s default, so opening
+    // a Session after a pause doesn't pay a new connection first (D-658). Headers wait a little longer
+    // than an idle connection does, as Node requires.
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
     const voiceDeepgramWss = new WebSocketServer({
       noServer: true,
       // The glasses app names its token in the subprotocol list; the handshake answers with the protocol only.

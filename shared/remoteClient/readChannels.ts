@@ -7,6 +7,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:history',
   'chat-tab:receipt',
   'chat-tab:keys',
+  // A tab's sent and received messages (T-105), read with its chat; nothing on the host changes.
+  'agent-messages:for-panel',
   // The host's chat agent catalog; nothing on the host changes.
   'chat-tab:agents',
   // The host's Agent Farm profiles (T-63); nothing on the host changes.

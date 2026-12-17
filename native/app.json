@@ -2,7 +2,7 @@
   "expo": {
     "name": "Pane",
     "slug": "pane",
-    "version": "1.4",
+    "version": "1.5",
     "runtimeVersion": "1.23",
     "updates": {
       "url": "https://pane-native-updates-297294606300.us-central1.run.app/manifest",
