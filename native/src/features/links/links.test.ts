@@ -335,6 +335,7 @@ describe('opensInGitHubApp', () => {
     expect(opensInGitHubApp('https://gist.github.com/someone/abc123')).toBe(true);
     expect(opensInGitHubApp('HTTP://GitHub.com')).toBe(true);
     expect(opensInGitHubApp('https://github.com?tab=repositories')).toBe(true);
+    expect(opensInGitHubApp('https://github.com:443/a/b')).toBe(true);
   });
 
   it('keeps every other page in Pane', () => {
@@ -344,5 +345,8 @@ describe('opensInGitHubApp', () => {
     expect(opensInGitHubApp('https://example.com/?next=https://github.com/a')).toBe(false);
     expect(opensInGitHubApp('http://localhost:5173/')).toBe(false);
     expect(opensInGitHubApp('github.com/a/b')).toBe(false);
+    // A login in front of the real host: the browser goes to example.com.
+    expect(opensInGitHubApp('https://github.com:pw@example.com/a')).toBe(false);
+    expect(opensInGitHubApp('https://github.com:443@example.com/a')).toBe(false);
   });
 });
