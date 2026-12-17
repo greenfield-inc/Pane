@@ -24,10 +24,8 @@ export interface CardQuestion {
 }
 
 interface CardChoice extends NotifyChoice {
-  /** NEW: added in this version. REWORDED: its label or detail changed (the old one struck through). */
-  mark?: 'new' | 'reworded';
-  /** What it said before, for a reworded choice. */
-  before?: { label: string; detail?: string };
+  /** Added in this version. */
+  mark?: 'new';
 }
 
 /** The version before this one, if the asker updated it. */
@@ -37,7 +35,7 @@ export function previousVersion(item: NotifyItem): NotifyVersion | undefined {
 
 /**
  * The current questions, each choice marked against the version before (D-246): NEW where it was
- * added, REWORDED where its label (named by `was`) or its detail changed, and the dropped ones.
+ * added (a reworded one, named by `was`, isn't), and the dropped ones.
  */
 export function markedQuestions(item: NotifyItem): CardQuestion[] {
   const current = questionsOf(item);
@@ -52,11 +50,6 @@ export function markedQuestions(item: NotifyItem): CardQuestion[] {
       const match = old.find(candidate => candidate.label === (choice.was ?? choice.label));
       if (!match) return { ...choice, mark: 'new' };
       used.add(match.label);
-      if (match.label !== choice.label || (match.detail ?? '') !== (choice.detail ?? '')) {
-        const before: NonNullable<CardChoice['before']> = { label: match.label };
-        if (match.detail) before.detail = match.detail;
-        return { ...choice, mark: 'reworded', before };
-      }
       return { ...choice };
     });
     const removed: string[] = [];
@@ -116,21 +109,6 @@ export function dotTone(item: NotifyItem | undefined, current: boolean): 'curren
   if (item.readyAgain !== undefined && item.state === 'waiting') return 'info';
   if (isBeingRead(item)) return 'warning';
   return 'muted';
-}
-
-/**
- * What ⇧↩ does on a waiting card (T-88): with nothing picked or typed, it picks each
- * question's recommended option; ↩ or Send then sends them (D-13). Nothing starts picked (D-385), so
- * this is the person's own key press. `missing`: the questions (by index) with no recommendation, so nothing is picked. Null: the
- * person has started an answer of their own, which ⌘↩ sends.
- */
-export function recommendedAnswer(item: NotifyItem, picks: readonly string[], text: string): { picks: string[] } | { missing: number[] } | null {
-  if (item.state !== 'waiting' || text.trim() || picks.some(Boolean)) return null;
-  const questions = questionsOf(item);
-  if (questions.length === 0) return null;
-  const recommended = questions.map((question) => question.choices.find((choice) => choice.recommended)?.label ?? '');
-  const missing = recommended.flatMap((label, at) => (label ? [] : [at]));
-  return missing.length ? { missing } : { picks: recommended };
 }
 
 /** The column's tabs, in order (D-224): Decide, Explainer, each reference, the chat where it was asked. */

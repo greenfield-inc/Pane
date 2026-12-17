@@ -157,9 +157,9 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
 }
 
 /** One box's dictation: idle unless the recording is its own. Starting one starts a landing (`startLanding`). */
-export function useReplyVoice(card: string, box: ReplyBoxName, asked?: string): Voice {
+export function useReplyVoice(card: string, box: ReplyBoxName): Voice {
   const { voice, target, take, holds } = useVoiceContext();
-  const here: LandingPlace = { card, box, asked };
+  const here: LandingPlace = { card, box };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
   // An approval that is still open keeps it going: the box went with a part, or under a file opened over it.
@@ -241,9 +241,9 @@ export function useLiveBox(card: string): ReplyBoxName | null {
 }
 
 /** The approval's recording, whichever of its boxes it is in; with none, a new one goes into its reply box. */
-export function useApprovalVoice(card: string, asked?: string): Voice {
+export function useApprovalVoice(card: string): Voice {
   const { voice, target, holds } = useVoiceContext();
-  const own = useReplyVoice(card, useLiveBox(card) ?? 'reply', asked);
+  const own = useReplyVoice(card, useLiveBox(card) ?? 'reply');
   // Only an approval on screen, or under its open file, starts one: the deck keeps its neighbours mounted out of sight.
   const shown = () => holds.has(card);
   return {

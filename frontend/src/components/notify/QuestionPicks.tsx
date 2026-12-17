@@ -1,6 +1,5 @@
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { cn } from '../../utils/cn';
-import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import type { ApprovalReply } from '../approvals/useApprovalReply';
 
 /**
@@ -24,7 +23,7 @@ export function QuestionPicks({ item, reply, className }: { item: NotifyItem; re
         );
       })}
       <div className="text-[13px] text-text-tertiary">
-        {reply.recommended && 'picks' in reply.recommended ? `${formatKeyDisplay('shift+Enter')} picks the recommended ones. ` : ''}See every option in Pane.
+        See every option in Pane.
       </div>
     </div>
   );

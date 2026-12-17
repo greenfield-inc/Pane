@@ -45,21 +45,12 @@ const press = (item: NotifyItem, testID: string) => {
   (button.props.onPress as () => void)();
 };
 
-it('holds the reply to an open question that was reworded, says so, and sends it once kept', () => {
+it('keeps the reply to an open question that was reworded, and sends it (D-653)', () => {
   const asked: NotifyItem = { id: 'q1', ui: 'ask', title: 'Run it on staging?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
-  setBoxText('approval/host-1/q1', 'reply', 'Yes, go ahead', asked.title);
-  expect(find(asked, 'answer-changed')).toBeUndefined();
-
+  setBoxText('approval/host-1/q1', 'reply', 'Yes, go ahead');
   const reworded = { ...asked, title: 'Run it on production?', version: 2 };
-  const line = find(reworded, 'answer-changed');
-  expect(line && textOf(line)).toContain('The question changed after you wrote this');
-  expect(textOf(find(reworded, 'notify-reply-row'))).toContain('Yes, go ahead');
-  press(reworded, 'notify-reply-send');
-  expect(phone.sent).toBe(0);
-  expect(phone.said[0]).toContain('The question changed after you wrote this');
-
-  press(reworded, 'answer-changed-keep');
   expect(find(reworded, 'answer-changed')).toBeUndefined();
+  expect(textOf(find(reworded, 'notify-reply-row'))).toContain('Yes, go ahead');
   press(reworded, 'notify-reply-send');
   expect(phone.sent).toBe(1);
 });

@@ -135,12 +135,12 @@ describe('picks and replies (P7)', () => {
   const byId = (tree: ReactElement<Props>[], testID: string) => tree.filter(element => element.props.testID === testID);
   const text = (element: ReactElement<Props> | undefined) => element?.props.children;
 
-  it('shows a revised approval’s What changed and "Updated · ready again", and marks a reworded choice', () => {
+  it('shows a revised approval’s What changed and "Updated · ready again", and no Reworded mark (D-653)', () => {
     const tree = drawn('q-trains');
     expect(text(byId(tree, 'notify-reply-state')[0])).toBe('Updated · ready again');
     expect(text(byId(tree, 'notify-revision-asked')[0])).toBe('You asked: “Can it be undone?”');
     expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Added an undo step']);
-    expect(tree.some(element => element.props.children === 'Reworded, was “Yes”')).toBe(true);
+    expect(tree.some(element => String(element.props.children).startsWith('Reworded'))).toBe(false);
   });
 
   it('shows an update that answers no question without "You asked"', () => {

@@ -12,7 +12,6 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { useTheme, viewerColors } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { askedTitle } from './answerInPlace';
 import { ApprovalFooter } from './ApprovalFooter';
 import { useApprovalVoice, useOpenReply, useWordsAdded } from './ReplyVoice';
 
@@ -30,7 +29,7 @@ type VoiceReply = ReturnType<typeof useVoiceReply>;
  * puts the words in the reply, unsent, and the bar says so for a few seconds with Open reply.
  */
 export function useVoiceReply(item: NotifyItem, card: string, onOpenReply?: () => void) {
-  const voice = useApprovalVoice(card, askedTitle(item));
+  const voice = useApprovalVoice(card);
   const sheets = useDictationSheets();
   const added = useWordsAdded(card);
   const openReply = useOpenReply(card);

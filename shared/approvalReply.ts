@@ -94,22 +94,9 @@ export function questionsOf(item: Asked): NotifySubQuestion[] {
   return [];
 }
 
-/**
- * The picks that still stand on this version: one is kept only where its option reads exactly as it
- * did, under the same question. A half-written reply keeps its pick through a reworded card title.
- */
+/** The picks that stand on this version: a new version clears them, and keeps what was typed (D-653). */
 export function standingPicks(item: NotifyItem, draft: ApprovalDraft): string[] {
-  if (draft.version === undefined || draft.version === (item.version ?? 1)) return draft.picks;
-  const before = item.versions?.find(version => version.version === draft.version);
-  if (!before) return [];
-  const then = questionsOf({ ui: item.ui, title: before.title, choices: before.choices, questions: before.questions });
-  return questionsOf(item).map((question, at) => {
-    const pick = draft.picks[at];
-    const now = question.choices.find(choice => choice.label === pick);
-    const old = then[at]?.choices.find(choice => choice.label === pick);
-    if (!now || !old || (now.detail ?? '') !== (old.detail ?? '')) return '';
-    return question.title === then[at].title || (!item.questions?.length && draft.text.trim()) ? pick : '';
-  });
+  return draft.version === undefined || draft.version === (item.version ?? 1) ? draft.picks : [];
 }
 
 /**

@@ -491,81 +491,23 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await page.screenshot({ path: testInfo.outputPath('t156-03-page-back-with-toast.png') });
   });
 
-  test('↩ picks the option with focus, and only ↩ on the picked one sends (D-13)', async ({ page }) => {
-    await bootWaiting(page);
+  test('↩ picks the option with focus and never sends; ⌘↩ sends, and the next approval opens with focus kept (D-653)', async ({ page }) => {
+    const snapshot = await bootWaiting(page);
     const column = page.getByTestId('approval-column');
     const option = (name: RegExp) => column.getByRole('radio', { name });
-    await option(/Postgres table/).focus();
+    await expect(column.getByTestId('approval-recommended')).toHaveText('Recommended');
+    await option(/Keep Redis/).focus();
     await page.keyboard.press('Enter');
-    await expect(option(/Postgres table/)).toHaveAttribute('aria-checked', 'true');
-    await page.keyboard.press('j');
     await page.keyboard.press('Enter');
     await expect(option(/Keep Redis/)).toHaveAttribute('aria-checked', 'true');
     expect(await commands(page)).toEqual([]);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
-  });
-
-  test('⇧↩ picks the recommended option, ↩ sends it and the next approval opens with focus kept (T-88)', async ({ page }, testInfo) => {
-    const snapshot = await bootWaiting(page);
-    const column = page.getByTestId('approval-column');
-    await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
-    await expect(column.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) picks$/);
-    await page.screenshot({ path: testInfo.outputPath('t88-shift-01-page-chip.png') });
-    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.press('Shift+Enter');
-    await expect(column.getByRole('radio', { name: /Postgres table/ })).toHaveAttribute('aria-checked', 'true');
-    expect(await commands(page)).toEqual([]);
-    await page.keyboard.press('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Postgres table'] }, version: 1 }]);
     const [options, approve, ask] = snapshot.items;
-    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Postgres table' }, approve, ask], queue: [approve.id, ask.id] });
+    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }, approve, ask], queue: [approve.id, ask.id] });
     await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
-    await expect(column.getByTestId('approval-sent-before')).toContainText('Sent “Postgres table” to auth-refactor');
+    await expect(column.getByTestId('approval-sent-before')).toContainText('Sent “Keep Redis” to auth-refactor');
     await expect.poll(() => focusInColumn(page)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath('t88-shift-02-page-next.png') });
-    // Approve or Deny recommends neither, so ⇧↩ picks nothing and says so.
-    await page.keyboard.press('Shift+Enter');
-    await expect(column.getByTestId('approval-reply-hint')).toContainText('Nothing here is recommended');
-    expect(await commands(page)).toHaveLength(1);
-  });
-
-  test('a held ↩ acts once: its repeats never send the pick or answer the next card (T-88)', async ({ page }) => {
-    const snapshot = notifyFixture();
-    const [options, approve, ask] = snapshot.items.filter(item => item.state === 'waiting');
-    // The second card has a recommendation too, so a repeat could answer it.
-    const second = { ...approve, ui: 'options' as const, choices: [{ label: 'Apply it', recommended: true }, { label: 'Wait for QA' }] };
-    snapshot.items = [options, second, ask];
-    snapshot.queue = snapshot.items.map(item => item.id);
-    await page.addInitScript(() => localStorage.setItem('pane-approvals-sort', 'recent'));
-    await boot(page, snapshot);
-    await page.getByTestId('approvals-nav').click();
-    const column = page.getByTestId('approval-column');
-    await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
-    await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.down('Enter');
-    await page.keyboard.down('Enter');
-    await expect(column.getByRole('radio', { name: /Keep Redis/ })).toHaveAttribute('aria-checked', 'true');
-    expect(await commands(page)).toEqual([]);
-    await page.keyboard.up('Enter');
-    await page.keyboard.down('Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 }]);
-    await emit(page, { ...snapshot, items: [{ ...options, state: 'sent', answerSummary: 'Keep Redis' }, second, ask], queue: [second.id, ask.id] });
-    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
-    await expect.poll(() => focusInColumn(page)).toBe(true);
-    // Still held: the key repeats on the card it moved on to, and nothing is sent.
-    for (let at = 0; at < 3; at += 1) await page.keyboard.down('Enter');
-    await page.waitForTimeout(300);
-    expect(await commands(page)).toHaveLength(1);
-    await expect(column.getByTestId('approval-title')).toHaveText('Apply migration 0042 to staging?');
-    // Let go, then fresh presses pick and send.
-    await page.keyboard.up('Enter');
-    await page.keyboard.press('Shift+Enter');
-    await page.keyboard.press('Enter');
-    await expect.poll(() => commands(page)).toEqual([
-      { type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'] }, version: 1 },
-      { type: 'answer', id: 'q-approve', answer: { picks: ['Apply it'] }, version: 1 },
-    ]);
   });
 
   /** The fixture's three waiting cards, with Most recent: q-options (2m), q-approve (6m), q-ask (11m). */

@@ -1081,15 +1081,15 @@ test.describe('An approval that is being dictated', () => {
   // SAFETY: finishWords is set by openCard above once the words are being read.
   const finishWords = (page: Page) => page.evaluate(() => (window as typeof window & { finishWords?: () => void }).finishWords?.());
 
-  test('Enter on the picked option waits for the words in the reply box, and sends once with them', async ({ page }) => {
+  test('⌘↩ on the picked option waits for the words in the reply box, and sends once with them', async ({ page }) => {
     const column = await openCard(page);
     await column.getByRole('radio', { name: /Keep Redis/ }).click();
     await column.getByTestId('approval-composer').getByRole('button', { name: /^Dictate/ }).click();
     await expect(column.getByTestId('dictation-recording')).toBeVisible();
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
+    // installVoice makes the renderer read Windows, so the send key is Ctrl+↩.
+    await page.keyboard.press('Control+Enter');
     await page.waitForFunction(() => 'finishWords' in window);
     expect(await commands(page)).toEqual([]);
     await finishWords(page);

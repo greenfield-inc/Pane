@@ -433,18 +433,11 @@ asker stopped waiting").
   the tab keys (⌘⇧[ ⌘⇧], ⌘⇧1-9) walk its tabs while it has focus, Focus Left
   or Esc go back to the chat's message box, and its active tab carries the
   accent only while it has focus, as a split's does. By keyboard, each
-  question is one Tab stop: ↑ ↓ move and pick, Space picks the focused
-  option, Tab goes to the next question and then the reply box, and ⌘↩ sends
-  from anywhere in the approval. J and K move a highlight to the next and
-  previous option of the focused question without picking it, stopping at the
-  ends; it starts on the recommended option (else the first). ↩ on an option
-  picks it, and ↩ on the picked one sends the card: only what is picked and
-  shown ever goes. J, K and ↩ never act in a text field or with ⌘, Ctrl or ⌥
-  held. With nothing picked or typed, ⇧↩ picks each question's recommended
-  option (its chip reads "Recommended · ⇧↩ picks") and ↩ then sends them. When
-  a question has no recommendation it picks nothing and says which. It never
-  fires in a text field or while the Close form is open, and a held ↩ acts
-  once: the next step needs a fresh press. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
+  question is one Tab stop: ↑ ↓ move and pick, 1–9, Space or ↩ pick in the
+  focused question (never clearing a pick), Tab goes to the next question and
+  then the reply box, and ⌘↩ sends from anywhere in the approval. That is the
+  whole hint: "1–9 picks · ⌘↩ sends" (D-653). Nothing is picked for the
+  person, recommended or not. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
   while Pane is in front. ⌘F finds text in Decide, the Explainer and each
   reference, a linked page or web page included (the Explainer and another
@@ -476,13 +469,9 @@ asker stopped waiting").
   Session, and a worker's or a Pane's item shows the tab that asked.
 - **The round**: press ⌃⇧Space (Ctrl+Shift+Space
   on Windows and Linux) from any other app for a centered panel that works through the queue by
-  keyboard: nothing starts chosen; number keys or arrows choose, J and K
-  move a highlight without choosing (stopping at the ends), and ↵ sends the
-  choice, else the highlighted one (it starts on the recommended choice, else
-  the first). A held ↵ answers once, and with a note typed and nothing chosen
-  ↵ never sends the highlight: → skips, Tab adds a note (a note with no pick
-  goes as a reply on its own),
-  Esc closes.
+  keyboard: nothing starts chosen; number keys or arrows choose, ⌘↩ sends
+  (↩ in the note sends too), → skips, Tab adds a note (a note with no pick
+  goes as a reply on its own), Esc closes.
 - **The menu bar or tray icon** shows an amber dot while questions wait. Its
   menu lists them and holds Pause for 1 hour, a way into
   Approvals, and its settings. It also shows how many agents run, with Open Pane
@@ -517,11 +506,11 @@ chat, the browser and the phone app.
   and go with the reply.
 
 **Keys on a card.** With the pointer over a card in Approvals, its keys work:
-a choice's number picks it, Y picks Approve, N picks Deny, ↩ sends your pick, and typing
+a choice's number picks it, Y picks Approve, N picks Deny, ⌘↩ sends (D-653), and typing
 starts an ask's answer. Keys typed into a field (a terminal, a chat composer, a search
 box) stay there, even with the pointer over a card. Keys work whatever Pane's keyboard-shortcuts setting says. On
 Approvals, **More** (or **Details**, when choices have notes) opens the card in
-place with every choice, its note and **Send**; ↵ there does what **Send**
+place with every choice, its note and **Send**; ↵ or ⌘↩ there does what **Send**
 does, sending the pick with its note, or the note alone as a reply.
 
 ✕ (**Dismiss**) on a card inside Pane hides a question without answering it; it keeps waiting in Approvals.
@@ -695,7 +684,7 @@ Autopilot's and can be overridden.
 | Waiting, no reply | Waiting |
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator", "Autopilot") |
 | Reply delivered | "Taken as your answer" |
-| Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW, REWORDED (the old label struck) or REMOVED, and a collapsed **Earlier version** |
+| Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW or REMOVED, and a collapsed **Earlier version**. A new version clears what was picked and keeps what was typed (D-653) |
 | No reader | "No agent can read replies right now. You can still pick an option." |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |

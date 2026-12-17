@@ -6,7 +6,6 @@ import { boxText } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
-import { choiceStep, highlightOf, stepHighlight } from '../approvals/choiceCursor';
 import { canClose, canCopyAnswer, canOverride, canReopen, decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { cn } from '../../utils/cn';
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
@@ -423,14 +422,9 @@ interface ChipProps {
   onUndoClick?: () => void;
   tall?: boolean;
   inbox?: boolean;
-  /**
-   * Where J/K are (T-113): Enter picks it. Ringed while the pointer or focus is on the card. The
-   * card's keys work without focus (the strip never takes it), so it is `aria-current`, not focus.
-   */
-  highlighted?: boolean;
 }
 
-function Chip({ keyLabel, label, detail, selected, recommended, onClick, onUndoClick, tall, inbox, highlighted }: ChipProps) {
+function Chip({ keyLabel, label, detail, selected, recommended, onClick, onUndoClick, tall, inbox }: ChipProps) {
   return (
     <button
       type="button"
@@ -441,8 +435,6 @@ function Chip({ keyLabel, label, detail, selected, recommended, onClick, onUndoC
         if (!tall || !endsTextSelection(event)) onClick();
         else if (event.detail === 2) onUndoClick?.();
       }}
-      aria-current={highlighted || undefined}
-      data-highlighted={highlighted || undefined}
       aria-pressed={selected}
       title={tall ? undefined : label}
       className={cn(
@@ -451,7 +443,6 @@ function Chip({ keyLabel, label, detail, selected, recommended, onClick, onUndoC
         inbox ? 'text-[14.5px]' : 'text-[15px]',
         selected !== undefined && 'border',
         selected ? 'border-interactive bg-interactive/5 text-text-primary hover:bg-interactive/5' : selected === false && 'border-border-secondary',
-        highlighted && 'group-hover/card:ring-2 group-hover/card:ring-focus-ring-subtle group-focus-within/card:ring-2 group-focus-within/card:ring-focus-ring-subtle',
       )}
     >
       <KeyCap className={tall ? 'mt-px' : undefined}>{keyLabel}</KeyCap>
@@ -495,7 +486,7 @@ function QueueSegments({ queue }: { queue: NotifyQueuePosition }) {
 /**
  * Keys for the card the person is acting on: the pointer is over it, or (the floating strip) it
  * was clicked and its window has the keyboard. Runs before the page's own handlers, such as a
- * terminal's, and ignores keys typed into any field and chords with modifiers.
+ * terminal's, and ignores keys typed into any field and chords with modifiers, except ⌘↩ (Ctrl+↩), which sends.
  */
 const FOCUSED_CONTROL = 'button, a[href], summary, [role="button"], [role="link"], [role="menuitem"], [role="option"], [role="tab"]';
 
@@ -518,12 +509,13 @@ function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: boolea
     const blur = () => { clicked = false; };
     const keydown = (event: KeyboardEvent) => {
       if (!hovering && !clicked) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.repeat) return;
+      const sends = event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+      if ((!sends && (event.metaKey || event.ctrlKey)) || event.altKey || event.isComposing || event.repeat) return;
       // A field has the keyboard (the card's own, a terminal, a chat composer): the keys are its.
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
       // A focused control (Dismiss, a choice, a link) keeps its own Enter: it clicks that control, never sends.
-      if (event.key === 'Enter' && target instanceof HTMLElement && target.closest(FOCUSED_CONTROL)) return;
+      if (event.key === 'Enter' && !sends && target instanceof HTMLElement && target.closest(FOCUSED_CONTROL)) return;
       if (!handler.current(event.key, event)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -543,12 +535,11 @@ function useCardKeys(rootRef: RefObject<HTMLDivElement | null>, floating: boolea
   }, [rootRef, floating]);
 }
 
+/** The one key hint every card with options shows. */
+const SEND_HINT = <><KeyCap>1</KeyCap>–<KeyCap>9</KeyCap> picks · <KeyCap>{formatKeyDisplay('mod+Enter')}</KeyCap> sends</>;
+
 /** An approval's two answers, in the order its chips show. */
 const APPROVE_CHOICES: NotifyChoice[] = [{ label: 'Deny' }, { label: 'Approve' }];
-
-function recommendedIndex(choices: NotifyChoice[]): number {
-  return choices.findIndex((choice) => choice.recommended);
-}
 
 function QuestionCard({
   item, form, queue, shortcutHint, showDetails, narrow, menuPlacement, onCommand, onFieldFocusRequest, machineMark, related, onOpenInPane, className, onCancelOverride,
@@ -560,11 +551,7 @@ function QuestionCard({
   // Nothing starts selected, recommended or not (D-385); the person's own pick and words are kept in the draft.
   const reply = useApprovalReply(item, Boolean(onCancelOverride));
   const selected = choices.findIndex((choice) => choice.label === reply.picks[0]);
-  // J/K move a highlight over the choices shown (T-113), from the pick, else the recommended one,
-  // else the first; they stop at the ends. A click or number key moves it to that pick.
-  const [cursor, setCursor] = useState<number | null>(null);
   const shownChoices = approval || expanded || onCancelOverride ? choices.length : Math.min(choices.length, COMPACT_CHOICE_LIMIT);
-  const lit = cursor !== null && cursor < shownChoices ? cursor : highlightOf(selected, choices.slice(0, shownChoices));
   // The pick before the last click on a tall chip, for the double click that only selects a word.
   const selectedBefore = useRef(selected);
   const replyField = useRef<HTMLTextAreaElement>(null);
@@ -573,7 +560,6 @@ function QuestionCard({
   const select = (index: number) => {
     const label = choices[index]?.label ?? '';
     reply.pick(0, label);
-    setCursor(null);
   };
   // The secret typed on a secret card; it is never kept.
   const [text, setText] = useState('');
@@ -619,33 +605,17 @@ function QuestionCard({
     if (form === 'strip') onCommand({ type: 'show-details', shown });
   };
   const rootRef = useRef<HTMLDivElement>(null);
-  // The card's own keys, matching the key on each chip.
+  // The card's own keys, matching the key on each chip: 1 to 9 pick, ⌘↩ sends.
   useCardKeys(rootRef, Boolean(onFieldFocusRequest), (key, event) => {
     const index = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
+    const sends = key === 'Enter' && (event.metaKey || event.ctrlKey);
     if (item.ui === 'options') {
       if (index >= 0 && index < shownChoices) {
         select(index);
         return true;
       }
-      const step = choiceStep(event);
-      if (step !== null && shownChoices > 0) {
-        setCursor(stepHighlight(lit, shownChoices, step));
-        return true;
-      }
-      if (key !== 'Enter' || (lit < 0 && !item.questions?.length)) return false;
-      // A held Enter never answers again (review F-1).
-      if (event.repeat) return true;
-      // ⇧↩ picks the recommended choice, as in the column, and shows it when it is under More. It never sends.
-      if (event.shiftKey) {
-        if (recommended >= shownChoices) showDetailsChange(true);
-        reply.pickRecommended();
-        setCursor(null);
-        return true;
-      }
-      // Enter picks the highlighted choice, and on the picked one sends it with any words (D-13).
-      // Words typed with no pick, and J/K untouched, go on their own (D-385, review F-2).
-      if (lit !== selected && !(cursor === null && reply.canSend)) select(lit);
-      else sendReply();
+      if (!sends) return false;
+      sendReply();
       return true;
     }
     if (item.ui === 'approve' && item.lease) {
@@ -657,7 +627,7 @@ function QuestionCard({
     if (approval) {
       if (key.toLowerCase() === 'y') select(choices.findIndex((choice) => choice.label === 'Approve'));
       else if (key.toLowerCase() === 'n') select(choices.findIndex((choice) => choice.label === 'Deny'));
-      else if (key === 'Enter' && selected >= 0) sendReply();
+      else if (sends && selected >= 0) sendReply();
       else return false;
       return true;
     }
@@ -676,8 +646,8 @@ function QuestionCard({
     ? () => onCommand({ type: 'open-in-pane', id: item.id })
     : undefined;
 
+  const recommended = choices.findIndex((choice) => choice.recommended);
   const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox');
-  const recommended = recommendedIndex(choices);
 
   // A permission prompt, or a question that takes only its options, takes a note with its pick, under Details.
   const takesReply = !item.agentPrompt && !item.optionsOnly;
@@ -721,7 +691,6 @@ function QuestionCard({
               detail={choice.detail}
               selected={index === selected}
               recommended={choice.recommended}
-              highlighted={index === lit}
               onClick={() => { selectedBefore.current = selected; select(index); }}
               onUndoClick={() => select(selectedBefore.current)}
             />
@@ -752,7 +721,6 @@ function QuestionCard({
               label={choice.label}
               inbox={form === 'inbox'}
               selected={index === selected}
-              highlighted={index === lit}
               onClick={() => select(index)}
             />
           ))}
@@ -766,7 +734,7 @@ function QuestionCard({
             </button>
           )}
           <span className="ml-auto inline-flex items-center gap-1 pr-2 text-[13px] text-text-tertiary" data-testid="notify-choice-keys">
-            <KeyCap>J</KeyCap><KeyCap>K</KeyCap> move · <KeyCap>↩</KeyCap> picks, then sends{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended${reply.recommended && 'picks' in reply.recommended ? ` (${formatKeyDisplay('shift+Enter')} picks it)` : ''}` : ` · the recommended one is under ${more ?? 'More'}`}
+            {SEND_HINT}{recommended < 0 ? '' : recommended < shownChoices ? ` · ${recommended + 1} is recommended` : ` · the recommended one is under ${more ?? 'More'}`}
           </span>
           {!takesReply && sendButton}
         </div>
@@ -880,7 +848,7 @@ function QuestionCard({
   if (form !== 'inbox' && item.ui === 'options' && expanded) {
     footer = (
       <CardFooter
-        left={<span className="inline-flex items-center gap-1">Pick a choice (<KeyCap>J</KeyCap><KeyCap>K</KeyCap> move, <KeyCap>↩</KeyCap> picks, then sends) or type a reply, then Send</span>}
+        left={<span className="inline-flex items-center gap-1">{SEND_HINT}</span>}
         right={(
           <>
             <FooterLink onClick={() => showDetailsChange(false)}>Hide details</FooterLink>

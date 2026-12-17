@@ -12,11 +12,10 @@ import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { Button, Icon, pressedOpacity, Text } from '@/ui';
 
-import { leftLine, placedQuestions, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
+import { LEFT_LINE, placedQuestions, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
-import { ChangedLine } from './ChangedLine';
 import { questionStep } from './approvalRules';
 import { linkIcon, OLDER_MACHINE_NOTE } from './approvals';
 import type { useReplyUploads } from './ReplyUploads';
@@ -94,11 +93,11 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
           <Text testID="notify-detail" selectable variant="subhead" tone="secondary" style={{ fontFamily: monoFontFamily }}>{item.detail}</Text>
         </View>
       ) : null}
-      {question.changed ? <View style={styles.changed}><ChangedLine onKeep={reply.keep} /></View> : !question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`question-left-${at}`} variant="subhead" tone="accent" style={styles.left}>{leftLine(question)}</Text> : null}
+      {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`question-left-${at}`} variant="subhead" tone="accent" style={styles.left}>{LEFT_LINE}</Text> : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={title ?? item.title} testID={`notify-question-${at}`} style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
         {choices.map((choice, index) => (
           <Option key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
-            label={choice.label} note={choice.detail} was={choice.was} recommended={choice.recommended} on={choice.on} last={!replies && index === choices.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)} />
+            label={choice.label} note={choice.detail} recommended={choice.recommended} on={choice.on} last={!replies && index === choices.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)} />
         ))}
         {replies ? (
           <Option testID="notify-reply-row" label={typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: 'reply' })} />
@@ -157,11 +156,9 @@ function ActInButton({ item, beside }: { item: NotifyItem; beside: boolean }) {
   return <Button testID="approval-act-in" pill title={link.label} icon={<Icon {...linkIcon(link)} size={16} color={theme.colors.onAccent} />} onPress={() => openTabLink(item, link, beside)} />;
 }
 
-function Option({ label, note, was, recommended = false, own = false, on, last, disabled, onPress, testID }: {
+function Option({ label, note, recommended = false, own = false, on, last, disabled, onPress, testID }: {
   label: string;
   note?: string;
-  /** What an updated option read before. */
-  was?: string;
   recommended?: boolean;
   /** The card's reply box, not an option. */
   own?: boolean;
@@ -172,14 +169,13 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
   testID: string;
 }) {
   const { colors } = useTheme();
-  const reworded = was === undefined ? undefined : was === label ? 'Reworded' : `Reworded, was “${was}”`;
   return (
     <View style={[!last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }, on && { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
       <Focusable preferred={recommended} enabled={!disabled} onActivate={onPress}>
         <Pressable
           testID={testID}
           accessibilityRole={own ? 'button' : 'radio'}
-          accessibilityLabel={own && on ? `Your reply: ${label}` : [label, recommended ? 'recommended' : undefined, note, reworded].filter(Boolean).join(', ')}
+          accessibilityLabel={own && on ? `Your reply: ${label}` : [label, recommended ? 'recommended' : undefined, note].filter(Boolean).join(', ')}
           accessibilityHint={own ? 'Opens the composer' : undefined}
           accessibilityState={own ? { disabled } : { checked: on, disabled }}
           disabled={disabled}
@@ -197,7 +193,6 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
               {recommended ? <View style={[styles.tag, { backgroundColor: withAlpha(colors.success, 0.14) }]}><Text variant="caption" maxScale={1.5} style={{ color: colors.success }}>Recommended</Text></View> : null}
             </View>
             {note ? <Text variant="subhead" tone="muted">{note}</Text> : null}
-            {reworded ? <Text variant="rowDetail" tone="muted">{reworded}</Text> : null}
           </View>
           {own ? <View style={styles.pencil}><Icon ios="pencil" android="edit" size={17} /></View> : null}
         </Pressable>
@@ -207,7 +202,6 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
 }
 
 const styles = StyleSheet.create({
-  changed: { paddingHorizontal: 16, paddingBottom: 12 },
   left: { paddingHorizontal: 16, paddingBottom: 8, fontWeight: '600' },
   fill: { flex: 1, minWidth: 0 },
   gap: { height: 14 },
