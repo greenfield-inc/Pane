@@ -25,7 +25,7 @@ const READABLE = [
   'runpane:loops:list', 'runpane:panels:last-message', 'runpane:panels:list', 'runpane:panels:output', 'runpane:panels:screen',
   'runpane:panes:list', 'runpane:panes:overview', 'runpane:repos:list', 'runpane:sessions:get', 'runpane:sessions:list', 'runpane:sessions:overview',
   'runpane:todos:list', 'runpane:todos:show', 'runpane:workspace:state', 'runpane:workspaces:describe',
-  'sessions:get', 'sessions:get-all', 'sessions:get-all-with-projects', 'sessions:get-archived-with-projects', 'sessions:get-conversation',
+  'session-groups:list', 'sessions:get', 'sessions:get-all', 'sessions:get-all-with-projects', 'sessions:get-archived-with-projects', 'sessions:get-conversation',
   'sessions:get-conversation-message-count', 'sessions:get-conversation-messages', 'sessions:get-pane-order',
   'terminal:getAltScreenState', 'terminal:getScrollbackClean', 'terminal:getState', 'todos:detail', 'todos:snapshot',
 ];
@@ -38,7 +38,7 @@ const READABLE_EVENTS = [
   'chat-tab:event', 'chat-tab:state', 'chat-tab:view', 'folder:created', 'folder:deleted', 'folder:updated', 'git-status-loading', 'git-status-updated', 'loops:changed',
   'orchestration-sessions:activity', 'orchestration-sessions:changed', 'orchestration-sessions:overview-updated',
   'panel:activityStatus', 'panel:agentStatus', 'panel:created', 'panel:deleted', 'panel:event', 'panel:layoutChanged', 'panel:prompt-added', 'panel:response-added', 'panel:updated',
-  'project:list-changed', 'project:updated', 'session:created', 'session:creation-failed', 'session:deleted', 'session:updated', 'sessions:loaded',
+  'project:list-changed', 'project:updated', 'session-groups:changed', 'session:created', 'session:creation-failed', 'session:deleted', 'session:updated', 'sessions:loaded',
   'terminal:alternateScreen', 'terminal:cliReady', 'terminal:exited', 'terminal:output', 'terminal:ptyReady', 'terminal:relaunched', 'todos:changed',
 ];
 

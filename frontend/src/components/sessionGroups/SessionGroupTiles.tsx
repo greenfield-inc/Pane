@@ -125,7 +125,8 @@ export function SessionGroupTiles() {
         </Tile>
       </div>
       {firstRun && !hintSeen && (
-        <div role="note" className="absolute left-12 top-[76px] z-30 w-64 rounded-lg border border-border-primary bg-bg-tertiary px-3 py-2.5 text-[13px] leading-snug text-text-primary shadow-lg" data-testid="session-group-hint">
+        // In the sidebar's flow, not over it: floating, it covered New and Loops and took their clicks.
+        <div role="note" className="mt-1.5 rounded-lg border border-border-primary bg-bg-tertiary px-3 py-2.5 text-[13px] leading-snug text-text-primary" data-testid="session-group-hint">
           <p className="font-medium">Make your first group</p>
           <p className="mt-0.5 opacity-90">Name it, give it an icon and instructions, then drag Sessions onto it. Groups are optional.</p>
           <button type="button" onClick={dismissHint} className="mt-1.5 text-[12px] underline opacity-80 hover:opacity-100">Got it</button>
