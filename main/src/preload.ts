@@ -1,6 +1,7 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { LoopInput } from '../../shared/types/loop';
+import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -593,6 +594,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     activityList: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:activity-list'),
     archivePreview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive-preview', selector),
     archive: (selector: OrchestrationSessionSelector, selection: OrchestrationSessionArchiveSelection): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive', selector, selection),
+    snooze: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:snooze', selector, request),
+    wake: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:wake', selector),
+    sendLater: (selector: OrchestrationSessionSelector, request: { at: number; message: string; replaces?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:send-later', selector, request),
+    cancelLater: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:cancel-later', selector, { id }),
+  },
+
+  // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
+  sessionGroups: {
+    list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
+    create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
+    update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
+    delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),
+    reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
+    assign: (sessionIds: string[], group: string | null): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -990,6 +1005,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
     onLoopsChanged: onSignal('loops:changed'),
+    onSessionGroupsChanged: onSignal('session-groups:changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),

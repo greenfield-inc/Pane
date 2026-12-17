@@ -480,6 +480,8 @@ export interface OrchestrationSessionCreateInput {
   /** The person left the name blank; the Session agent names the Session once it understands the work. */
   nameFromFirstMessage?: boolean;
   isPinned?: boolean;
+  /** The Session Group it starts in (the window's chosen group), so its agent reads the group's instructions from its first start. */
+  groupId?: string;
   /** The to-do (T-n) this Session is created for; see `OrchestrationSessionRecord.todoNumber`. */
   todoNumber?: number;
   agent?: PaneChatAgent;

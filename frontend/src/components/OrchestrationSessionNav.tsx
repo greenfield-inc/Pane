@@ -2,16 +2,19 @@ import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './CreateOrchestrationSessionDialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
-import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Terminal } from 'lucide-react';
+import { AlarmClock, Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal } from 'lucide-react';
 import { SessionApprovalsCount } from './approvals/ApprovalsCount';
 import { SessionApprovalsCountButton } from './approvals/SessionApprovals';
 import { openApprovalsFromCount } from './approvals/useSessionApprovals';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useLoopsStore } from '../stores/loopsStore';
-import { useSessionMachineScope } from '../stores/todosStore';
-import { visibleOrchestrationSessions } from './orchestrationSessionVisibility';
-import { sessionWaitingCount, useNotifyStore } from '../stores/notifyStore';
+import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
+import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
+import { SessionClock } from './sessionSnooze/SessionClock';
+import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
+import { SnoozedSection } from './sessionSnooze/SnoozedSection';
+import { onOpenNewSessionRequest } from '../utils/openNewSession';
 import { LoopLabel, LoopMark } from './loops/LoopMark';
 import {
   useOrchestrationSessionStore,
@@ -133,22 +136,12 @@ export function OrchestrationSessionNav({
   sessionsSectionExpanded,
   onSessionsSectionExpandedChange,
 }: OrchestrationSessionNavProps) {
-  const selectedSessionIdForList = useOrchestrationSessionStore(state => state.selectedSessionId);
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const loopsBySessionTarget = useLoopsStore(state => state.loopsBySessionTarget);
-  const notifySnapshot = useNotifyStore(state => state.snapshot);
-  const openSessionId = useNavigationStore(state => state.activeView === 'pane-chat') ? selectedSessionIdForList : undefined;
-  // Only the cards of the computer this window shows, whose Sessions these are (T-51).
-  const machineScope = useSessionMachineScope();
-  // A loop's Session lives under Loops and joins the list only while a card from it waits on you, or while
-  // it is open.
-  const activeSessions = useMemo(
-    () => visibleOrchestrationSessions(sessions, {
-      openSessionId, loopSessionIds: loopsBySessionTarget,
-      waitingCount: sessionId => sessionWaitingCount(notifySnapshot, sessionId, machineScope),
-    }),
-    [sessions, loopsBySessionTarget, notifySnapshot, openSessionId, machineScope],
-  );
+  // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
+  const chosenGroupId = useSessionGroupsStore(state => state.chosenGroupId);
+  const activeSessions = useMemo(() => visibleOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
+  const snoozedSessions = useMemo(() => snoozedOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const pinnedSessions = useMemo(
     () => activeSessions.filter(session => session.isPinned === true && !loopsBySessionTarget.has(session.id)),
     [activeSessions, loopsBySessionTarget],
@@ -174,6 +167,8 @@ export function OrchestrationSessionNav({
   // Profiles on (T-63): avatar rows, and New Session opens Create New. Off: as before.
   const profiles = useConfigStore(state => isProfilesEnabled(state.config));
   const [showCreate, setShowCreate] = useState(false);
+  // Profiles off, New Session asked for elsewhere (a group's New Session here) opens this nav's dialog.
+  useEffect(() => profiles ? undefined : onOpenNewSessionRequest(() => setShowCreate(true)), [profiles]);
   const expandedSessions = useNavigationStore(state => state.expandedSessions);
   const toggleStoredSessionExpanded = useNavigationStore(state => state.toggleSessionExpanded);
   const [localSectionExpanded, setLocalSectionExpanded] = useState(true);
@@ -319,6 +314,13 @@ export function OrchestrationSessionNav({
       if (!order) return;
       focusAfterMove.current = sessionTestId(session, list);
       void moveSession(session, order);
+      return;
+    }
+    // H snoozes the focused Session.
+    if ((event.key === 'h' || event.key === 'H') && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+      event.preventDefault();
+      if (isReadOnlyHost()) return;
+      useSnoozeBox.getState().open({ mode: 'snooze', sessionId: session.id, sessionName: session.name || 'Pane Chat' });
       return;
     }
     if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
@@ -542,6 +544,7 @@ export function OrchestrationSessionNav({
             {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
+            <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
@@ -552,6 +555,7 @@ export function OrchestrationSessionNav({
             {loopName !== undefined ? <LoopMark loopName={loopName} /> : <SessionActivityDot session={session} paneIds={visiblePaneIds} />}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
+            <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
         )}
@@ -800,11 +804,12 @@ export function OrchestrationSessionNav({
           </div>
         )}
         {availability === 'ready' && activeSessions.length === 0 && (
-          <p className="px-4 py-1 text-[11px] text-text-muted">Create a Session to keep intent and discussion together.</p>
+          <p className="px-4 py-1 text-[11px] text-text-muted">{chosenGroupId ? 'No Sessions in this group yet. Drag one onto its tile, or start one with New.' : 'Create a Session to keep intent and discussion together.'}</p>
         )}
         {activeSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>
       </div>}
+      {sessionsVisible && <SnoozedSection sessions={snoozedSessions} onOpen={sessionId => void openSession(sessionId)} onContextMenu={handleSessionContextMenu} />}
       <SessionContextMenu
         menu={sessionMenu}
         onClose={() => setSessionMenu(null)}
@@ -912,6 +917,27 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
             {menu?.isPaused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}
             {menu?.isPaused ? 'Resume Session' : 'Pause Session'}
           </span>
+        </PopoverButton>
+        {menuSession?.snooze ? (
+          <PopoverButton role="menuitem" onClick={() => {
+            if (menu) void window.electronAPI?.orchestrationSessions.wake?.({ sessionId: menu.sessionId });
+            onClose();
+          }}>
+            <span className="flex items-center gap-2"><Sun className="h-4 w-4" />Wake now</span>
+          </PopoverButton>
+        ) : (
+          <PopoverButton role="menuitem" onClick={() => {
+            if (menu) useSnoozeBox.getState().open({ mode: 'snooze', sessionId: menu.sessionId, sessionName: menu.sessionName });
+            onClose();
+          }}>
+            <span className="flex w-full items-center gap-2"><Moon className="h-4 w-4" />Snooze…<kbd className="ml-auto text-[11px] text-text-tertiary">H</kbd></span>
+          </PopoverButton>
+        )}
+        <PopoverButton role="menuitem" onClick={() => {
+          if (menu) useSnoozeBox.getState().open({ mode: 'later', sessionId: menu.sessionId, sessionName: menu.sessionName });
+          onClose();
+        }}>
+          <span className="flex items-center gap-2"><AlarmClock className="h-4 w-4" />Send a message later…</span>
         </PopoverButton>
         <PopoverButton role="menuitem" onClick={() => {
           if (!menu) return;

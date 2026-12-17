@@ -1,3 +1,5 @@
+import { SessionGroupPages } from './components/sessionGroups/SessionGroupPages';
+import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
 import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
 import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
@@ -1157,6 +1159,8 @@ function App() {
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
         <LoopDrawer />
+        <SessionGroupPages />
+        <SnoozeBox />
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />

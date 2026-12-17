@@ -8209,7 +8209,7 @@ const runpaneSessionTimerSchema = boundary.object({
   message: boundary.optional(boundary.string),
 });
 
-export interface RunpaneSessionTimerResult {
+interface RunpaneSessionTimerResult {
   ok: true;
   sessionId: string;
   sessionName: string;

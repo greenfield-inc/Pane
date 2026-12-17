@@ -57,6 +57,7 @@ import { requestOpenSettings } from '../utils/openSettings';
 const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { AutopilotRailButton } from './autopilot/AutopilotNavRow';
+import { SessionGroupTiles } from './sessionGroups/SessionGroupTiles';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSshHostsRefresh, useSshHostsStore } from '../stores/sshHostsStore';
 import { navigateToLoops, useLoopsStore } from '../stores/loopsStore';
@@ -1079,6 +1080,9 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           <Search className="h-3.5 w-3.5 flex-shrink-0" />
           <span>{allMachines ? 'Search all machines' : 'Search'}</span>
         </button>
+
+        {/* Session Groups: tiles under Search; New below them starts a Session in the chosen group. */}
+        {!allMachines && <div className="mx-2 mt-1.5 flex-shrink-0"><SessionGroupTiles /></div>}
 
         <button
           type="button"

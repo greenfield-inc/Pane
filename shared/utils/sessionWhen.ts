@@ -79,7 +79,7 @@ function instantOf(wall: Wall, zone: string | undefined): number {
 }
 
 /** The calendar date `days` after today's in the zone (noon UTC, so no clock change moves it). */
-function dateAfter(today: Parts, days: number): { year: number; month: number; day: number; weekday: number } {
+function dateAfter(today: Parts, days: number): Omit<Parts, 'hour' | 'minute'> {
   const date = new Date(Date.UTC(today.year, today.month - 1, today.day, 12) + days * DAY);
   return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), weekday: date.getUTCDay() };
 }
@@ -106,10 +106,12 @@ function readClock(text: string): { minutes: number; meridiem: boolean } | null 
   return { minutes: hour * 60 + minute, meridiem: Boolean(meridiem) };
 }
 
+const WEEKDAY_ALIASES = new Map([['tues', 2], ['thur', 4], ['thurs', 4]]);
+
 function weekdayOf(word: string): number | null {
   if (word.length < 2) return null;
-  const aliases: Record<string, number> = { tues: 2, thur: 4, thurs: 4 };
-  if (aliases[word] !== undefined) return aliases[word];
+  const alias = WEEKDAY_ALIASES.get(word);
+  if (alias !== undefined) return alias;
   const index = WEEKDAY_NAMES.findIndex(name => name.startsWith(word) && word.length >= 3);
   return index < 0 ? null : index;
 }

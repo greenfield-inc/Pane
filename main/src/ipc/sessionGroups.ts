@@ -2,13 +2,14 @@ import type { IpcMain } from 'electron';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import {
   SESSION_GROUP_CHANNELS,
   SESSION_GROUP_IMAGE_MAX_BYTES,
   SESSION_GROUPS_CHANGED_EVENT,
   sessionGroupInputSchema,
   sessionGroupSchema,
+  type SessionGroup,
   type SessionGroupIcon,
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
@@ -34,14 +35,17 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
     if (!services.orchestrationSessionManager) throw new PaneError('ERR_SESSIONS_UNAVAILABLE', 'Sessions are not available in this Pane yet.', 'Wait for Pane to finish starting, then try again.');
     return services.orchestrationSessionManager;
   };
-  const register = (channel: string, handler: (...args: PaneCommandValue[]) => unknown) => {
+  const register = (channel: string, handler: (...args: PaneCommandValue[]) => GroupAnswer | Promise<GroupAnswer>) => {
     commandRegistry.register(channel, async (...args: PaneCommandValue[]) => safely(async () => handler(...args)));
     commandRegistry.bindChannel(ipcMain, channel);
   };
 
   register(SESSION_GROUP_CHANNELS.list, () => store.list());
   register(SESSION_GROUP_CHANNELS.state, () => store.all());
-  register(SESSION_GROUP_CHANNELS.apply, value => store.apply(decodeBoundary(value, applySchema).groups));
+  register(SESSION_GROUP_CHANNELS.apply, value => {
+    store.apply(decodeBoundary(value, applySchema).groups);
+    return store.all();
+  });
   register(SESSION_GROUP_CHANNELS.create, value => store.create(normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
   register(SESSION_GROUP_CHANNELS.update, (selector, value) => store.update(decodeBoundary(selector, selectorSchema).group, normalizeInput(decodeBoundary(value, sessionGroupInputSchema))));
   register(SESSION_GROUP_CHANNELS.delete, async selector => {
@@ -59,7 +63,10 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
   });
 }
 
-async function safely(operation: () => Promise<unknown>): Promise<object> {
+/** What a Session Groups channel answers with. */
+type GroupAnswer = SessionGroup | SessionGroup[] | { group: SessionGroup | null; sessionIds: string[] };
+
+async function safely(operation: () => Promise<GroupAnswer>): Promise<object> {
   try {
     return { success: true, data: await operation() };
   } catch (error) {
@@ -73,16 +80,26 @@ function normalizeInput(input: SessionGroupInput): SessionGroupInput {
 }
 
 /** An image icon is cropped to a square and shrunk to 256 px here, so every computer gets the same small PNG; an SVG stays as it is. */
+function nativeImageModule(): typeof import('electron').nativeImage | undefined {
+  try {
+    // oxlint-disable-next-line typescript/no-require-imports -- a static import of electron fails in plain Node, where it is the binary's path
+    const electron: unknown = require('electron');
+    if (decodeOptionalBoundary(electron, boundary.string) !== undefined) return undefined;
+    // SAFETY: Electron's runtime module exposes nativeImage; plain Node's string was excluded above.
+    return (electron as typeof import('electron')).nativeImage;
+  } catch {
+    return undefined;
+  }
+}
+
 function normalizeIcon(icon: SessionGroupIcon): SessionGroupIcon {
   if (icon.kind !== 'image' || icon.dataUrl.startsWith('data:image/svg+xml')) return icon;
-  let nativeImage: typeof import('electron').nativeImage | undefined;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    nativeImage = (require('electron') as typeof import('electron')).nativeImage;
-  } catch {
-    nativeImage = undefined;
+  const nativeImage = nativeImageModule();
+  // The daemon in plain Node has no image decoder: the desktop crops before it sends, and a picture from runpane must already be small.
+  if (!nativeImage) {
+    if (icon.dataUrl.length > SESSION_GROUP_IMAGE_MAX_BYTES * 1.4) throw new PaneError('ERR_GROUP_ICON_TOO_LARGE', 'That image is too large for a group icon, and this Pane cannot shrink it.', 'Choose it in Pane (Edit group › Icon › Image), which crops and shrinks it, or pass a PNG under 400 KB.');
+    return icon;
   }
-  if (!nativeImage) return icon;
   const image = nativeImage.createFromDataURL(icon.dataUrl);
   if (image.isEmpty()) throw new PaneError('ERR_GROUP_ICON_UNREADABLE', 'Pane could not read that image.', 'Use a PNG, JPG or SVG file.');
   const { width, height } = image.getSize();

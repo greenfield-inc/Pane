@@ -908,7 +908,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const laterTabs = createAgentMessageHost(services, commandRegistry);
   const sessionTimers = new SessionTimers({
     timers: () => orchestrationSessionManager.timers(),
-    wake: sessionId => orchestrationSessionManager.wake({ sessionId }, 'time'),
+    wake: async sessionId => { await orchestrationSessionManager.wake({ sessionId }, 'time'); },
     settleLater: (sessionId, id, outcome) => orchestrationSessionManager.settleLater(sessionId, id, outcome),
     deliver: async (sessionId, message) => {
       const panelId = orchestrationSessionManager.todoSessionInfo(sessionId)?.orchestratorPanelId;
@@ -921,7 +921,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       orchestrationSessionManager.on('changed', listener);
       return () => { orchestrationSessionManager.off('changed', listener); };
     },
-    log: (message, error) => logger.warn(message, error instanceof Error ? error : undefined),
+    log: (message, error) => logger.warn(message, error),
   });
   sessionTimers.start();
   // Claude check-backs: a clock on the Session row until its agent wakes by itself.

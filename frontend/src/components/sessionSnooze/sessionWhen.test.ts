@@ -8,8 +8,9 @@ const wednesday = Date.parse('2026-12-17T00:12:00Z');
 function local(iso: string): string {
   // The reading's wall time in the zone, as "2026-12-17 09:00 Thu".
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short' })
-    .formatToParts(new Date(iso)).reduce<Record<string, string>>((all, part) => ({ ...all, [part.type]: part.value }), {});
-  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${parts.weekday}`;
+    .formatToParts(new Date(iso));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')} ${part('hour')}:${part('minute')} ${part('weekday')}`;
 }
 
 function read(typed: string, now = wednesday): Array<[string, string]> {

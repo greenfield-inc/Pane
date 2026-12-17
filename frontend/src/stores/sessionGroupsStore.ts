@@ -1,0 +1,140 @@
+import { create } from 'zustand';
+import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import { ipcErrorMessage } from '../utils/ipcErrorMessage';
+
+const CHOSEN_KEY = 'pane.sessionGroups.chosen';
+const HINT_KEY = 'pane.sessionGroups.hintSeen';
+
+/** What the details sidebar and the edit page show; both draw in the main area. */
+type SessionGroupPage = { kind: 'details'; groupId: string } | { kind: 'edit'; groupId: string | null };
+
+interface SessionGroupsState {
+  groups: SessionGroup[];
+  loaded: boolean;
+  /** This window's chosen group; null is All. Kept per window (sessionStorage), so two windows can show two groups. */
+  chosenGroupId: string | null;
+  hintSeen: boolean;
+  page: SessionGroupPage | null;
+  error: string | null;
+  load: () => Promise<void>;
+  choose: (groupId: string | null) => void;
+  dismissHint: () => void;
+  openPage: (page: SessionGroupPage | null) => void;
+  create: (input: SessionGroupInput) => Promise<SessionGroup>;
+  update: (groupId: string, input: SessionGroupInput) => Promise<SessionGroup>;
+  remove: (groupId: string) => Promise<void>;
+  reorder: (ids: string[]) => Promise<void>;
+  assign: (sessionIds: string[], groupId: string | null) => Promise<void>;
+}
+
+function api() {
+  return window.electronAPI?.sessionGroups;
+}
+
+function unwrap<T>(response: { success: boolean; data?: T; error?: string }, fallback: string): T {
+  if (!response.success || response.data === undefined) throw new Error(response.error ?? fallback);
+  return response.data;
+}
+
+function readStorage(storage: Storage | undefined, key: string): string | null {
+  try {
+    return storage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(storage: Storage | undefined, key: string, value: string | null): void {
+  try {
+    if (value === null) storage?.removeItem(key);
+    else storage?.setItem(key, value);
+  } catch {
+    // A window without storage keeps the choice until it closes.
+  }
+}
+
+const sessionStore = globalThis.window?.sessionStorage;
+const localStore = globalThis.window?.localStorage;
+
+export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
+  groups: [],
+  loaded: false,
+  chosenGroupId: readStorage(sessionStore, CHOSEN_KEY),
+  hintSeen: readStorage(localStore, HINT_KEY) === '1',
+  page: null,
+  error: null,
+
+  load: async () => {
+    const groupsApi = api();
+    if (!groupsApi) return;
+    try {
+      const groups = unwrap(await groupsApi.list(), 'Pane could not read the Session Groups.');
+      // A chosen group deleted on another computer falls back to All.
+      const chosen = get().chosenGroupId;
+      const keep = chosen === null || groups.some(group => group.id === chosen);
+      if (!keep) writeStorage(sessionStore, CHOSEN_KEY, null);
+      const page = get().page;
+      const pageGone = page !== null && page.groupId !== null && !groups.some(group => group.id === page.groupId);
+      set({ groups, loaded: true, error: null, chosenGroupId: keep ? chosen : null, page: pageGone ? null : page });
+    } catch (error) {
+      set({ error: ipcErrorMessage(error, 'Pane could not read the Session Groups.') });
+    }
+  },
+
+  choose: groupId => {
+    writeStorage(sessionStore, CHOSEN_KEY, groupId);
+    set(state => ({ chosenGroupId: groupId, page: state.page?.kind === 'details' && groupId ? { kind: 'details', groupId } : state.page }));
+  },
+
+  dismissHint: () => {
+    writeStorage(localStore, HINT_KEY, '1');
+    set({ hintSeen: true });
+  },
+
+  openPage: page => set({ page }),
+
+  create: async input => {
+    const groupsApi = api();
+    if (!groupsApi) throw new Error('Session Groups need a newer Pane on this computer.');
+    const group = unwrap(await groupsApi.create(input), 'Pane could not make the group.');
+    set(state => ({ groups: [...state.groups.filter(item => item.id !== group.id), group].sort((a, b) => a.position - b.position) }));
+    get().dismissHint();
+    return group;
+  },
+
+  update: async (groupId, input) => {
+    const groupsApi = api();
+    if (!groupsApi) throw new Error('Session Groups need a newer Pane on this computer.');
+    const group = unwrap(await groupsApi.update(groupId, input), 'Pane could not change the group.');
+    set(state => ({ groups: state.groups.map(item => item.id === group.id ? group : item) }));
+    return group;
+  },
+
+  remove: async groupId => {
+    const groupsApi = api();
+    if (!groupsApi) return;
+    unwrap(await groupsApi.delete(groupId), 'Pane could not delete the group.');
+    if (get().chosenGroupId === groupId) get().choose(null);
+    set(state => ({ groups: state.groups.filter(item => item.id !== groupId), page: state.page?.groupId === groupId ? null : state.page }));
+  },
+
+  reorder: async ids => {
+    const groupsApi = api();
+    if (!groupsApi) return;
+    const previous = get().groups;
+    const byId = new Map(previous.map(group => [group.id, group]));
+    set({ groups: ids.flatMap(id => byId.get(id) ?? []) });
+    try {
+      set({ groups: unwrap(await groupsApi.reorder(ids), 'Pane could not save the tile order.') });
+    } catch (error) {
+      set({ groups: previous });
+      throw error;
+    }
+  },
+
+  assign: async (sessionIds, groupId) => {
+    const groupsApi = api();
+    if (!groupsApi) return;
+    unwrap(await groupsApi.assign(sessionIds, groupId), 'Pane could not move the Session.');
+  },
+}));

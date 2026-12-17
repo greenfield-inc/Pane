@@ -9,13 +9,13 @@ export type LaterDelivery = 'delivered' | 'busy' | 'gone';
 
 export interface SessionTimerHost {
   timers(): Array<{ id: string; name: string; snoozeUntil?: number; later: SessionLaterMessage[] }>;
-  wake(sessionId: string): Promise<unknown>;
+  wake(sessionId: string): Promise<void>;
   settleLater(sessionId: string, id: string, outcome: 'sent' | 'due'): Promise<void>;
   /** Types the message into the Session's agent, starting it first when it is down. */
   deliver(sessionId: string, message: string): Promise<LaterDelivery>;
   onChanged(listener: () => void): () => void;
   now?: () => number;
-  log?: (message: string, error?: unknown) => void;
+  log?: (message: string, error?: Error) => void;
 }
 
 /**
@@ -70,7 +70,7 @@ export class SessionTimers {
     const now = this.now();
     for (const session of this.host.timers()) {
       if (session.snoozeUntil !== undefined && session.snoozeUntil <= now) {
-        await this.host.wake(session.id).catch(error => this.host.log?.(`[Snooze] Could not wake Session ${session.name}:`, error));
+        await this.host.wake(session.id).catch((error: Error) => this.host.log?.(`[Snooze] Could not wake Session ${session.name}:`, error));
       }
     }
     // Read again: a wake adds its message to send now.
@@ -81,7 +81,7 @@ export class SessionTimers {
         try {
           outcome = await this.host.deliver(session.id, item.message);
         } catch (error) {
-          this.host.log?.(`[Send later] Could not send a message to Session ${session.name} yet:`, error);
+          this.host.log?.(`[Send later] Could not send a message to Session ${session.name} yet:`, error instanceof Error ? error : new Error(String(error)));
           outcome = 'busy';
         }
         if (outcome === 'busy') {

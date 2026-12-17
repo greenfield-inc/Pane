@@ -9,7 +9,7 @@ describe('SessionGroupStore', () => {
   const folders: string[] = [];
   afterEach(() => { for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true }); });
 
-  function store(now: () => number = Date.now): { groups: SessionGroupStore; file: string } {
+  function store(now: () => number = Date.now) {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-groups-'));
     folders.push(folder);
     const file = path.join(folder, 'session-groups.json');
