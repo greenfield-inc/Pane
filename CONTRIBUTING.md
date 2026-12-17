@@ -125,6 +125,13 @@ app:
   `~/.codex/AGENTS.md`, as the installed app does. Point `CLAUDE_CONFIG_DIR`
   and `CODEX_HOME` at temporary folders, or set
   `PANE_DISABLE_OS_INTEGRATION=1` to leave them alone.
+- **Focus**: on macOS a launched Pane comes to the front and pulls the person
+  out of the app they are in, and out of its Space when it is full screen. A
+  test, benchmark or script that launches Pane sets `PANE_TEST_NO_ACTIVATE=1`
+  (as `tests/isolatedPane.ts` and the benchmarks do): Pane then never becomes
+  the active app, shows its window inactive and behind, never goes full screen,
+  and keeps approval cards inside its window. Don't set it when you launch Pane
+  to use it yourself.
 - **The launch animation** plays over the app the first time a fresh data
   directory opens (`frontend/src/launchIntro/`). Set
   `PANE_DISABLE_LAUNCH_INTRO=1` to start straight in the app; the Playwright
