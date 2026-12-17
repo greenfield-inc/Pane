@@ -1075,7 +1075,7 @@ export class ChatTabManager {
     const generation = tab.generation;
     // A resume from pause reads as idle while it starts; a crash Restart does not (watch must not see READY early).
     tab.resuming = !!this.required(panelId).paused;
-    this.update(panelId, state => ({ ...state, status: 'starting', problem: undefined, paused: undefined }));
+    this.update(panelId, state => ({ ...state, status: 'starting', problem: undefined, paused: undefined, ...(state.paused ? { resumedAt: new Date().toISOString() } : {}) }));
     this.publish(panelId);
     let launch: ResolvedLaunch;
     let transcript: ChatTranscript;
