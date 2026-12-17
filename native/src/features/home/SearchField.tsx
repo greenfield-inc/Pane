@@ -11,17 +11,17 @@ import { DictationSheets, useDictationSheets } from '@/features/voice/DictationS
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
 import { useTheme } from '@/theme';
-import { Icon } from '@/ui';
+import { Icon, useGlass } from '@/ui';
 
 /** The field sits in a header that doesn't scroll, so its words stop growing here. */
 const MAX_TEXT_SCALE = 1.4;
 
 /**
- * A search box at the top of a list. While it has the keyboard, a controller's R2 dictates into it.
- * `takesRequests`: Home's, which the rail's search and a controller's L3 ask for the keyboard
- * (`requestSearch`).
+ * A search box at the top of a list, or in Home's bottom bar (`inBar`). While it has the keyboard, a
+ * controller's R2 dictates into it. `takesRequests`: Home's, which the rail's search and a
+ * controller's L3 ask for the keyboard (`requestSearch`). `onTyping` hears when it takes and leaves the keyboard.
  */
-export function SearchField({ query, onQuery, label, testID, takesRequests = false, onCards = false }: {
+export function SearchField({ query, onQuery, label, testID, takesRequests = false, onCards = false, inBar = false, onTyping }: {
   query: string;
   onQuery: (query: string) => void;
   /** Its placeholder and what a screen reader calls it. */
@@ -30,8 +30,12 @@ export function SearchField({ query, onQuery, label, testID, takesRequests = fal
   onCards?: boolean;
   testID: string;
   takesRequests?: boolean;
+  /** In Home's bottom bar: glass, as tall as the bar's buttons, and dictation shows above it. */
+  inBar?: boolean;
+  onTyping?: (typing: boolean) => void;
 }) {
   const theme = useTheme();
+  const glass = useGlass();
   const inColumn = use(InColumn);
   const [typing, setTyping] = useState(false);
   const setSearching = useWideLayout(state => state.setSearching);
@@ -50,6 +54,7 @@ export function SearchField({ query, onQuery, label, testID, takesRequests = fal
   }, [inColumn, requested]);
   const onFocusChange = (focused: boolean) => {
     setTyping(focused);
+    onTyping?.(focused);
     if (inColumn) setSearching(focused);
   };
   const onFocus = () => {
@@ -75,10 +80,10 @@ export function SearchField({ query, onQuery, label, testID, takesRequests = fal
     },
   }, typing);
   return (
-    <View style={styles.wrap}>
+    <View style={inBar ? styles.barWrap : styles.wrap}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <DictationSheets sheets={dictation} voice={voice} />
-      <View style={[styles.field, { backgroundColor: onCards ? theme.colors.surface : theme.colors.skeleton }]}>
+      <View style={inBar ? [styles.field, styles.barField, glass.style] : [styles.field, { backgroundColor: onCards ? theme.colors.surface : theme.colors.skeleton }]}>
         <Icon ios="magnifyingglass" android="search" size={17} />
         <TextInput
           ref={input}
@@ -97,7 +102,8 @@ export function SearchField({ query, onQuery, label, testID, takesRequests = fal
           onFocus={onFocus}
           onBlur={() => onFocusChange(false)}
           // A line height set on iOS's text box sits its words low.
-          style={[theme.typography.body, styles.input, { lineHeight: undefined, color: theme.colors.text }]}
+          // In the bar the box fills the field's height: measured from its text, Android's sank to 0 once a word was typed.
+          style={[theme.typography.body, styles.input, inBar && styles.barInput, { lineHeight: undefined, color: theme.colors.text }]}
         />
         {query ? (
           <IconButton label="Clear search" testID={`${testID}-clear`} size={30} onPress={() => onQuery('')}>
@@ -105,14 +111,18 @@ export function SearchField({ query, onQuery, label, testID, takesRequests = fal
           </IconButton>
         ) : null}
       </View>
-      {voice.phase === 'idle' ? null : <View style={styles.listening}><ListeningBar phase={voice.phase} preview={voice.preview} /></View>}
+      {voice.phase === 'idle' ? null : <View style={inBar ? styles.listeningAbove : styles.listening}><ListeningBar phase={voice.phase} preview={voice.preview} /></View>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: { marginHorizontal: 16, marginBottom: 10, zIndex: 1 },
+  barWrap: { flex: 1, minWidth: 0 },
+  barField: { minHeight: 44, borderRadius: 22, paddingLeft: 14 },
   field: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 38, borderRadius: 19, paddingLeft: 12, paddingRight: 4 },
   input: { flex: 1, paddingVertical: 0 },
+  barInput: { alignSelf: 'stretch', textAlignVertical: 'center' },
   listening: { position: 'absolute', left: 0, right: 0, top: '100%' },
+  listeningAbove: { position: 'absolute', left: 0, right: 0, bottom: '100%', marginBottom: 8 },
 });

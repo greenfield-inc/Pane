@@ -1,5 +1,5 @@
 import { router, useIsFocused } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -19,11 +19,13 @@ import { BottomGap, ErrorState, KeyboardAvoider, Skeleton, SkeletonSwap, Text } 
 
 import { AnsweringProvider } from './Answering';
 import { OnwardFooter } from './ApprovalFooter';
+import { ApprovalDeck, DeckStepTouch, useApprovalDeck } from './ApprovalDeck';
+import { usePendingApproval, useShownApproval } from './approvalDeckStore';
 import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { approvalStops, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { approvalStops, keptInPlace, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { sessionWaitingApprovals } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
@@ -33,7 +35,8 @@ import { useSessionTodoScope } from './useSessionTodoScope';
  * every machine the Approvals list shows. Opened from a Session (`sessionId`), it steps through
  * that Session's alone. `list` is the one of Approvals' lists it steps through. On a tablet the
  * tabs of the Session or Pane that asked follow it; `hintPaneId` is the Pane a push alert named,
- * shown there when the item can't be read.
+ * shown there when the item can't be read. The approval is a deck (ApprovalDeck): a sideways flick,
+ * or the arrows, move to the one before or after it on the UI thread, and the route follows.
  */
 export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', sessionId }: { notifyId: string; hintPaneId?: string; list?: ApprovalList; sessionId?: string }) {
   useScreenJourney('approval', notifyId);
@@ -55,6 +58,25 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const walk = walkApprovals(stops, current, before);
   if (walk.position && orderKey(before) !== orderKey(stops)) setBefore(stops);
 
+  const item = shared.data?.items.find(candidate => candidate.id === notifyId);
+  // The deck's order: the list, with the approval the route names and the one stepped to kept in
+  // their places once answered, so a flick from either reaches its neighbours. The deck reads the
+  // order it last committed, which this render brings up to date before committing.
+  const [lastDeck, setLastDeck] = useState<readonly ApprovalStop[]>(() => keptInPlace(stops, item ? [current] : [], []));
+  const routeKey = stopKey(current);
+  const deck = useApprovalDeck(lastDeck.map(stopKey), item ? routeKey : undefined, key => {
+    const stop = deckStops.find(candidate => stopKey(candidate) === key);
+    if (stop) step(stop);
+  });
+  useEffect(() => { if (item) deck.store.caughtUp(routeKey); }, [deck.store, routeKey, item]);
+  const shownKey = useShownApproval(deck.store, routeKey);
+  // The one on screen, and one stepped to that React hasn't been told of yet (its motion is still playing).
+  const pendingKey = usePendingApproval(deck.store);
+  const stepped = lastDeck.filter(stop => stopKey(stop) === shownKey || stopKey(stop) === pendingKey);
+  const deckStops = keptInPlace(stops, [...(item ? [current] : []), ...stepped], lastDeck);
+  if (orderKey(lastDeck) !== orderKey(deckStops)) setLastDeck(deckStops);
+  const order = deckStops.map(stopKey);
+
   const step = (stop: ApprovalStop) => {
     if (stop.machineKey === profile.id) router.setParams(approvalParams(stop.id));
     // This one belongs to the machine being left, so it goes rather than sit under the switch.
@@ -66,7 +88,6 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   };
   const leaveTitle = inSession ? 'All done. Back to the Session' : 'All done. Back to Sessions';
 
-  const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   // While the item is loading or gone, the alert's Pane stands in. The asker of one opened already finished may be gone, so nothing mounts beside it.
   // Built at every width, so a fold keeps one tree and the page its state; on a phone's width the approval shows alone.
   const found: ApprovalWorkspace = item ? (isResolved(item) ? { kind: 'none' } : approvalWorkspace(item)) : shared.data || shared.isError ? approvalWorkspace(undefined, hintPaneId) : { kind: 'none' };
@@ -77,8 +98,21 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   useJourneyMark('approval', `workspace=${workspace.kind}`, true, true);
 
   let content: ReactNode = null;
+  const onDeck = item !== undefined && shared.data !== undefined;
   if (item && shared.data) {
-    content = <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walk} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+    const snapshot = shared.data;
+    const cardOf = (key: string) => {
+      const stop = deckStops.find(candidate => stopKey(candidate) === key);
+      const card = stop?.machineKey === profile.id ? snapshot.items.find(candidate => candidate.id === stop.id) : undefined;
+      return stop && card ? { stop, card } : null;
+    };
+    // An approval on another machine draws as loading: once the deck rests on it, the screen opens it there.
+    const renderCard = (key: string) => {
+      const found = cardOf(key);
+      if (!found) return <PageSkeleton />;
+      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walkApprovals(stops, found.stop, before)} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+    };
+    content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {
     content = (
       <View style={styles.fill}>
@@ -91,14 +125,24 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   }
   // The card draws from the Approvals snapshot the phone saved, so a skeleton shows only before the first one this machine ever sent.
   const body = <AnsweringProvider><SkeletonSwap loading={content === null} skeleton={<PageSkeleton />} style={styles.fill}>{content}</SkeletonSwap></AnsweringProvider>;
-  const { previous, next } = walk;
+  // The bar follows the deck, which is ahead of the route while stepping.
+  const shown = deckStops.find(stop => stopKey(stop) === shownKey) ?? current;
+  const shownWalk = onDeck ? walkApprovals(stops, shown, before) : walk;
+  const at = order.indexOf(shownKey);
+  const { previous, next } = onDeck ? { previous: at > 0 ? deckStops[at - 1] : null, next: at >= 0 ? deckStops[at + 1] ?? null : null } : walk;
+  const arrow = (dir: 1 | -1, button: ReactNode) => (onDeck ? <DeckStepTouch deck={deck} dir={dir} enabled={(dir === 1 ? next : previous) !== null}>{button}</DeckStepTouch> : button);
+  const press = (dir: 1 | -1, stop: ApprovalStop | null) => {
+    if (!stop) return;
+    if (onDeck) deck.step(dir);
+    else step(stop);
+  };
   const bar = (
     <>
     <ApprovalBar>
       <ApprovalNav testID="approval-back">
-        {walk.position ? <Text testID="approval-position" variant="rowDetail" tone="muted" maxScale={1.3}>{walk.position}</Text> : null}
-        <NavButton testID="approval-previous" label="Previous approval" ios="chevron.up" android="keyboard_arrow_up" disabled={!previous} onPress={() => { if (previous) step(previous); }} />
-        <NavButton testID="approval-next" label="Next approval" ios="chevron.down" android="keyboard_arrow_down" disabled={!next} onPress={() => { if (next) step(next); }} />
+        {shownWalk.position ? <Text testID="approval-position" variant="rowDetail" tone="muted" maxScale={1.3}>{shownWalk.position}</Text> : null}
+        {arrow(-1, <NavButton testID="approval-previous" label="Previous approval" ios="chevron.up" android="keyboard_arrow_up" disabled={!previous} onPress={() => press(-1, previous)} />)}
+        {arrow(1, <NavButton testID="approval-next" label="Next approval" ios="chevron.down" android="keyboard_arrow_down" disabled={!next} onPress={() => press(1, next)} />)}
       </ApprovalNav>
       <ConnectionBar notice={notice} onRetry={retry} />
     </ApprovalBar>
@@ -108,7 +152,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   return <Workspace workspace={workspace} bar={bar} body={body} />;
 }
 
-const orderKey = (stops: readonly ApprovalStop[]) => stops.map(stop => `${stop.machineKey}/${stop.id}`).join('\n');
+const stopKey = (stop: ApprovalStop) => `${stop.machineKey}/${stop.id}`;
+const orderKey = (stops: readonly ApprovalStop[]) => stops.map(stopKey).join('\n');
 
 function ApprovalBar({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
