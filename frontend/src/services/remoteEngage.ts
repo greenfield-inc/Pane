@@ -26,7 +26,7 @@ import { useWindowLink } from '../stores/windowLink';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { chatDraftTakerMounted, handOverChatDraft, onChatDraftDeclined, onChatDraftTaker, onChatTabShown } from '../utils/chatDraftHandover';
 import { useAllMachinesStore, isMachineDimmed } from '../stores/allMachinesStore';
-import { cachedRemoteSession, heldRemoteChat, remoteSessionKey, shownRemoteChat } from '../stores/remoteSessionView';
+import { cachedRemoteSession, heldRemoteChat, readMirrorCopy, remoteSessionKey, shownRemoteChat } from '../stores/remoteSessionView';
 import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
 import { switchMark } from '../../../shared/switchMarks';
 import type { ChatTabClient } from '../../../shared/types/chatTab';
@@ -418,6 +418,8 @@ export function engageRemoteSession(target: EngageTarget, cause: EngageCause, op
   const panelId = mirroredChatPanel(target);
   personMovedFocus = false;
   boxRestores = 0;
+  // The view held while the window switches draws the mirror's copy, read now if the cursor never showed this row.
+  readMirrorCopy(target);
   useRemoteEngage.setState({ engaging: { ...target, cause, panelId, switched: false }, failure: undefined, keptFocus: false });
   switchMark('engage:start', { machineId: target.machineId, sessionId: target.sessionId, status: cause });
   // A dial that hangs (a dead link) says so: nothing is sent until the machine answers (QA 1781 F-1).

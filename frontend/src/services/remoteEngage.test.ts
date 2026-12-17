@@ -83,6 +83,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('the view held while an engage switches (D-658)', () => {
+  it('reads the mirror\'s copy as the engage starts, for a row the cursor never showed', async () => {
+    const switchMachine = vi.fn(() => new Promise<MachineSelectOutcome>(() => undefined));
+    const { engage } = await setup(switchMachine);
+    const session = vi.mocked(window.electronAPI.machineMirror.session);
+    expect(session).not.toHaveBeenCalled();
+    engage.engageRemoteSession(target, 'click');
+    expect(session).toHaveBeenCalledWith('build', 'b');
+  });
+});
+
 describe('a 1 s rest on another machine\'s Session engages it (T-132, D-2)', () => {
   it('starts exactly one switch, after the rest, landing quietly; none while the cursor keeps moving', async () => {
     const switchMachine = vi.fn(async (): Promise<MachineSelectOutcome> => ({ ok: true }));

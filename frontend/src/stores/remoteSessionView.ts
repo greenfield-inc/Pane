@@ -273,6 +273,14 @@ function startHostRead(machineId: string, sessionId: string): HostRead {
   return started;
 }
 
+/**
+ * A Session about to be held over the window while it switches (an Enter or click on a row the
+ * cursor never showed): the mirror's copy is read now, a local read, so the held view draws its chat.
+ */
+export function readMirrorCopy(target: RemoteSessionTarget): void {
+  readMirror(target.machineId, target.sessionId);
+}
+
 /** A newer mirror copy of the Session on screen is read at once. */
 function followMirror(): void {
   if (followingMirror) return;

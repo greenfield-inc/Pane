@@ -109,13 +109,16 @@ describe('Session view cache (T-87)', () => {
   });
 
   it('sets a machine\'s Sessions aside when the window leaves it, and shows them again, to be opened, when it comes back (D-658)', async () => {
-    // The window's host, as the config names it: only that is read here.
-    vi.doMock('../../../shared/types/remoteDaemon', () => ({ getActiveRemoteHostId: (value: { host?: string }) => value.host ?? null }));
     const cache = await setup();
-    vi.doUnmock('../../../shared/types/remoteDaemon');
     const { useConfigStore } = await import('./configStore');
-    // SAFETY: the cache reads only the window's host from the config (mocked above).
-    const on = (host: string | null) => useConfigStore.setState({ config: { remoteDaemon: { host } } as never });
+    const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
+    // The window on this computer, or on a saved computer "build", as Settings saves it.
+    const on = (host: string | null) => {
+      const remoteDaemon = createDefaultRemoteDaemonConfig();
+      if (host) remoteDaemon.client = { ...remoteDaemon.client, mode: 'remote', activeProfileId: host, computers: [{ id: host, label: 'Build box', routes: [{ id: 'public:http://127.0.0.1:1', kind: 'public', source: 'link', baseUrl: 'http://127.0.0.1:1', token: 'test-token' }] }] };
+      // SAFETY: the cache reads only the window's machine from the config.
+      useConfigStore.setState({ config: { remoteDaemon } as never });
+    };
     on(null);
     open.mockResolvedValueOnce(result('a'));
     await cache.openSessionView(target('a'));

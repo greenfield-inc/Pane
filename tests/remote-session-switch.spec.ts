@@ -532,9 +532,6 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
     });
     expect(routes, 'the desktop reaches the host only through the proxy').toEqual([[`http://127.0.0.1:${rig.proxy.port}`]]);
 
-    // Arrow keys first, before any open, so the cursor sees today's sidebar alone.
-    report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
-
     // Start from one of this computer's Sessions, as a desktop in use does, outside the samples.
     const start = await openWithEnter(rig, rig.desktop.sessions[1], 'back');
     expect(start.visible, `${start.session} shows its last message (rows on screen: ${JSON.stringify(start.timeline)})`).not.toBeNull();
@@ -558,6 +555,10 @@ test('another machine\'s Sessions over a slow link: today\'s baseline (timing re
       expect(sample.settledOnMachine, `the window stays on ${HOST_LABEL} after Enter on ${again.name} again (rows on screen: ${JSON.stringify(sample.timeline)})`).toBe(true);
       await goBack(index);
     }
+
+    // Arrow keys after the opens, so no open finds a Session the cursor already read (D-658): the
+    // cursor shows each host row as it passes, which would make every later open a seen one.
+    report.cursor.push(await measureCursor(rig.desktop, 'with nothing loading'));
 
     // Arrow keys again, right after an Enter on a host Session, while that switch is in flight (D-6).
     await parkHost(rig);
