@@ -25,3 +25,20 @@ export const THUMB_BOTTOM = 24;
 export function isDuoLandscape(insets: ColumnInsets, window: WindowSize, wide: boolean): boolean {
   return wide && hasStatusColumn(insets) && window.width > window.height;
 }
+
+/**
+ * What the window reports and the layout it picks, in one line, for Settings' version row (a long
+ * press): it lets a real Duo say why it shows the layout it does.
+ */
+export function describeWindow(window: WindowSize, screen: WindowSize, scale: number, insets: ColumnInsets & { bottom: number }, wide: boolean): string {
+  const n = (value: number) => String(Math.round(value * 10) / 10);
+  const yes = (value: boolean) => (value ? 'yes' : 'no');
+  return [
+    `window ${n(window.width)}×${n(window.height)} @${n(scale)}x`,
+    `screen ${n(screen.width)}×${n(screen.height)}`,
+    `insets t${n(insets.top)} l${n(insets.left)} r${n(insets.right)} b${n(insets.bottom)}`,
+    `wide ${yes(wide)}`,
+    `status column ${yes(hasStatusColumn(insets))}`,
+    `Duo on its side ${yes(isDuoLandscape(insets, window, wide))}`,
+  ].join(' · ');
+}
