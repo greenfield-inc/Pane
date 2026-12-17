@@ -2458,8 +2458,8 @@ default), a Session has one voice to the person: its orchestrator.
   `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
   "<one line per change>"` with any changed fields. That saves a new version of
   the same approval ("Updated · ready again", at most 10 kept) and waits for the
-  answer; nobody posts a second approval for it. The person may reply again at
-  any time. A worker may run `--update`: it isn't a new ask. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
+  answer; nobody posts a second approval for it. The answered card takes no
+  more replies: the person corrects a misread reply in the agent's tab. A worker may run `--update`: it isn't a new ask. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
   has the lines, the reader order and what the approval shows.
 - **Standard mode.** The generated orchestrator skill, the Session's
   `AGENTS.md` and the orchestrator guide
