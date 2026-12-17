@@ -12,6 +12,8 @@ import { approvalOrder, connectedLink } from '@/features/approvals/approvals';
 import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { opensInGitHubApp } from '@/features/links/links';
+import { openOutside } from '@/features/links/openOutside';
 import { BesideColumn } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -29,8 +31,12 @@ function backToChat() {
   else router.replace('/autopilot');
 }
 
-/** Opens a related document full screen above the approval. */
+/** Opens a related document full screen above the approval; a GitHub page goes to the GitHub app. */
 function openDoc(notifyId: string, doc: RelatedDoc) {
+  if (doc.kind === 'url' && opensInGitHubApp(doc.url)) {
+    openOutside(doc.url);
+    return;
+  }
   router.push({ pathname: '/autopilot/doc', params: { notifyId, label: doc.label, ...(doc.kind === 'file' ? { path: doc.path } : { url: doc.url }) } });
 }
 

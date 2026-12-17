@@ -332,3 +332,11 @@ export function openRoute(target: Omit<OpenTarget, 'host'> & { autopilot?: strin
   if (target.paneId) return { pathname: '/pane/[paneId]', params: target.panelId ? { paneId: target.paneId, panelId: target.panelId } : { paneId: target.paneId } };
   return null;
 }
+
+/**
+ * A github.com (or www., gist.) page: the phone opens it, so the GitHub app takes it through its
+ * universal or app link when installed, and the browser otherwise.
+ */
+export function opensInGitHubApp(url: string): boolean {
+  return /^https?:\/\/(?:www\.|gist\.)?github\.com(?:[:/?#]|$)/iu.test(url);
+}

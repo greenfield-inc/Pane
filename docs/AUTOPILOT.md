@@ -206,7 +206,8 @@ are no tabs on the phone.
   open and close. The decision carries its options and reply box, as in the
   chat. Answering goes back to the chat where you were.
 - **A document** opens full screen with nothing to answer, and "‹ Back to Q-14
-  to answer" returns to the approval. HTML files are read through the phone's
+  to answer" returns to the approval. A github.com page opens in the GitHub app
+  instead (or the browser without it). HTML files are read through the phone's
   connection (`autopilot:read-doc` with `{ inline: true }`) and show as their
   page as the Explainer does: JavaScript off, nothing loaded from the network,
   anchors followed and web links opened in the phone's browser. Audio and
