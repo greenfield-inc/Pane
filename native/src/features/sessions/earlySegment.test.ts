@@ -17,6 +17,8 @@ const phone = vi.hoisted(() => ({
   redraw: () => undefined as void,
   /** The test IDs on screen now. */
   shown: new Set<string>(),
+  /** The folded iPhone Duo: the views are buttons in the sidebar under the status column. */
+  folded: false,
 }));
 /** A view that says when it comes and goes. */
 const Shown = vi.hoisted(() => async () => {
@@ -81,7 +83,17 @@ vi.mock('@/features/panes/usePaneActions', () => ({ usePaneActions: () => ({}) }
 vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: () => null, useAfterSheetCloses: () => () => undefined }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/app/goBack', () => ({ goBack: () => undefined, goHome: () => undefined }));
-vi.mock('@/features/layout/ControlStrip', () => ({ ControlStrip: () => null, StripBack: () => null, StripButton: () => null, useControlStrip: () => false }));
+vi.mock('@/features/layout/ControlStrip', async () => {
+  const react = await import('react');
+  const { Pressable } = await import('@/testing/touch');
+  return {
+    ControlStrip: ({ group }: { group: ReactNode }) => (phone.folded ? react.createElement(react.Fragment, null, group) : null),
+    StripBack: () => null,
+    StripButton: ({ testID, onPress }: { testID: string; onPress: () => void }) => react.createElement(Pressable, { testID, onPress }),
+    useControlStrip: () => phone.folded,
+  };
+});
+vi.mock('@/features/layout/BesideColumn', () => ({ useSidebarInset: () => (phone.folded ? { paddingRight: 84 } : null), KeepsSidebar: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));
 vi.mock('@/features/approvals/AnswerComposer', () => ({ AnswerComposer: () => null }));
 // The Approvals tab's guard against a tap landing on a row that just moved, and its frame for Undo.
@@ -133,9 +145,30 @@ const answer = async (read: Partial<Pick<typeof phone, 'session' | 'approvals'>>
 beforeEach(() => {
   vi.useFakeTimers();
   phone.shown.clear();
-  Object.assign(phone, { session: {}, approvals: { isPending: true }, files: true, params: { sessionId: 's1' } });
+  Object.assign(phone, { session: {}, approvals: { isPending: true }, files: true, folded: false, params: { sessionId: 's1' } });
 });
 afterEach(() => vi.useRealTimers());
+
+describe('the folded iPhone Duo', () => {
+  it('puts Chat, Files and Approvals in the sidebar under the status column, not above the Session', async () => {
+    phone.folded = true;
+    await openSession();
+    expect(() => tap('session-segment-chat')).toThrow("isn't drawn");
+    tap('session-thumb-files');
+    await settle();
+    expect(drawn('session-files')).toBe(true);
+    tap('session-thumb-chat');
+    await settle();
+    expect(drawn('session-files')).toBe(false);
+  });
+
+  it('keeps the control above the Session on every other phone', async () => {
+    await openSession();
+    expect(() => tap('session-thumb-chat')).toThrow("isn't drawn");
+    await press('files');
+    expect(drawn('session-files')).toBe(true);
+  });
+});
 
 describe('a press on a Session’s header before the Session is read', () => {
   it('shows Approvals at once, loading, and the Session then opens on it', async () => {

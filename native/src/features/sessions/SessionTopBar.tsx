@@ -21,6 +21,8 @@ import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
+import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
+import { useSidebarInset } from '../layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
 import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
@@ -84,10 +86,13 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const wide = useWideLayout(layout => layout.wide);
   // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
   const duo = useDuo(state => state.active);
+  // On the folded Duo they are the buttons in the sidebar under the status column instead of the control above.
+  const folded = useSidebarInset() !== null;
+  const fileCount = files.hidden ? null : files.files.length;
   const focused = useIsFocused();
   useEffect(() => {
     if (!duo || !focused) return undefined;
-    useSessionThumbs.setState({ shown: { sessionId, segment, waiting, files: !files.hidden, select: onSegment } });
+    useSessionThumbs.setState({ shown: { sessionId, segment, waiting, files: fileCount, select: onSegment } });
     return () => useSessionThumbs.setState(state => (state.shown?.sessionId === sessionId ? { shown: null } : state));
   });
   const name = session?.name ?? '';
@@ -135,7 +140,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
             </Pressable>
           )}
         </View>
-        {duo ? null : (
+        {duo || folded ? null : (
           <Segments<SessionSegment>
             testIDPrefix="session-segment"
             selected={segment}
@@ -166,7 +171,11 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
       {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the ••• button, which opens the same menu, then a new tab and Home as one group. */}
       <ControlStrip
         more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
-        group={[
+        group={folded ? sessionViews({ segment, files: fileCount, waiting, select: onSegment }).map(view => (
+          <StripButton key={view.key} testID={`session-thumb-${view.key}`} ios={view.on ? filled(view.ios) : view.ios} android={view.android}
+            label={view.badge ? `${view.label}, ${view.counts}` : view.label} tint={view.on ? colors.accentText : undefined}
+            badge={view.badge ? badgeText(view.badge) : undefined} onPress={view.onPress} />
+        )) : [
           onAdd ? <StripButton key="new-tab" testID="terminal-new-tab" ios="plus" android="add" label="New tab" onPress={onAdd} /> : null,
           wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" onPress={goHome} />,
         ]}

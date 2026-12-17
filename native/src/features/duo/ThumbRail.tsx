@@ -12,7 +12,23 @@ import { duoLeave, useDuo, useSessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
 type Glyph = { ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeof Icon>[0]['android'] };
-interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; onPress: () => void }
+interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; /** What VoiceOver adds for the badge. */ counts?: string; onPress: () => void }
+
+/**
+ * A Session's three views as thumb buttons, the same on the unfolded Duo's rail and the folded Duo's
+ * strip: Chat, Files with how many there are (when the computer lists them for this phone), and
+ * Approvals with how many wait.
+ */
+export function sessionViews({ segment, files, waiting, select }: { segment: 'chat' | 'files' | 'approvals' | null; files: number | null; waiting: number; select(segment: 'chat' | 'files' | 'approvals'): void }): Thumb[] {
+  return [
+    { key: 'chat', label: 'Chat', ios: 'bubble.left', android: 'chat_bubble', on: segment === 'chat', onPress: () => select('chat') },
+    ...(files === null ? [] : [{ key: 'files', label: 'Files', ios: 'folder', android: 'folder', on: segment === 'files', badge: files, counts: files === 1 ? '1 file' : `${files} files`, onPress: () => select('files') } as Thumb]),
+    { key: 'approvals', label: 'Approvals', ios: 'tray', android: 'inbox', on: segment === 'approvals', badge: waiting, counts: `${waiting} waiting`, onPress: () => select('approvals') },
+  ];
+}
+
+/** A badge's count as it fits on a button. */
+export const badgeText = (count: number) => (count > 99 ? '99+' : String(count));
 
 /**
  * The thumb buttons on the right edge, over the status column's width and clear of its clock (HIG,
@@ -43,15 +59,10 @@ export function ThumbRail({ inset }: { inset: number }) {
     bottom = [{ key: 'exit', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) }];
   } else if (session && !duo.full) {
     // A file open beside the chat keeps the views, marking the one it came from; picking one closes the file.
-    const view = (segment: 'chat' | 'files' | 'approvals') => () => {
+    bottom = sessionViews({ ...session, select: segment => {
       duoLeave();
       session.select(segment);
-    };
-    bottom = [
-      { key: 'chat', label: 'Chat', ios: 'bubble.left', android: 'chat_bubble', on: session.segment === 'chat', onPress: view('chat') },
-      ...(session.files ? [{ key: 'files', label: 'Files', ios: 'folder', android: 'folder', on: session.segment === 'files', onPress: view('files') } as Thumb] : []),
-      { key: 'approvals', label: 'Approvals', ios: 'tray', android: 'inbox', on: session.segment === 'approvals', badge: session.waiting, onPress: view('approvals') },
-    ];
+    } });
     if (!duo.item) top = { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) };
   }
   const right = (inset - THUMB_CAPSULE) / 2;
@@ -68,12 +79,12 @@ function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: 
   return (
     <Glass testID="duo-thumbs" style={[styles.capsule, style, { shadowColor: colors.shadow }]}>
       {thumbs.map(thumb => (
-        <Pressable key={thumb.key} testID={`duo-thumb-${thumb.key}`} accessibilityRole="button" accessibilityLabel={thumb.badge ? `${thumb.label}, ${thumb.badge} waiting` : thumb.label}
+        <Pressable key={thumb.key} testID={`duo-thumb-${thumb.key}`} accessibilityRole="button" accessibilityLabel={thumb.badge ? `${thumb.label}, ${thumb.counts}` : thumb.label}
           accessibilityState={{ selected: thumb.on }} onPress={thumb.onPress}
           style={({ pressed }) => [styles.thumb, thumb.on ? { backgroundColor: withAlpha(colors.accent, 0.15) } : null, { opacity: pressedOpacity(pressed), transform: [{ scale: pressed ? 0.92 : 1 }] }]}>
           <Icon ios={thumb.on ? filled(thumb.ios) : thumb.ios} android={thumb.android} size={22} color={thumb.on ? colors.accentText : colors.text} />
           {thumb.badge ? (
-            <View style={[styles.badge, { backgroundColor: colors.warning }]}><Text variant="footnote" maxScale={1} style={[styles.badgeText, { color: colors.onWarning }]}>{thumb.badge > 99 ? '99+' : thumb.badge}</Text></View>
+            <View style={[styles.badge, { backgroundColor: colors.warning }]}><Text variant="footnote" maxScale={1} style={[styles.badgeText, { color: colors.onWarning }]}>{badgeText(thumb.badge)}</Text></View>
           ) : null}
         </Pressable>
       ))}
@@ -82,7 +93,7 @@ function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: 
 }
 
 /** The selected view's symbol is the filled one (HIG, Tab bars). */
-function filled(ios: Glyph['ios']): Glyph['ios'] {
+export function filled(ios: Glyph['ios']): Glyph['ios'] {
   return ({ 'bubble.left': 'bubble.left.fill', folder: 'folder.fill', tray: 'tray.fill', 'doc.text': 'doc.text.fill', photo: 'photo.fill' } as Partial<Record<string, Glyph['ios']>>)[ios] ?? ios;
 }
 

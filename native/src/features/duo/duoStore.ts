@@ -47,8 +47,8 @@ export interface SessionThumbs {
   sessionId: string;
   segment: 'chat' | 'files' | 'approvals' | null;
   waiting: number;
-  /** The computer lists the Session's files for this phone. */
-  files: boolean;
+  /** How many files the computer lists for the Session; null when it doesn't list them for this phone. */
+  files: number | null;
   select(segment: 'chat' | 'files' | 'approvals'): void;
 }
 
