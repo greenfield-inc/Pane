@@ -19,7 +19,7 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { askedTitle, targetLabel, type AnswerTarget } from './answerInPlace';
+import { targetLabel, type AnswerTarget } from './answerInPlace';
 import { useReplyUploads } from './ReplyUploads';
 import { useReplyVoice } from './ReplyVoice';
 
@@ -34,8 +34,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const { profile } = useDaemon();
   const reply = useApprovalReply(item);
   const text = boxText(reply.draft, target.box);
-  const asked = target.box === 'reply' ? askedTitle(item) : undefined;
-  const voice = useReplyVoice(reply.card, target.box, asked);
+  const voice = useReplyVoice(reply.card, target.box);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const uploads = useReplyUploads(reply.card, item.source.paneId);
@@ -46,7 +45,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const ready = dictating || receipts.length > 0 || Boolean(text.trim());
   // Closing ends a recording and keeps its words (useReplyVoice), and a file on its way still lands on the card.
   const keep = () => {
-    if (!dictating) setBoxText(reply.card, target.box, text, asked);
+    if (!dictating) setBoxText(reply.card, target.box, text);
     onDone();
   };
   const ripple = { color: chat.border, borderless: true, radius: 22 };
@@ -68,7 +67,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
         onChangeText={next => {
-          if (!dictating) setBoxText(reply.card, target.box, next, asked);
+          if (!dictating) setBoxText(reply.card, target.box, next);
         }}
         editable={!dictating}
         multiline
@@ -94,7 +93,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
       {sheets.saved ? <VoiceSavedNotice /> : null}
       {voice.error ? <VoiceMessage testID="answer-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box, asked)} />
+      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box)} />
       {uploads.pickError ? <Text testID="answer-attach-error" variant="footnote" tone="danger" onPress={uploads.clearPickError}>{uploads.pickError}</Text> : null}
     </View>
   );

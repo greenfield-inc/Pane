@@ -157,18 +157,13 @@ it('ignores a tap on an option or Send while the card has only just moved under 
   expect(phone.sent).toEqual([{ picks: ['Approve'] }]);
 });
 
-it('holds an open question’s reply once the question is reworded, says so, and sends it when kept', () => {
+it('keeps an open question’s reply when the question is reworded, and sends it (D-653)', () => {
   const asked = { id: item.id, source: item.source, createdAt: 1, state: 'waiting', ui: 'ask' } as const;
   item = { ...asked, title: 'Run it on staging?' };
-  setBoxText(`approval/host-1/${item.id}`, 'reply', 'Yes, go ahead', item.title);
+  setBoxText(`approval/host-1/${item.id}`, 'reply', 'Yes, go ahead');
+  item = { ...asked, title: 'Run it on production?', version: 2 };
   expect(find('answer-changed')).toBeUndefined();
-  item = { ...asked, title: 'Run it on production?' };
-  expect(words('answer-changed')).toContain('The question changed after you wrote this');
   expect(words(`answer-reply-${item.id}`)).toBe('“Yes, go ahead”');
-  press(`answer-send-${item.id}`);
-  expect(phone.sent).toEqual([]);
-  press('answer-changed-keep');
-  expect(find('answer-changed')).toBeUndefined();
   press(`answer-send-${item.id}`);
   expect(phone.sent).toEqual([{ picks: [], text: 'Yes, go ahead' }]);
 });

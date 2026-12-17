@@ -9,9 +9,7 @@ import { Icon, Text, TextField } from '@/ui';
 
 import { useApprovalReply } from './replyDrafts';
 import { leaseLengthText, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
-import { askedTitle } from '@/features/approvals/answerInPlace';
 import { summaryItemId } from '@/features/approvals/approvals';
-import { ChangedLine } from '@/features/approvals/ChangedLine';
 import { ReplyBox } from '@/features/approvals/ReplyBox';
 import { useReplyUploads } from '@/features/approvals/ReplyUploads';
 import { useCardVoice } from '@/features/approvals/ReplyVoice';
@@ -163,9 +161,8 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
           ))}
         </View>
       ) : null}
-      {reply.changed ? <ChangedLine onKeep={reply.keep} /> : null}
       {replies ? (
-        <ReplyBox testID="notify-reply" card={reply.card} box="reply" asked={askedTitle(item)} label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
+        <ReplyBox testID="notify-reply" card={reply.card} box="reply" label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
           canSend={canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} inputRef={replyInput} dictatesByController />
       ) : null}
     </>
@@ -194,7 +191,7 @@ function LeaseLines({ lease, error }: { lease: NotifyLeaseTarget; error?: string
   );
 }
 
-/** One option: a tap picks it, Send sends it. A reworded one says what it was. */
+/** One option: a tap picks it, Send sends it. */
 function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: NotifyChoice; testID: string; selected: boolean; disabled: boolean; onPress: () => void }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -219,7 +216,6 @@ function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: No
               ) : null}
             </View>
             {choice.detail ? <Text variant="footnote" tone="muted">{choice.detail}</Text> : null}
-            {choice.was !== undefined ? <Text variant="footnote" tone="muted">{choice.was === choice.label ? 'Reworded' : `Reworded, was “${choice.was}”`}</Text> : null}
           </View>
           {/* Fixed box: the check comes and goes without moving the label. */}
           <View style={styles.check14}>{selected ? <Icon ios="checkmark" android="check" size={14} color={colors.accentText} /> : null}</View>

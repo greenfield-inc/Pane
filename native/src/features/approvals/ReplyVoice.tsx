@@ -104,9 +104,9 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
 }
 
 /** One box's dictation: idle unless the recording is its own. Starting one starts a landing (`startLanding`). */
-export function useReplyVoice(card: string, box: ReplyBoxName, asked?: string): Voice {
+export function useReplyVoice(card: string, box: ReplyBoxName): Voice {
   const { voice, target, take } = useVoiceContext();
-  const here: LandingPlace = { card, box, asked };
+  const here: LandingPlace = { card, box };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
   const leave = useEffectEvent(() => { if (mine) voice.finish(); });

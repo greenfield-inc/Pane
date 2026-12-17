@@ -4,7 +4,7 @@ import { boxText, isEmptyDraft, notedAnswer, parseStoredDraft, sameDraft, standi
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
-import { askedOtherwise, askedTitle, draftAnswer, joined, withLanded, withSuggestion, writtenFor } from '@/features/approvals/answerInPlace';
+import { draftAnswer, joined, withLanded, withSuggestion } from '@/features/approvals/answerInPlace';
 import { composerDraftStore } from '@/features/composer/composerDrafts';
 
 /**
@@ -26,19 +26,18 @@ function setDraft(card: string, draft: ApprovalDraft): void {
 /** The suggestion standing on each card, a new object for each tap, until it is taken off or typed over. */
 const tapped = new Map<string, object>();
 
-/** Words as the person types them. `asked` is the open question's title (`askedTitle`) they are for. */
-export function setBoxText(card: string, box: ReplyBoxName, text: string, asked?: string): void {
+/** Words as the person types them. */
+export function setBoxText(card: string, box: ReplyBoxName, text: string): void {
   const before = draftOf(card);
   if (box === 'reply' && text !== before.text) tapped.delete(card);
   const draft = withBoxText(before, box, text);
-  setDraft(card, box === 'reply' ? writtenFor(draft, asked) : draft);
+  setDraft(card, draft);
 }
 
-/** Where words or a file go. `asked`: an open question's title now. */
+/** Where words or a file go. */
 export interface LandingPlace {
   card: string;
   box: ReplyBoxName;
-  asked?: string;
 }
 
 /** One recording or file on its way. Each start ends once: in `land`, or in `end` when nothing came of it. */
@@ -51,7 +50,7 @@ export interface Landing {
 }
 
 /** Records what stands as a recording or a file starts. */
-export function startLanding({ card, box, asked }: LandingPlace): Landing {
+export function startLanding({ card, box }: LandingPlace): Landing {
   const suggestion = tapped.get(card);
   let open = true;
   return {
@@ -59,7 +58,7 @@ export function startLanding({ card, box, asked }: LandingPlace): Landing {
       if (!open) return;
       open = false;
       const now = tapped.get(card);
-      setDraft(card, withLanded(draftOf(card), box, add, asked, box === 'reply' && now !== undefined && now !== suggestion));
+      setDraft(card, withLanded(draftOf(card), box, add, box === 'reply' && now !== undefined && now !== suggestion));
     },
     end: () => { open = false; },
     again: () => { open = true; },
@@ -129,9 +128,6 @@ export interface ApprovalReply {
   pick: (at: number, label: string) => void;
   /** Fills an open question with a suggestion, or takes it off ('') and brings back what was typed before it. */
   suggest: (label: string) => void;
-  /** The open question was reworded after the reply was written: it waits for an edit, or for `keep`. */
-  changed: boolean;
-  keep: () => void;
   canSend: boolean;
   /** The answer as it stands now, and how to clear what was sent once it is accepted. */
   read: () => { answer: NotifyAnswer | null; sent: ApprovalDraft };
@@ -156,8 +152,6 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
       else tapped.delete(card);
       setDraft(card, withSuggestion(item, draftOf(card), label));
     },
-    changed: !override && askedOtherwise(item, draft),
-    keep: () => setDraft(card, writtenFor(draftOf(card), askedTitle(item))),
     canSend: answerOf(draft, picks) !== null,
     read: () => {
       const sent = draftOf(card);

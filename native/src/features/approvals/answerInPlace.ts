@@ -21,62 +21,30 @@ function asksSeveral(item: NotifyItem): boolean {
 /** What was typed on an open question before a suggestion took its place. */
 const TYPED_BEFORE = 'typed before';
 
-/**
- * The title an open question's reply was typed for, and the one for what waits behind a suggestion. Its
- * words share the reply box, which has no title in its name, so a reworded question is told by these.
- */
-const ASKED = 'asked';
-const ASKED_BEFORE = 'asked before';
-
-/** What to keep beside words typed, dictated or attached now. Only an open question needs it. */
-export function askedTitle(item: NotifyItem): string | undefined {
-  return item.ui === 'ask' ? item.title : undefined;
-}
-
-/** Whether an open question was reworded after its reply was written: it can't go until the person edits or keeps it. */
-export function askedOtherwise(item: NotifyItem, draft: Draft): boolean {
-  const asked = draft.words?.[ASKED];
-  return item.ui === 'ask' && Boolean(draft.text.trim() && asked) && asked !== item.title;
-}
-
-/** The reply as the person leaves it, typed or kept, is for the question as it reads now. */
-export function writtenFor(draft: ApprovalDraft, asked: string | undefined): ApprovalDraft {
-  return asked === undefined ? draft : { ...draft, words: { ...draft.words, [ASKED]: draft.text.trim() ? asked : '' } };
-}
-
-/** Two texts as one, losing neither. Two different titles make one no question has, so a reply for both is held. */
+/** Two texts as one, losing neither. */
 export function joined(first = '', second = ''): string {
   return first === second || !second.trim() ? first : !first.trim() ? second : `${first}\n${second}`;
 }
 
 /**
- * Words or a file started under the title `asked`, put in `box` by `add`. `aside`: a suggestion was tapped
- * after they were started, so they join what waits behind it and the suggestion stays the answer.
+ * Words or a file put in `box` by `add`. `aside`: a suggestion was tapped after they were started, so
+ * they join what waits behind it and the suggestion stays the answer.
  */
-export function withLanded(draft: ApprovalDraft, box: ReplyBoxName, add: (held: string) => string, asked: string | undefined, aside: boolean): ApprovalDraft {
+export function withLanded(draft: ApprovalDraft, box: ReplyBoxName, add: (held: string) => string, aside: boolean): ApprovalDraft {
   const into = aside ? TYPED_BEFORE : box;
-  const held = boxText(draft, into);
-  const after = withBoxText(draft, into, add(held));
-  if (asked === undefined) return after;
-  const key = aside ? ASKED_BEFORE : ASKED;
-  return { ...after, words: { ...after.words, [key]: joined(held.trim() ? draft.words?.[key] : '', asked) } };
+  return withBoxText(draft, into, add(boxText(draft, into)));
 }
 
 /** An open question's draft with `label` in its box; '' takes the suggestion off and brings back what was typed before it. */
 export function withSuggestion(item: NotifyItem, draft: ApprovalDraft, label: string): ApprovalDraft {
   const suggested = item.suggestions?.includes(draft.text);
   const typed = joined(draft.words?.[TYPED_BEFORE], suggested ? '' : draft.text);
-  const typedFor = joined(draft.words?.[ASKED_BEFORE], suggested || !draft.text.trim() ? '' : draft.words?.[ASKED]);
-  return {
-    ...draft,
-    text: label || typed,
-    words: { ...draft.words, [TYPED_BEFORE]: label ? typed : '', [ASKED]: label ? item.title : typedFor, [ASKED_BEFORE]: label ? typedFor : '' },
-  };
+  return { ...draft, text: label || typed, words: { ...draft.words, [TYPED_BEFORE]: label ? typed : '' } };
 }
 
 /** The answer a draft makes, or null while it makes none. */
 export function draftAnswer(item: NotifyItem, picks: readonly string[], draft: Draft): NotifyAnswer | null {
-  if (item.state !== 'waiting' || askedOtherwise(item, draft)) return null;
+  if (item.state !== 'waiting') return null;
   return pickedAnswer(item, picks, draft.text);
 }
 
@@ -99,21 +67,17 @@ export interface PlacedQuestion {
   answered: boolean;
   /** Answered only by words typed elsewhere on the card: nothing is picked or typed on it. */
   byReply?: boolean;
-  /** The question was reworded after this was written, so it doesn't count until it is edited or kept. */
-  changed?: boolean;
 }
 
 export function placedQuestions(item: NotifyItem, picks: readonly string[], draft: Draft): PlacedQuestion[] {
   const several = asksSeveral(item);
   // A question with no options: what is typed is the answer, and a suggestion fills the box.
   if (item.ui === 'ask') {
-    const changed = askedOtherwise(item, draft);
     return [{
       at: 0,
       title: null,
       options: (item.suggestions ?? []).map(label => ({ label, recommended: false, on: draft.text === label })),
-      answered: Boolean(draft.text.trim()) && !changed,
-      ...(changed ? { changed } : {}),
+      answered: Boolean(draft.text.trim()),
     }];
   }
   // Picks are optional (D-643): the reply answers every question left open.
@@ -167,16 +131,11 @@ export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuesti
   const left = questions.find(question => !question.answered);
   if (!left) return null;
   const name = asksSeveral(item) ? questionsOf(item)[left.at].title : item.title;
-  return { at: left.at, message: `${leftLine(left)}: ${name}` };
+  return { at: left.at, message: `${LEFT_LINE}: ${name}` };
 }
-
-/** Above a reply written before its question was reworded. */
-export const CHANGED_LINE = 'The question changed after you wrote this. Edit it, or keep it as it is';
 
 /** The line on the question itself, above its options. */
-export function leftLine(question: Pick<PlacedQuestion, 'changed'>): string {
-  return question.changed ? CHANGED_LINE : 'Still to answer';
-}
+export const LEFT_LINE = 'Still to answer';
 
 /** The box the composer is typing into, on which approval. */
 export interface AnswerTarget {

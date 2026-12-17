@@ -28,7 +28,7 @@ export interface ReplyBoxProps {
   canSend: boolean;
   /** Beside "Send" on the button: its key, or what it waits for. */
   sendTip?: ReactNode;
-  /** Enter sends and Shift+Enter starts a line, as on a pop-up card; otherwise Enter starts a line. */
+  /** Enter and ⌘↩ send and Shift+Enter starts a line, as on a pop-up card; otherwise Enter starts a line. */
   enterSends?: boolean;
   boxRef?: RefObject<HTMLTextAreaElement | null>;
   /** The floating card's window can't take keys until asked; runs before the box focuses. */
@@ -168,8 +168,11 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
               }}
               onKeyDown={(event) => {
                 // Keys that pick an IME candidate are the input method's.
-                if (isImeComposing(event) || event.altKey || event.metaKey || event.ctrlKey) return;
-                if (enterSends && event.key === 'Enter' && !event.shiftKey) {
+                if (isImeComposing(event) || event.altKey) return;
+                // On a pop-up card ⌘↩ (Ctrl+↩) sends too, as its hint says (D-653).
+                const sendKey = enterSends && event.key === 'Enter' && !event.shiftKey;
+                if (!sendKey && (event.metaKey || event.ctrlKey)) return;
+                if (sendKey) {
                   event.preventDefault();
                   event.stopPropagation();
                   if (!event.repeat) send();

@@ -49,10 +49,10 @@ export function useReplyUploads(card: string, paneId: string | undefined) {
     /** The names of the files still on their way: Send waits for them. */
     copying: receipts.filter(receipt => receipt.state !== 'done' && receipt.state !== 'failed').map(receipt => receipt.name),
     /** Copies files for `box`. Each one chosen starts a landing (`startLanding`). */
-    attach: async (source: AttachSource, box: ReplyBoxName = 'reply', asked?: string) => {
+    attach: async (source: AttachSource, box: ReplyBoxName = 'reply') => {
       setPickedFor(card);
       const start = () => {
-        const landing = startLanding({ card, box, asked });
+        const landing = startLanding({ card, box });
         return { ...landing, land: (path: string) => landing.land(addPath(path)) };
       };
       await uploads.attach(source, { card, box, paneId: paneId ?? '', start });

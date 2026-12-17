@@ -50,13 +50,10 @@ describe('a draft after the card was updated', () => {
     choices: [{ label: 'Send it' }, { label: 'Wait', detail }],
     versions: [{ version: 1, at: 0, title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Wait', detail: 'Until Monday' }] }],
   });
-  it('keeps a pick whose option reads the same, and drops one that was reworded', () => {
-    expect(standingPicks(updated('Until Monday'), { picks: ['Wait'], text: '', version: 1 })).toEqual(['Wait']);
-    expect(standingPicks(updated('Until June'), { picks: ['Wait'], text: '', version: 1 })).toEqual(['']);
-    // Another question: a pick with nothing written is asked again.
-    expect(standingPicks({ ...updated('Until Monday'), title: 'Email the baker?' }, { picks: ['Wait'], text: '', version: 1 })).toEqual(['']);
-    // With the reply box written, the pick stays through a reworded title.
-    expect(standingPicks({ ...updated('Until Monday'), title: 'Email the baker?' }, { picks: ['Wait'], text: 'by noon', version: 1 })).toEqual(['Wait']);
+  it('clears every pick on a new version, and keeps them on the one they were made on (D-653)', () => {
+    expect(standingPicks(updated('Until Monday'), { picks: ['Wait'], text: 'by noon', version: 1 })).toEqual([]);
+    expect(standingPicks(updated('Until Monday'), { picks: ['Wait'], text: '', version: 2 })).toEqual(['Wait']);
+    expect(standingPicks(updated('Until Monday'), { picks: ['Wait'], text: '' })).toEqual(['Wait']);
   });
 });
 

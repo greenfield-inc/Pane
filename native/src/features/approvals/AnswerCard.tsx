@@ -14,9 +14,8 @@ import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { answersInPlace, approvalCount, leftLine, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
+import { answersInPlace, approvalCount, LEFT_LINE, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
-import { ChangedLine } from './ChangedLine';
 import { isWithAgent } from './approvals';
 import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
@@ -155,7 +154,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
         <View key={question.at} testID={`answer-question-${question.at}`} style={[styles.section, rule]}>
           {question.title ? <Text variant="callout" style={styles.question}>{question.title}</Text> : null}
           {question.why ? <Text testID={`answer-why-${question.at}`} selectable variant="footnote" tone="muted">{question.why}</Text> : null}
-          {question.changed ? <ChangedLine onKeep={reply.keep} /> : !question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{leftLine(question)}</Text> : null}
+          {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{LEFT_LINE}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
               <OptionPill key={option.label} testID={`answer-option-${question.at}-${index}`} label={option.label} detail={option.detail} recommended={option.recommended} on={option.on} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />

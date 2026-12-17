@@ -4,7 +4,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 
-import { askedTitle, type AnswerTarget } from './answerInPlace';
+import type { AnswerTarget } from './answerInPlace';
 
 /** A question to bring into view: a tap on an unfinished Send asks for it, each tap anew. */
 interface Wanted {
@@ -62,7 +62,7 @@ export function useAnswering(items: readonly NotifyItem[]): { item: NotifyItem; 
 /** Calls `onChange` when the open question being answered is reworded. */
 export function useRetitled(item: NotifyItem | undefined, onChange: () => void): void {
   const id = item?.id;
-  const title = item && askedTitle(item);
+  const title = item?.ui === 'ask' ? item.title : undefined;
   const before = useRef({ id, title });
   const changed = useEffectEvent(onChange);
   useEffect(() => {
