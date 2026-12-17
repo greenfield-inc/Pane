@@ -364,3 +364,25 @@ it('opens the box the words went into, and the bar still says why a recording th
     card.leave();
   }
 });
+
+it('ends the recording when the screen holds another approval, and puts the words in the first', async () => {
+  const card = mount('reply');
+  const first = reply().card;
+  const screen = react.create();
+  let shown = first;
+  const showScreen = () => react.render(screen, () => useHeldVoice(shown));
+  showScreen();
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.close();
+  showScreen();
+  expect(card.now.card.phase).toBe('listening');
+  // Next: the deck shows another approval, while the first stays mounted beside it.
+  shown = 'approval/host-1/q-other';
+  showScreen();
+  await card.until('idle');
+  expect(draftOf(first).text).toBe('hello');
+  expect(phone.said).toEqual(['Added to your reply on “Run the migration?”. Not sent.']);
+  react.unmount(screen);
+  card.leave();
+});
