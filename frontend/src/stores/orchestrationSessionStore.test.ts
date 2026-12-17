@@ -454,6 +454,7 @@ describe('a machine the window comes back to (D-658)', () => {
   it('draws the Sessions it showed there at once, on the pressed one, until the host\'s list replaces them', async () => {
     const store = await setup();
     const { useConfigStore } = await import('./configStore');
+    const { clearSessionViewCache } = await import('./sessionViewCache');
     const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
     // The window on this computer, or on a saved computer "build", as Settings saves it.
     const on = (host: string | null) => {
@@ -462,20 +463,27 @@ describe('a machine the window comes back to (D-658)', () => {
       // SAFETY: the stores read only the window's machine from the config.
       useConfigStore.setState({ config: { remoteDaemon } as never });
     };
+    // A switch as the app makes it: the press clears the views, the switch's config names the
+    // next machine before the restore resets the window, and the restore reads the config again.
+    const switchTo = (host: string | null) => {
+      clearSessionViewCache();
+      on(host);
+      store.getState().invalidateHost();
+      on(host);
+      return store.getState().showKeptList();
+    };
     on(null);
+    store.setState({ sessions: [...sessions], selectedSessionId: 'a', availability: 'ready' });
 
-    // To "build", which has never been shown: nothing to draw until its list comes.
-    store.getState().invalidateHost();
-    on('build');
-    expect(store.getState().showKeptList()).toBe(false);
+    // To "build", never shown: nothing to draw, and never this computer's Sessions.
+    expect(switchTo('build')).toBe(false);
+    expect(store.getState().sessions).toEqual([]);
     // SAFETY: only the id is read.
     store.setState({ sessions: [{ id: 'x', name: 'X' } as OrchestrationSessionRecord], selectedSessionId: 'x', availability: 'ready' });
 
     // Back, pressing B: this computer's Sessions are drawn as last shown, on B.
     store.getState().landOn('b');
-    store.getState().invalidateHost();
-    on(null);
-    expect(store.getState().showKeptList()).toBe(true);
+    expect(switchTo(null)).toBe(true);
     expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b']);
     expect(store.getState().selectedSessionId).toBe('b');
 
@@ -488,5 +496,11 @@ describe('a machine the window comes back to (D-658)', () => {
     expect(store.getState().selectedSessionId).toBe('b');
     // Drawn once per return.
     expect(store.getState().showKeptList()).toBe(false);
+
+    // And "build" again: its own list, never this computer's.
+    store.getState().landOn('x');
+    expect(switchTo('build')).toBe(true);
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['x']);
+    expect(store.getState().selectedSessionId).toBe('x');
   });
 });

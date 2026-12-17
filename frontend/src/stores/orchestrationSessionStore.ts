@@ -15,7 +15,7 @@ import type {
 import type { Session } from '../types/session';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import { profileReloadRequest } from '../utils/sessionProfileSwitch';
-import { clearSessionViewCache, keepSessionListsFrom, openSessionView, takeKeptSessionList } from './sessionViewCache';
+import { clearSessionViewCache, keepSessionListsFrom, noteSessionListShown, openSessionView, takeKeptSessionList } from './sessionViewCache';
 
 export function isArchivedOrchestrationSession(session: Pick<OrchestrationSessionSummary, 'archived'>): boolean {
   return session.archived === true;
@@ -495,4 +495,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
 keepSessionListsFrom(() => {
   const { sessions, selectedSessionId, availability } = useOrchestrationSessionStore.getState();
   return availability === 'ready' ? { sessions, selectedSessionId } : undefined;
+});
+useOrchestrationSessionStore.subscribe((state, previous) => {
+  if (state.sessions !== previous.sessions && state.availability === 'ready') noteSessionListShown();
 });

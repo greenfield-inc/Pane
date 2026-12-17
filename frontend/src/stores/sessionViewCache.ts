@@ -209,6 +209,12 @@ export function keepSessionListsFrom(read: () => KeptSessionList | undefined): v
 }
 /** The list set aside for the machine the window shows again, until the Sessions store takes it. */
 let keptList: KeptSessionList | undefined;
+/** The machine the Sessions store's list was drawn for: a switch can name the next machine before the list is cleared. */
+let listMachine: string | undefined;
+/** The Sessions store drew a list: it is the shown machine's. */
+export function noteSessionListShown(): void {
+  listMachine = shownMachine;
+}
 /** By machine id (LOCAL_MACHINE_ID for this computer). */
 const setAside = new Map<string, SetAside>();
 /** The machine whose Sessions the cache holds now; undefined from a switch until the window's config names the next one. */
@@ -255,7 +261,9 @@ followConfig(useConfigStore.getState().config);
 /** The window is leaving the machine it shows (a switch). What it held is set aside for that machine; replies still in flight are dropped. */
 export function clearSessionViewCache(): void {
   const { entries } = useSessionViewCache.getState();
-  const list = shownMachine === undefined ? undefined : currentList();
+  // Only a list drawn for this machine is kept for it; one set aside for it and not drawn yet stays.
+  const list = shownMachine === undefined ? undefined : (listMachine === shownMachine ? currentList() : undefined) ?? keptList;
+  listMachine = undefined;
   if (shownMachine !== undefined && (order.length > 0 || list)) setAside.set(shownMachine, { entries, order: [...order], overviews: new Map(overviews), list });
   shownMachine = undefined;
   keptList = undefined;
