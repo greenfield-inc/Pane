@@ -434,9 +434,11 @@ export function engageRemoteSession(target: EngageTarget, cause: EngageCause, op
     // The engage as it stands now: typing since it began made it a typed one (review 1781 enter R-A).
     const current = useRemoteEngage.getState().engaging?.cause ?? cause;
     if (outcome.kind === 'opened') {
-      switched(target, panelId);
+      if (restoredTicket !== ticket) switched(target, panelId);
       return;
     }
+    // The window was already restoring that machine: the switch committed, and nothing is undone.
+    if (restoredTicket === ticket) return;
     useRemoteEngage.setState({ engaging: undefined });
     if (outcome.kind === 'here') {
       // The window is on that machine already (Enter in the kept bar): the chat there takes it as it opens.
@@ -453,6 +455,21 @@ export function engageRemoteSession(target: EngageTarget, cause: EngageCause, op
     }
     switchMark('engage:end', { machineId: target.machineId, sessionId: target.sessionId, status: outcome.kind });
   });
+}
+
+/** The engage whose machine the window began restoring before its switch call answered. */
+let restoredTicket = 0;
+
+/**
+ * The window began restoring `machineId` (main sends that only once a switch committed): an
+ * engage there has switched, and the chat there takes over as soon as it paints, without waiting
+ * for the switch call's own answer (D-658).
+ */
+export function windowRestoresMachine(machineId: string): void {
+  const engaging = useRemoteEngage.getState().engaging;
+  if (!engaging || engaging.switched || engaging.machineId !== machineId) return;
+  restoredTicket = engageTicket;
+  switched(engaging, engaging.panelId);
 }
 
 /** The window is on the Session's machine: the chat there paints from what the mirror held, and takes over once it does. */

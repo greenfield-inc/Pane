@@ -7,6 +7,7 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { showSessionViewsOf } from '../stores/sessionViewCache';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
+import { windowRestoresMachine } from '../services/remoteEngage';
 import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayoutStore';
 import { panelApi } from '../services/panelApi';
 import { openPaneTarget } from '../components/terminal/openPaneLink';
@@ -90,7 +91,11 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     usePanelStore.setState({ panels: {}, activePanels: {}, layouts: {}, focusedGroupIds: {}, activationRequests: {},
       agentStatus: {}, agentStatusSession: {}, agentStatusReason: {}, agentStatusSnapshotVersion: 0, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {} });
     useSessionWorkspaceLayoutStore.getState().reset();
-    if (machineId !== undefined) useSessionWorkspaceLayoutStore.getState().showKept(machineId === LOCAL_MACHINE_ID ? null : machineId);
+    if (machineId !== undefined) {
+      useSessionWorkspaceLayoutStore.getState().showKept(machineId === LOCAL_MACHINE_ID ? null : machineId);
+      // An engage there takes over as soon as its chat paints.
+      windowRestoresMachine(machineId);
+    }
   }
   if (hostChanged) {
     // Main keeps expanded repositories, opened Sessions and open Archived groups per host; load them before the new host's lists arrive.

@@ -92,6 +92,26 @@ describe('the view held while an engage switches (D-658)', () => {
     engage.engageRemoteSession(target, 'click');
     expect(session).toHaveBeenCalledWith('build', 'b');
   });
+
+  it('hands over to the chat there once the window restores that machine, before the switch call answers', async () => {
+    const answer = deferred<MachineSelectOutcome>();
+    const { engage, handover, state, shownError } = await setup(() => answer.promise);
+    engage.engageRemoteSession(target, 'click');
+    // A restore for another machine says nothing about this engage.
+    engage.windowRestoresMachine('local');
+    expect(state().engaging?.switched).toBe(false);
+
+    engage.windowRestoresMachine('build');
+    expect(state().engaging?.switched).toBe(true);
+    handover.chatTabShown('panel-b');
+    expect(state().engaging).toBeUndefined();
+
+    // The switch call's own answer comes later and changes nothing, even a failure.
+    answer.resolve({ ok: false, error: 'Timed out' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state().failure).toBeUndefined();
+    expect(shownError()).toBeFalsy();
+  });
 });
 
 describe('a 1 s rest on another machine\'s Session engages it (T-132, D-2)', () => {

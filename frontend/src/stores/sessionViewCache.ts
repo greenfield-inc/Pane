@@ -211,9 +211,12 @@ export function keepSessionListsFrom(read: () => KeptSessionList | undefined): v
 let keptList: KeptSessionList | undefined;
 /** The machine the Sessions store's list was drawn for: a switch can name the next machine before the list is cleared. */
 let listMachine: string | undefined;
+/** A list drawn before the window's config named any machine (at start): it is the first machine's. */
+let listForNextMachine = false;
 /** The Sessions store drew a list: it is the shown machine's. */
 export function noteSessionListShown(): void {
   listMachine = shownMachine;
+  listForNextMachine = shownMachine === undefined && configAtSwitch === undefined;
 }
 /** By machine id (LOCAL_MACHINE_ID for this computer). */
 const setAside = new Map<string, SetAside>();
@@ -235,6 +238,8 @@ function showMachine(machineId: string): void {
   if (shownMachine === machineId) return;
   if (shownMachine !== undefined) clearSessionViewCache();
   shownMachine = machineId;
+  if (listForNextMachine) listMachine = machineId;
+  listForNextMachine = false;
   const kept = setAside.get(machineId);
   setAside.delete(machineId);
   if (!kept) return;
@@ -269,6 +274,7 @@ export function clearSessionViewCache(): void {
   // Only a list drawn for this machine is kept for it; one set aside for it and not drawn yet stays.
   const list = shownMachine === undefined ? undefined : (listMachine === shownMachine ? currentList() : undefined) ?? keptList;
   listMachine = undefined;
+  listForNextMachine = false;
   if (shownMachine !== undefined && (order.length > 0 || list)) setAside.set(shownMachine, { entries, order: [...order], overviews: new Map(overviews), list });
   shownMachine = undefined;
   keptList = undefined;
