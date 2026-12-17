@@ -586,30 +586,13 @@ its reader gets it, and the approval closes with the typed text, like a pick.
 When the reply asks a question instead, the reader reopens the approval with
 `--update` (D-245, D-258). You can reply again at any time (D-653).
 
-**Words for one question.** On an approval that asks several questions, a
-screen can also send a pick or typed words for each (`{answers: [{pick?,
-words?}]}`). With every question covered that is an answer, not a reply: it is
-held for Undo like picks, then delivered once. The call
-returns one entry per question in `answers`: the pick, the words as typed, or
-`<pick> — "<words>"` for both. `answer` and the tab's line join them, with
-words of their own in quotes:
-
-```text
-answer: Q-21 → Monday · "Sam, by email" · Yes (by you)
-```
-
-Such an answer must name the card's version it was typed on. Without one it is
-refused (`ERR_NOTIFY_INVALID`, or `ERR_NOTIFY_CHANGED` once the card has been
-updated), so words never land on another question. An Override and Autopilot's
-answer don't take this shape.
-
-A card takes these when its item in the machine's snapshot has
-`takesQuestionWords`. An older machine never sets it, and refuses the shape
-outright rather than lose the words, so a screen sends that machine one reply
-that names each question instead (`questionsAnswer` in
-`shared/approvalReply.ts`). So does a card with a question still open, or with
-the reply box used too. The desktop doesn't offer a box per question; an option that
-asks for words takes them from the reply box, and they go as a reply.
+**Words for one question.** Every screen sends typed words as the one reply,
+with any picks beside it (D-653). A phone from before then could send a pick or
+typed words for each question (`{answers: [{pick?, words?}]}`, naming the
+card's version). For one release a machine still takes that shape and turns it
+into the same reply, naming each question it has words for:
+`Who tells customers? → Sam, by email`. Picks alone in it are an answer, as
+usual.
 
 **The lines.** The reader's open call returns `{reply, picks?, id, replyId,
 next}`. Only that call is given `replyId`: it is private to the call, kept

@@ -26,7 +26,7 @@ import { useControllerActions } from '../controller/useControllerActions';
 import { Empty, useClock } from '../home/HomeNotes';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
-import { takesReply } from '../approvals/QuestionsPart';
+import { dictatesReply } from '../approvals/QuestionsPart';
 import { useHeldVoice } from '../approvals/ReplyVoice';
 import { useVoiceReply, VoiceReplyExtras, VoiceReplyRow } from '../approvals/VoiceReply';
 import { BesideColumn } from '../layout/BesideColumn';
@@ -142,7 +142,7 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
         </View>
       ) : null}
       {/* An approval's recording stays in reach at full size too. */}
-      {shown && viewed.item && takesReply(viewed.item)
+      {shown && viewed.item && dictatesReply(viewed.item)
         ? <VoiceActions item={viewed.item} full={full}>{mic => <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} mic={mic} onFull={() => setFull(true)} />}</VoiceActions>
         : shown && !full ? <Actions key={fileKey(shown)} file={shown} sessionId={viewed.sessionId} onFull={() => setFull(true)} /> : null}
     </View>

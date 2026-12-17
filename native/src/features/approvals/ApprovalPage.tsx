@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -25,18 +25,16 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom, canAsk } from './approvalRules';
+import { activityLines, approvalFrom } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
-import { boxQuestion, boxStands } from './answerInPlace';
-import { AskBox } from './AskBox';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
-import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, takesReply } from './QuestionsPart';
+import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
-import { useApprovalVoice, useLiveBox, useReplyOpening } from './ReplyVoice';
+import { useLiveBox, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
@@ -78,24 +76,15 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const live = useLiveBox(reply.card);
   const { setTarget } = useAnsweringState();
   const typing = useAnswering([item]);
-  // An update reworded what was being typed into: its words stay here, for the person to copy.
-  const reworded = typing !== null && !boxStands(item, typing.target.box);
-  // On Questions a recording always shows in its box, wherever it was started.
-  const recorded = live && boxStands(item, live) ? { item, target: { itemId: item.id, at: boxQuestion(item, live), box: live }, done: () => setTarget(null) } : null;
+  // On Questions a recording always shows in the reply box, wherever it was started.
+  const recorded = live ? { item, target: { itemId: item.id, at: 0, box: live }, done: () => setTarget(null) } : null;
   // Elsewhere the approval shows its heading; a box left open comes back with Questions.
-  const answering = reworded || part !== 'questions' ? null : typing ?? recorded;
-  // Opening another box ends the recording, and its words go in where it was recording.
-  const recording = useApprovalVoice(reply.card);
-  const endRecording = useEffectEvent(() => recording.finish());
-  const typingBox = typing?.target.box;
-  useEffect(() => { if (typingBox && live && typingBox !== live) endRecording(); }, [typingBox, live]);
-  const stopAnswering = useEffectEvent(() => {
+  const answering = part === 'questions' ? typing ?? recorded : null;
+  // As on the Session's tab: an open question's words stay in the reply box, held.
+  useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
     typing?.done();
   });
-  useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
-  // As on the Session's tab: an open question's words stay in the reply box, held.
-  useRetitled(answering?.item, () => stopAnswering());
   // The A that opened this item (+ or a row) can't also answer it.
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
@@ -120,13 +109,11 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     setPart(next);
   };
   // Open reply, under Files or Explainer, or on a file opened from them.
-  // It opens the box the words went into.
-  useReplyOpening(reply.card, box => {
-    const shown = boxStands(item, box) ? box : 'reply';
+  useReplyOpening(reply.card, () => {
     setPart('questions');
-    setTarget({ itemId: item.id, at: shown === 'reply' ? 0 : boxQuestion(item, shown), box: shown });
+    setTarget({ itemId: item.id, at: 0, box: 'reply' });
   });
-  const voiceBar = takesReply(item) ? <VoiceReplyBar item={item} card={reply.card} /> : null;
+  const voiceBar = dictatesReply(item) ? <VoiceReplyBar item={item} card={reply.card} /> : null;
 
   const head = (
     <>
@@ -186,8 +173,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
     else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
-  } else if (part === 'activity' && canAsk(item)) footer = <AskBox item={item} />;
-  else if (part === 'files') footer = voiceBar;
+  } else if (part === 'files') footer = voiceBar;
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>

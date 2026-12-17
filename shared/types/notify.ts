@@ -525,12 +525,6 @@ export interface NotifyItem extends NotifyQuestion {
   unreachable?: boolean;
   /** Snapshot only: from a saved machine the app isn't on, so it offers no Open in Pane. */
   elsewhere?: boolean;
-  /**
-   * Snapshot only: the machine holding it takes `{ answers }`, typed words for each of its questions.
-   * Absent from an older machine, which refuses that shape, and on a card that takes no such words:
-   * a client sends those one labelled reply instead (`questionsAnswer` in shared/approvalReply.ts).
-   */
-  takesQuestionWords?: boolean;
   /** From an older machine only (state `waiting`, never in `queue`): it takes no answer. */
   relay?: NotifyRelay;
   /** Where it came from. Absent from an older machine. */
@@ -766,11 +760,9 @@ export type NotifyAnswer =
    */
   | { picks: string[]; text?: string }
   /**
-   * One entry per question of an approval that asks several, each with a pick, the person's own
-   * words, or both. An answer like picks alone: held for Undo, then delivered. Only for an item with
-   * `takesQuestionWords`, and only in an answer command that names its `version`, so words never land
-   * on another question than they were typed for. It is a shape of its own, with no `picks` beside it, because an older
-   * machine ignores a field it doesn't know but refuses a whole answer it can't read.
+   * Deprecated (D-653): typed words for each question, from a phone before one reply box per card.
+   * The machine turns it into one reply that names each question. Only in an answer command that
+   * names its `version`. Accepted for one release; nothing sends it now.
    */
   | { answers: NotifyQuestionAnswer[] }
   | { choice: string; note?: string }

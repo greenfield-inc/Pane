@@ -59,7 +59,7 @@ export function useAnswering(items: readonly NotifyItem[]): { item: NotifyItem; 
   return item ? { item, target, done: () => value.setTarget(null) } : null;
 }
 
-/** Calls `onChange` when the open question being answered is reworded. A question with options has boxes named by its title (`boxStands`). */
+/** Calls `onChange` when the open question being answered is reworded. */
 export function useRetitled(item: NotifyItem | undefined, onChange: () => void): void {
   const id = item?.id;
   const title = item && askedTitle(item);

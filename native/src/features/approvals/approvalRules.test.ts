@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { activityLines, askAnswer, canAsk, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers } from './approvalRules';
+import { activityLines, offlineWaiting, questionStep, rowAnswers, rowCommand, sentAnswers } from './approvalRules';
 
 const item = (extra: Partial<NotifyItem> = {}): NotifyItem => ({
   id: 'q', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1_000, source: { name: 'worker', agent: 'Claude' }, choices: [{ label: 'Ship', recommended: true }, { label: 'Wait' }], ...extra,
@@ -67,7 +67,7 @@ describe('activityLines', () => {
   });
 });
 
-describe('rowAnswers and canAsk', () => {
+describe('rowAnswers', () => {
   it('answers one question from the row, and opens anything longer', () => {
     expect(rowAnswers(item())).toEqual({ kind: 'answers', answers: [{ label: 'Ship', recommended: true, opens: false }, { label: 'Wait', recommended: false, opens: false }] });
     expect(rowAnswers(item({ ui: 'approve', choices: undefined }))).toMatchObject({ kind: 'answers', answers: [{ label: 'Approve' }, { label: 'Deny' }] });
@@ -97,13 +97,6 @@ describe('rowAnswers and canAsk', () => {
   it('answers in one tap an option an older agent marked needsText (D-653)', () => {
     expect(rowAnswers(item({ choices: [{ label: 'Ship' }, { label: 'Change it', needsText: true }] }))).toMatchObject({ answers: [{ opens: false }, { opens: false }] });
   });
-
-  it('offers no asking where words have nowhere to go', () => {
-    expect(canAsk(item())).toBe(true);
-    expect(canAsk(item({ optionsOnly: true }))).toBe(false);
-    expect(canAsk(item({ ui: 'secret' }))).toBe(false);
-    expect(canAsk(item({ state: 'answered' }))).toBe(false);
-  });
 });
 
 it('says how many wait on a machine that is offline, and when they come back', () => {
@@ -111,22 +104,7 @@ it('says how many wait on a machine that is offline, and when they come back', (
   expect(offlineWaiting({ name: 'Mac mini', waiting: 2 }).text).toBe('2 waiting. They come back when it’s online.');
 });
 
-describe('askAnswer', () => {
-  const several = item({ questions: [{ title: 'One?', choices: [{ label: 'A' }] }, { title: 'Two?', choices: [{ label: 'B' }] }] });
-
-  it('sends the words as a reply that picks nothing', () => {
-    expect(askAnswer(several, ' Why now? ')).toEqual({ picks: ['', ''], text: 'Why now?' });
-  });
-
-  it('has nothing to send without words or on a card that takes no reply, and sends while the last reply is read (D-653)', () => {
-    expect(askAnswer(several, '  ')).toBeNull();
-    expect(askAnswer({ ...several, reply: { text: 'Why?', at: 1, state: 'reading', deliveredAt: 2 } } as NotifyItem, 'And?')).toEqual({ picks: ['', ''], text: 'And?' });
-    expect(askAnswer({ ...several, optionsOnly: true }, 'Why?')).toBeNull();
-  });
-});
-
-it('opens a 1Password lease rather than answering it from the list, and takes no question about it', () => {
+it('opens a 1Password lease rather than answering it from the list', () => {
   const lease = item({ ui: 'approve', lease: { project: 'acme-web', names: ['MADE_UP_KEY'], durationMs: 60_000 } as unknown as NotifyItem['lease'] });
   expect(rowAnswers(lease).kind).toBe('open');
-  expect(canAsk(lease)).toBe(false);
 });

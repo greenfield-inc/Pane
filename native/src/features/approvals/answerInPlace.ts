@@ -1,49 +1,21 @@
-import { boxText, withBoxText, questionsAnswer, questionsOf, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, withBoxText, pickedAnswer, questionsOf, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /**
  * Answering an approval where it stands: on its card in a Session's chat and on the Session's
- * Approvals tab. Each question takes a pick or words of the person's own, kept in the same draft
- * as the full approval's (`notify/replyDrafts.ts`), so all three show and send the same thing.
+ * Approvals tab. Each question takes a pick, and the card has one reply box (D-653), kept in the same
+ * draft as the full approval's (`notify/replyDrafts.ts`), so all three show and send the same thing.
  */
 
 type Draft = Pick<ApprovalDraft, 'text' | 'words'>;
 
-/**
- * Where a question's own words are kept. Apart from the approval's reply box, so a pick can set them
- * aside while a note made on the full approval stays with its pick. An open question has only the reply box.
- * It is named by the question's title, also where that is the card's own: words typed for one question
- * never answer another.
- */
-export function ownWordsBox(item: NotifyItem, at: number): ReplyBoxName {
-  return item.ui === 'ask' ? 'reply' : `own words\n${at}\n${questionsOf(item)[at]?.title ?? ''}`;
-}
-
-/** The question whose pick gives way to what is typed in `target`; none when the words go with the pick. */
-export function replacedPick(item: NotifyItem, target: Pick<AnswerTarget, 'at' | 'box'>): number | undefined {
-  return item.ui !== 'ask' && target.box === ownWordsBox(item, target.at) ? target.at : undefined;
+/** A permission prompt and a choice-only question take only their options. */
+export function takesReply(item: NotifyItem): boolean {
+  return !item.agentPrompt && !item.optionsOnly;
 }
 
 function asksSeveral(item: NotifyItem): boolean {
   return (item.questions?.length ?? 0) > 1;
-}
-
-/** A permission prompt and a choice-only question take only their options. */
-export function takesOwnWords(item: NotifyItem): boolean {
-  return !item.agentPrompt && !item.optionsOnly;
-}
-
-/**
- * The person's own words on each question where nothing is picked: a pick stands in front of them,
- * and they come back without it. A picked question has none; an option that needs words takes the reply box's.
- */
-export function questionWords(item: NotifyItem, picks: readonly string[], draft: Draft): string[] {
-  return questionsOf(item).map((_, at) => (!picks[at] && takesOwnWords(item) ? draft.words?.[ownWordsBox(item, at)] ?? '' : ''));
-}
-
-/** Every box a card can be dictated into: the reply box and each question's own words. */
-export function answerBoxes(item: NotifyItem): ReplyBoxName[] {
-  return ['reply', ...questionsOf(item).map((_, at) => ownWordsBox(item, at))];
 }
 
 /** What was typed on an open question before a suggestion took its place. */
@@ -102,39 +74,10 @@ export function withSuggestion(item: NotifyItem, draft: ApprovalDraft, label: st
   };
 }
 
-/** Every box this version of the approval can show, whatever is picked. */
-function boxesOf(item: NotifyItem): ReplyBoxName[] {
-  return ['reply', TYPED_BEFORE, ASKED, ASKED_BEFORE, ...(takesOwnWords(item) ? questionsOf(item).map((_, at) => ownWordsBox(item, at)) : [])];
-}
-
-/** Whether the question being typed into still reads as it did. An update that reworded it ends the typing. */
-export function boxStands(item: NotifyItem, box: ReplyBoxName): boolean {
-  return boxesOf(item).includes(box);
-}
-
-/**
- * Words that can't go as they stand, so the card shows them to copy: typed on a question that has
- * since changed, or set aside for a suggestion that was then written over.
- */
-export function strandedWords(item: NotifyItem, draft: Draft): { box: ReplyBoxName; text: string; why: string }[] {
-  const boxes = boxesOf(item);
-  const suggested = item.suggestions?.includes(draft.text);
-  return Object.entries(draft.words ?? {}).flatMap(([box, text]) => {
-    const aside = box === TYPED_BEFORE && !suggested;
-    if (!text.trim() || (boxes.includes(box) && !aside)) return [];
-    return [{ box, text: text.trim(), why: aside ? 'You wrote this before you tapped a suggestion.' : 'You typed this before the question changed.' }];
-  });
-}
-
 /** The answer a draft makes, or null while it makes none. */
 export function draftAnswer(item: NotifyItem, picks: readonly string[], draft: Draft): NotifyAnswer | null {
   if (item.state !== 'waiting' || askedOtherwise(item, draft)) return null;
-  const words = questionWords(item, picks, draft);
-  // Picks are optional (D-643): words typed on one question go even while another is open, named by their question.
-  // One question's own words go as the reply, as they do from the full approval.
-  return !asksSeveral(item) && words[0]?.trim() && !picks[0]
-    ? questionsAnswer(item, picks, [], [words[0].trim(), draft.text.trim()].filter(Boolean).join('\n'))
-    : questionsAnswer(item, picks, words, draft.text);
+  return pickedAnswer(item, picks, draft.text);
 }
 
 interface PlacedOption {
@@ -153,8 +96,6 @@ export interface PlacedQuestion {
   /** What the asker said about the picked option. */
   pickedDetail?: string;
   options: PlacedOption[];
-  /** The person's own words instead of an option; absent where the card takes none. */
-  own?: { box: ReplyBoxName; text: string };
   answered: boolean;
   /** Answered only by words typed elsewhere on the card: nothing is picked or typed on it. */
   byReply?: boolean;
@@ -164,7 +105,6 @@ export interface PlacedQuestion {
 
 export function placedQuestions(item: NotifyItem, picks: readonly string[], draft: Draft): PlacedQuestion[] {
   const several = asksSeveral(item);
-  const words = questionWords(item, picks, draft);
   // A question with no options: what is typed is the answer, and a suggestion fills the box.
   if (item.ui === 'ask') {
     const changed = askedOtherwise(item, draft);
@@ -172,17 +112,14 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
       at: 0,
       title: null,
       options: (item.suggestions ?? []).map(label => ({ label, recommended: false, on: draft.text === label })),
-      own: { box: 'reply', text: item.suggestions?.includes(draft.text) ? '' : draft.text },
       answered: Boolean(draft.text.trim()) && !changed,
       ...(changed ? { changed } : {}),
     }];
   }
-  const typedAny = Boolean(draft.text.trim()) || words.some((typed, at) => !picks[at] && typed.trim());
+  // Picks are optional (D-643): the reply answers every question left open.
+  const replied = takesReply(item) && Boolean(draft.text.trim());
   return questionsOf(item).map((question, at): PlacedQuestion => {
     const pick = picks[at] ?? '';
-    const own = pick ? '' : words[at];
-    // Picks are optional (D-643): words typed anywhere on the card answer every question left open.
-    const replied = takesOwnWords(item) && typedAny;
     const why = question.why?.trim();
     const pickedDetail = question.choices.find(choice => choice.label === pick)?.detail?.trim();
     return {
@@ -191,9 +128,8 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
       options: question.choices.map(choice => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended === true, on: choice.label === pick })),
       ...(why ? { why } : {}),
       ...(pickedDetail ? { pickedDetail } : {}),
-      ...(takesOwnWords(item) ? { own: { box: ownWordsBox(item, at), text: own } } : {}),
-      answered: Boolean(pick || own.trim() || replied),
-      ...(!pick && !own.trim() && replied ? { byReply: true } : {}),
+      answered: Boolean(pick || replied),
+      ...(!pick && replied ? { byReply: true } : {}),
     };
   });
 }
@@ -249,29 +185,14 @@ export interface AnswerTarget {
   box: ReplyBoxName;
 }
 
-/** The question a box's words answer, for a composer opened on it: the first for the reply box. */
-export function boxQuestion(item: NotifyItem, box: ReplyBoxName): number {
-  const at = questionsOf(item).findIndex((_, index) => box === ownWordsBox(item, index));
-  return Math.max(at, 0);
-}
-
-/** What the composer's chip says it is answering: "Answering 2 · Image previews". */
-export function targetLabel(item: NotifyItem, target: AnswerTarget): string {
-  if (!asksSeveral(item)) return `Answering · ${item.title}`;
-  if (target.box === 'reply') return `Replying · ${item.title}`;
-  return `Answering ${target.at + 1} · ${questionsOf(item)[target.at]?.title ?? ''}`;
+/** What the composer's chip says it is answering: "Replying · Ship the checkout?". */
+export function targetLabel(item: NotifyItem): string {
+  return `${item.ui === 'ask' ? 'Answering' : 'Replying'} · ${item.title}`;
 }
 
 /** How far down its card a question ends, so the list can bring it into view above the keyboard: 0 is its top, 1 its end. */
 export function targetPosition(item: NotifyItem, target: Pick<AnswerTarget, 'at'>): number {
   return (target.at + 1) / Math.max(1, item.questions?.length ?? 1);
-}
-
-/** What was typed in the full approval's reply box, which goes with the answers, and how the card names it. */
-export function replyBesideAnswers(item: NotifyItem, picks: readonly string[], draft: Draft): { label: string; text: string } | null {
-  const text = draft.text.trim();
-  if (item.ui === 'ask' || !takesOwnWords(item) || !text) return null;
-  return { label: asksSeveral(item) ? 'Your reply goes with these answers' : picks[0] ? 'Your note goes with this answer' : 'Your reply', text };
 }
 
 /** The card's small line: "Approval · 3 questions". */

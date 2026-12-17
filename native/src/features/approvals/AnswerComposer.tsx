@@ -19,7 +19,7 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { askedTitle, replacedPick, targetLabel, type AnswerTarget } from './answerInPlace';
+import { askedTitle, targetLabel, type AnswerTarget } from './answerInPlace';
 import { useReplyUploads } from './ReplyUploads';
 import { useReplyVoice } from './ReplyVoice';
 
@@ -34,10 +34,8 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const { profile } = useDaemon();
   const reply = useApprovalReply(item);
   const text = boxText(reply.draft, target.box);
-  // Words of the person's own stand in place of a pick; an option's own words belong to it.
-  const replaces = replacedPick(item, target);
   const asked = target.box === 'reply' ? askedTitle(item) : undefined;
-  const voice = useReplyVoice(reply.card, target.box, replaces, asked);
+  const voice = useReplyVoice(reply.card, target.box, asked);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const uploads = useReplyUploads(reply.card, item.source.paneId);
@@ -52,14 +50,14 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
     onDone();
   };
   const keep = () => {
-    if (!dictating) setBoxText(reply.card, target.box, text, replaces, asked);
+    if (!dictating) setBoxText(reply.card, target.box, text, asked);
     close();
   };
   const ripple = { color: chat.border, borderless: true, radius: 22 };
   return (
     <View testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
       <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
-        <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target)}</Text>
+        <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item)}</Text>
         <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={close} style={styles.chipClose}>
           <Icon ios="xmark" android="close" size={13} color={colors.accentText} />
         </Pressable>
@@ -74,7 +72,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
         onChangeText={next => {
-          if (!dictating) setBoxText(reply.card, target.box, next, replaces, asked);
+          if (!dictating) setBoxText(reply.card, target.box, next, asked);
         }}
         editable={!dictating}
         multiline
@@ -100,7 +98,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
       {sheets.saved ? <VoiceSavedNotice /> : null}
       {voice.error ? <VoiceMessage testID="answer-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box, replaces, asked)} />
+      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box, asked)} />
       {uploads.pickError ? <Text testID="answer-attach-error" variant="footnote" tone="danger" onPress={uploads.clearPickError}>{uploads.pickError}</Text> : null}
     </View>
   );

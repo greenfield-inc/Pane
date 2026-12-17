@@ -8,7 +8,6 @@ import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText } from './notify';
-import { questionsAnswer } from '../../../shared/approvalReply';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { ConfigManager } from '../services/configManager';
@@ -292,52 +291,24 @@ describe('Notify across machines, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
-  it("says per card which saved machine takes words for each question, and sends each the answer it can read", async () => {
-    const pane = await startPane();
-    const questions = [{ title: 'Ship when?', choices: [{ label: 'Today' }] }, { title: 'Who tells customers?', choices: [{ label: 'Support' }] }];
-    const asks = (extra: Partial<NotifyItem>) => ({ ...question('q-1', 'Plan the release?', 1_000), ui: 'options' as const, questions, ...extra });
-    const saved = savedMachines({ current: stateOf('mac-studio', asks({ takesQuestionWords: true })), older: stateOf('parsa-devbox', asks({})) });
-    followSavedMachines(saved.machines);
-    await flush();
-
-    for (const id of ['current:q-1', 'older:q-1']) {
-      const item = pane.notify.snapshot().items.find(candidate => candidate.id === id)!;
-      await pane.notify.run({ type: 'answer', id, answer: questionsAnswer(item, ['Today', ''], ['', 'Sam'])! });
-    }
-    const [current, older] = saved.sent.map(([, sent]) => decodeBoundary(sent, boundary.object({ command: boundary.object({ answer: boundary.json }) })).command.answer);
-    expect(current).toEqual({ answers: [{ pick: 'Today' }, { words: 'Sam' }] });
-    expect(older).toEqual({ picks: ['Today', ''], text: 'Who tells customers? → Sam' });
-
-    // The answers a Pane from before this one reads (v2.4.282): a stale flag gets a refusal, never an answer without its words.
-    const v2_4_282 = boundary.union(
-      boundary.object({ picks: boundary.array(boundary.string), text: boundary.optional(boundary.string) }),
-      boundary.object({ choice: boundary.nonEmptyString, note: boundary.optional(boundary.string) }),
-      boundary.object({ approved: boundary.boolean, note: boundary.optional(boundary.string) }),
-      boundary.object({ text: boundary.string }),
-    );
-    expect(() => decodeBoundary(current, v2_4_282)).toThrow();
-    expect(decodeBoundary(older, v2_4_282)).toEqual(older);
-    pane.notify.dispose();
-  });
-
-  it('takes a pick and typed words from another device, and shows every device the same held answer', async () => {
+  it('takes a pick and typed words for each question from an older phone as one reply (D-653)', async () => {
     const host = await startPane();
     const call = host.registry.invoke<NotifyResult>('runpane:notify', [{
       ui: 'options', title: 'Plan the release?', questions: [{ title: 'Ship when?', choices: [{ label: 'Today' }, { label: 'Monday' }] }, { title: 'Who tells customers?', choices: [{ label: 'Support' }, { label: 'Nobody' }] }], caller: { cwd: '/repo/api' },
     }]);
     await flush();
     const [shared] = (await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items;
-    expect(shared.takesQuestionWords).toBe(true);
+    // No phone is offered words for each question since D-653; one from before still sends them for one release.
+    expect(shared).not.toHaveProperty('takesQuestionWords');
     // An Override and Autopilot's answer name no version, so they can't carry words for each question.
     for (const command of [{ type: 'override' }, { type: 'agent-answer', because: 'D-1' }]) {
       await expect(host.registry.invoke('notify:remote-command', [{ ...command, id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] } }, { device: 'iPhone' }])).rejects.toThrow();
     }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await host.registry.invoke('notify:remote-command', [{ type: 'answer', id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] }, version: 1 }, { device: 'iPhone' }]);
-    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0]).toMatchObject({ state: 'sent', answeredOn: 'iPhone', answerSummary: 'Monday · "Sam"' });
-    await vi.advanceTimersByTimeAsync(3_000);
     vi.useRealTimers();
-    expect(await call).toMatchObject({ answer: 'Monday · "Sam"', answers: ['Monday', 'Sam'] });
+    expect(await call).toMatchObject({ reply: 'Who tells customers? → Sam', picks: ['Monday', ''] });
+    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0]).toMatchObject({ state: 'answered', answeredOn: 'iPhone' });
     host.notify.dispose();
   });
 

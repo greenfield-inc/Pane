@@ -25,9 +25,8 @@ vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: true, target: 
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./ReplyUploads', () => ({}));
 vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
-vi.mock('./StrandedWords', () => ({ StrandedWords: 'StrandedWords' }));
 
-const { ElsewhereLines, QuestionsFooter, QuestionsPart, takesReply } = await import('./QuestionsPart');
+const { ElsewhereLines, QuestionsFooter, QuestionsPart, dictatesReply } = await import('./QuestionsPart');
 const { setBoxText, useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 /** The full approval's questions and its footer, drawn as they stand. */
@@ -48,13 +47,13 @@ const press = (item: NotifyItem, testID: string) => {
 
 it('holds the reply to an open question that was reworded, says so, and sends it once kept', () => {
   const asked: NotifyItem = { id: 'q1', ui: 'ask', title: 'Run it on staging?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
-  setBoxText('approval/host-1/q1', 'reply', 'Yes, go ahead', undefined, asked.title);
+  setBoxText('approval/host-1/q1', 'reply', 'Yes, go ahead', asked.title);
   expect(find(asked, 'answer-changed')).toBeUndefined();
 
   const reworded = { ...asked, title: 'Run it on production?', version: 2 };
   const line = find(reworded, 'answer-changed');
   expect(line && textOf(line)).toContain('The question changed after you wrote this');
-  expect(textOf(find(reworded, 'notify-own-0'))).toContain('Yes, go ahead');
+  expect(textOf(find(reworded, 'notify-reply-row'))).toContain('Yes, go ahead');
   press(reworded, 'notify-reply-send');
   expect(phone.sent).toBe(0);
   expect(phone.said[0]).toContain('The question changed after you wrote this');
@@ -72,9 +71,9 @@ it('says an agent’s prompt is only in its terminal now, once the agent stopped
 
 it('offers a reply to dictate into only where the approval has a reply box', () => {
   const asking: NotifyItem = { id: 'q-r', ui: 'options', title: 'Which colors?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Tokens' }, { label: 'New palette' }] };
-  expect(takesReply(asking)).toBe(true);
-  expect(takesReply({ ...asking, ui: 'ask' })).toBe(true);
-  expect(takesReply({ ...asking, optionsOnly: true })).toBe(false);
-  expect(takesReply({ ...asking, ui: 'secret' })).toBe(false);
-  expect(takesReply({ ...asking, state: 'answered' })).toBe(false);
+  expect(dictatesReply(asking)).toBe(true);
+  expect(dictatesReply({ ...asking, ui: 'ask' })).toBe(true);
+  expect(dictatesReply({ ...asking, optionsOnly: true })).toBe(false);
+  expect(dictatesReply({ ...asking, ui: 'secret' })).toBe(false);
+  expect(dictatesReply({ ...asking, state: 'answered' })).toBe(false);
 });
