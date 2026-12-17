@@ -271,7 +271,7 @@ export function HomeScreen() {
               : searching
                 ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." />
                 : group !== null && filter === 'all'
-                  ? <Empty testID="sessions-none-in-group" title="No Sessions in this group" message="Hold a Session in All and drag it onto this group’s tile." />
+                  ? null
                   : <Empty testID="sessions-none-here" title={filter === 'working' ? 'Nothing working' : 'No Sessions here'} message={filter === 'working' ? 'Sessions show here while their agents work.' : 'Sessions on this machine show here.'} />}
             renderItem={({ item: row }) => {
               const onCurrent = row.machineKey === currentKey && !row.stale;

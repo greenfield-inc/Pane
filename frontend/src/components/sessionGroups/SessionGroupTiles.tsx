@@ -11,6 +11,7 @@ import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../../utils/cn';
 import { GroupIcon } from './GroupIcon';
 
@@ -26,8 +27,7 @@ interface TileMenu { group: SessionGroup; x: number; y: number }
 export function SessionGroupTiles() {
   const groups = useSessionGroupsStore(state => state.groups);
   const chosen = useSessionGroupsStore(state => state.chosenGroupId);
-  const hintSeen = useSessionGroupsStore(state => state.hintSeen);
-  const { choose, openPage, dismissHint, reorder, assign, remove } = useSessionGroupsStore.getState();
+  const { choose, openPage, reorder, assign, remove } = useSessionGroupsStore.getState();
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const snapshot = useNotifyStore(state => state.snapshot);
   const machineScope = useSessionMachineScope();
@@ -80,8 +80,6 @@ export function SessionGroupTiles() {
     setMenu({ group, x: event.type === 'contextmenu' ? event.clientX : box.left, y: event.type === 'contextmenu' ? event.clientY : box.bottom + 4 });
   };
 
-  const firstRun = groups.length === 0;
-
   return (
     <div className="relative" data-testid="session-group-tiles">
       <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 pt-1 [scrollbar-width:none]" role="tablist" aria-label="Session Groups">
@@ -120,18 +118,13 @@ export function SessionGroupTiles() {
             <GroupIcon group={group} size={48} className="rounded-xl" />
           </Tile>
         ))}
-        <Tile label="New" selected={false} testId="session-group-new" onClick={() => { dismissHint(); openPage({ kind: 'edit', groupId: null }); }}>
-          <span className={cn(TILE, 'border border-dashed border-border-primary text-text-tertiary hover:text-text-primary')}><Plus className="h-5 w-5" /></span>
+        <Tile label="New" selected={false} testId="session-group-new" onClick={() => openPage({ kind: 'edit', groupId: null })}>
+          {/* The only explanation of groups, and only on hover (D-664): the sidebar itself says nothing. */}
+          <Tooltip content="New group: name it, give it an icon and instructions, then drag Sessions onto it." side="bottom">
+            <span className={cn(TILE, 'border border-dashed border-border-primary text-text-tertiary hover:text-text-primary')}><Plus className="h-5 w-5" /></span>
+          </Tooltip>
         </Tile>
       </div>
-      {firstRun && !hintSeen && (
-        // In the sidebar's flow, not over it: floating, it covered New and Loops and took their clicks.
-        <div role="note" className="mt-1.5 rounded-lg border border-border-primary bg-bg-tertiary px-3 py-2.5 text-[13px] leading-snug text-text-primary" data-testid="session-group-hint">
-          <p className="font-medium">Make your first group</p>
-          <p className="mt-0.5 opacity-90">Name it, give it an icon and instructions, then drag Sessions onto it. Groups are optional.</p>
-          <button type="button" onClick={dismissHint} className="mt-1.5 text-[12px] underline opacity-80 hover:opacity-100">Got it</button>
-        </div>
-      )}
       {error && <p role="alert" className="mt-1 text-xs text-status-error">{error} <button type="button" className="underline" onClick={() => setError(null)}>Dismiss</button></p>}
       <TerminalPopover visible={menu !== null} x={menu?.x ?? 0} y={menu?.y ?? 0} onClose={() => setMenu(null)} className="w-60">
         {menu && (

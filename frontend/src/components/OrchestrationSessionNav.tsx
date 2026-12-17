@@ -805,8 +805,8 @@ export function OrchestrationSessionNav({
             {actionError}
           </div>
         )}
-        {availability === 'ready' && activeSessions.length === 0 && (
-          <p className="px-4 py-1 text-[11px] text-text-muted">{chosenGroupId ? 'No Sessions in this group yet. Drag one onto its tile, or start one with New.' : 'Create a Session to keep intent and discussion together.'}</p>
+        {availability === 'ready' && activeSessions.length === 0 && !chosenGroupId && (
+          <p className="px-4 py-1 text-[11px] text-text-muted">Create a Session to keep intent and discussion together.</p>
         )}
         {activeSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>

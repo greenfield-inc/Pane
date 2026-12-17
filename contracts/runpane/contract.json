@@ -3150,9 +3150,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "sessionTimerResult"
@@ -3168,9 +3166,7 @@
       "mutates": true,
       "idempotent": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "sessionTimerResult"
@@ -3185,9 +3181,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "sessionTimerResult"
@@ -3202,9 +3196,7 @@
       ],
       "mutates": false,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupListResult"
@@ -3219,9 +3211,7 @@
       ],
       "mutates": false,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupResult"
@@ -3236,9 +3226,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupResult"
@@ -3253,9 +3241,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupResult"
@@ -3270,9 +3256,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupResult"
@@ -3287,9 +3271,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupListResult"
@@ -3304,9 +3286,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupResult"
@@ -3321,9 +3301,7 @@
       ],
       "mutates": true,
       "toolsets": [
-        "core",
-        "sessions",
-        "plugin"
+        "sessions"
       ],
       "jsonSchemas": [
         "groupResult"

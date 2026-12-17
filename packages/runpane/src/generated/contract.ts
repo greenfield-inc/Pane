@@ -3174,9 +3174,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "sessionTimerResult"
@@ -3192,9 +3190,7 @@ const CONTRACT_SECTION_11 = [
     "mutates": true,
     "idempotent": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "sessionTimerResult"
@@ -3209,9 +3205,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "sessionTimerResult"
@@ -3226,9 +3220,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": false,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupListResult"
@@ -3243,9 +3235,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": false,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupResult"
@@ -3260,9 +3250,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupResult"
@@ -3277,9 +3265,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupResult"
@@ -3294,9 +3280,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupResult"
@@ -3311,9 +3295,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupListResult"
@@ -3328,9 +3310,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupResult"
@@ -3345,9 +3325,7 @@ const CONTRACT_SECTION_11 = [
     ],
     "mutates": true,
     "toolsets": [
-      "core",
-      "sessions",
-      "plugin"
+      "sessions"
     ],
     "jsonSchemas": [
       "groupResult"

@@ -3,7 +3,6 @@ import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sess
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 
 const CHOSEN_KEY = 'pane.sessionGroups.chosen';
-const HINT_KEY = 'pane.sessionGroups.hintSeen';
 
 /** What the details sidebar and the edit page show; both draw in the main area. */
 type SessionGroupPage = { kind: 'details'; groupId: string } | { kind: 'edit'; groupId: string | null };
@@ -13,12 +12,10 @@ interface SessionGroupsState {
   loaded: boolean;
   /** This window's chosen group; null is All. Kept per window (sessionStorage), so two windows can show two groups. */
   chosenGroupId: string | null;
-  hintSeen: boolean;
   page: SessionGroupPage | null;
   error: string | null;
   load: () => Promise<void>;
   choose: (groupId: string | null) => void;
-  dismissHint: () => void;
   openPage: (page: SessionGroupPage | null) => void;
   create: (input: SessionGroupInput) => Promise<SessionGroup>;
   update: (groupId: string, input: SessionGroupInput) => Promise<SessionGroup>;
@@ -54,13 +51,11 @@ function writeStorage(storage: Storage | undefined, key: string, value: string |
 }
 
 const sessionStore = globalThis.window?.sessionStorage;
-const localStore = globalThis.window?.localStorage;
 
 export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
   groups: [],
   loaded: false,
   chosenGroupId: readStorage(sessionStore, CHOSEN_KEY),
-  hintSeen: readStorage(localStore, HINT_KEY) === '1',
   page: null,
   error: null,
 
@@ -86,11 +81,6 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     set(state => ({ chosenGroupId: groupId, page: state.page?.kind === 'details' && groupId ? { kind: 'details', groupId } : state.page }));
   },
 
-  dismissHint: () => {
-    writeStorage(localStore, HINT_KEY, '1');
-    set({ hintSeen: true });
-  },
-
   openPage: page => set({ page }),
 
   create: async input => {
@@ -98,7 +88,6 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     if (!groupsApi) throw new Error('Session Groups need a newer Pane on this computer.');
     const group = unwrap(await groupsApi.create(input), 'Pane could not make the group.');
     set(state => ({ groups: [...state.groups.filter(item => item.id !== group.id), group].sort((a, b) => a.position - b.position) }));
-    get().dismissHint();
     return group;
   },
 
