@@ -1196,7 +1196,19 @@
         "todos start",
         "todos stop",
         "todos snooze",
-        "todos wake"
+        "todos wake",
+        "sessions snooze",
+        "sessions wake",
+        "sessions send-later",
+        "groups",
+        "groups list",
+        "groups show",
+        "groups create",
+        "groups edit",
+        "groups delete",
+        "groups move",
+        "groups add",
+        "groups remove"
       ],
       "properties": {
         "default": {
@@ -1752,6 +1764,42 @@
           "$ref": "#/$defs/helpLines"
         },
         "pr list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions snooze": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions wake": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions send-later": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups create": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups edit": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups delete": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups move": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups add": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups remove": {
           "$ref": "#/$defs/helpLines"
         }
       },

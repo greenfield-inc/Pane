@@ -3143,6 +3143,194 @@
       "localControl": true
     },
     {
+      "name": "sessions snooze",
+      "summary": "Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.",
+      "usage": [
+        "runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "sessionTimerResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "sessions wake",
+      "summary": "Wake a snoozed Session now: it returns to the list and its wake-up message is sent.",
+      "usage": [
+        "runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "idempotent": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "sessionTimerResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "sessions send-later",
+      "summary": "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
+      "usage": [
+        "runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "sessionTimerResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups list",
+      "summary": "List the Session Groups, in tile order, with how many Sessions each has.",
+      "usage": [
+        "runpane groups list [--json] [--pane-dir <path>]"
+      ],
+      "mutates": false,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupListResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups show",
+      "summary": "Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.",
+      "usage": [
+        "runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]"
+      ],
+      "mutates": false,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups create",
+      "summary": "Make a Session Group: a tile above the Sessions list, on every computer.",
+      "usage": [
+        "runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups edit",
+      "summary": "Change a Session Group's name, description, icon, colour or instructions.",
+      "usage": [
+        "runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups delete",
+      "summary": "Delete a Session Group. Its Sessions stay, in no group.",
+      "usage": [
+        "runpane groups delete <group> [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups move",
+      "summary": "Move a Session Group's tile: before another group, or to a position (1 is first).",
+      "usage": [
+        "runpane groups move <group> (--before <group> | --position <n>) [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupListResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups add",
+      "summary": "Put Sessions in a Session Group, moving them out of any other group.",
+      "usage": [
+        "runpane groups add <group> <session>... [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupResult"
+      ],
+      "localControl": true
+    },
+    {
+      "name": "groups remove",
+      "summary": "Take Sessions out of their Session Group.",
+      "usage": [
+        "runpane groups remove <session>... [--json] [--pane-dir <path>]"
+      ],
+      "mutates": true,
+      "toolsets": [
+        "core",
+        "sessions",
+        "plugin"
+      ],
+      "jsonSchemas": [
+        "groupResult"
+      ],
+      "localControl": true
+    },
+    {
       "name": "pr watch",
       "summary": "Register durable GitHub PR monitoring for a Pane.",
       "usage": [
@@ -3976,7 +4164,7 @@
       {
         "name": "--message",
         "value": "<message>",
-        "description": "Commit message for panes commit."
+        "description": "Commit message for panes commit; the message for sessions snooze (sent when it wakes) and sessions send-later."
       },
       {
         "name": "--query",
@@ -4361,7 +4549,7 @@
       {
         "name": "--until",
         "value": "<time>",
-        "description": "todos snooze only: when to wake it, read in this machine's zone (2026-11-18T09:00, 2026-11-18, 2h, tomorrow, monday 14:30)."
+        "description": "todos snooze and sessions snooze: when to wake it. todos snooze reads it in this machine's zone (2026-11-18T09:00, 2026-11-18, 2h, tomorrow, monday 14:30); sessions snooze uses the snooze box's reader (4h, tomorrow, fri 2pm)."
       },
       {
         "name": "--todo",
@@ -4382,6 +4570,41 @@
         "name": "--expect-revision",
         "value": "<n>",
         "description": "sessions switch-profile only: refuse the switch if the Session's revision is no longer n."
+      },
+      {
+        "name": "--at",
+        "value": "<time>",
+        "description": "sessions send-later only: when to send the message, read like --until."
+      },
+      {
+        "name": "--description",
+        "value": "<text>",
+        "description": "groups create|edit only: one line about the group."
+      },
+      {
+        "name": "--icon",
+        "value": "<letter|emoji|path>",
+        "description": "groups create|edit only: a letter or two, an emoji, or the path of a PNG, JPG or SVG."
+      },
+      {
+        "name": "--color",
+        "value": "<#rrggbb>",
+        "description": "groups create|edit only: the tile's colour."
+      },
+      {
+        "name": "--instructions-file",
+        "value": "<path>",
+        "description": "groups create|edit only: a Markdown file with the group's instructions; - reads stdin."
+      },
+      {
+        "name": "--before",
+        "value": "<group>",
+        "description": "groups move only: put the group just before this one."
+      },
+      {
+        "name": "--position",
+        "value": "<n>",
+        "description": "groups move only: put the group at this place, 1 being first."
       }
     ],
     "localBoolean": [
@@ -4580,6 +4803,10 @@
       {
         "name": "--new-conversation",
         "description": "sessions switch-profile only: agree to a switch that starts a new conversation (another agent, or between Codex profiles), given the old transcript."
+      },
+      {
+        "name": "--instructions",
+        "description": "groups show only: print the group's instructions in full."
       }
     ]
   },
@@ -4647,6 +4874,17 @@
         "  runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]",
         "  runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]",
         "  runpane sessions pause|resume --session <id|name> [--json] [--pane-dir <path>]",
+        "  runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]",
+        "  runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]",
+        "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]",
+        "  runpane groups list [--json] [--pane-dir <path>]",
+        "  runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]",
+        "  runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
+        "  runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
+        "  runpane groups delete <group> [--json] [--pane-dir <path>]",
+        "  runpane groups move <group> (--before <group> | --position <n>) [--json] [--pane-dir <path>]",
+        "  runpane groups add <group> <session>... [--json] [--pane-dir <path>]",
+        "  runpane groups remove <session>... [--json] [--pane-dir <path>]",
         "  runpane sessions set-agent --session <id|name> --agent <codex|claude|cursor|opencode|pi|agy> [--json] [--pane-dir <path>]",
         "  runpane sessions switch-profile --session <id|name> --profile <ref> [--variant <name>] [--agent <claude|codex>] [--new-conversation] [--expect-revision <n>] [--json] [--pane-dir <path>]",
         "  runpane sessions reload-profile --session <id|name> [--json] [--pane-dir <path>]",
@@ -6065,7 +6303,7 @@
       ],
       "sessions": [
         "Usage:",
-        "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume> [options]",
+        "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later> [options]",
         "",
         "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
       ],
@@ -7707,6 +7945,212 @@
         "",
         "Example:",
         "  runpane messages wait M-12 --timeout 30m --json"
+      ],
+      "sessions snooze": [
+        "Usage:",
+        "  runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]",
+        "",
+        "Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.",
+        "The Session leaves the list for the Snoozed section until the time, when the computer that runs it wakes it and types the message, if any, into its agent (starting the agent first when it is down). A question from the Session or a worker's report wakes it early, for good; its message still goes. Snoozing a snoozed Session changes its time and message. The reply states the exact time chosen.",
+        "",
+        "Rules:",
+        "  - Snooze a Session only when the person asks you to.",
+        "  - Text Pane can't read is refused with ERR_RUNPANE_TIME_UNREAD and changes nothing.",
+        "",
+        "Options:",
+        "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+        "  --until <time>                 When to wake it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
+        "  --message <text>               What to send the Session's agent when it wakes.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane sessions snooze --session \"Price sync\" --until \"in 2 days\" --message \"Check the nightly run\" --json"
+      ],
+      "sessions wake": [
+        "Usage:",
+        "  runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]",
+        "",
+        "Wake a snoozed Session now: it returns to the list and its wake-up message is sent.",
+        "Ends the snooze as its time arriving would. A Session that is not snoozed is left as it is.",
+        "",
+        "Options:",
+        "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane sessions wake --session \"Price sync\" --json"
+      ],
+      "sessions send-later": [
+        "Usage:",
+        "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]",
+        "",
+        "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
+        "At the time, the computer that runs the Session types the message into its agent, starting it first when it is down. If the agent is busy then, Pane keeps trying every 30 seconds. Change or cancel it from the Session's clock in Pane.",
+        "",
+        "Options:",
+        "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+        "  --at <time>                    When to send it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
+        "  --message <text>               The message to send.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane sessions send-later --session \"Docs\" --at \"fri 2pm\" --message \"Post the weekly summary\" --json"
+      ],
+      "groups list": [
+        "Usage:",
+        "  runpane groups list [--json] [--pane-dir <path>]",
+        "",
+        "List the Session Groups, in tile order, with how many Sessions each has.",
+        "Session Groups are the tiles above the Sessions list. The same groups are on every computer.",
+        "",
+        "Options:",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups list --json"
+      ],
+      "groups show": [
+        "Usage:",
+        "  runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]",
+        "",
+        "Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.",
+        "Each Session's agent in the group reads its instructions when it starts.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --instructions                 Print the group's instructions in full.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups show Storefront --instructions"
+      ],
+      "groups create": [
+        "Usage:",
+        "  runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
+        "",
+        "Make a Session Group: a tile above the Sessions list, on every computer.",
+        "The icon is a letter or two on the group's colour (the default, from the name), an emoji, or an image file (PNG, JPG or SVG), cropped to a square and shrunk to 256 px. The instructions are Markdown each Session's agent in the group reads when it starts.",
+        "",
+        "Rules:",
+        "  - Make or change groups only when the person asks you to.",
+        "",
+        "Options:",
+        "  --name <name>                  The group's name.",
+        "  --description <text>           One line about the group.",
+        "  --icon <letter|emoji|path>     A letter or two, an emoji, or the path of a PNG, JPG or SVG.",
+        "  --color <#rrggbb>              The tile's colour.",
+        "  --instructions-file <path>     A Markdown file with the group's instructions; - reads them from stdin.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups create --name Storefront --description \"Our online shop\" --icon ./storefront.png --instructions-file ./storefront.md --json"
+      ],
+      "groups edit": [
+        "Usage:",
+        "  runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
+        "",
+        "Change a Session Group's name, description, icon, colour or instructions.",
+        "Only what you pass changes. An empty --description removes it.",
+        "",
+        "Rules:",
+        "  - Make or change groups only when the person asks you to.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --name <name>                  A new name.",
+        "  --description <text>           One line about the group.",
+        "  --icon <letter|emoji|path>     A letter or two, an emoji, or the path of a PNG, JPG or SVG.",
+        "  --color <#rrggbb>              The tile's colour.",
+        "  --instructions-file <path>     A Markdown file with the group's instructions; - reads them from stdin.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups edit Storefront --icon 🏡 --json"
+      ],
+      "groups delete": [
+        "Usage:",
+        "  runpane groups delete <group> [--json] [--pane-dir <path>]",
+        "",
+        "Delete a Session Group. Its Sessions stay, in no group.",
+        "Deletes it on every computer.",
+        "",
+        "Rules:",
+        "  - Delete a group only when the person asks you to.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups delete Support --json"
+      ],
+      "groups move": [
+        "Usage:",
+        "  runpane groups move <group> (--before <group> | --position <n>) [--json] [--pane-dir <path>]",
+        "",
+        "Move a Session Group's tile: before another group, or to a position (1 is first).",
+        "The order is the same on every computer.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --before <group>               Put it just before this group.",
+        "  --position <n>                 Put it at this place, 1 being first.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups move Support --position 1 --json"
+      ],
+      "groups add": [
+        "Usage:",
+        "  runpane groups add <group> <session>... [--json] [--pane-dir <path>]",
+        "",
+        "Put Sessions in a Session Group, moving them out of any other group.",
+        "A Session is in one group at most. Each Session is an id or exact name.",
+        "",
+        "Rules:",
+        "  - Regroup Sessions only when the person asks you to.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  <session>...                   One or more Sessions, as ids or exact names.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups add Storefront \"Price sync\" \"Checkout latency fix\" --json"
+      ],
+      "groups remove": [
+        "Usage:",
+        "  runpane groups remove <session>... [--json] [--pane-dir <path>]",
+        "",
+        "Take Sessions out of their Session Group.",
+        "The Sessions stay; they are just in no group.",
+        "",
+        "Rules:",
+        "  - Regroup Sessions only when the person asks you to.",
+        "",
+        "Options:",
+        "  <session>...                   One or more Sessions, as ids or exact names.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups remove \"Price sync\" --json"
+      ],
+      "groups": [
+        "Usage:",
+        "  runpane groups <list|show|create|edit|delete|move|add|remove> [options]",
+        "",
+        "Session Groups are the tiles above the Sessions list: named sets of Sessions, with an icon and instructions each Session's agent reads at start. The same groups are on every computer."
       ]
     },
     "pip": {
@@ -9087,7 +9531,7 @@
       ],
       "sessions": [
         "Usage:",
-        "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume> [options]",
+        "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later> [options]",
         "",
         "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
       ],
@@ -10508,6 +10952,212 @@
         "",
         "Example:",
         "  python -m runpane messages wait M-12 --timeout 30m --json"
+      ],
+      "sessions snooze": [
+        "Usage:",
+        "  python -m runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]",
+        "",
+        "Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.",
+        "The Session leaves the list for the Snoozed section until the time, when the computer that runs it wakes it and types the message, if any, into its agent (starting the agent first when it is down). A question from the Session or a worker's report wakes it early, for good; its message still goes. Snoozing a snoozed Session changes its time and message. The reply states the exact time chosen.",
+        "",
+        "Rules:",
+        "  - Snooze a Session only when the person asks you to.",
+        "  - Text Pane can't read is refused with ERR_RUNPANE_TIME_UNREAD and changes nothing.",
+        "",
+        "Options:",
+        "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+        "  --until <time>                 When to wake it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
+        "  --message <text>               What to send the Session's agent when it wakes.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane sessions snooze --session \"Price sync\" --until \"in 2 days\" --message \"Check the nightly run\" --json"
+      ],
+      "sessions wake": [
+        "Usage:",
+        "  python -m runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]",
+        "",
+        "Wake a snoozed Session now: it returns to the list and its wake-up message is sent.",
+        "Ends the snooze as its time arriving would. A Session that is not snoozed is left as it is.",
+        "",
+        "Options:",
+        "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane sessions wake --session \"Price sync\" --json"
+      ],
+      "sessions send-later": [
+        "Usage:",
+        "  python -m runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]",
+        "",
+        "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
+        "At the time, the computer that runs the Session types the message into its agent, starting it first when it is down. If the agent is busy then, Pane keeps trying every 30 seconds. Change or cancel it from the Session's clock in Pane.",
+        "",
+        "Options:",
+        "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+        "  --at <time>                    When to send it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
+        "  --message <text>               The message to send.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane sessions send-later --session \"Docs\" --at \"fri 2pm\" --message \"Post the weekly summary\" --json"
+      ],
+      "groups list": [
+        "Usage:",
+        "  python -m runpane groups list [--json] [--pane-dir <path>]",
+        "",
+        "List the Session Groups, in tile order, with how many Sessions each has.",
+        "Session Groups are the tiles above the Sessions list. The same groups are on every computer.",
+        "",
+        "Options:",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups list --json"
+      ],
+      "groups show": [
+        "Usage:",
+        "  python -m runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]",
+        "",
+        "Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.",
+        "Each Session's agent in the group reads its instructions when it starts.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --instructions                 Print the group's instructions in full.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups show Storefront --instructions"
+      ],
+      "groups create": [
+        "Usage:",
+        "  python -m runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
+        "",
+        "Make a Session Group: a tile above the Sessions list, on every computer.",
+        "The icon is a letter or two on the group's colour (the default, from the name), an emoji, or an image file (PNG, JPG or SVG), cropped to a square and shrunk to 256 px. The instructions are Markdown each Session's agent in the group reads when it starts.",
+        "",
+        "Rules:",
+        "  - Make or change groups only when the person asks you to.",
+        "",
+        "Options:",
+        "  --name <name>                  The group's name.",
+        "  --description <text>           One line about the group.",
+        "  --icon <letter|emoji|path>     A letter or two, an emoji, or the path of a PNG, JPG or SVG.",
+        "  --color <#rrggbb>              The tile's colour.",
+        "  --instructions-file <path>     A Markdown file with the group's instructions; - reads them from stdin.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups create --name Storefront --description \"Our online shop\" --icon ./storefront.png --instructions-file ./storefront.md --json"
+      ],
+      "groups edit": [
+        "Usage:",
+        "  python -m runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
+        "",
+        "Change a Session Group's name, description, icon, colour or instructions.",
+        "Only what you pass changes. An empty --description removes it.",
+        "",
+        "Rules:",
+        "  - Make or change groups only when the person asks you to.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --name <name>                  A new name.",
+        "  --description <text>           One line about the group.",
+        "  --icon <letter|emoji|path>     A letter or two, an emoji, or the path of a PNG, JPG or SVG.",
+        "  --color <#rrggbb>              The tile's colour.",
+        "  --instructions-file <path>     A Markdown file with the group's instructions; - reads them from stdin.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups edit Storefront --icon 🏡 --json"
+      ],
+      "groups delete": [
+        "Usage:",
+        "  python -m runpane groups delete <group> [--json] [--pane-dir <path>]",
+        "",
+        "Delete a Session Group. Its Sessions stay, in no group.",
+        "Deletes it on every computer.",
+        "",
+        "Rules:",
+        "  - Delete a group only when the person asks you to.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups delete Support --json"
+      ],
+      "groups move": [
+        "Usage:",
+        "  python -m runpane groups move <group> (--before <group> | --position <n>) [--json] [--pane-dir <path>]",
+        "",
+        "Move a Session Group's tile: before another group, or to a position (1 is first).",
+        "The order is the same on every computer.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  --before <group>               Put it just before this group.",
+        "  --position <n>                 Put it at this place, 1 being first.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups move Support --position 1 --json"
+      ],
+      "groups add": [
+        "Usage:",
+        "  python -m runpane groups add <group> <session>... [--json] [--pane-dir <path>]",
+        "",
+        "Put Sessions in a Session Group, moving them out of any other group.",
+        "A Session is in one group at most. Each Session is an id or exact name.",
+        "",
+        "Rules:",
+        "  - Regroup Sessions only when the person asks you to.",
+        "",
+        "Options:",
+        "  <group>                        The group, as its name or id. Find it with `runpane groups list`.",
+        "  <session>...                   One or more Sessions, as ids or exact names.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups add Storefront \"Price sync\" \"Checkout latency fix\" --json"
+      ],
+      "groups remove": [
+        "Usage:",
+        "  python -m runpane groups remove <session>... [--json] [--pane-dir <path>]",
+        "",
+        "Take Sessions out of their Session Group.",
+        "The Sessions stay; they are just in no group.",
+        "",
+        "Rules:",
+        "  - Regroup Sessions only when the person asks you to.",
+        "",
+        "Options:",
+        "  <session>...                   One or more Sessions, as ids or exact names.",
+        "  --json                         Print machine-readable output.",
+        "  --pane-dir <path>              Connect to a specific Pane data directory.",
+        "",
+        "Example:",
+        "  runpane groups remove \"Price sync\" --json"
+      ],
+      "groups": [
+        "Usage:",
+        "  python -m runpane groups <list|show|create|edit|delete|move|add|remove> [options]",
+        "",
+        "Session Groups are the tiles above the Sessions list: named sets of Sessions, with an icon and instructions each Session's agent reads at start. The same groups are on every computer."
       ]
     }
   },
@@ -10729,7 +11379,9 @@
       "`runpane pr watch`: Register durable GitHub PR monitoring for a Pane.",
       "`runpane pr unwatch`: Remove a Pane’s explicit PR registration.",
       "`runpane pr list`: List PR registrations and stopped watches.",
-      "`runpane autopilot status|waiting|stack` read Autopilot (experimental): its switch, run and stack, and its queue: every approval or question waiting on the person on every machine it can reach, grouped by Session, plus `offline` and `cantSee` machines. `runpane autopilot stack push (--item <id>|--file <path>|--url <url>|--session <id|name>) [--title <text>] [--note <text>] [--tab <path-or-url>]... [--next]` puts one entry on its stack; relative paths resolve against the caller's directory, and a new entry never replaces the one on screen. `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text <text>) [--note <text>] --because <why>`, `runpane autopilot close <id> --reason <why>` and `runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> [--context <text>] [--choices <json>] [--suggestions <json>] [--links <json>]` act on an item, on the machine that holds it, recorded \"by Autopilot\" on every device; the person can Override an answer and reopen a close. Only Autopilot may run them (`AUTOPILOT_ONLY`), and they refuse a permission prompt with `AUTOPILOT_CANNOT_ANSWER`. An item someone else already answered is refused with who did."
+      "`runpane autopilot status|waiting|stack` read Autopilot (experimental): its switch, run and stack, and its queue: every approval or question waiting on the person on every machine it can reach, grouped by Session, plus `offline` and `cantSee` machines. `runpane autopilot stack push (--item <id>|--file <path>|--url <url>|--session <id|name>) [--title <text>] [--note <text>] [--tab <path-or-url>]... [--next]` puts one entry on its stack; relative paths resolve against the caller's directory, and a new entry never replaces the one on screen. `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text <text>) [--note <text>] --because <why>`, `runpane autopilot close <id> --reason <why>` and `runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> [--context <text>] [--choices <json>] [--suggestions <json>] [--links <json>]` act on an item, on the machine that holds it, recorded \"by Autopilot\" on every device; the person can Override an answer and reopen a close. Only Autopilot may run them (`AUTOPILOT_ONLY`), and they refuse a permission prompt with `AUTOPILOT_CANNOT_ANSWER`. An item someone else already answered is refused with who did.",
+      "`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.",
+      "`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer."
     ],
     "wrapperFlagNote": "The top-level `runpane --version` form prints the wrapper version. The install subcommand form `runpane install --version vX.Y.Z` selects a Pane release.",
     "localControlFlagNote": "`runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.",
@@ -24800,6 +25452,163 @@
           "type": "string"
         }
       }
+    },
+    "sessionTimerResult": {
+      "type": "object",
+      "required": [
+        "ok",
+        "sessionId",
+        "sessionName",
+        "message",
+        "nextCommand"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sessionName": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "description": "The exact moment chosen, ISO 8601."
+        },
+        "reading": {
+          "type": "string",
+          "description": "What Pane understood: Tomorrow, In 2 days."
+        },
+        "laterId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "nextCommand": {
+          "type": "string"
+        }
+      }
+    },
+    "groupResult": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "group": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "icon",
+            "color",
+            "position"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "icon": {
+              "type": "object",
+              "description": "{ kind: letter, letter } | { kind: emoji, emoji } | { kind: image, dataUrl }."
+            },
+            "color": {
+              "type": "string"
+            },
+            "instructions": {
+              "type": "string"
+            },
+            "position": {
+              "type": "number"
+            },
+            "sessionCount": {
+              "type": "number",
+              "description": "Live Sessions in the group."
+            }
+          }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "groupListResult": {
+      "type": "object",
+      "required": [
+        "ok",
+        "groups"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "icon",
+              "color",
+              "position"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "icon": {
+                "type": "object",
+                "description": "{ kind: letter, letter } | { kind: emoji, emoji } | { kind: image, dataUrl }."
+              },
+              "color": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "position": {
+                "type": "number"
+              },
+              "sessionCount": {
+                "type": "number",
+                "description": "Live Sessions in the group."
+              }
+            }
+          }
+        }
+      }
     }
   },
   "agentContext": {
@@ -34255,6 +35064,470 @@
         ],
         "notes": [
           "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        ]
+      },
+      "sessions snooze": {
+        "name": "sessions snooze",
+        "summary": "Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.",
+        "details": "The Session leaves the list for the Snoozed section until the time, when the computer that runs it wakes it and types the message, if any, into its agent (starting the agent first when it is down). A question from the Session or a worker's report wakes it early, for good; its message still goes. Snoozing a snoozed Session changes its time and message. The reply states the exact time chosen.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "--session",
+            "value": "<id|name>",
+            "required": false,
+            "description": "The Session, as an id or exact name. Inside a Session's tab it defaults to that Session."
+          },
+          {
+            "name": "--until",
+            "value": "<time>",
+            "required": true,
+            "description": "When to wake it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away."
+          },
+          {
+            "name": "--message",
+            "value": "<text>",
+            "required": false,
+            "description": "What to send the Session's agent when it wakes."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane sessions snooze --session \"Price sync\" --until \"in 2 days\" --message \"Check the nightly run\" --json"
+        ],
+        "jsonSchemas": [
+          "sessionTimerResult"
+        ],
+        "notes": [
+          "Snooze a Session only when the person asks you to.",
+          "Text Pane can't read is refused with ERR_RUNPANE_TIME_UNREAD and changes nothing."
+        ]
+      },
+      "sessions wake": {
+        "name": "sessions wake",
+        "summary": "Wake a snoozed Session now: it returns to the list and its wake-up message is sent.",
+        "details": "Ends the snooze as its time arriving would. A Session that is not snoozed is left as it is.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "--session",
+            "value": "<id|name>",
+            "required": false,
+            "description": "The Session, as an id or exact name. Inside a Session's tab it defaults to that Session."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane sessions wake --session \"Price sync\" --json"
+        ],
+        "jsonSchemas": [
+          "sessionTimerResult"
+        ],
+        "notes": []
+      },
+      "sessions send-later": {
+        "name": "sessions send-later",
+        "summary": "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
+        "details": "At the time, the computer that runs the Session types the message into its agent, starting it first when it is down. If the agent is busy then, Pane keeps trying every 30 seconds. Change or cancel it from the Session's clock in Pane.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "--session",
+            "value": "<id|name>",
+            "required": false,
+            "description": "The Session, as an id or exact name. Inside a Session's tab it defaults to that Session."
+          },
+          {
+            "name": "--at",
+            "value": "<time>",
+            "required": true,
+            "description": "When to send it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away."
+          },
+          {
+            "name": "--message",
+            "value": "<text>",
+            "required": true,
+            "description": "The message to send."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane sessions send-later --session \"Docs\" --at \"fri 2pm\" --message \"Post the weekly summary\" --json"
+        ],
+        "jsonSchemas": [
+          "sessionTimerResult"
+        ],
+        "notes": []
+      },
+      "groups list": {
+        "name": "groups list",
+        "summary": "List the Session Groups, in tile order, with how many Sessions each has.",
+        "details": "Session Groups are the tiles above the Sessions list. The same groups are on every computer.",
+        "requiresPaneDaemon": true,
+        "mutates": false,
+        "arguments": [
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups list --json"
+        ],
+        "jsonSchemas": [
+          "groupListResult"
+        ],
+        "notes": []
+      },
+      "groups show": {
+        "name": "groups show",
+        "summary": "Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.",
+        "details": "Each Session's agent in the group reads its instructions when it starts.",
+        "requiresPaneDaemon": true,
+        "mutates": false,
+        "arguments": [
+          {
+            "name": "<group>",
+            "required": true,
+            "description": "The group, as its name or id. Find it with `runpane groups list`."
+          },
+          {
+            "name": "--instructions",
+            "required": false,
+            "description": "Print the group's instructions in full."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups show Storefront --instructions"
+        ],
+        "jsonSchemas": [
+          "groupResult"
+        ],
+        "notes": []
+      },
+      "groups create": {
+        "name": "groups create",
+        "summary": "Make a Session Group: a tile above the Sessions list, on every computer.",
+        "details": "The icon is a letter or two on the group's colour (the default, from the name), an emoji, or an image file (PNG, JPG or SVG), cropped to a square and shrunk to 256 px. The instructions are Markdown each Session's agent in the group reads when it starts.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "--name",
+            "value": "<name>",
+            "required": true,
+            "description": "The group's name."
+          },
+          {
+            "name": "--description",
+            "value": "<text>",
+            "required": false,
+            "description": "One line about the group."
+          },
+          {
+            "name": "--icon",
+            "value": "<letter|emoji|path>",
+            "required": false,
+            "description": "A letter or two, an emoji, or the path of a PNG, JPG or SVG."
+          },
+          {
+            "name": "--color",
+            "value": "<#rrggbb>",
+            "required": false,
+            "description": "The tile's colour."
+          },
+          {
+            "name": "--instructions-file",
+            "value": "<path>",
+            "required": false,
+            "description": "A Markdown file with the group's instructions; - reads them from stdin."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups create --name Storefront --description \"Our online shop\" --icon ./storefront.png --instructions-file ./storefront.md --json"
+        ],
+        "jsonSchemas": [
+          "groupResult"
+        ],
+        "notes": [
+          "Make or change groups only when the person asks you to."
+        ]
+      },
+      "groups edit": {
+        "name": "groups edit",
+        "summary": "Change a Session Group's name, description, icon, colour or instructions.",
+        "details": "Only what you pass changes. An empty --description removes it.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "<group>",
+            "required": true,
+            "description": "The group, as its name or id. Find it with `runpane groups list`."
+          },
+          {
+            "name": "--name",
+            "value": "<name>",
+            "required": false,
+            "description": "A new name."
+          },
+          {
+            "name": "--description",
+            "value": "<text>",
+            "required": false,
+            "description": "One line about the group."
+          },
+          {
+            "name": "--icon",
+            "value": "<letter|emoji|path>",
+            "required": false,
+            "description": "A letter or two, an emoji, or the path of a PNG, JPG or SVG."
+          },
+          {
+            "name": "--color",
+            "value": "<#rrggbb>",
+            "required": false,
+            "description": "The tile's colour."
+          },
+          {
+            "name": "--instructions-file",
+            "value": "<path>",
+            "required": false,
+            "description": "A Markdown file with the group's instructions; - reads them from stdin."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups edit Storefront --icon 🏡 --json"
+        ],
+        "jsonSchemas": [
+          "groupResult"
+        ],
+        "notes": [
+          "Make or change groups only when the person asks you to."
+        ]
+      },
+      "groups delete": {
+        "name": "groups delete",
+        "summary": "Delete a Session Group. Its Sessions stay, in no group.",
+        "details": "Deletes it on every computer.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "<group>",
+            "required": true,
+            "description": "The group, as its name or id. Find it with `runpane groups list`."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups delete Support --json"
+        ],
+        "jsonSchemas": [
+          "groupResult"
+        ],
+        "notes": [
+          "Delete a group only when the person asks you to."
+        ]
+      },
+      "groups move": {
+        "name": "groups move",
+        "summary": "Move a Session Group's tile: before another group, or to a position (1 is first).",
+        "details": "The order is the same on every computer.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "<group>",
+            "required": true,
+            "description": "The group, as its name or id. Find it with `runpane groups list`."
+          },
+          {
+            "name": "--before",
+            "value": "<group>",
+            "required": false,
+            "description": "Put it just before this group."
+          },
+          {
+            "name": "--position",
+            "value": "<n>",
+            "required": false,
+            "description": "Put it at this place, 1 being first."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups move Support --position 1 --json"
+        ],
+        "jsonSchemas": [
+          "groupListResult"
+        ],
+        "notes": []
+      },
+      "groups add": {
+        "name": "groups add",
+        "summary": "Put Sessions in a Session Group, moving them out of any other group.",
+        "details": "A Session is in one group at most. Each Session is an id or exact name.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "<group>",
+            "required": true,
+            "description": "The group, as its name or id. Find it with `runpane groups list`."
+          },
+          {
+            "name": "<session>...",
+            "required": true,
+            "description": "One or more Sessions, as ids or exact names."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups add Storefront \"Price sync\" \"Checkout latency fix\" --json"
+        ],
+        "jsonSchemas": [
+          "groupResult"
+        ],
+        "notes": [
+          "Regroup Sessions only when the person asks you to."
+        ]
+      },
+      "groups remove": {
+        "name": "groups remove",
+        "summary": "Take Sessions out of their Session Group.",
+        "details": "The Sessions stay; they are just in no group.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "<session>...",
+            "required": true,
+            "description": "One or more Sessions, as ids or exact names."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane groups remove \"Price sync\" --json"
+        ],
+        "jsonSchemas": [
+          "groupResult"
+        ],
+        "notes": [
+          "Regroup Sessions only when the person asks you to."
         ]
       }
     },
