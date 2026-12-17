@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { ChevronDown, ChevronRight, MessageSquare, Sun } from 'lucide-react';
+import { ChevronDown, ChevronRight, MessageSquare, Moon, Sun } from 'lucide-react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import { sessionWhenExact, sessionWhenShort } from '../../../../shared/utils/sessionWhen';
 import { shownHostId, useConfigStore } from '../../stores/configStore';
@@ -68,8 +68,11 @@ export function SnoozedSection({ sessions, onOpen, onContextMenu }: SnoozedSecti
                 aria-label={`Open Session ${session.name}, snoozed until ${sessionWhenExact(until, now)}`}
                 onClick={() => onOpen(session.id)}
                 onContextMenu={event => onContextMenu(event, session)}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left focus:outline-none"
+                className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 pl-1 pr-2 text-left focus:outline-none"
               >
+                {/* Lines up with the Session rows above: the chevron column, then the row's mark. */}
+                <span className="w-4 flex-shrink-0" aria-hidden="true" />
+                <Moon className="h-3 w-3 flex-shrink-0 text-text-tertiary" aria-hidden="true" />
                 <SessionName name={session.name} session={session} />
                 <span className="ml-auto flex flex-shrink-0 items-center gap-1 text-[12px] tabular-nums text-text-tertiary">
                   {hasMessage && (

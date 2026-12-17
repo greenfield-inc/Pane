@@ -6,6 +6,7 @@ import { sessionWhenExact, sessionWhenIn } from '../../../../shared/utils/sessio
 import { navigateToLoops } from '../../stores/loopsStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Tooltip } from '../ui/Tooltip';
+import { cn } from '../../utils/cn';
 import { useSnoozeBox } from './SnoozeBox';
 
 /** Something that will reach the Session at a time: its loop, a message sent later, or its Claude agent checking back. */
@@ -24,12 +25,12 @@ function sessionTimers(session: OrchestrationSessionSummary, loop: Loop | undefi
 }
 
 /** The grey alarm clock after a Session's name while something will reach it at a time; hover for what and when. */
-export function SessionClock({ session, loop }: { session: OrchestrationSessionSummary; loop: Loop | undefined }) {
+export function SessionClock({ session, loop, className }: { session: OrchestrationSessionSummary; loop: Loop | undefined; className?: string }) {
   const timers = sessionTimers(session, loop);
   if (timers.length === 0) return null;
   return (
     <Tooltip content={<ClockCard session={session} timers={timers} />} side="bottom" interactive>
-      <span className="inline-flex h-4 w-4 flex-shrink-0 items-center justify-center text-text-tertiary" data-testid="session-clock" aria-label={`Next: ${timers[0].kind === 'loop' ? 'loop run' : timers[0].kind === 'later' ? 'message' : 'check-back'} ${sessionWhenExact(timers[0].at, Date.now())}`}>
+      <span className={cn('inline-flex h-4 w-4 flex-shrink-0 items-center justify-center text-text-tertiary', className)} data-testid="session-clock" aria-label={`Next: ${timers[0].kind === 'loop' ? 'loop run' : timers[0].kind === 'later' ? 'message' : 'check-back'} ${sessionWhenExact(timers[0].at, Date.now())}`}>
         <AlarmClock className="h-3.5 w-3.5" aria-hidden="true" />
       </span>
     </Tooltip>

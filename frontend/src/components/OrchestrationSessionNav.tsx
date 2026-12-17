@@ -602,6 +602,8 @@ export function OrchestrationSessionNav({
           )}>
             {/* Profiles on: the row's trailing spinner sits under this slot, so the slot shows it again to hover.
                 The row's own spinner already announces the status, so this copy is decorative (T-163). */}
+            {/* The clock again, so its hover card stays reachable while this slot covers the row's right side. */}
+            <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} className="mr-1" />
             {profiles && <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} className="mr-1.5" decorative />}
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
             <button
