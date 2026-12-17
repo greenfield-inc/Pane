@@ -242,8 +242,16 @@ export function useLiveBox(card: string): ReplyBoxName | null {
 
 /** The approval's recording, whichever of its boxes it is in; with none, a new one goes into its reply box. */
 export function useApprovalVoice(card: string, asked?: string): Voice {
-  const { voice, target } = useVoiceContext();
+  const { voice, target, holds } = useVoiceContext();
   const own = useReplyVoice(card, useLiveBox(card) ?? 'reply', undefined, asked);
-  // A recording in another of its boxes that failed still says why here.
-  return target?.card === card ? { ...own, error: voice.error } : own;
+  // Only an approval on screen, or under its open file, starts one: the deck keeps its neighbours mounted out of sight.
+  const shown = () => holds.has(card);
+  return {
+    ...own,
+    // A recording in another of its boxes that failed still says why here.
+    error: target?.card === card ? voice.error : own.error,
+    start: (mode, confirmMs) => (shown() ? own.start(mode, confirmMs) : Promise.resolve(null)),
+    toggle: () => { if (shown()) own.toggle(); },
+    hold: () => { if (shown()) own.hold(); },
+  };
 }

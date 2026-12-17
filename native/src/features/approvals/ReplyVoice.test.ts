@@ -386,3 +386,27 @@ it('ends the recording when the screen holds another approval, and puts the word
   react.unmount(screen);
   card.leave();
 });
+
+it('starts a recording only for the approval on screen, not one parked beside it', async () => {
+  const card = mount('reply');
+  const screen = react.create();
+  let shown = 'approval/host-1/q-other';
+  const showScreen = () => react.render(screen, () => useHeldVoice(shown));
+  showScreen();
+  const bar = react.create();
+  const parked = () => react.render(bar, () => useApprovalVoice(reply().card));
+  // Next has moved the deck on; this approval's mic is still mounted, out of sight.
+  await parked().start();
+  parked().toggle();
+  expect(card.now.card.phase).toBe('idle');
+  // Back on screen, the same mic records.
+  shown = reply().card;
+  showScreen();
+  parked().toggle();
+  await card.until('listening');
+  parked().cancel();
+  await card.until('idle');
+  react.unmount(bar);
+  react.unmount(screen);
+  card.leave();
+});
