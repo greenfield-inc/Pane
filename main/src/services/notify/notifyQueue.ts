@@ -234,11 +234,6 @@ export interface NotifyQueueEnvironment {
   inUse?: () => boolean;
   /** Where "Show cards on" leaves this machine. Absent: whichever computer is in use. */
   cardsOn?: () => NotifyCardsOnStatus;
-  /**
-   * A screen reader runs. The shelf never takes focus, so a screen reader wouldn't hear a new
-   * approval arrive on it: a system notification announces each one too. Absent: none runs.
-   */
-  screenReader?: () => boolean;
   /** A worker's question closed because its asker is gone: its inbox item goes with it. */
   workerQuestionGone?: (inboxId: string) => void;
   /**
@@ -1658,8 +1653,8 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /**
-   * What started waiting and needs a system notification: Pane is in the background and the shelf
-   * doesn't show it, or a screen reader runs, which can't hear the shelf. It waits while the person is away or Approvals is paused, and each is returned
+   * What started waiting and needs a system notification: Pane is in the background and the round
+   * isn't open. It waits while the person is away or Approvals is paused, and each is returned
    * once. A machine health card has its own alert, on the machine that raised it; a linked machine's
    * nearly full disk is announced here too, since nobody may be at that machine.
    */
@@ -1669,7 +1664,7 @@ export class NotifyQueue extends EventEmitter {
     if (this.unannounced.size === 0 || !settings.enabled || this.isPaused() || !this.alertsHere()) return [];
     const ids = this.unannounced;
     this.unannounced = new Set();
-    if (this.paneFocused || this.roundOpen || (this.canShowStrip() && !this.env.screenReader?.())) return [];
+    if (this.paneFocused || this.roundOpen) return [];
     const { items, hidden } = this.snapshot();
     return items.filter(item => ids.has(item.id) && item.state === 'waiting' && !hidden.includes(item.id)
       && (!item.machineHealth || (item.machineId !== undefined && item.machineId !== LOCAL_MACHINE && item.machineHealth.kind === 'disk' && item.machineHealth.level === 'critical')));
@@ -2657,17 +2652,11 @@ export class NotifyQueue extends EventEmitter {
   private canShowStrip(): boolean {
     const settings = this.env.settings();
     if (!settings.enabled || this.isPaused() || this.roundOpen || !this.alertsHere()) return false;
-    return this.paneFocused || (settings.showOutsidePane && this.env.showOutsideSupported);
-  }
-
-  /** A card would float over other apps here now, so a system notification would repeat it. */
-  floatsOutsidePane(): boolean {
-    return !this.paneFocused && this.canShowStrip();
+    return this.paneFocused;
   }
 
   private stripSurface(strip: NotifyStripView | null): NotifySnapshot['stripSurface'] {
-    if (!strip || !this.canShowStrip()) return null;
-    return this.paneFocused ? 'pane' : 'window';
+    return strip && this.canShowStrip() ? 'pane' : null;
   }
 
   private trimHistory(): void {

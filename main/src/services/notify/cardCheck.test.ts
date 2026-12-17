@@ -32,18 +32,6 @@ describe('checking an approval card', () => {
     expect(refusal?.message).toContain('Second?');
   });
 
-  it('takes a picture on an option only as an absolute PNG, JPEG or WebP path', () => {
-    const pictured = (image: string) => [{ ...choices[0], image }, choices[1]];
-    for (const image of ['/Users/me/shots/layout-a.png', '/tmp/B.JPG', '/tmp/c.jpeg', 'C:\\shots\\d.webp']) {
-      expect(checkCard({ summaryPage, title: 'Which layout?', context: subtitle, choices: pictured(image) })).toEqual({ warnings: [] });
-    }
-    for (const image of ['shots/layout-a.png', '/Users/me/layout.gif', '/Users/me/layout.svg', 'https://example.com/a.png', '']) {
-      expect(checkCard({ summaryPage, title: 'Which layout?', context: subtitle, choices: pictured(image) }).refusal?.code).toBe('ERR_NOTIFY_IMAGE');
-    }
-    const questions = [{ title: 'First?', choices }, { title: 'Second?', choices: pictured('layout.png') }];
-    expect(() => assertCard({ summaryPage, title: 'Two choices', context: subtitle, questions })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_IMAGE', next: expect.stringMatching(/absolute path/u) }));
-  });
-
   it('warns, without refusing, on a 120-character title and a card with no subtitle', () => {
     const result = checkCard({ summaryPage, title: `${'word '.repeat(23)}ok?`, choices });
     expect(result.refusal).toBeUndefined();

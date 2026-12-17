@@ -17,7 +17,7 @@ const migration: NotifyQuestion = { ui: 'approve', title: 'Apply migration 0042 
 
 function makeQueue(overrides: Partial<NotifySettings> = {}, machine?: string) {
   // The floating strip is off by default; these tests are about it.
-  let settings: NotifySettings = { ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true, ...overrides };
+  let settings: NotifySettings = { ...DEFAULT_NOTIFY_SETTINGS, ...overrides };
   const queue = new NotifyQueue({ settings: () => settings, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine });
   return {
     queue,
@@ -267,6 +267,7 @@ describe('NotifyQueue', () => {
 
   it('shows an update on screen when nothing else is up, and sends it to the inbox while a question shows', async () => {
     const { queue } = makeQueue({ updatesHideAfterSeconds: 6 });
+    queue.setPaneFocused(true);
     const checks: NotifyQuestion = { ui: 'info', title: 'PR #812 checks passed' };
 
     expect(await queue.ask({ question: checks, source: claude })).toEqual({ delivered: 'screen' });
@@ -281,6 +282,7 @@ describe('NotifyQueue', () => {
 
   it('pauses the countdown of an update while it is hovered', async () => {
     const { queue } = makeQueue({ updatesHideAfterSeconds: 6 });
+    queue.setPaneFocused(true);
     await queue.ask({ question: { ui: 'info', title: 'Deploy finished' }, source: claude });
     const id = queue.snapshot().items[0].id;
 
@@ -475,29 +477,24 @@ describe('NotifyQueue', () => {
     expect(queue.snapshot().items).toEqual([]);
   });
 
-  it('chooses where the strip shows from focus, Show outside Pane, Pause and the round', () => {
-    const { queue, setSettings } = makeQueue();
+  it('shows the strip only inside Pane, and not while paused or with the round open', () => {
+    const { queue } = makeQueue();
     ask(queue, sessionStore);
-    expect(queue.snapshot().stripSurface).toBe('window');
+    expect(queue.snapshot().stripSurface).toBeNull();
 
     queue.setPaneFocused(true);
     expect(queue.snapshot().stripSurface).toBe('pane');
-    queue.setPaneFocused(false);
-    setSettings({ showOutsidePane: false });
-    expect(queue.snapshot().stripSurface).toBeNull();
-
-    setSettings({ showOutsidePane: true });
     queue.run({ type: 'pause', minutes: 60 });
     expect(queue.snapshot()).toMatchObject({ stripSurface: null, pausedUntil: expect.any(Number) });
     vi.advanceTimersByTime(60 * 60_000);
-    expect(queue.snapshot().stripSurface).toBe('window');
+    expect(queue.snapshot().stripSurface).toBe('pane');
 
     queue.setRoundOpen(true);
     expect(queue.snapshot().stripSurface).toBeNull();
   });
 
-  it('off by default, hands each question over once for a system notification while Pane is in the background', () => {
-    const { queue } = makeQueue({ showOutsidePane: DEFAULT_NOTIFY_SETTINGS.showOutsidePane });
+  it('hands each question over once for a system notification while Pane is in the background', () => {
+    const { queue } = makeQueue();
     const titles = () => queue.takeUnannounced().map(item => item.title);
     ask(queue, sessionStore);
     expect(queue.snapshot().stripSurface).toBeNull();
@@ -525,25 +522,9 @@ describe('NotifyQueue', () => {
     expect(titles()).toEqual(['Which session store should the refactor use?']);
   });
 
-  it('hands over no notification for a floating card, or a health card', () => {
-    const { queue, setSettings } = makeQueue();
-    ask(queue, sessionStore);
-    expect(queue.takeUnannounced()).toEqual([]);
-    setSettings({ showOutsidePane: false });
+  it('hands over no notification for a health card', () => {
+    const { queue } = makeQueue();
     ask(queue, { ...migration, machineHealth: { kind: 'disk', level: 'critical', hostname: 'mac', rows: [], agentPrompt: '' } });
-    expect(queue.takeUnannounced()).toEqual([]);
-  });
-
-  it('hands each question over for a system notification while a screen reader runs, though the shelf shows it', () => {
-    let screenReader = true;
-    const settings = { ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true };
-    const queue = new NotifyQueue({ settings: () => settings, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], screenReader: () => screenReader });
-    ask(queue, sessionStore);
-    expect(queue.snapshot().stripSurface).toBe('window');
-    expect(queue.takeUnannounced().map(item => item.title)).toEqual(['Which session store should the refactor use?']);
-
-    screenReader = false;
-    ask(queue, migration);
     expect(queue.takeUnannounced()).toEqual([]);
   });
 

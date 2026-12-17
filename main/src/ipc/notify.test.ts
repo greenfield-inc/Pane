@@ -32,8 +32,6 @@ async function startPane() {
   const registry = new PaneCommandRegistry();
   const configManager = new ConfigManager();
   await configManager.initialize();
-  // Show outside Pane off: no floating windows in a test.
-  await configManager.updateConfig({ notify: { showOutsidePane: false } });
   const services = { configManager, sessionManager: { getSession: () => undefined }, getMainWindow: () => null };
   return { registry, configManager, notify: registerNotifyHandlers(ipcMain, services, registry) };
 }
@@ -601,7 +599,7 @@ describe('Approvals items, through the registered handlers', () => {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
-    await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true } });
+    await configManager.updateConfig({ notify: { enabled: true } });
     const services = {
       configManager,
       sessionManager: { getSession: (id: string) => panes.get(id) },
@@ -1470,7 +1468,7 @@ describe('Approvals related links, through the registered handlers', () => {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
-    await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true } });
+    await configManager.updateConfig({ notify: { enabled: true } });
     const opened: PaneCommandValue[] = [];
     let pageRefused = false;
     registry.register('runpane:panels:open', async (request: PaneCommandValue) => {
@@ -1529,7 +1527,7 @@ describe('A card that links a Pane tab (#1975), through the registered handlers'
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
-    await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true } });
+    await configManager.updateConfig({ notify: { enabled: true } });
     const focused: PaneCommandValue[] = [];
     registry.register('runpane:panes:focus', async (request: PaneCommandValue) => { focused.push(request); return { ok: true }; });
     vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => panelId === 'signin-tab' ? {

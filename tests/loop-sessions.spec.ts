@@ -36,7 +36,7 @@ test('a Session loop lives under Loops, and archiving it anywhere pauses the loo
   pane.env.PATH = `${bin}${path.delimiter}${pane.env.PATH}`;
   const { app, page } = await launchIsolated(pane, baseURL, { PANE_CHAT_TEST_AGENT: AGENT });
   try {
-    await page.evaluate(async () => { await window.electronAPI.config.update({ notify: { enabled: true, showOutsidePane: false } }); });
+    await page.evaluate(async () => { await window.electronAPI.config.update({ notify: { enabled: true } }); });
     await dismissDialogs(page);
     // The bundled runpane reaches this Pane. Not `runpane doctor`: its exit code also needs the latest
     // release from api.github.com, which CI can't count on.
