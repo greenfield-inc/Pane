@@ -281,8 +281,10 @@ test('an agent driving a browser tab beside the person never takes their typing 
     }).toPass({ timeout: 60_000 });
     await page.getByText('Q-1: Which colour should the button be?').first().click();
     // Notify's card window can take focus when the question arrives: the person is back in Pane's window.
-    // webContents.focus() throughout: BrowserWindow.focus() would activate Pane over the person's app.
-    await evaluateInMain(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().find(candidate => candidate.isVisible() && !candidate.webContents.getURL().includes('notify.html'))?.webContents.focus());
+    // Window focus here and in J5 is Linux and Windows only: on macOS it activates the test Pane over the person's app.
+    await evaluateInMain(app, ({ BrowserWindow }) => {
+      if (process.platform !== 'darwin') BrowserWindow.getAllWindows().find(candidate => candidate.isVisible() && !candidate.webContents.getURL().includes('notify.html'))?.focus();
+    });
     const reply = page.locator('[role="region"][aria-label^="Approval:"] textarea').first();
     await reply.click();
     const answer = 'makeitbluelikethesky';
@@ -306,13 +308,13 @@ test('an agent driving a browser tab beside the person never takes their typing 
       const other = new BrowserWindow({ width: 300, height: 200, title: 'Another window', show: false });
       await other.loadURL('data:text/html,<title>Another window</title>');
       other.showInactive();
-      other.webContents.focus();
+      if (process.platform !== 'darwin') other.focus();
     });
     form = (await browser(pane, agent, 'snapshot', tab)).snapshot;
     await browser(pane, agent, 'click', [...tab, '--ref', refIn(form, 'textbox "Name"')]);
     await evaluateInMain(app, ({ BrowserWindow }) => {
       const windows = BrowserWindow.getAllWindows();
-      windows.find(candidate => candidate.isVisible() && !/notify\.html|^data:/.test(candidate.webContents.getURL()))?.webContents.focus();
+      if (process.platform !== 'darwin') windows.find(candidate => candidate.isVisible() && !/notify\.html|^data:/.test(candidate.webContents.getURL()))?.focus();
       windows.find(candidate => candidate.webContents.getURL().startsWith('data:'))?.destroy();
     });
     await page.waitForTimeout(500);
