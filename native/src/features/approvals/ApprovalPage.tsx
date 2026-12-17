@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -25,11 +25,9 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom, canAsk } from './approvalRules';
+import { activityLines, approvalFrom } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
-import { boxStands } from './answerInPlace';
-import { AskBox } from './AskBox';
 import { useAnswering, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
@@ -73,17 +71,12 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
-  const typing = useAnswering([item]);
-  // An update reworded what was being typed into: its words stay here, for the person to copy.
-  const reworded = typing !== null && !boxStands(item, typing.target.box);
-  const answering = reworded ? null : typing;
-  const stopAnswering = useEffectEvent(() => {
-    showToast({ message: 'This question changed. Anything you typed is kept here.' });
-    typing?.done();
-  });
-  useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
+  const answering = useAnswering([item]);
   // As on the Session's tab: an open question's words stay in the reply box, held.
-  useRetitled(answering?.item, () => stopAnswering());
+  useRetitled(answering?.item, () => {
+    showToast({ message: 'This question changed. Anything you typed is kept here.' });
+    answering?.done();
+  });
   // The A that opened this item (+ or a row) can't also answer it.
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
@@ -165,7 +158,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
     else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
-  } else if (part === 'activity' && canAsk(item)) footer = <AskBox item={item} />;
+  }
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>

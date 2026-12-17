@@ -271,7 +271,6 @@ const notifyItemSchema = boundary.object({
   statusFile: boundary.optional(boundary.string),
   summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
   optionsOnly: boundary.optional(boundary.boolean),
-  takesQuestionWords: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
   suggestions: boundary.optional(boundary.array(boundary.string)),

@@ -9,7 +9,7 @@ import { Icon, Text, TextField } from '@/ui';
 
 import { useApprovalReply } from './replyDrafts';
 import { leaseLengthText, replyStatus, revisionNote, type ReplyTone } from './notifyQuestions';
-import { answerBoxes, askedTitle, ownWordsBox } from '@/features/approvals/answerInPlace';
+import { askedTitle } from '@/features/approvals/answerInPlace';
 import { summaryItemId } from '@/features/approvals/approvals';
 import { ChangedLine } from '@/features/approvals/ChangedLine';
 import { ReplyBox } from '@/features/approvals/ReplyBox';
@@ -64,7 +64,7 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
     const { answer: value, sent } = reply.read();
     if (value && !busy && !copying) void answer(value).then(took => { if (took) reply.clear(sent); });
   };
-  const voice = useCardVoice(reply.card, answerBoxes(item), deliver);
+  const voice = useCardVoice(reply.card, ['reply'], deliver);
   // Every Send on the card goes through here, once a dictation's words and the files are in.
   const canSend = !copying && voice.phase !== 'starting' && (reply.canSend || voice.phase !== 'idle');
   const send = () => { if (canSend && !voice.finishAndSend()) deliver(); };
@@ -103,10 +103,6 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
                 choice={choice} selected={selected} disabled={busy} onPress={() => reply.pick(at, selected ? '' : choice.label)} />
             );
           })}
-          {/* Words typed for this question on the Session's card: shown, edited and sent here too. */}
-          {replies && !override && !reply.picks[at] && reply.draft.words?.[ownWordsBox(item, at)] !== undefined ? (
-            <ReplyBox testID={`notify-own-words-${at}`} card={reply.card} box={ownWordsBox(item, at)} label={`Your own words for ${question.title}`} placeholder="Your own words" canSend={canSend} busy={busy} onSend={send} />
-          ) : null}
         </View>
       ))}
 

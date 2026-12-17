@@ -48,7 +48,7 @@ export function ReplyBox({ card, box, asked, label, placeholder, canSend, busy, 
   const theme = useTheme();
   const { colors } = theme;
   const text = boxText(useReplyDraft(card), box);
-  const voice = useReplyVoice(card, box, undefined, asked);
+  const voice = useReplyVoice(card, box, asked);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const [attaching, setAttaching] = useState(false);
@@ -81,7 +81,7 @@ export function ReplyBox({ card, box, asked, label, placeholder, canSend, busy, 
           </Text>
         ) : (
           <TextInput {...autocorrect} ref={inputRef} testID={`${testID}-text`} accessibilityLabel={label} placeholder={placeholder} placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
-            value={text} onChangeText={next => setBoxText(card, box, next, undefined, asked)} multiline editable={!busy} autoFocus={autoFocus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+            value={text} onChangeText={next => setBoxText(card, box, next, asked)} multiline editable={!busy} autoFocus={autoFocus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             style={[scaleType(styles.input, theme.uiScale), { color: colors.text }]} />
         )}
         {recording
@@ -104,7 +104,7 @@ export function ReplyBox({ card, box, asked, label, placeholder, canSend, busy, 
         </Pressable>
       ) : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      {uploads ? <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, box, undefined, asked)} /> : null}
+      {uploads ? <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, box, asked)} /> : null}
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
@@ -14,7 +14,7 @@ import { CardSkeleton } from '@/features/home/BoardRows';
 import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
 import { useAnswering, useRetitled, useWanted } from './Answering';
-import { boxStands, targetPosition } from './answerInPlace';
+import { targetPosition } from './answerInPlace';
 import { approvalMark } from './heldRows';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
@@ -41,15 +41,11 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     setRefreshing(true);
     void shared.refetch().catch(() => undefined).then(() => setRefreshing(false));
   };
-  // An update reworded what was being typed into: its words stay on the card, for the person to copy.
-  const reworded = answering !== null && !boxStands(answering.item, answering.target.box);
-  const stopAnswering = useEffectEvent(() => {
+  // An open question reworded while its reply was typed: the words stay in the reply box, held.
+  useRetitled(answering?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept on its card.' });
     answering?.done();
   });
-  useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
-  // An open question types into the shared reply box, which stands through a new title: its words stay there, held.
-  useRetitled(answering?.item, () => stopAnswering());
   // The composer and the keyboard take the lower half: the question being answered stays above them.
   const list = useRef<LegendListRef>(null);
   const keyboard = useKeyboardVisible();
@@ -111,7 +107,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
         )}
       </SkeletonSwap>
       </UndoFrame>
-      {answering && !reworded ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
+      {answering ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
     </View>
     </TapGuard>
   );

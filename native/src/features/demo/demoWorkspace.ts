@@ -699,8 +699,7 @@ function summarize(item: NotifyItem, answer: NotifyAnswer): string {
     const text = answer.text?.trim();
     return text ? `“${text}”${picked ? ` (picked: ${picked})` : ''}` : picked;
   }
-  if ('answers' in answer) return answer.answers.map(({ pick, words }) => [pick, words && `“${words}”`].filter(Boolean).join(' — ')).join(' · ');
-  return answer.text;
+  return 'text' in answer ? answer.text : '';
 }
 
 /** A Pane is paused while every terminal tab is. */

@@ -5,7 +5,6 @@ import type {
   NotifyAgentAction,
   NotifyAnswer,
   NotifyAnswerCommand,
-  NotifyQuestionAnswer,
   NotifyCardsOnStatus,
   NotifyChoice,
   NotifySubQuestion,
@@ -1632,8 +1631,7 @@ export class NotifyQueue extends EventEmitter {
 
   private localItems(): NotifyItem[] {
     const enabled = this.env.settings().enabled;
-    const items = [...this.entries.values()].map(entry => entry.item).filter(item => enabled || !isOpen(item))
-      .map(item => takesQuestionWords(item) ? { ...item, takesQuestionWords: true } : item);
+    const items = [...this.entries.values()].map(entry => entry.item).filter(item => enabled || !isOpen(item));
     if (!this.env.todosOff?.()) return items;
     return items.filter(item => !isTodosOwnCard(item)).map(item => item.todo ? { ...item, todo: undefined } : item);
   }
@@ -2203,7 +2201,7 @@ export class NotifyQueue extends EventEmitter {
   private answer(id: string, given: NotifyAnswer, device?: string): void | Promise<void> {
     const entry = this.entries.get(id);
     if (!entry || entry.item.state !== 'waiting') return;
-    const answer = withButtonLabels(entry.item, given);
+    const answer = withButtonLabels(entry.item, oneReply(entry.item, given));
     if (entry.item.agentPrompt?.inTerminal) {
       throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `${entry.item.source.agent} stopped waiting on Pane and is asking in its terminal now. Nothing was sent.`, 'Open the tab and answer in the terminal.');
     }
@@ -2774,7 +2772,7 @@ function isBeingRead(item: NotifyItem | undefined): boolean {
  * S-4: a phone alert's button answers with its own text, which may be the choice's short word
  * (shared/approvalCompact.ts); it answers for that choice, recorded and sent by its full label.
  */
-function withButtonLabels(item: NotifyItem, answer: NotifyAnswer): NotifyAnswer {
+function withButtonLabels<A extends NotifyAnswer>(item: NotifyItem, answer: A): A {
   if (item.ui !== 'options' || !item.choices?.length) return answer;
   if ('choice' in answer) {
     const label = choiceForButton(item, answer.choice);
@@ -2787,32 +2785,24 @@ function withButtonLabels(item: NotifyItem, answer: NotifyAnswer): NotifyAnswer 
   return answer;
 }
 
-/** Whether each of the card's questions can take typed words: several were asked, and not by a prompt that takes only its options. */
-function takesQuestionWords(item: NotifyItem): boolean {
-  return (item.questions?.length ?? 0) > 1 && !item.agentPrompt && !item.optionsOnly && !item.replyIsAnswer;
-}
-
-/** A pick or words for every question: one separate answer each, in order. Nothing typed is left out of either field. */
-function questionsResult(item: NotifyItem, given: readonly NotifyQuestionAnswer[]): NotifyResult {
+/**
+ * Typed words for each question, from a phone before D-653: one reply that names each question, as
+ * every screen now sends. Accepted for one release; picks alone stay an answer.
+ */
+function oneReply(item: NotifyItem, given: NotifyAnswer): Exclude<NotifyAnswer, { answers: unknown }> {
+  if (!('answers' in given)) return given;
   const questions = item.questions ?? [];
-  if (!takesQuestionWords(item)) throw new Error("This question doesn't take typed words for each question.");
-  if (given.length !== questions.length) throw new Error(`That answers ${given.length} questions, but the approval asks ${questions.length}.`);
-  const each = given.map(({ pick, words }, at) => {
+  if (given.answers.length !== questions.length) throw new Error(`That answers ${given.answers.length} questions, but the approval asks ${questions.length}.`);
+  const picks = given.answers.map(one => one.pick ?? '');
+  const text = given.answers.flatMap(({ pick, words }, at) => {
     const typed = words?.trim();
-    if (pick && !questions[at].choices.some(choice => choice.label === pick)) throw new Error(`"${pick}" isn't one of the choices for "${questions[at].title}".`);
-    if (pick) {
-      const answer = typed ? `${pick} — "${typed}"` : pick;
-      return { answer, shown: answer };
-    }
-    if (!typed) throw new Error(`"${questions[at].title}" has no answer: pick an option or type one.`);
-    return { answer: typed, shown: `"${typed}"` };
-  });
-  return { answer: each.map(one => one.shown).join(' · '), answers: each.map(one => one.answer) };
+    return typed ? [`${questions[at].title} → ${pick ? `${pick}: ` : ''}${typed}`] : [];
+  }).join('\n');
+  return text ? { picks, text } : { picks };
 }
 
 function toResult(item: NotifyItem, given: NotifyAnswer): NotifyResult {
-  const answer = withButtonLabels(item, given);
-  if ('answers' in answer) return questionsResult(item, answer.answers);
+  const answer = withButtonLabels(item, oneReply(item, given));
   if ('picks' in answer) {
     const text = answer.text?.trim();
     // A built-in question's typed reply is the answer itself (J12); typed beside a pick, it is the pick's note.

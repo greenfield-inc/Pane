@@ -59,7 +59,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const ended = useEffectEvent(() => target?.landing.end());
   useEffect(() => { if (voice.phase === 'idle') ended(); }, [voice.phase, target]);
   useEffect(() => () => ended(), []);
-  const take = (place: LandingPlace) => setTarget({ card: place.card, box: place.box, landing: startLanding(place, () => itemOf(place.card)) });
+  const take = (place: LandingPlace) => setTarget({ card: place.card, box: place.box, landing: startLanding(place) });
   const shared: Voice = {
     ...voice,
     start: (mode, confirmMs) => { pressed.current = null; return voice.start(mode, confirmMs); },
@@ -104,9 +104,9 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
 }
 
 /** One box's dictation: idle unless the recording is its own. Starting one starts a landing (`startLanding`). */
-export function useReplyVoice(card: string, box: ReplyBoxName, replaces?: number, asked?: string): Voice {
+export function useReplyVoice(card: string, box: ReplyBoxName, asked?: string): Voice {
   const { voice, target, take } = useVoiceContext();
-  const here: LandingPlace = { card, box, replaces, asked };
+  const here: LandingPlace = { card, box, asked };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
   const leave = useEffectEvent(() => { if (mine) voice.finish(); });
