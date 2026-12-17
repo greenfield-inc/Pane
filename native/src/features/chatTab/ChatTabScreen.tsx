@@ -162,6 +162,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   // Full strength and typing while the connection comes back; a send waits for it.
   const disabled = !live || !view || view.status === 'stopped';
   useJourneyMark('chat', 'messages', messages.length > 0);
+  // Opening a Session (D-659): its chat's messages on screen, and each time they go and come back (a blank-and-redraw).
+  useJourneyMark('session', 'messages', messages.length > 0);
+  useJourneyMark('session', `shown=${messages.length > 0 ? 1 : 0}`, true, true);
   useJourneyMark('chat', 'live', !disabled);
   useLiveMarks('chat', !disabled);
   /** A restored draft has no picks of its own: its references are found as a sent message's are. */

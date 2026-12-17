@@ -269,7 +269,7 @@ describe('remote daemon IPC', () => {
       },
     });
     // The controller requests restoration after the config commit, with an acknowledgement ID.
-    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
 
     await expect(getConfig?.({})).resolves.toEqual({
       success: true,
@@ -596,7 +596,7 @@ describe('remote daemon IPC', () => {
       },
     });
 
-    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
     expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({
       activeProfileId: null,
       mode: 'local',
@@ -778,7 +778,7 @@ describe('remote daemon IPC', () => {
         mode: 'local',
       },
     });
-    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
   });
 
   it('does not resync or switch runtime when deleting an inactive connection profile', async () => {
@@ -834,7 +834,7 @@ describe('remote daemon IPC', () => {
       },
     });
     expect(switchToLocalMode).not.toHaveBeenCalled();
-    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).not.toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
   });
 
   it('switches to local runtime through client state update and resyncs the renderer', async () => {
@@ -887,7 +887,7 @@ describe('remote daemon IPC', () => {
       },
     });
     expect(switchToLocalMode).toHaveBeenCalled();
-    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true });
+    expect(send).toHaveBeenCalledWith('remote-daemon:resync-required', { hostChanged: true, machineId: 'local' });
     expect(configManager.getConfig().remoteDaemon?.client).toMatchObject({
       activeProfileId: null,
       mode: 'local',

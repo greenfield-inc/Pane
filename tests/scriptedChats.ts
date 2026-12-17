@@ -60,6 +60,24 @@ export function withFakeClaude(pane: IsolatedPane): void {
   pane.env.PATH = `${bin}${path.delimiter}${pane.env.PATH}`;
 }
 
+/** Opens each chat so its agent replays, and waits until Pane has saved every chat's window. */
+async function saveChatWindows(pane: IsolatedPane, baseURL: string | undefined, sessions: SeededChat[]): Promise<void> {
+  const tabs = path.join(pane.paneDir, 'chat-tabs');
+  const saved = () => (existsSync(tabs) ? readdirSync(tabs).filter(dir => existsSync(path.join(tabs, dir, 'recent.json'))).length : 0);
+  const { app, page } = await launchWithScriptedAgent(pane, baseURL);
+  try {
+    for (const session of sessions) {
+      await page.evaluate(async sessionId => {
+        const opened = await window.electronAPI.orchestrationSessions.open({ sessionId });
+        if (!opened.success) throw new Error(`Opening Session ${sessionId} to save its window failed: ${opened.error}`);
+      }, session.id);
+    }
+    await expect.poll(saved, { message: 'every seeded chat has a saved window', timeout: 60_000 }).toBeGreaterThanOrEqual(sessions.length);
+  } finally {
+    await app.close().catch(() => undefined);
+  }
+}
+
 /** Launches an isolated Pane whose chats run the scripted agent, past its first-run dialogs. */
 export async function launchWithScriptedAgent(pane: IsolatedPane, baseURL: string | undefined): Promise<{ app: ElectronApplication; page: Page }> {
   const launched = await launchIsolated(pane, baseURL, { PANE_CHAT_TEST_AGENT: SCRIPTED_AGENT });
@@ -72,8 +90,12 @@ export interface SeededChat { name: string; id: string; panelId: string; turns: 
 /**
  * Creates one chat Session per entry (each turn is 4 messages), then closes the app and rewrites
  * each scripted agent's stored history so the next launch replays `turns` turns ending in endMark.
+ *
+ * `savedWindows`: then opens each chat once more, so its agent replays and Pane saves the chat's
+ * window (`recent.json`), as any chat that has run has. A later launch shows that window while the
+ * agent restarts; without it, a first open waits for the whole replay, which real use never does.
  */
-export async function seedChatSessions(pane: IsolatedPane, baseURL: string | undefined, plan: Array<{ name: string; turns: number }>): Promise<SeededChat[]> {
+export async function seedChatSessions(pane: IsolatedPane, baseURL: string | undefined, plan: Array<{ name: string; turns: number }>, { savedWindows = false }: { savedWindows?: boolean } = {}): Promise<SeededChat[]> {
   const store = path.join(pane.paneDir, 'scripted-agent');
   const listStore = () => (existsSync(store) ? readdirSync(store) : []);
   const sessions: Array<SeededChat & { acp: string }> = [];
@@ -107,5 +129,6 @@ export async function seedChatSessions(pane: IsolatedPane, baseURL: string | und
     saved.updates = conversation(session.turns, endMark(session.name));
     writeFileSync(file, JSON.stringify(saved));
   }
+  if (savedWindows) await saveChatWindows(pane, baseURL, sessions);
   return sessions.map(({ acp: _acp, ...session }) => session);
 }

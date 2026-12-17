@@ -1004,12 +1004,100 @@ describe('RemotePaneClientController', () => {
     for (const channel of ['sessions:get-pane-order', 'sessions:get-resumable', 'archive:get-progress', 'ssh-hosts:list', 'terminal:get-shell-settings', 'pane-chat:intro-offer', 'sessions:set-active-session']) {
       await expect(controller.invoke(channel, [], local)).resolves.toMatchObject({ channel });
     }
+    // The chat a switch lands on reads its messages without waiting for the restore (D-658).
+    await expect(controller.invoke('agent-messages:for-panel', [], local)).resolves.toMatchObject({ channel: 'agent-messages:for-panel' });
     // A write may name a tab of the machine the window just left, so it waits for the restore.
     await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).rejects.toMatchObject({ code: 'ERR_REMOTE_OFFLINE' });
 
     controller.acknowledgeRestore(10, restoreId);
     await waitFor(() => controller.getConnectionState().status === 'connected');
     await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).resolves.toMatchObject({ channel: 'terminal:saveSnapshot' });
+    await controller.switchToLocalMode();
+  });
+
+  it('marks a host restore that replaces an unfinished one for the same host as a repeat, so the window keeps what it holds (D-658)', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    const controller = createController();
+    const restores: Array<{ hostChanged: boolean; restoreId: number; machineId?: string; repeat?: boolean }> = [];
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') {
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, machineId: boundary.optional(boundary.string), repeat: boundary.optional(boundary.boolean) })));
+        }
+      } },
+    });
+    // The window switches from this computer to the host, and the switch is saved.
+    await controller.activateProfile({ id: 'repeat', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' });
+    controller.commitActivation();
+    await waitFor(() => restores.length === 1);
+    expect(restores[0]).toEqual({ hostChanged: true, restoreId: restores[0].restoreId, machineId: 'repeat' });
+
+    // The host says ready again before the window finished restoring it.
+    server.closeEventStream();
+    await waitFor(() => restores.length === 2, 3_000);
+    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId, machineId: 'repeat', repeat: true });
+
+    controller.acknowledgeRestore(10, restores[1].restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    // Restored, a reconnect to the same host is a plain resync.
+    server.closeEventStream();
+    await waitFor(() => restores.length === 3, 3_000);
+    expect(restores[2]).toEqual({ hostChanged: false, restoreId: restores[2].restoreId });
+    controller.acknowledgeRestore(10, restores[2].restoreId);
+
+    // Back on this computer, then on the host again: a switch, so the window clears again.
+    await controller.switchToLocalMode();
+    await controller.activateProfile({ id: 'repeat', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' });
+    controller.commitActivation();
+    await waitFor(() => restores.length === 4);
+    expect(restores[3]).toEqual({ hostChanged: true, restoreId: restores[3].restoreId, machineId: 'repeat' });
+    await controller.switchToLocalMode();
+  });
+
+  it('switches back onto the connection it left moments ago, with no new dial, and restores that host (D-658)', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const controller = createController();
+    const restores: Array<{ hostChanged: boolean; restoreId: number; machineId?: string; repeat?: boolean }> = [];
+    controller.initialize({
+      configManager: createConfigManagerStub(createDefaultRemoteDaemonConfig()),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') {
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, machineId: boundary.optional(boundary.string), repeat: boundary.optional(boundary.boolean) })));
+        }
+      } },
+    });
+    const host = { id: 'kept', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' as const };
+    await controller.activateProfile(host);
+    controller.commitActivation();
+    await waitFor(() => restores.length === 1);
+    controller.acknowledgeRestore(10, restores[0].restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    const dials = server.getEventRequestCount();
+
+    await controller.switchToLocalMode({ park: true });
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'local' });
+    await controller.activateProfile(host);
+    // Staged until committed: the window still shows this computer.
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'local' });
+    controller.commitActivation();
+    await waitFor(() => restores.length === 2);
+    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId, machineId: 'kept' });
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'remote', status: 'connected', activeProfileId: 'kept' });
+    expect(server.getEventRequestCount()).toBe(dials);
+    controller.acknowledgeRestore(10, restores[1].restoreId);
+
+    // A switch away that is not the person's (a removed computer, a config sync) closes it.
+    await controller.switchToLocalMode();
+    await controller.activateProfile(host);
+    controller.commitActivation();
+    await waitFor(() => restores.length === 3);
+    expect(server.getEventRequestCount()).toBe(dials + 1);
     await controller.switchToLocalMode();
   });
 

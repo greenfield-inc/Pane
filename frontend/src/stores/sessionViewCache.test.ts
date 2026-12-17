@@ -108,6 +108,35 @@ describe('Session view cache (T-87)', () => {
     expect(cache.cachedSessionView('a')).toBeUndefined();
   });
 
+  it('sets a machine\'s Sessions aside when the window leaves it, and shows them again, to be opened, when it comes back (D-658)', async () => {
+    const cache = await setup();
+    const { useConfigStore } = await import('./configStore');
+    const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
+    // The window on this computer, or on a saved computer "build", as Settings saves it.
+    const on = (host: string | null) => {
+      const remoteDaemon = createDefaultRemoteDaemonConfig();
+      if (host) remoteDaemon.client = { ...remoteDaemon.client, mode: 'remote', activeProfileId: host, computers: [{ id: host, label: 'Build box', routes: [{ id: 'public:http://127.0.0.1:1', kind: 'public', source: 'link', baseUrl: 'http://127.0.0.1:1', token: 'test-token' }] }] };
+      // SAFETY: the cache reads only the window's machine from the config.
+      useConfigStore.setState({ config: { remoteDaemon } as never });
+    };
+    on(null);
+    open.mockResolvedValueOnce(result('a'));
+    await cache.openSessionView(target('a'));
+    expect(cache.cachedSessionView('a')?.opened).toBe(true);
+
+    cache.clearSessionViewCache();
+    on('build');
+    expect(cache.cachedSessionView('a')).toBeUndefined();
+
+    cache.clearSessionViewCache();
+    on(null);
+    expect(cache.cachedSessionView('a')).toMatchObject({ opened: false, view: { session: { id: 'a' } } });
+    // Shown at once, it still opens: the answer replaces what was set aside.
+    open.mockResolvedValueOnce(result('a'));
+    await cache.openSessionView(target('a'));
+    expect(cache.cachedSessionView('a')?.opened).toBe(true);
+  });
+
   it('holds nothing for a Session with nothing to show yet, and peeks it again next time', async () => {
     const cache = await setup();
     peek.mockResolvedValue({ success: true, data: { view: null, panels: [], layout: null } });

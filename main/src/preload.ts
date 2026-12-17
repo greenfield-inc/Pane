@@ -1081,8 +1081,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Window focus state from BrowserWindow (more reliable than document.hasFocus())
     onAppMenuAction: on<[action: 'open-about' | 'open-settings']>('app:menu-action'),
     onWindowFocusChanged: on<[focused: boolean]>('window:focus-changed'),
-    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean; restoreId?: number }) => callback({ hostChanged: payload?.hostChanged === true, restoreId: payload?.restoreId });
+    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => void) => {
+      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => callback({ hostChanged: payload?.hostChanged === true, restoreId: payload?.restoreId, repeat: payload?.repeat === true, machineId: payload?.machineId });
       ipcRenderer.on('remote-daemon:resync-required', wrappedCallback);
       return () => ipcRenderer.removeListener('remote-daemon:resync-required', wrappedCallback);
     },

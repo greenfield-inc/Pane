@@ -1,6 +1,7 @@
 import { secretLeaseStore } from '../services/paneSecrets';
 import { secretLeaseService } from '../services/secretLeaseRuntime';
 import { allRouteProfiles, primaryProfile, saveProfileRoute } from '../../../shared/types/remoteComputers';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { runRemoteSetupCommand } from '../daemon/remote-setup-command';
 import {
   decodePaneRemoteConnection,
@@ -111,7 +112,7 @@ export function registerRemoteDaemonHandlers(
   function requestRendererRemoteResync(): void {
     const mainWindow = getMainWindow?.();
     if (mainWindow) {
-      mainWindow.webContents.send('remote-daemon:resync-required', { hostChanged: true });
+      mainWindow.webContents.send('remote-daemon:resync-required', { hostChanged: true, machineId: LOCAL_MACHINE_ID });
     }
   }
 
@@ -653,7 +654,7 @@ export function registerRemoteDaemonHandlers(
 
         await remotePaneClientController.activateProfile(activeProfile, options);
       } else {
-        await remotePaneClientController.switchToLocalMode();
+        await remotePaneClientController.switchToLocalMode({ park: true });
       }
 
       return {
