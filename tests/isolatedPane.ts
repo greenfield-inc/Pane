@@ -73,6 +73,8 @@ export function isolatedPane(prefix: string, extra: Record<string, string> = {},
     PANE_DISABLE_LAUNCH_INTRO: '1',
     // No Tailscale discovery: a test Pane never probes the person's real machines (D-288).
     PANE_DISABLE_TAILSCALE: '1',
+    // Never takes focus from the app the person is in.
+    PANE_TEST_NO_ACTIVATE: '1',
     NODE_ENV: 'development',
     ...extra,
   });

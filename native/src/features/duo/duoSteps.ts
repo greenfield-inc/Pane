@@ -1,0 +1,148 @@
+import type { FilesSource } from '../sessionFiles/openFile';
+
+/**
+ * What opens beside the chat (or a list) on the unfolded iPhone Duo on its side: an approval, one of
+ * an approval's files, or a file from the chat or the Files list. `file` is the file's key
+ * (`fileKey`).
+ */
+export type DuoItem =
+  | { kind: 'approval'; notifyId: string }
+  | { kind: 'ref'; notifyId: string; file: string }
+  | { kind: 'file'; source: FilesSource; file: string };
+
+/** One state of what is open, kept so the button at its top left goes back exactly one step. */
+export interface DuoStep {
+  /** Null: nothing beside the chat. */
+  item: DuoItem | null;
+  /** The item takes the whole window (but the status column and the thumb buttons). */
+  full: boolean;
+  /** A file opened from a full-screen approval: the approval on the left, the file beside it. */
+  pair: boolean;
+}
+
+export interface DuoState extends DuoStep {
+  /** The steps before this one, oldest first. */
+  history: readonly DuoStep[];
+  /** The person hid the sidebar, or opening something hid it (`autoHidden`). */
+  sideHidden: boolean;
+  /** Opening something hid the sidebar: closing it brings the sidebar back. */
+  autoHidden: boolean;
+  /** The sidebar slides over the chat while something is open beside it. */
+  peek: boolean;
+  /** The chat or a list in full screen: no sidebar, and one button brings it back. */
+  chatFull: boolean;
+  /** Which way the last change went, for its motion: forward, back, or one item swapped for another. */
+  move: 'push' | 'pop' | 'swap' | null;
+}
+
+export const DUO_START: DuoState = { item: null, full: false, pair: false, history: [], sideHidden: false, autoHidden: false, peek: false, chatFull: false, move: null };
+
+const snapshot = ({ item, full, pair }: DuoState): DuoStep => ({ item, full, pair });
+
+/** What opening something does to the sidebar: it slides away, and comes back when that closes. */
+function hideSide(state: DuoState): Partial<DuoState> {
+  if (state.item) return { peek: false };
+  return state.sideHidden ? { peek: false } : { sideHidden: true, autoHidden: true, peek: false };
+}
+
+/** Closing what is open: the sidebar comes back if opening it hid it. */
+function restoreSide(state: DuoState): Partial<DuoState> {
+  return { peek: false, ...(state.autoHidden ? { sideHidden: false, autoHidden: false } : {}) };
+}
+
+function push(state: DuoState, next: Partial<DuoState>): DuoState {
+  return { ...state, ...next, history: [...state.history, snapshot(state)], move: 'push' };
+}
+
+export function sameItem(a: DuoItem | null, b: DuoItem | null): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'approval') return a.notifyId === (b as typeof a).notifyId;
+  if (a.kind === 'ref') return a.notifyId === (b as typeof a).notifyId && a.file === (b as typeof a).file;
+  const other = b as typeof a;
+  return a.file === other.file && JSON.stringify(a.source) === JSON.stringify(other.source);
+}
+
+/** Closes whatever is open beside the chat, all steps at once. */
+function closeAll(state: DuoState): DuoState {
+  return { ...state, ...restoreSide(state), item: null, full: false, pair: false, history: [], move: 'pop' };
+}
+
+/** One step back: the button at the top left of what is open. */
+export function back(state: DuoState): DuoState {
+  const last = state.history.at(-1);
+  if (!last?.item) return closeAll(state);
+  return { ...state, ...last, history: state.history.slice(0, -1), peek: false, move: 'pop' };
+}
+
+/** Where one step back goes, for the button's look and name. */
+export type BackTarget = 'close' | 'close-file' | 'split' | 'approval';
+
+export function backTarget(state: DuoState): BackTarget {
+  if (state.pair) return 'close-file';
+  const last = state.history.at(-1);
+  if (!last?.item) return 'close';
+  if (state.full && !last.full) return 'split';
+  return last.item.kind === 'approval' ? 'approval' : 'close';
+}
+
+/**
+ * Opens an approval: from the chat or a list it opens beside them; with one of its files showing,
+ * it goes back to it; with another item open beside the chat, it takes that one's place.
+ */
+export function openApproval(state: DuoState, notifyId: string): DuoState {
+  const item: DuoItem = { kind: 'approval', notifyId };
+  if (!state.item) return push(state, { ...hideSide(state), item, full: false, pair: false });
+  const last = state.history.at(-1);
+  if (state.item.kind === 'ref' && last?.item && sameItem(last.item, item)) return back(state);
+  if (sameItem(state.item, item)) return { ...state, peek: false, move: null };
+  return { ...state, item, pair: false, peek: false, move: 'swap' };
+}
+
+/** Opens one of an approval's files: in place of the approval, or beside it when the approval is full screen. */
+export function openRef(state: DuoState, notifyId: string, file: string): DuoState {
+  const item: DuoItem = { kind: 'ref', notifyId, file };
+  if (state.item?.kind === 'ref') return sameItem(state.item, item) ? state : { ...state, item, move: 'swap' };
+  if (state.item?.kind === 'approval') return push(state, { item, pair: state.full });
+  return push(state, { ...hideSide(state), item, full: false, pair: false });
+}
+
+/** Opens a file from the chat or the Files list beside them; another file from the chat takes its place. */
+export function openFile(state: DuoState, source: FilesSource, file: string): DuoState {
+  const item: DuoItem = { kind: 'file', source, file };
+  if (state.item?.kind === 'file') return sameItem(state.item, item) ? state : { ...state, item, move: 'swap' };
+  if (state.item) return { ...state, item, pair: false, peek: false, move: 'swap' };
+  return push(state, { ...hideSide(state), item, full: false, pair: false });
+}
+
+/** Full screen: what is open grows over the chat (a step of its own); the chat alone hides the sidebar. */
+export function toggleFull(state: DuoState): DuoState {
+  if (state.item) return state.full ? back(state) : push(state, { full: true, peek: false });
+  return { ...state, chatFull: !state.chatFull, peek: false, move: null };
+}
+
+/** The sidebar button: with something open beside the chat it slides the list over the chat. */
+export function toggleSide(state: DuoState): DuoState {
+  if (isSplit(state)) return { ...state, peek: !state.peek, move: null };
+  return { ...state, sideHidden: !state.sideHidden, autoHidden: false, chatFull: false, move: null };
+}
+
+/** Leaving for another Session, list or screen: nothing stays open beside the chat. */
+export function leave(state: DuoState): DuoState {
+  return state.item ? closeAll(state) : { ...state, peek: false, chatFull: false, move: null };
+}
+
+/** Something open beside what it came from, which stays on the left. */
+export function isSplit(state: DuoStep): boolean {
+  return state.item !== null && (!state.full || state.pair);
+}
+
+/** Whether the sidebar shows in its place on the left. */
+export function sideShown(state: DuoState): boolean {
+  return !state.sideHidden && !state.chatFull && state.item === null;
+}
+
+/** The approval an open item belongs to, for the thumb buttons: the approval and each of its files. */
+export function itemApproval(item: DuoItem | null): string | undefined {
+  return item?.kind === 'approval' || item?.kind === 'ref' ? item.notifyId : undefined;
+}

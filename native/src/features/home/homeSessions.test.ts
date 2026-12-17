@@ -175,6 +175,13 @@ describe('filterSessions', () => {
     expect(names('mini', '')).toEqual(['Spanner migration']);
   });
 
+  it('keeps the Sessions that wait on you for Needs you', () => {
+    const waiting = rows.filter(row => row.waiting > 0).map(row => row.session.name);
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(waiting.length).toBeLessThan(rows.length);
+    expect(names('needs', '')).toEqual(waiting);
+  });
+
   it('searches names and latest messages, every word, within the filter', () => {
     expect(names('all', 'qa MACHINES')).toEqual(['Composer']);
     expect(names('all', 'composer passed')).toEqual(['Composer']);

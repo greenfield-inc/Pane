@@ -1990,7 +1990,9 @@ while it works, holds a queued message or waits on the person. Opening the tab
 or sending it a message resumes it in its conversation, and it reports no
 `panel.paused`. A Session whose chat auto-pause paused reads as paused (its row
 shows the pause mark) once every Pane in it is paused too, and `runpane
-sessions resume` or **Resume** starts its chat again. Resting the sidebar
+sessions resume` or **Resume** starts its chat again. Once a message or an
+open wakes that chat, the Session reads as awake again, even while terminal
+tabs beside the chat stay paused. Resting the sidebar
 cursor on it shows it without resuming it; Enter or a click resumes it.
 A paused terminal tab stays stopped through clicks, app restarts and updates until
 `runpane panels resume --panel <panel-id>`, `runpane panes resume --pane

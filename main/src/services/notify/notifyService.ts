@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { app, BrowserWindow, globalShortcut } from 'electron';
+import { raiseWindow } from '../../utils/windowActivation';
 import { AUTOPILOT_OWNER_PANE_PREFIX } from '../../../../shared/types/autopilot';
 import type { LinksOpenIn } from '../../../../shared/types/browser';
 import { randomUUID } from 'crypto';
@@ -864,10 +865,7 @@ export class NotifyService {
   private navigate(target: NotifyNavigateTarget): void {
     const window = this.deps.getMainWindow();
     if (!window || window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
-    if (process.platform === 'darwin') app.focus({ steal: true });
+    raiseWindow(window, { steal: true });
     window.webContents.send('notify:navigate', target);
   }
 

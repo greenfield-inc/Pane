@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -44,13 +44,15 @@ export interface NewComposerProps {
   /** It can't be created yet; the line above the box says why. */
   blocked: boolean;
   onSubmit: () => void;
+  /** Picks drawn in the box's second row, after +: the computer and the agent on the Duo on its side, as Claude shows its model. */
+  chips?: ReactNode;
 }
 
 /**
  * New Session's message box, in the chat composer's shape (ChatTabComposer.tsx draws that one, which
  * belongs to a running chat). An empty message is fine: the Session then waits for its first one.
  */
-export function NewComposer({ text, onText, onDictated, onDictating, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, onModel, busy, blocked, onSubmit }: NewComposerProps) {
+export function NewComposer({ text, onText, onDictated, onDictating, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, onModel, busy, blocked, onSubmit, chips }: NewComposerProps) {
   const theme = useTheme();
   const { chat, colors } = theme;
   const autocorrect = useAutocorrectInputProps();
@@ -120,6 +122,7 @@ export function NewComposer({ text, onText, onDictated, onDictating, images, onR
               </Pressable>
             </Focusable>
           )}
+          {chips && !recording ? <View style={styles.chips}>{chips}</View> : null}
           {pinned && !recording ? (
             <View testID="new-pinned" accessible accessibilityLabel="Starts pinned" style={styles.pinned}>
               <Icon ios="pin" android="keep" size={13} color={chat.mutedForeground} />
@@ -156,6 +159,7 @@ const styles = StyleSheet.create({
   input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
+  chips: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },
   pinned: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
   model: { flexShrink: 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
