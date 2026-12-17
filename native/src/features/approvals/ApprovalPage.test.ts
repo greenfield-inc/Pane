@@ -30,7 +30,6 @@ vi.mock('./ActivityPart', () => ({}));
 vi.mock('./ApprovalActions', () => ({ ApprovalActions: 'ApprovalActions' }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
-vi.mock('./AskBox', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useAnsweringState: () => ({ setTarget: () => undefined }), useRetitled: () => undefined }));
 vi.mock('./FilesPart', () => ({}));
 vi.mock('./QuestionsPart', () => ({ asksQuestions: (shown: NotifyItem) => shown.ui !== 'secret', dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));

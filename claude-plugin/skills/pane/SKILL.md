@@ -121,7 +121,7 @@ rather than asking in the terminal.
 
 ### Replies
 
-- Pane records a typed reply as the answer once its reader gets it. The person may reply again at any time: each reply is a new message.
+- Pane records a typed reply as the answer once its reader gets it. The answered card takes no more replies: when you misread a reply, the person corrects it in your tab.
 - When the reply asks a question instead: find out, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links`. That reopens the card, which shows "Updated · ready again" and waits for the answer. Don't post a second card.
 
 ### Posting an approval card

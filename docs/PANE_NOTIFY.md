@@ -573,7 +573,8 @@ required: words alone send on any card an agent asked, with one question or
 several, and a question left unpicked goes as `''` in its `picks`. Pane records it as the answer once
 its reader gets it, and the approval closes with the typed text, like a pick.
 When the reply asks a question instead, the reader reopens the approval with
-`--update` (D-245, D-258). You can reply again at any time (D-653).
+`--update` (D-245, D-258). An answered card takes no more replies: correct a
+misread reply in the agent's tab (D-653).
 
 **Words for one question.** Every screen sends typed words as the one reply,
 with any picks beside it (D-653). A phone from before then could send a pick or
@@ -690,7 +691,8 @@ Autopilot's and can be overridden.
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |
 | Answered | Answered |
 
-There is no fix button: when the reader got it wrong, reply again. The pager
+There is no fix button: when the reader got it wrong, correct it in the agent's
+tab. The pager
 skips items whose reply is being read. Permission prompts stay options only,
 with no reply box.
 
