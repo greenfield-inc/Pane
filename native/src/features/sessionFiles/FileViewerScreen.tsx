@@ -47,7 +47,7 @@ import { dotWindow, filesWithOpen, openOnLabel, type OpenFile } from './viewerRu
 const MAX_TEXT_SCALE = 1.3;
 
 /** The files the viewer moves through, as their list is now, and the Session they can be asked about in. */
-function useViewedFiles(sessionId: string | undefined, notifyId: string | undefined) {
+export function useViewedFiles(sessionId: string | undefined, notifyId: string | undefined) {
   const { profile } = useDaemon();
   const list = useSessionFiles(sessionId);
   const shared = useNotifyShared();
@@ -189,7 +189,7 @@ function Place({ at, files, onAt }: { at: number; files: readonly SessionFile[];
 }
 
 /** A file itself, in the app's theme. Web pages load only while open, so a swipe past one visits nothing. */
-function FilePage({ file, open, near, offline, onZoomed }: { file: SessionFile; open: boolean; near: boolean; offline: boolean; onZoomed?: (zoomed: boolean) => void }) {
+export function FilePage({ file, open, near, offline, onZoomed }: { file: SessionFile; open: boolean; near: boolean; offline: boolean; onZoomed?: (zoomed: boolean) => void }) {
   const { colors } = useTheme();
   const machine = useFileMachine(file);
   const { profile } = useDaemon();

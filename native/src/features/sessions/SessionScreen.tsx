@@ -2,7 +2,7 @@ import { useLocalSearchParams, useNavigation } from 'expo-router';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { ClockGlass } from '@/features/layout/ClockGlass';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
 import { BottomGap, ErrorState, KeyboardAvoider, SkeletonSwap } from '@/ui';
@@ -16,6 +16,7 @@ import { TerminalScreen } from '../terminal/TerminalScreen';
 import { CHAT_LIST, ChatRowsSkeleton } from '../chatTab/ChatTabRows';
 import { PanelTabsSkeleton } from '../terminal/TerminalSkeletons';
 import { TerminalTopBar } from '../terminal/TerminalTopBar';
+import { useDuo } from '../duo/duoStore';
 import { useAvoidsKeyboard, useWideLayout } from '../layout/wideLayout';
 import { useSessionView } from './hooks';
 import { SessionTopBar } from './SessionTopBar';
@@ -29,18 +30,18 @@ export function SessionScreen() {
   const { sessionId, panelId } = useLocalSearchParams<{ sessionId: string; panelId?: string }>();
   const navigation = useNavigation<{ setParams(params: { panelId: string | undefined }): void }>();
   const theme = useTheme();
-  // On the folded iPhone Duo the early screens keep the sidebar for the top bar's controls, as the Session does.
-  const sidebar = useSidebarInset();
   useScreenJourney('session', sessionId);
   const view = useSessionView(sessionId);
-  const wide = useWideLayout(state => state.wide);
+  // The unfolded Duo on its side lays a Session out as a phone does (its thumb buttons are the tabs).
+  const duo = useDuo(state => state.active);
+  const wide = useWideLayout(state => state.wide) && !duo;
   const avoidsKeyboard = useAvoidsKeyboard();
   const files = useSessionFiles(sessionId);
   // As in the opened Session: Files is picked only where there is a list, else the chat shows.
   const picked = wide ? 'chat' : panelId === sessionApprovalsTabId(sessionId) ? 'approvals' : panelId === sessionFilesTabId(sessionId) && !files.hidden ? 'files' : 'chat';
   /** The screen before the Session is read: its header, over Files or Approvals when picked, else `chat`. */
   const early = (testID: string, chat: ReactNode) => (
-    <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: picked !== 'chat' ? theme.chat.background : theme.colors.surface }, sidebar]}>
+    <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: picked !== 'chat' ? theme.chat.background : theme.colors.surface }]}>
       {wide ? <TerminalTopBar paneName="" /> : (
         <SessionTopBar
           sessionId={sessionId}
@@ -50,12 +51,13 @@ export function SessionScreen() {
         />
       )}
       {picked === 'chat' ? chat : <>{picked === 'files' ? <SessionFilesTab sessionId={sessionId} /> : <SessionApprovalsTab sessionId={sessionId} />}<BottomGap /></>}
+      {/* On the folded iPhone Duo a Session runs under the status column, as the opened one does. */}
+      <ClockGlass />
     </KeyboardAvoider>
   );
   useJourneyMark('session', 'data', view.data !== undefined);
 
   return (
-    <KeepsSidebar>
     <AnsweringProvider>
     <SkeletonSwap
       loading={view.data === undefined && !view.isError}
@@ -79,7 +81,6 @@ export function SessionScreen() {
       ))}
     </SkeletonSwap>
     </AnsweringProvider>
-    </KeepsSidebar>
   );
 }
 

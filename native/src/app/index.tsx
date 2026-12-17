@@ -3,6 +3,8 @@ import { useEffect } from 'react';
 
 import { ScreenFocus } from '@/daemon';
 import { HomeScreen } from '@/features/home/HomeScreen';
+import { useDuo } from '@/features/duo/duoStore';
+import { DuoToday } from '@/features/duo/DuoToday';
 import { useHomeView } from '@/features/home/homeView';
 import { NothingOpen } from '@/features/layout/NothingOpen';
 import { useWideLayout } from '@/features/layout/wideLayout';
@@ -42,6 +44,9 @@ export default function Home() {
     }
   }, [sheet, host]);
   const wide = useWideLayout(state => state.wide);
+  // The unfolded Duo on its side shows what waits on you and what is working instead.
+  const duo = useDuo(state => state.active);
+  if (duo) return <DuoToday />;
   if (wide) return <NothingOpen />;
   return (
     <ScreenFocus value={focused}>
