@@ -232,6 +232,8 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
   showKeptList: () => {
     const kept = takeKeptSessionList();
     if (!kept || get().availability !== 'idle') return false;
+    // A press on a Session the kept list lacks (made while away) waits for the host's list, so no other Session is opened first.
+    if (landing?.armed && !kept.sessions.some(session => session.id === landing?.sessionId)) return false;
     applyList(kept, kept.selectedSessionId);
     return true;
   },

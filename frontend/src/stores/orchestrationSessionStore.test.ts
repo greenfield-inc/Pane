@@ -530,4 +530,36 @@ describe('a machine the window comes back to (D-658)', () => {
     expect(switchTo(null)).toBe(true);
     expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b']);
   });
+
+  it('a press on a Session made while away opens it, never the kept selection first', async () => {
+    const store = await setup();
+    const { useConfigStore } = await import('./configStore');
+    const { clearSessionViewCache } = await import('./sessionViewCache');
+    const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
+    const on = (host: string | null) => {
+      const remoteDaemon = createDefaultRemoteDaemonConfig();
+      if (host) remoteDaemon.client = { ...remoteDaemon.client, mode: 'remote', activeProfileId: host, computers: [{ id: host, label: 'Build box', routes: [{ id: 'public:http://127.0.0.1:1', kind: 'public', source: 'link', baseUrl: 'http://127.0.0.1:1', token: 'test-token' }] }] };
+      // SAFETY: the stores read only the window's machine from the config.
+      useConfigStore.setState({ config: { remoteDaemon } as never });
+    };
+    const switchTo = (host: string | null) => {
+      clearSessionViewCache();
+      on(host);
+      store.getState().invalidateHost();
+      on(host);
+      return store.getState().showKeptList();
+    };
+    on(null);
+    store.setState({ sessions: [...sessions], selectedSessionId: 'a', availability: 'ready' });
+    switchTo('build');
+
+    // Back, pressing C, made on this computer while the window was away: A is never selected (or opened) first.
+    store.getState().landOn('c');
+    expect(switchTo(null)).toBe(false);
+    expect(store.getState().selectedSessionId).toBeUndefined();
+    // SAFETY: only ids and names are read.
+    list.mockResolvedValue({ success: true, data: { sessions: [...sessions, { id: 'c', name: 'C' } as OrchestrationSessionRecord], selectedSessionId: 'a' } });
+    await store.getState().refresh({ adoptServerSelection: true });
+    expect(store.getState().selectedSessionId).toBe('c');
+  });
 });

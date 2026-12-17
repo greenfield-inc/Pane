@@ -2490,6 +2490,8 @@ export class RemotePaneClientController extends EventEmitter {
     const profileId = client.profile.id;
     clearTimeout(parked.timer);
     this.parked = null;
+    // A dial still finding its route to another machine is superseded, like any newer switch.
+    this.connectionGeneration += 1;
     this.dropStagedClient();
     this.settleActivation();
     this.stagedClient = client;
