@@ -61,7 +61,7 @@ export function canAsk(item: NotifyItem): boolean {
 
 /** What is asked about it, as a reply with no picks. Null while there is nothing to send, or its reader has the last one. */
 export function askAnswer(item: NotifyItem, text: string): NotifyAnswer | null {
-  return canAsk(item) && text.trim() && !replyBeingRead(item) ? pickedAnswer(item, [], [], text) : null;
+  return canAsk(item) && text.trim() && !replyBeingRead(item) ? pickedAnswer(item, [], text) : null;
 }
 
 export type ActivityLine =

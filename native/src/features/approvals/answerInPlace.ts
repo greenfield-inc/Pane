@@ -1,4 +1,4 @@
-import { boxText, withBoxText, needsText, optionBox, pickedWords, questionsAnswer, questionsOf, replyBeingRead, shownBoxes, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, withBoxText, needsText, questionsAnswer, questionsOf, replyBeingRead, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /**
@@ -13,7 +13,7 @@ type Draft = Pick<ApprovalDraft, 'text' | 'words'>;
  * Where a question's own words are kept. Apart from the approval's reply box, so a pick can set them
  * aside while a note made on the full approval stays with its pick. An open question has only the reply box.
  * It is named by the question's title, also where that is the card's own: words typed for one question
- * never answer another. An option's box (`optionBox`) keeps its words through a reworded card title.
+ * never answer another.
  */
 export function ownWordsBox(item: NotifyItem, at: number): ReplyBoxName {
   return item.ui === 'ask' ? 'reply' : `own words\n${at}\n${questionsOf(item)[at]?.title ?? ''}`;
@@ -34,20 +34,16 @@ function takesOwnWords(item: NotifyItem): boolean {
 }
 
 /**
- * What was typed on each question: the picked option's words where it asks for some, else the
- * person's own where nothing is picked (a pick stands in front of them, and they come back without it).
+ * The person's own words on each question where nothing is picked: a pick stands in front of them,
+ * and they come back without it. A picked question has none; an option that needs words takes the reply box's.
  */
 export function questionWords(item: NotifyItem, picks: readonly string[], draft: Draft): string[] {
-  const picked = pickedWords(item, picks, { picks: [...picks], ...draft });
-  return questionsOf(item).map((_, at) => {
-    if (picks[at]) return needsText(item, at, picks[at]) ? picked[at] : '';
-    return takesOwnWords(item) ? draft.words?.[ownWordsBox(item, at)] ?? '' : '';
-  });
+  return questionsOf(item).map((_, at) => (!picks[at] && takesOwnWords(item) ? draft.words?.[ownWordsBox(item, at)] ?? '' : ''));
 }
 
-/** Every box a card can be dictated into with these picks. */
-export function answerBoxes(item: NotifyItem, picks: readonly string[]): ReplyBoxName[] {
-  return [...shownBoxes(item, picks), ...questionsOf(item).map((_, at) => ownWordsBox(item, at))];
+/** Every box a card can be dictated into: the reply box and each question's own words. */
+export function answerBoxes(item: NotifyItem): ReplyBoxName[] {
+  return ['reply', ...questionsOf(item).map((_, at) => ownWordsBox(item, at))];
 }
 
 /** What was typed on an open question before a suggestion took its place. */
@@ -108,19 +104,16 @@ export function withSuggestion(item: NotifyItem, draft: ApprovalDraft, label: st
 
 /** Every box this version of the approval can show, whatever is picked. */
 function boxesOf(item: NotifyItem): ReplyBoxName[] {
-  return ['reply', TYPED_BEFORE, ASKED, ASKED_BEFORE, ...questionsOf(item).flatMap((question, at) => [
-    ...(takesOwnWords(item) ? [ownWordsBox(item, at)] : []),
-    ...question.choices.flatMap(({ label }) => (needsText(item, at, label) ? [optionBox(item, at, label)] : [])),
-  ])];
+  return ['reply', TYPED_BEFORE, ASKED, ASKED_BEFORE, ...(takesOwnWords(item) ? questionsOf(item).map((_, at) => ownWordsBox(item, at)) : [])];
 }
 
-/** Whether the question or option being typed into still reads as it did. An update that reworded it ends the typing. */
+/** Whether the question being typed into still reads as it did. An update that reworded it ends the typing. */
 export function boxStands(item: NotifyItem, box: ReplyBoxName): boolean {
   return boxesOf(item).includes(box);
 }
 
 /**
- * Words that can't go as they stand, so the card shows them to copy: typed on a question or option that has
+ * Words that can't go as they stand, so the card shows them to copy: typed on a question that has
  * since changed, or set aside for a suggestion that was then written over.
  */
 export function strandedWords(item: NotifyItem, draft: Draft): { box: ReplyBoxName; text: string; why: string }[] {
@@ -162,8 +155,8 @@ export interface PlacedQuestion {
   /** What the asker said about the picked option. */
   pickedDetail?: string;
   options: PlacedOption[];
-  /** The picked option asks for words: its box and what it holds. */
-  optionWords?: { box: ReplyBoxName; text: string };
+  /** The picked option needs the person's words and the reply box has none yet. */
+  needsWords?: boolean;
   /** The person's own words instead of an option; absent where the card takes none. */
   own?: { box: ReplyBoxName; text: string };
   answered: boolean;
@@ -189,6 +182,7 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
   return questionsOf(item).map((question, at): PlacedQuestion => {
     const pick = picks[at] ?? '';
     const asks = needsText(item, at, pick);
+    const lacks = asks && !draft.text.trim();
     const own = pick ? '' : words[at];
     const replied = !several && takesOwnWords(item) && Boolean(draft.text.trim());
     const why = question.why?.trim();
@@ -199,9 +193,9 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
       options: question.choices.map(choice => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended === true, on: choice.label === pick })),
       ...(why ? { why } : {}),
       ...(pickedDetail ? { pickedDetail } : {}),
-      ...(asks ? { optionWords: { box: optionBox(item, at, pick), text: words[at] } } : {}),
+      ...(lacks ? { needsWords: true } : {}),
       ...(takesOwnWords(item) ? { own: { box: ownWordsBox(item, at), text: own } } : {}),
-      answered: asks ? Boolean(words[at].trim()) : Boolean(pick || own.trim() || replied),
+      answered: asks ? !lacks : Boolean(pick || own.trim() || replied),
     };
   });
 }
@@ -246,9 +240,9 @@ export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuesti
 export const CHANGED_LINE = 'The question changed after you wrote this. Edit it, or keep it as it is';
 
 /** The line on the question itself, above its options. */
-export function leftLine(question: Pick<PlacedQuestion, 'optionWords' | 'changed'>): string {
+export function leftLine(question: Pick<PlacedQuestion, 'needsWords' | 'changed'>): string {
   if (question.changed) return CHANGED_LINE;
-  return question.optionWords ? 'Still needs your words' : 'Still to answer';
+  return question.needsWords ? 'Still needs your words' : 'Still to answer';
 }
 
 /** The box the composer is typing into, on which approval. */

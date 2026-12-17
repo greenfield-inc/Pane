@@ -116,7 +116,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
     AccessibilityInfo.announceForAccessibility(left.message);
     bringIntoView(item.id, left.at);
   };
-  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
+  const voice = useCardVoice(reply.card, answerBoxes(item), deliver);
   const rule = { borderTopColor: colors.border };
   if (item.agentPrompt) {
     return (
@@ -140,9 +140,10 @@ function AnswerForm({ item }: { item: NotifyItem }) {
       return;
     }
     const asksWords = reply.pick(question.at, on ? '' : label);
+    // An option that needs the person's words takes them in the reply box, so the composer opens on it.
     if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
-    // The box being typed into belongs to the answer this pick replaces.
-    else if (target?.itemId === item.id && target.at === question.at) setTarget(null);
+    // The question's own words give way to the pick; a reply goes with it, so its box stays open.
+    else if (target?.itemId === item.id && target.at === question.at && target.box !== 'reply') setTarget(null);
   };
   const send = () => {
     if (!voice.finishAndSend()) deliver();
@@ -178,7 +179,6 @@ function AnswerForm({ item }: { item: NotifyItem }) {
             ) : null}
           </View>
           {question.pickedDetail ? <Text testID={`answer-detail-${question.at}`} selectable variant="footnote" tone="muted">{question.pickedDetail}</Text> : null}
-          {question.optionWords ? <WordsLine testID={`answer-words-${question.at}`} text={question.optionWords.text} empty="Add your words to send this" onPress={() => setTarget({ itemId: item.id, at: question.at, box: question.optionWords?.box ?? 'reply' })} /> : null}
         </View>
       ))}
       {beside ? (

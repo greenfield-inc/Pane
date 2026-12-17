@@ -13,13 +13,12 @@ export function QuestionPicks({ item, reply, className }: { item: NotifyItem; re
     <div className={cn('space-y-1.5 text-[14px]', className)} data-testid="notify-question-picks">
       {item.questions.map((question, at) => {
         const pick = reply.picks[at];
-        const words = reply.words[at]?.trim();
         const recommended = question.choices.find((choice) => choice.recommended)?.label;
         return (
           <div key={question.title} className="flex items-baseline gap-2">
             <span className="min-w-0 break-words text-text-secondary">{question.title}</span>
             <span className={cn('ml-auto max-w-[60%] shrink-0 break-words text-right', pick ? 'font-medium text-text-primary' : 'text-text-tertiary')}>
-              {pick ? (words ? `${pick}: ${words}` : pick) : recommended ? `${recommended} is recommended` : 'Not picked'}
+              {pick ? pick : recommended ? `${recommended} is recommended` : 'Not picked'}
             </span>
           </div>
         );
