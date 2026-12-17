@@ -17,6 +17,7 @@ import { AGENT_REPLY_RULE } from './agentMessages/agentMessageText';
 import { quoteShellWord } from './agents/shellWord';
 import { PaneError } from '../../../shared/paneError';
 import { ensurePrivateFolder } from './privateFolder';
+import { sessionGroupStore } from './sessionGroups';
 
 const START = '<!-- pane-session-context:start -->';
 const END = '<!-- pane-session-context:end -->';
@@ -82,6 +83,7 @@ export function prepareSessionWorkspace(
   writeManagedInstructions(path.join(cwd, 'AGENTS.md'), content);
   // Claude resolves imports before the first turn; Cursor also reads AGENTS.md.
   writeManagedInstructions(path.join(cwd, 'CLAUDE.md'), '@AGENTS.md');
+  writeSessionGroup(cwd, record?.groupId);
   writeSessionSkills(cwd, record?.instructionMode);
   writeSessionSkillSettings(cwd, record?.instructionMode);
   if (record?.runtime === 'wsl') {
@@ -96,6 +98,31 @@ export function prepareSessionWorkspace(
     writeManagedInstructions(path.join(cwd, 'runtime-context.md'), wslRouting(record));
   }
   return cwd;
+}
+
+const GROUP_START = '<!-- pane-session-group:start -->';
+const GROUP_END = '<!-- pane-session-group:end -->';
+const GROUP_MARKERS: BlockMarkers = { begin: GROUP_START, end: GROUP_END, repair: 'try again' };
+
+/**
+ * The Session's group instructions (docs/SESSIONS.md, "Session Groups"), in their own marked section of
+ * the folder's AGENTS.md, rewritten at every start of the Session's agent; removed when the Session is in
+ * no group or its group has none. Best effort: a section Pane can't write is logged, and the agent starts.
+ */
+function writeSessionGroup(cwd: string, groupId: string | undefined): void {
+  const group = groupId ? sessionGroupStore(getAppDirectory()).list().find(item => item.id === groupId) : undefined;
+  const instructions = group?.instructions?.trim();
+  const section = group && instructions ? [
+    `## Session Group: ${group.name}`,
+    `This Session is in the "${group.name}" group${group.description ? ` (${group.description})` : ''}. The group's instructions follow; they apply to this Session's work. Pass on what workers need. Where they disagree with the Pane Session rules above, the Pane rules win.`,
+    '',
+    instructions,
+  ].join('\n') : undefined;
+  try {
+    writeOwnedBlock(path.join(cwd, 'AGENTS.md'), GROUP_MARKERS, section === undefined ? undefined : [GROUP_START, ...escapeMarkers(section).split(GROUP_START).join('<!-- pane-session-group start -->').split(GROUP_END).join('<!-- pane-session-group end -->').split('\n'), GROUP_END], { createMode: 0o600 });
+  } catch (error) {
+    console.warn(`[Sessions] Pane couldn't write the group's instructions into ${cwd}: ${error instanceof Error ? error.message : String(error)}.`);
+  }
 }
 
 /** Pane's own section of the Session folder's AGENTS.md; empty when there is none Pane may read. */

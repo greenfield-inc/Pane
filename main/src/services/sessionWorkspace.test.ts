@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import { sessionGroupStore } from './sessionGroups';
 import { prepareSessionWorkspace, sessionWorkspacePath, isPristineSessionWorkspace, sessionGitCeiling, discardSessionScaffold, statusPageRenderer, writeSessionProfile, clearSessionProfile } from './sessionWorkspace';
 
 describe('Session workspace instructions', () => {
@@ -45,6 +46,23 @@ describe('Session workspace instructions', () => {
       fs.readFile(path.join(prepareSessionWorkspace(record.id, undefined, record), 'AGENTS.md'), 'utf8');
     expect(await agentsFor({ ...base, nameIsDefault: true })).toContain('runpane sessions update --session unnamed');
     expect(await agentsFor({ ...base, id: 'named', name: 'Billing exports' })).not.toContain('runpane sessions update');
+  });
+
+  it("gives a grouped Session's agent its group's instructions, and takes them away when it leaves the group", async () => {
+    const group = sessionGroupStore(root).create({ name: 'Storefront', description: 'Our online shop', instructions: 'Never edit a price by hand.' });
+    const record: OrchestrationSessionRecord = {
+      id: 'grouped', name: 'Price sync', agent: 'claude', internalSessionId: 'owner', groupId: group.id,
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-12-16', updatedAt: '2026-12-16',
+    };
+    const agents = () => fs.readFile(path.join(sessionWorkspacePath(record.id), 'AGENTS.md'), 'utf8');
+    prepareSessionWorkspace(record.id, undefined, record);
+    expect(await agents()).toContain('## Session Group: Storefront');
+    expect(await agents()).toContain('Never edit a price by hand.');
+    const { groupId: _left, ...ungrouped } = record;
+    prepareSessionWorkspace(record.id, undefined, ungrouped);
+    expect(await agents()).not.toContain('Session Group');
   });
 
   it.each(['runtime-context.md', '.pane-runtime/runpane', '.pane-runtime/notes.txt', 'notes.txt'])('retains failed WSL scaffolds with user content in %s', async fileName => {

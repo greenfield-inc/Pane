@@ -315,6 +315,36 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /**
+   * Session Groups: moves Sessions into `groupId` (out of any other group) or, with null, out of every
+   * group. Returns the Sessions that changed.
+   */
+  async assignGroup(sessionIds: readonly string[], groupId: string | null): Promise<string[]> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      let data = this.store.read();
+      const changed: OrchestrationSessionRecord[] = [];
+      for (const sessionId of sessionIds) {
+        const current = this.findSession(data, { sessionId });
+        if ((current.groupId ?? null) === groupId) continue;
+        const { groupId: _old, ...rest } = current;
+        const next: OrchestrationSessionRecord = { ...rest, ...(groupId && { groupId }), revision: current.revision + 1, updatedAt: new Date().toISOString() };
+        data = replaceSession(data, next);
+        changed.push(next);
+      }
+      if (changed.length === 0) return [];
+      this.store.write(data);
+      for (const record of changed) this.emitChanged(record, 'updated');
+      return changed.map(record => record.id);
+    });
+  }
+
+  /** A deleted group's Sessions stay, in no group. */
+  async clearGroup(groupId: string): Promise<string[]> {
+    const members = this.store.read().sessions.filter(session => session.groupId === groupId).map(session => session.id);
+    return this.assignGroup(members, null);
+  }
+
   /** A Claude check-back was set or cleared in `panelId`: its Session's row shows or drops its clock. */
   notifyCheckBack(panelId: string): void {
     const record = this.store.read().sessions.find(session => Object.values(session.panelIds).includes(panelId));

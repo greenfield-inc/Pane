@@ -154,6 +154,8 @@ import { worktreePoolManager } from './services/worktreePoolManager';
 import { removePaneFsmonitorConfig } from './services/gitPerformanceConfig';
 import { usageManager } from './services/usage/usageManager';
 import { SharedCredentialSync } from './services/sharedCredentialSync';
+import { SessionGroupSync } from './services/sessionGroupSync';
+import { sessionGroupStore } from './services/sessionGroups';
 import { profileSync } from './ipc/profiles';
 import { startSecretLeases } from './services/secretLeaseRuntime';
 import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
@@ -335,6 +337,7 @@ function setAppTitle() {
 // Service instances (configManager exported for shell preference access)
 export let configManager: ConfigManager;
 let sharedCredentialSync: SharedCredentialSync | null = null;
+let sessionGroupSync: SessionGroupSync | null = null;
 /** This computer's copy of the chat Sessions on the owner's other machines (T-116 PR 5). */
 let machineMirror: MachineMirror | null = null;
 /** Told once the mirror exists, so windows that subscribed earlier hear it (review SF-2). */
@@ -2019,6 +2022,9 @@ if (launchRemoteSetup) {
     void machineMirror.start().catch(error => console.warn('[Machine mirror] Could not start:', error));
     sharedCredentialSync = new SharedCredentialSync(configManager, machineConnections);
     sharedCredentialSync.start();
+    // Session Groups, with their icons, order and instructions, are the same on every computer.
+    sessionGroupSync = new SessionGroupSync(sessionGroupStore(getAppDirectory()), machineConnections);
+    sessionGroupSync.start();
     // Every profile save reaches your other computers, and a computer that was away catches up (T-63 PR 6).
     profileSync()?.start(machineConnections);
     // Secret leases: renewal reminders, and pushing a lease again to a machine that lost it.
@@ -2106,6 +2112,7 @@ if (launchRemoteSetup) {
 
   usageManager.stop();
   void sharedCredentialSync?.stop();
+  sessionGroupSync?.stop();
   void machineMirror?.stop();
   profileSync()?.stop();
   void machineConnections?.stop();
