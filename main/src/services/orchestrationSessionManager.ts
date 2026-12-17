@@ -1531,29 +1531,31 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   async overview(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionOverview> {
-    return withLock('orchestration-sessions', async () => {
+    // Only the record is read under the lock: member Panes (git, and Panes on other computers with
+    // their own timeouts) are read after it, so opening another Session never waits behind them.
+    const record = await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const record = this.findSession(this.store.read(), selector);
-      const panes = await Promise.all(record.associations.map(association => this.readPaneOverview(association)));
-      // Only terminals carry an agent state; a page or Files tab never makes the Session's status unknown.
-      const statuses = panes.flatMap(pane => pane.panels.filter(panel => panel.type === 'terminal').map(panel => panel.state));
-      const status = resolveOverallStatus(record.associations.length === 0, statuses, panes);
-      const report = record.report
-        ? { ...cloneReport(record.report), freshness: isReportCurrent(record) ? 'current' as const : 'stale' as const }
-        : undefined;
-      const result: OrchestrationSessionOverview = {
-        session: withoutTodoNumber(clone(record)),
-        status,
-        panes,
-        // Stable sort keeps later-recorded activity first when timestamps tie.
-        activity: [...record.activity].reverse().sort((left, right) => right.at.localeCompare(left.at)),
-        report,
-        refreshedAt: new Date().toISOString(),
-      };
-      const terminalReason = this.terminalReason(record);
-      if (terminalReason) result.terminalReason = terminalReason;
-      return result;
+      return clone(this.findSession(this.store.read(), selector));
     });
+    const panes = await Promise.all(record.associations.map(association => this.readPaneOverview(association)));
+    // Only terminals carry an agent state; a page or Files tab never makes the Session's status unknown.
+    const statuses = panes.flatMap(pane => pane.panels.filter(panel => panel.type === 'terminal').map(panel => panel.state));
+    const status = resolveOverallStatus(record.associations.length === 0, statuses, panes);
+    const report = record.report
+      ? { ...cloneReport(record.report), freshness: isReportCurrent(record) ? 'current' as const : 'stale' as const }
+      : undefined;
+    const result: OrchestrationSessionOverview = {
+      session: withoutTodoNumber(clone(record)),
+      status,
+      panes,
+      // Stable sort keeps later-recorded activity first when timestamps tie.
+      activity: [...record.activity].reverse().sort((left, right) => right.at.localeCompare(left.at)),
+      report,
+      refreshedAt: new Date().toISOString(),
+    };
+    const terminalReason = this.terminalReason(record);
+    if (terminalReason) result.terminalReason = terminalReason;
+    return result;
   }
 
   /**

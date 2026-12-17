@@ -17,6 +17,7 @@ import { getActiveRemoteHostId, type RestorePhase } from '../../../shared/types/
 import { restoreRemoteTerminals, restoreRemoteWorkspace } from '../utils/remoteRestoration';
 import { devLog } from '../utils/console';
 import { claimCreatedPane, markAppReady } from '../utils/journeyTimings';
+import { switchMark } from '../../../shared/switchMarks';
 import type { Session, SessionOutput } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
 import { isOrchestrationInternalSessionId } from '../../../shared/types/orchestrationSession';
@@ -58,6 +59,7 @@ function restorePhases() {
     lap: (phase: string): void => {
       const now = performance.now();
       phases.push({ phase, ms: Math.round(now - since) });
+      switchMark(`restore:${phase}`, {});
       since = now;
     },
   };

@@ -1,5 +1,8 @@
 import { create } from 'zustand';
 import { API, type IPCResponse } from '../utils/api';
+import { useConfigStore } from './configStore';
+import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { readPaneLayout } from '../utils/paneLayoutMemory';
 import { switchMark } from '../../../shared/switchMarks';
 import type { Session } from '../types/session';
@@ -15,8 +18,9 @@ import type { OrchestrationSessionOpenResult, OrchestrationSessionOverview, Orch
  * Filled by one `peek` (the sidebar cursor passing over a Session this window holds
  * nothing for; read-only, starts nothing) or one `open` (the cursor settled, Enter, a
  * click; starts the chat's agent and revalidates). Live changes reach a shown Session
- * through the panel and chat events as before; `open` replaces the entry. Cleared when
- * the window switches machine, since every id here belongs to one host.
+ * through the panel and chat events as before; `open` replaces the entry. Every id here
+ * belongs to one host: when the window switches machine, what it held is set aside for that
+ * machine, and shown again (to be read again) when the window comes back to it (D-658).
  */
 export interface SessionViewEntry {
   view: OrchestrationSessionView<Session>;
@@ -194,8 +198,56 @@ export function rememberOverview(sessionId: string, overview: OrchestrationSessi
   }
 }
 
-/** Forget every Session (the window switched machine). Replies still in flight are dropped. */
+/** What the window held of a machine's Sessions while it shows another one. */
+interface SetAside { entries: Record<string, SessionViewEntry>; order: string[]; overviews: Map<string, OrchestrationSessionOverview> }
+/** By machine id (LOCAL_MACHINE_ID for this computer). */
+const setAside = new Map<string, SetAside>();
+/** The machine whose Sessions the cache holds now; undefined from a switch until the window's config names the next one. */
+let shownMachine: string | undefined;
+/** The config the window had when it left a machine: the next machine is the one a newer config names. */
+let configAtSwitch: unknown;
+
+function machineOf(config: NonNullable<ReturnType<typeof useConfigStore.getState>['config']>): string {
+  return getActiveRemoteHostId(config.remoteDaemon) ?? LOCAL_MACHINE_ID;
+}
+
+/**
+ * The window's config names the machine it shows: what was set aside for that machine is held
+ * again. Each entry counts as only peeked, so a tile that shows it at once still opens it, and
+ * the open's answer replaces it. A Session read meanwhile keeps its newer entry.
+ */
+function showMachine(machineId: string): void {
+  if (shownMachine === machineId) return;
+  if (shownMachine !== undefined) clearSessionViewCache();
+  shownMachine = machineId;
+  const kept = setAside.get(machineId);
+  setAside.delete(machineId);
+  if (!kept) return;
+  const current = useSessionViewCache.getState().entries;
+  const entries: Record<string, SessionViewEntry> = {};
+  for (const sessionId of kept.order) {
+    const entry = kept.entries[sessionId];
+    if (!entry || current[sessionId]) continue;
+    entries[sessionId] = { ...entry, opened: false, readAt: 0 };
+    heldFrom.set(sessionId, { sequence: 0, opened: false });
+  }
+  order.unshift(...kept.order.filter(sessionId => entries[sessionId] && !order.includes(sessionId)));
+  for (const [sessionId, overview] of kept.overviews) if (!overviews.has(sessionId)) overviews.set(sessionId, overview);
+  useSessionViewCache.setState({ entries: { ...entries, ...current } });
+}
+
+function followConfig(config: ReturnType<typeof useConfigStore.getState>['config']): void {
+  if (config && config !== configAtSwitch) showMachine(machineOf(config));
+}
+useConfigStore.subscribe(state => followConfig(state.config));
+followConfig(useConfigStore.getState().config);
+
+/** The window is leaving the machine it shows (a switch). What it held is set aside for that machine; replies still in flight are dropped. */
 export function clearSessionViewCache(): void {
+  const { entries } = useSessionViewCache.getState();
+  if (shownMachine !== undefined && order.length > 0) setAside.set(shownMachine, { entries, order: [...order], overviews: new Map(overviews) });
+  shownMachine = undefined;
+  configAtSwitch = useConfigStore.getState().config;
   overviews.clear();
   generation += 1;
   peeks.clear();

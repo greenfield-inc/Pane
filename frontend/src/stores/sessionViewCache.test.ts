@@ -108,6 +108,32 @@ describe('Session view cache (T-87)', () => {
     expect(cache.cachedSessionView('a')).toBeUndefined();
   });
 
+  it('sets a machine\'s Sessions aside when the window leaves it, and shows them again, to be opened, when it comes back (D-658)', async () => {
+    // The window's host, as the config names it: only that is read here.
+    vi.doMock('../../../shared/types/remoteDaemon', () => ({ getActiveRemoteHostId: (value: { host?: string }) => value.host ?? null }));
+    const cache = await setup();
+    vi.doUnmock('../../../shared/types/remoteDaemon');
+    const { useConfigStore } = await import('./configStore');
+    // SAFETY: the cache reads only the window's host from the config (mocked above).
+    const on = (host: string | null) => useConfigStore.setState({ config: { remoteDaemon: { host } } as never });
+    on(null);
+    open.mockResolvedValueOnce(result('a'));
+    await cache.openSessionView(target('a'));
+    expect(cache.cachedSessionView('a')?.opened).toBe(true);
+
+    cache.clearSessionViewCache();
+    on('build');
+    expect(cache.cachedSessionView('a')).toBeUndefined();
+
+    cache.clearSessionViewCache();
+    on(null);
+    expect(cache.cachedSessionView('a')).toMatchObject({ opened: false, view: { session: { id: 'a' } } });
+    // Shown at once, it still opens: the answer replaces what was set aside.
+    open.mockResolvedValueOnce(result('a'));
+    await cache.openSessionView(target('a'));
+    expect(cache.cachedSessionView('a')?.opened).toBe(true);
+  });
+
   it('holds nothing for a Session with nothing to show yet, and peeks it again next time', async () => {
     const cache = await setup();
     peek.mockResolvedValue({ success: true, data: { view: null, panels: [], layout: null } });

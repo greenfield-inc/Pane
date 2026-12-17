@@ -38,6 +38,7 @@ import { decodeListeningPortsSnapshot, type ListeningPortsSnapshot } from '../..
 import { localTargetOf } from '../../../../shared/utils/browserUrl';
 import { createPortTunnel, type PortTunnel } from './portTunnel';
 import { REMOTE_DEDUPLICATED_CHANNELS, REMOTE_READ_CHANNELS, REMOTE_RESTORE_CHANNELS, REMOTE_SEND_ONCE_CHANNELS, REMOTE_WRITES_BUSY_CODE } from '../../../../shared/remoteClient/readChannels';
+
 import {
   RecoveryCycle,
   RELAY_MAX_RECONNECT_DELAY_MS,
@@ -68,6 +69,9 @@ import {
   type ConnectionCheckDependencies,
   type ProbeOutcome,
 } from './connectionChecks';
+
+/** The open a switch's landing makes (frontend sessionViewCache), allowed while the window restores. */
+const LANDING_OPEN_CHANNEL = 'orchestration-sessions:open';
 
 interface RemoteConnectionStateMetadata {
   lastSeenAt?: string | null;
@@ -1672,7 +1676,10 @@ export class RemotePaneClientController extends EventEmitter {
     }
     // A host that de-duplicates writes lets one issued while reconnecting wait for the connection.
     const waits = this.state.status === 'reconnecting' && client.resendsWrites;
-    if (this.state.status !== 'connected' && !waits && !REMOTE_READ_CHANNELS.has(channel)
+    // The Session a switch lands on opens while the rest of the window restores: the link is up by
+    // then, and opening it twice only selects it again and starts its agent once.
+    const lands = this.state.status === 'restoring' && channel === LANDING_OPEN_CHANNEL;
+    if (this.state.status !== 'connected' && !waits && !lands && !REMOTE_READ_CHANNELS.has(channel)
       && !REMOTE_RESTORE_CHANNELS.has(channel)) {
       console.info(`[Pane remote daemon] ${client.profile.label}: ${channel} was not sent while ${this.state.status}`);
       throw new PaneError('ERR_REMOTE_OFFLINE', 'Remote connection interrupted: the action was not sent while the workspace is disconnected.', 'Wait for restoration before submitting it.');
