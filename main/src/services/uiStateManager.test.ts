@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseService } from '../database/database';
 import { UIStateManager } from './uiStateManager';
 import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels';
 
@@ -10,6 +11,11 @@ function createUiStateDb() {
   return {
     getUIState: (key: string) => values.get(key),
     setUIState: (key: string, value: string) => { values.set(key, value); },
+    renameUIState: (key: string, newKey: string, expectedValue: string) => {
+      if (values.get(key) !== expectedValue) return false;
+      values.set(newKey, expectedValue);
+      return values.delete(key);
+    },
     deleteUIState: (key: string) => { values.delete(key); },
   };
 }
@@ -87,6 +93,93 @@ describe('UIStateManager Archived list', () => {
 
     remoteHostId = null;
     expect(manager.getExpandedState().expandedArchivedProjects).toEqual([3]);
+  });
+});
+
+describe('UIStateManager project groups', () => {
+  const layout = {
+    groups: [{ id: 'g1', name: 'Work', color: 'Cyan' as const, collapsed: true, projectIds: [2, 1] }],
+    projectColors: { '3': 'Rose' as const },
+  };
+  const empty = { groups: [], projectColors: {} };
+
+  it('keeps local and remote layouts across restarts, even for a save sent after a host switch', () => {
+    const db = createUiStateDb();
+    const manager = new UIStateManager(db, () => 'host-b');
+    expect(manager.getProjectGroups(null).layout).toEqual(empty);
+    manager.saveProjectGroups(null, layout);
+    manager.saveProjectGroups('host-a', { ...layout, groups: [] });
+
+    const reopened = new UIStateManager(db);
+    expect(reopened.getProjectGroups(null).layout).toEqual(layout);
+    expect(reopened.getProjectGroups('host-a').layout).toEqual({ groups: [], projectColors: { '3': 'Rose' } });
+    expect(reopened.getProjectGroups('host-b').layout).toEqual(empty);
+    reopened.clear();
+    expect(reopened.getProjectGroups(null).layout).toEqual(empty);
+    expect(reopened.getProjectGroups('host-a').layout.projectColors).toEqual({ '3': 'Rose' });
+  });
+
+  it('reads existing groups without migrating the saved keys or fields', () => {
+    const db = createUiStateDb();
+    db.setUIState('treeView.projectGroups@lab', JSON.stringify(layout));
+    expect(new UIStateManager(db).getProjectGroups('lab').layout).toEqual(layout);
+  });
+
+  it.each(['not json', '{"groups":[]}', '{"groups":[],"projectColors":{"2":"Teal"}}'])(
+    'backs up an unreadable layout once and allows fresh edits (%s)', value => {
+      const db = createUiStateDb();
+      const manager = new UIStateManager(db);
+      db.setUIState('treeView.projectGroups@lab', value);
+      manager.saveProjectGroups(null, layout);
+      const result = manager.getProjectGroups('lab');
+      expect(result.layout).toEqual(empty);
+      const key = result.recovery?.match(/treeView\.unreadableProjectGroups\.[a-f0-9-]+/)?.[0];
+      expect(db.getUIState(key ?? '')).toBe(value);
+      expect(manager.getProjectGroups('lab')).toEqual({ layout: empty });
+      expect(manager.getProjectGroups(null).layout).toEqual(layout);
+      manager.saveProjectGroups('lab', layout);
+      expect(manager.getProjectGroups('lab')).toEqual({ layout });
+      expect(db.getUIState(key ?? '')).toBe(value);
+    },
+  );
+
+  it('leaves no backup behind after failed retries and preserves the original exactly once on success', () => {
+    const db = new DatabaseService(':memory:');
+    db.initialize();
+    try {
+      const manager = new UIStateManager(db);
+      const key = 'treeView.projectGroups@lab';
+      db.setUIState(key, 'unreadable');
+      const sqlite = db.getDb();
+      // Fail the removal of the active key, whether it is deleted or renamed.
+      sqlite.exec(`
+        CREATE TRIGGER refuse_delete AFTER DELETE ON ui_state
+          BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;
+        CREATE TRIGGER refuse_rename AFTER UPDATE OF key ON ui_state
+          BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END;
+      `);
+      const backups = sqlite.prepare("SELECT value FROM ui_state WHERE key GLOB 'treeView.unreadableProjectGroups.*'");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        expect(() => manager.getProjectGroups('lab')).toThrow('disk I/O error');
+        expect(db.getUIState(key)).toBe('unreadable');
+        expect(backups.all()).toEqual([]);
+      }
+      sqlite.exec('DROP TRIGGER refuse_delete; DROP TRIGGER refuse_rename;');
+      expect(manager.getProjectGroups('lab').layout).toEqual(empty);
+      expect(db.getUIState(key)).toBeUndefined();
+      expect(manager.getProjectGroups('lab')).toEqual({ layout: empty });
+      expect(backups.all()).toEqual([{ value: 'unreadable' }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('leaves the original in place when the backup fails', () => {
+    const db = createUiStateDb();
+    db.setUIState('treeView.projectGroups', 'unreadable');
+    db.renameUIState = () => { throw new Error('disk full'); };
+    expect(() => new UIStateManager(db).getProjectGroups(null)).toThrow('disk full');
+    expect(db.getUIState('treeView.projectGroups')).toBe('unreadable');
   });
 });
 

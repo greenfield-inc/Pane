@@ -300,3 +300,46 @@ describe('text on the glass surfaces (D2)', () => {
     expect(failures).toEqual([]);
   });
 });
+
+/**
+ * Project and group colours in the sidebar (ProjectGroupRows.tsx) are the machine palette, drawn
+ * straight on the sidebar, without a machine wash: a dot before a project's name, a folder icon on a
+ * group's row, a bar beside a group's projects, and a project tile's border on the compact rail.
+ * Each keeps 3:1 against the sidebar at rest, hovered and selected, in every theme.
+ */
+describe('project and group colours on the sidebar', () => {
+  const color = (theme: ThemeId, token: string): Rgba => {
+    // SAFETY: the machine and surface tokens are part of every generated palette.
+    const value = THEME_PALETTES[theme][token as ThemeColorToken];
+    if (!value) throw new Error(`${theme} has no ${token}`);
+    return parseColor(value);
+  };
+
+  it.each(ALL_THEMES)('%s: group text meets 4.5:1 and guides and project colours meet 3:1', (theme) => {
+    const under = color(theme, '--color-platform');
+    if (under[3] !== 1) throw new Error(`${theme} --color-platform is not opaque`);
+    const base: Rgb = [under[0], under[1], under[2]];
+    const rows: Array<[string, Rgb]> = [
+      ['rest', base],
+      ['hover', composite(color(theme, '--color-surface-hover'), base)],
+      ['selected', composite(color(theme, '--color-surface-selected'), base)],
+    ];
+    const [red, green, blue] = color(theme, '--color-interactive-primary');
+    const drop = composite([red, green, blue, 0.2], base);
+    const failures: string[] = [];
+    for (const [state, row] of rows) {
+      const count = contrast(color(theme, '--color-text-secondary'), [...row, 1]);
+      if (count < AA_TEXT) failures.push(`count on ${state}: ${count.toFixed(2)}`);
+    }
+    expect(contrast(color(theme, '--color-text-muted'), under)).toBeGreaterThanOrEqual(AA_UI);
+    // The group count and empty hint both switch to primary on the drop target.
+    expect(contrast(color(theme, '--color-text-primary'), [...drop, 1])).toBeGreaterThanOrEqual(AA_TEXT);
+    for (const slot of [1, 2, 3, 4, 5, 6]) {
+      for (const [state, row] of rows) {
+        const value = contrast(color(theme, `--color-machine-${slot}`), [...row, 1]);
+        if (value < AA_UI) failures.push(`machine ${slot} on the sidebar (${state}): ${value.toFixed(2)}`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+});

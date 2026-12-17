@@ -4603,6 +4603,14 @@ export class DatabaseService {
       .run(key, value);
   }
 
+  /** Move one entry atomically, leaving a newer value at the original key alone. */
+  renameUIState(key: string, newKey: string, expectedValue: string): boolean {
+    const result = this.db
+      .prepare("UPDATE ui_state SET key = ?, updated_at = CURRENT_TIMESTAMP WHERE key = ? AND value = ?")
+      .run(newKey, key, expectedValue);
+    return result.changes === 1;
+  }
+
   deleteUIState(key: string): void {
     this.db.prepare("DELETE FROM ui_state WHERE key = ?").run(key);
   }

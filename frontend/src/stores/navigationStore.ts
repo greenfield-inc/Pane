@@ -5,6 +5,13 @@ import { changeSidebarDock } from '../utils/sidebarDock';
 
 export type SidebarNavigationScope = 'repositories' | 'pinned' | 'orchestration';
 
+export function persistExpandedProjects(projectIds: number[] | null): void {
+  if (!projectIds) return;
+  void window.electronAPI.uiState.saveExpandedProjects(projectIds).catch(error => {
+    console.error('Failed to save expanded projects:', error);
+  });
+}
+
 // Tracks which project ids have already been seen so registerProjectIds only
 // auto-expands genuinely new projects (preserves user-collapsed state)
 let knownProjectIds = new Set<number>();

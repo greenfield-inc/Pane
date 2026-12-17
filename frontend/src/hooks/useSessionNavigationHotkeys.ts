@@ -3,48 +3,21 @@ import { useHotkey } from './useHotkey';
 import { useCommittedRef } from './useCommittedRef';
 import { useHotkeyStore } from '../stores/hotkeyStore';
 import { useSessionStore } from '../stores/sessionStore';
-import { useNavigationStore } from '../stores/navigationStore';
-import { useAttentionInboxStore } from '../stores/attentionInboxStore';
+import { persistExpandedProjects, useNavigationStore } from '../stores/navigationStore';
 import { cycleIndex } from '../utils/arrayUtils';
-import {
-  chooseSidebarCycleSessions,
-  createProjectById,
-  flattenSessionsByProjects,
-  getPinnedSessions,
-  groupSessionsByProject,
-} from '../utils/sessionOrdering';
+import { chooseSidebarCycleSessions } from '../utils/sessionOrdering';
 import type { SwitchSessionId } from '../../../shared/constants/keyboardShortcuts';
-import type { Project } from '../types/project';
-import { useIsLoopRun, useListedPanes } from './useListedPanes';
-
-interface UseSessionNavigationHotkeysOptions {
-  projects: Project[];
-}
+import type { SidebarPanes } from './use-sidebar-panes';
 
 export function useSessionNavigationHotkeys({
-  projects,
-}: UseSessionNavigationHotkeysOptions): void {
-  // The Panes the sidebar lists, so numbering and cycling skip loop runs it hides.
-  const sessions = useListedPanes();
-  const isLoopRun = useIsLoopRun();
+  projects, projectById, allProjectSessions, visibleSessions, pinnedSessions,
+}: SidebarPanes): void {
   const activeSessionId = useSessionStore(s => s.activeSessionId);
   const setActiveSession = useSessionStore(s => s.setActiveSession);
   const navigateToSessions = useNavigationStore(s => s.navigateToSessions);
   const sidebarNavigationScope = useNavigationStore(s => s.sidebarNavigationScope);
   const setSidebarNavigationScope = useNavigationStore(s => s.setSidebarNavigationScope);
 
-  const sessionsByProject = useMemo(
-    () => groupSessionsByProject(sessions),
-    [sessions]
-  );
-
-  const projectById = useMemo(() => createProjectById(projects), [projects]);
-
-  const allActiveSessions = useMemo(() => {
-    return flattenSessionsByProjects(projects, sessionsByProject);
-  }, [projects, sessionsByProject]);
-
-  const expandedProjects = useNavigationStore(s => s.expandedProjects);
   const registerProjectIds = useNavigationStore(s => s.registerProjectIds);
 
   // Auto-expand newly added projects. Lives here (not in ProjectSessionList)
@@ -52,33 +25,13 @@ export function useSessionNavigationHotkeys({
   // mode hides it, keeping mod+1-9 numbering alive and consistent.
   useEffect(() => {
     if (projects.length === 0) return;
-    const expandedProjectIds = registerProjectIds(projects.map(p => p.id));
-    if (expandedProjectIds) {
-      void window.electronAPI.uiState.saveExpandedProjects(expandedProjectIds).catch(error => {
-        console.error('Failed to save expanded projects:', error);
-      });
-    }
+    persistExpandedProjects(registerProjectIds(projects.map(project => project.id)));
   }, [projects, registerProjectIds]);
 
-  const inboxActive = useAttentionInboxStore(s => s.enabled && !s.showAll);
-  const inboxMembers = useAttentionInboxStore(s => s.members);
-
-  // Sessions in the exact order ProjectSessionList renders them: projects in
-  // display order, collapsed projects skipped, sessions in display order; or
-  // the attention inbox rows while it is on. Pinned rows are excluded,
-  // matching the list's hotkey numbering.
-  const visibleSessions = useMemo(() => {
-    if (inboxActive) return allActiveSessions.filter(session => inboxMembers.has(session.id));
-    return flattenSessionsByProjects(projects, sessionsByProject, expandedProjects);
-  }, [allActiveSessions, expandedProjects, inboxActive, inboxMembers, projects, sessionsByProject]);
-
-  const pinnedSessions = useMemo(() => {
-    return getPinnedSessions(sessions.filter(pane => !isLoopRun(pane.id)), projectById).map(item => item.session);
-  }, [sessions, isLoopRun, projectById]);
-
-  const allActiveSessionsRef = useCommittedRef(allActiveSessions);
+  const pinnedPanes = useMemo(() => pinnedSessions.map(item => item.session), [pinnedSessions]);
+  const allActiveSessionsRef = useCommittedRef(allProjectSessions);
   const visibleSessionsRef = useCommittedRef(visibleSessions);
-  const pinnedSessionsRef = useCommittedRef(pinnedSessions);
+  const pinnedSessionsRef = useCommittedRef(pinnedPanes);
   const activeSessionIdRef = useCommittedRef(activeSessionId);
   const sidebarNavigationScopeRef = useCommittedRef(sidebarNavigationScope);
   const setActiveSessionRef = useCommittedRef(setActiveSession);
@@ -182,7 +135,10 @@ export function useSessionNavigationHotkeys({
 
   // Register mod+1-9 with dynamic session name labels. Build a stable label key
   // so we re-register when session names/projects change.
-  const sessionLabelKey = visibleSessions.slice(0, 9).map(s => `${s.name}:${s.projectId}`).join('|');
+  const sessionLabelKey = visibleSessions.slice(0, 9).map(session => {
+    const project = session.projectId == null ? undefined : projectById.get(session.projectId);
+    return `${session.name}:${session.projectId}:${project?.name}`;
+  }).join('|');
 
   useEffect(() => {
     const ids: SwitchSessionId[] = [];

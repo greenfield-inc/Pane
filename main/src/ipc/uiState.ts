@@ -8,6 +8,11 @@ import { decodeSessionWorkspaceLayout } from '../../../shared/types/sessionWorks
 import type { SessionWorkspaceLayout } from '../../../shared/types/sessionWorkspaceLayout';
 import { decodeSessionPanelLayout } from '../../../shared/types/panels';
 import type { SessionPanelLayout } from '../../../shared/types/panels';
+import { projectGroupLayoutSchema } from '../../../shared/types/project-groups';
+import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { PaneError, reasonOf } from '../../../shared/paneError';
+import { rejectWithPaneErrorText } from '../daemon/commandRegistry';
+import type { ProjectGroupLayout } from '../../../shared/types/project-groups';
 
 export function registerUIStateHandlers(services: AppServices) {
   const uiStateManager = new UIStateManager(
@@ -119,6 +124,32 @@ export function registerUIStateHandlers(services: AppServices) {
       };
     }
   });
+
+  // Read and save against the host that served the projects. The configured host can
+  // change before project reads switch to it. Null names this computer.
+  const groupHost = boundary.nullable(boundary.nonEmptyString);
+  const readGroups = async (hostId: string | null) => {
+    try {
+      return { success: true, data: uiStateManager.getProjectGroups(decodeBoundary(hostId, groupHost)) };
+    } catch (cause) {
+      if (cause instanceof PaneError) throw cause;
+      throw new PaneError('PROJECT_GROUPS_READ_FAILED',
+        `Pane could not read the project groups. ${reasonOf(cause)}. The saved groups are unchanged.`,
+        'Choose Retry under Projects in the sidebar.');
+    }
+  };
+  const saveGroups = async (hostId: string | null, layout: ProjectGroupLayout) => {
+    try {
+      uiStateManager.saveProjectGroups(decodeBoundary(hostId, groupHost), decodeBoundary(layout, projectGroupLayoutSchema));
+      return { success: true };
+    } catch (cause) {
+      throw new PaneError('PROJECT_GROUPS_SAVE_FAILED',
+        `Pane could not save the project groups. ${reasonOf(cause)}. The saved groups are unchanged.`,
+        'Try the change again. If it fails again, restart Pane.');
+    }
+  };
+  ipcMain.handle('ui-state:get-project-groups', (_, hostId) => rejectWithPaneErrorText(readGroups(hostId)));
+  ipcMain.handle('ui-state:save-project-groups', (_, hostId, layout) => rejectWithPaneErrorText(saveGroups(hostId, layout)));
 
   ipcMain.handle('ui-state:save-sidebar-section-expanded', async (_, section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => {
     try {

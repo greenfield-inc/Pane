@@ -1,6 +1,7 @@
 import { Profiler } from 'react';
 import { DEFAULT_APPEARANCE } from '../../shared/types/appearance';
 import { ThemeProvider } from '../src/contexts/ThemeProvider';
+import { useSidebarPanes } from '../src/hooks/use-sidebar-panes';
 import { useIPCEvents } from '../src/hooks/useIPCEvents';
 import { createRoot } from 'react-dom/client';
 import { OrchestrationSessionNav } from '../src/components/OrchestrationSessionNav';
@@ -134,8 +135,12 @@ const commits: CommitSnapshot[] = [];
 const captureCommit = () => { commits.push({ selected: useOrchestrationSessionStore.getState().selectedSessionId, contents: Array.from(document.querySelectorAll('.pane-chat-shell')).map(node => node.getAttribute('data-session-content-id')), focused: document.querySelector('[data-session-focused="true"]')?.getAttribute('data-session-tile') ?? null }); };
 Object.assign(window.selectionTest, { commits: () => commits, resetCommits: () => { commits.length = 0; } });
 const noop = () => {};
+function ProjectListFixture() {
+  const panes = useSidebarPanes();
+  return <ProjectSessionList panes={panes} pinnedSectionExpanded repositoriesSectionExpanded onPinnedSectionExpandedChange={noop} onRepositoriesSectionExpandedChange={noop} sshHostsSectionExpanded onSshHostsSectionExpandedChange={noop} sessionsSectionExpanded onSessionsSectionExpandedChange={noop} />;
+}
 function SettingsFixture() {
   const persistence = useSettingsPersistence(true);
   return persistence.config ? <AIAgentsSettings persistence={persistence} onDirtyChange={noop} /> : <p role="status">Loading mock settings</p>;
 }
-createRoot(document.getElementById('root')!).render(<Profiler id="selection" onRender={captureCommit}><ThemeProvider>{location.search.includes('settings') ? <SettingsFixture /> : <>{location.search.includes('runtime') && <RuntimeEvents />}<WindowTitleBar projects={[{ id: 1, name: 'Test', path: '/test', active: true, created_at: '2026-01-01', updated_at: '2026-01-01' }]} sidebarWidth={250} sidebarCollapsed={false} /><div style={{ display: 'flex', height: 700 }}><aside style={{ width: 250 }}>{location.search.includes('compact') ? <OrchestrationSessionNav compact /> : <ProjectSessionList projects={[]} onProjectsChange={noop} onProjectsRefresh={noop} pinnedSectionExpanded repositoriesSectionExpanded onPinnedSectionExpandedChange={noop} onRepositoriesSectionExpandedChange={noop} sshHostsSectionExpanded onSshHostsSectionExpandedChange={noop} sessionsSectionExpanded onSessionsSectionExpandedChange={noop} />}</aside><SessionView /></div></>}</ThemeProvider></Profiler>);
+createRoot(document.getElementById('root')!).render(<Profiler id="selection" onRender={captureCommit}><ThemeProvider>{location.search.includes('settings') ? <SettingsFixture /> : <>{location.search.includes('runtime') && <RuntimeEvents />}<WindowTitleBar projects={[{ id: 1, name: 'Test', path: '/test', active: true, created_at: '2026-01-01', updated_at: '2026-01-01' }]} sidebarWidth={250} sidebarCollapsed={false} /><div style={{ display: 'flex', height: 700 }}><aside style={{ width: 250 }}>{location.search.includes('compact') ? <OrchestrationSessionNav compact /> : <ProjectListFixture />}</aside><SessionView /></div></>}</ThemeProvider></Profiler>);
