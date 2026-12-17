@@ -28,13 +28,22 @@ describe('several questions', () => {
     expect(draftAnswer({ ...several, takesQuestionWords: undefined }, ['Message'], own('At most 3'))).toEqual({ picks: ['Message', ''], text: 'Previews → At most 3' });
   });
 
-  it('is not ready while a question is open', () => {
+  it('is not ready while a question is open and nothing is typed', () => {
     const questions = placedQuestions(several, ['Message'], { text: '' });
     expect(sendLabel(questions)).toEqual({ title: '1 of 2 answered', ready: false });
     expect(draftAnswer(several, ['Message'], { text: '' })).toBeNull();
-    // Words on one question alone don't send the card either; a reply to all of it does.
-    expect(draftAnswer(several, [], own('At most 3'))).toBeNull();
+  });
+
+  it('never needs a pick: words alone send, from the reply box or one question (D-643)', () => {
+    const replied = placedQuestions(several, [], { text: 'Not yet' });
+    expect(replied.map(question => question.answered)).toEqual([true, true]);
+    expect(sendLabel(replied)).toEqual({ title: 'Send reply', ready: true });
     expect(draftAnswer(several, [], { text: 'Not yet' })).toEqual({ picks: ['', ''], text: 'Not yet' });
+    expect(sendLabel(placedQuestions(several, [], own('At most 3')))).toMatchObject({ ready: true });
+    expect(draftAnswer(several, [], own('At most 3'))).toEqual({ picks: ['', ''], text: 'Previews → At most 3' });
+    // A pick on one question and words on the reply: both go, the other question left open.
+    expect(draftAnswer(several, ['Message'], { text: 'Not yet' })).toEqual({ picks: ['Message', ''], text: 'Not yet' });
+    expect(sendLabel(placedQuestions(several, ['Message'], { text: 'Not yet' }))).toEqual({ title: 'Send 2 answers', ready: true });
   });
 
   it('puts a pick in front of own words, which are kept behind it', () => {

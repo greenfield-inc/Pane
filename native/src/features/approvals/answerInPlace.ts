@@ -130,8 +130,7 @@ export function strandedWords(item: NotifyItem, draft: Draft): { box: ReplyBoxNa
 export function draftAnswer(item: NotifyItem, picks: readonly string[], draft: Draft): NotifyAnswer | null {
   if (item.state !== 'waiting' || askedOtherwise(item, draft)) return null;
   const words = questionWords(item, picks, draft);
-  // Words typed for one question don't go while another is open. A reply to the whole approval does.
-  if (asksSeveral(item) && !draft.text.trim() && words.some((typed, at) => !picks[at] && !typed.trim())) return null;
+  // Picks are optional (D-643): words typed on one question go even while another is open, named by their question.
   // One question's own words go as the reply, as they do from the full approval.
   const answer = !asksSeveral(item) && words[0]?.trim() && !picks[0]
     ? questionsAnswer(item, picks, [], [words[0].trim(), draft.text.trim()].filter(Boolean).join('\n'))
@@ -160,6 +159,8 @@ export interface PlacedQuestion {
   /** The person's own words instead of an option; absent where the card takes none. */
   own?: { box: ReplyBoxName; text: string };
   answered: boolean;
+  /** Answered only by words typed elsewhere on the card: nothing is picked or typed on it. */
+  byReply?: boolean;
   /** The question was reworded after this was written, so it doesn't count until it is edited or kept. */
   changed?: boolean;
 }
@@ -179,12 +180,14 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
       ...(changed ? { changed } : {}),
     }];
   }
+  const typedAny = Boolean(draft.text.trim()) || words.some((typed, at) => !picks[at] && typed.trim());
   return questionsOf(item).map((question, at): PlacedQuestion => {
     const pick = picks[at] ?? '';
     const asks = needsText(item, at, pick);
     const lacks = asks && !draft.text.trim();
     const own = pick ? '' : words[at];
-    const replied = !several && takesOwnWords(item) && Boolean(draft.text.trim());
+    // Picks are optional (D-643): words typed anywhere on the card answer every question left open.
+    const replied = takesOwnWords(item) && typedAny;
     const why = question.why?.trim();
     const pickedDetail = question.choices.find(choice => choice.label === pick)?.detail?.trim();
     return {
@@ -196,6 +199,7 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
       ...(lacks ? { needsWords: true } : {}),
       ...(takesOwnWords(item) ? { own: { box: ownWordsBox(item, at), text: own } } : {}),
       answered: asks ? !lacks : Boolean(pick || own.trim() || replied),
+      ...(!pick && !own.trim() && replied ? { byReply: true } : {}),
     };
   });
 }
@@ -220,11 +224,12 @@ export function answersInPlace(item: NotifyItem): boolean {
 }
 
 /** "2 of 3 answered" until every question is, then what Send does. It waits for `copying`, the files still on their way. */
-export function sendLabel(questions: readonly Pick<PlacedQuestion, 'answered'>[], copying: readonly string[] = []): { title: string; ready: boolean } {
+export function sendLabel(questions: readonly Pick<PlacedQuestion, 'answered' | 'byReply'>[], copying: readonly string[] = []): { title: string; ready: boolean } {
   if (copying.length) return { title: `Waiting for ${copying.length === 1 ? copying[0] : `${copying.length} files`}`, ready: false };
   const answered = questions.filter(question => question.answered).length;
   const ready = answered === questions.length && questions.length > 0;
   if (!ready && questions.length > 1) return { title: `${answered} of ${questions.length} answered`, ready };
+  if (questions.length > 1 && questions.every(question => question.byReply)) return { title: 'Send reply', ready };
   return { title: questions.length > 1 ? `Send ${questions.length} answers` : 'Send answer', ready };
 }
 

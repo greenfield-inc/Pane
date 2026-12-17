@@ -9,6 +9,27 @@ const card = (extra: Partial<NotifyItem>): NotifyItem => ({
   ...extra,
 });
 
+describe('a card never needs a pick (D-643)', () => {
+  const several = card({ choices: undefined, questions: [
+    { title: 'Ship when?', choices: [{ label: 'Monday' }, { label: 'Friday' }] },
+    { title: 'Who tells customers?', choices: [{ label: 'Support' }, { label: 'Sales' }] },
+  ] });
+
+  it('sends typed words alone, on one question or several, as a reply with nothing picked', () => {
+    expect(pickedAnswer(card({}), [], 'Wait for the new logo')).toEqual({ picks: [''], text: 'Wait for the new logo' });
+    expect(canSendReply(card({}), [], 'Wait for the new logo')).toBe(true);
+    expect(pickedAnswer(several, ['', ''], 'Hold both until the audit')).toEqual({ picks: ['', ''], text: 'Hold both until the audit' });
+    expect(canSendReply(several, [], 'Hold both until the audit')).toBe(true);
+    expect(pickedAnswer(several, ['Monday', ''], 'Ask Sales')).toEqual({ picks: ['Monday', ''], text: 'Ask Sales' });
+    expect(pickedAnswer(card({ ui: 'approve', choices: undefined }), [], 'Not yet')).toEqual({ picks: [''], text: 'Not yet' });
+  });
+
+  it('still needs every pick when nothing is typed', () => {
+    expect(canSendReply(several, ['Monday', ''], '')).toBe(false);
+    expect(canSendReply(several, ['Monday', 'Sales'], '')).toBe(true);
+  });
+});
+
 describe('an option that needs words', () => {
   it('sends nothing until the reply box has words, then sends them with the pick', () => {
     expect(missesWords(card({}), ['Change something'], '  ')).toBe(true);

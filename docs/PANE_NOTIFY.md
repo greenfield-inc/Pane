@@ -634,7 +634,9 @@ retries on the next start.
 
 An approval has one reply box. Picks alone are an answer, as before: the call
 returns `{answer}`, or Pane types `answer: Q-20 → Yes, turn it on · One train
-(by you)`. Anything typed in the reply box is a **reply**. Pane records it as the answer once
+(by you)`. Anything typed in the reply box is a **reply**, and a pick is never
+required: words alone send on any card an agent asked, with one question or
+several, and a question left unpicked goes as `''` in its `picks`. Pane records it as the answer once
 its reader gets it, and the approval closes with the typed text, like a pick.
 When the reply asks a question instead, the reader reopens the approval
 (D-245, D-258).
