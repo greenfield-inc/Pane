@@ -60,7 +60,7 @@ import { subscribeNotify, useNotifyStore } from './stores/notifyStore';
 import { subscribeAutopilot } from './stores/autopilotStore';
 import { acceleratorFromKeys } from './components/notify/notifyFormat';
 import { openApprovals, toggleApprovals } from './components/approvals/approvalsNavigation';
-import { useConfigStore } from './stores/configStore';
+import { isSessionGroupsEnabled, useConfigStore } from './stores/configStore';
 import { usePanelStore } from './stores/panelStore';
 import { forgetRevealedTerminal, forgetRevealedTerminalsInSession } from './utils/revealedTerminals';
 import { API } from './utils/api';
@@ -1159,7 +1159,7 @@ function App() {
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
         <LoopDrawer />
-        <SessionGroupPages />
+        {isSessionGroupsEnabled(appConfig) && <SessionGroupPages />}
         <SnoozeBox />
         <RestartToUpdateToast />
         <ApprovalSentToast />

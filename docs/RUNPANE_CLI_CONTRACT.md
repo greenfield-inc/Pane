@@ -335,7 +335,7 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 
 `runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.
 
-`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer.
+`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
 
 ## Command reference
 

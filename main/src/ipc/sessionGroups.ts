@@ -31,6 +31,13 @@ const applySchema = boundary.object({ groups: boundary.array(sessionGroupSchema)
 export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry): void {
   const store = sessionGroupStore(getAppDirectory());
   store.on('changed', () => getPaneEventSink().send(SESSION_GROUPS_CHANGED_EVENT));
+  // Turning the switch on or off shows or hides the groups on paired phones too.
+  let enabled = services.configManager.getConfig().sessionGroupsEnabled === true;
+  services.configManager.on('config-updated', (config: { sessionGroupsEnabled?: boolean }) => {
+    if ((config.sessionGroupsEnabled === true) === enabled) return;
+    enabled = config.sessionGroupsEnabled === true;
+    getPaneEventSink().send(SESSION_GROUPS_CHANGED_EVENT);
+  });
   const manager = () => {
     if (!services.orchestrationSessionManager) throw new PaneError('ERR_SESSIONS_UNAVAILABLE', 'Sessions are not available in this Pane yet.', 'Wait for Pane to finish starting, then try again.');
     return services.orchestrationSessionManager;
@@ -41,6 +48,7 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
   };
 
   register(SESSION_GROUP_CHANNELS.list, () => store.list());
+  register(SESSION_GROUP_CHANNELS.enabled, () => services.configManager.getConfig().sessionGroupsEnabled === true);
   register(SESSION_GROUP_CHANNELS.state, () => store.all());
   register(SESSION_GROUP_CHANNELS.apply, value => {
     store.apply(decodeBoundary(value, applySchema).groups);
@@ -64,7 +72,7 @@ export function registerSessionGroupHandlers(ipcMain: IpcMain, services: AppServ
 }
 
 /** What a Session Groups channel answers with. */
-type GroupAnswer = SessionGroup | SessionGroup[] | { group: SessionGroup | null; sessionIds: string[] };
+type GroupAnswer = boolean | SessionGroup | SessionGroup[] | { group: SessionGroup | null; sessionIds: string[] };
 
 async function safely(operation: () => Promise<GroupAnswer>): Promise<object> {
   try {

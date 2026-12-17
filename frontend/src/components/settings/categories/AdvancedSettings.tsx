@@ -7,7 +7,7 @@ import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { autoContinueEnabled } from '../../../../../shared/autoContinue';
-import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled } from '../../../stores/configStore';
+import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
 import { useAutopilotStore } from '../../../stores/autopilotStore';
@@ -207,6 +207,18 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             label="Notes"
             value={isNotesEnabled(config)}
             onSave={(value) => persistence.saveConfig('notes', { notesEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="session-groups"
+          label="Session Groups"
+          description="Show group tiles above your Sessions, on this computer and on phones paired to it: filter by group, drag Sessions onto a group, and give each group instructions for its agents. Turning it off hides groups and keeps them, with the Sessions in them."
+          saveState={persistence.saveStates['session-groups']}
+        >
+          <ImmediateToggle
+            label="Session Groups"
+            value={isSessionGroupsEnabled(config)}
+            onSave={(value) => persistence.saveConfig('session-groups', { sessionGroupsEnabled: value })}
           />
         </SettingRow>
         <SettingRow

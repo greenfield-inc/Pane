@@ -40,6 +40,8 @@ export interface SessionGroupInput {
 export const SESSION_GROUP_CHANNELS = {
   /** Live groups in tile order. */
   list: 'session-groups:list',
+  /** Whether Settings › Advanced › Experimental › Session Groups is on, for the phone; a Pane without it is off. */
+  enabled: 'session-groups:enabled',
   create: 'session-groups:create',
   update: 'session-groups:update',
   delete: 'session-groups:delete',

@@ -32,15 +32,21 @@ export const useGroupView = create<{
 }));
 
 /**
- * This machine's groups in tile order, and whether its Pane has them at all. Groups came in the same
- * release as Snooze, so an older Pane, which answers with no such channel, can't snooze either.
+ * This machine's groups in tile order, shown only while its Session Groups switch is on (D-673); a Pane
+ * without the switch counts as off. `hostHasGroups` says whether its Pane has groups at all: they came in
+ * the same release as Snooze, so an older Pane, which answers with no such channel, can't snooze either.
  */
 export function useSessionGroups(): { groups: SessionGroup[]; hostHasGroups: boolean } {
   const queryClient = useQueryClient();
   const queryKey = useDaemonQueryKey(SESSION_GROUP_CHANNELS.list);
+  const enabledKey = useDaemonQueryKey(SESSION_GROUP_CHANNELS.enabled);
   const groups = useInvokeQuery<SessionGroup[]>(SESSION_GROUP_CHANNELS.list, [], { retry: false });
-  useDaemonEvent(SESSION_GROUPS_CHANGED_EVENT, () => void queryClient.invalidateQueries({ queryKey }));
-  return { groups: groups.data ?? [], hostHasGroups: groups.isSuccess };
+  const enabled = useInvokeQuery<boolean>(SESSION_GROUP_CHANNELS.enabled, [], { retry: false });
+  useDaemonEvent(SESSION_GROUPS_CHANGED_EVENT, () => {
+    void queryClient.invalidateQueries({ queryKey });
+    void queryClient.invalidateQueries({ queryKey: enabledKey });
+  });
+  return { groups: enabled.data === true ? groups.data ?? [] : [], hostHasGroups: groups.isSuccess };
 }
 
 /** Moves a Session into a group, or out of all with null, at once on the list. */

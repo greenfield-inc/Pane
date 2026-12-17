@@ -47,7 +47,7 @@ import { RemoteHostSwitcher } from './RemoteHostSwitcher';
 import { AllMachinesSidebar } from './machines/AllMachinesSidebar';
 import { usePaneSort } from '../hooks/usePaneSort';
 import { isAllMachinesOn, startAllMachinesFeed, useAllMachinesStore } from '../stores/allMachinesStore';
-import { isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
+import { isMissionControlEnabled, isProfilesEnabled, isSessionGroupsEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { usePanelStore } from '../stores/panelStore';
 import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { createProjectById, getPinnedSessions, groupSessionsByProject } from '../utils/sessionOrdering';
@@ -417,6 +417,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const missionControlEnabled = useConfigStore((state) => isMissionControlEnabled(state.config));
   const todosEnabled = useConfigStore((state) => isTodosEnabled(state.config));
   const profilesRailOn = useConfigStore((state) => isProfilesEnabled(state.config));
+  const sessionGroupsOn = useConfigStore((state) => isSessionGroupsEnabled(state.config));
   const paneChatStatus = useSessionAgentDisplayStatus(PANE_CHAT_SESSION_ID);
   const orchestrationAvailability = useOrchestrationSessionStore((state) => state.availability);
   const loadOrchestrationSessions = useOrchestrationSessionStore((state) => state.load);
@@ -1082,7 +1083,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         </button>
 
         {/* Session Groups: tiles under Search; New below them starts a Session in the chosen group. */}
-        {!allMachines && <div className="mx-2 mt-1.5 flex-shrink-0"><SessionGroupTiles /></div>}
+        {!allMachines && sessionGroupsOn && <div className="mx-2 mt-1.5 flex-shrink-0"><SessionGroupTiles /></div>}
 
         <button
           type="button"

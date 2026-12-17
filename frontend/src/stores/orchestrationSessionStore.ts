@@ -1,4 +1,4 @@
-import { useSessionGroupsStore } from './sessionGroupsStore';
+import { chosenGroupIdNow } from './sessionGroupsStore';
 import { isReadOnlyHost } from './readOnlyHostStore';
 import { create } from 'zustand';
 import { API } from '../utils/api';
@@ -421,7 +421,7 @@ export const useOrchestrationSessionStore = create<OrchestrationSessionState>((s
     if (!orchestrationApi) throw new Error('Sessions are unavailable in this Pane runtime');
     const generation = ++operationGeneration;
     // New in a chosen group starts the Session inside it, so its agent reads the group's instructions from its first start.
-    const groupId = input.groupId ?? useSessionGroupsStore.getState().chosenGroupId ?? undefined;
+    const groupId = input.groupId ?? chosenGroupIdNow() ?? undefined;
     const view = ensureSuccess(await API.orchestrationSessions.create(groupId ? { ...input, groupId } : input), 'Failed to create Session');
     if (generation !== operationGeneration) return view;
     set((state) => ({

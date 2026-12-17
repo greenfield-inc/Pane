@@ -4870,3 +4870,35 @@ test('⌘F after Open on a chat\'s approval card searches the column that opened
   await expect(columnInput).toBeFocused();
   await expect(bar(chat.id)).toHaveCount(0);
 });
+
+test('Session Groups stays out of the sidebar until its Experimental switch is on, while the Snooze item stays (D-673)', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [sessionFixture('alpha', 'Checkout latency fix', 'Goal.', 'Context.', '2026-12-16T12:00:00.000Z')]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-alpha');
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('session-group-tiles')).toHaveCount(0);
+  await row.click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: 'Session actions for Checkout latency fix' }).getByRole('menuitem', { name: /^Snooze…/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const setSwitch = async (enabled: boolean) => {
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByTestId('settings-page')).toBeVisible();
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+    const toggle = page.getByRole('switch', { name: 'Session Groups' });
+    await expect(toggle).toHaveAttribute('aria-checked', String(!enabled));
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', String(enabled));
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+  };
+  await setSwitch(true);
+  const tiles = page.getByTestId('session-group-tiles');
+  await expect(tiles.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('session-group-new')).toBeVisible();
+
+  await setSwitch(false);
+  await expect(page.getByTestId('session-group-tiles')).toHaveCount(0);
+  await expect(row).toBeVisible();
+});

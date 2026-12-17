@@ -10,7 +10,7 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useLoopsStore } from '../stores/loopsStore';
 import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
-import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
+import { useChosenGroupId } from '../stores/sessionGroupsStore';
 import { SessionClock } from './sessionSnooze/SessionClock';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
 import { SnoozedSection } from './sessionSnooze/SnoozedSection';
@@ -139,7 +139,7 @@ export function OrchestrationSessionNav({
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const loopsBySessionTarget = useLoopsStore(state => state.loopsBySessionTarget);
   // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
-  const chosenGroupId = useSessionGroupsStore(state => state.chosenGroupId);
+  const chosenGroupId = useChosenGroupId();
   const activeSessions = useMemo(() => visibleOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const snoozedSessions = useMemo(() => snoozedOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const pinnedSessions = useMemo(

@@ -53,6 +53,7 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'orchestration-sessions:activity-list',
   // Session Groups: their names, icons and instructions, as tiles above the list.
   'session-groups:list',
+  'session-groups:enabled',
   // Terminal output.
   'terminal:getState',
   'terminal:getAltScreenState',

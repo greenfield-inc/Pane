@@ -25,7 +25,7 @@ const READABLE = [
   'runpane:loops:list', 'runpane:panels:last-message', 'runpane:panels:list', 'runpane:panels:output', 'runpane:panels:screen',
   'runpane:panes:list', 'runpane:panes:overview', 'runpane:repos:list', 'runpane:sessions:get', 'runpane:sessions:list', 'runpane:sessions:overview',
   'runpane:todos:list', 'runpane:todos:show', 'runpane:workspace:state', 'runpane:workspaces:describe',
-  'session-groups:list', 'sessions:get', 'sessions:get-all', 'sessions:get-all-with-projects', 'sessions:get-archived-with-projects', 'sessions:get-conversation',
+  'session-groups:list', 'session-groups:enabled', 'sessions:get', 'sessions:get-all', 'sessions:get-all-with-projects', 'sessions:get-archived-with-projects', 'sessions:get-conversation',
   'sessions:get-conversation-message-count', 'sessions:get-conversation-messages', 'sessions:get-pane-order',
   'terminal:getAltScreenState', 'terminal:getScrollbackClean', 'terminal:getState', 'todos:detail', 'todos:snapshot',
 ];

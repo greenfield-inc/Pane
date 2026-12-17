@@ -1155,6 +1155,15 @@ asks. `runpane sessions get` shows `snooze`, `later`, `checkBack` and
 
 ## Session Groups
 
+Session Groups is experimental and off until you turn on **Settings ›
+Advanced › Experimental › Session Groups**. Phones paired to the computer
+follow its switch (a Pane without the switch counts as off). Turning it off
+hides the tiles, the group pages and drag onto a group, and keeps every group
+and the Sessions in it; turning it back on shows them again. While it is off,
+`runpane groups` still works, and a grouped Session's agent still reads its
+group's instructions. Snooze, Send a message later and the clock don't depend
+on it.
+
 A Session Group gathers Sessions under one tile above **New** in the sidebar:
 a name, an icon (a letter, an emoji or a picture, which Pane crops square and
 shrinks to 256 px), a description and instructions in Markdown. Click **+**

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
+import { isSessionGroupsEnabled, useConfigStore } from './configStore';
 
 const CHOSEN_KEY = 'pane.sessionGroups.chosen';
 
@@ -127,3 +128,15 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     unwrap(await groupsApi.assign(sessionIds, groupId), 'Pane could not move the Session.');
   },
 }));
+
+/** The window's chosen group while Session Groups is on (D-673); with it off, every list is All. */
+export function useChosenGroupId(): string | null {
+  const on = useConfigStore(state => isSessionGroupsEnabled(state.config));
+  const chosen = useSessionGroupsStore(state => state.chosenGroupId);
+  return on ? chosen : null;
+}
+
+/** The same, read once outside React. */
+export function chosenGroupIdNow(): string | null {
+  return isSessionGroupsEnabled(useConfigStore.getState().config) ? useSessionGroupsStore.getState().chosenGroupId : null;
+}
