@@ -328,7 +328,7 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             or (needs_text is not _MISSING and not isinstance(needs_text, bool))
             or (image is not _MISSING and not isinstance(image, str))
         ):
-            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false), and "image" (the path of a picture).')
+            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" (true or false) and "image" (the path of a picture); "needsText" is deprecated and, when given, must be true or false.')
         if was is not _MISSING and not allow_was:
             raise invalid(field, f'{where}[{index}] has "was", the old label of a reworded choice, which only --update takes.')
         if image is not _MISSING and not CHOICE_IMAGE.match(image):

@@ -65,9 +65,10 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
       return;
     }
     const asksWords = reply.pick(question.at, on ? '' : label);
+    // An option that needs the person's words takes them in the reply box, so the composer opens on it.
     if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
-    // The box being typed into belongs to the answer this pick replaces.
-    else if (target?.itemId === item.id && target.at === question.at) setTarget(null);
+    // The question's own words give way to the pick; a reply goes with it, so its box stays open.
+    else if (target?.itemId === item.id && target.at === question.at && target.box !== 'reply') setTarget(null);
   };
   const own = question.own;
   const typed = own?.text.trim();
@@ -103,9 +104,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
       <View accessibilityRole="radiogroup" accessibilityLabel={title ?? item.title} testID={`notify-question-${at}`} style={[styles.card, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
         {choices.map((choice, index) => (
           <Option key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
-            label={choice.label} note={choice.detail} was={choice.was} recommended={choice.recommended} on={choice.on} last={!own && index === choices.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)}>
-            {choice.on && question.optionWords ? <Words testID={`notify-words-${at}`} text={question.optionWords.text} empty="Add your words to send this" disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: question.optionWords?.box ?? 'reply' })} /> : null}
-          </Option>
+            label={choice.label} note={choice.detail} was={choice.was} recommended={choice.recommended} on={choice.on} last={!own && index === choices.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)} />
         ))}
         {own ? (
           <Option testID={`notify-own-${at}`} label={typed || (item.ui === 'ask' ? 'Type your answer' : 'Answer in your own words')} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: own.box })} />
@@ -137,7 +136,7 @@ export function QuestionsFooter({ item, reply, copying, answer, at, onAt }: { it
     bringIntoView(item.id, left.at);
     onAt(left.at);
   };
-  const voice = useCardVoice(reply.card, answerBoxes(item, reply.picks), deliver);
+  const voice = useCardVoice(reply.card, answerBoxes(item), deliver);
   const step = questionStep(names, at);
   if (!live) return <OfflineNote testID="answer-offline" text="You can answer when it’s back online." />;
   const { title, ready } = sendLabel(placed, copying);
@@ -180,7 +179,7 @@ function Words({ text, empty, disabled, onPress, testID }: { text: string; empty
   );
 }
 
-function Option({ label, note, was, recommended = false, own = false, on, last, disabled, onPress, testID, children }: {
+function Option({ label, note, was, recommended = false, own = false, on, last, disabled, onPress, testID }: {
   label: string;
   note?: string;
   /** What an updated option read before. */
@@ -193,7 +192,6 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
   disabled: boolean;
   onPress: () => void;
   testID: string;
-  children?: React.ReactNode;
 }) {
   const { colors } = useTheme();
   const reworded = was === undefined ? undefined : was === label ? 'Reworded' : `Reworded, was “${was}”`;
@@ -224,7 +222,6 @@ function Option({ label, note, was, recommended = false, own = false, on, last, 
           {own ? <View style={styles.pencil}><Icon ios="pencil" android="edit" size={17} /></View> : null}
         </Pressable>
       </Focusable>
-      {children ? <View style={styles.words}>{children}</View> : null}
     </View>
   );
 }
@@ -249,7 +246,6 @@ const styles = StyleSheet.create({
   label: { flexShrink: 1, fontWeight: '500' },
   tag: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
   pencil: { alignSelf: 'center' },
-  words: { paddingLeft: 48, paddingRight: 14, paddingBottom: 13 },
   together: { paddingHorizontal: 16, paddingBottom: 16, gap: 4 },
   elsewhere: { paddingHorizontal: 16, paddingTop: 18, gap: 12 },
 });

@@ -807,6 +807,14 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(queue, 'chat:c1:q')).toMatchObject({ state: 'answered', reply: { state: 'sent', reader: { name: 'Claude' } } });
   });
 
+  it('J12: words typed beside a pick on a chat tab question come back as the pick\'s note (D-643)', async () => {
+    const queue = queueWith();
+    const call = queue.ask({ id: 'chat:c1:q', question: { ui: 'options', title: 'Which tests?', choices: [{ label: 'Unit' }, { label: 'E2E' }], replyIsAnswer: true }, source: { ...orchestrator, panelId: 'c1', agent: 'Claude' } });
+    queue.run({ type: 'answer', id: 'chat:c1:q', answer: { picks: ['Unit'], text: 'and skip the slow ones' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(call).resolves.toEqual({ answer: 'Unit', note: 'and skip the slow ones' });
+  });
+
   it('J12: Undo on a typed answer to a chat tab question takes the "Sent to" line back with it', async () => {
     const queue = queueWith();
     void queue.ask({ id: 'chat:c1:q', question: { ui: 'options', title: 'Which tests?', choices: [{ label: 'Unit' }, { label: 'E2E' }], replyIsAnswer: true }, source: { ...orchestrator, panelId: 'c1', agent: 'Claude' } });

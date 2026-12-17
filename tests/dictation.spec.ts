@@ -1056,7 +1056,7 @@ test.describe('Send while dictating', () => {
 test.describe('An approval that is being dictated', () => {
   async function openCard(page: Page) {
     const snapshot = notifyFixture();
-    const choices = [{ label: 'Keep Redis', recommended: true }, { label: 'Change the store', needsText: true }, { label: 'Change the date', needsText: true }];
+    const choices = [{ label: 'Keep Redis', recommended: true }, { label: 'Change the store' }];
     await installElectronApiMock(page, {
       initialProjects: [project], initialSessions: [session], initialPanels: panels,
       initialPreferences: { controller_cheat_sheet_seen: 'true', dictation_mode: '', dictation_send_on_stop: 'false' },
@@ -1094,24 +1094,5 @@ test.describe('An approval that is being dictated', () => {
     expect(await commands(page)).toEqual([]);
     await finishWords(page);
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'], text: CLEANED }, version: 1 }]);
-  });
-
-  test('words still being read when another option is picked stay with the option they were spoken for', async ({ page }) => {
-    const column = await openCard(page);
-    const words = column.getByTestId('approval-option-words-text');
-    await column.getByRole('radio', { name: /Change the store/ }).click();
-    await column.getByTestId('approval-option-words').getByRole('button', { name: /^Dictate/ }).click();
-    await expect(column.getByTestId('dictation-recording')).toBeVisible();
-    await page.evaluate(() => window.__voice.say('run the tests again', true));
-    await column.getByTestId('approval-option-send').click();
-    await page.waitForFunction(() => 'finishWords' in window);
-    await column.getByRole('radio', { name: /Change the date/ }).click();
-    await finishWords(page);
-    await page.waitForTimeout(600);
-    await expect(words).toHaveValue('');
-    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
-    expect(await commands(page)).toEqual([]);
-    await column.getByRole('radio', { name: /Change the store/ }).click();
-    await expect(words).toHaveValue(CLEANED);
   });
 });

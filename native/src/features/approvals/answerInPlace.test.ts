@@ -28,13 +28,22 @@ describe('several questions', () => {
     expect(draftAnswer({ ...several, takesQuestionWords: undefined }, ['Message'], own('At most 3'))).toEqual({ picks: ['Message', ''], text: 'Previews → At most 3' });
   });
 
-  it('is not ready while a question is open', () => {
+  it('is not ready while a question is open and nothing is typed', () => {
     const questions = placedQuestions(several, ['Message'], { text: '' });
     expect(sendLabel(questions)).toEqual({ title: '1 of 2 answered', ready: false });
     expect(draftAnswer(several, ['Message'], { text: '' })).toBeNull();
-    // Words on one question alone don't send the card either; a reply to all of it does.
-    expect(draftAnswer(several, [], own('At most 3'))).toBeNull();
+  });
+
+  it('never needs a pick: words alone send, from the reply box or one question (D-643)', () => {
+    const replied = placedQuestions(several, [], { text: 'Not yet' });
+    expect(replied.map(question => question.answered)).toEqual([true, true]);
+    expect(sendLabel(replied)).toEqual({ title: 'Send reply', ready: true });
     expect(draftAnswer(several, [], { text: 'Not yet' })).toEqual({ picks: ['', ''], text: 'Not yet' });
+    expect(sendLabel(placedQuestions(several, [], own('At most 3')))).toEqual({ title: 'Send answer', ready: true });
+    expect(draftAnswer(several, [], own('At most 3'))).toEqual({ picks: ['', ''], text: 'Previews → At most 3' });
+    // A pick on one question and words on the reply: both go, the other question left open.
+    expect(draftAnswer(several, ['Message'], { text: 'Not yet' })).toEqual({ picks: ['Message', ''], text: 'Not yet' });
+    expect(sendLabel(placedQuestions(several, ['Message'], { text: 'Not yet' }))).toEqual({ title: 'Send answer', ready: true });
   });
 
   it('puts a pick in front of own words, which are kept behind it', () => {
@@ -43,13 +52,16 @@ describe('several questions', () => {
     expect(questionWords(several, ['Message', ''], own('At most 3'))).toEqual(['', 'At most 3']);
   });
 
-  it('waits for the words an option asks for', () => {
+  it('waits for the reply box to say what an option needs, and sends them together', () => {
     const [, second] = placedQuestions(several, ['Message', 'Other'], own('kept'));
-    expect(second.answered).toBe(false);
-    expect(second.optionWords?.text).toBe('');
-    const words = { text: '', words: { [second.optionWords?.box ?? '']: 'A grid' } };
-    expect(placedQuestions(several, ['Message', 'Other'], words)[1].answered).toBe(true);
-    expect(draftAnswer(several, ['Message', 'Other'], words)).toEqual({ answers: [{ pick: 'Message' }, { pick: 'Other', words: 'A grid' }] });
+    expect(second).toMatchObject({ answered: false, needsWords: true });
+    expect(draftAnswer(several, ['Message', 'Other'], own('kept'))).toBeNull();
+    // A picked question has no words of its own: the ones kept behind it don't count.
+    expect(questionWords(several, ['Message', 'Other'], own('kept'))).toEqual(['', '']);
+    const reply = { ...own('kept'), text: 'A grid' };
+    expect(placedQuestions(several, ['Message', 'Other'], reply)[1]).toMatchObject({ answered: true });
+    expect(placedQuestions(several, ['Message', 'Other'], reply)[1].needsWords).toBeUndefined();
+    expect(draftAnswer(several, ['Message', 'Other'], reply)).toEqual({ picks: ['Message', 'Other'], text: 'A grid' });
   });
 
   it('says when a reply typed on the full approval goes too', () => {
@@ -59,7 +71,7 @@ describe('several questions', () => {
   });
 
   it('lets each question be dictated into, in a box of its own', () => {
-    expect(new Set(answerBoxes(several, [])).size).toBe(3);
+    expect(answerBoxes(several)).toEqual(['reply', ownWordsBox(several, 0), ownWordsBox(several, 1)]);
   });
 
   it('names the question in the composer', () => {
@@ -79,6 +91,8 @@ describe('an unfinished Send', () => {
   it('asks for the words a pick needs', () => {
     expect(left(several, ['Message', 'Other'])).toEqual({ at: 1, message: 'Still needs your words: Previews' });
     expect(left(one, ['No'])).toEqual({ at: 0, message: 'Still needs your words: Ship it?' });
+    expect(left(one, ['No'], { text: 'Smaller steps' })).toBeNull();
+    expect(draftAnswer(one, ['No'], { text: 'Smaller steps' })).toEqual({ picks: ['No'], text: 'Smaller steps' });
   });
 
   it('has nothing to say once every question is answered', () => {
@@ -99,10 +113,9 @@ describe('a question that changes', () => {
     expect(placedQuestions(reworded, ['Message'], own('Three thumbnails'))[1].answered).toBe(false);
   });
 
-  it('holds for an option that asks for words, and not for one merely taken off', () => {
-    const box = answerBoxes(several, ['', 'Other']).find(name => name.includes('Other'))!;
-    expect(boxStands(several, box)).toBe(true);
-    expect(boxStands({ ...several, questions: [several.questions![0], { title: 'Previews', choices: [{ label: 'Other', detail: 'Deletes them', needsText: true }] }] }, box)).toBe(false);
+  it('keeps the reply box, where an option that needs words takes them, through any update', () => {
+    expect(boxStands(several, 'reply')).toBe(true);
+    expect(boxStands(reworded, 'reply')).toBe(true);
   });
 });
 
@@ -150,10 +163,9 @@ describe('one question', () => {
   it('keeps a note made on the full approval with its pick', () => {
     expect(replyBesideAnswers(one, ['Yes'], words('', 'After lunch'))).toEqual({ label: 'Your note goes with this answer', text: 'After lunch' });
     expect(draftAnswer(one, ['Yes'], words('', 'After lunch'))).toEqual({ picks: ['Yes'], text: 'After lunch' });
-    // Editing the note takes no pick's place; words of the person's own do, and an option's own words don't.
+    // Editing the note takes no pick's place; words of the person's own do.
     expect(replacedPick(one, { at: 0, box: 'reply' })).toBeUndefined();
     expect(replacedPick(one, { at: 0, box: ownWordsBox(one, 0) })).toBe(0);
-    expect(replacedPick(one, { at: 0, box: answerBoxes(one, ['No'])[1] })).toBeUndefined();
   });
 
   it('is answered by a reply typed on the full approval', () => {

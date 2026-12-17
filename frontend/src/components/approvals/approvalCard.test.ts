@@ -96,19 +96,19 @@ describe('the approval card', () => {
   });
 
   it('words typed with no pick go on their own, except on a prompt, an options-only question or while a reply is read (F-1)', () => {
-    expect(canSendReply(q20, [], [], 'why?')).toBe(true);
-    expect(canSendReply(q20, [], [], 'Which one is reversible?')).toBe(true);
-    expect(canSendReply({ ...q20, optionsOnly: true }, [], [], 'why?')).toBe(false);
-    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], [], 'why?')).toBe(false);
-    expect(canSendReply({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } }, [], [], 'why?')).toBe(false);
-    expect(canSendReply({ ...q20, state: 'answered' }, [], [], 'why?')).toBe(false);
+    expect(canSendReply(q20, [], 'why?')).toBe(true);
+    expect(canSendReply(q20, [], 'Which one is reversible?')).toBe(true);
+    expect(canSendReply({ ...q20, optionsOnly: true }, [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } }, [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, state: 'answered' }, [], 'why?')).toBe(false);
   });
 
   it('Send needs a pick per question, or something typed', () => {
-    expect(canSendReply(q20, ['Yes, turn it on'], [], '')).toBe(false);
-    expect(canSendReply(q20, ['Yes, turn it on', 'One train'], [], '')).toBe(true);
-    expect(canSendReply(q20, [], [], 'why?')).toBe(true);
-    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], [], 'why?')).toBe(false);
+    expect(canSendReply(q20, ['Yes, turn it on'], '')).toBe(false);
+    expect(canSendReply(q20, ['Yes, turn it on', 'One train'], '')).toBe(true);
+    expect(canSendReply(q20, [], 'why?')).toBe(true);
+    expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
   });
 
   it('T-88: ⇧↩ picks the recommended option of each question, only when nothing is picked or typed (D-385)', () => {

@@ -14,7 +14,7 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 
 | `ui` | Card | Result |
 | --- | --- | --- |
-| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, needsText?, image?}`; `image` is the absolute path of a PNG, JPEG or WebP picture of the choice), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The shelf shows every choice; Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
+| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, image?}`; `image` is the absolute path of a PNG, JPEG or WebP picture of the choice; `needsText` is deprecated: still accepted, and picking such a choice holds Send until the reply box has words; omit it), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. The shelf shows every choice; Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
 | `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). The phone app has no disclosure: it shows `detail` open, in full. | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
@@ -98,8 +98,9 @@ is, not only its id; the current state, what each option does and the risk of
 waiting; the system or document it changes, linked. It has a
 one-line title of about 80 to 100 characters, `context` of one or two sentences
 on why it matters (up to 240 characters), 2 to 4 choices each with what it does
-(`detail`) and exactly one `recommended` (a choice that needs the person's
-words, such as "Change something", carries `needsText: true`), and links to every reference: files,
+(`detail`) and exactly one `recommended` (for a choice that needs the person's
+words, such as "Change something", say so in its `detail`; the person types
+them in the reply box), and links to every reference: files,
 PRs and other approvals. Its links are what the person reviews (PRs, HTML
 pages, mock-ups, screenshots), not files written for agents (Markdown briefs,
 status JSON, logs, handoff notes, review findings) unless the decision needs
@@ -545,16 +546,15 @@ chat, the browser and the phone app.
   and **Send** sends it, on Approve and Deny too. Nothing starts picked. Only
   the buttons on a phone alert, the Watch and widgets answer in one tap. Cards
   for a secret, a secret lease and the Mac's health keep their own buttons.
-- **An option that needs your words** (`needsText`, such as "Change something")
-  opens its own text box when you pick it, and Send waits until it has words.
-  With several questions, each such option has its own box; the shelf and
-  the round list each question with what is picked, and the options are in
-  Pane. The agent gets them
-  as a reply with the pick, each named by its question when there are several.
-  An alert and the Watch open the card for such an option.
-  Pane refuses that option with no words (`ERR_NOTIFY_NEEDS_WORDS`), so an
-  older phone app or Watch can't send it bare: the card stays open and a typed
-  reply still answers it.
+- **Your own words go in the reply box.** For an option that needs your
+  words, such as "Change something", the agent says so in its detail, and you
+  type them in the reply box at the bottom of the card. Picks and typed words
+  go together as one reply. An older agent may still mark such an option
+  `needsText` (deprecated): picking it moves you to the reply box, and Send
+  waits until the box has words. An alert and the Watch open the card for such
+  an option. Pane refuses that option with no words (`ERR_NOTIFY_NEEDS_WORDS`),
+  so an older phone app or Watch can't send it bare: the card stays open and a
+  typed reply still answers it.
 - **The mic** sits just left of Send in every box. While it records, ✕ throws
   the words away, ✓ puts them in the box, and Send stops, adds the words and
   sends the reply as one message. If the words can't be read, nothing is sent
@@ -562,8 +562,8 @@ chat, the browser and the phone app.
   keeps the words on that card. A box for a secret has no mic.
 - **An unsent reply is kept** on the device it was typed on, through a reload
   and through an update to the card, for 30 days. A pick stays only if its
-  option still reads the same; when the question itself is reworded, only an
-  option with words already written keeps its pick. Sending it clears it.
+  option still reads the same; when the question itself is reworded, a pick
+  stays only on a card with one question and words in the reply box. Sending it clears it.
 - **Files**: attach them with **+**, a paste or a drop in the desktop app, and
   with **+** in the phone app. They are copied to the asking Pane's computer
   and go with the reply.
@@ -634,7 +634,9 @@ retries on the next start.
 
 An approval has one reply box. Picks alone are an answer, as before: the call
 returns `{answer}`, or Pane types `answer: Q-20 → Yes, turn it on · One train
-(by you)`. Anything typed in the reply box is a **reply**. Pane records it as the answer once
+(by you)`. Anything typed in the reply box is a **reply**, and a pick is never
+required: words alone send on any card an agent asked, with one question or
+several, and a question left unpicked goes as `''` in its `picks`. Pane records it as the answer once
 its reader gets it, and the approval closes with the typed text, like a pick.
 When the reply asks a question instead, the reader reopens the approval
 (D-245, D-258).
@@ -661,8 +663,8 @@ A card takes these when its item in the machine's snapshot has
 outright rather than lose the words, so a screen sends that machine one reply
 that names each question instead (`questionsAnswer` in
 `shared/approvalReply.ts`). So does a card with a question still open, or with
-the reply box used too. The desktop and today's phone app don't offer a box per
-question yet, apart from options that ask for words, which go as a reply.
+the reply box used too. The desktop doesn't offer a box per question; an option that
+asks for words takes them from the reply box, and they go as a reply.
 
 **The lines.** The reader's open call returns `{reply, picks?, id, replyId,
 next}`. Only that call is given `replyId`: it is private to the call, kept
@@ -772,7 +774,7 @@ Autopilot's and can be overridden.
 | Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW, REWORDED (the old label struck) or REMOVED, and a collapsed **Earlier version** |
 | No reader | "No agent can read replies right now. You can still pick an option." |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer, so there is no fix |
-| A chat tab's built-in question that takes only its choices | No reply box: pick one of its options |
+| A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |
 | Answered | Answered |
 
 The fix is one click. **It was a question** sends the reader `correction: Q-n →

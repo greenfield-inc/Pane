@@ -65,9 +65,9 @@ export interface NotifyChoice {
    */
   short?: string;
   /**
-   * Picking it asks for the person's words ("Change something"): the card opens a text box in the
-   * choice, and nothing goes until there are words. They come back as the reply's text beside the
-   * pick. Alerts and the Watch leave its button out. Older machines and phones ignore it.
+   * Deprecated, still accepted: picking it moves to the reply box and holds Send until the box has
+   * words, which come back as the reply's text beside the pick. Alerts and the Watch leave its
+   * button out. Agents now say in `detail` that a choice needs words instead.
    */
   needsText?: boolean;
   /**
