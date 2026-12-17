@@ -391,6 +391,9 @@ small pages and 100 MB for the GitHub page, 320 MB in all, with no CPU use and a
 
 These apply to every browser tab, whoever drives it.
 
+- **User agent.** Pages see Chrome's user agent for the engine Pane runs, with no `Pane/` or
+  `Electron/` token, so sites that admit only Chrome (WhatsApp Web) load. Pane's own window keeps
+  Electron's.
 - **Apps.** When a page opens an app link, such as a Zoom meeting (`zoommtg:`), the tab asks
   first: "This page wants to open zoom.us. Open · Cancel". Only **Open** hands it to the app.
   Links that reach local files or programs (`file:`, `search-ms:`, `ms-msdt:`) never open.

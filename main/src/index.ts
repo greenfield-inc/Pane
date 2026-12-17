@@ -184,6 +184,7 @@ import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
+import { chromeUserAgent } from './services/browser/chromeUserAgent';
 import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
@@ -1719,6 +1720,12 @@ async function initializeServices() {
     return { success: true };
   });
 }
+
+// Web pages (browser tabs, their hidden pages and sign-in popups, the docs viewer) see a plain Chrome,
+// in the app and in the headless daemon. Each uses its own session; Pane's window keeps the default one.
+app.on('session-created', created => {
+  if (created !== session.defaultSession) created.setUserAgent(chromeUserAgent(created.getUserAgent()));
+});
 
 if (launchRemoteSetup) {
   // A rejection here used to go unhandled, which left the process alive with no
