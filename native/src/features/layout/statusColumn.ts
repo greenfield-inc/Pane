@@ -60,6 +60,12 @@ export const STRIP_BOTTOM = 25;
 /** From the window's right edge to the strip's buttons. */
 export const STRIP_TRAILING = 24;
 
+/**
+ * What a full-width screen on the folded Duo leaves free at its bottom, so its last row scrolls clear
+ * of the strip's floating buttons: the "…" button over a group of three, and a gap.
+ */
+export const STRIP_CLEARANCE = STRIP_BOTTOM + 4 * STRIP_BUTTON + 2 * STRIP_GAP;
+
 /** How far down the window the status column and `controls` strip buttons under it reach, in points. */
 export function stripBottom(controls: number): number {
   if (controls <= 0) return STATUS_COLUMN_TALL;

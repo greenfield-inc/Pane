@@ -11,6 +11,7 @@ import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { useNotifyShared } from '@/features/notify/hooks';
+import { cardOf as approvalCard } from '@/features/notify/replyDrafts';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useSessionView } from '@/features/sessions/hooks';
 import { TerminalScreen, type OwnTab } from '@/features/terminal/TerminalScreen';
@@ -27,6 +28,7 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { approvalStops, keptInPlace, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
+import { useAfterWords, useHeldVoice } from './ReplyVoice';
 import { sessionWaitingApprovals } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
 
@@ -58,6 +60,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const walk = walkApprovals(stops, current, before);
   if (walk.position && orderKey(before) !== orderKey(stops)) setBefore(stops);
 
+  const afterWords = useAfterWords();
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   // The deck's order: the list, with the approval the route names and the one stepped to kept in
   // their places once answered, so a flick from either reaches its neighbours. The deck reads the
@@ -79,8 +82,9 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
 
   const step = (stop: ApprovalStop) => {
     if (stop.machineKey === profile.id) router.setParams(approvalParams(stop.id));
-    // This one belongs to the machine being left, so it goes rather than sit under the switch.
-    else openFromApprovals(stop, list, profile.id, 'replace');
+    // This one belongs to the machine being left, so it goes rather than sit under the switch. A
+    // recording here ends first, and its words go into this approval before the switch closes it.
+    else afterWords(() => openFromApprovals(stop, list, profile.id, 'replace'));
   };
   const leave = () => {
     if (inSession && router.canGoBack()) router.back();
@@ -127,6 +131,9 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const body = <AnsweringProvider><SkeletonSwap loading={content === null} skeleton={<PageSkeleton />} style={styles.fill}>{content}</SkeletonSwap></AnsweringProvider>;
   // The bar follows the deck, which is ahead of the route while stepping.
   const shown = deckStops.find(stop => stopKey(stop) === shownKey) ?? current;
+  // The approval on screen keeps its recording while the person reads its parts and files. The deck keeps its
+  // neighbours mounted, so the hold follows the one shown: a step ends the recording, its words go in where it began.
+  useHeldVoice(approvalCard(shown.machineKey, shown.id));
   const shownWalk = onDeck ? walkApprovals(stops, shown, before) : walk;
   const at = order.indexOf(shownKey);
   const { previous, next } = onDeck ? { previous: at > 0 ? deckStops[at - 1] : null, next: at >= 0 ? deckStops[at + 1] ?? null : null } : walk;

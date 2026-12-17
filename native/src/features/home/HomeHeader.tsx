@@ -68,10 +68,24 @@ export function HomeTitle() {
   return <Text variant="largeTitle" accessibilityRole="header" maxScale={MAX_TEXT_SCALE} style={styles.title}>Sessions</Text>;
 }
 
-/** All, Working with how many do, and, on All machines, one filter per machine. */
-export function FilterChips({ filter, working, machines, onPick }: {
+/** The folded iPhone Duo's one-line title: the machine menu is under the status column. */
+export function FoldedTitle({ machines, all, current, presence }: { machines: readonly Machine[]; all: boolean; current: string; presence: ConnectionPresence }) {
+  const readOnly = !all && machines[0]?.readOnly;
+  return (
+    <View testID={`connection-status-${presence}`} style={styles.bar}>
+      <Text variant="largeTitle" accessibilityRole="header" maxScale={MAX_TEXT_SCALE} style={styles.oneLine}>Sessions</Text>
+      <Text variant="callout" tone="secondary" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.shrink}>{all ? 'All machines' : current}</Text>
+      {readOnly ? <ReadOnlyChip /> : null}
+      <DemoBadge />
+    </View>
+  );
+}
+
+/** All, Working with how many do, Needs you on the folded iPhone Duo, and, on All machines, one filter per machine. */
+export function FilterChips({ filter, working, needs = false, machines, onPick }: {
   filter: SessionFilter;
   working: number;
+  needs?: boolean;
   machines: readonly Machine[];
   onPick: (filter: SessionFilter) => void;
 }) {
@@ -80,6 +94,7 @@ export function FilterChips({ filter, working, machines, onPick }: {
   const chips: { id: SessionFilter; label: string; machine?: Machine }[] = [
     { id: 'all', label: 'All' },
     { id: 'working', label: `Working · ${working}` },
+    ...(needs ? [{ id: 'needs', label: 'Needs you' }] : []),
     ...machines.map(machine => ({ id: machine.key, label: machine.name, machine })),
   ];
   return (
@@ -131,6 +146,7 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   overlapped: { marginLeft: 1 },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  oneLine: { paddingLeft: 8 },
   title: { fontSize: 34, lineHeight: 41, letterSpacing: -0.6, paddingHorizontal: 16, paddingBottom: 8 },
   // Here, not on the chips: Legend List leaves its content's bottom padding out until a chip changes.
   filters: { paddingBottom: 8 },

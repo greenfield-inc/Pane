@@ -67,6 +67,7 @@ vi.mock('./ApprovalPage', () => ({
     return null;
   },
 }));
+vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
 vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, ApprovalStrip: () => null, NavButton: () => null }));
 // The deck draws the card the route names; its motion runs on the UI thread, which isn't here.
 vi.mock('./ApprovalDeck', () => ({
