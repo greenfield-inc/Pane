@@ -261,7 +261,7 @@ export interface AnswerTarget {
 
 /** The question a box's words answer, for a composer opened on it: the first for the reply box. */
 export function boxQuestion(item: NotifyItem, box: ReplyBoxName): number {
-  const at = questionsOf(item).findIndex((question, index) => box === ownWordsBox(item, index) || question.choices.some(({ label }) => box === optionBox(item, index, label)));
+  const at = questionsOf(item).findIndex((_, index) => box === ownWordsBox(item, index));
   return Math.max(at, 0);
 }
 
