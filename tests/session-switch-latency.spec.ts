@@ -719,18 +719,19 @@ test('the chat column holds still from the first preview frame to settle, with a
       }
       return runs;
     };
-    for (const [session, key, name, split] of [
-      [splitRow, 'ArrowDown', 'split-not-opened', true],
-      [plainRow, 'ArrowDown', 'plain-not-opened', false],
-      [beyond, 'ArrowDown', 'beyond', true],
-      [plainRow, 'ArrowUp', 'plain-cached', false],
-      [splitRow, 'ArrowUp', 'split-cached', true],
+    // Once the first split shows, it holds: a Session without one draws an empty split of the same width.
+    for (const [session, key, name] of [
+      [splitRow, 'ArrowDown', 'split-not-opened'],
+      [plainRow, 'ArrowDown', 'plain-not-opened'],
+      [beyond, 'ArrowDown', 'beyond'],
+      [plainRow, 'ArrowUp', 'plain-cached'],
+      [splitRow, 'ArrowUp', 'split-cached'],
     ] as const) {
       const runs = await record(name, [key], 0);
       const shown = runs.at(-1);
       expect(shown?.session, `${name}: ends on ${session.name}`).toBe(session.id);
-      // From its first sample: the split (or none) is there at once, since every sample matches the last.
-      expect((shown?.last.groups.length ?? 0) > 1, `${name}: ${session.name} ${split ? 'has' : 'has no'} right split`).toBe(split);
+      // From its first sample: the split (its own or the held one) is there at once, since every sample matches the last.
+      expect((shown?.last.groups.length ?? 0) > 1, `${name}: ${session.name} has a right split`).toBe(true);
     }
     // Quickly, as a person scans: 120 ms apart, down over rows not opened yet, then back up over them.
     await focusRow(page, beyond);
