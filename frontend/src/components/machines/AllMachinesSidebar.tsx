@@ -241,7 +241,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   </>);
 }
 
-/** A pinned row keeps its pin visible at rest, as today's sidebar does. An unpinned row keeps no space for it. */
+/** A pinned Pane keeps its pin visible at rest. An unpinned row keeps no space for it; pinned Sessions have their own section instead (D-641). */
 function PinnedMark() {
   return (
     <span role="img" aria-label="Pinned" className="pane-row-trailing pointer-events-none flex h-[18px] w-3.5 flex-none items-center justify-center text-text-muted">
@@ -429,7 +429,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
         {...look}
         className={cn(
           look.className,
-          'group/row relative mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
+          'group/row relative mx-2 my-[var(--pane-sidebar-row-gap,0px)] flex min-h-[var(--pane-sidebar-row-height,1.75rem)] w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
           profiles ? 'pl-2' : 'pl-1',
         )}
       >
@@ -487,9 +487,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           </>
         )}
         {dimmed
-          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px] text-text-muted">{session.name}</span>
+          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[length:var(--pane-sidebar-row-text,13px)] text-text-muted">{session.name}</span>
           : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
-        {profiles && session.isPinned && <PinnedMark />}
         {/* Profiles on: the right side reads the changed-profile dot, spinner, the approvals badge (or Pane count), then the machine mark,
             which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
@@ -508,7 +507,6 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           </span>
         )}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
-        {!profiles && session.isPinned && <PinnedMark />}
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
       {expanded && row.panes.map(renderPane)}
@@ -541,11 +539,14 @@ function ProjectMachineMarks({ entries }: { entries: ReadonlyArray<{ machine: Ma
   );
 }
 
+/** The Pinned section is open unless closed: layouts saved before it existed name only the sections they opened. */
+const PINNED_CLOSED = 'section:pinned:closed';
+
 function SectionHeader({ label, expanded, onToggle }: { label: string; expanded: boolean; onToggle: () => void }) {
   return (
-    <div className={SIDEBAR_SECTION_ROW}>
+    <div className={cn(SIDEBAR_SECTION_ROW, 'h-9')}>
       <button type="button" data-sidebar-item onClick={onToggle} aria-expanded={expanded} className={SIDEBAR_SECTION_TOGGLE}>
-        <span className={SIDEBAR_SECTION_LABEL}>{label}</span>
+        <span className={cn(SIDEBAR_SECTION_LABEL, 'text-[11px]')}>{label}</span>
         <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
           {expanded ? <ChevronDown className="h-3.5 w-3.5 text-current" /> : <ChevronRight className="h-3.5 w-3.5 text-current" />}
         </span>
@@ -617,7 +618,10 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   );
 
   // Pinned rows and the rest are separate lists; a move saves the whole list as shown.
-  const sessionGroups = splitPinned(listed, (row) => Boolean(row.session.isPinned));
+  const pinnedRows = listed.filter((row) => row.session.isPinned);
+  const restRows = listed.filter((row) => !row.session.isPinned);
+  const sessionGroups = { pinned: pinnedRows.map((row) => row.key), rest: restRows.map((row) => row.key) };
+  const pinnedOpen = !isOpen(PINNED_CLOSED);
   const sessionList = (pinned: boolean): ReorderList => ({
     id: pinned ? 'sessions:pinned' : 'sessions',
     keys: pinned ? sessionGroups.pinned : sessionGroups.rest,
@@ -671,10 +675,17 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
         </div>
       ) : (
         <>
-          {listed.length > 0 && (
+          {/* Pinned Sessions have their own section above Sessions, so their rows need no pin (D-641). */}
+          {pinnedRows.length > 0 && (
+            <>
+              <SectionHeader label="Pinned" expanded={pinnedOpen} onToggle={() => toggleOpen(PINNED_CLOSED)} />
+              {pinnedOpen && pinnedRows.map((row) => renderSession(row, reorderRow(sessionList(true), row.key, row.session.name)))}
+            </>
+          )}
+          {restRows.length > 0 && (
             <>
               <SectionHeader label="Sessions" expanded={isOpen('section:sessions')} onToggle={() => toggleOpen('section:sessions')} />
-              {isOpen('section:sessions') && listed.map((row) => renderSession(row, reorderRow(sessionList(Boolean(row.session.isPinned)), row.key, row.session.name)))}
+              {isOpen('section:sessions') && restRows.map((row) => renderSession(row, reorderRow(sessionList(false), row.key, row.session.name)))}
             </>
           )}
 
@@ -691,12 +702,12 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
                   onClick={() => toggleOpen(`project:${project.key}`)}
                   aria-expanded={expanded}
                   aria-label={`${expanded ? 'Collapse' : 'Expand'} project ${project.name}`}
-                  className="mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
+                  className="mx-2 my-[var(--pane-sidebar-row-gap,0px)] flex min-h-[var(--pane-sidebar-row-height,1.75rem)] w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
                 >
                   <span className="flex h-4 w-3 flex-shrink-0 items-center text-text-tertiary">
                     {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">{project.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-[length:var(--pane-sidebar-row-text,13px)] font-semibold text-text-primary">{project.name}</span>
                   <ProjectMachineMarks entries={project.entries} />
                 </button>
                 {expanded && panes.listed.map((row) => (

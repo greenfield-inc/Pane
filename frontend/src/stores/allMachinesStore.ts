@@ -95,7 +95,8 @@ interface OfflineNotice {
 /**
  * This computer's All machines arrangement and what is open in it. `open` holds
  * `section:sessions`, `section:projects`, `project:<project key>` and `session:<row key>`;
- * a project or Session it does not name is closed. `seeded` names the machines whose first look
+ * a project or Session it does not name is closed. The Pinned section is the other way round: open
+ * unless `open` holds `section:pinned:closed`. `seeded` names the machines whose first look
  * is in the order (see `seedArrangement`).
  */
 export interface AllMachinesLayout extends SeededArrangement {
