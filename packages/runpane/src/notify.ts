@@ -18,7 +18,7 @@ export interface NotifyChoice {
   short?: string;
   /** Deprecated: ignored except that picking it waits for words in the reply box; omit it. */
   needsText?: boolean;
-  /** A picture of the choice: an absolute path to a PNG, JPEG or WebP file on this computer. */
+  /** Deprecated: accepted and ignored; omit it. */
   image?: string;
   /** `--update` only: the label it had before it was reworded. */
   was?: string;
@@ -133,8 +133,6 @@ const MAX_LINK_LABEL = 80;
 const LINK_URL = /^https?:\/\/\S+$/;
 /** Each optional field and the one ui it belongs to. */
 const FIELD_UI = [['choices', 'options'], ['questions', 'options'], ['detail', 'approve'], ['detailLabel', 'approve'], ['suggestions', 'ask'], ['action', 'info']] as const;
-/** A choice's `image`: an absolute path (POSIX or a Windows drive) to a .png, .jpg, .jpeg or .webp file; Pane checks it the same way. */
-const CHOICE_IMAGE = /^(?:\/|[A-Za-z]:[\\/]).*\.(?:png|jpe?g|webp)$/iu;
 const CHOICES_EXPECTED = 'choices must be a JSON array of choices, such as [{"label":"Ship it","recommended":true},{"label":"Wait"}].';
 const SUGGESTIONS_EXPECTED = 'suggestions must be a JSON array of strings, such as ["main","release"].';
 const ACTION_EXPECTED = 'action must be a JSON object with a non-empty "label" and "url", such as {"label":"Open PR","url":"https://github.com/org/repo/pull/1"}.';
@@ -532,9 +530,8 @@ function parseChoices(value: JsonValue | undefined, field: 'choices' | 'question
   if (value.length < 1 || value.length > MAX_CHOICES) throw invalid(field, `${where} takes 1 to ${MAX_CHOICES} choices; got ${value.length}.`);
   const labels = new Set<string>();
   return value.map((item, index) => {
-    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" (true or false) and "image" (the path of a picture); "needsText" is deprecated and, when given, must be true or false.`));
+    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false); "needsText" (true or false) and "image" (text) are deprecated and still accepted.`));
     if (choice.was !== undefined && !allowWas) throw invalid(field, `${where}[${index}] has "was", the old label of a reworded choice, which only --update takes.`);
-    if (choice.image !== undefined && !CHOICE_IMAGE.test(choice.image)) throw invalid(field, `${where}[${index}] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".`);
     if (labels.has(choice.label)) throw invalid(field, `${where}[${index}] repeats the label "${choice.label}"; each choice needs its own label.`);
     labels.add(choice.label);
     return choice;

@@ -12,8 +12,6 @@ export interface NotifyTrayState {
   settings: NotifySettings;
   waiting: NotifyItem[];
   paused: boolean;
-  /** False on native Wayland, where Show outside Pane can't work. */
-  showOutsideSupported: boolean;
 }
 
 /** Pane itself in the tray menu: what runs, and the ways back in and out. */
@@ -28,7 +26,6 @@ export interface PaneTrayApp {
 
 export interface NotifyTrayActions {
   openRound: (itemId?: string) => void;
-  setShowOutsidePane: (show: boolean) => void;
   pause: () => void;
   resume: () => void;
   openInbox: () => void;
@@ -111,7 +108,7 @@ export class NotifyTray {
     this.appPoll = null;
   }
 
-  private approvalsMenu({ settings, waiting, paused, showOutsideSupported }: NotifyTrayState): MenuItemConstructorOptions[] {
+  private approvalsMenu({ settings, waiting, paused }: NotifyTrayState): MenuItemConstructorOptions[] {
     const count = waiting.length;
     const questions: MenuItemConstructorOptions[] = waiting.slice(0, MENU_QUESTION_LIMIT).map(item => ({
       label: `${truncate(item.title, 48)} · ${item.source.name}`,
@@ -124,10 +121,6 @@ export class NotifyTray {
         : { label: 'Nothing waiting', enabled: false },
       ...questions,
       { type: 'separator' },
-      {
-        label: 'Show outside Pane', type: 'checkbox', checked: settings.showOutsidePane && showOutsideSupported, enabled: showOutsideSupported,
-        click: (menuItem) => this.actions.setShowOutsidePane(menuItem.checked),
-      },
       paused
         ? { label: 'Resume notifications', click: () => this.actions.resume() }
         : { label: 'Pause for 1 hour', click: () => this.actions.pause() },

@@ -167,23 +167,6 @@ export function NotifySettings({ persistence }: { persistence: SettingsPersisten
         >
           <CardsOnPicker value={settings.cardsOn} thisMachine={thisMachine} machines={machines} disabled={off} onChange={(cardsOn) => void save('notify-cards-on', 'cardsOn', cardsOn)} />
         </SettingRow>
-        <SettingRow
-          settingId="notify-show-outside"
-          label="Show outside Pane"
-          description={showOutsideSupported
-            ? 'Approvals over other apps sit at the bottom center of your main screen. Click one to answer it. When off, a waiting approval sends one system notification, if Settings › Notifications allows it.'
-            : 'Unavailable on native Wayland, where Pane can’t place a window over other apps. Cards show inside Pane, and a waiting approval sends one system notification, if Settings › Notifications allows it.'}
-          saveState={persistence.saveStates['notify-show-outside']}
-          disabled={off || !showOutsideSupported}
-          className="pl-4"
-        >
-          <ImmediateToggle
-            label="Show outside Pane"
-            value={settings.showOutsidePane && showOutsideSupported}
-            disabled={off || !showOutsideSupported}
-            onSave={(showOutsidePane) => save('notify-show-outside', 'showOutsidePane', showOutsidePane)}
-          />
-        </SettingRow>
       </div>
 
       <div className={SETTINGS_GROUP}>

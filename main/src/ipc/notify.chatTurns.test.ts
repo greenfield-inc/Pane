@@ -89,7 +89,7 @@ async function startPane({ archiveCleanup = false } = {}) {
   }));
   const configManager = new ConfigManager();
   await configManager.initialize();
-  await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true }, chatTabsEnabled: true });
+  await configManager.updateConfig({ notify: { enabled: true }, chatTabsEnabled: true });
   setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => configManager, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
   const skillCacheManager = stub<SkillCacheManager>({ ensurePaneChatGuide: async () => '/tmp/guide.md', launchCommand: () => 'claude' });
   const orchestrationSessionManager = new OrchestrationSessionManager(configManager, sessionManager, skillCacheManager);

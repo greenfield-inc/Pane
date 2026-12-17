@@ -29,7 +29,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
 
   const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
     // The floating strip is off by default; these tests read it.
-    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true }),
+    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }),
     showOutsideSupported: true,
     shortcutRegistered: () => true,
     instructionFiles: () => [],
@@ -490,6 +490,8 @@ describe('NotifyQueue replies (the reply contract)', () => {
 
   it('J7: --took question, then --update makes v2 with the question, what changed and v1 kept', async () => {
     const queue = restoredQ20();
+    // The "updated" notice shows on the strip inside Pane.
+    queue.setPaneFocused(true);
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Can the switch be turned off again if the test goes badly?' } });
     await vi.advanceTimersByTimeAsync(1);
     expect(queue.took({ panelId: 'orch' }, 'Q-20', 'question')).toMatchObject({ took: 'question', id: 'q20' });
