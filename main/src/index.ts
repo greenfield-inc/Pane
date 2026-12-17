@@ -1,5 +1,5 @@
 // Answer --version before any import below logs or touches the database.
-import { getViteDevPort, isOsIntegrationDisabled } from './utils/env';
+import { getViteDevPort, isOsIntegrationDisabled, launchesWithoutFocus } from './utils/env';
 import './versionQuery';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
@@ -17,6 +17,7 @@ import { registerStartupNotice } from './ipc/startup-notice';
 
 import { hasHeadlessDaemonLaunchArg, hasRemoteSetupLaunchArg } from './utils/runtimeMode';
 import { getAppDirectory } from './utils/appDirectory';
+import { keepTestLaunchInactive, raiseWindow, showAtLaunch } from './utils/windowActivation';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { boundary, decodeBoundary } from '../../shared/validation/boundaryDecoder';
@@ -34,6 +35,8 @@ protocol.registerSchemesAsPrivileged([{
   scheme: 'pane-media',
   privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true },
 }]);
+
+keepTestLaunchInactive();
 
 if (process.platform === 'darwin') {
   // Work around unrecoverable Skia Graphite rendering glitches on macOS.
@@ -443,7 +446,8 @@ function stayInBackground(): void {
 function leaveBackground(): void {
   setRunningInBackground(false);
   paneDaemonHost?.services.notifyService?.setRunningInBackground(false);
-  if (app.dock?.isVisible() === false) void app.dock.show();
+  // dock.show() also activates Pane.
+  if (app.dock?.isVisible() === false && !launchesWithoutFocus()) void app.dock.show();
 }
 
 /** macOS can't hide a full-screen window, so it leaves full screen first. */
@@ -521,9 +525,7 @@ function quitFromSidebar(event: Electron.IpcMainInvokeEvent): void {
 
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  raiseWindow(mainWindow);
   // macOS reports 'show' only once part of the window is uncovered.
   leaveBackground();
 }
@@ -807,10 +809,7 @@ async function createWindow() {
       return;
     }
     console.log(`[Main] Showing window (${reason})`);
-    // maximize() also shows the window.
-    if (savedWindowState?.isMaximized) win.maximize();
-    else win.show();
-    if (savedWindowState?.isFullScreen) win.setFullScreen(true);
+    showAtLaunch(win, savedWindowState);
   };
   const markRendererReady = () => {
     clearTimeout(rendererFallback);

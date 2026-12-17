@@ -56,6 +56,7 @@ import { registerFeedbackHandlers } from './feedback';
 import { registerMobilePushHandlers } from './mobilePush';
 import { registerStatusHistoryHandlers } from './statusHistory';
 import { getAppDirectory } from '../utils/appDirectory';
+import { raiseWindow } from '../utils/windowActivation';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import path from 'path';
@@ -168,9 +169,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   const raiseMainWindow = (): BrowserWindow | undefined => {
     const window = services.getMainWindow();
     if (!window || window.isDestroyed()) return undefined;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    raiseWindow(window);
     return window;
   };
   const showMessage = (options: MessageBoxOptions) => {

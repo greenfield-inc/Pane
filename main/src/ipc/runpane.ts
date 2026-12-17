@@ -17,6 +17,7 @@ import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { MAX_WORKSPACE_WAIT_TIMEOUT_MS, parkUnderLease, WorkspaceWatchCancelledError, WorkspaceWatchLeases, type OrchestratorWatch } from '../services/workspaceWatchLeases';
 import { WAKE_KINDS } from '../services/autoContinue/wakeMessage';
 import { failureDetails, FailureLimiter } from '../utils/failureTelemetry';
+import { raiseWindow } from '../utils/windowActivation';
 import { ownsRemovableWorktree } from '../utils/owns-removable-worktree';
 import { resolveProjectRegistration, projectRegistrationKey, validateProjectRepository } from '../services/projectRegistration';
 import { detectProjectConfig } from '../services/projectConfigDetector';
@@ -1163,13 +1164,7 @@ export function registerRunpaneHandlers(
 
       // A headless host has no window; its connected clients still follow the event.
       const window = services.getMainWindow();
-      if (window) {
-        if (window.isMinimized()) {
-          window.restore();
-        }
-        window.show();
-        window.focus();
-      }
+      if (window) raiseWindow(window);
 
       const focusEvent: RunpanePaneFocusRequestedEvent = {
         paneId: pane.id,

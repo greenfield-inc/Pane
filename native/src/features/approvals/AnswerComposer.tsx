@@ -46,17 +46,21 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const dictating = voice.phase !== 'idle';
   const recording = voice.phase === 'listening';
   const ready = dictating || receipts.length > 0 || Boolean(text.trim());
-  // Closing ends a recording and keeps its words (useReplyVoice), and a file on its way still lands on the card.
+  // Closing ends a recording and keeps its words, and a file on its way still lands on the card.
+  const close = () => {
+    voice.finish();
+    onDone();
+  };
   const keep = () => {
     if (!dictating) setBoxText(reply.card, target.box, text, replaces, asked);
-    onDone();
+    close();
   };
   const ripple = { color: chat.border, borderless: true, radius: 22 };
   return (
     <View testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
       <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
         <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target)}</Text>
-        <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={onDone} style={styles.chipClose}>
+        <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={close} style={styles.chipClose}>
           <Icon ios="xmark" android="close" size={13} color={colors.accentText} />
         </Pressable>
       </View>

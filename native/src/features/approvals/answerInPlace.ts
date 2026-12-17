@@ -29,7 +29,7 @@ function asksSeveral(item: NotifyItem): boolean {
 }
 
 /** A permission prompt and a choice-only question take only their options. */
-function takesOwnWords(item: NotifyItem): boolean {
+export function takesOwnWords(item: NotifyItem): boolean {
   return !item.agentPrompt && !item.optionsOnly;
 }
 
@@ -257,6 +257,12 @@ export interface AnswerTarget {
   itemId: string;
   at: number;
   box: ReplyBoxName;
+}
+
+/** The question a box's words answer, for a composer opened on it: the first for the reply box. */
+export function boxQuestion(item: NotifyItem, box: ReplyBoxName): number {
+  const at = questionsOf(item).findIndex((_, index) => box === ownWordsBox(item, index));
+  return Math.max(at, 0);
 }
 
 /** What the composer's chip says it is answering: "Answering 2 · Image previews". */
