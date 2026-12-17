@@ -1,4 +1,4 @@
-import { prepareNotifyForQuit } from '../ipc/notify';
+import { prepareNotifyForQuit, typeIntoLocalTab } from '../ipc/notify';
 import { getChatTabManager } from '../services/chatTabs';
 import { getRunpaneShimState, installRunpaneShimBestEffort, syncAgentFarmShim, writeBrowserShim } from '../services/runpaneShim';
 import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
@@ -114,6 +114,8 @@ import { autoContinueEnabled } from '../../../shared/autoContinue';
 import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeature';
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
+import { SessionTimers } from '../services/sessionTimers';
+import { claudeCheckBacks } from '../services/claudePrompts/claudeCheckBacks';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
@@ -902,6 +904,34 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   // A Session archived anywhere pauses the loops that send to it, so no run brings it back.
   orchestrationSessionManager.on('archived', (sessionId: string) => { loopManager.pauseForArchivedSession(sessionId); });
   loopManager.start();
+  // Snooze and Send a message later: the host that runs a Session wakes it and sends its messages.
+  const laterTabs = createAgentMessageHost(services, commandRegistry);
+  const sessionTimers = new SessionTimers({
+    timers: () => orchestrationSessionManager.timers(),
+    // A Session being moved is skipped: the move stopped its tabs, and its new computer sends what is due.
+    wake: async sessionId => { if (!orchestrationSessionManager.isMoving(sessionId)) await orchestrationSessionManager.wake({ sessionId }, 'time'); },
+    settleLater: (sessionId, id, outcome) => orchestrationSessionManager.settleLater(sessionId, id, outcome),
+    deliver: async (sessionId, message) => {
+      const panelId = orchestrationSessionManager.todoSessionInfo(sessionId)?.orchestratorPanelId;
+      if (!panelId) return 'gone';
+      if (orchestrationSessionManager.isMoving(sessionId)) return 'busy';
+      if (await laterTabs.isPanelDown(panelId) && !await laterTabs.resumePanel(panelId).catch(() => false)) return 'busy';
+      const typed = await typeIntoLocalTab(commandRegistry, panelId, message);
+      return typed === 'delivered' ? 'delivered' : typed === 'gone' ? 'gone' : 'busy';
+    },
+    onChanged: listener => {
+      orchestrationSessionManager.on('changed', listener);
+      return () => { orchestrationSessionManager.off('changed', listener); };
+    },
+    log: (message, error) => logger.warn(message, error),
+  });
+  sessionTimers.start();
+  // Claude check-backs: a clock on the Session row until its agent wakes by itself.
+  claudeCheckBacks.on('changed', (panelId: string) => orchestrationSessionManager.notifyCheckBack(panelId));
+  void claudeCheckBacks.start().catch(error => logger.warn('[Check-backs] Pane could not listen for Claude check-backs:', error instanceof Error ? error : undefined));
+  services.notifyService?.queue.on('asked', (sessionId: string) => {
+    void orchestrationSessionManager.wake({ sessionId }, 'question').catch(() => undefined);
+  });
   autoPauser.sync();
   /** True only when the OS confirms the folder is not there; any other failure cannot tell. */
   const folderGone = (folder: string) => fs.promises.access(folder).then(
@@ -1141,6 +1171,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       prepareNotifyForQuit();
       // First, so no run starts while the services it needs are closing.
       loopManager.stop();
+      sessionTimers.stop();
+      claudeCheckBacks.stop();
       clearInterval(agentMessageTimer);
       machineHealth.stop();
       finishedPanes.stop();

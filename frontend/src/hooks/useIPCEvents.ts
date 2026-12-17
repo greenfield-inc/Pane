@@ -1,3 +1,4 @@
+import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { useEffect, useState } from 'react';
 import { useSessionStore } from '../stores/sessionStore';
 import { useErrorStore } from '../stores/errorStore';
@@ -506,6 +507,13 @@ export function useIPCEvents() {
       window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: change }));
     });
     if (unsubscribeOrchestrationChanged) unsubscribeFunctions.push(unsubscribeOrchestrationChanged);
+
+    // Session Groups change here, on another computer, or from runpane: the tiles reread them.
+    void useSessionGroupsStore.getState().load();
+    const unsubscribeSessionGroups = window.electronAPI.events.onSessionGroupsChanged?.(() => {
+      void useSessionGroupsStore.getState().load();
+    });
+    if (unsubscribeSessionGroups) unsubscribeFunctions.push(unsubscribeSessionGroups);
 
     // Every project create, CLI rename or delete (dialogs, onboarding, runpane CLI, MCP) reaches the project-changed listeners.
     const unsubscribeProjectListChanged = window.electronAPI.events.onProjectListChanged?.(() => {

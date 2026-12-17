@@ -41,6 +41,7 @@ import { registerUsageHandlers } from './usage';
 import { registerSessionImportHandlers } from './sessionImport';
 import { registerSessionMoveHandlers } from './sessionMove';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
+import { registerSessionGroupHandlers } from './sessionGroups';
 import { registerExportHandlers } from './export';
 import { registerSetupHandlers } from './setup';
 import { registerLoopHandlers } from './loops';
@@ -213,6 +214,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerSshHostHandlers(ipcMain, services, commandRegistry);
   registerSshRouteHandlers(ipcMain, services, commandRegistry);
   registerOrchestrationSessionHandlers(ipcMain, services, commandRegistry);
+  registerSessionGroupHandlers(ipcMain, services, commandRegistry);
   registerAutopilotHandlers(services, commandRegistry, notify);
   registerUsageHandlers(ipcMain, commandRegistry);
   registerSessionImportHandlers(ipcMain, services, commandRegistry);

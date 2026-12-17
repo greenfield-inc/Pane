@@ -1,3 +1,4 @@
+import { SessionTimers } from './sessionTimers';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -3242,6 +3243,95 @@ describe('OrchestrationSessionManager', () => {
     const untouched = await fixture.manager.overview({ sessionId: other.session.id });
     expect(untouched.activity.some(activity => activity.kind === 'report')).toBe(false);
     await expect(fixture.manager.recordAgentReport('missing-panel', newer)).resolves.toEqual([]);
+  });
+
+  it('holds a due later message and a snooze on a Session being moved, from the stop step until the move ends', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Moving work' });
+    const sessionId = named.session.id;
+    await fixture.manager.sendLater({ sessionId }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    await fixture.manager.snooze({ sessionId }, { until: Date.parse('2030-01-02T17:00:00.000Z'), source: 'user' });
+    expect(fixture.manager.timers().map(timer => timer.id)).toEqual([sessionId]);
+
+    // Stop, pack, send and build: no move mark yet, but the move holds the timers.
+    fixture.manager.holdTimersForMove(sessionId, true);
+    expect(fixture.manager.timers()).toEqual([]);
+    expect(fixture.manager.isMoving(sessionId)).toBe(true);
+    // Frozen, and the copy arriving on the other computer: the mark holds them.
+    await fixture.manager.setMoveMark(sessionId, { state: 'moving', machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' });
+    fixture.manager.holdTimersForMove(sessionId, false);
+    expect(fixture.manager.timers()).toEqual([]);
+    expect(fixture.manager.isMoving(sessionId)).toBe(true);
+    await fixture.manager.setMoveMark(sessionId, { state: 'arriving', machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' });
+    expect(fixture.manager.timers()).toEqual([]);
+
+    // The move ends: the Session runs here again and its timers come back.
+    await fixture.manager.setMoveMark(sessionId, undefined);
+    expect(fixture.manager.isMoving(sessionId)).toBe(false);
+    expect(fixture.manager.timers()).toEqual([expect.objectContaining({ id: sessionId, later: [expect.objectContaining({ message: 'Status, please.' })] })]);
+  });
+
+  it('sends a held message once a move that never froze ends, without another Session changing', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Move that failed' });
+    const sessionId = named.session.id;
+    await fixture.manager.sendLater({ sessionId }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    fixture.manager.holdTimersForMove(sessionId, true);
+    const deliver = vi.fn(async () => 'delivered' as const);
+    const timers = new SessionTimers({
+      timers: () => fixture.manager.timers(),
+      wake: async () => undefined,
+      settleLater: (id, laterId, outcome) => fixture.manager.settleLater(id, laterId, outcome),
+      deliver,
+      onChanged: listener => { fixture.manager.on('changed', listener); return () => { fixture.manager.off('changed', listener); }; },
+      now: () => Date.parse('2030-01-03T00:00:00.000Z'),
+    });
+    timers.start();
+    try {
+      await timers.tick();
+      expect(deliver).not.toHaveBeenCalled();
+      // The move fails or is cancelled: releasing the hold alone re-arms the timer.
+      fixture.manager.holdTimersForMove(sessionId, false);
+      await vi.waitFor(() => expect(deliver).toHaveBeenCalledWith(sessionId, 'Status, please.'));
+    } finally {
+      timers.stop();
+    }
+  });
+
+  it('snoozes a Session, keeps it across a restart, and ends it for good on a worker report, queueing its message', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Snoozed work' });
+    const pane = paneFixture(fixture, 'snooze-pane', { name: 'Snooze Pane' });
+    const worker = createPanel('snooze-pane-claude', pane.id);
+    await seedPanel(worker);
+    await fixture.manager.associate({ sessionId: named.session.id }, { paneId: pane.id });
+    const until = Date.parse('2030-01-02T17:00:00.000Z');
+    await fixture.manager.snooze({ sessionId: named.session.id }, { until, message: 'Check the nightly run.', source: 'user' });
+
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    expect((await restarted.get({ sessionId: named.session.id })).snooze).toMatchObject({ until: '2030-01-02T17:00:00.000Z', message: 'Check the nightly run.' });
+    expect(restarted.timers()).toEqual([expect.objectContaining({ id: named.session.id, snoozeUntil: until, later: [] })]);
+
+    await restarted.recordAgentReport(worker.id, { state: 'ready', summary: 'Done', reportedAt: '2030-01-01T10:00:00.000Z' });
+    const woken = await restarted.get({ sessionId: named.session.id });
+    expect(woken.snooze).toBeUndefined();
+    expect(woken.later).toEqual([expect.objectContaining({ message: 'Check the nightly run.' })]);
+    // Waking a Session that isn't snoozed changes nothing.
+    await expect(restarted.wake({ sessionId: named.session.id }, 'person')).resolves.toBeUndefined();
+
+    await restarted.settleLater(named.session.id, woken.later![0].id, 'sent');
+    expect((await restarted.get({ sessionId: named.session.id })).later).toBeUndefined();
+  });
+
+  it('schedules, replaces and cancels a message to send later', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Later work' });
+    const { id } = await fixture.manager.sendLater({ sessionId: named.session.id }, { at: Date.parse('2030-01-03T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    await fixture.manager.sendLater({ sessionId: named.session.id }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user', replaces: id });
+    expect((await fixture.manager.get({ sessionId: named.session.id })).later).toEqual([{ id, at: '2030-01-02T22:00:00.000Z', message: 'Status, please.' }]);
+    await fixture.manager.cancelLater({ sessionId: named.session.id }, id, 'user');
+    expect((await fixture.manager.get({ sessionId: named.session.id })).later).toBeUndefined();
+    await expect(fixture.manager.cancelLater({ sessionId: named.session.id }, id, 'user')).rejects.toMatchObject({ code: 'ERR_LATER_MESSAGE_GONE' });
   });
 
   it('J-2: gives each panel its own latest report, with data only for a complete JSON object summary', async () => {

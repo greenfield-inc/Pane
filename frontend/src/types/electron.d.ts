@@ -75,6 +75,7 @@ import type {
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
+import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -352,6 +353,21 @@ interface ElectronAPI {
     activityList?: () => Promise<IPCResponse<SessionActivity[]>>;
     archivePreview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionArchivePreview>>;
     archive: (selector: OrchestrationSessionSelector, selection: OrchestrationSessionArchiveSelection) => Promise<IPCResponse<OrchestrationSessionArchiveResult>>;
+    /** Snooze until an instant (ms); absent on an older host. */
+    snooze?: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    wake?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    sendLater?: (selector: OrchestrationSessionSelector, request: { at: number; message: string; replaces?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    cancelLater?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+  };
+
+  /** Session Groups; absent on an older host. */
+  sessionGroups?: {
+    list: () => Promise<IPCResponse<SessionGroup[]>>;
+    create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
+    update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
+    delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
+    reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
+    assign: (sessionIds: string[], group: string | null) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
   };
 
   // Token usage, cost and rate-limit reporting
@@ -691,6 +707,7 @@ interface ElectronAPI {
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
     /** Loops or their runs changed; read them again with `loops.list`. */
     onLoopsChanged: (callback: () => void) => () => void;
+    onSessionGroupsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;

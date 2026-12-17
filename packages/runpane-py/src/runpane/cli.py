@@ -7,7 +7,7 @@ import os
 import re
 import socket
 import sys
-from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar
 
 from .agent_context import run_agent_context
 from .autopilot import (
@@ -101,6 +101,7 @@ from .notify import RunpaneError, run_notify
 from .todos_feature import is_todo_command, todos_disabled_error, todos_on, without_todo_lines
 from .pairing_link import run_link
 from .todos import run_todos
+from .session_groups import run_groups, run_session_timer
 from .messages import run_messages
 from .run import EXIT_NOT_RUN, run_command_in_tab
 from .secrets import (
@@ -144,6 +145,7 @@ COMMAND_GROUP_HELP_TOPICS.add("secrets")
 COMMAND_GROUP_HELP_TOPICS.add("autopilot")
 COMMAND_GROUP_HELP_TOPICS.add("devices")
 COMMAND_GROUP_HELP_TOPICS.add("browser")
+COMMAND_GROUP_HELP_TOPICS.add("groups")
 LOCK_DURATION_PATTERN = re.compile(r"^(\d+)(ms|s|m|h)?$")
 LOCK_DURATION_UNIT_MS = {"ms": 1, "s": 1_000, "m": 60_000, "h": 3_600_000}
 MAX_LOCK_DURATION_MS = 86_400_000
@@ -227,7 +229,15 @@ FLAG_OWNERS = {
     "--for-person": ("panels submit",),
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
-    "--until": ("todos snooze",),
+    "--until": ("todos snooze", "sessions snooze"),
+    "--at": ("sessions send-later",),
+    "--description": ("groups create", "groups edit"),
+    "--icon": ("groups create", "groups edit"),
+    "--color": ("groups create", "groups edit"),
+    "--instructions-file": ("groups create", "groups edit"),
+    "--before": ("groups move",),
+    "--position": ("groups move",),
+    "--instructions": ("groups show",),
     "--remind-me": ("todos snooze",),
     "--todo": ("notify", "report", "agents start"),
     "--conversation": ("panels conversation",),
@@ -235,6 +245,11 @@ FLAG_OWNERS = {
     "--web": ("links create",),
 }
 HEAD_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
+# sessions send-later's and groups' value options, and where each is kept.
+GROUP_VALUE_FLAGS = {
+    "--at": "at", "--description": "description", "--icon": "icon", "--color": "color",
+    "--instructions-file": "instructionsFile", "--before": "before", "--position": "position",
+}
 
 
 @dataclass
@@ -458,6 +473,10 @@ class ParsedArgs:
     person_said: Optional[str] = None
     # todos snooze --until <time>, as typed; the CLI reads it in its own zone.
     snooze_until: Optional[str] = None
+    # runpane groups <verb>: the words after the verb (the group, then Sessions).
+    group_args: List[str] = field(default_factory=list)
+    # sessions send-later's and groups' own options, as typed.
+    group_flags: Dict[str, Any] = field(default_factory=dict)
     # todos snooze --remind-me: a reminder card for the person instead of waking the agents.
     remind_me: bool = False
     # todos list --status <status>.
@@ -756,6 +775,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.pairing_link = args.pop(0)
     if parsed.command.startswith("todos "):
         parsed.todo_args = take_todo_words(args)
+    if parsed.command.startswith("groups "):
+        parsed.group_args = take_todo_words(args)
     if parsed.command == "reply" or parsed.command.startswith("messages "):
         parsed.message_args = take_todo_words(args)
     if parsed.command == "inbox ack":
@@ -1308,6 +1329,9 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--remind-me":
         parsed.remind_me = True
         return
+    if flag == "--instructions":
+        parsed.group_flags["instructions"] = True
+        return
     if flag == "--next":
         if parsed.command != "autopilot stack push":
             raise ValueError("--next is only valid with runpane autopilot stack push.")
@@ -1368,6 +1392,9 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
         return
     if flag == "--until":
         parsed.snooze_until = value
+        return
+    if flag in GROUP_VALUE_FLAGS:
+        parsed.group_flags[GROUP_VALUE_FLAGS[flag]] = value
         return
     if flag == "--status" and parsed.command == "todos list":
         parsed.todo_status = value
@@ -2079,6 +2106,17 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "todos start": lambda parsed, context: run_todos(parsed),
     "todos stop": lambda parsed, context: run_todos(parsed),
     "todos snooze": lambda parsed, context: run_todos(parsed),
+    "sessions snooze": lambda parsed, context: run_session_timer(parsed),
+    "sessions wake": lambda parsed, context: run_session_timer(parsed),
+    "sessions send-later": lambda parsed, context: run_session_timer(parsed),
+    "groups list": lambda parsed, context: run_groups(parsed),
+    "groups show": lambda parsed, context: run_groups(parsed),
+    "groups create": lambda parsed, context: run_groups(parsed),
+    "groups edit": lambda parsed, context: run_groups(parsed),
+    "groups delete": lambda parsed, context: run_groups(parsed),
+    "groups move": lambda parsed, context: run_groups(parsed),
+    "groups add": lambda parsed, context: run_groups(parsed),
+    "groups remove": lambda parsed, context: run_groups(parsed),
     "todos wake": lambda parsed, context: run_todos(parsed),
     "panes list": lambda parsed, context: run_panes_list(parsed),
     "panes cost": lambda parsed, context: run_panes_cost(parsed),

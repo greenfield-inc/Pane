@@ -333,6 +333,10 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 
 `runpane autopilot status|waiting|stack` read Autopilot (experimental): its switch, run and stack, and its queue: every approval or question waiting on the person on every machine it can reach, grouped by Session, plus `offline` and `cantSee` machines. `runpane autopilot stack push (--item <id>|--file <path>|--url <url>|--session <id|name>) [--title <text>] [--note <text>] [--tab <path-or-url>]... [--next]` puts one entry on its stack; relative paths resolve against the caller's directory, and a new entry never replaces the one on screen. `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text <text>) [--note <text>] --because <why>`, `runpane autopilot close <id> --reason <why>` and `runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> [--context <text>] [--choices <json>] [--suggestions <json>] [--links <json>]` act on an item, on the machine that holds it, recorded "by Autopilot" on every device; the person can Override an answer and reopen a close. Only Autopilot may run them (`AUTOPILOT_ONLY`), and they refuse a permission prompt with `AUTOPILOT_CANNOT_ANSWER`. An item someone else already answered is refused with who did.
 
+`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.
+
+`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
+
 ## Command reference
 
 Every command and its options, from `commands` in `contracts/runpane/contract.json`.
@@ -482,6 +486,17 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `sessions pin`: Declaratively pin a named Session using the UI pin state; repeated requests keep the requested state.
 - `sessions pause`: Pause a Session: stop the terminal tabs of its chat and every Pane in it, keeping their conversations. Chat tabs keep running.
 - `sessions resume`: Resume a paused Session: restart its chat and the paused tabs of its Panes.
+- `sessions snooze`: Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.
+- `sessions wake`: Wake a snoozed Session now: it returns to the list and its wake-up message is sent.
+- `sessions send-later`: Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.
+- `groups list`: List the Session Groups, in tile order, with how many Sessions each has.
+- `groups show`: Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.
+- `groups create`: Make a Session Group: a tile above the Sessions list, on every computer.
+- `groups edit`: Change a Session Group's name, description, icon, colour or instructions.
+- `groups delete`: Delete a Session Group. Its Sessions stay, in no group.
+- `groups move`: Move a Session Group's tile: before another group, or to a position (1 is first).
+- `groups add`: Put Sessions in a Session Group, moving them out of any other group.
+- `groups remove`: Take Sessions out of their Session Group.
 - `pr watch`: Register durable GitHub PR monitoring for a Pane.
 - `pr unwatch`: Remove a Pane’s explicit PR registration.
 - `pr list`: List PR registrations and stopped watches.
@@ -678,6 +693,17 @@ runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pause --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions resume --session <id|name> [--json] [--pane-dir <path>]
+runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]
+runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]
+runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]
+runpane groups list [--json] [--pane-dir <path>]
+runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]
+runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
+runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
+runpane groups delete <group> [--json] [--pane-dir <path>]
+runpane groups move <group> (--before <group> | --position <n>) [--json] [--pane-dir <path>]
+runpane groups add <group> <session>... [--json] [--pane-dir <path>]
+runpane groups remove <session>... [--json] [--pane-dir <path>]
 runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pane-dir <path>]
 runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]
 runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
@@ -946,6 +972,13 @@ These flags are consumed by local daemon-control commands:
 --profile <ref>
 --variant <name>
 --expect-revision <n>
+--at <time>
+--description <text>
+--icon <letter|emoji|path>
+--color <#rrggbb>
+--instructions-file <path>
+--before <group>
+--position <n>
 --json
 --wait-ready
 --no-focus
@@ -995,6 +1028,7 @@ These flags are consumed by local daemon-control commands:
 --await-reply
 --for-person
 --new-conversation
+--instructions
 ```
 
 `runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.

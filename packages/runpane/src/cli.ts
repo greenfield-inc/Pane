@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runGroups, runSessionTimer } from './sessionGroups';
 import { runUpdate, runUpdateHelper } from './update';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import * as os from 'node:os';
@@ -336,6 +337,17 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions pin': async (parsed) => runSessionsPin(parsed, true),
   'sessions unpin': async (parsed) => runSessionsPin(parsed, false),
   'sessions pause': async (parsed) => runPause(parsed, 'session', 'pause'),
+  'sessions snooze': async (parsed) => runSessionTimer(parsed),
+  'sessions wake': async (parsed) => runSessionTimer(parsed),
+  'sessions send-later': async (parsed) => runSessionTimer(parsed),
+  'groups list': async (parsed) => runGroups(parsed),
+  'groups show': async (parsed) => runGroups(parsed),
+  'groups create': async (parsed) => runGroups(parsed),
+  'groups edit': async (parsed) => runGroups(parsed),
+  'groups delete': async (parsed) => runGroups(parsed),
+  'groups move': async (parsed) => runGroups(parsed),
+  'groups add': async (parsed) => runGroups(parsed),
+  'groups remove': async (parsed) => runGroups(parsed),
   'sessions resume': async (parsed) => runPause(parsed, 'session', 'resume'),
   'sessions set-agent': async (parsed, _telemetryContext) => {
     return runSessionsSetAgent(parsed);

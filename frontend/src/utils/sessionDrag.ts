@@ -20,6 +20,11 @@ function publish(sessionId: string | null): void {
   for (const listener of listeners) listener();
 }
 
+/** Whether a drag carries a Session; its types are readable during `dragover`, its data is not. */
+export function carriesSession(dataTransfer: DataTransfer): boolean {
+  return dataTransfer.types.includes(SESSION_DRAG_MIME);
+}
+
 /** Mark a drag as carrying a Session. Call from the drag source's onDragStart. */
 export function startSessionDrag(dataTransfer: DataTransfer, sessionId: string): void {
   dataTransfer.setData(SESSION_DRAG_MIME, sessionId);

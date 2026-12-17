@@ -98,6 +98,14 @@ interface OrchestrationSessionRecord {
   report?: OrchestrationReport;
   reportActivityId?: string;
   reportAcceptedAt?: string;
+  /** Set while snoozed: it wakes at `until` and sends `message`. */
+  snooze?: { until: string; message?: string; at: string };
+  /** Messages Pane sends the Session's agent at their time, soonest first. */
+  later?: Array<{ id: string; at: string; message: string; due?: true }>;
+  /** When its Claude agent checks back by itself. */
+  checkBack?: { at: string; reason?: string };
+  /** Its Session Group, if any. */
+  groupId?: string;
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -1676,6 +1684,10 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   report: boundary.optional(orchestrationReportSchema),
   reportActivityId: boundary.optional(boundary.nonEmptyString),
   reportAcceptedAt: boundary.optional(boundary.nonEmptyString),
+  snooze: boundary.optional(boundary.object({ until: boundary.nonEmptyString, message: boundary.optional(boundary.string), at: boundary.nonEmptyString })),
+  later: boundary.optional(boundary.array(boundary.object({ id: boundary.nonEmptyString, at: boundary.nonEmptyString, message: boundary.string, due: boundary.optional(boundary.literal(true)) }))),
+  checkBack: boundary.optional(boundary.object({ at: boundary.nonEmptyString, reason: boundary.optional(boundary.string) })),
+  groupId: boundary.optional(boundary.nonEmptyString),
   revision: boundary.number,
   createdAt: boundary.nonEmptyString,
   updatedAt: boundary.nonEmptyString,

@@ -212,6 +212,11 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           name="recent"
           options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
         />
+        {/* Hold › Snooze until… on a Session row: type when it comes back. */}
+        <Stack.Screen
+          name="snooze"
+          options={{ ...sheet, sheetAllowedDetents: [0.75, 1] }}
+        />
         {/* What another app shared into Pane: pick the Pane or Session it goes to. */}
         <Stack.Screen
           name="share"

@@ -78,6 +78,8 @@ const READS_FOR_EVENT = {
   'resource-monitor:machine-inventory-changed': [],
   // A host snapshot changed; the mirror in the main process reads it, and the sidebar lists need nothing.
   'session-snapshot:changed': [],
+  // Session Groups are the same on every computer; this computer's own list already has them.
+  'session-groups:changed': [],
 } satisfies Record<MachineEventChannel, ReadKey[]>;
 
 /** A machine as the pill menu knows it, plus whether the app is on it. */

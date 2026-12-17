@@ -116,6 +116,7 @@ import {
   type OrchestrationSessionProfileReloadRequest,
   type OrchestrationSessionRecord,
   type SessionReadState,
+  type SessionLaterMessage,
   type OrchestrationSessionSelector,
   type OrchestrationSessionStatus,
   type OrchestrationSessionStoreData,
@@ -141,6 +142,7 @@ import { agentReportData, readPanelAgentReport } from './agentReport';
 import { paneChatFirstPrompt } from './paneChatMigrateOffer';
 import { readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { PaneError, reasonOf } from '../../../shared/paneError';
+import { claudeCheckBacks } from './claudePrompts/claudeCheckBacks';
 import { transcriptPrompt } from './chatTabs/transcriptFile';
 import { readSessionStatusFile } from './sessionStatusFile';
 import type { SessionMoveMark } from '../../../shared/types/sessionMove';
@@ -194,6 +196,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
   private readonly previousVisits = new Map<string, string>();
+  private readonly movingNow = new Set<string>();
   /** The last tab status being recorded; the next one starts after it (`notifyLiveActivity`). */
   private lastRecorded: Promise<void> = Promise.resolve();
   /** Whether a Session agent's finished turn ended with a message the person can read (sessionReply.ts). */
@@ -309,6 +312,153 @@ export class OrchestrationSessionManager extends EventEmitter {
         : data.selectedSessionId;
       this.store.write({ ...replaced, selectedSessionId });
       this.emitChanged(next, 'updated', selectedSessionId !== data.selectedSessionId);
+      return this.withComputed(clone(next));
+    });
+  }
+
+  /**
+   * Session Groups: moves Sessions into `groupId` (out of any other group) or, with null, out of every
+   * group. Returns the Sessions that changed.
+   */
+  async assignGroup(sessionIds: readonly string[], groupId: string | null): Promise<string[]> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      let data = this.store.read();
+      const changed: OrchestrationSessionRecord[] = [];
+      for (const sessionId of sessionIds) {
+        const current = this.findSession(data, { sessionId });
+        if ((current.groupId ?? null) === groupId) continue;
+        const { groupId: _old, ...rest } = current;
+        const next: OrchestrationSessionRecord = { ...rest, ...(groupId && { groupId }), revision: current.revision + 1, updatedAt: new Date().toISOString() };
+        data = replaceSession(data, next);
+        changed.push(next);
+      }
+      if (changed.length === 0) return [];
+      this.store.write(data);
+      for (const record of changed) this.emitChanged(record, 'updated');
+      return changed.map(record => record.id);
+    });
+  }
+
+  /** A deleted group's Sessions stay, in no group. */
+  async clearGroup(groupId: string): Promise<string[]> {
+    const members = this.store.read().sessions.filter(session => session.groupId === groupId).map(session => session.id);
+    return this.assignGroup(members, null);
+  }
+
+  /** A Claude check-back was set or cleared in `panelId`: its Session's row shows or drops its clock. */
+  notifyCheckBack(panelId: string): void {
+    const record = this.store.read().sessions.find(session => Object.values(session.panelIds).includes(panelId));
+    if (record) this.emit('changed', { sessionId: record.id, kind: 'updated' });
+  }
+
+  /**
+   * Snooze (docs/SESSIONS.md, "Snooze a Session"): the Session waits under Snoozed until `until`, when
+   * the host wakes it and sends `message`, if any. A new snooze replaces the old one.
+   */
+  async snooze(selector: OrchestrationSessionSelector, request: { until: number; message?: string; source: OrchestrationActivity['source'] }): Promise<OrchestrationSessionRecord> {
+    const until = new Date(request.until).toISOString();
+    const message = request.message?.trim() || undefined;
+    return this.changeTimers(selector, current => {
+      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so it can't be snoozed.`, 'Restore it first.');
+      const next = { ...current, snooze: { until, at: new Date().toISOString(), ...(message && { message }) } };
+      return { next, message: `Snoozed until ${until}${message ? ', with a message for when it wakes' : ''}.`, source: request.source };
+    });
+  }
+
+  /**
+   * Ends a snooze now. `person`: Wake now (its message goes now); `time`: its time came; `question` or
+   * `report`: something from the Session needs the person, which ends the snooze for good (its message
+   * still goes). Returns undefined when the Session wasn't snoozed.
+   */
+  async wake(selector: OrchestrationSessionSelector, reason: 'person' | 'agent' | 'time' | 'question' | 'report'): Promise<OrchestrationSessionRecord | undefined> {
+    let woke = false;
+    const record = await this.changeTimers(selector, current => {
+      if (!current.snooze) return null;
+      woke = true;
+      const { snooze, ...rest } = current;
+      const now = new Date().toISOString();
+      const later = snooze.message ? sortLater([...(current.later ?? []), { id: randomUUID(), at: now, message: snooze.message }]) : current.later;
+      const why = { person: 'Woken early.', agent: 'Woken early by an agent.', time: 'Woke on time.', question: 'Woke: it asked a question.', report: 'Woke: a worker reported.' }[reason];
+      return { next: { ...rest, ...(later && { later }) }, message: why, source: reason === 'person' ? 'user' : reason === 'agent' ? 'agent' : 'system' };
+    });
+    return woke ? record : undefined;
+  }
+
+  /** Send a message later: the host sends `message` to the Session's agent at `at`. */
+  async sendLater(selector: OrchestrationSessionSelector, request: { at: number; message: string; source: OrchestrationActivity['source']; replaces?: string }): Promise<{ session: OrchestrationSessionRecord; id: string }> {
+    const message = request.message.trim();
+    if (!message) throw new PaneError('ERR_MESSAGE_EMPTY', 'A message to send later needs some text.', 'Type the message, then pick a time.');
+    const id = request.replaces ?? randomUUID();
+    const session = await this.changeTimers(selector, current => {
+      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so it can't be sent a message later.`, 'Restore it first.');
+      if (request.replaces && !current.later?.some(item => item.id === request.replaces)) throw laterGone(current.name);
+      const later = sortLater([...(current.later ?? []).filter(item => item.id !== id), { id, at: new Date(request.at).toISOString(), message }]);
+      return { next: { ...current, later }, message: `Will send a message at ${new Date(request.at).toISOString()}.`, source: request.source };
+    });
+    return { session, id };
+  }
+
+  /** Cancels a message waiting to be sent. */
+  async cancelLater(selector: OrchestrationSessionSelector, id: string, source: OrchestrationActivity['source']): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      if (!current.later?.some(item => item.id === id)) throw laterGone(current.name);
+      return { next: withLater(current, current.later.filter(item => item.id !== id)), message: 'Cancelled a message waiting to be sent.', source };
+    });
+  }
+
+  /** A later message reached the agent (`sent`) or the time came while it couldn't take it (`due`, kept and tried again). */
+  async settleLater(sessionId: string, id: string, outcome: 'sent' | 'due'): Promise<void> {
+    await this.changeTimers({ sessionId }, current => {
+      const item = current.later?.find(candidate => candidate.id === id);
+      if (!item || (outcome === 'due' && item.due)) return null;
+      const later = outcome === 'sent' ? current.later!.filter(candidate => candidate.id !== id) : current.later!.map(candidate => candidate.id === id ? { ...candidate, due: true as const } : candidate);
+      return { next: withLater(current, later), message: outcome === 'sent' ? 'Sent a message that was waiting.' : '', source: 'system' };
+    }).catch(error => {
+      if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
+    });
+  }
+
+  /**
+   * A move holds a Session's timers from the moment it stops its tabs until it ends: its `move`
+   * mark comes only at the freeze, and a message sent meanwhile would restart the agent here.
+   */
+  holdTimersForMove(sessionId: string, held: boolean): void {
+    if (held) this.movingNow.add(sessionId);
+    // A move that failed, was cancelled or rolled back: the host's timer re-arms for what is due.
+    else if (this.movingNow.delete(sessionId)) this.emit('changed', { sessionId, kind: 'updated' });
+  }
+
+  /** True while a move has stopped, packed, frozen or received this Session. */
+  isMoving(sessionId: string): boolean {
+    return this.movingNow.has(sessionId) || !!this.store.read().sessions.find(session => session.id === sessionId)?.move;
+  }
+
+  /** Every live Session's snooze and later messages, for the host's timer; none for a Session being moved. */
+  timers(): Array<{ id: string; name: string; snoozeUntil?: number; later: SessionLaterMessage[] }> {
+    return this.store.read().sessions.filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && (session.snooze || session.later?.length)).map(session => ({
+      id: session.id,
+      name: session.name,
+      snoozeUntil: session.snooze ? Date.parse(session.snooze.until) : undefined,
+      later: session.later ?? [],
+    }));
+  }
+
+  private async changeTimers(
+    selector: OrchestrationSessionSelector,
+    change: (current: OrchestrationSessionRecord) => { next: OrchestrationSessionRecord; message: string; source: OrchestrationActivity['source'] } | null,
+  ): Promise<OrchestrationSessionRecord> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      const changed = change(current);
+      if (!changed) return this.withComputed(clone(current));
+      const next: OrchestrationSessionRecord = { ...changed.next, revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity] };
+      if (changed.message) next.activity.push(this.activity('updated', changed.message, changed.source));
+      this.trimActivity(next);
+      this.store.write(replaceSession(data, next));
+      this.emitChanged(next, 'updated');
       return this.withComputed(clone(next));
     });
   }
@@ -542,6 +692,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         archived: false,
         isPinned: input.isPinned ?? false,
         todoNumber: input.todoNumber,
+        groupId: input.groupId,
         agent: sessionAgent,
         launchCommand: sessionLaunchCommand,
         customResume: sessionResume,
@@ -1750,7 +1901,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     const lead = panelManager.getPanel(record.panelIds[record.agent]);
     const refused = lead?.type === 'terminal' ? this.terminalProfileRefusal(record, lead) : undefined;
     const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
-    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead };
+    const ownCheckBack = Object.values(record.panelIds).map(panelId => claudeCheckBacks.of(panelId)).filter(item => item !== undefined).sort((first, second) => first.at - second.at)[0];
+    const checkBack = ownCheckBack ? { at: new Date(ownCheckBack.at).toISOString(), ...(ownCheckBack.reason && { reason: ownCheckBack.reason }) } : undefined;
+    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;
@@ -2009,6 +2162,8 @@ export class OrchestrationSessionManager extends EventEmitter {
           updatedAt: new Date().toISOString(),
           activity: [...current.activity, this.activity('report', agentReportMessage(report), 'agent', parentPaneId, panelId)],
         };
+        // A worker's report ends a snooze for good; its wake-up message still goes.
+        if (current.snooze) wakeInPlace(nextRecord);
         this.trimActivity(nextRecord);
         nextData = replaceSession(nextData, nextRecord);
         changed.push(nextRecord);
@@ -3123,4 +3278,25 @@ export interface TodoPanelSession {
   /** The tab is in the Session's own Pane, whose name is the Session's: the tab's own title names it. */
   ownPane: boolean;
   agent: PaneChatAgent;
+}
+
+function sortLater(later: SessionLaterMessage[]): SessionLaterMessage[] {
+  return [...later].sort((first, second) => Date.parse(first.at) - Date.parse(second.at));
+}
+
+function withLater(record: OrchestrationSessionRecord, later: SessionLaterMessage[]): OrchestrationSessionRecord {
+  const { later: _old, ...rest } = record;
+  return later.length > 0 ? { ...rest, later } : rest;
+}
+
+/** Ends a record's snooze where it is: its wake-up message joins the messages to send now. */
+function wakeInPlace(record: OrchestrationSessionRecord): void {
+  const snooze = record.snooze;
+  if (!snooze) return;
+  delete record.snooze;
+  if (snooze.message) record.later = sortLater([...(record.later ?? []), { id: randomUUID(), at: new Date().toISOString(), message: snooze.message }]);
+}
+
+function laterGone(name: string): PaneError {
+  return new PaneError('ERR_LATER_MESSAGE_GONE', `That message to Session ${name} isn't waiting any more: it was sent or cancelled.`, 'Check the Session, and send it again if you still want to.');
 }

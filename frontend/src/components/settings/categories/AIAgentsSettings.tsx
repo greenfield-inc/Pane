@@ -1,3 +1,4 @@
+import { DEFAULT_MORNING_MINUTES } from '../../../../../shared/utils/sessionWhen';
 import type { CustomCommandResume } from '../../../../../shared/types/customCommandResume';
 import { useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
@@ -210,6 +211,22 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             </div>
           </div>
         </SettingRow>
+        <SettingRow
+          settingId="snooze-morning"
+          label="Morning time"
+          description="When a snoozed Session or a message sent later lands if you type a day without a time (tomorrow, fri, in 2 days)."
+          saveState={persistence.saveStates['snooze-morning']}
+        >
+          <Input
+            type="time"
+            aria-label="Morning time"
+            value={minutesToTime(config.snoozeMorningMinutes ?? DEFAULT_MORNING_MINUTES)}
+            onChange={event => {
+              const minutes = timeToMinutes(event.target.value);
+              if (minutes !== null) void persistence.saveConfig('snooze-morning', { snoozeMorningMinutes: minutes });
+            }}
+          />
+        </SettingRow>
       </SettingsSection>
 
       <SettingsSection title="Claude CLI">
@@ -255,4 +272,14 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
       </SettingsSection>
     </SettingsPage>
   );
+}
+
+/** "09:00" for 540: the time input's value. */
+function minutesToTime(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function timeToMinutes(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }

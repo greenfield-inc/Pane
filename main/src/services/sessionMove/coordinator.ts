@@ -528,6 +528,7 @@ export class MoveCoordinator {
 
   private touch(job: SourceJob, patch: Partial<SessionMoveProgress> = {}): void {
     Object.assign(job.progress, patch, { updatedAt: new Date().toISOString() });
+    if (['done', 'failed', 'cancelled'].includes(job.progress.phase)) this.services.orchestrationSessionManager?.holdTimersForMove(job.record.id, false);
   }
 
   private setStep(job: SourceJob, id: SessionMoveStepId, state: SessionMoveStep['state'], detail?: string): void {
@@ -540,6 +541,8 @@ export class MoveCoordinator {
   }
 
   private async run(job: SourceJob): Promise<void> {
+    // No snooze or later message fires from here on: it would restart a tab this move stops.
+    this.manager().holdTimersForMove(job.record.id, true);
     // Held before any tab stops, with any card its tabs post meanwhile: a stopping tab would otherwise end them (T-44).
     job.heldApprovals = this.services.notifyService?.holdMovingApprovals(job.progress.moveId, this.approvalsOf(job.record).carried.map(item => item.id), this.panelIdsOf(job.record)) ?? [];
     await this.stopTabs(job);
