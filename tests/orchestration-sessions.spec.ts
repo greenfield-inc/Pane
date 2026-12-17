@@ -2272,6 +2272,48 @@ async function openAgentPage(page: Page, sessionKey: string, id: string, title: 
   }, { sessionKey, id, title });
 }
 
+test('a split open in one Session holds in another, empty, so the chat stays put until the person closes it', async ({ page }, testInfo) => {
+  const now = new Date(0).toISOString();
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now), sessionFixture('other', 'Other work', '', '', now)], [], { initialConfig: { todosEnabled: false } });
+  await gotoApp(page);
+  const groupStrips = page.locator('.panel-group-tab-bar');
+  const chatColumn = async () => layoutBox(page.locator('[data-focus-region="main"] [data-panel-group-id]').first());
+  const shot = async (name: string) => {
+    const path = testInfo.outputPath(name);
+    await page.screenshot({ path });
+    await testInfo.attach(name, { path, contentType: 'image/png' });
+  };
+
+  await page.getByTestId('orchestration-session-plans').click();
+  await openAgentPage(page, 'plans', 'plan-page', 'plan.html');
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['plan.html']);
+  const withSplit = await chatColumn();
+  await shot('split-session.png');
+
+  // The other Session has nothing to show on the right: an empty split of the same width.
+  await page.getByTestId('orchestration-session-other').click();
+  const placeholder = page.getByTestId('held-split-placeholder');
+  await expect(placeholder).toHaveText('Nothing open here');
+  expect(await chatColumn()).toEqual(withSplit);
+  await shot('held-split-session.png');
+
+  // Its "+" opens a tool there, at the same width.
+  await groupStrips.nth(1).getByRole('button', { name: 'Add tool' }).click();
+  await page.getByRole('menuitem', { name: 'Browser' }).click();
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['Browser']);
+  expect(await chatColumn()).toEqual(withSplit);
+
+  // Closing the split closes it for every Session.
+  await groupStrips.nth(1).getByRole('button', { name: 'Close Browser' }).click();
+  await expect(groupStrips).toHaveCount(0);
+  await page.getByTestId('orchestration-session-plans').click();
+  await groupStrips.nth(1).getByRole('button', { name: 'Close plan.html' }).click();
+  await expect(groupStrips).toHaveCount(0);
+  await page.getByTestId('orchestration-session-other').click();
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
+  await expect(placeholder).toHaveCount(0);
+});
+
 /** Opens a Session with a Browser tab beside the conversation and an agent page split to its right. */
 async function openSplitSession(page: Page, key: string, pages: string[]): Promise<{ groupStrips: Locator; stages: Locator }> {
   await page.getByTestId(`orchestration-session-${key}`).click();

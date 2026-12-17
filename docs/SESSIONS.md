@@ -837,6 +837,10 @@ unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
 A Session opens on its conversation. A page, file or browser tab opened beside
 the chat makes a split to its right, and closing the last one closes the split.
+An open split holds across Sessions: another Session draws its own split at the
+same width, or an empty one ("Nothing open here", with **+** and ✕), so the
+chat never moves on a switch. Closing a split yourself closes it everywhere;
+tiled Sessions keep their own.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
 sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
 **Files** and **Changes**; drag its edge to resize it. A `pane://open?session=`

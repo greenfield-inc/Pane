@@ -3,7 +3,7 @@ import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 import { createPortal } from 'react-dom';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronUp, ListTodo, PanelRight, Terminal } from 'lucide-react';
+import { ChevronDown, ChevronUp, ListTodo, PanelRight, Terminal, X } from 'lucide-react';
 import { commandOf, type PanelLayoutNode, type SessionPanelLayout, type TerminalPanelState, type ToolPanel } from '../../../shared/types/panels';
 import { panelApi } from '../services/panelApi';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
@@ -39,6 +39,7 @@ import { announceTerminalReflow } from '../utils/terminalReflow';
 import { switchMark } from '../../../shared/switchMarks';
 import { useSessionShow } from '../contexts/SessionShowContext';
 import { rememberCachedLayout, rememberCachedPanels } from '../stores/sessionViewCache';
+import { HELD_SPLIT_ID, heldPlaceholderId, rightSplitShare, showHeldSplit, useHeldSplitStore } from '../stores/heldSplitStore';
 import {
   activatePanelInLayout,
   addPanelToGroup,
@@ -97,6 +98,11 @@ function launchesCommand(panel: ToolPanel): boolean {
   const state = panel.state.customState as TerminalPanelState | undefined;
   return !!commandOf(panel) || !!state?.initialCommand?.trim() || !!state?.isCliPanel || !!state?.agentType;
 }
+
+/** The empty right split a Session draws while another Session's split is held. */
+const HELD_PLACEHOLDER = (
+  <div data-testid="held-split-placeholder" className="flex h-full items-center justify-center text-xs text-text-tertiary">Nothing open here</div>
+);
 
 /** The narrowest an approval gets in a split of its own beside the chat. */
 const APPROVAL_SPLIT_MIN_PX = 360;
@@ -205,6 +211,12 @@ export function SessionWorkspacePanels({
   const sessionId = agentPanel.sessionId;
   const panels = usePanelStore(state => state.panels[sessionId] ?? EMPTY_PANELS);
   const layout = usePanelStore(state => state.layouts[sessionId]);
+  // A split open in one Session holds in every other (tiles keep their own), see heldSplitStore.
+  const heldShare = useHeldSplitStore(state => state.share);
+  const holdsSplit = !chromeInline;
+  const share = holdsSplit ? heldShare : null;
+  const placeholderId = heldPlaceholderId(sessionId);
+  const shownLayout = useMemo(() => layout && showHeldSplit(layout, share, placeholderId), [layout, share, placeholderId]);
   const [showTerminal, setShowTerminal] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SessionInspectorTab>('overview');
@@ -352,6 +364,21 @@ export function SessionWorkspacePanels({
     persistTimer.current = setTimeout(flushLayout, 300);
   }, [sessionId, flushLayout]);
   useEffect(() => flushLayout, [sessionId, flushLayout]);
+  // The person's own gesture: one that takes the right split away closes the held split everywhere.
+  const applyGesture = useCallback((before: SessionPanelLayout, next: SessionPanelLayout) => {
+    if (rightSplit(before) && !rightSplit(next)) useHeldSplitStore.getState().release();
+    applyLayout(next);
+  }, [applyLayout]);
+  // A tab opened in or dropped on the placeholder lands in the split it draws.
+  const withPlaceholderFor = useCallback((groupId: string | undefined, current: SessionPanelLayout | undefined) => (
+    current && groupId === placeholderId ? showHeldSplit(current, useHeldSplitStore.getState().share, placeholderId) : current
+  ), [placeholderId]);
+  // A split opened while none is held sets the width the others are drawn at.
+  useEffect(() => {
+    if (!holdsSplit || !loaded || heldShare !== null) return;
+    const opened = rightSplitShare(layout);
+    if (opened !== null) useHeldSplitStore.getState().hold(opened);
+  }, [holdsSplit, loaded, heldShare, layout]);
   // Leaving the Session hands its tabs to the Session view cache, as they are now (T-87).
   useEffect(() => () => rememberCachedPanels(sessionId, usePanelStore.getState().panels[sessionId]), [sessionId]);
 
@@ -512,7 +539,10 @@ export function SessionWorkspacePanels({
       }
       const panel = await panelApi.createPanel({ sessionId, type: tool.type, title: tool.title, initialState });
       usePanelStore.getState().addPanel(panel);
-      const current = usePanelStore.getState().layouts[sessionId];
+      const stored = usePanelStore.getState().layouts[sessionId];
+      // The panel:created event may have put it in the focused group already: the placeholder takes it.
+      const unplaced = stored && groupId === placeholderId ? { ...stored, root: removePanelFromLayout(stored.root, panel.id) ?? stored.root } : stored;
+      const current = withPlaceholderFor(groupId, unplaced);
       if (!current) return;
       const target = (groupId && findGroup(current.root, groupId))
         || (current.focusedGroupId && findGroup(current.root, current.focusedGroupId))
@@ -522,11 +552,16 @@ export function SessionWorkspacePanels({
     } catch {
       setError('Could not open the tool. Please try again.');
     }
-  }, [sessionId, applyLayout]);
+  }, [sessionId, placeholderId, applyLayout, withPlaceholderFor]);
 
   const renderGroupAddTool = useCallback((groupId: string) => (
-    <SessionAddToolMenu disabled={!loaded} onAdd={tool => { void addTool(tool, groupId); }} />
-  ), [loaded, addTool]);
+    <>
+      <SessionAddToolMenu disabled={!loaded} onAdd={tool => { void addTool(tool, groupId); }} />
+      {groupId === placeholderId && <button type="button" aria-label="Close split" title="Close split"
+        className="ml-auto inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
+        onClick={() => useHeldSplitStore.getState().release()}><X className="h-4 w-4" aria-hidden="true" /></button>}
+    </>
+  ), [loaded, addTool, placeholderId]);
 
   // The sidebar's To-dos open in the split's To-dos tab, put back beside the conversation if it was moved away.
   const showTodosTab = useCallback(() => {
@@ -542,19 +577,21 @@ export function SessionWorkspacePanels({
 
   const closePanel = useCallback(async (panel: ToolPanel) => {
     if (panel.id === agentPanelId || panel.id === todosId) return;
+    // Read before the delete: its panel:deleted event can close the split first.
+    const before = usePanelStore.getState().layouts[sessionId];
     try {
       await panelApi.deletePanel(panel.id);
       usePanelStore.getState().removePanel(sessionId, panel.id);
       const current = usePanelStore.getState().layouts[sessionId];
       const root = current && removePanelFromLayout(current.root, panel.id);
-      if (current) applyLayout(root ? { ...current, root } : freshLayout());
+      if (current) applyGesture(before ?? current, root ? { ...current, root } : freshLayout());
     } catch {
       setError('Could not close tab. Please try again.');
     }
-  }, [sessionId, agentPanelId, todosId, freshLayout, applyLayout]);
+  }, [sessionId, agentPanelId, todosId, freshLayout, applyGesture]);
 
   const approvalOpen = approval?.open ?? false;
-  const right = rightSplit(layout);
+  const right = rightSplit(shownLayout);
   // Decided when it opens: over the split there was, or in a split of its own that ✕ collapses.
   const [approvalMode, setApprovalMode] = useState<'over' | 'split' | null>(null);
   // Only once this visit's saved layout has loaded: opened from the sidebar count, the approval can
@@ -593,12 +630,18 @@ export function SessionWorkspacePanels({
   }, [sessionId, applyLayout]);
   const focusGroup = useCallback((groupId: string) => {
     const current = usePanelStore.getState().layouts[sessionId];
-    if (current && current.focusedGroupId !== groupId) applyLayout({ ...current, focusedGroupId: groupId });
-  }, [sessionId, applyLayout]);
+    if (current && groupId !== placeholderId && current.focusedGroupId !== groupId) applyLayout({ ...current, focusedGroupId: groupId });
+  }, [sessionId, placeholderId, applyLayout]);
   const resizeSplit = useCallback((splitNodeId: string, sizes: number[]) => {
     const current = usePanelStore.getState().layouts[sessionId];
-    if (current) applyLayout({ ...current, root: updateSizes(current.root, splitNodeId, sizes) });
-  }, [sessionId, applyLayout]);
+    const total = sizes.reduce((sum, size) => sum + size, 0);
+    // The right split's sash sets the width every Session's split is held at.
+    if (holdsSplit && total > 0 && (splitNodeId === HELD_SPLIT_ID || (rightSplit(current) && current?.root.id === splitNodeId))) {
+      useHeldSplitStore.getState().hold((sizes.at(-1) ?? 0) / total);
+    }
+    const root = current && updateSizes(current.root, splitNodeId, sizes);
+    if (current && root !== current.root) applyLayout({ ...current, root });
+  }, [sessionId, holdsSplit, applyLayout]);
   const handleClose = useCallback((panel: ToolPanel) => { void closePanel(panel); }, [closePanel]);
   // The To-dos tab's content portals into a host its group draws, so a new list from
   // the parent repaints only the To-dos, never the split's terminals.
@@ -731,7 +774,7 @@ export function SessionWorkspacePanels({
     });
   }, []);
   const handleDropTab = useCallback((groupId: string, zone: DropZone) => {
-    const current = usePanelStore.getState().layouts[sessionId];
+    const current = withPlaceholderFor(groupId, usePanelStore.getState().layouts[sessionId]);
     endTabDrag();
     if (!current || !draggedPanelId) return;
     const source = findGroupContainingPanel(current.root, draggedPanelId);
@@ -740,18 +783,18 @@ export function SessionWorkspacePanels({
     const root = zone === 'center'
       ? movePanel(current.root, draggedPanelId, { groupId, index: findGroup(current.root, groupId)?.panelIds.length ?? 0 })
       : movePanel(current.root, draggedPanelId, { groupId, edge: zone });
-    applyLayout({ ...current, root });
-  }, [sessionId, draggedPanelId, applyLayout, endTabDrag]);
+    applyGesture(current, { ...current, root });
+  }, [sessionId, draggedPanelId, withPlaceholderFor, applyGesture, endTabDrag]);
   const handleStripDrop = useCallback((groupId: string, panelId: string, insertIndex: number) => {
-    const current = usePanelStore.getState().layouts[sessionId];
+    const current = withPlaceholderFor(groupId, usePanelStore.getState().layouts[sessionId]);
     endTabDrag();
-    if (current) applyLayout({ ...current, root: movePanel(current.root, panelId, { groupId, index: insertIndex }) });
-  }, [sessionId, applyLayout, endTabDrag]);
+    if (current) applyGesture(current, { ...current, root: movePanel(current.root, panelId, { groupId, index: insertIndex }) });
+  }, [sessionId, withPlaceholderFor, applyGesture, endTabDrag]);
   // A single group keeps its tabs in the workspace toolbar, directly under the
   // title bar. Once split, every group owns a strip — the agent tab included —
   // so all tab strips sit on one row and the toolbar row goes away.
-  const isSplit = layout?.root.type === 'split';
-  const primary = layout ? primaryGroup(layout.root) : null;
+  const isSplit = shownLayout?.root.type === 'split';
+  const primary = shownLayout ? primaryGroup(shownLayout.root) : null;
   const primaryTabs = primary
     ? primary.panelIds.map(id => tabs.find(panel => panel.id === id)).filter((panel): panel is ToolPanel => !!panel)
     : [currentAgentPanel];
@@ -797,7 +840,8 @@ export function SessionWorkspacePanels({
   if (!loaded) {
     return <div ref={containerRef} className="flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden">
       {!error ? <SessionWorkspaceSkeleton name="Session tools" tabTitle={agentPanel.title} agentPanelId={agentPanel.id} chain={sessionId}
-        layout={layout} panels={panels} chromeInline={Boolean(chromeInline)} /> : <div className="p-6 text-text-secondary"><p role="alert">{error}</p>
+        layout={shownLayout ?? (share !== null ? showHeldSplit(createSingleGroupLayout([agentPanel.id], agentPanel.id), share, placeholderId) : undefined)}
+        panels={panels} chromeInline={Boolean(chromeInline)} /> : <div className="p-6 text-text-secondary"><p role="alert">{error}</p>
         <button type="button" className="mt-3 rounded bg-surface-secondary px-3 py-2 text-text-primary" onClick={() => { setError(null); setRetry(value => value + 1); }}>Retry</button>
       </div>}
     </div>;
@@ -820,7 +864,7 @@ export function SessionWorkspacePanels({
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden" inert={asideMaximized ? true : undefined}>
           <div ref={stageRef} data-focus-region="main" className="relative min-h-0 flex-1">
             {stageUnderlay && (isSplit || primary?.activePanelId === agentPanelId) && <div className="absolute inset-0 flex">
-              <SessionStageSkeleton layout={layout} panels={panels} agentPanelId={agentPanelId} chain={sessionId} />
+              <SessionStageSkeleton layout={shownLayout} panels={panels} agentPanelId={agentPanelId} chain={sessionId} />
             </div>}
             {stageNotice}
             {approval && (
@@ -829,11 +873,11 @@ export function SessionWorkspacePanels({
                 {closeLabel => approval.render(closeLabel, approval.onClose, approvalFocused)}
               </SplitApprovalOverlay>
             )}
-            {layout && <SplitLayout layout={layout} panels={tabs} focusedGroupId={focusWithin ? layout.focusedGroupId ?? primaryGroup(layout.root).id : ''}
+            {shownLayout && <SplitLayout layout={shownLayout} panels={tabs} focusedGroupId={focusWithin ? shownLayout.focusedGroupId ?? primaryGroup(shownLayout.root).id : ''}
               hidden={hidden} onToggleMaximize={toggleMaximize}
               isMainRepo={false} onSizesChange={resizeSplit} onPanelSelect={selectPanel} onPanelClose={handleClose}
               onFocusGroup={focusGroup} alwaysShowClose keepPermanentTabsInGroups
-              renderAddTool={renderGroupAddTool}
+              renderAddTool={renderGroupAddTool} emptyState={HELD_PLACEHOLDER}
               isTabDragging={draggedPanelId !== null} draggedPanelId={draggedPanelId} dropZones={dropZones}
               onDropZoneChange={handleDropZoneChange} onDropTab={handleDropTab} onDragStart={setDraggedPanelId}
               onDragEnd={endTabDrag} onStripDrop={handleStripDrop}
