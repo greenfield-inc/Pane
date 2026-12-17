@@ -21,7 +21,6 @@ import { approvalMark } from './heldRows';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { TapGuard, useTapGuard } from './tapGuard';
-import { UndoFrame } from './undoInView';
 import { useSessionTodoScope } from './useSessionTodoScope';
 
 /**
@@ -81,7 +80,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   return (
     <TapGuard value={settled}>
     <View testID="session-approvals" style={styles.fill}>
-      <UndoFrame style={styles.fill}>
+      <View style={styles.fill}>
       <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={styles.content}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
         {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
           <EmptyState
@@ -115,7 +114,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
           </ScrollRest>
         )}
       </SkeletonSwap>
-      </UndoFrame>
+      </View>
       {answering ? <View style={[styles.dock, besideColumn]}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
     </View>
     </TapGuard>

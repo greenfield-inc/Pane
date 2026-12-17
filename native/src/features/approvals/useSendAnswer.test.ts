@@ -11,11 +11,9 @@ const phone = vi.hoisted((): { failures: string[]; dismissed: number[]; shown: S
 
 const spoken = vi.hoisted((): string[] => []);
 const seen = vi.hoisted((): { undo: boolean; state: NotifyItem['state'] | undefined; on: string | undefined } => ({ undo: false, state: undefined, on: undefined }));
-vi.mock('./undoInView', () => ({ undoInView: (id: string) => id === 'q1' && seen.undo }));
 vi.mock('react-native', () => ({ AccessibilityInfo: { announceForAccessibility: (line: string) => void spoken.push(line) } }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
 vi.mock('@/features/notify/hooks', () => ({
-  useApprovalState: (machine: { id: string } | null) => (id: string) => (id === 'q1' && (machine?.id === seen.on) ? seen.state : undefined),
   useNotifyCommand: (taken: () => void) => ({ isPending: false, mutateAsync: ([command]: [unknown]) => { phone.by.push('connection'); phone.sent.push(command); return phone.send(taken); } }),
   useMachineNotifyCommand: (machine: { id: string } | null, taken: () => void) => ({ isPending: false, mutateAsync: ([command]: [unknown]) => { phone.by.push(String(machine?.id)); phone.sent.push(command); return phone.send(taken); } }),
   useUndoAnswer: (machine: { id: string } | null) => ({ isPending: false, mutateAsync: (id: string) => { phone.undone.push([machine?.id, id]); return phone.undo(); } }),
@@ -93,96 +91,9 @@ it('says which version of the approval was on screen, here and on another comput
   expect(phone.sent).toEqual([expect.objectContaining({ type: 'answer', id: 'q1', version: 2 }), expect.objectContaining({ type: 'answer', id: 'q1', version: 2 })]);
 });
 
-it('offers one Undo: the approval’s own while it is in sight, the toast’s for the rest of the three seconds once it is not', async () => {
-  vi.useFakeTimers();
-  phone.send = () => Promise.resolve();
-  seen.undo = true;
-  useSendAnswer(item, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(phone.shown).toEqual([]);
-  // Scrolled away, moved on to the next approval or closed.
-  seen.undo = false;
-  await vi.advanceTimersByTimeAsync(100);
-  expect(phone.shown).toHaveLength(1);
-  expect(phone.shown[0].duration).toBeLessThanOrEqual(2_000);
-  phone.shown[0].action?.onPress();
-  expect(phone.undone).toEqual([[undefined, 'q1']]);
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(phone.shown).toHaveLength(1);
-});
-
-it('hides the toast again when the approval’s own Undo comes back into sight, and at the end', async () => {
-  vi.useFakeTimers();
-  phone.send = () => Promise.resolve();
-  useSendAnswer(item, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(500);
-  expect(phone.shown).toHaveLength(1);
-  seen.undo = true;
-  await vi.advanceTimersByTimeAsync(100);
-  expect(phone.dismissed).toEqual([1]);
-  seen.undo = false;
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(phone.shown).toHaveLength(2);
-  expect(phone.dismissed).toEqual([1, 2]);
-});
-
-it('reads out the answer, and that it can be undone, where no toast does', async () => {
-  vi.useFakeTimers();
-  phone.send = () => Promise.resolve();
-  seen.undo = true;
-  useSendAnswer(item, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(spoken).toEqual(['Approved · Run it? You can undo it for three seconds.']);
-  // The toast reads itself out.
-  seen.undo = false;
-  useSendAnswer({ ...item, id: 'q2' }, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(spoken).toHaveLength(1);
-});
-
-it('brings up no toast when the approval’s own Undo goes with under half a second left', async () => {
-  vi.useFakeTimers();
-  phone.send = () => Promise.resolve();
-  seen.undo = true;
-  useSendAnswer(item, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(2_600);
-  seen.undo = false;
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(phone.shown).toEqual([]);
-  expect(spoken).toHaveLength(1);
-});
-
-it('brings up no toast, and takes one away, once the approval is no longer sent', async () => {
-  vi.useFakeTimers();
-  phone.send = () => Promise.resolve();
-  Object.assign(seen, { undo: true, state: 'sent' });
-  useSendAnswer(item, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(1_000);
-  Object.assign(seen, { undo: false, state: 'answered' });
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(phone.shown).toEqual([]);
-  expect(spoken).toHaveLength(1);
-  seen.state = 'sent';
-  useSendAnswer(item, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(500);
-  expect(phone.shown).toHaveLength(1);
-  seen.state = 'answered';
-  await vi.advanceTimersByTimeAsync(100);
-  expect(phone.dismissed).toEqual([1]);
-});
-
-it('still offers Undo when the list could not be read again and says the approval waits', async () => {
-  vi.useFakeTimers();
-  phone.send = () => Promise.resolve();
-  seen.state = 'waiting';
-  useSendAnswer(item, reply).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(500);
-  expect(phone.shown).toHaveLength(1);
-  expect(phone.dismissed).toEqual([]);
-});
-
 // SAFETY: only its id is read.
 const studio = { id: 'studio' } as RemotePaneConnectionProfile;
+
 /** The computer takes the answer at once; reading its list again then takes `ms`. */
 const slowList = (ms: number) => (taken: () => void) => { taken(); return new Promise(resolve => setTimeout(resolve, ms)); };
 
@@ -190,12 +101,21 @@ it.each([['another computer', studio], ['the connected one', null]])('counts the
   vi.useFakeTimers();
   phone.send = slowList(1_500);
   useSendAnswer(item, reply, machine).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(1_600);
+  await vi.advanceTimersByTimeAsync(1_500);
   expect(phone.shown).toHaveLength(1);
   expect(phone.shown[0].action).toBeDefined();
-  expect(phone.shown[0].duration).toBe(1_400);
-  await vi.advanceTimersByTimeAsync(1_400);
-  expect(phone.dismissed).toEqual([1]);
+  expect(phone.shown[0].duration).toBe(1_500);
+});
+
+it('shows one toast with Undo for the computer’s hold (D-653)', async () => {
+  vi.useFakeTimers();
+  phone.send = () => Promise.resolve();
+  useSendAnswer(item, reply).sendPicks(['Approve']);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(phone.shown).toHaveLength(1);
+  expect(phone.shown[0]).toMatchObject({ message: 'Approved · Run it?', duration: 3_000 });
+  phone.shown[0].action?.onPress();
+  expect(phone.undone).toEqual([[undefined, 'q1']]);
 });
 
 it.each([2_600, 5_000])('says what went without an Undo when the list took %i ms, too long for one', async ms => {
@@ -204,22 +124,6 @@ it.each([2_600, 5_000])('says what went without an Undo when the list took %i ms
   useSendAnswer(item, reply, studio).sendPicks(['Approve']);
   await vi.advanceTimersByTimeAsync(ms + 5_000);
   expect(phone.shown).toEqual([{ message: 'Approved · Run it?', tone: 'success' }]);
-});
-
-it('offers no Undo once another computer’s list says the answer is gone, from the first look on', async () => {
-  vi.useFakeTimers();
-  phone.send = slowList(200);
-  Object.assign(seen, { on: 'studio', state: 'answered' });
-  useSendAnswer(item, reply, studio).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(phone.shown).toEqual([{ message: 'Approved · Run it?', tone: 'success' }]);
-  seen.state = 'sent';
-  useSendAnswer(item, reply, studio).sendPicks(['Approve']);
-  await vi.advanceTimersByTimeAsync(400);
-  expect(phone.shown[1].action).toBeDefined();
-  seen.state = 'answered';
-  await vi.advanceTimersByTimeAsync(100);
-  expect(phone.dismissed).toEqual([2]);
 });
 
 it('closes “Couldn’t undo” by itself, unless the Undo may have arrived', async () => {
