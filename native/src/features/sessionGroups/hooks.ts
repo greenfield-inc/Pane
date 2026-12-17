@@ -31,13 +31,16 @@ export const useGroupView = create<{
   setOver: over => set({ over }),
 }));
 
-/** This machine's groups in tile order; an older Pane without groups gives none. */
-export function useSessionGroups(): SessionGroup[] {
+/**
+ * This machine's groups in tile order, and whether its Pane has them at all. Groups came in the same
+ * release as Snooze, so an older Pane, which answers with no such channel, can't snooze either.
+ */
+export function useSessionGroups(): { groups: SessionGroup[]; hostHasGroups: boolean } {
   const queryClient = useQueryClient();
   const queryKey = useDaemonQueryKey(SESSION_GROUP_CHANNELS.list);
   const groups = useInvokeQuery<SessionGroup[]>(SESSION_GROUP_CHANNELS.list, [], { retry: false });
   useDaemonEvent(SESSION_GROUPS_CHANGED_EVENT, () => void queryClient.invalidateQueries({ queryKey }));
-  return groups.data ?? [];
+  return { groups: groups.data ?? [], hostHasGroups: groups.isSuccess };
 }
 
 /** Moves a Session into a group, or out of all with null, at once on the list. */

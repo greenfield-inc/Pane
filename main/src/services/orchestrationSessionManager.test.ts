@@ -3244,6 +3244,32 @@ describe('OrchestrationSessionManager', () => {
     await expect(fixture.manager.recordAgentReport('missing-panel', newer)).resolves.toEqual([]);
   });
 
+  it('holds a due later message and a snooze on a Session being moved, from the stop step until the move ends', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Moving work' });
+    const sessionId = named.session.id;
+    await fixture.manager.sendLater({ sessionId }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    await fixture.manager.snooze({ sessionId }, { until: Date.parse('2030-01-02T17:00:00.000Z'), source: 'user' });
+    expect(fixture.manager.timers().map(timer => timer.id)).toEqual([sessionId]);
+
+    // Stop, pack, send and build: no move mark yet, but the move holds the timers.
+    fixture.manager.holdTimersForMove(sessionId, true);
+    expect(fixture.manager.timers()).toEqual([]);
+    expect(fixture.manager.isMoving(sessionId)).toBe(true);
+    // Frozen, and the copy arriving on the other computer: the mark holds them.
+    await fixture.manager.setMoveMark(sessionId, { state: 'moving', machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' });
+    fixture.manager.holdTimersForMove(sessionId, false);
+    expect(fixture.manager.timers()).toEqual([]);
+    expect(fixture.manager.isMoving(sessionId)).toBe(true);
+    await fixture.manager.setMoveMark(sessionId, { state: 'arriving', machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' });
+    expect(fixture.manager.timers()).toEqual([]);
+
+    // The move ends: the Session runs here again and its timers come back.
+    await fixture.manager.setMoveMark(sessionId, undefined);
+    expect(fixture.manager.isMoving(sessionId)).toBe(false);
+    expect(fixture.manager.timers()).toEqual([expect.objectContaining({ id: sessionId, later: [expect.objectContaining({ message: 'Status, please.' })] })]);
+  });
+
   it('snoozes a Session, keeps it across a restart, and ends it for good on a worker report, queueing its message', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Snoozed work' });

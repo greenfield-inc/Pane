@@ -150,7 +150,7 @@ describe('a device paired Read only', () => {
     expect(await upgrade('/voice/deepgram-stream')).toBe(403);
   });
 
-  it('leaves out settings, launch commands, what waits on the owner, and file, diff and browser tabs', async () => {
+  it('leaves out settings, launch commands, group instructions, what waits on the owner, and file, diff and browser tabs', async () => {
     const registry = new PaneCommandRegistry();
     const project = { id: 1, name: 'app', path: '/app', system_prompt: 'private', run_script: 'KEY=abc npm start', sessions: [{ id: 'pane' }] };
     const secret = 'API_KEY=hidden';
@@ -177,6 +177,7 @@ describe('a device paired Read only', () => {
     registry.register('panels:getActive', () => panels[2]);
     registry.register('orchestration-sessions:overview', () => ({ success: true, data: { session: { name: 'Ship', profile: secret, openingPrompt: secret, launchCommand: secret, customResume: { command: secret } }, panes: [{ panels: [...panels, closed] }] } }));
     registry.register('loops:list', () => ({ success: true, data: [{ id: 'l', name: 'Nightly', prompt: 'report', initialInput: secret, toolCommand: `${secret} ./report.sh` }] }));
+    registry.register('session-groups:list', () => ({ groups: [{ id: 'g', name: 'Platform', icon: { kind: 'symbol', name: 'server' }, instructions: secret }], order: ['g'] }));
     registry.register('chat-tab:get', () => ({ panelId: 'c', permissions: [{ toolCall: 'diff' }], questions: [{}], queue: [{}], messageCount: 2, promptSuggestion: 'Run the tests.' }));
     const { invoke, stream, server } = await serve(registry);
 
@@ -185,6 +186,7 @@ describe('a device paired Read only', () => {
     expect((await invoke('runpane:panels:list')).body).toEqual({ ok: true, result: { ok: true, panels: shown } });
     expect((await invoke('orchestration-sessions:overview')).body).toEqual({ ok: true, result: { success: true, data: { session: { name: 'Ship' }, panes: [{ panels: [...shown, closed] }] } } });
     expect((await invoke('loops:list')).body).toEqual({ ok: true, result: { success: true, data: [{ id: 'l', name: 'Nightly', prompt: 'report' }] } });
+    expect((await invoke('session-groups:list')).body).toEqual({ ok: true, result: { groups: [{ id: 'g', name: 'Platform', icon: { kind: 'symbol', name: 'server' } }], order: ['g'] } });
     expect((await invoke('chat-tab:get')).body).toEqual({ ok: true, result: { panelId: 'c', permissions: [], questions: [], queue: [], messageCount: 2 } });
     expect((await invoke('panels:getActive')).body).toEqual({ ok: true, result: null });
     expect((await invoke('sessions:get-all-with-projects', 'owner-token')).body).toEqual({ ok: true, result: { success: true, data: [project] } });

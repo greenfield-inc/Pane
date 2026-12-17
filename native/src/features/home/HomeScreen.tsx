@@ -88,7 +88,7 @@ export function HomeScreen() {
   // A machine's filter is gone once Home lists one machine, or the machine is signed out.
   const filter = picked === 'working' || (all && feeds.some(feed => feed.key === picked)) ? picked : 'all';
   // Session Groups: the chosen tile filters the list; snoozed Sessions wait under it in Snoozed.
-  const groups = useSessionGroups();
+  const { groups, hostHasGroups } = useSessionGroups();
   const pickedGroup = useGroupView(state => state.chosen);
   const group = groups.some(item => item.id === pickedGroup) ? pickedGroup : null;
   const assignGroup = useAssignGroup();
@@ -290,7 +290,7 @@ export function HomeScreen() {
                       onTogglePinned: () => actions.toggleSessionPinned(session.id, !session.isPinned),
                       onArchive: () => actions.archiveSession(session.id),
                       pause: { paused: row.paused, onToggle: () => actions.setSessionPaused(session.id, !row.paused) },
-                      snooze: { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) },
+                      snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
                     } : undefined}
                     onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
                   />

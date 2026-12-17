@@ -196,6 +196,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
   private readonly previousVisits = new Map<string, string>();
+  private readonly movingNow = new Set<string>();
   /** The last tab status being recorded; the next one starts after it (`notifyLiveActivity`). */
   private lastRecorded: Promise<void> = Promise.resolve();
   /** Whether a Session agent's finished turn ended with a message the person can read (sessionReply.ts). */
@@ -418,9 +419,23 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
-  /** Every live Session's snooze and later messages, for the host's timer. */
+  /**
+   * A move holds a Session's timers from the moment it stops its tabs until it ends: its `move`
+   * mark comes only at the freeze, and a message sent meanwhile would restart the agent here.
+   */
+  holdTimersForMove(sessionId: string, held: boolean): void {
+    if (held) this.movingNow.add(sessionId);
+    else this.movingNow.delete(sessionId);
+  }
+
+  /** True while a move has stopped, packed, frozen or received this Session. */
+  isMoving(sessionId: string): boolean {
+    return this.movingNow.has(sessionId) || !!this.store.read().sessions.find(session => session.id === sessionId)?.move;
+  }
+
+  /** Every live Session's snooze and later messages, for the host's timer; none for a Session being moved. */
   timers(): Array<{ id: string; name: string; snoozeUntil?: number; later: SessionLaterMessage[] }> {
-    return this.store.read().sessions.filter(session => session.archived !== true && (session.snooze || session.later?.length)).map(session => ({
+    return this.store.read().sessions.filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && (session.snooze || session.later?.length)).map(session => ({
       id: session.id,
       name: session.name,
       snoozeUntil: session.snooze ? Date.parse(session.snooze.until) : undefined,

@@ -193,6 +193,8 @@ export function readOnlyRefusal(what: string) {
 const HIDDEN_FIELDS: ReadonlySet<string> = new Set([
   'system_prompt', 'run_script', 'build_script', 'archive_script', 'open_ide_command',
   'launchCommand', 'toolCommand', 'launch', 'initialInput', 'openingPrompt', 'customResume', 'profile', 'orchestrationProfile',
+  // A Session Group's instructions, given to every agent started in it.
+  'instructions',
 ]);
 
 /** What a tab's own state shows a viewer. Everything else in it, and whatever is added to it later, stays with the owner. */

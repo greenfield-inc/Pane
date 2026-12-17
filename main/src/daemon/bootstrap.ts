@@ -908,11 +908,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   const laterTabs = createAgentMessageHost(services, commandRegistry);
   const sessionTimers = new SessionTimers({
     timers: () => orchestrationSessionManager.timers(),
-    wake: async sessionId => { await orchestrationSessionManager.wake({ sessionId }, 'time'); },
+    // A Session being moved is skipped: the move stopped its tabs, and its new computer sends what is due.
+    wake: async sessionId => { if (!orchestrationSessionManager.isMoving(sessionId)) await orchestrationSessionManager.wake({ sessionId }, 'time'); },
     settleLater: (sessionId, id, outcome) => orchestrationSessionManager.settleLater(sessionId, id, outcome),
     deliver: async (sessionId, message) => {
       const panelId = orchestrationSessionManager.todoSessionInfo(sessionId)?.orchestratorPanelId;
       if (!panelId) return 'gone';
+      if (orchestrationSessionManager.isMoving(sessionId)) return 'busy';
       if (await laterTabs.isPanelDown(panelId) && !await laterTabs.resumePanel(panelId).catch(() => false)) return 'busy';
       const typed = await typeIntoLocalTab(commandRegistry, panelId, message);
       return typed === 'delivered' ? 'delivered' : typed === 'gone' ? 'gone' : 'busy';
