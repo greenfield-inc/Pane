@@ -144,9 +144,9 @@ function GroupEditor({ groupId }: { groupId: string | null }) {
   const chooseFile = (file: File | undefined) => {
     if (!file) return;
     if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) { setError('Choose a PNG, JPG or SVG.'); return; }
-    const reader = new FileReader();
-    reader.onload = () => { setImage(String(reader.result)); setKind('image'); setError(null); };
-    reader.readAsDataURL(file);
+    void squareIcon(file)
+      .then(dataUrl => { setImage(dataUrl); setKind('image'); setError(null); })
+      .catch(() => setError('Pane could not read that image. Choose a PNG, JPG or SVG.'));
   };
 
   const field = 'w-full rounded-md border border-border-primary bg-surface-primary px-3 py-2 text-[14px] text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive';
@@ -223,4 +223,29 @@ function GroupEditor({ groupId }: { groupId: string | null }) {
       </div>
     </div>
   );
+}
+
+const ICON_PIXELS = 256;
+
+/** A picture as a group icon: an SVG as it is; a PNG or JPG cropped to its centre square and shrunk to 256 px. */
+async function squareIcon(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
+    reader.readAsDataURL(file);
+  });
+  if (file.type === 'image/svg+xml') return dataUrl;
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode();
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  const size = Math.min(side, ICON_PIXELS);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('no canvas');
+  context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+  return canvas.toDataURL('image/png');
 }

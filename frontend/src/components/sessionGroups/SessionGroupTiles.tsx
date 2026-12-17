@@ -5,7 +5,7 @@ import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { sessionWaitingCount, useNotifyStore } from '../../stores/notifyStore';
 import { useSessionMachineScope } from '../../stores/todosStore';
-import { readDraggedSessionId, useDraggedSessionId } from '../../utils/sessionDrag';
+import { carriesSession, readDraggedSessionId } from '../../utils/sessionDrag';
 import { requestOpenNewSession } from '../../utils/openNewSession';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
@@ -31,7 +31,6 @@ export function SessionGroupTiles() {
   const sessions = useOrchestrationSessionStore(state => state.sessions);
   const snapshot = useNotifyStore(state => state.snapshot);
   const machineScope = useSessionMachineScope();
-  const draggedSession = useDraggedSessionId();
   const [menu, setMenu] = useState<TileMenu | null>(null);
   const [deleting, setDeleting] = useState<SessionGroup | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -52,7 +51,7 @@ export function SessionGroupTiles() {
 
   const onDragOver = (event: DragEvent, groupId: string | null) => {
     const isGroup = event.dataTransfer.types.includes(GROUP_DRAG_MIME);
-    if (!isGroup && !draggedSession) return;
+    if (!isGroup && !carriesSession(event.dataTransfer)) return;
     if (isGroup && groupId === null) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
