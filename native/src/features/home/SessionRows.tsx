@@ -8,6 +8,7 @@ import type { Machine } from '@/features/machines/machines';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import type { SwipeRowActions } from '@/features/panes/rowGestures';
+import { SessionClock } from '@/features/sessionGroups/SnoozeParts';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, RowShape, Skeleton, Text } from '@/ui';
 import { groupCorners } from '@/ui/groupShape';
@@ -106,6 +107,7 @@ export function SessionRowView({ row, machine, now, named, onOpen, onOpenWaiting
         <View style={styles.top}>
           <Text variant="headline" numberOfLines={fontScale > 1.5 ? 2 : 1} style={styles.name}>{name}</Text>
           {row.session.isPinned ? <View testID={`session-pinned-${row.key}`}><Icon ios="pin.fill" android="push_pin" size={11} color={colors.textMuted} /></View> : null}
+          {row.stale ? null : <SessionClock session={row.session} now={now} />}
           <Text variant="rowDetail" tone="muted" maxScale={1.5} numberOfLines={1} style={styles.time}>{row.stale ? 'Offline' : rowTime(row.at, now)}</Text>
         </View>
         <View style={styles.preview}>

@@ -45,7 +45,7 @@ export const SESSION_GROUP_CHANNELS = {
   delete: 'session-groups:delete',
   /** `{ ids }`: the new tile order. */
   reorder: 'session-groups:reorder',
-  /** `{ sessionIds, groupId | null }`: moves Sessions into a group (out of any other) or out of all. */
+  /** `{ sessionIds, group }` (an id or name, or null): moves Sessions into a group (out of any other) or out of all. */
   assign: 'session-groups:assign',
   /** Every group, deleted ones included, for sync between computers. */
   state: 'session-groups:state',

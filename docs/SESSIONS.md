@@ -1110,6 +1110,83 @@ conversation right away; check that it shows the last message. With a
 different agent, or `--note-only`, only the note moves. The Session folder and
 its Panes stay where they are, and the original Session is not archived.
 
+## Snooze, Send a message later and the clock
+
+**Snooze** puts a Session away until a time. Right-click a Session (or press
+**H** on a focused row) and choose **Snooze…**, or on the phone hold its row
+and tap **Snooze until…**. Type when it should come back: `4h`, `3d`,
+`tomorrow`, `fri`, `fri 2pm`, `dec 24`, `in 2 days`. Pane shows what it read
+and the exact time before you press Enter; text it can't read says "Try 4h,
+3d or fri 2pm". A day with no time lands at your morning time (9:00 AM; change
+it in Settings › AI Agents › Morning time). The phone uses 9:00 AM for now.
+Press Tab to add a message the Session's agent gets when it wakes.
+
+A snoozed Session leaves the Sessions list for **Snoozed** under it, with when
+it wakes; **Wake** brings it back at once. It wakes on time even with every
+Pane window closed, since the host keeps the timer. If the host was asleep,
+the row reads "Due 9:00 AM, waiting for Studio Mac" until it is back. A
+Session also wakes when its agent asks you something (a question, approval or
+`runpane notify`).
+
+**Send a message later** (right-click › Send a message later…) types a message
+into the Session's agent at a time you choose, with the same reader. Until
+then the Session shows a clock; hover it for the time and message, **Change
+time** or **Cancel**.
+
+**The clock** on a Session row marks what will happen there by itself: a
+message sent later, a Claude check-back (when Claude's `ScheduleWakeup` says
+it will check back; cleared when that runs, is cancelled or the agent stops),
+or a loop's next run. A loop's Session is listed with its clock, not hidden
+under Loops; the clock's card says when it next runs, the schedule, and has
+**Open in Loops**.
+
+From the command line:
+
+```bash
+runpane sessions snooze --session "Q4 board deck" --until "in 2 days" [--message "..."]
+runpane sessions wake --session "Q4 board deck"
+runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"
+```
+
+Each prints the exact time it read, such as `Fri 9:00 AM
+(2026-12-18T09:00:00-08:00)`. Agents snooze or send later only when the person
+asks. `runpane sessions get` shows `snooze`, `later`, `checkBack` and
+`groupId`.
+
+## Session Groups
+
+A Session Group gathers Sessions under one tile above **New** in the sidebar:
+a name, an icon (a letter, an emoji or a picture, which Pane crops square and
+shrinks to 256 px), a description and instructions in Markdown. Click **+**
+beside the tiles to make one. Drag a Session onto a tile to move it there
+(onto **All** to take it out); a Session is in at most one group. Choosing a
+tile shows only its Sessions, in this window, and **New** then starts a
+Session in that group. Drag tiles to reorder them; the order is kept.
+
+A tile's ••• menu has **Edit group…**, **Show details** (a side panel with its
+counts, description and instructions), **Change icon…**, **New Session here**
+and **Delete group…**. Deleting a group leaves its Sessions in place, in no
+group.
+
+Each Session's agent reads its group's instructions when it starts: Pane
+writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
+Its workers get what it passes on. Groups sync to your other computers and the
+phone, which shows the tiles above Home's list: tap one to filter, hold a
+Session and drag it onto a tile to move it.
+
+```bash
+runpane groups create --name Storefront --icon ./storefront.png --instructions-file ./storefront.md
+runpane groups add Storefront "Checkout latency fix" "Warehouse price sync"
+runpane groups list
+runpane groups show Storefront --instructions
+runpane groups move Platform --position 1
+runpane groups remove "Checkout latency fix"
+runpane groups delete Storefront
+```
+
+Agents regroup Sessions only when the person asks. Groups are for Sessions
+only, not Panes or projects.
+
 ## Bring your existing sessions into Pane
 
 On a new install, Pane's first-run screen asks two things before anything
