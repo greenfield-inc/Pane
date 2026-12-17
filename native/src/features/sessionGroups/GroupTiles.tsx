@@ -60,7 +60,7 @@ function Tile({ id, name, group, count = 0, chosen, onPress }: { id: string | nu
 }
 
 /** A group's icon: its letter on its colour, its emoji, or its picture. No group: All's grid. */
-export function GroupMark({ group, size = TILE - 8 }: { group?: SessionGroup; size?: number }) {
+function GroupMark({ group, size = TILE - 8 }: { group?: SessionGroup; size?: number }) {
   const theme = useTheme();
   const radius = theme.radius.md;
   if (!group) {
