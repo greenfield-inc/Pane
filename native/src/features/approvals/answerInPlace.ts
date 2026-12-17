@@ -1,4 +1,4 @@
-import { boxText, withBoxText, needsText, questionsAnswer, questionsOf, replyBeingRead, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, withBoxText, questionsAnswer, questionsOf, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /**
@@ -126,16 +126,15 @@ export function strandedWords(item: NotifyItem, draft: Draft): { box: ReplyBoxNa
   });
 }
 
-/** The answer a draft makes, or null while it makes none. While its reader has the last reply, only an answer can go. */
+/** The answer a draft makes, or null while it makes none. */
 export function draftAnswer(item: NotifyItem, picks: readonly string[], draft: Draft): NotifyAnswer | null {
   if (item.state !== 'waiting' || askedOtherwise(item, draft)) return null;
   const words = questionWords(item, picks, draft);
   // Picks are optional (D-643): words typed on one question go even while another is open, named by their question.
   // One question's own words go as the reply, as they do from the full approval.
-  const answer = !asksSeveral(item) && words[0]?.trim() && !picks[0]
+  return !asksSeveral(item) && words[0]?.trim() && !picks[0]
     ? questionsAnswer(item, picks, [], [words[0].trim(), draft.text.trim()].filter(Boolean).join('\n'))
     : questionsAnswer(item, picks, words, draft.text);
-  return answer && 'picks' in answer && answer.text && replyBeingRead(item) ? null : answer;
 }
 
 interface PlacedOption {
@@ -154,8 +153,6 @@ export interface PlacedQuestion {
   /** What the asker said about the picked option. */
   pickedDetail?: string;
   options: PlacedOption[];
-  /** The picked option needs the person's words and the reply box has none yet. */
-  needsWords?: boolean;
   /** The person's own words instead of an option; absent where the card takes none. */
   own?: { box: ReplyBoxName; text: string };
   answered: boolean;
@@ -183,8 +180,6 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
   const typedAny = Boolean(draft.text.trim()) || words.some((typed, at) => !picks[at] && typed.trim());
   return questionsOf(item).map((question, at): PlacedQuestion => {
     const pick = picks[at] ?? '';
-    const asks = needsText(item, at, pick);
-    const lacks = asks && !draft.text.trim();
     const own = pick ? '' : words[at];
     // Picks are optional (D-643): words typed anywhere on the card answer every question left open.
     const replied = takesOwnWords(item) && typedAny;
@@ -196,21 +191,17 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
       options: question.choices.map(choice => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended === true, on: choice.label === pick })),
       ...(why ? { why } : {}),
       ...(pickedDetail ? { pickedDetail } : {}),
-      ...(lacks ? { needsWords: true } : {}),
       ...(takesOwnWords(item) ? { own: { box: ownWordsBox(item, at), text: own } } : {}),
-      answered: asks ? !lacks : Boolean(pick || own.trim() || replied),
+      answered: Boolean(pick || own.trim() || replied),
       ...(!pick && !own.trim() && replied ? { byReply: true } : {}),
     };
   });
 }
 
-/** The recommended option of every question, or null when one has none or needs words with it. */
+/** The recommended option of every question, or null when one has none. */
 export function recommendedPicks(item: NotifyItem): string[] | null {
   if (item.ui !== 'options' || item.agentPrompt) return null;
-  const picks = questionsOf(item).map((question, at) => {
-    const label = question.choices.find(choice => choice.recommended)?.label;
-    return label && !needsText(item, at, label) ? label : '';
-  });
+  const picks = questionsOf(item).map(question => question.choices.find(choice => choice.recommended)?.label ?? '');
   return picks.length > 0 && picks.every(Boolean) ? picks : null;
 }
 
@@ -247,9 +238,8 @@ export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuesti
 export const CHANGED_LINE = 'The question changed after you wrote this. Edit it, or keep it as it is';
 
 /** The line on the question itself, above its options. */
-export function leftLine(question: Pick<PlacedQuestion, 'needsWords' | 'changed'>): string {
-  if (question.changed) return CHANGED_LINE;
-  return question.needsWords ? 'Still needs your words' : 'Still to answer';
+export function leftLine(question: Pick<PlacedQuestion, 'changed'>): string {
+  return question.changed ? CHANGED_LINE : 'Still to answer';
 }
 
 /** The box the composer is typing into, on which approval. */

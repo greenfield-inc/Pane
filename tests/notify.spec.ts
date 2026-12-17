@@ -196,7 +196,7 @@ test.describe('Approvals in the main window', () => {
     await expect.poll(() => commands(page)).toContainEqual({ type: 'override', id: 'q-overridable', answer: { choice: 'Keep Redis' } });
   });
 
-  test('an option that needs words moves to the reply box and holds Send until it has words, through a reload', async ({ page }) => {
+  test('an option an older agent marked needsText sends on its own, and keeps its words through a reload (D-653)', async ({ page }) => {
     const fixture = notifyFixture();
     const change = { ...fixture, items: fixture.items.map(item => item.id === 'q-options' ? { ...item, choices: [...(item.choices ?? []), { label: 'Change something', needsText: true }] } : item) };
     await boot(page, change);
@@ -204,8 +204,7 @@ test.describe('Approvals in the main window', () => {
     const column = page.getByTestId('approval-column');
     await column.getByRole('radio', { name: /Change something/ }).click();
     const reply = column.getByTestId('approval-reply-box');
-    await expect(reply).toBeFocused();
-    await expect(column.getByTestId('approval-send')).toBeDisabled();
+    await expect(column.getByTestId('approval-send')).toBeEnabled();
     await reply.fill('Use SQLite on the laptop build');
     await expect(column.getByTestId('approval-send')).toBeEnabled();
     expect(await commands(page)).toEqual([]);

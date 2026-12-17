@@ -2451,17 +2451,15 @@ default), a Session has one voice to the person: its orchestrator.
 - **Typed replies.** Anything the person types on an approval arrives as
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)` (or as the open
   call's `{reply, picks?, id, replyId, next}` result, whose `replyId` the
-  reader passes to `--took` and `--update`). A worker's question's reply goes
+  reader passes to `--update`). A worker's question's reply goes
   to the worker's tab; when the worker can't read it, to the orchestrator that
   relayed it; else to Autopilot. Pane records it as the answer once its reader
   gets it. When it asks a question instead, the reader runs
-  `runpane notify --took <id|Q-n> question`, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
+  `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
   "<one line per change>"` with any changed fields. That saves a new version of
   the same approval ("Updated · ready again", at most 10 kept) and waits for the
-  answer; nobody posts a second approval for it. `correction: Q-n → that was a
-  question: "…"` and `correction: Q-n → that was your answer: "…"` are the
-  person's fix of how it was taken. A worker may run `--took` and `--update`:
-  they aren't new asks. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
+  answer; nobody posts a second approval for it. The person may reply again at
+  any time. A worker may run `--update`: it isn't a new ask. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
   has the lines, the reader order and what the approval shows.
 - **Standard mode.** The generated orchestrator skill, the Session's
   `AGENTS.md` and the orchestrator guide

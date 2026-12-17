@@ -1,5 +1,5 @@
 import { receiptLine } from '@shared/approvalReceipts';
-import { needsText, pickedAnswer, questionsOf, replyBeingRead } from '@shared/approvalReply';
+import { pickedAnswer, questionsOf } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /** What one approval's page says: its questions' buttons, what was sent, and its activity. */
@@ -59,9 +59,9 @@ export function canAsk(item: NotifyItem): boolean {
   return item.ui === 'options' || item.ui === 'ask' || (item.ui === 'approve' && !item.lease);
 }
 
-/** What is asked about it, as a reply with no picks. Null while there is nothing to send, or its reader has the last one. */
+/** What is asked about it, as a reply with no picks. Null while there is nothing to send. */
 export function askAnswer(item: NotifyItem, text: string): NotifyAnswer | null {
-  return canAsk(item) && text.trim() && !replyBeingRead(item) ? pickedAnswer(item, [], text) : null;
+  return canAsk(item) && text.trim() ? pickedAnswer(item, [], text) : null;
 }
 
 export type ActivityLine =
@@ -117,8 +117,8 @@ const QUICK_MAX = 4;
 
 /**
  * What a waiting row offers under its text: each option of its one question, or one chip that opens
- * it: several questions, or an answer that has to be typed. An option that asks for words opens it
- * too, and so does every answer to a command the row can't show whole.
+ * it: several questions, or an answer that has to be typed. Every answer to a command the row
+ * can't show whole opens it too.
  */
 export function rowAnswers(item: NotifyItem): { kind: 'answers'; answers: QuickAnswer[] } | { kind: 'open'; title: string } {
   const questions = questionsOf(item);
@@ -128,7 +128,7 @@ export function rowAnswers(item: NotifyItem): { kind: 'answers'; answers: QuickA
   if (!question) return { kind: 'open', title: item.ui === 'info' ? 'Open' : item.ui === 'secret' ? 'Enter it' : 'Answer' };
   if (question.choices.length > QUICK_MAX) return { kind: 'open', title: `${question.choices.length} options` };
   const cut = rowCommand(item)?.whole === false;
-  return { kind: 'answers', answers: question.choices.map(choice => ({ label: choice.label, recommended: choice.recommended === true, opens: cut || needsText(item, 0, choice.label) })) };
+  return { kind: 'answers', answers: question.choices.map(choice => ({ label: choice.label, recommended: choice.recommended === true, opens: cut })) };
 }
 
 /** The list's note for a machine that can't be reached, in place of its approvals. */

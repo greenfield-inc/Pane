@@ -95,21 +95,6 @@ export function questionsOf(item: Asked): NotifySubQuestion[] {
 }
 
 /**
- * Whether picking `label` on question `at` holds Send until the reply box has words (`needsText`, deprecated:
- * it opens no box of its own). A permission prompt and a question that takes only its options have nowhere
- * to send words, so nothing on them holds.
- */
-export function needsText(item: Asked & Pick<NotifyItem, 'agentPrompt' | 'optionsOnly'>, at: number, label: string | undefined): boolean {
-  if (!label || item.agentPrompt || item.optionsOnly) return false;
-  return questionsOf(item)[at]?.choices.find(choice => choice.label === label)?.needsText === true;
-}
-
-/** A picked option needs the person's words and the reply box has none yet, so nothing can be sent. */
-export function missesWords(item: NotifyItem, picks: readonly string[], text = ''): boolean {
-  return !text.trim() && picks.some((pick, at) => needsText(item, at, pick));
-}
-
-/**
  * The picks that still stand on this version: one is kept only where its option reads exactly as it
  * did, under the same question. A half-written reply keeps its pick through a reworded card title.
  */
@@ -132,7 +117,6 @@ export function standingPicks(item: NotifyItem, draft: ApprovalDraft): string[] 
  * question that can't take a reply (a permission prompt, or one that takes only its options).
  */
 export function notedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
-  if (missesWords(item, picks, text)) return null;
   const note = text.trim();
   const [pick] = picks;
   if (!pick) return note && item.ui !== 'approve' && !item.agentPrompt && !item.optionsOnly ? { text: note } : null;
@@ -140,10 +124,9 @@ export function notedAnswer(item: NotifyItem, picks: readonly string[], text = '
   return note ? { choice: pick, note } : { choice: pick };
 }
 
-/** The answer picks and the reply box make, or null while a question or a pick's words are missing. Anything typed is a reply its asker reads. */
+/** The answer picks and the reply box make, or null while a question is unanswered and nothing is typed. Anything typed is a reply its asker reads. */
 export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
   if (item.agentPrompt || (item.optionsOnly && !item.questions?.length)) return notedAnswer(item, picks, text);
-  if (missesWords(item, picks, text)) return null;
   const questions = questionsOf(item);
   const all = questions.map((_, at) => picks[at] ?? '');
   const typed = item.optionsOnly ? '' : text.trim();
@@ -161,7 +144,6 @@ export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = 
  * box, since its text has nowhere to go; a card without choices passes what was typed as `text`.
  */
 export function questionsAnswer(item: NotifyItem, picks: readonly string[], words: readonly string[], text = ''): NotifyAnswer | null {
-  if (missesWords(item, picks, text)) return null;
   const questions = questionsOf(item);
   const given = questions.map((_, at): NotifyQuestionAnswer => {
     const typed = words[at]?.trim();
@@ -177,15 +159,7 @@ export function questionsAnswer(item: NotifyItem, picks: readonly string[], word
   return { picks: given.map(one => one.pick ?? ''), text: [...named, text.trim()].filter(Boolean).join('\n') };
 }
 
-/** The last reply reached its reader, which hasn't said how it took it yet. */
-export function replyBeingRead(item: NotifyItem): boolean {
-  return item.reply?.state === 'reading' && item.reply.deliveredAt !== undefined;
-}
-
-/** Whether Send has something to send now. One reply at a time with its reader: while it reads the last one, only picks can go. */
+/** Whether Send has something to send now: picks and the reply box make an answer while the question waits. */
 export function canSendReply(item: NotifyItem, picks: readonly string[], text = ''): boolean {
-  if (item.state !== 'waiting') return false;
-  const answer = pickedAnswer(item, picks, text);
-  if (!answer) return false;
-  return !('picks' in answer && answer.text && replyBeingRead(item));
+  return item.state === 'waiting' && pickedAnswer(item, picks, text) !== null;
 }

@@ -4,7 +4,6 @@ import { ChevronRight, CircleCheck, CircleHelp, Navigation, PanelRight, ShieldAl
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyItem } from '../../../../shared/types/notify';
 import { canClose, canOverride, canReopen, decisionLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { decisionModel, type DecisionModel } from '../../../../shared/autopilotDecision';
-import { needsText } from '../../../../shared/approvalReply';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
@@ -41,18 +40,12 @@ function Meta({ model, origin, now }: { model: DecisionModel; origin: string; no
 /** The options and the reply box, for answering and for an Override: an option is picked, then Send sends it. */
 function AnswerControls({ item, model, override = false, onAnswer }: { item: NotifyItem; model: DecisionModel; override?: boolean; onAnswer: (answer: NotifyAnswer) => Promise<boolean> }) {
   const reply = useApprovalReply(item, override);
-  const picked = reply.picks[0];
-  // The pick asks for the person's words: Send waits until the reply box has some.
-  const asks = needsText(item, 0, picked);
   // A permission prompt, or a question that takes only its options, has nowhere to send words.
   const takesReply = !item.agentPrompt && !item.optionsOnly;
   const send = () => {
     if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
-    if (!answer) {
-      if (asks) field.current?.focus();
-      return;
-    }
+    if (!answer) return;
     void onAnswer(answer).then((accepted) => { if (accepted) reply.clear(sent); });
   };
   const canSend = reply.canSend && !item.unreachable;
@@ -61,7 +54,7 @@ function AnswerControls({ item, model, override = false, onAnswer }: { item: Not
     if (model.freeText) setBoxText(reply.card, 'reply', label);
     else reply.pick(0, label);
     // Once drawn: the reply box, for the person's words.
-    if (model.freeText || needsText(item, 0, label)) requestAnimationFrame(() => field.current?.focus());
+    if (model.freeText) requestAnimationFrame(() => field.current?.focus());
   };
   return (
     <>
@@ -69,7 +62,7 @@ function AnswerControls({ item, model, override = false, onAnswer }: { item: Not
         <div role={model.freeText ? 'group' : 'radiogroup'} aria-label={`Answer: ${model.title}`} className="border-t border-border-primary">
           {model.options.map((option) => {
             // On an open question an option is a suggested answer: it fills the box.
-            const selected = model.freeText ? reply.text === option.label : picked === option.label;
+            const selected = model.freeText ? reply.text === option.label : reply.picks[0] === option.label;
             return (
               <button key={option.key} type="button" data-testid="autopilot-decision-option"
                 role={model.freeText ? undefined : 'radio'} aria-checked={model.freeText ? undefined : selected}
@@ -94,7 +87,7 @@ function AnswerControls({ item, model, override = false, onAnswer }: { item: Not
       <div className="flex justify-end border-t border-border-primary px-3 py-2.5 [&>.reply-box]:flex-1">
         {takesReply
           ? <ReplyBox card={reply.card} box="reply" label="Your answer" enterSends boxRef={field}
-            placeholder={asks ? 'What should change?' : model.freeText ? 'Type your answer' : 'Reply, or ask about it'} onSend={send} canSend={canSend} testId="autopilot-decision-reply" sendTestId="autopilot-decision-send" />
+            placeholder={model.freeText ? 'Type your answer' : 'Reply, or ask about it'} onSend={send} canSend={canSend} testId="autopilot-decision-reply" sendTestId="autopilot-decision-send" />
           : <button type="button" disabled={!canSend} onClick={send} data-testid="autopilot-decision-send" className="h-8 rounded-lg bg-interactive px-4 text-[13px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50">Send</button>}
       </div>
     </>

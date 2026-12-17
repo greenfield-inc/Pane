@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { canSendReply, missesWords, notedAnswer, parseStoredDraft, pickedAnswer, questionsAnswer, standingPicks, storedDraft, withBoxWords } from '../../../../shared/approvalReply';
+import { canSendReply, notedAnswer, parseStoredDraft, pickedAnswer, questionsAnswer, standingPicks, storedDraft, withBoxWords } from '../../../../shared/approvalReply';
 
 const card = (extra: Partial<NotifyItem>): NotifyItem => ({
   id: 'n-1', ui: 'options', state: 'waiting', createdAt: 0, title: 'Email the print shop?',
@@ -30,37 +30,17 @@ describe('a card never needs a pick (D-643)', () => {
   });
 });
 
-describe('an option that needs words', () => {
-  it('sends nothing until the reply box has words, then sends them with the pick', () => {
-    expect(missesWords(card({}), ['Change something'], '  ')).toBe(true);
-    expect(missesWords(card({}), ['Change something'], 'Say by Friday')).toBe(false);
-    expect(pickedAnswer(card({}), ['Change something'], ' ')).toBeNull();
-    expect(canSendReply(card({}), ['Change something'])).toBe(false);
+describe('an option an older agent marked needsText', () => {
+  it('sends on its own, like any pick, with words or without (D-653)', () => {
+    expect(canSendReply(card({}), ['Change something'])).toBe(true);
+    expect(pickedAnswer(card({}), ['Change something'], ' ')).toEqual({ picks: ['Change something'] });
     expect(pickedAnswer(card({}), ['Change something'], ' Say by Friday ')).toEqual({ picks: ['Change something'], text: 'Say by Friday' });
-    expect(canSendReply(card({}), ['Change something'], 'Say by Friday')).toBe(true);
-  });
-
-  it('holds nothing once the person moves to an option that needs no words', () => {
-    expect(missesWords(card({}), ['Send it'])).toBe(false);
-    expect(pickedAnswer(card({}), ['Send it'])).toEqual({ picks: ['Send it'] });
-    expect(pickedAnswer(card({}), ['Send it'], 'and copy Sam')).toEqual({ picks: ['Send it'], text: 'and copy Sam' });
-  });
-
-  it('holds every question until the reply box has words when several were asked', () => {
+    expect(notedAnswer(card({}), ['Change something'])).toEqual({ choice: 'Change something' });
     const several = card({ choices: undefined, questions: [
       { title: 'Send the labels?', choices: [{ label: 'Yes' }, { label: 'Change something', needsText: true }] },
       { title: 'Copy Sam?', choices: [{ label: 'Yes' }, { label: 'No' }] },
     ] });
-    expect(pickedAnswer(several, ['Change something', 'Yes'])).toBeNull();
-    expect(pickedAnswer(several, ['Change something', 'Yes'], 'Bigger type')).toEqual({ picks: ['Change something', 'Yes'], text: 'Bigger type' });
-    expect(questionsAnswer(several, ['Change something', 'Yes'], [])).toBeNull();
-    expect(questionsAnswer(several, ['Change something', 'Yes'], [], 'Bigger type')).toEqual({ picks: ['Change something', 'Yes'], text: 'Bigger type' });
-  });
-
-  it('holds nothing where words can’t be sent, and an Override waits for them too', () => {
-    expect(pickedAnswer(card({ optionsOnly: true }), ['Change something'])).toEqual({ choice: 'Change something' });
-    expect(notedAnswer(card({}), ['Change something'])).toBeNull();
-    expect(notedAnswer(card({}), ['Change something'], 'Say by Friday')).toEqual({ choice: 'Change something', note: 'Say by Friday' });
+    expect(questionsAnswer(several, ['Change something', 'Yes'], [])).toEqual({ picks: ['Change something', 'Yes'] });
   });
 });
 

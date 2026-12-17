@@ -22,11 +22,11 @@ const ICONS = {
  * What happened to an approval, oldest first, with the person's own words as bubbles; then how their
  * last reply was taken, what it belongs to, its receipts, and Close, Override or Reopen.
  */
-export function ActivityPart({ item, now, machine, fixing, onFix }: { item: NotifyItem; now: number; machine: string; fixing: boolean; onFix: (as: 'answer' | 'question') => void }) {
+export function ActivityPart({ item, now, machine }: { item: NotifyItem; now: number; machine: string }) {
   return (
     <View testID="approval-activity" style={styles.lines}>
       {activityLines(item).map(line => <Line key={line.key} line={line} now={now} />)}
-      <ReplyStatusLines item={item} fixing={fixing} onFix={onFix} />
+      <ReplyStatusLines item={item} />
       {receiptLines(item).map(line => <Text key={line} testID="approval-receipt" variant="rowDetail" tone="secondary" selectable>{line}</Text>)}
       <ConnectedRow link={connectedLink(item, machine)} />
       <ApprovalActions item={item} />

@@ -13,7 +13,6 @@ import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useApprovalColumnStore, type ApprovalSurface } from '../../stores/approvalColumnStore';
 import { AutopilotDocument, AutopilotWebPage } from '../autopilot/AutopilotDocument';
 import { isLightTheme, useTheme } from '../../contexts/ThemeContext';
-import { sentenceStart } from '../../../../shared/approvalStatus';
 import { readSummaryPage, type SummaryRead } from './summaryPage';
 import { SUMMARY_FRAME_SANDBOX, withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { MachineDocument } from './MachineContext';
@@ -49,7 +48,7 @@ import {
   askedBy, cardChip, cardTabs, dotTone, markedQuestions, previousVersion, replyLine,
   type CardChip, type CardQuestion, type CardTab, type ReplyLine,
 } from './approvalCard';
-import { canSendReply, missesWords, needsText, pickedAnswer, questionsOf, replyBeingRead, standingPicks } from '../../../../shared/approvalReply';
+import { canSendReply, pickedAnswer, questionsOf, standingPicks } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
@@ -463,11 +462,6 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     // Read from the store: dictated words may have joined the box since this render.
     const sent = approvalDraft(item.id);
     const going = standingPicks(item, sent);
-    // A pick that needs words holds Send until the reply box has some.
-    if (missesWords(item, going, sent.text)) {
-      toReplyBox();
-      return;
-    }
     // Attached files go as their paths after the words, as a chat message carries them (T-152).
     const attached = attach.attachments;
     const typed = replyWithAttachments(sent.text, attached);
@@ -529,8 +523,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     return registerApprovalSend(root, () => void latestSend.current());
   }, [sendable, latestSend]);
   const sendKeys = useHotkeyStore((state) => state.hotkeys.get('send-approval')?.keys ?? '');
-  // Tab from the last question goes on to the reply box, past the links that repeat the tabs; so does
-  // picking an option that needs the person's words. The arrow keys leave the focus on the options.
+  // Tab from the last question goes on to the reply box, past the links that repeat the tabs. The
+  // arrow keys leave the focus on the options.
   const toReplyBox = () => {
     if (!replyBox.current) return false;
     replyBox.current.focus();
@@ -550,10 +544,10 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
     event.stopPropagation();
     pickOption(groups.indexOf(group), label, option);
   };
-  /** Picks for a key press, and puts the focus where the next one belongs: the option, or the reply box when it needs words. */
+  /** Picks for a key press, and keeps the focus on the option. */
   const pickOption = (at: number, label: string, option?: HTMLElement | null) => {
     reply.pick(at, label);
-    if (!(needsText(item, at, label) && toReplyBox())) option?.focus();
+    option?.focus();
   };
 
   // J/K move the highlight within the question with focus, else the first (T-113), and stop at the
@@ -643,10 +637,9 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
   const recommendedKey = recommended && 'picks' in recommended ? formatKeyDisplay('shift+Enter') : undefined;
   // The reply box: a question an agent asks in its own words takes a reply, a permission prompt or options-only one doesn't.
   const composing = !plain && !ended && waiting && !item.agentPrompt && !item.optionsOnly;
-  const wordsMissing = missesWords(item, picks, text);
-  const hasAnswer = reply.canSend || (attach.attachments.length > 0 && !wordsMissing && canSendReply(item, picks, replyWithAttachments(text, attach.attachments)));
+  const hasAnswer = reply.canSend || (attach.attachments.length > 0 && canSendReply(item, picks, replyWithAttachments(text, attach.attachments)));
   const sendDisabled = sending || attach.copying || !hasAnswer || !!item.unreachable;
-  const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : wordsMissing ? 'Say what to change first' : 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
+  const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
   // Without a reply box, the row below has a Send button of its own.
   const sendButton = (
     <Tooltip content={sendTip} side="top">
@@ -728,9 +721,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
                 onHighlight={(index) => highlight(at, index)}
                 disabled={!waiting}
                 onPick={(label) => {
-                  const next = picks[at] === label ? '' : label;
-                  reply.pick(at, next);
-                  if (needsText(item, at, next)) toReplyBox();
+                  reply.pick(at, picks[at] === label ? '' : label);
                 }}
                 onChoose={(label) => reply.pick(at, label)}
                 onTabOut={at === questions.length - 1 ? toReplyBox : undefined}
@@ -829,7 +820,6 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor, fromCard }: {
               <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
                 {noRecommended ? noRecommendedLine(noRecommended, questions.length, sendKeys ? formatKeyDisplay(sendKeys) : 'Send')
                   : item.agentPrompt ? 'A permission prompt takes one of its options.' : item.optionsOnly ? 'This question takes one of its options.'
-                  : replyBeingRead(item) ? `${sentenceStart(item.reply?.reader?.name ?? item.source.name)} is reading your last reply. You can send another once it says how it took it, or pick an option now.`
                     : questions.length > 0 ? <>Pick an option (<Kbd size="xs">J</Kbd> <Kbd size="xs">K</Kbd> move, <Kbd size="xs">↩</Kbd> picks, then sends), or reply in your own words: an answer, or a question about it.</>
                     : 'Pick an option, or reply in your own words: an answer, or a question about it.'}
               </p>
@@ -871,7 +861,7 @@ function ReviewSubtitle({ text }: { text: string }) {
   );
 }
 
-/** How the reply on this approval was taken, with its one-click fix. Shown only on its own approval (Q-343.3). */
+/** How the reply on this approval was taken. Shown only on its own approval (Q-343.3). */
 function ReplyNotice({ item }: { item: NotifyItem }) {
   const line = replyLine(item);
   if (!line) return null;
@@ -880,12 +870,6 @@ function ReplyNotice({ item }: { item: NotifyItem }) {
     <div className={cn('mb-2 flex items-start gap-2 rounded-lg px-3 py-2 text-[13px]', TONE_BOX[line.tone])} role="status" data-testid="approval-reply-line" data-tone={line.tone}>
       <span className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center" aria-hidden="true"><Icon className={cn('h-3.5 w-3.5', TONE_TEXT[line.tone])} /></span>
       <span className={cn('min-w-0 flex-1 leading-snug', TONE_TEXT[line.tone])}>{line.text}</span>
-      {line.fix && (
-        <button type="button" className="shrink-0 font-medium text-interactive hover:underline" data-testid="approval-fix"
-          onClick={() => runNotify({ type: 'fix-reply', id: item.id, as: line.fix?.as ?? 'answer' })}>
-          {line.fix.label}
-        </button>
-      )}
     </div>
   );
 }

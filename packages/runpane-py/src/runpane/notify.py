@@ -516,8 +516,8 @@ def describe_notify_outcome(result: Dict[str, Any]) -> str:
     if "closed" in result:
         return f"Closed {result.get('id')}. Nothing was sent."
     if "took" in result:
-        taken = "the answer" if result["took"] == "answer" else "a question"
-        return f"Taken as {taken} (id {result.get('id')})." + (f" {result['next']}" if result.get("next") else "")
+        # Deprecated: a reply is already the answer, and --update reopens it for a question.
+        return f"Nothing changed (id {result.get('id')}): --took is deprecated. For a question, run runpane notify --update."
     if "unavailable" in result:
         return f"Unavailable: {result.get('unavailable')} {result.get('next')}"
     if "approved" in result:

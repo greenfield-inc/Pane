@@ -116,17 +116,17 @@ describe('ApprovalColumn', () => {
     expect(text(show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading' } }))).toContain('doozy-overhaul is reading your reply…');
   });
 
-  it('Taken as a question, with its fix, in amber', () => {
+  it('Taken as a question, in amber, with no fix (D-653)', () => {
     const markup = show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', reader: { kind: 'asker', name: 'doozy-overhaul' } } });
     expect(text(markup)).toContain('Taken as a question: doozy-overhaul is getting more context…');
-    expect(text(markup)).toContain('It was my answer');
+    expect(text(markup)).not.toContain('It was my answer');
     expect(markup).toContain('data-tone="warning"');
   });
 
-  it('Taken as your answer, with It was a question', () => {
+  it('Taken as your answer, with no fix (D-653)', () => {
     const visible = text(show({ ...q20, state: 'answered', answerSummary: 'Yes, turn it on · One train', reply: { id: 'r', text: 'only if undoable', picks: ['Yes, turn it on', 'One train'], at: 1, state: 'answer' } }));
     expect(visible).toContain('Taken as your answer: Yes, turn it on · One train, with your note “only if undoable”');
-    expect(visible).toContain('It was a question');
+    expect(visible).not.toContain('It was a question');
   });
 
   it('Updated · ready again: your question, What changed, the marks, REMOVED and the earlier version', () => {

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { boxText, isEmptyDraft, needsText, notedAnswer, parseStoredDraft, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, isEmptyDraft, notedAnswer, parseStoredDraft, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
@@ -193,8 +193,8 @@ export interface ApprovalReply {
   text: string;
   /** Everything picked and typed, by box. */
   draft: ApprovalDraft;
-  /** Picks `label` on question `at`; '' clears it. Nothing is sent. Returns 'reply' when the pick needs the person's words there, else null. */
-  pick: (at: number, label: string) => ReplyBoxName | null;
+  /** Picks `label` on question `at`; '' clears it. Nothing is sent. */
+  pick: (at: number, label: string) => void;
   /** Fills an open question with a suggestion, or takes it off ('') and brings back what was typed before it. */
   suggest: (label: string) => void;
   /** The open question was reworded after the reply was written: it waits for an edit, or for `keep`. */
@@ -224,7 +224,6 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
       if (started) started.was = undefined;
       putBack.delete(questionOf(card, at));
       setDraft(card, withPick(item, draftOf(card), at, label));
-      return needsText(item, at, label) ? 'reply' : null;
     },
     suggest: label => {
       if (label) tapped.set(card, {});

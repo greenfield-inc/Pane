@@ -387,20 +387,13 @@ describe('NotifyQueue', () => {
     expect(state()).toBe('expired');
   });
 
-  it('keeps a question open when an option that needs words is answered without them, and takes the typed reply', async () => {
+  it('takes a bare pick of an option an older agent marked needsText as the answer (D-653)', async () => {
     const { queue } = makeQueue();
     const answer = queue.ask({ question: { ui: 'options', title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Change something', needsText: true }] }, source: claude });
-    const id = onlyId(queue);
-    const needsWords = expect.objectContaining({ code: 'ERR_NOTIFY_NEEDS_WORDS' });
-    // A released phone's button, its Watch, and a typed reply that only names the option.
-    expect(() => queue.run({ type: 'answer', id, answer: { choice: 'Change something' } })).toThrow(needsWords);
-    expect(() => queue.run({ type: 'answer', id, answer: { picks: ['Change something'] } })).toThrow(needsWords);
-    expect(() => queue.run({ type: 'answer', id, answer: { text: 'Change something.' } })).toThrow(needsWords);
-    expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('waiting');
-    // The released phone's own note beside the pick.
-    queue.run({ type: 'answer', id, answer: { choice: 'Change something', note: 'Say by Friday' } });
+    // A phone's button or Watch sends the pick alone.
+    queue.run({ type: 'answer', id: onlyId(queue), answer: { choice: 'Change something' } });
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(await answer).toEqual({ answer: 'Change something', note: 'Say by Friday' });
+    expect(await answer).toEqual({ answer: 'Change something' });
   });
 
   it('delivers an answer given between two resume calls to the next one', async () => {

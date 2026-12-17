@@ -14,7 +14,7 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 
 | `ui` | Card | Result |
 | --- | --- | --- |
-| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?}`; `image` is deprecated and ignored; `needsText` is deprecated: still accepted, and picking such a choice holds Send until the reply box has words; omit it), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
+| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?}`; `image` is deprecated and ignored; `needsText` is deprecated: accepted, and such a choice is picked and sent like any other; omit it), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
 | `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). The phone app has no disclosure: it shows `detail` open, in full. | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
@@ -380,8 +380,8 @@ asker stopped waiting").
   its full name and its waiting count. Under a Session's header a row shows only
   its question, on up to two lines; elsewhere it also names who asked and where. Waiting sorts by when it was asked and Done today by when it was
   answered. A new item never moves the selection or the selected row. The
-  list stays compact rows, each with a chip for "Reading your reply…",
-  "Getting more context…" or "Updated · ready again". The selected item opens
+  list stays compact rows, each with a chip for "Reading your reply…" or
+  "Updated · ready again". The selected item opens
   in **the approval column** beside the list (see below); its pager follows
   the list as grouped. The column's last tab is the chat where it was asked,
   live: an orchestrator's item shows the Session's orchestrator tab, so you
@@ -500,12 +500,9 @@ chat, the browser and the phone app.
 - **Your own words go in the reply box.** For an option that needs your
   words, such as "Change something", the agent says so in its detail, and you
   type them in the reply box at the bottom of the card. Picks and typed words
-  go together as one reply. An older agent may still mark such an option
-  `needsText` (deprecated): picking it moves you to the reply box, and Send
-  waits until the box has words. An alert and the Watch open the card for such
-  an option. Pane refuses that option with no words (`ERR_NOTIFY_NEEDS_WORDS`),
-  so an older phone app or Watch can't send it bare: the card stays open and a
-  typed reply still answers it.
+  go together as one reply, and a pick always sends, with words or without.
+  An older agent may still mark such an option `needsText` (deprecated): Pane
+  treats it like any other option, on every screen and button.
 - **The mic** sits just left of Send in every box. While it records, ✕ throws
   the words away, ✓ puts them in the box, and Send stops, adds the words and
   sends the reply as one message. If the words can't be read, nothing is sent
@@ -586,13 +583,13 @@ returns `{answer}`, or Pane types `answer: Q-20 → Yes, turn it on · One train
 required: words alone send on any card an agent asked, with one question or
 several, and a question left unpicked goes as `''` in its `picks`. Pane records it as the answer once
 its reader gets it, and the approval closes with the typed text, like a pick.
-When the reply asks a question instead, the reader reopens the approval
-(D-245, D-258).
+When the reply asks a question instead, the reader reopens the approval with
+`--update` (D-245, D-258). You can reply again at any time (D-653).
 
 **Words for one question.** On an approval that asks several questions, a
 screen can also send a pick or typed words for each (`{answers: [{pick?,
 words?}]}`). With every question covered that is an answer, not a reply: it is
-held for Undo like picks, then delivered once, with no `--took`. The call
+held for Undo like picks, then delivered once. The call
 returns one entry per question in `answers`: the pick, the words as typed, or
 `<pick> — "<words>"` for both. `answer` and the tab's line join them, with
 words of their own in quotes:
@@ -617,14 +614,12 @@ asks for words takes them from the reply box, and they go as a reply.
 **The lines.** The reader's open call returns `{reply, picks?, id, replyId,
 next}`. Only that call is given `replyId`: it is private to the call, kept
 apart from the reply's own id, and in no snapshot, history or other screen. So
-passing it to `--took` and `--update` proves the caller is the reader, from a
+passing it to `--update` proves the caller is the reader, from a
 Pane tab or a terminal outside Pane alike (D-294). With no open call, Pane types into the reader's
 tab, once, by the same rule as an answer:
 
 ```text
 reply: Q-20 → "Turn it on only if it can be undone" (picked: Yes, turn it on · One train) (by you)
-correction: Q-20 → that was a question: "…" (by you)
-correction: Q-20 → that was your answer: "…" (by you)
 ```
 
 `(picked: …)` is there only when something was picked. Picks keep their
@@ -633,10 +628,10 @@ the result's `picks` holds `''` there. Without a Q-n the line names the title
 in quotes, and adds `[id <item id>]` before `(by you)`. Each reply has an id
 and is delivered once.
 
-One reply at a time: while a reply is being typed into its reader's tab, a
-second typed reply is refused, with your words left in the box; picks still
-answer. A reply still waiting for a busy tab is replaced
-by a newer one, and only the newer line is typed. The same rule holds on every
+Replies go any time, like chat messages (D-653): a second reply sent while the
+first is still being typed into its reader's tab is typed after it, and is the
+answer. A reply still waiting for a busy tab is replaced by a newer one, and
+only the newer line is typed. The same rule holds on every
 surface: the round sends anything typed as a reply too,
 except on a permission prompt, whose note stays a note.
 
@@ -654,7 +649,7 @@ reads a reply, it is recorded as the answer the same way, and Autopilot acts
 only when it was a question.
 
 For a relayed worker question that the worker reads, the orchestrator's relay
-call gets the reply as its answer. When the worker takes it as a question, Pane
+call gets the reply as its answer. When the worker updates the card for it, Pane
 types `reopened: Q-n → … (by <worker>)` into the orchestrator's tab, the
 orchestrator's `inbox ack` leaves the card open, and the answer to the new
 version reaches the orchestrator as `correction: Q-n → <answer> (by you)`.
@@ -666,15 +661,14 @@ Pane. A worker in a Session may run both:
 they aren't new asks.
 
 ```sh
-runpane notify --took Q-20 question    # reopens it: "Getting more context…" (--status "<text>" to say otherwise)
 runpane notify --update Q-20 --asked "Can it be undone?" \
   --what-changed "Added the undo path to the context" \
   --context "<new context>" --choices '[{"label":"Yes, with undo","was":"Yes, turn it on","recommended":true},{"label":"Not yet"}]'
 ```
 
-`--took` and `--update` take an item id or Q-n and no `--ui`. `--took Q-20
-answer` changes nothing: the reply is already the answer. `--update` reopens an
-answered approval as its new version. A Q-n that names cards from two askers, or
+`--update` takes an item id or Q-n and no `--ui`, and reopens an answered
+approval as its new version. `--took` is deprecated: it is accepted, checks
+that the caller is the reader, and changes nothing. A Q-n that names cards from two askers, or
 about two Sessions, that the caller reads (Autopilot reading or asking about
 several Sessions, each with its own Q-1) is
 refused with `ERR_NOTIFY_AMBIGUOUS` and both ids, unless only one of their
@@ -717,20 +711,16 @@ Autopilot's and can be overridden.
 | --- | --- |
 | Waiting, no reply | Waiting |
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator", "Autopilot") |
-| Reply delivered | "Taken as your answer", with **It was a question** |
-| Taken as a question | "Taken as a question: <reader> is getting more context", with its status when the reader gave one, and **It was my answer** |
+| Reply delivered | "Taken as your answer" |
 | Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW, REWORDED (the old label struck) or REMOVED, and a collapsed **Earlier version** |
 | No reader | "No agent can read replies right now. You can still pick an option." |
-| A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer, so there is no fix |
+| A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |
 | Answered | Answered |
 
-The fix is one click. **It was a question** sends the reader `correction: Q-n →
-that was a question: "…"`, reopens the approval, and the reader updates it. **It was my answer**
-records the reply as the answer and sends `correction: Q-n → that was your
-answer: "…"`, and the reader acts on it. The pager skips items whose reply is
-being read or asked about. Permission prompts stay options only, with no reply
-box.
+There is no fix button: when the reader got it wrong, reply again. The pager
+skips items whose reply is being read. Permission prompts stay options only,
+with no reply box.
 
 ## When an approval goes away
 
@@ -862,9 +852,7 @@ the agent:
   name, or the folder name for a call from outside Pane; on iPhone the line
   under the title), then its subhead, with up to three buttons carrying the
   choices' button words; a card with more choices or several questions has no
-  buttons and its text ends with "Open · 4 choices" or "Open · 4 questions". A
-  choice that needs the person's words gets no button, and the text ends with
-  "Open · n choices".
+  buttons and its text ends with "Open · 4 choices" or "Open · 4 questions".
   The headline, subhead and words are the agent's (`--headline`, `--subhead`,
   `short`) or cut down from the card, and a button word answers for its
   choice. Every card's headline is sent, a secret's included; updates

@@ -166,7 +166,6 @@ function ReplyStatusLine({ sessionId }: { sessionId: string }) {
   const status = item ? approvalStatus(item, true) : null;
   if (!item || !status) return null;
   const Icon = status.kind === 'reading' ? Loader2 : status.kind === 'taken' || status.kind === 'sent' ? Check : status.kind === 'ready-again' ? Sparkles : CircleAlert;
-  const fix = status.kind === 'taken' && !item.reply?.fixed ? { as: 'question' as const, label: 'It was a question' } : status.kind === 'asking' && !item.reply?.fixed ? { as: 'answer' as const, label: 'It was my answer' } : undefined;
   const dismiss = () => setDismissed((current) => new Set([...current, statusKey(item)]));
   return (
     <div className={cn('flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13.5px]', LINE_TONE[status.tone])} role="status" data-testid="session-approval-status" data-kind={status.kind} data-item-id={item.id}>
@@ -174,9 +173,6 @@ function ReplyStatusLine({ sessionId }: { sessionId: string }) {
         <Icon className={cn('h-3.5 w-3.5', status.kind === 'reading' && 'animate-spin')} />
       </span>
       <span className="min-w-0 flex-1 truncate">{status.text}{status.kind === 'reading' ? '…' : ''}</span>
-      {fix && (
-        <button type="button" className="shrink-0 font-medium text-interactive hover:underline" onClick={() => runNotify({ type: 'fix-reply', id: item.id, as: fix.as })} data-testid="session-approval-status-fix">{fix.label}</button>
-      )}
       {(item.state === 'waiting' || item.state === 'answered') && (
         <button type="button" className="shrink-0 font-medium text-interactive hover:underline" data-testid="session-approval-status-reopen"
           // Opens it on the right as it stands now: waiting, or answered with its Override.

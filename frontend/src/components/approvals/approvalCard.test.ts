@@ -43,14 +43,13 @@ describe('the approval card', () => {
     expect(markedQuestions(q20).every(question => question.choices.every(choice => !choice.mark))).toBe(true);
   });
 
-  it('says how a reply was taken, with its fix until it was used', () => {
+  it('says how a reply was taken', () => {
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading' } })).toEqual({ tone: 'muted', text: 'doozy-overhaul is reading your reply…' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', reader: { kind: 'autopilot', name: 'Autopilot' } } })?.text).toBe('Autopilot is reading your reply…');
     expect(replyLine({ ...q20, state: 'answered', reply: { id: 'r', text: 'only if undoable', picks: ['Yes, turn it on', 'One train'], at: 1, state: 'answer' } })).toEqual({
-      tone: 'success', text: 'Taken as your answer: Yes, turn it on · One train, with your note “only if undoable”', fix: { as: 'question', label: 'It was a question' },
+      tone: 'success', text: 'Taken as your answer: Yes, turn it on · One train, with your note “only if undoable”',
     });
-    expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', reader: { kind: 'asker', name: 'doozy-overhaul' } } })).toMatchObject({ tone: 'warning', text: 'Taken as a question: doozy-overhaul is getting more context…', fix: { as: 'answer' } });
-    expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', fixed: 'question' } })?.fix).toBeUndefined();
+    expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', reader: { kind: 'asker', name: 'doozy-overhaul' } } })).toEqual({ tone: 'warning', text: 'Taken as a question: doozy-overhaul is getting more context…' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'both', at: 1, state: 'sent', reader: { kind: 'asker', name: 'Claude' } } })).toEqual({ tone: 'success', text: 'Sent to Claude' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } })?.text).toMatch(/No agent can read replies right now/);
   });
@@ -95,12 +94,12 @@ describe('the approval card', () => {
     expect(latestReplied([reading, taken, ready], 's1', new Set())?.id).toBe('d');
   });
 
-  it('words typed with no pick go on their own, except on a prompt, an options-only question or while a reply is read (F-1)', () => {
+  it('words typed with no pick go on their own, except on a prompt or an options-only question, even while a reply is read (F-1, D-653)', () => {
     expect(canSendReply(q20, [], 'why?')).toBe(true);
     expect(canSendReply(q20, [], 'Which one is reversible?')).toBe(true);
     expect(canSendReply({ ...q20, optionsOnly: true }, [], 'why?')).toBe(false);
     expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
-    expect(canSendReply({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } }, [], 'why?')).toBe(false);
+    expect(canSendReply({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', deliveredAt: 2 } }, [], 'why?')).toBe(true);
     expect(canSendReply({ ...q20, state: 'answered' }, [], 'why?')).toBe(false);
   });
 
@@ -122,7 +121,7 @@ describe('the approval card', () => {
     // A question with no recommendation: nothing goes, and it says which.
     expect(recommendedAnswer(q20, [], '')).toEqual({ missing: [0] });
     expect(recommendedAnswer({ ...q20, ui: 'approve', questions: undefined }, [], '')).toEqual({ missing: [0] });
-    expect(recommendedAnswer({ ...single, choices: [{ label: 'Change something', recommended: true, needsText: true }, { label: 'Keep it' }] }, [], '')).toEqual({ missing: [0] });
+    expect(recommendedAnswer({ ...single, choices: [{ label: 'Change something', recommended: true, needsText: true }, { label: 'Keep it' }] }, [], '')).toEqual({ picks: ['Change something'] });
     expect(recommendedAnswer({ ...single, state: 'sent' }, [], '')).toBeNull();
   });
 

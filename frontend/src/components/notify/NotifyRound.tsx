@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, CornerDownLeft, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyCommand, type NotifyItem, type NotifySnapshot } from '../../../../shared/types/notify';
-import { needsText } from '../../../../shared/approvalReply';
 import { setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
@@ -126,11 +125,8 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   const choiceRows = !ask && !approval;
   const several = Boolean(item.questions?.length);
   const [cursor, setCursor] = useState<number | null>(null);
-  // The pick asks for words: the note box stays open, and Send waits for them.
-  const asks = needsText(item, 0, picked);
   const [noteOpen, setNoteOpen] = useState(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
-  const focusField = () => { requestAnimationFrame(() => fieldRef.current?.focus()); };
   const setSelected = (index: number) => {
     if (ask) {
       // A suggestion fills the field; ↵ sends it.
@@ -140,7 +136,6 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     const label = labels[index] ?? '';
     reply.pick(0, label);
     setCursor(null);
-    if (needsText(item, 0, label)) focusField();
   };
   const lit = choiceRows ? cursor ?? highlightOf(selected, rows) : selected;
   // The secret typed on a secret card; it is never kept.
@@ -165,10 +160,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
     }
     if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
-    if (!answer) {
-      if (asks) focusField();
-      return;
-    }
+    if (!answer) return;
     // A refused answer keeps the words; only what was sent is cleared.
     void Promise.resolve(onCommand(notifyAnswerCommand(item, answer))).then((accepted) => { if (accepted !== false) reply.clear(sent); });
   };
@@ -182,12 +174,12 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
   const sendRef = useRef(send);
   const enterRef = useRef(enter);
   const pickRecommendedRef = useRef(reply.pickRecommended);
-  const stateRef = useRef({ selected, lit, asks, setSelected, setCursor });
+  const stateRef = useRef({ selected, lit, setSelected, setCursor });
   useLayoutEffect(() => {
     sendRef.current = send;
     enterRef.current = enter;
     pickRecommendedRef.current = reply.pickRecommended;
-    stateRef.current = { selected, lit, asks, setSelected, setCursor };
+    stateRef.current = { selected, lit, setSelected, setCursor };
   });
 
   useEffect(() => {
@@ -221,8 +213,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         else sendRef.current();
         return;
       }
-      // A picked option that needs words keeps the note box open, so Tab moves on from it as usual.
-      if (event.key === 'Tab' && !ask && !lease && !stateRef.current.asks) {
+      if (event.key === 'Tab' && !ask && !lease) {
         event.preventDefault();
         setNoteOpen((open) => !open);
         return;
@@ -260,10 +251,10 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
 
   const canSend = !item.unreachable && (secret ? text.trim().length > 0 : lease ? selected >= 0 : reply.canSend);
   const action = canSend ? (secret ? 'Save securely' : `Send to ${item.source.agent}`)
-    : ask ? 'Type your answer' : asks ? 'Say what to change' : approval ? 'Press Y or N' : several ? 'Choose in Pane' : 'Pick a choice';
+    : ask ? 'Type your answer' : approval ? 'Press Y or N' : several ? 'Choose in Pane' : 'Pick a choice';
   const replyBox = (label: string, placeholder: string) => (
     <div className="px-[26px] pb-3">
-      <ReplyBox card={reply.card} box="reply" label={label} placeholder={asks ? 'What should change?' : placeholder} boxRef={fieldRef}
+      <ReplyBox card={reply.card} box="reply" label={label} placeholder={placeholder} boxRef={fieldRef}
         onSend={send} canSend={canSend} enterSends testId="notify-round-reply" />
     </div>
   );
@@ -352,7 +343,7 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
               )}
             >
               <span className="inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-md border border-border-primary font-mono text-[11px] font-medium text-text-tertiary">{row.key}</span>
-              <span className="text-text-primary">{needsText(item, 0, row.label) ? `${row.label}…` : row.label}</span>
+              <span className="text-text-primary">{row.label}</span>
               {row.detail && <span className="min-w-0 truncate text-[14px] text-text-muted">{row.detail}</span>}
               {row.recommended && <span className="ml-auto shrink-0 text-[13px] text-text-tertiary">Recommended{reply.recommended && 'picks' in reply.recommended ? ` · ${formatKeyDisplay('shift+Enter')} picks` : ''}</span>}
               {/* The return icon keeps its box on every row so selection never shifts the text. */}
@@ -361,12 +352,12 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
           ))}
         </div>
       )}
-      {!ask && !lease && (noteOpen || asks) && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
+      {!ask && !lease && noteOpen && replyBox('Note', approval ? `Reason for ${item.source.agent}, or a reply on its own` : `Add a note for ${item.source.agent}, or reply on its own`)}
 
       <div className="flex items-center gap-[22px] border-t border-border-secondary px-[26px] py-3.5 text-[13.5px] text-text-tertiary">
         <FooterKey label="Close" cap="Esc" onClick={() => onCommand({ type: 'close-round' })} />
         <FooterKey label="Skip" cap={<ArrowRight className="inline h-3 w-3" />} onClick={() => onCommand({ type: 'skip', id: item.id })} />
-        {!ask && !lease && !asks && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
+        {!ask && !lease && <FooterKey label="Note" cap="Tab" onClick={() => setNoteOpen((open) => !open)} />}
         {choiceRows && rows.length > 1 && <span className="inline-flex items-center gap-[7px]" data-testid="notify-round-jk">Move <ShortcutCap>J</ShortcutCap><ShortcutCap>K</ShortcutCap></span>}
         {secret && (
           <button type="button" onClick={() => { setText(''); onCommand(notifyAnswerCommand(item, { approved: false })); }} className="hover:text-text-primary">
