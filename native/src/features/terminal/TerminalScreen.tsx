@@ -19,6 +19,7 @@ import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { BesideColumn, KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { useDuo } from '@/features/duo/duoStore';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -203,7 +204,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   const strip = stripPanels(panelList.data ?? [], readOnly);
   // A phone shows a Session as its chat, files and approvals; its other tabs open from the header's menu.
-  const phoneSession = leading || wide ? undefined : session;
+  // So does the unfolded Duo on its side, whose thumb buttons pick between the three.
+  const duo = useDuo(state => state.active);
+  const phoneSession = leading || (wide && !duo) ? undefined : session;
   const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
   // Alone, nothing shows the Session's files, so their list isn't read.
   const filesOf = ownOnly ? undefined : session?.session.id;
@@ -221,7 +224,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const split: SplitState = { left: panel?.id ?? null, right: right?.id ?? null, focus: right && focus === 'right' ? 'right' : 'left' };
   // Decide the split from the width this screen lands at, not the wider one it is laid out at while Home's column moves.
   const landing = use(LandingWidth);
-  const fitsTwo = splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
+  // On the unfolded Duo the thumb buttons switch between the chat and its side views, so it shows one at a time.
+  const fitsTwo = !duo && splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
   // The side panel expanded to full screen draws one column, as a folded phone does. The choice is the
   // panel's, not a tab's: it holds through other tabs, approvals and screens until the person shrinks it.
   const expanded = useSidePanel(state => state.expanded);

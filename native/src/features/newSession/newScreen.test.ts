@@ -78,6 +78,8 @@ vi.mock('@/daemon/machines', () => ({
   useMachineCommand: () => (machine: unknown, channel: string, args: unknown[]) => phone.send(machine, channel, args),
   useRepeatableCommand: () => ({ send: phone.send }),
 }));
+vi.mock('@/features/machines/PaneLogo', () => ({ PaneLogo: () => null }));
+vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
 vi.mock('@/features/controller/FocusScope', () => ({ FocusScope: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
 vi.mock('@/features/machines/MachineMark', () => ({ MachineMark: () => {

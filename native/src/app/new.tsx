@@ -6,6 +6,7 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CREATE_ON_MACHINE } from '@/daemon/machines';
+import { useDuo } from '@/features/duo/duoStore';
 import { FocusScope } from '@/features/controller/FocusScope';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
@@ -63,7 +64,9 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const machine = usable.find(candidate => candidate.key === pickedKey) ?? usable.find(candidate => candidate.current) ?? usable[0];
   // What a link or button opened New on, until the person switches; their own switch is remembered, as on the desktop.
   const [openedOn, setOpenedOn] = useState(params.kind);
-  const kind = openedOn ?? newKind;
+  // On the Duo on its side New is the sidebar's New Session, Claude's new chat: no picker of Session or Pane.
+  const duo = useDuo(state => state.active);
+  const kind = duo ? 'session' : openedOn ?? newKind;
   const [pickingMachine, setPickingMachine] = useState(false);
   const [dictating, setDictating] = useState(false);
   const [pane, setPane] = useState(newPaneDraft);
@@ -130,15 +133,19 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
       <Stack.Screen options={{ gestureEnabled: newBack(page, held) === 'close' }} />
       {page === 'main' ? (
         <View key={textSize} style={styles.bar}>
-          <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={held} onPress={() => router.back()} />
-          <View style={styles.fill}>
-            <Segments<NewKind> testIDPrefix="new-kind" selected={kind} onSelect={creating || dictating ? undefined : switchKind} items={[{ id: 'session', title: 'Session' }, { id: 'pane', title: 'Pane' }]} />
-          </View>
+          {duo ? <View style={styles.fill} /> : (
+            <>
+              <BarButton testID="new-cancel" label="Close" ios="xmark" android="close" disabled={held} onPress={() => router.back()} />
+              <View style={styles.fill}>
+                <Segments<NewKind> testIDPrefix="new-kind" selected={kind} onSelect={creating || dictating ? undefined : switchKind} items={[{ id: 'session', title: 'Session' }, { id: 'pane', title: 'Pane' }]} />
+              </View>
+            </>
+          )}
           <BarButton testID="new-options" label={kind === 'session' ? 'Session options' : 'Pane options'} ios="slider.horizontal.3" android="tune" disabled={creating || dictating || !shared} onPress={() => setPage('options')} />
         </View>
       ) : null}
       {!shared ? <View style={[styles.fill, styles.none]}><Notice testID="new-no-machine" message="This phone can only watch your computers, so it can’t create anything on them." /></View> : kind === 'session' ? (
-        <NewSession {...shared} newKey={newKey} busy={creating} dictating={dictating} onDictating={setDictating} page={page} setPage={setPage}
+        <NewSession {...shared} duo={duo} newKey={newKey} busy={creating} dictating={dictating} onDictating={setDictating} page={page} setPage={setPage}
           onCreated={sessionId => created({ sessionId })} onFailed={failed}
           // With something written, New stays under a Session on this machine, so going back finds it; from another machine, the next New has it.
           onOpenRecent={sessionId => open({ sessionId }, !started)} />

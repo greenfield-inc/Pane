@@ -1,6 +1,6 @@
 import { LegendList } from '@legendapp/list/react-native';
-import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { router, useIsFocused } from 'expo-router';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -20,6 +20,7 @@ import { WorkingRing } from '../home/SessionRows';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
+import { useDuo, useSessionThumbs } from '../duo/duoStore';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
 import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
@@ -81,6 +82,14 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   // On the iPhone Duo, Back and the ••• button stack under the status column (ControlStrip).
   const strip = useControlStrip();
   const wide = useWideLayout(layout => layout.wide);
+  // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
+  const duo = useDuo(state => state.active);
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!duo || !focused) return undefined;
+    useSessionThumbs.setState({ shown: { sessionId, segment, waiting, files: !files.hidden, select: onSegment } });
+    return () => useSessionThumbs.setState(state => (state.shown?.sessionId === sessionId ? { shown: null } : state));
+  });
   const name = session?.name ?? '';
   const state = sessionHeaderState({
     live,
@@ -126,12 +135,14 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
             </Pressable>
           )}
         </View>
-        <Segments<SessionSegment>
-          testIDPrefix="session-segment"
-          selected={segment}
-          onSelect={onSegment}
-          items={[{ id: 'chat', title: 'Chat' }, ...(files.hidden ? [] : [{ id: 'files' as const, title: 'Files', count: files.files.length, counts: files.files.length === 1 ? 'file' : 'files' }]), { id: 'approvals', title: 'Approvals', count: waiting, alert: true }]}
-        />
+        {duo ? null : (
+          <Segments<SessionSegment>
+            testIDPrefix="session-segment"
+            selected={segment}
+            onSelect={onSegment}
+            items={[{ id: 'chat', title: 'Chat' }, ...(files.hidden ? [] : [{ id: 'files' as const, title: 'Files', count: files.files.length, counts: files.files.length === 1 ? 'file' : 'files' }]), { id: 'approvals', title: 'Approvals', count: waiting, alert: true }]}
+          />
+        )}
         {openTab ? (
           <View testID="session-open-tab" accessible accessibilityRole="header" accessibilityLabel={`${openTab.title}, ${TAB_TYPES[openTab.type].label}`} style={styles.openTab}>
             <Icon {...tabIcon(openTab)} size={15} color={colors.textSecondary} />

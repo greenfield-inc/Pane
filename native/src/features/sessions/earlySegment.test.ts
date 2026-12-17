@@ -41,6 +41,7 @@ vi.mock('@legendapp/list/react-native', () => ({ LegendList: () => null }));
 vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve() }));
 vi.mock('expo-router', () => ({
   router: {},
+  useIsFocused: () => true,
   useLocalSearchParams: () => phone.params,
   useNavigation: () => ({ setParams: (params: Partial<Params>) => { phone.params = { ...phone.params, ...params }; phone.redraw(); } }),
 }));

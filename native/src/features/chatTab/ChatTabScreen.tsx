@@ -31,6 +31,7 @@ import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { UndoFrame } from '../approvals/undoInView';
+import { useDuo } from '../duo/duoStore';
 
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
@@ -125,6 +126,10 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** The picked references tinted in the box, for exactly this text; undefined until the draft is first edited or restored. */
   const [marked, setMarked] = useState<{ text: string; marks: readonly ComposerMark[] }>();
   const [caret, setCaret] = useState<number>();
+  // On the unfolded Duo on its side the composer floats over the chat with no band behind it (round 3):
+  // the conversation runs to the screen's bottom and keeps its last message clear of the box.
+  const floats = useDuo(state => state.active);
+  const [dockHeight, setDockHeight] = useState(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
@@ -414,7 +419,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
             : body === 'loading' ? null : <UndoFrame style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
-            contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            contentContainerStyle={[styles.rows, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
@@ -426,10 +431,10 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             ListFooterComponent={footer}
             renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></UndoFrame>}
           {/* In a strip of its own under the conversation, so it never covers a message. */}
-          {away && body === 'messages' ? <View style={styles.latest}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
+          {away && body === 'messages' ? <View style={[styles.latest, floats ? { marginBottom: dockHeight } : null]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
-      {readOnly ? null : <View style={styles.dock}>
+      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => setDockHeight(event.nativeEvent.layout.height) : undefined}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, false)} />
@@ -485,5 +490,6 @@ const styles = StyleSheet.create({
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },
   dock: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6, gap: 8 },
+  floating: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 16 },
   inline: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });
