@@ -69,9 +69,16 @@ import {
   type ProbeOutcome,
 } from './connectionChecks';
 
-/** What a window is told when it must restore: `repeat` only when set, as older windows never read it. */
-function resyncPayload(restore: { id: number; hostChanged: boolean; repeat: boolean }): { hostChanged: boolean; restoreId: number; repeat?: true } {
-  return restore.repeat ? { hostChanged: restore.hostChanged, restoreId: restore.id, repeat: true } : { hostChanged: restore.hostChanged, restoreId: restore.id };
+/**
+ * What a window is told when it must restore: a host restore names the machine, so the window
+ * draws what it kept of it before reading its config (D-658); `repeat` only when set.
+ */
+interface ResyncPayload { hostChanged: boolean; restoreId: number; machineId?: string; repeat?: true }
+function resyncPayload(restore: { id: number; hostChanged: boolean; repeat: boolean; machineId: string }): ResyncPayload {
+  const payload: ResyncPayload = { hostChanged: restore.hostChanged, restoreId: restore.id };
+  if (restore.hostChanged) payload.machineId = restore.machineId;
+  if (restore.repeat) payload.repeat = true;
+  return payload;
 }
 
 interface RemoteConnectionStateMetadata {
@@ -1473,7 +1480,7 @@ export class RemotePaneClientController extends EventEmitter {
   private rendererIds: () => number[] = () => [];
   private restoreSequence = 0;
   private pendingRestore: {
-    id: number; hostChanged: boolean; repeat: boolean; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
+    id: number; hostChanged: boolean; repeat: boolean; machineId: string; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
   } | null = null;
   /** The host the windows were last told to clear what they held for; none once they show this computer again (D-658). */
   private renderersResetFor: string | null = null;
@@ -1902,9 +1909,9 @@ export class RemotePaneClientController extends EventEmitter {
     const id = ++this.restoreSequence;
     const waiting = new Set(this.rendererIds());
     const result = waiting.size ? new Promise<void>((resolve, reject) => {
-      this.pendingRestore = { id, hostChanged, repeat, waiting, resolve, reject };
+      this.pendingRestore = { id, hostChanged, repeat, machineId: profileId, waiting, resolve, reject };
     }) : Promise.resolve();
-    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload({ id, hostChanged, repeat }));
+    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload({ id, hostChanged, repeat, machineId: profileId }));
     return result;
   }
 

@@ -5,6 +5,7 @@ import { usePanelStore } from '../stores/panelStore';
 import { useConfigStore } from '../stores/configStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { showSessionViewsOf } from '../stores/sessionViewCache';
 import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayoutStore';
 import { panelApi } from '../services/panelApi';
 import { openPaneTarget } from '../components/terminal/openPaneLink';
@@ -65,7 +66,7 @@ function restorePhases() {
   };
 }
 
-async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void, repeat = false): Promise<void> {
+async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void, repeat = false, machineId?: string): Promise<void> {
   if (!ownsRuntime()) return;
   // A repeat restores the same host again: what the window holds is already that host's, so it stays on screen (D-658).
   if (hostChanged && !repeat) {
@@ -74,9 +75,12 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     noteWindowHostReset();
     // Invalidate outgoing Session requests and tile memory before any host read.
     useOrchestrationSessionStore.getState().invalidateHost();
-    // A press on one of this host's Sessions waits for its list (T-128, T-132): read it now, beside
-    // the rest of the restore, so the pressed Session opens a round trip sooner.
-    if (useOrchestrationSessionStore.getState().landingArmed()) void useOrchestrationSessionStore.getState().refresh().catch(() => undefined);
+    // The window has been on this machine before: its Sessions as last shown are drawn now (D-658).
+    if (machineId !== undefined) showSessionViewsOf(machineId);
+    const kept = machineId !== undefined && useOrchestrationSessionStore.getState().showKeptList();
+    // A press on one of this host's Sessions waits for its list (T-128, T-132), and a kept list is
+    // replaced by the host's: read it now, beside the rest of the restore.
+    if (kept || useOrchestrationSessionStore.getState().landingArmed()) void useOrchestrationSessionStore.getState().refresh().catch(() => undefined);
     useSessionStore.getState().invalidateHost();
     usePanelStore.setState({ panels: {}, activePanels: {}, layouts: {}, focusedGroupIds: {}, activationRequests: {},
       agentStatus: {}, agentStatusSession: {}, agentStatusReason: {}, agentStatusSnapshotVersion: 0, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {} });
@@ -100,11 +104,6 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
   await useConfigStore.getState().fetchConfig(ownsRuntime);
   lap('config');
   if (!ownsRuntime()) return;
-  // The window has been on this machine before: its Sessions as last shown are drawn now, and the
-  // host's list read beside the rest of the restore replaces them (D-658).
-  if (hostChanged && !repeat && useOrchestrationSessionStore.getState().showKeptList()) {
-    void useOrchestrationSessionStore.getState().refresh().catch(() => undefined);
-  }
   // The to-dos are the host's too, and the incoming one may not say it changed (T-37): read them now.
   if (hostChanged) void switchTodosHost();
 
@@ -172,7 +171,7 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
   lap('overview');
 }
 
-async function resyncRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void, repeat = false): Promise<void> {
+async function resyncRemoteRuntimeState(loadSessions: (sessions: Session[]) => void, hostChanged: boolean, ownsRuntime: () => boolean, lap: (phase: string) => void, repeat = false, machineId?: string): Promise<void> {
   if (!hostChanged) {
     await reloadRemoteRuntimeState(loadSessions, false, ownsRuntime, lap);
     return;
@@ -180,7 +179,7 @@ async function resyncRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
   // A switch clears the outgoing host's selection before restoring the incoming
   // host's; don't let those intermediate states be remembered as either one's.
   try {
-    await withHostNavigationWritesPaused(() => reloadRemoteRuntimeState(loadSessions, true, ownsRuntime, lap, repeat));
+    await withHostNavigationWritesPaused(() => reloadRemoteRuntimeState(loadSessions, true, ownsRuntime, lap, repeat, machineId));
   } finally {
     // The Session a press landed on stays held a moment longer, then the layout may pick again.
     useOrchestrationSessionStore.getState().settleLanding();
@@ -624,7 +623,7 @@ export function useIPCEvents() {
       unsubscribeFunctions.push(unsubscribeSpotlightTamper);
     }
 
-    const unsubscribeRemoteResync = window.electronAPI.events.onRemoteDaemonResyncRequested?.(({ hostChanged, restoreId, repeat }) => {
+    const unsubscribeRemoteResync = window.electronAPI.events.onRemoteDaemonResyncRequested?.(({ hostChanged, restoreId, repeat, machineId }) => {
       const generation = ++runtimeGeneration;
       const ownsRuntime = () => !disposed && generation === runtimeGeneration;
       // Destroy outgoing guests before async resync. Hosts can share panel IDs,
@@ -636,7 +635,7 @@ export function useIPCEvents() {
       const { lap, phases } = restorePhases();
       void (async () => {
         try {
-          await resyncRemoteRuntimeState(loadSessions, hostChanged, ownsRuntime, lap, repeat);
+          await resyncRemoteRuntimeState(loadSessions, hostChanged, ownsRuntime, lap, repeat, machineId);
           if (hostChanged && ownsRuntime()) window.dispatchEvent(new Event(HOST_RESTORED_EVENT));
           if (ownsRuntime()) await restoreRemoteTerminals();
           lap('terminals');

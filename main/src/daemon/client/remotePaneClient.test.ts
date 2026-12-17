@@ -1020,13 +1020,13 @@ describe('RemotePaneClientController', () => {
     activeServers.push(server);
     const config = createDefaultRemoteDaemonConfig();
     const controller = createController();
-    const restores: Array<{ hostChanged: boolean; restoreId: number; repeat?: boolean }> = [];
+    const restores: Array<{ hostChanged: boolean; restoreId: number; machineId?: string; repeat?: boolean }> = [];
     controller.initialize({
       configManager: createConfigManagerStub(config),
       rendererIds: () => [10],
       rendererEventSink: { send(channel, payload) {
         if (channel === 'remote-daemon:resync-required') {
-          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, repeat: boundary.optional(boundary.boolean) })));
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, machineId: boundary.optional(boundary.string), repeat: boundary.optional(boundary.boolean) })));
         }
       } },
     });
@@ -1034,12 +1034,12 @@ describe('RemotePaneClientController', () => {
     await controller.activateProfile({ id: 'repeat', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' });
     controller.commitActivation();
     await waitFor(() => restores.length === 1);
-    expect(restores[0]).toEqual({ hostChanged: true, restoreId: restores[0].restoreId });
+    expect(restores[0]).toEqual({ hostChanged: true, restoreId: restores[0].restoreId, machineId: 'repeat' });
 
     // The host says ready again before the window finished restoring it.
     server.closeEventStream();
     await waitFor(() => restores.length === 2, 3_000);
-    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId, repeat: true });
+    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId, machineId: 'repeat', repeat: true });
 
     controller.acknowledgeRestore(10, restores[1].restoreId);
     await waitFor(() => controller.getConnectionState().status === 'connected');
@@ -1054,7 +1054,7 @@ describe('RemotePaneClientController', () => {
     await controller.activateProfile({ id: 'repeat', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' });
     controller.commitActivation();
     await waitFor(() => restores.length === 4);
-    expect(restores[3]).toEqual({ hostChanged: true, restoreId: restores[3].restoreId });
+    expect(restores[3]).toEqual({ hostChanged: true, restoreId: restores[3].restoreId, machineId: 'repeat' });
     await controller.switchToLocalMode();
   });
 
@@ -1062,13 +1062,13 @@ describe('RemotePaneClientController', () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);
     const controller = createController();
-    const restores: Array<{ hostChanged: boolean; restoreId: number; repeat?: boolean }> = [];
+    const restores: Array<{ hostChanged: boolean; restoreId: number; machineId?: string; repeat?: boolean }> = [];
     controller.initialize({
       configManager: createConfigManagerStub(createDefaultRemoteDaemonConfig()),
       rendererIds: () => [10],
       rendererEventSink: { send(channel, payload) {
         if (channel === 'remote-daemon:resync-required') {
-          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, repeat: boundary.optional(boundary.boolean) })));
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, machineId: boundary.optional(boundary.string), repeat: boundary.optional(boundary.boolean) })));
         }
       } },
     });
@@ -1087,7 +1087,7 @@ describe('RemotePaneClientController', () => {
     expect(controller.getConnectionState()).toMatchObject({ mode: 'local' });
     controller.commitActivation();
     await waitFor(() => restores.length === 2);
-    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId });
+    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId, machineId: 'kept' });
     expect(controller.getConnectionState()).toMatchObject({ mode: 'remote', status: 'connected', activeProfileId: 'kept' });
     expect(server.getEventRequestCount()).toBe(dials);
     controller.acknowledgeRestore(10, restores[1].restoreId);

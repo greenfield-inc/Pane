@@ -252,6 +252,11 @@ function showMachine(machineId: string): void {
   useSessionViewCache.setState({ entries: { ...entries, ...current } });
 }
 
+/** A host restore names the machine it is for before the window's config does: its views are held again now (D-658). */
+export function showSessionViewsOf(machineId: string): void {
+  showMachine(machineId);
+}
+
 function followConfig(config: ReturnType<typeof useConfigStore.getState>['config']): void {
   if (config && config !== configAtSwitch) showMachine(machineOf(config));
 }
