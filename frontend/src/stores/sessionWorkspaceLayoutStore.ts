@@ -52,6 +52,8 @@ interface SessionWorkspaceLayoutState {
 
 /** Each host's layout as the window last showed it (null for this computer), drawn at once when the window comes back (D-658). */
 const keptLayouts = new Map<string | null, SessionWorkspaceLayout>();
+/** A kept layout on screen only until the host's own read lands: never the base that read keeps. */
+let keptShown: SessionWorkspaceLayout | null = null;
 
 function activeHostId(): HostId {
   const config = useConfigStore.getState().config;
@@ -134,8 +136,8 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
     // Shown as last left while the host's stored layout is read; the read below replaces it.
     const kept = keptLayouts.get(hostId);
     if (!current.layout && kept) {
-      const shown = reconcileSessionWorkspaceLayout(kept, liveSessionIds).layout;
-      if (shown) set({ layout: shown });
+      keptShown = reconcileSessionWorkspaceLayout(kept, liveSessionIds).layout;
+      if (keptShown) set({ layout: keptShown });
     }
 
     const generation = ++hydrateGeneration;
@@ -143,7 +145,9 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
     if (generation !== hydrateGeneration || activeHostId() !== hostId) return null;
 
     // A stored layout wins; failing that, keep whatever is already on screen.
-    const base = stored ?? get().layout;
+    const onScreen = get().layout;
+    const base = stored ?? (onScreen === keptShown ? null : onScreen);
+    keptShown = null;
     const reconciled = base ? reconcileSessionWorkspaceLayout(base, liveSessionIds).layout : null;
 
     if (stored && !reconciled) {
@@ -197,6 +201,8 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
 
   showKept: (hostId) => {
     const kept = keptLayouts.get(hostId);
-    if (kept && !get().layout) set({ layout: kept });
+    if (!kept || get().layout) return;
+    keptShown = kept;
+    set({ layout: kept });
   },
 }));
