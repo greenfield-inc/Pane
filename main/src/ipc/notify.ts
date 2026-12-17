@@ -1,6 +1,7 @@
 import { ChatTabNotifyBridge } from '../services/chatTabs/notifyBridge';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -793,6 +794,7 @@ function startChatTabPrompts(notify: NotifyService, services: NotifyServices): v
     enabled: () => configManager.getConfig().answerPromptsFromPane !== false,
     answerPermission: (panelId, requestId, optionId) => getChatTabManager().answerPermission(panelId, requestId, optionId),
     answerQuestion: (panelId, questionId, answer) => getChatTabManager().answerQuestion(panelId, questionId, answer),
+    sendMessage: (panelId, text) => { getChatTabManager().send(panelId, { operationId: randomUUID(), text }); },
   });
   setChatTabNotify(bridge);
   app.on('will-quit', () => setChatTabNotify(undefined));
