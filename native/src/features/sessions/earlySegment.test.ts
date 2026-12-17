@@ -100,6 +100,7 @@ vi.mock('@/features/layout/BesideColumn', () => ({
   KeepsSidebar: ({ children }: { children: ReactNode }) => children,
   ScrollRest: ({ children }: { children: ReactNode }) => children,
   BesideColumn: ({ children }: { children: ReactNode }) => children,
+  BesideClock: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('@/features/layout/ClockGlass', () => ({ ClockGlass: () => null }));
 vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));

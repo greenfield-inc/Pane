@@ -51,6 +51,15 @@ export function useClearOfColumn(): number {
   return kept ? 0 : column;
 }
 
+/**
+ * Keeps what it holds clear of the column on a full-width screen: a bar or note with a button at its
+ * right end (Retry now, Try again) that would otherwise sit under the clock, where iOS takes the tap.
+ */
+export function BesideClock({ children }: { children: ReactNode }) {
+  const clear = useClearOfColumn();
+  return <View style={clear > 0 ? { paddingRight: clear } : null}>{children}</View>;
+}
+
 /** `keeps` off: a full-width screen, whose rows near the top step aside themselves (`BesideColumn`). */
 export function KeepsSidebar({ keeps = true, children }: { keeps?: boolean; children: ReactNode }) {
   const kept = useSidebarInset() !== null;

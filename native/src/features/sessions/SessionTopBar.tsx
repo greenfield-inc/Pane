@@ -22,7 +22,7 @@ import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
 import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
-import { useSidebarInset } from '../layout/BesideColumn';
+import { BesideClock, useSidebarInset } from '../layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
 import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
@@ -198,7 +198,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
       >
         {showsBack && !folded ? <StripBack testID="terminal-back" label={name ? `Back from ${name}` : 'Back'} onPress={goBack} /> : null}
       </ControlStrip>
-      <ConnectionBar notice={notice} onRetry={retry} />
+      <BesideClock><ConnectionBar notice={notice} onRetry={retry} /></BesideClock>
     </>
   );
 }

@@ -17,7 +17,7 @@ import { useControllerActions } from '@/features/controller/useControllerActions
 import { useFocusList } from '@/features/controller/useFocusList';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { badgeText } from '@/features/duo/ThumbRail';
-import { BesideColumn, ScrollRest, useFolded, useScrolledBy, useSidebarInset } from '@/features/layout/BesideColumn';
+import { BesideClock, BesideColumn, ScrollRest, useFolded, useScrolledBy, useSidebarInset } from '@/features/layout/BesideColumn';
 import { ClockGlass } from '@/features/layout/ClockGlass';
 import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
 import { STRIP_CLEARANCE } from '@/features/layout/statusColumn';
@@ -226,6 +226,7 @@ export function HomeScreen() {
       <HomeTitle />
       {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
       </>}
+      <BesideClock>
       <ConnectionBar notice={bar} onRetry={retry} />
       {offline.length > 0 && !bar && none !== 'unreachable' ? (
         <OfflineNote testID="home-offline" {...offlineWords(offline, now)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} retry={{ label: `Retry ${offline.map(feed => feed.name).join(' and ')}`, onPress: () => offline.forEach(feed => feed.retry()) }} />
@@ -235,6 +236,7 @@ export function HomeScreen() {
           <Notice testID={`home-read-error-${feed.name}`} danger message={`${feed.name}: ${feed.error ?? 'Couldn’t read its Sessions.'}`} action={{ title: 'Try again', onPress: feed.retry }} />
         </View>
       ))}
+      </BesideClock>
       <SkeletonSwap loading={loading} skeleton={<SessionRowsSkeleton />} style={styles.fill}>
         <FocusListContext value={focusList}>
           <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>

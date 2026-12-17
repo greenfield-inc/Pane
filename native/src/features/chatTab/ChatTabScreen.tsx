@@ -32,7 +32,7 @@ import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { UndoFrame } from '../approvals/undoInView';
 import { useDuo } from '../duo/duoStore';
-import { useFolded, useSidebarInset } from '../layout/BesideColumn';
+import { useClearOfColumn } from '../layout/BesideColumn';
 import { STRIP_CLEARANCE } from '../layout/statusColumn';
 
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
@@ -131,8 +131,10 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   // On the unfolded Duo on its side the composer floats over the chat with no band behind it (round 3):
   // the conversation runs to the screen's bottom and keeps its last message clear of the box.
   // On the folded Duo it floats as well, stopping at the status column, and the last message clears the column's buttons.
-  const folded = useFolded();
-  const besideColumn = useSidebarInset();
+  // A screen that already keeps the column (a Pane, Autopilot) has nothing more to clear.
+  const clear = useClearOfColumn();
+  const folded = clear > 0;
+  const besideColumn = folded ? { paddingRight: clear } : null;
   const floats = useDuo(state => state.active) || folded;
   const [dockHeight, setDockHeight] = useState(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
