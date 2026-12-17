@@ -3378,6 +3378,37 @@ describe('OrchestrationSessionManager', () => {
     }
   });
 
+  it('reports a chat Session as awake once a message wakes its chat, though auto-pause also paused the shell beside it', async () => {
+    const fixture = createFixture();
+    fixture.manager.attachChatTabs({ ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' });
+    Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: true });
+    try {
+      const created = await fixture.manager.create({ name: 'Woken chat', agent: 'claude' });
+      await panelManager.createPanel({ sessionId: created.session.internalSessionId, type: 'terminal', title: 'Shell', activate: false });
+      const pane = fixture.sessions.get(created.session.internalSessionId);
+      const state = decodeChatPanelState(panelManager.getPanel(created.panel.id)?.state.customState);
+      if (!pane || !state) throw new Error('The Session has no Pane or chat state');
+      const find = (result: { sessions: OrchestrationSessionRecord[] }) => result.sessions.find(session => session.id === created.session.id);
+
+      // Auto-pause paused the shell and the chat together.
+      const mark = { at: '2026-12-16T20:00:00.000Z', by: 'auto' as const };
+      pane.paused = mark;
+      panelManager.commitChatTab(created.panel.id, { ...state, paused: mark });
+      expect(find(await fixture.manager.list())?.paused).toEqual(mark);
+
+      // A message woke the chat: its start cleared the chat's mark; the shell stays paused.
+      panelManager.commitChatTab(created.panel.id, { ...state, paused: undefined, resumedAt: '2026-12-16T21:00:00.000Z' });
+      expect(find(await fixture.manager.list())?.paused).toBeUndefined();
+
+      // Pausing the Session again afterwards reads as paused once more.
+      const again = { at: '2026-12-16T22:00:00.000Z', by: 'manual' as const };
+      pane.paused = again;
+      expect(find(await fixture.manager.list())?.paused).toEqual(again);
+    } finally {
+      Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
+    }
+  });
+
   it('reports when a Session was last opened: selecting it views its chat Pane', async () => {
     const fixture = createFixture();
     const created = await fixture.manager.create({ name: 'Opened work' });
