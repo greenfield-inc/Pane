@@ -69,6 +69,11 @@ import {
   type ProbeOutcome,
 } from './connectionChecks';
 
+/** What a window is told when it must restore: `repeat` only when set, as older windows never read it. */
+function resyncPayload(restore: { id: number; hostChanged: boolean; repeat: boolean }): { hostChanged: boolean; restoreId: number; repeat?: true } {
+  return restore.repeat ? { hostChanged: restore.hostChanged, restoreId: restore.id, repeat: true } : { hostChanged: restore.hostChanged, restoreId: restore.id };
+}
+
 interface RemoteConnectionStateMetadata {
   lastSeenAt?: string | null;
   /** The host's Pane version from its ready event; absent before ready and from older hosts. */
@@ -1466,8 +1471,10 @@ export class RemotePaneClientController extends EventEmitter {
   private rendererIds: () => number[] = () => [];
   private restoreSequence = 0;
   private pendingRestore: {
-    id: number; hostChanged: boolean; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
+    id: number; hostChanged: boolean; repeat: boolean; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
   } | null = null;
+  /** The host the windows were last told to clear what they held for; none once they show this computer again (D-658). */
+  private renderersResetFor: string | null = null;
   private activationCommitted: (() => void) | null = null;
   private connectionGeneration = 0;
   /** Mirrors the active host's forwarded ports onto this machine's loopback. */
@@ -1873,17 +1880,22 @@ export class RemotePaneClientController extends EventEmitter {
   rendererReady(rendererId: number): void {
     const pending = this.pendingRestore;
     if (!pending?.waiting.has(rendererId)) return;
-    this.rendererEventSink.send('remote-daemon:resync-required', { hostChanged: pending.hostChanged, restoreId: pending.id });
+    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload(pending));
   }
 
-  private restoreRenderers(hostChanged: boolean): Promise<void> {
+  private restoreRenderers(hostChanged: boolean, profileId: string): Promise<void> {
     this.pendingRestore?.reject(new Error('Restoration superseded'));
+    // A host restore again for the host the windows were already told to clear for (one that did
+    // not finish, then a reconnect) repeats it: what they hold is that host's, and clearing it
+    // again would blank the Session on screen (D-658).
+    const repeat = hostChanged && this.renderersResetFor === profileId;
+    if (hostChanged) this.renderersResetFor = profileId;
     const id = ++this.restoreSequence;
     const waiting = new Set(this.rendererIds());
     const result = waiting.size ? new Promise<void>((resolve, reject) => {
-      this.pendingRestore = { id, hostChanged, waiting, resolve, reject };
+      this.pendingRestore = { id, hostChanged, repeat, waiting, resolve, reject };
     }) : Promise.resolve();
-    this.rendererEventSink.send('remote-daemon:resync-required', { hostChanged, restoreId: id });
+    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload({ id, hostChanged, repeat }));
     return result;
   }
 
@@ -2232,7 +2244,7 @@ export class RemotePaneClientController extends EventEmitter {
         await promotion;
         if (this.activeClient !== client) return;
         this.emit('resync');
-        await this.restoreRenderers(hostChanged);
+        await this.restoreRenderers(hostChanged, client.profile.id);
         hostChanged = false;
         void this.refreshTunnelledPorts(client);
       },
@@ -2446,6 +2458,7 @@ export class RemotePaneClientController extends EventEmitter {
     this.settleActivation();
     this.pendingRestore?.reject(new Error('Connection changed'));
     this.pendingRestore = null;
+    this.renderersResetFor = null;
     const client = this.activeClient;
     this.activeClient = null;
     const tunnel = this.portTunnel;
