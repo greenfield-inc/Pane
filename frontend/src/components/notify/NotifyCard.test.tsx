@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { NotifyItem, NotifyLeaseTarget } from '../../../../shared/types/notify';
 import { NotifyCard, type NotifyCardProps } from './NotifyCard';
@@ -154,7 +155,7 @@ describe('NotifyCard', () => {
 
   it('opens a pop-up card with details shown when the person last left them shown', () => {
     const choiceCard = text(render({ ...base, ui: 'options', title: 'Which store?', choices: [{ label: 'Postgres' }] }, { showDetails: true }));
-    expect(choiceCard).toContain('1 – 9 picks · ⌘↩ sends');
+    expect(choiceCard).toContain(`1 – 9 picks · ${formatKeyDisplay('mod+Enter')} sends`);
     expect(choiceCard).toContain('Hide details');
     const approval = text(render({ ...base, ui: 'approve', title: 'Deploy?', detail: 'fly deploy --app web' }, { showDetails: true }));
     expect(approval).toContain('fly deploy --app web');
