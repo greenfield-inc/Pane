@@ -39,11 +39,11 @@ describe('several questions', () => {
     expect(replied.map(question => question.answered)).toEqual([true, true]);
     expect(sendLabel(replied)).toEqual({ title: 'Send reply', ready: true });
     expect(draftAnswer(several, [], { text: 'Not yet' })).toEqual({ picks: ['', ''], text: 'Not yet' });
-    expect(sendLabel(placedQuestions(several, [], own('At most 3')))).toMatchObject({ ready: true });
+    expect(sendLabel(placedQuestions(several, [], own('At most 3')))).toEqual({ title: 'Send answer', ready: true });
     expect(draftAnswer(several, [], own('At most 3'))).toEqual({ picks: ['', ''], text: 'Previews → At most 3' });
     // A pick on one question and words on the reply: both go, the other question left open.
     expect(draftAnswer(several, ['Message'], { text: 'Not yet' })).toEqual({ picks: ['Message', ''], text: 'Not yet' });
-    expect(sendLabel(placedQuestions(several, ['Message'], { text: 'Not yet' }))).toEqual({ title: 'Send 2 answers', ready: true });
+    expect(sendLabel(placedQuestions(several, ['Message'], { text: 'Not yet' }))).toEqual({ title: 'Send answer', ready: true });
   });
 
   it('puts a pick in front of own words, which are kept behind it', () => {

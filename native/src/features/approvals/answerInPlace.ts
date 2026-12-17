@@ -229,8 +229,10 @@ export function sendLabel(questions: readonly Pick<PlacedQuestion, 'answered' | 
   const answered = questions.filter(question => question.answered).length;
   const ready = answered === questions.length && questions.length > 0;
   if (!ready && questions.length > 1) return { title: `${answered} of ${questions.length} answered`, ready };
-  if (questions.length > 1 && questions.every(question => question.byReply)) return { title: 'Send reply', ready };
-  return { title: questions.length > 1 ? `Send ${questions.length} answers` : 'Send answer', ready };
+  // Questions answered only by words typed elsewhere aren't answers of their own.
+  const own = questions.filter(question => !question.byReply).length;
+  if (questions.length > 1 && own === 0) return { title: 'Send reply', ready };
+  return { title: own > 1 ? `Send ${own} answers` : 'Send answer', ready };
 }
 
 /** The first question still open, and what a tap on an unfinished Send reads out. Null once every question is answered. */
