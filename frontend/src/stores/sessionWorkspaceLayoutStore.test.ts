@@ -227,4 +227,23 @@ describe('a host the window comes back to (D-658)', () => {
     const hydrated = await hydrating;
     expect(hydrated && tree.tiledSessionIds(hydrated.root)).toEqual(['s2', 's1']);
   });
+
+  it('draws the kept layout when a restore names the host, before anything is read', async () => {
+    const { store, tree, setHost } = await loadStore();
+    storedLayouts.set('host-a', tiled(['s1', 's2']));
+    setHost('host-a');
+    await store.getState().hydrate(['s1', 's2'], 's1');
+    store.getState().reset();
+    setHost(null);
+    await store.getState().hydrate(['l1'], 'l1');
+
+    store.getState().reset();
+    store.getState().showKept('host-a');
+    const shown = store.getState().layout;
+    expect(shown && tree.tiledSessionIds(shown.root)).toEqual(['s1', 's2']);
+    // A host never shown has nothing kept.
+    store.getState().reset();
+    store.getState().showKept('host-b');
+    expect(store.getState().layout).toBeNull();
+  });
 });

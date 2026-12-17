@@ -46,6 +46,8 @@ interface SessionWorkspaceLayoutState {
   reconcile: (liveSessionIds: readonly string[], fallbackSessionId?: string) => void;
   /** Forget everything, for a host switch or a sign-out. */
   reset: () => void;
+  /** A host restore names the host before its config is read: its layout as last shown is drawn now, and hydrate replaces it (D-658). */
+  showKept: (hostId: string | null) => void;
 }
 
 /** Each host's layout as the window last showed it (null for this computer), drawn at once when the window comes back (D-658). */
@@ -191,5 +193,10 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
     hydrateGeneration += 1;
     cancelPendingWrite();
     set({ layout: null, hostId: undefined, loaded: false });
+  },
+
+  showKept: (hostId) => {
+    const kept = keptLayouts.get(hostId);
+    if (kept && !get().layout) set({ layout: kept });
   },
 }));
