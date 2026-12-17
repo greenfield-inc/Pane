@@ -23,8 +23,10 @@ import { noteFirstMessage } from '../chatTab/firstMessage';
 import { pickChatImages, type PickedChatImages } from '../chatTab/pickChatImages';
 import { Focusable } from '../controller/Focusable';
 import { rowTime } from '../home/homeSessions';
+import { useKeyboardVisible } from '../layout/useKeyboardVisible';
 import { useMachinePrefs } from '../machines/machinePrefs';
 import type { Machine } from '../machines/machines';
+import { PaneLogo } from '../machines/PaneLogo';
 import { Notice } from '../panes/PaneKit';
 import { chatImagesFrom } from '../receive/received';
 import { sessionsUnavailable, sessionViewArgs } from '../sessions/hooks';
@@ -58,10 +60,12 @@ export interface NewSessionProps {
   onCreated: (sessionId: string) => void;
   onFailed: (message: string) => void;
   onOpenRecent: (sessionId: string) => void;
+  /** The unfolded Duo on its side: New looks like Claude's new chat, a mark, a greeting and one box. */
+  duo?: boolean;
 }
 
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
-export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent }: NewSessionProps) {
+export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, duo = false }: NewSessionProps) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
   const { profile } = machine;
@@ -71,6 +75,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const { session: draft, patchSession: patch, sendAsked, sendTaken, dictated, began, sent } = drafts;
   const [sheet, setSheet] = useState<'to' | 'launch' | 'runtime' | null>(null);
   const [imageProblem, setImageProblem] = useState<string>();
+  const keyboard = useKeyboardVisible();
 
   const sessions = useMachineQuery<OrchestrationSessionListResult>(profile, 'orchestration-sessions:list', [], { retry: false });
   const affordances = useMachineQuery<RemotePwaAffordances>(profile, 'remote:pwa-affordances', [], { staleTime: 5 * 60_000 });
@@ -211,15 +216,17 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const recents = recentSessions(sessions.data?.sessions ?? []);
   const problem = shownProblem(drafts, machine.key) ?? imageProblem;
   const holding = busy || dictating;
+  const picks = (
+    <>
+      <MachineChip machine={machine} disabled={holding} onPress={onPickMachine} />
+      <PickChip testID="new-session-to" label="Start with" name={to?.label ?? 'Pick an agent'} disabled={holding} onPress={() => setSheet('to')}
+        leading={<ProfileAvatar profileRef={to?.profileRef} agent={to?.agent} title={to?.profileRef ? to.label : undefined} picture={profilePicture(pictures, to?.profileRef)} size={24} />} />
+    </>
+  );
   return (
     <>
-      <NewLayout testID="new-session-sheet" held={dictating} alert={problem ?? blockAlert(machine, block)} picks={(
-        <>
-          <PickChip testID="new-session-to" label="Start with" name={to?.label ?? 'Pick an agent'} disabled={holding} onPress={() => setSheet('to')}
-            leading={<ProfileAvatar profileRef={to?.profileRef} agent={to?.agent} title={to?.profileRef ? to.label : undefined} picture={profilePicture(pictures, to?.profileRef)} size={24} />} />
-          <MachineChip machine={machine} disabled={holding} onPress={onPickMachine} />
-        </>
-      )} notes={[
+      {/* On the Duo the picks join the box while the keyboard is up, and the greeting moves to the top. */}
+      <NewLayout testID="new-session-sheet" held={dictating} alert={problem ?? blockAlert(machine, block)} picks={duo ? null : picks} notes={[
         problem ? <NewNote key="problem" danger message={problem} /> : null,
         profilesFailed && !block ? <NewNote key="profiles" info testID="new-profiles-failed" message={profilesFailed} action={{ title: 'Try again', onPress: () => void profiles.refetch() }} /> : null,
         block ? <BlockedNote key="blocked" block={block} onRetry={onRetry} /> : blocked ? <NewNote key="waiting" message={blocked} /> : null,
@@ -233,10 +240,15 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
           pinned={pinned} onPinned={next => patch({ pinned: next })}
           model={profileModel ? modelDisplayName(profileModel) : undefined}
           onModel={() => showToast({ message: `${agentLabel(to?.agent ?? '')} starts with ${modelDisplayName(profileModel ?? '')}. Change it in the Session’s chat once it opens.` })}
-          busy={busy} blocked={!!blocked || !to} onSubmit={submit} />
+          busy={busy} blocked={!!blocked || !to} onSubmit={submit} chips={duo && keyboard ? picks : undefined} />
       )}>
-        <Greeting>What should we work on?</Greeting>
-        {recents.length > 0 ? (
+        {duo ? (
+          <View testID="new-duo-hello" style={[styles.hello, keyboard ? styles.helloUp : null]}>
+            <PaneLogo size={keyboard ? 38 : 46} />
+            <Text variant="largeTitle" accessibilityRole="header" style={styles.greet}>{greeting(new Date())}</Text>
+          </View>
+        ) : <Greeting>What should we work on?</Greeting>}
+        {duo ? null : recents.length > 0 ? (
           <>
             <Text variant="sectionLabel" tone="muted" accessibilityRole="header" style={styles.recentLabel}>Recent Sessions</Text>
             {recents.map(session => <RecentRow key={session.id} session={session} picture={profilePicture(pictures, session.agentProfile?.ref)} disabled={holding} onPress={() => onOpenRecent(session.id)} />)}
@@ -261,6 +273,12 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
 }
 
 const GROUPS = { agents: 'Agents', profiles: 'Profiles', other: 'Other agents' } as const;
+
+/** Claude's new chat greets by the time of day. */
+function greeting(now: Date): string {
+  const hour = now.getHours();
+  return hour < 5 ? 'Good evening' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+}
 
 function RecentRow({ session, picture, disabled, onPress }: { session: OrchestrationSessionRecord; picture?: string; disabled: boolean; onPress: () => void }) {
   const { colors } = useTheme();
@@ -300,6 +318,9 @@ function BehaviorPage({ initial, onBack, onSave }: { initial: string; onBack: ()
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  hello: { alignItems: 'center', gap: 14, paddingTop: 150 },
+  helloUp: { gap: 10, paddingTop: 0 },
+  greet: { fontSize: 32, lineHeight: 40, fontWeight: '400' },
   gap: { paddingTop: 16 },
   goal: { minHeight: 76 },
   behavior: { minHeight: 320 },

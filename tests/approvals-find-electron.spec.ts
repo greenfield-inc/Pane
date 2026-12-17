@@ -88,8 +88,9 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     post(['notify', '--ui', 'options', '--title', 'Q-11: Pick the lighthouse colour', '--context', 'The lighthouse needs a colour before the build.',
       '--choices', '[{"label":"Red","detail":"Paints it red.","recommended":true},{"label":"White","detail":"Paints it white."}]',
       '--links', JSON.stringify([{ label: 'Page', path: path.join(docs, 'page.html') }, { label: 'Web', url: webUrl }])]);
+    // Not on macOS, where window focus would activate the test Pane over the person's app.
     await evaluateInMain(app, ({ BrowserWindow }) => {
-      BrowserWindow.getAllWindows().find(candidate => !candidate.webContents.getURL().includes('notify.html'))?.focus();
+      if (process.platform !== 'darwin') BrowserWindow.getAllWindows().find(candidate => !candidate.webContents.getURL().includes('notify.html'))?.focus();
     });
 
     // Right after opening Approvals: focus is still on its sidebar button.

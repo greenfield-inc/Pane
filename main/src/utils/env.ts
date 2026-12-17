@@ -33,6 +33,14 @@ export function isOsIntegrationDisabled(env: NodeJS.ProcessEnv = process.env): b
   return env.PANE_DISABLE_OS_INTEGRATION === '1';
 }
 
+/**
+ * Test and benchmark launches (PANE_TEST_NO_ACTIVATE=1) never come to the front: an agent's test
+ * run must not pull the person out of the app they are in, full screen or not.
+ */
+export function launchesWithoutFocus(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PANE_TEST_NO_ACTIVATE === '1';
+}
+
 export function isTailscaleDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PANE_DISABLE_TAILSCALE === '1';
 }

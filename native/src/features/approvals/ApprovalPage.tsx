@@ -28,18 +28,20 @@ import { openApprovalLink } from './approvalLinks';
 import { activityLines, approvalFrom } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
-import { useAnswering, useRetitled } from './Answering';
+import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
-import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart } from './QuestionsPart';
+import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
+import { useLiveBox, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
 import { UndoFrame } from './undoInView';
 import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
+import { VoiceReplyBar } from './VoiceReply';
 
 type Part = 'questions' | 'files' | 'explainer' | 'activity';
 
@@ -71,11 +73,17 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
-  const answering = useAnswering([item]);
+  const live = useLiveBox(reply.card);
+  const { setTarget } = useAnsweringState();
+  const typing = useAnswering([item]);
+  // On Questions a recording always shows in the reply box, wherever it was started.
+  const recorded = live ? { item, target: { itemId: item.id, at: 0, box: live }, done: () => setTarget(null) } : null;
+  // Elsewhere the approval shows its heading; a box left open comes back with Questions.
+  const answering = part === 'questions' ? typing ?? recorded : null;
   // As on the Session's tab: an open question's words stay in the reply box, held.
-  useRetitled(answering?.item, () => {
+  useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
-    answering?.done();
+    typing?.done();
   });
   // The A that opened this item (+ or a row) can't also answer it.
   const [openedAt] = useState(Date.now);
@@ -97,9 +105,15 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     void onRefresh().catch(() => undefined).then(() => setRefreshing(false));
   };
   const open = (next: Part) => {
-    answering?.done();
+    if (!live) typing?.done();
     setPart(next);
   };
+  // Open reply, under Files or Explainer, or on a file opened from them.
+  useReplyOpening(reply.card, () => {
+    setPart('questions');
+    setTarget({ itemId: item.id, at: 0, box: 'reply' });
+  });
+  const voiceBar = dictatesReply(item) ? <VoiceReplyBar item={item} card={reply.card} /> : null;
 
   const head = (
     <>
@@ -132,6 +146,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
       <View testID="approval-card" style={[styles.fill, { backgroundColor: colors.background }]}>
         {head}
         <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} /></View>
+        {voiceBar}
       </View>
     );
   }
@@ -158,7 +173,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
     else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
-  }
+  } else if (part === 'files') footer = voiceBar;
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>
