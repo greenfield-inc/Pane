@@ -117,6 +117,7 @@ vi.mock('./PickerSheet', async original => {
 const { default: NewRoute } = await import('@/app/new');
 const { HintedField } = await import('./NewParts');
 const { newSessionDraft, shownProblem, useNewDrafts } = await import('./newDrafts');
+const { useDuo } = await import('@/features/duo/duoStore');
 
 const tap = { x: 100, y: 40 };
 const drafts = () => useNewDrafts.getState();
@@ -591,6 +592,27 @@ describe('a Session whose answer was lost', () => {
     await settle();
     expect(creates()).toHaveLength(1);
     expect(shownProblem(drafts(), 'mac')).toContain('The newest there is “Fix it”');
+  });
+});
+
+describe('New on the unfolded Duo on its side', () => {
+  beforeEach(() => useDuo.setState({ active: true }));
+  afterEach(() => useDuo.setState({ active: false }));
+
+  it('creates a Pane when it was opened for one, with Close to leave', async () => {
+    open('pane');
+    await settle();
+    finger('new-pane-create', tap);
+    await settle();
+    expect(sent('runpane:panes:create')).toHaveLength(1);
+    expect(sent('orchestration-sessions:create')).toEqual([]);
+  });
+
+  it('opens on a new Session otherwise, without Close or the Session and Pane switch', async () => {
+    open('session');
+    await settle();
+    expect(() => finger('new-kind-pane', tap)).toThrow("isn't drawn");
+    expect(() => finger('new-cancel', tap)).toThrow("isn't drawn");
   });
 });
 

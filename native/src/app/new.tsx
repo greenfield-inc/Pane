@@ -65,7 +65,8 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   // What a link or button opened New on, until the person switches; their own switch is remembered, as on the desktop.
   const [openedOn, setOpenedOn] = useState(params.kind);
   // On the Duo on its side New is the sidebar's New Session, Claude's new chat: no picker of Session or Pane.
-  const duo = useDuo(state => state.active);
+  // The unfolded Duo on its side opens New as a new chat, Claude-style, unless it was opened for a Pane.
+  const duo = useDuo(state => state.active) && params.kind !== 'pane';
   const kind = duo ? 'session' : openedOn ?? newKind;
   const [pickingMachine, setPickingMachine] = useState(false);
   const [dictating, setDictating] = useState(false);
