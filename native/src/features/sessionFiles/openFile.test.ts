@@ -5,6 +5,9 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 const pushed = vi.hoisted(() => [] as object[]);
 vi.mock('expo-router', () => ({ router: { push: (href: object) => { pushed.push(href); } } }));
 vi.mock('react-native', () => ({ NativeModules: {}, Platform: { OS: 'ios' } }));
+const opened = vi.hoisted(() => [] as string[]);
+vi.mock('expo-linking', () => ({ openURL: (url: string) => { opened.push(url); return Promise.resolve(); } }));
+vi.mock('@/ui', () => ({ toastFailure: () => undefined }));
 
 const { resolveHref } = await vi.importActual<{ resolveHref(href: object): string }>('expo-router/build/link/href');
 const { openFileViewer } = await import('./openFile');
@@ -28,4 +31,11 @@ it.each([
 it('keeps an address with an escape apart from the same one without', () => {
   const key = (url: string) => fileKey({ url, machine: 'studio' });
   expect(key('https://example.com/a%20b')).not.toBe(key('https://example.com/a b'));
+});
+
+it('hands a GitHub page to the phone, for the GitHub app, in place of the viewer', () => {
+  const before = pushed.length;
+  openFileViewer({ notifyId: 'n1' }, { label: 'PR #795', kind: 'page', machine: 'studio', url: 'https://github.com/greenfield-inc/Pane/pull/795' });
+  expect(opened).toEqual(['https://github.com/greenfield-inc/Pane/pull/795']);
+  expect(pushed.length).toBe(before);
 });
