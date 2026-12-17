@@ -685,56 +685,56 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-// Profiles off, pins line up at each row's end, whatever other indicators it shows. Profiles on, rows keep no
-// empty pin column: a pinned Session shows its pin after its name, and the machine mark follows the badge directly.
-for (const profilesOn of [true, false]) {
-  test(`with Profiles ${profilesOn ? 'on' : 'off'}, pinned Session and nested Pane rows show their pin ${profilesOn ? 'with no empty pin column on unpinned rows' : 'in one column, whatever indicators they show'}`, async ({ page }) => {
-    const pinned = (id: string, name: string, paneIds: string[]) => ({ ...session(id, name, paneIds), isPinned: true });
-    const local = {
-      ...lists(
-        [project(1, 'acme-web', [{ ...pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), isFavorite: true }, pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z')])],
-        [pinned('s1', 'Spring sale launch', ['a1', 'a2']), pinned('s2', 'Quiet notes', []), pinned('s3', 'Waiting on you', []), session('s4', 'Loose ends', [])],
-      ),
-      'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's2', state: 'working', workingPanes: 0 }] },
-    };
-    const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
-      { id: 'q-pin', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's3', name: 'Waiting on you' } }, state: 'waiting' as const, createdAt: Date.now() },
-    ] };
-    // build-box is read-only: its row shows a Read only pill, which sits left of the pin.
-    const build = { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [pinned('s1', 'Backup rotation', ['b2'])] } } };
-    const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
-    const extra: Parameters<typeof openAllMachines>[2]['extra'] = { machineConnections: { machines: watched, reads: { ...reads, local, build } }, notifySnapshot };
-    if (profilesOn) extra.initialConfig = PROFILES_ON;
-    await openAllMachines(page, 'light', { extra });
-    const row = (name: string) => sessionRows(page).filter({ hasText: name });
-    await expect(row('Spring sale launch').getByText('2', { exact: true })).toBeVisible();
-    await expect(row('Quiet notes').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
-    await expect(row('Waiting on you').getByTestId('session-approvals-count')).toHaveText('1');
-    await expect(row('Backup rotation')).toContainText('Read only');
-    await row('Spring sale launch').hover();
-    await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
-    await page.mouse.move(900, 600);
-    const nested = page.locator('[data-row-key]').filter({ has: row('Spring sale launch') }).getByTestId('all-machines-pane-row');
-    await expect(nested).toHaveCount(2);
+// Pinned Sessions sit in their own Pinned section above Sessions, so no Session row shows a pin (D-641). A pinned
+// Pane, which has no section of its own, keeps its pin. Rows are 36px with 14.5px names, 3px apart (D-640).
+test('pinned Sessions sit under Pinned above Sessions with no pin on their rows; a pinned Pane keeps its pin (D-640, D-641)', async ({ page }) => {
+  const pinned = (id: string, name: string, paneIds: string[]) => ({ ...session(id, name, paneIds), isPinned: true });
+  const local = lists(
+    [project(1, 'acme-web', [{ ...pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), isFavorite: true }, pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z')])],
+    [pinned('s1', 'Spring sale launch', ['a1', 'a2']), pinned('s3', 'Waiting on you', []), session('s4', 'Loose ends', [])],
+  );
+  const notifySnapshot = { settings: notifyFixture().settings, history: [], items: [
+    { id: 'q-pin', ui: 'approve' as const, title: 'Apply migration?', source: { name: 'checkout', agent: 'Claude', session: { id: 's3', name: 'Waiting on you' } }, state: 'waiting' as const, createdAt: Date.now() },
+  ] };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, local } }, notifySnapshot, initialConfig: PROFILES_ON } });
+  const row = (name: string) => sessionRows(page).filter({ hasText: name });
+  const header = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(row('Waiting on you').getByTestId('session-approvals-count')).toHaveText('1');
 
-    const pinX = async (target: Locator) => (await layoutBox(target.getByRole('img', { name: 'Pinned' }))).x;
-    const pinnedRows = [row('Spring sale launch'), row('Quiet notes'), row('Waiting on you'), row('Backup rotation'), nested.filter({ hasText: 'fix-checkout-race' })];
-    const xs = await Promise.all(pinnedRows.map(pinX));
-    if (!profilesOn) {
-      expect(new Set(xs).size, `pin x on each row: ${xs.join(', ')}`).toBe(1);
-      return;
-    }
-    for (const target of pinnedRows) await expect(target.getByRole('img', { name: 'Pinned' })).toBeVisible();
-    // A pinned Session's pin sits before its badge, as before #2049.
-    const badgeBox = await layoutBox(row('Waiting on you').getByTestId('session-approvals-count'));
-    expect(await pinX(row('Waiting on you'))).toBeLessThan(badgeBox.x);
-    // The machine mark follows the badge with only the row's gap, no empty pin column between them.
-    const labelBox = await layoutBox(row('Waiting on you').getByTestId('all-machines-machine-label'));
-    expect(labelBox.x - (badgeBox.x + badgeBox.width)).toBeLessThan(10);
-    // The mark is the 18px row mark.
-    expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(18);
-  });
-}
+  // The offline machine's line takes focus on load, which scrolls the list; measure from its top.
+  await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
+  const pinnedTop = (await layoutBox(header('Pinned'))).y;
+  const sessionsTop = (await layoutBox(header('Sessions'))).y;
+  for (const name of ['Spring sale launch', 'Waiting on you']) {
+    const y = (await layoutBox(row(name))).y;
+    expect(y).toBeGreaterThan(pinnedTop);
+    expect(y).toBeLessThan(sessionsTop);
+  }
+  expect((await layoutBox(row('Loose ends'))).y).toBeGreaterThan(sessionsTop);
+  await expect(sessionRows(page).getByRole('img', { name: 'Pinned' })).toHaveCount(0);
+  // The machine mark follows the badge with only the row's gap; the mark is the 18px row mark.
+  const badgeBox = await layoutBox(row('Waiting on you').getByTestId('session-approvals-count'));
+  const labelBox = await layoutBox(row('Waiting on you').getByTestId('all-machines-machine-label'));
+  expect(labelBox.x - (badgeBox.x + badgeBox.width)).toBeLessThan(10);
+  expect((await layoutBox(row('Loose ends').getByTestId('machine-mark'))).width).toBe(18);
+  // Claude's proportions: 36px rows 3px apart, 14.5px names.
+  const first = await layoutBox(row('Spring sale launch'));
+  const second = await layoutBox(row('Waiting on you'));
+  expect(first.height).toBe(36);
+  expect(second.y - (first.y + first.height)).toBe(3);
+  await expect(row('Loose ends').getByText('Loose ends')).toHaveCSS('font-size', '14.5px');
+
+  // Pinning stays in the row's menu; the pinned Session offers Unpin.
+  await row('Waiting on you').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Unpin' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await row('Spring sale launch').hover();
+  await page.getByRole('button', { name: 'Expand Spring sale launch', exact: true }).click();
+  const nested = page.locator('[data-row-key]').filter({ has: row('Spring sale launch') }).getByTestId('all-machines-pane-row');
+  await expect(nested.filter({ hasText: 'fix-checkout-race' }).getByRole('img', { name: 'Pinned' })).toBeVisible();
+  await expect(nested.filter({ hasText: 'add-dark-mode' }).getByRole('img', { name: 'Pinned' })).toHaveCount(0);
+});
 
 test('with Profiles off, Session and Pane rows show their machine\'s bar, with no machine mark (T-63, D-526, D-122)', async ({ page }) => {
   await openAllMachines(page);

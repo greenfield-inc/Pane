@@ -1043,7 +1043,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         data-testid="sidebar"
         data-pane-part="sidebar"
         data-focus-region="sidebar"
-        className="pane-sidebar-shell bg-surface-secondary text-text-primary h-full flex flex-col relative flex-shrink-0"
+        className={`pane-sidebar-shell${allMachines ? ' pane-sidebar-roomy' : ''} bg-surface-secondary text-text-primary h-full flex flex-col relative flex-shrink-0`}
         style={{ width: maximized ? '100%' : `${width}px` }}
       >
         {/* Resize handle */}
@@ -1087,7 +1087,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           onClick={() => setShowNewDialog(true)}
           // Profiles on, New is a page in the main area (T-63 round 6): the row reads as where you are.
           aria-current={showNewDialog && profilesRailOn ? 'page' : undefined}
-          className={`${allMachines ? '' : 'needs-full-access '}mx-2 mt-1 flex h-7 flex-shrink-0 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
+          className={`${allMachines ? '' : 'needs-full-access '}mx-2 mt-1 flex h-[var(--pane-sidebar-row-height,1.75rem)] flex-shrink-0 items-center gap-2 rounded-md px-2 text-[length:var(--pane-sidebar-row-text,13px)] font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
         >
           <Plus className="h-3.5 w-3.5 flex-shrink-0" />
           <span>New</span>
