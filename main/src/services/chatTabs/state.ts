@@ -50,6 +50,7 @@ const schema: BoundarySchema<ChatPanelState> = boundary.object({
     boundary.object({ kind: boundary.literal('list-failed'), reason: boundary.string }),
   )),
   paused: boundary.optional(pausedMarkSchema),
+  resumedAt: boundary.optional(boundary.string),
   turnTimes: boundary.optional(boundary.object({
     sessionId: boundary.string,
     turns: boundary.array(boundary.object({ after: boundary.string, stopReason: boundary.string, startedAt: boundary.string, endedAt: boundary.string })),

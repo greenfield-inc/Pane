@@ -26,7 +26,7 @@ vi.mock('./approvalLinks', () => ({}));
 vi.mock('./ReplyUploads', () => ({}));
 vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
 
-const { ElsewhereLines, QuestionsFooter, QuestionsPart } = await import('./QuestionsPart');
+const { ElsewhereLines, QuestionsFooter, QuestionsPart, dictatesReply } = await import('./QuestionsPart');
 const { setBoxText, useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 /** The full approval's questions and its footer, drawn as they stand. */
@@ -58,4 +58,13 @@ it('keeps the reply to an open question that was reworded, and sends it (D-653)'
 it('says an agent’s prompt is only in its terminal now, once the agent stopped waiting on Pane', () => {
   const prompt: NotifyItem = { id: 'q2', ui: 'options', title: 'Run it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No', inTerminal: true } };
   expect(textOf(draw(createElement(ElsewhereLines, { item: prompt, beside: false })).find(element => element.props.testID === 'approval-read-only'))).toBe('Claude is asking in the terminal now. Open the Pane to answer.');
+});
+
+it('offers a reply to dictate into only where the approval has a reply box', () => {
+  const asking: NotifyItem = { id: 'q-r', ui: 'options', title: 'Which colors?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Tokens' }, { label: 'New palette' }] };
+  expect(dictatesReply(asking)).toBe(true);
+  expect(dictatesReply({ ...asking, ui: 'ask' })).toBe(true);
+  expect(dictatesReply({ ...asking, optionsOnly: true })).toBe(false);
+  expect(dictatesReply({ ...asking, ui: 'secret' })).toBe(false);
+  expect(dictatesReply({ ...asking, state: 'answered' })).toBe(false);
 });

@@ -100,6 +100,8 @@ export interface ChatPanelState {
   clearedAt?: string;
   /** Pause stopped this tab's agent (by hand or auto-pause). Opening the tab or sending to it starts it again. */
   paused?: TerminalPausedMark;
+  /** When a start last cleared `paused`: a Session whose chat woke after its shells paused is awake. */
+  resumedAt?: string;
   /** How recent turns of `sessionId` ended, so the time rows survive the history replay of a restart. */
   turnTimes?: { sessionId: string; turns: ChatTurnTime[] };
   /** A Reload or Switch profile waiting for the agent to finish its reply (T-63). */

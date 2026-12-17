@@ -28,6 +28,11 @@ export function asksQuestions(item: NotifyItem): boolean {
   return item.ui === 'options' || item.ui === 'ask' || item.ui === 'approve';
 }
 
+/** Whether it waits with a reply box to dictate into: not a secret, a permission prompt or a choice-only question. */
+export function dictatesReply(item: NotifyItem): boolean {
+  return item.state === 'waiting' && asksQuestions(item) && takesReply(item);
+}
+
 /** An approval's questions as its page and its footer both read them. */
 export function pageQuestions(item: NotifyItem, reply: ApprovalReply): { placed: PlacedQuestion[]; names: { name: string; answered: boolean }[] } {
   const placed = placedQuestions(item, reply.picks, reply.draft);

@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -14,6 +14,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
+import { ScreenFocus } from '@/daemon';
 import { fade } from '@/features/launch/fade';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
@@ -457,13 +458,15 @@ function DeckCard({ slot, front, z, id, renderCard }: { slot: Slot; front: boole
   const { x, y, s, o, mark } = slot;
   const style = useAnimatedStyle(() => ({ opacity: o.value, transform: [{ translateX: x.value }, { translateY: y.value }, { scale: s.value }] }));
   const markStyle = useAnimatedStyle(() => ({ opacity: mark.value }));
+  // A parked card's controls take no controller focus: only the one on screen can be pressed.
+  const focused = use(ScreenFocus) && front;
   return (
     <Animated.View
       importantForAccessibility={front ? 'auto' : 'no-hide-descendants'}
       accessibilityElementsHidden={!front}
       style={[StyleSheet.absoluteFill, { zIndex: z, backgroundColor: theme.colors.background }, style]}
     >
-      {id === null ? null : renderCard(id)}
+      <ScreenFocus value={focused}>{id === null ? null : renderCard(id)}</ScreenFocus>
       <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, styles.done, { borderColor: theme.colors.success }, markStyle]}>
         <View style={[styles.donePill, { backgroundColor: theme.colors.success, borderRadius: theme.radius.md }]}>
           <Icon ios="checkmark" android="check" size={14} color={theme.colors.onAccent} />

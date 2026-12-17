@@ -1204,6 +1204,8 @@ describe('chat tab manager', () => {
     await expect.poll(() => manager.receipt('p1', 'b')?.state).toBe('completed');
     expect(states().slice(sentBefore).filter(view => view.panelId === 'p1').every(view => view.controls.length > 0)).toBe(true);
     expect(store.state('p1')?.paused).toBeUndefined();
+    // When it woke: its Session reads as awake though the shells beside it stay paused.
+    expect(Date.parse(store.state('p1')?.resumedAt ?? '')).toBeGreaterThan(Date.parse('2026-11-13T00:00:00.000Z'));
     expect(store.state('p1')?.acpSessionId).toBe(sessionId);
     const resumed = manager.view('p1');
     expect(replyText(resumed)).toBe('You said: hello|You said: again');
