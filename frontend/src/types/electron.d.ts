@@ -11,6 +11,7 @@ import type { Folder } from './folder';
 import type { AppConfig, UpdateConfigRequest } from '../../../shared/types/config';
 import type { SessionCreationPreferences } from '../stores/sessionPreferencesStore';
 import type { HostNavigationMemory, LaunchChat } from '../../../shared/types/hostNavigation';
+import type { ProjectGroupLayout, ProjectGroupRead } from '../../../shared/types/project-groups';
 import type { TestNotificationResult } from '../../../shared/types/notifications';
 import type { SessionWorkspaceLayout } from '../../../shared/types/sessionWorkspaceLayout';
 import type {
@@ -527,7 +528,7 @@ interface ElectronAPI {
 
   // Project management
   projects: {
-    getAll: () => Promise<IPCResponse>;
+    getAll: () => Promise<IPCResponse<Project[]>>;
     getActive: () => Promise<IPCResponse>;
     create: (projectData: Omit<Project, 'id' | 'created_at' | 'updated_at'>) => Promise<IPCResponse>;
     activate: (projectId: string) => Promise<IPCResponse>;
@@ -671,6 +672,8 @@ interface ElectronAPI {
     saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean) => Promise<IPCResponse>;
     saveExpandedSessions: (sessionIds: string[]) => Promise<IPCResponse>;
     saveExpandedArchivedProjects: (projectIds: number[]) => Promise<IPCResponse>;
+    getProjectGroups: (hostId: string | null) => Promise<IPCResponse<ProjectGroupRead>>;
+    saveProjectGroups: (hostId: string | null, layout: ProjectGroupLayout) => Promise<IPCResponse>;
     getNavigationMemory: (hostId: string | null) => Promise<IPCResponse<HostNavigationMemory | null>>;
     saveNavigationMemory: (hostId: string | null, memory: HostNavigationMemory) => Promise<IPCResponse>;
     getLaunchChat: () => Promise<IPCResponse<LaunchChat | null>>;

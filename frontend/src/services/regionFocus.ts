@@ -476,6 +476,8 @@ function refocus(item: HTMLElement): void {
   // A click may re-render the row; find the same item again by its key.
   const key = item.getAttribute('data-sidebar-key');
   requestAnimationFrame(() => {
+    // A second arrow can move the cursor to the parent before this frame runs.
+    if (sidebarCursor !== item) return;
     if (item.isConnected) { item.focus({ preventScroll: true }); return; }
     const again = key ? document.querySelector<HTMLElement>(`[data-sidebar-key="${CSS.escape(key)}"]`) : null;
     again?.focus({ preventScroll: true });

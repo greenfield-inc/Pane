@@ -3,7 +3,10 @@ import { useSessionStore } from '../stores/sessionStore';
 import { useErrorStore } from '../stores/errorStore';
 import { usePanelStore } from '../stores/panelStore';
 import { useConfigStore } from '../stores/configStore';
-import { useNavigationStore } from '../stores/navigationStore';
+import { persistExpandedProjects, useNavigationStore } from '../stores/navigationStore';
+import { isOwnPaneCreation } from '../utils/ownPaneCreations';
+import { groupOfProject, setGroupCollapsed } from '../utils/project-groups';
+import { useSidebarProjectsStore } from '../stores/sidebar-projects-store';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSessionWorkspaceLayoutStore } from '../stores/sessionWorkspaceLayoutStore';
 import { panelApi } from '../services/panelApi';
@@ -78,6 +81,9 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     usePanelStore.setState({ panels: {}, activePanels: {}, layouts: {}, focusedGroupIds: {}, activationRequests: {},
       agentStatus: {}, agentStatusSession: {}, agentStatusReason: {}, agentStatusSnapshotVersion: 0, activityStatus: {}, lastActivityAt: {}, unviewedCompletedActivity: {} });
     useSessionWorkspaceLayoutStore.getState().reset();
+    // The outgoing host's groups name its own project ids: hide them and refuse changes until the
+    // incoming host's groups and project list are both read.
+    useSidebarProjectsStore.getState().reset();
     // Main keeps expanded repositories, opened Sessions and open Archived groups per host; load them before the new host's lists arrive.
     const uiState = await window.electronAPI.uiState.getExpanded();
     if (!ownsRuntime()) return;
@@ -312,6 +318,14 @@ export function useIPCEvents() {
       devLog.debug('[useIPCEvents] Session created:', session.id);
       claimCreatedPane(session.id);
       addSession({...session, output: session.output || [], jsonMessages: session.jsonMessages || []});
+      // Reveal a Pane this desktop created, including in the compact rail. Restoring
+      // an existing Pane or receiving another client's creation leaves groups folded.
+      if (session.projectId && isOwnPaneCreation(session.clientRequestId)) {
+        persistExpandedProjects(useNavigationStore.getState().expandProject(session.projectId));
+        const { layout, update } = useSidebarProjectsStore.getState();
+        const group = groupOfProject(layout, session.projectId);
+        if (group?.collapsed) update(current => setGroupCollapsed(current, group.id, false));
+      }
       // Set git status as loading for new sessions
       useSessionStore.getState().setGitStatusLoading(session.id, true);
     });

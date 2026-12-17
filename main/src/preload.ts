@@ -45,6 +45,7 @@ import type { TailnetMachineList, WorkspaceAccessSummary, WorkspaceAccessUpdate 
 import type { GlassesAccessState, GlassesRevokeEverywhereResult } from '../../shared/types/glasses';
 import type { VoiceKeyCheck } from '../../shared/voice/voiceKeys';
 import type { HostNavigationMemory } from '../../shared/types/hostNavigation';
+import type { ProjectGroupLayout, ProjectGroupRead } from '../../shared/types/project-groups';
 import type { SessionWorkspaceLayout } from '../../shared/types/sessionWorkspaceLayout';
 import type { PanelActivationRequest, SessionPanelLayout, ToolPanel } from '../../shared/types/panels';
 import type { PaneChatAgent } from '../../shared/types/paneChat';
@@ -950,6 +951,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveSidebarSectionExpanded: (section: 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived', expanded: boolean): Promise<IPCResponse> => invokeIpc('ui-state:save-sidebar-section-expanded', section, expanded),
     saveExpandedSessions: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-sessions', sessionIds),
     saveExpandedArchivedProjects: (projectIds: number[]): Promise<IPCResponse> => invokeIpc('ui-state:save-expanded-archived-projects', projectIds),
+    // Per-host sidebar project groups and colours. The caller names the host the layout was read for.
+    getProjectGroups: (hostId: string | null): Promise<IPCResponse<ProjectGroupRead>> => invokeIpc('ui-state:get-project-groups', hostId),
+    saveProjectGroups: (hostId: string | null, layout: ProjectGroupLayout): Promise<IPCResponse> => invokeIpc('ui-state:save-project-groups', hostId, layout),
     // Per-host navigation memory. The caller names the host because the renderer
     // can still be showing the outgoing host while main has switched runtimes.
     getNavigationMemory: (hostId: string | null): Promise<IPCResponse> => invokeIpc('ui-state:get-navigation-memory', hostId),

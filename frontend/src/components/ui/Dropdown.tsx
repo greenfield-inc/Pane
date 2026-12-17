@@ -8,7 +8,7 @@ import { initialActiveIndex } from './dropdownNavigation';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { useGlassExit } from '../../hooks/useGlassExit';
 import { Tooltip } from './Tooltip';
-import { Check } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 
 export interface DropdownItem {
   id: string;
@@ -34,6 +34,8 @@ export interface DropdownItem {
    * focused. It sits left of the selection mark and is reached by the arrow keys after its item.
    */
   trailing?: ReactNode;
+  /** One level of actions, opened beside this item by hover, click or Right Arrow. */
+  submenu?: { id: string; label: ReactNode; onClick: () => void }[];
 }
 
 export interface DropdownProps {
@@ -132,6 +134,10 @@ export function Dropdown({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement>(null);
+  const submenuRef = useRef<HTMLDivElement>(null);
+  const [submenu, setSubmenu] = useState<{ id: string; anchor: HTMLElement; focus: boolean } | null>(null);
+  const choices = submenu && items.find(item => item.id === submenu.id)?.submenu;
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const contextFocus = useRef<HTMLElement | null>(null);
   const touchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const menu = useGlassExit(isOpen, contentRef);
@@ -144,10 +150,28 @@ export function Dropdown({
     onOpenChange?.(true);
   };
   const clearTouch = () => { clearTimeout(touchTimer.current); touchTimer.current = undefined; };
-  useEffect(() => () => clearTimeout(touchTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(touchTimer.current);
+    clearTimeout(leaveTimer.current);
+  }, []);
+
+  const openSubmenu = (item: DropdownItem, anchor: HTMLElement, focus: boolean) => {
+    clearTimeout(leaveTimer.current);
+    setSubmenu({ id: item.id, anchor, focus });
+  };
+
+  // Give the pointer time to cross the gap or a neighbouring row on the way to a choice.
+  const leaveSubmenu = () => {
+    clearTimeout(leaveTimer.current);
+    leaveTimer.current = setTimeout(() => {
+      if (submenuRef.current?.contains(document.activeElement)) submenu?.anchor.focus();
+      setSubmenu(null);
+    }, 200);
+  };
 
   const handleToggle = () => {
     const newState = !isOpen;
+    setSubmenu(null);
     setActiveIndex(newState ? initialActiveIndex(items, selectedId) : -1);
     setIsOpen(newState);
     onOpenChange?.(newState);
@@ -156,7 +180,8 @@ export function Dropdown({
   const handleClose = useCallback(() => {
     // Focus inside the menu would land on <body> when it unmounts, so hand it back to
     // the trigger. Focus already moved elsewhere (a click on another control) is left alone.
-    const focusWasInMenu = !!contentRef.current?.contains(document.activeElement);
+    const focusWasInMenu = contentRef.current?.contains(document.activeElement) || submenuRef.current?.contains(document.activeElement);
+    setSubmenu(null);
 
     setIsOpen(false);
     onOpenChange?.(false);
@@ -205,13 +230,39 @@ export function Dropdown({
     target?.focus();
   }, [isOpen, activeIndex, formLabel]);
 
-  const handleMenuKeyDown = (event: React.KeyboardEvent) => {
+  // A click can activate the parent and open its submenu in one commit.
+  // Give the first choice focus after the parent's roving tabindex has run.
+  useLayoutEffect(() => {
+    if (!submenu || !submenuRef.current) return;
+    if (submenu.focus) getMenuControls(submenuRef.current)[0]?.focus({ preventScroll: true });
+  }, [submenu]);
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const inSubmenu = event.currentTarget === submenuRef.current;
+    const focused = document.activeElement;
+    const index = focused instanceof HTMLElement ? Number(focused.dataset.dropdownItemIndex) : -1;
+    if (inSubmenu) clearTimeout(leaveTimer.current);
+    if (submenu && (event.key === 'ArrowLeft' || event.key === 'Escape')) {
+      // Escape belongs to this level. The document listener closes the parent.
+      event.preventDefault();
+      event.stopPropagation();
+      setSubmenu(null);
+      submenu.anchor.focus();
+      return;
+    }
     switch (event.key) {
+      case 'ArrowRight':
+        if (items[index]?.submenu && focused instanceof HTMLElement) {
+          event.preventDefault();
+          openSubmenu(items[index], focused, true);
+        }
+        break;
       case 'ArrowDown':
       case 'ArrowUp': {
         if (event.target instanceof HTMLElement && event.target.matches('input, select, textarea')) return;
         event.preventDefault();
-        const controls = getMenuControls(contentRef.current);
+        if (submenu && !inSubmenu) setSubmenu(null);
+        const controls = getMenuControls(event.currentTarget);
         if (controls.length === 0) break;
 
         // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
@@ -229,13 +280,12 @@ export function Dropdown({
       }
       case 'Enter':
       case ' ': {
-        // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-        const itemIndex = Number((document.activeElement as HTMLElement)?.dataset.dropdownItemIndex);
-        if (Number.isInteger(itemIndex) && items[itemIndex]) {
+        if (items[index] && focused instanceof HTMLElement) {
           event.preventDefault();
-          handleItemClick(items[itemIndex]);
+          if (items[index].submenu) openSubmenu(items[index], focused, true);
+          else handleItemClick(items[index]);
         }
-        // Footer controls keep their native Enter/Space behavior.
+        // Footer and submenu buttons keep their native Enter/Space behavior.
         break;
       }
       case 'Tab':
@@ -273,6 +323,18 @@ export function Dropdown({
       const rect = el.getBoundingClientRect();
       const viewportHeight = window.innerHeight;
       const viewportWidth = window.innerWidth;
+      if (submenu && submenuRef.current && contentRef.current) {
+        const panel = submenuRef.current;
+        const parent = contentRef.current.getBoundingClientRect();
+        const anchor = submenu.anchor.getBoundingClientRect();
+        const right = parent.right + 4;
+        const maxLeft = viewportWidth - panel.offsetWidth - 8;
+        const preferRight = right <= maxLeft || viewportWidth - parent.right >= parent.left;
+        const left = preferRight ? Math.min(right, maxLeft) : parent.left - panel.offsetWidth - 4;
+        const top = Math.min(anchor.top - 5, viewportHeight - panel.offsetHeight - 8);
+        panel.style.left = `${Math.max(8, left)}px`;
+        panel.style.top = `${Math.max(8, top)}px`;
+      }
       const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight}`;
       if (rectKey === lastRectKey) return;
       lastRectKey = rectKey;
@@ -326,7 +388,7 @@ export function Dropdown({
       raf = requestAnimationFrame(track);
     });
     return () => cancelAnimationFrame(raf);
-  }, [isOpen, position, width, contextMenu]);
+  }, [isOpen, position, width, contextMenu, submenu]);
 
   // The first focus runs before the portal gets its height limit. A choice
   // deep in the list can otherwise start outside the scrollable area.
@@ -344,7 +406,7 @@ export function Dropdown({
     const handleClickOutside = (event: MouseEvent) => {
       if (event.target && event.target instanceof Node) {
         const inTrigger = dropdownRef.current?.contains(event.target);
-        const inContent = contentRef.current?.contains(event.target);
+        const inContent = contentRef.current?.contains(event.target) || submenuRef.current?.contains(event.target);
         if (!inTrigger && !inContent) {
           handleClose();
         }
@@ -459,8 +521,17 @@ export function Dropdown({
                       role={isSelectable ? 'menuitemradio' : 'menuitem'}
                       aria-checked={isSelectable ? isSelected : undefined}
                       tabIndex={index === activeIndex ? 0 : -1}
-                      onClick={() => handleItemClick(item)}
-                      onMouseEnter={() => !item.disabled && setActiveIndex(index)}
+                      id={item.submenu ? `${menuId}-item-${item.id}` : undefined}
+                      aria-haspopup={item.submenu ? 'menu' : undefined}
+                      aria-expanded={item.submenu ? submenu?.id === item.id : undefined}
+                      aria-controls={submenu?.id === item.id ? `${menuId}-submenu` : undefined}
+                      onClick={event => item.submenu ? openSubmenu(item, event.currentTarget, true) : handleItemClick(item)}
+                      onMouseEnter={event => {
+                        if (item.disabled) return;
+                        setActiveIndex(index);
+                        if (item.submenu) openSubmenu(item, event.currentTarget, false);
+                      }}
+                      onMouseLeave={item.submenu ? leaveSubmenu : undefined}
                       disabled={item.disabled}
                       className={cn(
                         'w-full text-left px-2.5 py-1 rounded',
@@ -470,6 +541,7 @@ export function Dropdown({
                         // The icon and label fade; a description (why it's disabled) stays readable.
                         item.disabled && 'cursor-not-allowed',
                         !item.disabled && !isSelected && variantStyles[variant],
+                        submenu?.id === item.id && 'bg-bg-hover text-text-primary',
                         isSelected && selectedVariantStyles[variant],
                         itemClassName,
                         item.trailing !== undefined && 'pr-14',
@@ -488,6 +560,7 @@ export function Dropdown({
                           <div className={cn('text-[11px] mt-0.5 leading-tight', isSelected ? 'text-text-secondary' : 'text-text-tertiary group-hover:text-text-secondary')}>{item.description}</div>
                         )}
                       </div>
+                      {item.submenu && <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-text-tertiary" />}
                       {item.shortcut && <Kbd variant="inline" className="shrink-0 pl-3">{formatKeyDisplay(item.shortcut)}</Kbd>}
                       {isSelected && selectedMark === 'check' ? (
                         <div className="flex items-center justify-center w-5 h-5 flex-shrink-0">
@@ -533,6 +606,30 @@ export function Dropdown({
         </div>,
         portalContainer ?? document.body
       )}
+      {isOpen && submenu && choices && createPortal(
+        <div
+          ref={submenuRef}
+          id={`${menuId}-submenu`}
+          role="menu"
+          aria-labelledby={`${menuId}-item-${submenu.id}`}
+          className="pane-glass pointer-events-auto fixed z-[10001] max-h-[70vh] w-56 max-w-[calc(100vw-16px)] overflow-y-auto p-1"
+          onMouseEnter={() => clearTimeout(leaveTimer.current)}
+          onMouseLeave={leaveSubmenu}
+          onKeyDown={handleMenuKeyDown}
+        >
+          {choices.map(choice => (
+            <DropdownMenuItem
+              key={choice.id}
+              role="menuitem"
+              tabIndex={-1}
+              label={choice.label}
+              onMouseEnter={event => event.currentTarget.focus({ preventScroll: true })}
+              onClick={() => handleItemClick(choice)}
+            />
+          ))}
+        </div>,
+        portalContainer ?? document.body
+      )}
     </div>
   );
 }
@@ -568,7 +665,7 @@ export function DropdownMenuItem({
           <Icon className="w-3.5 h-3.5 text-text-tertiary group-hover:text-current stroke-[1.5]" />
         </div>
       )}
-      <span className="text-[13px] group-hover:text-inherit">{label}</span>
+      <span className="min-w-0 flex-1 text-[13px] group-hover:text-inherit">{label}</span>
     </button>
   );
 }

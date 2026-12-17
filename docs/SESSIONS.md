@@ -792,6 +792,29 @@ ignored, timestamps are kept), `sessions:sort-panes` (`{ order: "newest" |
 "oldest" }`) and `sessions:get-pane-order` (`{ newPanes: "top" | "bottom",
 chosen }`).
 
+### Project groups
+
+In the sidebar, open a project's menu and choose **Move to new group**.
+Name the group and press Enter. To add another project, choose the group in
+that project's menu. With three or more groups, open **Move to group** to see
+the list. Right Arrow or Enter opens it. Left Arrow or Escape goes back.
+
+On a host with full access you can also drag a project onto a group.
+Dropping it onto another project joins that project's group and changes the
+host's project order. To remove a project from a group, drop it on the line
+between groups, above the first group or below the last one. It appears
+below the groups and keeps its place in the host's order.
+
+Use the group menu to rename, reorder, colour or delete the group. Deleting a
+group moves its projects back to the ungrouped list and keeps their Panes.
+A project can have its own colour.
+
+Groups appear above ungrouped projects. A folded group shows the most urgent
+agent status and stays highlighted if it contains the open Pane. Numbered
+Pane shortcuts skip folded groups. Pane remembers groups and colours on this
+computer, separately for each host. The **All machines** sidebar keeps its
+own arrangement.
+
 ### The Session row's icon
 
 A Session row's icon spins only while the Session really works, and is an empty

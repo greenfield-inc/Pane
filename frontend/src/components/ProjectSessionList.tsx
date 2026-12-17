@@ -1,7 +1,7 @@
 import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CompactSessionMenu, type CompactSessionMenuState } from './CompactSessionMenu';
-import { memo, useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Check, ChevronDown, ChevronRight, Plus, GitBranch, MoreHorizontal, Archive, Trash2, GitPullRequest, GitPullRequestDraft, Pin, Monitor, MessageSquare, Settings, LayoutGrid, Server, Repeat, Inbox } from 'lucide-react';
+import { memo, Fragment, useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Check, ChevronDown, ChevronRight, Plus, GitBranch, Archive, GitPullRequest, GitPullRequestDraft, Pin, Monitor, MessageSquare, LayoutGrid, Server, Repeat, Inbox } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -11,11 +11,9 @@ import { SETTINGS_PREFERENCE_KEYS, normalizeSidebarPaneRowLayout, type SidebarPa
 import { CreateSessionDialog } from './CreateSessionDialog';
 import { AddProjectDialog } from './AddProjectDialog';
 import ProjectSettings from './ProjectSettings';
-import { Dropdown } from './ui/Dropdown';
 import { Tooltip } from './ui/Tooltip';
 import { AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
-import type { DropdownItem } from './ui/Dropdown';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { API } from '../utils/api';
@@ -27,6 +25,7 @@ import type { Session } from '../types/session';
 import type { GitStatus } from '../../../shared/types/session';
 import type { AgentDisplayStatus } from '../../../shared/types/agentStatus';
 import type { Project } from '../types/project';
+import type { ProjectGroup } from '../../../shared/types/project-groups';
 import { usePanelStore } from '../stores/panelStore';
 import { useAttentionInboxStore } from '../stores/attentionInboxStore';
 import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
@@ -37,7 +36,7 @@ import { confirmPaneArchive } from './archiveConfirm';
 import { useSshHostsStore } from '../stores/sshHostsStore';
 import { navigateToLoops, useLoopsStore } from '../stores/loopsStore';
 import { LoopLabel, LoopMark } from './loops/LoopMark';
-import { useIsLoopRun, useListedPanes } from '../hooks/useListedPanes';
+import type { SidebarPanes } from '../hooks/use-sidebar-panes';
 import { useAnyLoopRunning } from './loops/loopRunView';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
@@ -49,13 +48,17 @@ import { useErrorStore } from '../stores/errorStore';
 import type { TerminalPanelState } from '../../../shared/types/panels';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import type { SidebarNavigationScope } from '../stores/navigationStore';
+import { getRepositoryName } from '../utils/sessionOrdering';
+import { useSidebarProjectsStore } from '../stores/sidebar-projects-store';
 import {
-  createProjectById,
-  flattenSessionsByProjects,
-  getPinnedSessions,
-  getRepositoryName,
-  groupSessionsByProject,
-} from '../utils/sessionOrdering';
+  createGroup,
+  deleteGroup,
+  duplicateGroupPositions,
+  groupOfProject,
+  moveProjectToGroup,
+} from '../utils/project-groups';
+import { ProjectRow, type ProjectDrag } from './ProjectRow';
+import { ProjectGroupGap, ProjectGroupGuide, ProjectGroupHeader } from './ProjectGroupRows';
 
 const SIDEBAR_ROW_BASE = 'flex w-[calc(100%-1rem)] items-center text-left transition-colors';
 const SIDEBAR_ROW_PADDING = 'mx-2 px-2';
@@ -65,9 +68,7 @@ export const SIDEBAR_SECTION_LABEL = 'truncate text-[10px] font-semibold upperca
 export const SIDEBAR_SECTION_TOGGLE = 'group/section relative z-20 flex min-h-4 min-w-0 flex-1 items-center justify-between gap-2 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary';
 
 interface ProjectSessionListProps {
-  projects: Project[];
-  onProjectsChange: (update: (projects: Project[]) => Project[]) => void;
-  onProjectsRefresh: () => void;
+  panes: SidebarPanes;
   pinnedSectionExpanded: boolean;
   repositoriesSectionExpanded: boolean;
   onPinnedSectionExpandedChange: (expanded: boolean) => void;
@@ -82,9 +83,7 @@ interface ProjectSessionListProps {
 }
 
 export function ProjectSessionList({
-  projects,
-  onProjectsChange,
-  onProjectsRefresh,
+  panes,
   pinnedSectionExpanded,
   repositoriesSectionExpanded,
   onPinnedSectionExpandedChange,
@@ -102,19 +101,28 @@ export function ProjectSessionList({
   const [settingsProject, setSettingsProject] = useState<Project | null>(null);
   const [showProjectSettings, setShowProjectSettings] = useState(false);
   const [sidebarPaneRowLayout, setSidebarPaneRowLayout] = useState<SidebarPaneRowLayout>('single');
-  const knownSessionIdsRef = useRef<Set<string> | null>(null);
+  const {
+    projects, projectGroups, projectById, projectSections, expandedProjects,
+    sessions, sessionsByProject, pinnedSessions, allProjectSessions, visibleSessions,
+  } = panes;
 
   // Add project dialog state
   const [showAddProjectDialog, setShowAddProjectDialog] = useState(false);
 
-  // Drag-to-reorder state
-  const [dragProjectId, setDragProjectId] = useState<number | null>(null);
-  const [dragOverProjectId, setDragOverProjectId] = useState<number | null>(null);
+  const [drag, setDrag] = useState<ProjectDrag | null>(null);
+  const groupPositions = useMemo(() => duplicateGroupPositions(projectGroups.groups), [projectGroups.groups]);
+  // A group just made opens its name field once.
+  const [renameGroupId, setRenameGroupId] = useState<string | null>(null);
+  // A project can move to a different parent, which unmounts its menu trigger.
+  const focusAfterMove = useRef<string | null>(null);
+  useEffect(() => {
+    const key = focusAfterMove.current;
+    if (!key) return;
+    focusAfterMove.current = null;
+    document.querySelector<HTMLElement>(`[data-sidebar-key="${CSS.escape(key)}"]`)?.focus();
+  }, [projectSections]);
 
   const allPanes = useSessionStore(s => s.sessions);
-  const sessions = useListedPanes();
-  const isLoopRun = useIsLoopRun();
-  const sessionsLoaded = useSessionStore(s => s.isLoaded);
   const activeSessionId = useSessionStore(s => s.activeSessionId);
   const setActiveSession = useSessionStore(s => s.setActiveSession);
   const activeView = useNavigationStore(s => s.activeView);
@@ -125,15 +133,11 @@ export function ProjectSessionList({
   const paneChatStatus = useSessionAgentDisplayStatus(PANE_CHAT_SESSION_ID);
   const orchestrationAvailability = useOrchestrationSessionStore(s => s.availability);
   const selectOrchestrationSession = useOrchestrationSessionStore(s => s.select);
-  const navigateToProject = useNavigationStore(s => s.navigateToProject);
   const navigateToMissionControl = useNavigationStore(s => s.navigateToMissionControl);
   const missionControlEnabled = useConfigStore(s => isMissionControlEnabled(s.config));
   const setSidebarNavigationScope = useNavigationStore(s => s.setSidebarNavigationScope);
   // Expansion state lives in the navigation store so the always-mounted
   // session hotkeys (useSessionNavigationHotkeys) see the same visible ordering
-  const expandedProjects = useNavigationStore(s => s.expandedProjects);
-  const toggleProjectExpanded = useNavigationStore(s => s.toggleProjectExpanded);
-  const expandProject = useNavigationStore(s => s.expandProject);
   const inboxEnabled = useAttentionInboxStore(s => s.enabled);
   const inboxShowAll = useAttentionInboxStore(s => s.showAll);
   const inboxMembers = useAttentionInboxStore(s => s.members);
@@ -189,59 +193,23 @@ export function ProjectSessionList({
       });
     },
   });
-  const sessionsByProject = useMemo(
-    () => groupSessionsByProject(sessions),
-    [sessions]
-  );
 
-  const projectById = useMemo(() => createProjectById(projects), [projects]);
+  const loadError = useSidebarProjectsStore(state => state.loadError);
+  const updateProjectGroups = useSidebarProjectsStore(s => s.update);
+
+  const moveToGroup = (projectId: number, group: ProjectGroup | null) => {
+    focusAfterMove.current = group?.collapsed ? `project-group-${group.id}` : `project-${projectId}`;
+    updateProjectGroups(layout => moveProjectToGroup(layout, projectId, group?.id ?? null));
+  };
+
+  const createProjectGroup = (projectIds: number[]) => {
+    const id = crypto.randomUUID();
+    updateProjectGroups(layout => createGroup(layout, { id, name: 'New group', projectIds }));
+    setRenameGroupId(id);
+  };
 
   /** Agents across every session that are waiting on the user — the Mission Control badge. */
   const blockedAgentCount = useBlockedAgentCount();
-
-  const pinnedSessions = useMemo(() => {
-    // A loop's run Pane is never pinned in the sidebar.
-    return getPinnedSessions(sessions.filter(pane => !isLoopRun(pane.id)), projectById);
-  }, [sessions, isLoopRun, projectById]);
-
-  // mod+1-9 session switch hotkeys are registered in useSessionNavigationHotkeys
-  // (always mounted in Sidebar), and new-project auto-expansion lives there too.
-
-  const persistExpandedProjects = useCallback((projectIds: number[]) => {
-    void window.electronAPI.uiState.saveExpandedProjects(projectIds).catch(error => {
-      console.error('Failed to save expanded projects:', error);
-    });
-  }, []);
-
-  // Auto-expand only for sessions created after the initial session list is known.
-  // Restoring the previously active session on app launch should not override
-  // the user's saved collapsed project preferences.
-  useEffect(() => {
-    if (!sessionsLoaded) return;
-
-    const currentIds = new Set(sessions.map(session => session.id));
-    const previousIds = knownSessionIdsRef.current;
-
-    if (!previousIds) {
-      knownSessionIdsRef.current = currentIds;
-      return;
-    }
-
-    if (activeSessionId && !previousIds.has(activeSessionId)) {
-      const session = sessions.find(item => item.id === activeSessionId);
-      if (session?.projectId) {
-        const expandedProjectIds = expandProject(session.projectId);
-        if (expandedProjectIds) persistExpandedProjects(expandedProjectIds);
-      }
-    }
-
-    knownSessionIdsRef.current = currentIds;
-  }, [activeSessionId, expandProject, persistExpandedProjects, sessions, sessionsLoaded]);
-
-  const toggleProject = (id: number) => {
-    const expandedProjectIds = toggleProjectExpanded(id);
-    persistExpandedProjects(expandedProjectIds);
-  };
 
   const handleSessionClick = useCallback((sessionId: string, scope: SidebarNavigationScope = 'repositories') => {
     setSidebarNavigationScope(scope);
@@ -265,14 +233,12 @@ export function ProjectSessionList({
   };
 
   const handleProjectUpdated = () => {
-    onProjectsRefresh();
     window.dispatchEvent(new Event('project-changed'));
   };
 
   const handleProjectSettingsDeleted = () => {
     setShowProjectSettings(false);
     setSettingsProject(null);
-    onProjectsRefresh();
     window.dispatchEvent(new Event('project-changed'));
   };
 
@@ -286,96 +252,33 @@ export function ProjectSessionList({
     }
   }, []);
 
-  // Project operations
-  const handleDeleteProject = async (projectId: number) => {
-    try {
-      const response = await API.projects.delete(String(projectId));
-      if (!response.success) {
-        showActionError('Could not delete the project', response.error);
-        return;
-      }
-      onProjectsRefresh();
-      window.dispatchEvent(new Event('project-changed'));
-    } catch (e) {
-      console.error('Failed to delete project:', e);
-      showActionError('Could not delete the project', e);
-    }
+  const dropIntoGroup = (event: React.DragEvent, groupId: string | null) => {
+    if (!drag || readOnly) return;
+    event.preventDefault();
+    setDrag(null);
+    if (projectById.has(drag.projectId)) updateProjectGroups(layout => moveProjectToGroup(layout, drag.projectId, groupId));
   };
 
-  // Drag-to-reorder handlers
-  const handleProjectDragStart = (e: React.DragEvent, projectId: number) => {
-    setDragProjectId(projectId);
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', String(projectId));
-  };
+  const ungroupGap = drag && !readOnly && groupOfProject(projectGroups, drag.projectId)
+    ? <ProjectGroupGap onDrop={event => dropIntoGroup(event, null)} />
+    : null;
 
-  const handleProjectDragOver = (e: React.DragEvent, projectId: number) => {
-    e.preventDefault();
-    if (dragProjectId !== null && dragProjectId !== projectId) {
-      setDragOverProjectId(projectId);
-    }
-  };
+  const groupDropHandlers = (groupId: string) => ({
+    onDragOver: (event: React.DragEvent) => {
+      if (!drag) return;
+      event.preventDefault();
+      if (drag.overGroupId !== groupId) setDrag({ projectId: drag.projectId, overGroupId: groupId });
+    },
+    onDragLeave: () => {
+      if (drag?.overGroupId === groupId) setDrag({ projectId: drag.projectId });
+    },
+    onDrop: (event: React.DragEvent) => dropIntoGroup(event, groupId),
+  });
 
-  const handleProjectDrop = async (e: React.DragEvent, targetProjectId: number) => {
-    e.preventDefault();
-    if (dragProjectId === null || dragProjectId === targetProjectId) {
-      setDragProjectId(null);
-      setDragOverProjectId(null);
-      return;
-    }
-
-    let payload: Array<{ id: number; displayOrder: number }> = [];
-    onProjectsChange(current => {
-      const newProjects = [...current];
-      const fromIndex = newProjects.findIndex(p => p.id === dragProjectId);
-      const toIndex = newProjects.findIndex(p => p.id === targetProjectId);
-      if (fromIndex === -1 || toIndex === -1) return current;
-
-      const [moved] = newProjects.splice(fromIndex, 1);
-      newProjects.splice(toIndex, 0, moved);
-
-      payload = newProjects.map((p, i) => ({ id: p.id, displayOrder: i }));
-      return newProjects;
-    });
-
-    setDragProjectId(null);
-    setDragOverProjectId(null);
-
-    if (payload.length > 0) {
-      try {
-        await API.projects.reorder(payload);
-        window.dispatchEvent(new Event('project-changed'));
-      } catch (err) {
-        console.error('Failed to reorder projects:', err);
-        onProjectsRefresh();
-      }
-    }
-  };
-
-  const handleProjectDragEnd = () => {
-    setDragProjectId(null);
-    setDragOverProjectId(null);
-  };
-
-  const allProjectSessions = useMemo(
-    () => flattenSessionsByProjects(projects, sessionsByProject),
-    [projects, sessionsByProject],
+  const globalSessionIndex = useMemo(
+    () => new Map(visibleSessions.map((session, index) => [session.id, index])),
+    [visibleSessions],
   );
-
-  const inboxSessions = useMemo(
-    () => allProjectSessions.filter(session => inboxMembers.has(session.id)),
-    [allProjectSessions, inboxMembers],
-  );
-
-  // Compute global index for each session (for hotkey labels in tooltips)
-  const globalSessionIndex = useMemo(() => {
-    const map = new Map<string, number>();
-    const numbered = inboxActive ? inboxSessions : flattenSessionsByProjects(projects, sessionsByProject, expandedProjects);
-    numbered.forEach((session, index) => {
-      map.set(session.id, index);
-    });
-    return map;
-  }, [projects, expandedProjects, sessionsByProject, inboxActive, inboxSessions]);
 
   const paneById = useMemo(
     () => new Map(allPanes.map(session => [session.id, session])),
@@ -417,6 +320,31 @@ export function ProjectSessionList({
       />
     );
   }, [activeView, sidebarNavigationScope, selectedOrchestrationSessionId, activeSessionId, globalSessionIndex, handleManagedPaneClick, handleTogglePinnedSession, paneById, projectById, sidebarPaneRowLayout, inboxActive, inboxMembers, dismissInboxPane]);
+
+  const renderProjectPanes = (projectId: number) => {
+    const projectSessions = sessionsByProject.get(projectId);
+    if (!expandedProjects.has(projectId) || !projectSessions?.length) return null;
+    const list = readOnly ? null : paneList(projectId, projectSessions);
+    const reorderSignature = list?.keys.join('\0');
+    return (
+      <div id={`project-sessions-${projectId}`}>
+        {projectSessions.map((session) => (
+          <SessionRow
+            reorder={list ? reorderPane(list, session.id, session.name || 'Untitled') : undefined}
+            reorderSignature={reorderSignature}
+            key={session.id}
+            session={session}
+            isActive={activeView === 'sessions' && sidebarNavigationScope === 'repositories' && session.id === activeSessionId}
+            globalIndex={globalSessionIndex.get(session.id) ?? -1}
+            onClick={() => handleSessionClick(session.id, 'repositories')}
+            onTogglePinned={() => handleTogglePinnedSession(session.id)}
+            rowLayout={sidebarPaneRowLayout}
+            nested
+          />
+        ))}
+      </div>
+    );
+  };
 
   const pinnedPaneRows = pinnedSessions.length > 0 ? (
     <div>
@@ -537,6 +465,7 @@ export function ProjectSessionList({
           <button
             type="button"
             onClick={() => onRepositoriesSectionExpandedChange(!repositoriesSectionExpanded)}
+            data-sidebar-key="projects"
             data-sidebar-item
             className={SIDEBAR_SECTION_TOGGLE}
           >
@@ -561,12 +490,30 @@ export function ProjectSessionList({
           </button>
         </div>
 
+        {repositoriesSectionExpanded && loadError && (
+          <div role="status" className="mx-2 break-words px-2 py-1 text-[12px] text-text-secondary">
+            {loadError}{' '}
+            <button
+              type="button"
+              className="rounded text-text-primary underline focus-visible:ring-2 focus-visible:ring-interactive"
+              onClick={async event => {
+                const retry = event.currentTarget;
+                await useSidebarProjectsStore.getState().load();
+                // A successful retry can remount the list. Keep focus if the user moved on.
+                if (!retry.isConnected && document.activeElement === document.body) {
+                  document.querySelector<HTMLElement>('[data-sidebar-key="projects"]')?.focus();
+                }
+              }}
+            >Retry</button>
+          </div>
+        )}
+
         {repositoriesSectionExpanded && inboxActive && (
           <div data-testid="attention-inbox">
-            {inboxSessions.length === 0 && (
+            {visibleSessions.length === 0 && (
               <p className="mx-2 px-2 py-1 text-[12px] text-text-tertiary">Nothing needs you</p>
             )}
-            {inboxSessions.map(session => (
+            {visibleSessions.map(session => (
               <SessionRow
                 key={`inbox-${session.id}`}
                 session={session}
@@ -592,127 +539,67 @@ export function ProjectSessionList({
 
         <p role="status" aria-live="polite" className="sr-only">{paneOrderAnnouncement}</p>
         {/* Projects */}
-        {repositoriesSectionExpanded && !inboxActive && projects.map((project) => {
-          const isExpanded = expandedProjects.has(project.id);
-          const projectSessions = sessionsByProject.get(project.id) || [];
-
-          const projectMenuItems: DropdownItem[] = [
-            {
-              id: 'main-workspace',
-              label: 'Open session on main',
-              icon: GitBranch,
-              onClick: () => navigateToProject(project.id),
-            },
-            // Its settings are configuration, which a read-only computer shows to nobody.
-            ...(readOnly ? [] : [{
-              id: 'project-settings',
-              label: 'Project settings',
-              icon: Settings,
-              onClick: () => handleOpenProjectSettings(project),
-            },
-            {
-              id: 'delete',
-              label: 'Delete project',
-              icon: Trash2,
-              variant: 'danger' as const,
-              onClick: () => {
-                if (confirm(`Delete project "${project.name}"? Panes will be archived.`)) {
-                  handleDeleteProject(project.id);
-                }
-              },
-            }]),
-          ];
-
+        {repositoriesSectionExpanded && !inboxActive && projectSections.map((section, sectionIndex) => {
+          const { group, foldedPanes, selected } = section;
           return (
-            <div key={project.id}>
-              {/* Project header */}
-              <div
-                className={cn(
-                  "group/project relative mx-2 flex min-h-7 items-center gap-1.5 rounded-md pl-2 pr-1 py-0.5 transition-colors hover:bg-surface-hover",
-                  dragOverProjectId === project.id && dragProjectId !== project.id && "bg-interactive/20",
-                  dragProjectId === project.id && "opacity-50"
-                )}
-                draggable={!readOnly}
-                onDragStart={(e) => handleProjectDragStart(e, project.id)}
-                onDragOver={(e) => handleProjectDragOver(e, project.id)}
-                onDrop={(e) => handleProjectDrop(e, project.id)}
-                onDragEnd={handleProjectDragEnd}
-                onDragLeave={() => setDragOverProjectId(null)}
-              >
-                <Tooltip
-                  content={<span className="text-[10px] text-text-tertiary font-mono break-all">{project.path}</span>}
-                  side="right"
-                >
-                  <button
-                    type="button"
-                    data-sidebar-item
-                    data-sidebar-key={`project-${project.id}`}
-                    onClick={() => toggleProject(project.id)}
-                    aria-expanded={isExpanded}
-                    aria-controls={`project-sessions-${project.id}`}
-                    aria-label={`${isExpanded ? 'Collapse' : 'Expand'} project ${project.name}`}
-                    className="absolute inset-0 z-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
-                  />
-                </Tooltip>
-                <span className="pointer-events-none relative z-10 flex h-4 w-3 flex-shrink-0 items-center text-text-tertiary">
-                  {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                </span>
-                <span className="pointer-events-none relative z-10 min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">{project.name}</span>
-                <div
-                  className="relative z-10 flex-shrink-0 opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100 transition-opacity ml-auto"
-                >
-                  <Dropdown
-                    trigger={
-                      <button
-                        type="button"
-                        aria-label={`Project actions for ${project.name}`}
-                        className="p-1 rounded text-text-muted hover:text-text-tertiary hover:bg-surface-hover transition-colors"
-                      >
-                        <MoreHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                    }
-                    items={projectMenuItems}
-                    separateVariants={false}
-                    position="auto"
-                    width="sm"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleNewSession(project);
+            <Fragment key={group ? `group-${group.id}` : 'ungrouped'}>
+              {group && sectionIndex === 0 && ungroupGap}
+              {group && (
+                <ProjectGroupHeader
+                  group={group}
+                  projectCount={section.projects.length}
+                  foldedPanes={foldedPanes}
+                  selected={selected}
+                  canMoveUp={sectionIndex > 0}
+                  canMoveDown={sectionIndex < projectGroups.groups.length - 1}
+                  renaming={renameGroupId === group.id}
+                  onRenamingChange={editing => setRenameGroupId(editing ? group.id : null)}
+                  onDelete={() => {
+                    const next = projectGroups.groups[sectionIndex + 1] ?? projectGroups.groups[sectionIndex - 1];
+                    const project = section.projects[0] ?? projects[0];
+                    focusAfterMove.current = next ? `project-group-${next.id}` : project ? `project-${project.id}` : 'projects';
+                    updateProjectGroups(layout => deleteGroup(layout, group.id));
                   }}
-                  className="needs-full-access relative z-10 inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:text-text-primary hover:bg-surface-hover transition-colors"
-                  aria-label={`New pane in ${project.name}`}
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              {isExpanded && projectSessions.length > 0 && (() => {
-                const list = readOnly ? null : paneList(project.id, projectSessions);
-                const reorderSignature = list ? list.keys.join('\0') : undefined;
-                return (
-                <div id={`project-sessions-${project.id}`}>
-                  {projectSessions.map((session) => (
-                    <SessionRow
-                      reorder={list ? reorderPane(list, session.id, session.name || 'Untitled') : undefined}
-                      reorderSignature={reorderSignature}
-                      key={session.id}
-                      session={session}
-                      isActive={activeView === 'sessions' && sidebarNavigationScope === 'repositories' && session.id === activeSessionId}
-                      globalIndex={globalSessionIndex.get(session.id) ?? -1}
-                      onClick={() => handleSessionClick(session.id, 'repositories')}
-                      onTogglePinned={() => handleTogglePinnedSession(session.id)}
-                      rowLayout={sidebarPaneRowLayout}
-                      nested
-                    />
+                  dropTarget={drag?.overGroupId === group.id}
+                  {...groupDropHandlers(group.id)}
+                />
+              )}
+              {!group?.collapsed && (
+                <div id={group ? `project-group-${group.id}` : undefined} className={group ? 'relative mb-1 pl-5' : undefined}>
+                  {group && <ProjectGroupGuide color={group.color} />}
+                  {group && section.projects.length === 0 && (
+                    <p
+                      {...groupDropHandlers(group.id)}
+                      className={cn(
+                        'mx-2 rounded-md px-2 pb-1.5 pt-1 text-[12px] leading-[1.4]',
+                        drag?.overGroupId === group.id ? 'bg-interactive/20 text-text-primary' : 'text-text-tertiary',
+                      )}
+                    >
+                      {readOnly
+                        ? "No projects yet. Pick this group in a project's menu."
+                        : "No projects yet. Drag one here, or pick this group in a project's menu."}
+                    </p>
+                  )}
+                  {section.projects.map(project => (
+                    <ProjectRow
+                      key={project.id}
+                      project={project}
+                      group={group}
+                      groupPositions={groupPositions}
+                      drag={drag}
+                      onDragChange={setDrag}
+                      onNewPane={handleNewSession}
+                      onSettings={handleOpenProjectSettings}
+                      onCreateGroup={createProjectGroup}
+                      onMoveToGroup={moveToGroup}
+                    >
+                      {renderProjectPanes(project.id)}
+                    </ProjectRow>
                   ))}
                 </div>
-                );
-              })()}
-            </div>
+              )}
+              {group && ungroupGap}
+            </Fragment>
           );
         })}
       </div>

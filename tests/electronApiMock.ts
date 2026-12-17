@@ -111,6 +111,7 @@ export type ElectronApiMockOptions = {
     sessionSortAscending: boolean;
     pinnedSectionExpanded: boolean;
     repositoriesSectionExpanded: boolean;
+    projectGroups: JsonObject;
   }>;
   initialExecutions?: JsonObject[];
   diffManifests?: Record<string, DiffManifest>;
@@ -439,7 +440,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         started: false,
       };
     };
-    let mockProjects = clone(mockOptions.initialProjects ?? []);
+    // Project order, in localStorage so a reload lists the projects as the previous page reordered them, as main keeps display_order.
+    const projectOrderKey = '__pane_test_project_order__';
+    const storedProjectOrder: number[] = JSON.parse(window.localStorage.getItem(projectOrderKey) ?? '[]');
+    const projectRank = (project: JsonObject) => {
+      const rank = storedProjectOrder.indexOf(Number(project.id));
+      return rank === -1 ? Number.MAX_SAFE_INTEGER : rank;
+    };
+    let mockProjects = clone(mockOptions.initialProjects ?? []).sort((a, b) => projectRank(a) - projectRank(b));
     let mockSessions = clone(mockOptions.initialSessions ?? []);
     const mockArchivedSessions: JsonObject[] = [];
     let mockLoops = clone(mockOptions.initialLoops ?? []);
@@ -557,6 +565,18 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return {};
       }
     };
+    // Project groups per host, in localStorage so a reload reads back what the previous page saved, as main keeps them across restarts.
+    const projectGroupsKey = (hostId: string | null) => `__pane_test_project_groups__@${hostId ?? ''}`;
+    const readProjectGroups = (hostId: string | null): JsonObject | null => {
+      const raw = window.localStorage.getItem(projectGroupsKey(hostId));
+      if (!raw) return null;
+      try {
+        // SAFETY: only this mock writes that key, with a layout the app sent.
+        return JSON.parse(raw) as JsonObject;
+      } catch {
+        return null;
+      }
+    };
     const paneLayoutId = (hostId: string | null, paneId: string) => `${hostId ?? ''}/${paneId}`;
     const uiState = {
       expandedProjects: [] satisfies number[],
@@ -568,6 +588,8 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       expandedSessions: [] satisfies string[],
       archivedSectionExpanded: false,
       expandedArchivedProjects: [] satisfies number[],
+      // SAFETY: an empty layout literal is a plain JSON object.
+      projectGroups: { groups: [], projectColors: {} } as JsonObject,
       ...clone(mockOptions.initialUiState ?? {}),
     };
     let mockActiveProjectId = mockOptions.activeProjectId === undefined
@@ -2093,6 +2115,12 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         detectConfig: () => success(null),
         refreshGitStatus: () => success(),
+        reorder: (projectOrders: Array<{ id: number; displayOrder: number }>) => {
+          const order = [...projectOrders].sort((a, b) => a.displayOrder - b.displayOrder).map(({ id }) => id);
+          window.localStorage.setItem(projectOrderKey, JSON.stringify(order));
+          mockProjects = [...mockProjects].sort((a, b) => order.indexOf(Number(a.id)) - order.indexOf(Number(b.id)));
+          return success();
+        },
         create: (request: JsonObject) => {
           const now = new Date().toISOString();
           const project = {
@@ -2576,6 +2604,11 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         saveExpandedArchivedProjects: (projectIds: number[]) => {
           uiState.expandedArchivedProjects = clone(projectIds);
+          return success();
+        },
+        getProjectGroups: (hostId: string | null) => success({ layout: readProjectGroups(hostId) ?? clone(uiState.projectGroups) }),
+        saveProjectGroups: (hostId: string | null, layout: JsonObject) => {
+          window.localStorage.setItem(projectGroupsKey(hostId), JSON.stringify(layout));
           return success();
         },
         getSessionWorkspaceLayout: (hostId: string | null) =>

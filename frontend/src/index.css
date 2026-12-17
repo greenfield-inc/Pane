@@ -476,6 +476,12 @@ body.understory {
   outline-offset: -1px;
 }
 
+.pane-sidebar-shell button.pane-project-group-toggle[data-sidebar-item]:focus-visible {
+  outline: 2px solid var(--color-interactive-primary);
+  outline-offset: -2px;
+  background-color: transparent;
+}
+
 .pane-sidebar-shell:focus-within [data-sidebar-selected] {
   background-color: color-mix(in srgb, var(--color-focus-ring) 22%, var(--color-surface-selected));
 }

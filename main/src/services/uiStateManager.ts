@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { DatabaseService } from '../database/database';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -9,6 +10,9 @@ import { decodeSessionWorkspaceLayout } from '../../../shared/types/sessionWorks
 import type { SessionWorkspaceLayout } from '../../../shared/types/sessionWorkspaceLayout';
 import { decodeSessionPanelLayout } from '../../../shared/types/panels';
 import type { PanelLayoutNode, SessionPanelLayout } from '../../../shared/types/panels';
+import { EMPTY_PROJECT_GROUP_LAYOUT, projectGroupLayoutSchema } from '../../../shared/types/project-groups';
+import { PaneError, reasonOf } from '../../../shared/paneError';
+import type { ProjectGroupLayout, ProjectGroupRead } from '../../../shared/types/project-groups';
 
 type SidebarSection = 'pinned' | 'repositories' | 'sshHosts' | 'sessions' | 'archived';
 
@@ -33,7 +37,7 @@ interface ExpandedUiState {
   expandedArchivedProjects: number[];
 }
 
-type UiStateStore = Pick<DatabaseService, 'getUIState' | 'setUIState' | 'deleteUIState'>;
+type UiStateStore = Pick<DatabaseService, 'getUIState' | 'setUIState' | 'renameUIState' | 'deleteUIState'>;
 
 /** What the launch check reads about a Pane and its tabs. */
 interface LaunchPanes {
@@ -119,6 +123,35 @@ class UIStateManager {
 
   saveExpandedArchivedProjects(projectIds: number[]): void {
     this.db.setUIState(this.expandedArchivedProjectsKey(), JSON.stringify(projectIds));
+  }
+
+  // Groups name repository ids, which are per host, so each host keeps its own groups and colours.
+  private projectGroupsKey(hostId: string | null): string {
+    return hostId ? `treeView.projectGroups@${hostId}` : 'treeView.projectGroups';
+  }
+
+  getProjectGroups(hostId: string | null): ProjectGroupRead {
+    const key = this.projectGroupsKey(hostId);
+    const value = this.db.getUIState(key);
+    if (value === undefined) return { layout: EMPTY_PROJECT_GROUP_LAYOUT };
+    try {
+      return { layout: decodeBoundary(JSON.parse(value), projectGroupLayoutSchema) };
+    } catch (cause) {
+      const backup = `treeView.unreadableProjectGroups.${randomUUID()}`;
+      if (!this.db.renameUIState(key, backup, value)) {
+        throw new PaneError('PROJECT_GROUPS_CHANGED',
+          'The saved project groups changed while Pane was reading them. Pane left the new value in place.',
+          'Choose Retry under Projects in the sidebar.');
+      }
+      return {
+        layout: EMPTY_PROJECT_GROUP_LAYOUT,
+        recovery: `Pane could not read the saved project groups. ${reasonOf(cause)}. Pane kept the original under ${backup} in the local UI state. Use a project's menu to create new groups.`,
+      };
+    }
+  }
+
+  saveProjectGroups(hostId: string | null, layout: ProjectGroupLayout): void {
+    this.db.setUIState(this.projectGroupsKey(hostId), JSON.stringify(layout));
   }
 
   getExpandedFolders(): string[] {
@@ -308,6 +341,7 @@ class UIStateManager {
     this.db.deleteUIState('treeView.collapsedSessions');
     this.db.deleteUIState(SIDEBAR_SECTION_KEYS.archived);
     this.db.deleteUIState('treeView.expandedArchivedProjects');
+    this.db.deleteUIState('treeView.projectGroups');
   }
 }
 

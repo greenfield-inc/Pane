@@ -23,7 +23,8 @@ import { Dropdown } from './ui/Dropdown';
 import type { DropdownItem } from './ui/Dropdown';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
-import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
+import { useSidebarProjectsStore } from '../stores/sidebar-projects-store';
+import { AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
 import { cn } from '../utils/cn';
 import { isMac } from '../utils/platformUtils';
@@ -48,9 +49,9 @@ import { AllMachinesSidebar } from './machines/AllMachinesSidebar';
 import { usePaneSort } from '../hooks/usePaneSort';
 import { isAllMachinesOn, startAllMachinesFeed, useAllMachinesStore } from '../stores/allMachinesStore';
 import { isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
-import { usePanelStore } from '../stores/panelStore';
-import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
-import { createProjectById, getPinnedSessions, groupSessionsByProject } from '../utils/sessionOrdering';
+import { useSidebarPanes } from '../hooks/use-sidebar-panes';
+import { projectColor, setGroupCollapsed } from '../utils/project-groups';
+import { ProjectAgentStatus, ProjectGroupGuide, GroupFolder, ProjectInitial } from './ProjectGroupRows';
 import { DiscordIcon } from './DiscordIcon';
 import { requestOpenSettings } from '../utils/openSettings';
 
@@ -72,20 +73,6 @@ import { useRegionActions } from '../hooks/useRegionNavigation';
 import { RESTART_PILL_LABELS, restartPillDescription, restartPillLabel } from './restartToUpdateCopy';
 
 // --- Collapsed sidebar tooltip content ---
-
-function ProjectAgentStatus({ sessions }: { sessions: readonly Session[] }) {
-  // Only this badge needs the aggregate. Subscribing the sidebar to the maps
-  // rerenders every row on background status changes, even when expanded.
-  const status = usePanelStore(state => rollupAgentDisplayStatus(
-    sessions.map(session => toAgentDisplayStatus(
-      rollupSessionAgentState(state.agentStatus, state.agentStatusSession, session.id),
-      Boolean(state.unviewedCompletedActivity[session.id]),
-    )),
-  ));
-  return status === 'unknown'
-    ? <AgentActivityDot active={false} size="sm" className="absolute bottom-0 right-0" />
-    : <AgentStatusDot status={status} size="sm" className="absolute bottom-0 right-0" />;
-}
 
 // The rail draws every Pane with the Pane icon; agent status sits on its corner.
 function CompactPaneIcon({ sessionId, paused, testId }: { sessionId: string; paused: boolean; testId: string }) {
@@ -261,7 +248,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
 
 
 
-  const sessions = useSessionStore((state) => state.sessions);
   const restartState = useRestartToUpdateStore((state) => state.state);
   const toggleRestartToast = useRestartToUpdateStore((state) => state.togglePillToast);
   const restartLabel = restartPillLabel(restartState);
@@ -397,7 +383,10 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   }, []);
 
   // State for collapsed sidebar
-  const [projects, setProjects] = useState<Project[]>([]);
+  const panes = useSidebarPanes();
+  const { projects, projectGroups, projectSections, expandedProjects, sessions, sessionsByProject, pinnedSessions } = panes;
+  const projectHostId = useSidebarProjectsStore(state => state.hostId);
+  const updateProjectGroups = useSidebarProjectsStore(state => state.update);
   const [showNewDialog, setShowNewDialog] = useState(false);
   // Profiles on (T-63): New Session (the + beside Sessions, Search, the shortcut) opens Create New as a Session.
   const [newDialogMode, setNewDialogMode] = useState<'session' | 'pane' | undefined>(undefined);
@@ -406,7 +395,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const [compactSessionMenu, setCompactSessionMenu] = useState<CompactSessionMenuState | null>(null);
   const activeProjectId = useNavigationStore((state) => state.activeProjectId);
   const activeView = useNavigationStore((state) => state.activeView);
-  const expandedProjects = useNavigationStore((state) => state.expandedProjects);
   const navigateToProject = useNavigationStore((state) => state.navigateToProject);
   const navigateToSessions = useNavigationStore((state) => state.navigateToSessions);
   const navigateToPaneChat = useNavigationStore((state) => state.navigateToPaneChat);
@@ -425,7 +413,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const loops = useLoopsStore((state) => state.loops);
   const loopRunning = useAnyLoopRunning(loops);
   const approvals = useApprovalsNav();
-  useSessionNavigationHotkeys({ projects });
+  useSessionNavigationHotkeys(panes);
   useSshHostsRefresh();
   // To-dos (D-409): the sidebar entry's count and spinner, and the list behind it, from every machine.
   useTodosRefresh();
@@ -464,42 +452,22 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
     }
   };
 
-  const loadProjects = useCallback(async () => {
-    try {
-      const response = await API.projects.getAll();
-      if (response.success && response.data) {
-        setProjects(response.data);
-      }
-    } catch (error) {
-      console.error('Failed to fetch projects:', error);
-    }
-  }, []);
-
   // Fetch projects for collapsed sidebar rendering and always-mounted session hotkeys.
   useEffect(() => {
-    loadProjects();
+    const { load: loadProjects } = useSidebarProjectsStore.getState();
+    void loadProjects();
     window.addEventListener('project-changed', loadProjects);
     window.addEventListener('project-sessions-refresh', loadProjects);
     return () => {
       window.removeEventListener('project-changed', loadProjects);
       window.removeEventListener('project-sessions-refresh', loadProjects);
     };
-  }, [loadProjects]);
+  }, []);
 
   const activeProject = useMemo(() => {
     if (activeProjectId) return projects.find(p => p.id === activeProjectId);
     return projects.find(p => p.active) || projects[0];
   }, [projects, activeProjectId]);
-
-  const sessionsByProject = useMemo(
-    () => groupSessionsByProject(sessions),
-    [sessions],
-  );
-  const projectById = useMemo(() => createProjectById(projects), [projects]);
-  const pinnedSessions = useMemo(
-    () => getPinnedSessions(sessions, projectById),
-    [sessions, projectById],
-  );
 
   const openCompactSession = useCallback((session: Session, scope: 'pinned' | 'repositories') => {
     setCompactSessionMenu(null);
@@ -926,51 +894,81 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 </Tooltip>
               </div>
 
-              {sidebarSectionExpansion.repositories && projects.map((project) => {
-                const isActiveProject = project.id === activeProject?.id && activeView === 'project';
-                const initial = project.name.charAt(0).toUpperCase();
-                const projectSessions = sessionsByProject.get(project.id) ?? [];
-
-                return (
-                  <div key={project.id} className="flex w-full shrink-0 flex-col items-center gap-0.5">
-                    <Tooltip content={<CollapsedProjectTooltip project={project} sessionCount={projectSessions.length} />} side="right">
+              {sidebarSectionExpansion.repositories && projectSections.map(({ group, projects: sectionProjects, foldedPanes, selected }) => {
+                return <div
+                  key={group ? `group-${group.id}` : 'ungrouped'}
+                  className={group ? 'relative flex w-full shrink-0 flex-col items-center gap-0.5' : 'contents'}
+                >
+                  {/* A group folds here as in the full list, and keeps its colour on the folder. */}
+                  {group && (
+                    <Tooltip content={group.name} side="right">
                       <button
                         type="button"
-                        data-testid={`compact-repository-${project.id}`}
-                        data-sidebar-destination
+                        data-testid={`compact-project-group-${group.id}`}
                         data-compact-rail-item
-                        onClick={() => navigateToProject(project.id)}
-                        aria-label={`Open main workspace for ${project.name}`}
-                        className={`${COMPACT_RAIL_BUTTON} text-xs font-semibold ${isActiveProject ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
+                        onClick={() => updateProjectGroups(layout => setGroupCollapsed(layout, group.id, !group.collapsed))}
+                        aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} group ${group.name}`}
+                        aria-expanded={!group.collapsed}
+                        aria-current={selected ? 'page' : undefined}
+                        className={cn(COMPACT_RAIL_BUTTON, selected ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE, 'h-6 min-h-6')}
                       >
-                        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-border-primary">{initial}</span>
-                        <ProjectAgentStatus sessions={projectSessions} />
+                        <GroupFolder color={group.color} />
+                        {group.collapsed && <ProjectAgentStatus sessions={foldedPanes} placement="rail-group" />}
+                        {group.collapsed
+                          ? <ChevronRight className="absolute bottom-0 right-0.5 h-2.5 w-2.5" />
+                          : <ChevronDown className="absolute bottom-0 right-0.5 h-2.5 w-2.5" />}
                       </button>
                     </Tooltip>
+                  )}
+                  {group && !group.collapsed && sectionProjects.length > 0 && <ProjectGroupGuide color={group.color} compact />}
+                  {!group?.collapsed && sectionProjects.map((project) => {
+                    const isActiveProject = project.id === activeProject?.id && activeView === 'project';
+                    const initial = project.name.charAt(0).toUpperCase();
+                    const projectSessions = sessionsByProject.get(project.id) ?? [];
+                    const color = projectColor(projectGroups, project.id);
 
-                    {expandedProjects.has(project.id) && projectSessions.map((session) => (
-                      <Tooltip
-                        key={session.id}
-                        content={<CompactSessionTooltip session={session} label={session.name || 'Untitled'} />}
-                        side="right"
-                        interactive
-                      >
-                        <button
-                          type="button"
-                          data-testid={`compact-repository-pane-${session.id}`}
-                          data-sidebar-destination
-                          data-compact-rail-item
-                          onClick={() => openCompactSession(session, 'repositories')}
-                          onContextMenu={(event) => openCompactSessionMenu(event, session)}
-                          aria-label={`Open pane ${project.name}/${session.name || 'Untitled'}`}
-                          className={`${COMPACT_RAIL_BUTTON} ${session.id === activeSessionId && activeView === 'sessions' ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
-                        >
-                          <CompactPaneIcon sessionId={session.id} paused={Boolean(session.paused)} testId={`compact-repository-pane-placeholder-${session.id}`} />
-                        </button>
-                      </Tooltip>
-                    ))}
-                  </div>
-                );
+                    return (
+                      <div key={project.id} className="flex w-full shrink-0 flex-col items-center gap-0.5">
+                        <Tooltip content={<CollapsedProjectTooltip project={project} sessionCount={projectSessions.length} />} side="right">
+                          <button
+                            type="button"
+                            data-testid={`compact-repository-${project.id}`}
+                            data-sidebar-destination
+                            data-compact-rail-item
+                            onClick={() => navigateToProject(project.id)}
+                            aria-label={`Open main workspace for ${project.name}`}
+                            className={`${COMPACT_RAIL_BUTTON} text-xs font-semibold ${isActiveProject ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
+                          >
+                            <ProjectInitial color={color} initial={initial} />
+                            <ProjectAgentStatus sessions={projectSessions} placement="rail-project" />
+                          </button>
+                        </Tooltip>
+
+                        {expandedProjects.has(project.id) && projectSessions.map((session) => (
+                          <Tooltip
+                            key={session.id}
+                            content={<CompactSessionTooltip session={session} label={session.name || 'Untitled'} />}
+                            side="right"
+                            interactive
+                          >
+                            <button
+                              type="button"
+                              data-testid={`compact-repository-pane-${session.id}`}
+                              data-sidebar-destination
+                              data-compact-rail-item
+                              onClick={() => openCompactSession(session, 'repositories')}
+                              onContextMenu={(event) => openCompactSessionMenu(event, session)}
+                              aria-label={`Open pane ${project.name}/${session.name || 'Untitled'}`}
+                              className={`${COMPACT_RAIL_BUTTON} ${session.id === activeSessionId && activeView === 'sessions' ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
+                            >
+                              <CompactPaneIcon sessionId={session.id} paused={Boolean(session.paused)} testId={`compact-repository-pane-placeholder-${session.id}`} />
+                            </button>
+                          </Tooltip>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>;
               })}
 
             </div>
@@ -1094,10 +1092,10 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         </button>
 
         <div className="pane-sidebar-list flex-1 overflow-y-auto overflow-x-hidden min-h-0">
+          {/* A host switch ends drags and closes menus before another host can reuse the same project ids. */}
           {allMachines ? <AllMachinesSidebar onNew={() => setShowNewDialog(true)} /> : <ProjectSessionList
-            projects={projects}
-            onProjectsChange={setProjects}
-            onProjectsRefresh={loadProjects}
+            key={projectHostId === undefined ? undefined : projectHostId ?? ''}
+            panes={panes}
             pinnedSectionExpanded={sidebarSectionExpansion.pinned}
             repositoriesSectionExpanded={sidebarSectionExpansion.repositories}
             onPinnedSectionExpandedChange={handlePinnedSectionExpandedChange}
