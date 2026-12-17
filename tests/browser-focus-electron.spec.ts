@@ -302,8 +302,10 @@ test('an agent driving a browser tab beside the person never takes their typing 
     await expect(chat).toBeFocused();
     // Another window in front, as when the person switches away (BrowserWindow.blur() would itself move focus within Pane).
     await evaluateInMain(app, async ({ BrowserWindow }) => {
-      const other = new BrowserWindow({ width: 300, height: 200, title: 'Another window' });
+      // Shown inactive, so the test never takes the person's screen (PANE_TEST_NO_ACTIVATE).
+      const other = new BrowserWindow({ width: 300, height: 200, title: 'Another window', show: false });
       await other.loadURL('data:text/html,<title>Another window</title>');
+      other.showInactive();
       other.focus();
     });
     form = (await browser(pane, agent, 'snapshot', tab)).snapshot;

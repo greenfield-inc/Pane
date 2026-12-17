@@ -1,4 +1,4 @@
-import { getViteDevPort } from '../../utils/env';
+import { getViteDevPort, launchesWithoutFocus } from '../../utils/env';
 import { app, BrowserWindow, screen, type BrowserWindowConstructorOptions, type Rectangle } from 'electron';
 import path from 'path';
 import type { NotifyShelfOpen, NotifyWindowSize } from '../../../../shared/types/notify';
@@ -17,8 +17,10 @@ const INITIAL_ROUND_SIZE = { width: 720, height: 420 } satisfies NotifyWindowSiz
 /**
  * Native Wayland can't place a window, keep it on top, or show it without focus, so cards only
  * show inside Pane there. Electron uses Wayland natively since v38 when the session offers it.
+ * A test launch never floats over the person's apps, full-screen ones included.
  */
 export function canFloatOverOtherApps(): boolean {
+  if (launchesWithoutFocus()) return false;
   if (process.platform !== 'linux') return true;
   return !(process.env.XDG_SESSION_TYPE === 'wayland' && process.env.WAYLAND_DISPLAY && !process.argv.includes('--ozone-platform=x11'));
 }
