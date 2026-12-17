@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type R
 import { Bell, Check, Clock, ExternalLink, Info, Loader2, ShieldCheck, X } from 'lucide-react';
 import { notifyAnswerCommand, type NotifyAnswer, type NotifyChoice, type NotifyCommand, type NotifyItem, type NotifyRemindAfter } from '../../../../shared/types/notify';
 import { showActionError } from '../../stores/errorStore';
-import { boxText, missesWords, needsText } from '../../../../shared/approvalReply';
+import { boxText } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { ReplyBox } from '../approvals/ReplyBox';
 import { useApprovalReply } from '../approvals/useApprovalReply';
@@ -416,8 +416,6 @@ interface ChipProps {
   detail?: string;
   /** The person's pick, on a chip that can be picked; Send sends it. */
   selected?: boolean;
-  /** Picking it asks for words in the reply box, so its label ends in an ellipsis. */
-  needsText?: boolean;
   /** Marked "Recommended" on a tall chip; never selected for the person (D-385). */
   recommended?: boolean;
   onClick: () => void;
@@ -432,8 +430,7 @@ interface ChipProps {
   highlighted?: boolean;
 }
 
-function Chip({ keyLabel, label, detail, selected, needsText: asksForWords, recommended, onClick, onUndoClick, tall, inbox, highlighted }: ChipProps) {
-  const shown = asksForWords ? `${label}…` : label;
+function Chip({ keyLabel, label, detail, selected, recommended, onClick, onUndoClick, tall, inbox, highlighted }: ChipProps) {
   return (
     <button
       type="button"
@@ -460,11 +457,11 @@ function Chip({ keyLabel, label, detail, selected, needsText: asksForWords, reco
       <KeyCap className={tall ? 'mt-px' : undefined}>{keyLabel}</KeyCap>
       {tall ? (
         <span className="min-w-0">
-          <span className="block break-words">{shown}</span>
+          <span className="block break-words">{label}</span>
           {recommended && <span className="block text-[12px] font-normal text-status-success-on-tint">Recommended</span>}
           {detail && <span className="block text-[12px] font-normal leading-snug text-text-tertiary">{detail}</span>}
         </span>
-      ) : <span className="min-w-0 truncate">{shown}</span>}
+      ) : <span className="min-w-0 truncate">{label}</span>}
     </button>
   );
 }
@@ -570,16 +567,13 @@ function QuestionCard({
   const lit = cursor !== null && cursor < shownChoices ? cursor : highlightOf(selected, choices.slice(0, shownChoices));
   // The pick before the last click on a tall chip, for the double click that only selects a word.
   const selectedBefore = useRef(selected);
-  // A picked option that needs words holds Send until the reply box has some.
-  const wordsMissing = missesWords(item, reply.picks, reply.text);
   const replyField = useRef<HTMLTextAreaElement>(null);
-  // Once drawn: picking an option that needs words moves to the reply box.
+  // Once drawn: the reply box takes the focus.
   const focusBox = () => { requestAnimationFrame(() => focusAfterRequest(replyField.current, onFieldFocusRequest)); };
   const select = (index: number) => {
     const label = choices[index]?.label ?? '';
     reply.pick(0, label);
     setCursor(null);
-    if (needsText(item, 0, label)) focusBox();
   };
   // The secret typed on a secret card; it is never kept.
   const [text, setText] = useState('');
@@ -599,10 +593,7 @@ function QuestionCard({
   const sendReply = () => {
     if (reply.finishDictation()) return;
     const { answer, sent } = reply.read();
-    if (!answer) {
-      if (wordsMissing) focusBox();
-      return;
-    }
+    if (!answer) return;
     // A refused answer keeps the words; only what was sent is cleared.
     void Promise.resolve(sendAnswer(answer)).then((accepted) => { if (accepted !== false) reply.clear(sent); });
   };
@@ -695,10 +686,10 @@ function QuestionCard({
       card={reply.card}
       box="reply"
       label="Reply"
-      placeholder={wordsMissing ? 'What should change?' : placeholder}
+      placeholder={placeholder}
       onSend={sendReply}
       canSend={reply.canSend && !item.unreachable}
-      sendTip={item.unreachable ? unreachableText(item) : reply.canSend ? 'Send reply · Enter' : wordsMissing ? 'Say what to change first' : 'Send reply'}
+      sendTip={item.unreachable ? unreachableText(item) : reply.canSend ? 'Send reply · Enter' : 'Send reply'}
       enterSends
       boxRef={replyField}
       onFieldFocusRequest={onFieldFocusRequest}
@@ -729,7 +720,6 @@ function QuestionCard({
               label={choice.label}
               detail={choice.detail}
               selected={index === selected}
-              needsText={needsText(item, 0, choice.label)}
               recommended={choice.recommended}
               highlighted={index === lit}
               onClick={() => { selectedBefore.current = selected; select(index); }}
@@ -762,7 +752,6 @@ function QuestionCard({
               label={choice.label}
               inbox={form === 'inbox'}
               selected={index === selected}
-              needsText={needsText(item, 0, choice.label)}
               highlighted={index === lit}
               onClick={() => select(index)}
             />

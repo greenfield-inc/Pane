@@ -309,7 +309,7 @@ test('notify types its inputs, so a model passes choices as objects, and needs n
     ['notify', '--ui=ask', '--title=Which?', '--links=[{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR","url":"https://example.com/pr/1"}]', '--json'],
   );
   assert.deepEqual(buildToolArgv(notify, { took: 'Q-20', tookAs: 'question', status: 'Checking the logs' }),
-    ['notify', '--took=Q-20', '--status=Checking the logs', '--took-as=question', '--json']);
+    ['notify', '--took=Q-20', '--took-as=question', '--status=Checking the logs', '--json']);
   assert.deepEqual(
     buildToolArgv(notify, { update: 'Q-20', asked: 'Can it be undone?', whatChanged: 'Added: Settings turns it off', choices: [{ label: 'Turn it on', was: 'Yes' }] }),
     ['notify', '--choices=[{"label":"Turn it on","was":"Yes"}]', '--update=Q-20', '--asked=Can it be undone?', '--what-changed=Added: Settings turns it off', '--json'],

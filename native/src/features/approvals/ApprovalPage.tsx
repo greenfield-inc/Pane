@@ -88,7 +88,6 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
   const command = useNotifyCommand(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
-  const pending = command.isPending ? command.variables[0].type : null;
   const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView();
 
   const settled = useTapGuard(approvalMark(item));
@@ -146,7 +145,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
 
   let body: ReactNode;
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
-  else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} fixing={pending === 'fix-reply'} onFix={as => command.mutate([{ type: 'fix-reply', id: item.id, as }])} />;
+  else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} />;
   else if (!waiting) body = <SentPart item={item} undoing={answer.undoing} onUndo={answer.undo} />;
   else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} />;
   else if (item.ui === 'secret' || item.lease) {

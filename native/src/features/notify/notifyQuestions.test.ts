@@ -46,10 +46,10 @@ describe('the reply states (P7, J19)', () => {
     expect(replyStateLine({ ...options, source: { ...options.source, name: 'Api-fix' }, reply: reply({ reader: undefined }) })?.text).toBe('Api-fix is reading your reply');
   });
 
-  it('says how a reply was taken, with the one-tap fix until the person makes one', () => {
+  it('says how a reply was taken, with no fix (D-653)', () => {
     const okta = { kind: 'asker' as const, name: 'Okta' };
-    expect(replyStatus({ ...options, state: 'answered', answerSummary: 'Yes, turn it on', reply: reply({ state: 'answer', reader: okta }) })).toMatchObject({ text: 'Taken as your answer: “Only if it can be undone”', tone: 'success', fix: { as: 'question', label: 'It was a question' } });
-    expect(replyStatus({ ...options, reply: reply({ state: 'question', reader: okta }) })).toEqual({ text: 'Okta is getting more context', tone: 'warning', detail: 'You wrote: “Only if it can be undone”', fix: { as: 'answer', label: 'It was my answer' } });
+    expect(replyStatus({ ...options, state: 'answered', answerSummary: 'Yes, turn it on', reply: reply({ state: 'answer', reader: okta }) })).toMatchObject({ text: 'Taken as your answer: “Only if it can be undone”', tone: 'success' });
+    expect(replyStatus({ ...options, reply: reply({ state: 'question', reader: okta }) })).toEqual({ text: 'Okta is getting more context', tone: 'warning', detail: 'You wrote: “Only if it can be undone”' });
     expect(replyStatus({ ...options, reply: reply({ state: 'question', status: 'Getting more context…', reader: okta }) })?.text).toBe('Okta is getting more context');
     expect(replyStatus({ ...options, reply: reply({ state: 'question', status: 'Checking the rollback path', fixed: 'question', reader: okta }) })).toEqual({ text: 'Okta is getting more context: Checking the rollback path', tone: 'warning', detail: 'You wrote: “Only if it can be undone”' });
   });

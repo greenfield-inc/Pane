@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View, type TextInput } from 'react-native';
 
-import { missesWords, questionsOf } from '@shared/approvalReply';
+import { questionsOf } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyChoice, NotifyItem, NotifyLeaseTarget } from '@shared/types/notify';
 
 import { monoFontFamily, useTheme, withAlpha } from '@/theme';
@@ -100,7 +100,7 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
             const selected = reply.picks[at] === choice.label;
             return (
               <ChoiceRow key={choice.label} testID={item.questions?.length ? `notify-choice-${at}-${index}` : item.ui === 'approve' ? `notify-${choice.label.toLowerCase()}` : `notify-choice-${index}`}
-                choice={choice} selected={selected} disabled={busy} onPress={() => { if (reply.pick(at, selected ? '' : choice.label)) replyInput.current?.focus(); }} />
+                choice={choice} selected={selected} disabled={busy} onPress={() => reply.pick(at, selected ? '' : choice.label)} />
             );
           })}
           {/* Words typed for this question on the Session's card: shown, edited and sent here too. */}
@@ -172,8 +172,6 @@ export function QuestionForm({ item, answer, busy, override = false, children }:
         <ReplyBox testID="notify-reply" card={reply.card} box="reply" asked={askedTitle(item)} label={item.ui === 'ask' ? 'Your answer' : 'Reply'} placeholder={item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'}
           canSend={canSend} busy={busy} onSend={send} uploads={attaches ? uploads : undefined} inputRef={replyInput} dictatesByController />
       ) : null}
-      {/* A picked option that needs words holds Send until the reply says what to change. */}
-      {replies && missesWords(item, reply.picks, reply.text) ? <Text testID="notify-needs-words" variant="footnote" tone="accent">Say what to change first</Text> : null}
     </>
   );
   return children({ fields, actions });
@@ -237,9 +235,9 @@ function ChoiceRow({ choice, testID, selected, disabled, onPress }: { choice: No
 
 /**
  * How the person's reply was taken, or that the approval came back updated, as text (the phone
- * keeps its own screen). `onFix` sends the one-tap correction; without it none is offered.
+ * keeps its own screen).
  */
-export function ReplyStatusLines({ item, onFix, fixing }: { item: NotifyItem; onFix?: (as: 'answer' | 'question') => void; fixing?: boolean }) {
+export function ReplyStatusLines({ item }: { item: NotifyItem }) {
   const theme = useTheme();
   const status = replyStatus(item);
   if (!status) return null;
@@ -248,11 +246,6 @@ export function ReplyStatusLines({ item, onFix, fixing }: { item: NotifyItem; on
     <View testID="notify-reply-status" style={styles.replyStatus} accessibilityLiveRegion="polite">
       <Text testID="notify-reply-state" variant="subhead" style={[styles.bold, { color: color[status.tone] }]}>{status.text}</Text>
       {status.detail ? <Text testID="notify-reply-detail" variant="footnote" tone="secondary" selectable numberOfLines={3}>{status.detail}</Text> : null}
-      {status.fix && onFix ? (
-        <Pressable testID="notify-reply-fix" accessibilityRole="button" hitSlop={8} disabled={fixing} onPress={() => { if (status.fix) onFix(status.fix.as); }}>
-          <Text variant="footnote" tone="accent">{status.fix.label}</Text>
-        </Pressable>
-      ) : null}
     </View>
   );
 }

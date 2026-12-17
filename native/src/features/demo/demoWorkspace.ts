@@ -503,11 +503,6 @@ export class DemoWorkspace {
       if (picks.some(Boolean)) reply.picks = picks;
       this.replaceNotify({ ...item, reply, readyAgain: undefined });
       this.later(UNDO_HOLD_MS, () => this.takeReply(item.id, generation));
-    } else if (command.type === 'fix-reply' && item.reply) {
-      // The person's fix: a question goes back to waiting on the agent; an answer is recorded as typed.
-      const reply: NotifyReply = { ...item.reply, fixed: command.as, state: command.as };
-      if (command.as === 'question') this.replaceNotify({ ...item, state: 'waiting', resolvedAt: undefined, answerSummary: undefined, reply });
-      else this.replaceNotify({ ...item, state: 'answered', resolvedAt: Date.now(), answerSummary: summarize(item, { picks: reply.picks ?? [], text: reply.text }), reply });
     } else if (command.type === 'answer' && item.state === 'waiting') {
       const generation = this.nextAnswerGeneration(item.id);
       this.replaceNotify({ ...item, state: 'sent', answerSummary: summarize(item, command.answer) });

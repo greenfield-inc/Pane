@@ -596,7 +596,8 @@ function describeNotifyOutcome(result: NotifyResult): string {
     return `Reply ${result.replyId} on ${result.id}: "${result.reply}"${picked}. ${result.next}`;
   }
   if ('closed' in result) return `Closed ${result.id}. Nothing was sent.`;
-  if ('took' in result) return `Taken as ${result.took === 'answer' ? 'the answer' : 'a question'} (id ${result.id}).${result.next ? ` ${result.next}` : ''}`;
+  // Deprecated: a reply is already the answer, and --update reopens it for a question.
+  if ('took' in result) return `Nothing changed (id ${result.id}): --took is deprecated. For a question, run runpane notify --update.`;
   if ('unavailable' in result) return `Unavailable: ${result.unavailable} ${result.next}`;
   if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
   if ('answer' in result) return withNote(`Answer: ${result.answer}`, result.note);

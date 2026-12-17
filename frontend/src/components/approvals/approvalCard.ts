@@ -65,11 +65,10 @@ export function markedQuestions(item: NotifyItem): CardQuestion[] {
   });
 }
 
-/** How the person's reply stands, as one quiet line with its tone and its fix. */
+/** How the person's reply stands, as one quiet line with its tone. */
 export interface ReplyLine {
   tone: 'muted' | 'success' | 'warning' | 'info';
   text: string;
-  fix?: { as: 'answer' | 'question'; label: string };
 }
 
 /** What the approval says about the person's last reply, or nothing when there's none. */
@@ -80,17 +79,11 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
   switch (reply.state) {
     case 'reading':
       return { tone: 'muted', text: `${status?.text ?? `${sentenceStart(replyReader(item))} is reading your reply`}…` };
-    case 'answer': {
-      const line: ReplyLine = { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}` };
-      // A fix is one click, once.
-      if (!reply.fixed) line.fix = { as: 'question', label: 'It was a question' };
-      return line;
-    }
-    case 'question': {
-      const line: ReplyLine = { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };
-      if (!reply.fixed) line.fix = { as: 'answer', label: 'It was my answer' };
-      return line;
-    }
+    case 'answer':
+      return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}` };
+    // Only a reply an older Pane took as a question.
+    case 'question':
+      return { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };
     case 'sent':
       return { tone: 'success', text: `Sent to ${reply.reader?.name ?? item.source.agent}` };
     case 'unread':
@@ -135,7 +128,7 @@ export function recommendedAnswer(item: NotifyItem, picks: readonly string[], te
   if (item.state !== 'waiting' || text.trim() || picks.some(Boolean)) return null;
   const questions = questionsOf(item);
   if (questions.length === 0) return null;
-  const recommended = questions.map((question) => question.choices.find((choice) => choice.recommended && !choice.needsText)?.label ?? '');
+  const recommended = questions.map((question) => question.choices.find((choice) => choice.recommended)?.label ?? '');
   const missing = recommended.flatMap((label, at) => (label ? [] : [at]));
   return missing.length ? { missing } : { picks: recommended };
 }

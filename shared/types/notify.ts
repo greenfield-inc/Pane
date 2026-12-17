@@ -278,15 +278,14 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   /** Keep waiting on a question an earlier call returned `waiting` for. */
   resume?: string;
   /**
-   * `runpane notify --took <id|Q-n> answer|question`: the reader of the person's reply says how it
-   * took it. A delivered reply is already the answer, so `answer` changes nothing; `question`
-   * reopens the approval and shows "Getting more context…".
+   * `runpane notify --took <id|Q-n> answer|question`: deprecated (D-653), accepted and changes
+   * nothing. A delivered reply is already the answer, and `--update` reopens it for a question.
    */
   took?: string;
   tookAs?: 'answer' | 'question';
   /** `runpane notify --close <id|Q-n>`: the asker withdraws a card it asked that still waits. */
   close?: string;
-  /** --took question: what the reader is doing, shown on the approval. Default "Getting more context…". */
+  /** --took: deprecated, accepted and ignored. */
   status?: string;
   /**
    * `runpane notify --update <id|Q-n> --asked … --what-changed …`: saves a new version of the
@@ -342,12 +341,12 @@ export type NotifyResultBody =
   | { answer: string; note?: string; answers?: string[] }
   /**
    * The person typed a reply, and Pane recorded it as the answer. The call ends; when the reply
-   * asks a question instead, run `runpane notify --took <replyId> question` (see `next`), which
-   * reopens the approval. `replyId` is given only to this call, so it lets its agent continue with
-   * --took and --update even from outside a Pane tab (D-294).
+   * asks a question instead, run `runpane notify --update <replyId>` (see `next`), which reopens
+   * the approval. `replyId` is given only to this call, so it lets its agent continue with --update
+   * even from outside a Pane tab (D-294).
    */
   | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
-  /** --took: how the reply was recorded. */
+  /** --took (deprecated): the word it was given back; nothing changed. */
   | { took: 'answer' | 'question'; id: string; next?: string }
   /** --close: the asker withdrew its own card; nothing was sent. */
   | { closed: true; id: string }
@@ -580,7 +579,7 @@ export interface NotifyItem extends NotifyQuestion {
 
 /**
  * The person's typed reply on an approval (P1 of the approval card): it becomes the answer once
- * the asker's agent (or the next reader) gets it, and the reader reopens it with `--took question`.
+ * the asker's agent (or the next reader) gets it, and the reader reopens it with `--update`.
  */
 export interface NotifyReply {
   /** Each reply is delivered once, by id. */
@@ -591,8 +590,8 @@ export interface NotifyReply {
   /** Epoch ms. */
   at: number;
   /**
-   * reading: on its way to its reader (or waiting for a busy one). answer / question: how it was
-   * taken; delivery takes it as the answer. unread: no agent can read replies right now. sent: a built-in question's
+   * reading: on its way to its reader (or waiting for a busy one). answer: delivered, so taken as
+   * the answer. question: set only by Pane before D-653. unread: no agent can read replies right now. sent: a built-in question's
    * answer, typed into the chat tab's paused turn.
    */
   state: 'reading' | 'answer' | 'question' | 'unread' | 'sent';
@@ -600,9 +599,9 @@ export interface NotifyReply {
   reader?: NotifyReplyReader;
   /** Epoch ms when its line was typed into the reader's tab or returned to its call. */
   deliveredAt?: number;
-  /** --took question: what the reader is doing ("Getting more context…"). */
+  /** Before D-653, --took question: what the reader was doing ("Getting more context…"). */
   status?: string;
-  /** The person's fix of how it was taken, if they made one. */
+  /** Before D-653, the person's fix of how it was taken. */
   fixed?: 'answer' | 'question';
 }
 
@@ -839,7 +838,7 @@ export type NotifyCommand =
   /** The one-click fix of how a reply was taken: it was a question, or it was the answer. */
   | NotifyFixCommand;
 
-/** "It was a question" on a reply taken as the answer, or "It was my answer" on one taken as a question. */
+/** "It was a question" / "It was my answer" from a screen before D-653: accepted and ignored. */
 export interface NotifyFixCommand {
   type: 'fix-reply';
   id: string;

@@ -139,11 +139,9 @@ function AnswerForm({ item }: { item: NotifyItem }) {
       if (target?.itemId === item.id) setTarget(null);
       return;
     }
-    const asksWords = reply.pick(question.at, on ? '' : label);
-    // An option that needs the person's words takes them in the reply box, so the composer opens on it.
-    if (asksWords) setTarget({ itemId: item.id, at: question.at, box: asksWords });
+    reply.pick(question.at, on ? '' : label);
     // The question's own words give way to the pick; a reply goes with it, so its box stays open.
-    else if (target?.itemId === item.id && target.at === question.at && target.box !== 'reply') setTarget(null);
+    if (target?.itemId === item.id && target.at === question.at && target.box !== 'reply') setTarget(null);
   };
   const send = () => {
     if (!voice.finishAndSend()) deliver();

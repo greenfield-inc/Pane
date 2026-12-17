@@ -94,8 +94,8 @@ describe('rowAnswers and canAsk', () => {
     expect(rowAnswers(prompt('x'.repeat(161)))).toMatchObject({ answers: [{ opens: true }, { opens: true }] });
   });
 
-  it('opens the approval for an option that asks for words', () => {
-    expect(rowAnswers(item({ choices: [{ label: 'Ship' }, { label: 'Change it', needsText: true }] }))).toMatchObject({ answers: [{ opens: false }, { opens: true }] });
+  it('answers in one tap an option an older agent marked needsText (D-653)', () => {
+    expect(rowAnswers(item({ choices: [{ label: 'Ship' }, { label: 'Change it', needsText: true }] }))).toMatchObject({ answers: [{ opens: false }, { opens: false }] });
   });
 
   it('offers no asking where words have nowhere to go', () => {
@@ -118,9 +118,9 @@ describe('askAnswer', () => {
     expect(askAnswer(several, ' Why now? ')).toEqual({ picks: ['', ''], text: 'Why now?' });
   });
 
-  it('has nothing to send without words, while the last reply is being read, or on a card that takes no reply', () => {
+  it('has nothing to send without words or on a card that takes no reply, and sends while the last reply is read (D-653)', () => {
     expect(askAnswer(several, '  ')).toBeNull();
-    expect(askAnswer({ ...several, reply: { text: 'Why?', at: 1, state: 'reading', deliveredAt: 2 } } as NotifyItem, 'And?')).toBeNull();
+    expect(askAnswer({ ...several, reply: { text: 'Why?', at: 1, state: 'reading', deliveredAt: 2 } } as NotifyItem, 'And?')).toEqual({ picks: ['', ''], text: 'And?' });
     expect(askAnswer({ ...several, optionsOnly: true }, 'Why?')).toBeNull();
   });
 });

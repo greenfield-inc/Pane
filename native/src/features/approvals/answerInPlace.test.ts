@@ -52,16 +52,12 @@ describe('several questions', () => {
     expect(questionWords(several, ['Message', ''], own('At most 3'))).toEqual(['', 'At most 3']);
   });
 
-  it('waits for the reply box to say what an option needs, and sends them together', () => {
+  it('sends a pick an older agent marked needsText on its own, and with words (D-653)', () => {
     const [, second] = placedQuestions(several, ['Message', 'Other'], own('kept'));
-    expect(second).toMatchObject({ answered: false, needsWords: true });
-    expect(draftAnswer(several, ['Message', 'Other'], own('kept'))).toBeNull();
+    expect(second).toMatchObject({ answered: true });
     // A picked question has no words of its own: the ones kept behind it don't count.
     expect(questionWords(several, ['Message', 'Other'], own('kept'))).toEqual(['', '']);
-    const reply = { ...own('kept'), text: 'A grid' };
-    expect(placedQuestions(several, ['Message', 'Other'], reply)[1]).toMatchObject({ answered: true });
-    expect(placedQuestions(several, ['Message', 'Other'], reply)[1].needsWords).toBeUndefined();
-    expect(draftAnswer(several, ['Message', 'Other'], reply)).toEqual({ picks: ['Message', 'Other'], text: 'A grid' });
+    expect(draftAnswer(several, ['Message', 'Other'], { text: 'A grid' })).toEqual({ picks: ['Message', 'Other'], text: 'A grid' });
   });
 
   it('says when a reply typed on the full approval goes too', () => {
@@ -88,10 +84,10 @@ describe('an unfinished Send', () => {
     expect(left(one, [])).toEqual({ at: 0, message: 'Still to answer: Ship it?' });
   });
 
-  it('asks for the words a pick needs', () => {
-    expect(left(several, ['Message', 'Other'])).toEqual({ at: 1, message: 'Still needs your words: Previews' });
-    expect(left(one, ['No'])).toEqual({ at: 0, message: 'Still needs your words: Ship it?' });
-    expect(left(one, ['No'], { text: 'Smaller steps' })).toBeNull();
+  it('asks for no words with a pick an older agent marked needsText (D-653)', () => {
+    expect(left(several, ['Message', 'Other'])).toBeNull();
+    expect(left(one, ['No'])).toBeNull();
+    expect(draftAnswer(one, ['No'], { text: '' })).toEqual({ picks: ['No'] });
     expect(draftAnswer(one, ['No'], { text: 'Smaller steps' })).toEqual({ picks: ['No'], text: 'Smaller steps' });
   });
 
@@ -200,9 +196,9 @@ describe('one question', () => {
   });
 });
 
-it('holds a second reply while the first is being read, but not an answer', () => {
+it('sends a second reply while the first is being read (D-653)', () => {
   const reading: NotifyItem = { ...several, reply: { id: 'r', text: 'Why?', at: 1, state: 'reading', deliveredAt: 2 } };
-  expect(draftAnswer(reading, ['Message', 'Row'], { text: 'And?' })).toBeNull();
+  expect(draftAnswer(reading, ['Message', 'Row'], { text: 'And?' })).toEqual({ picks: ['Message', 'Row'], text: 'And?' });
   expect(draftAnswer(reading, ['Message', 'Row'], { text: '' })).toEqual({ picks: ['Message', 'Row'] });
   expect(draftAnswer({ ...several, state: 'sent' }, ['Message', 'Row'], { text: '' })).toBeNull();
 });
@@ -210,7 +206,7 @@ it('holds a second reply while the first is being read, but not an answer', () =
 it('takes the recommended options only when every question has one to take', () => {
   expect(recommendedPicks(several)).toEqual(['Message', 'Row']);
   expect(recommendedPicks(one)).toBeNull();
-  expect(recommendedPicks({ ...base, choices: [{ label: 'No', recommended: true, needsText: true }] })).toBeNull();
+  expect(recommendedPicks({ ...base, choices: [{ label: 'No', recommended: true, needsText: true }] })).toEqual(['No']);
 });
 
 it('opens in full what a card can’t take', () => {
