@@ -86,8 +86,10 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const wide = useWideLayout(layout => layout.wide);
   // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
   const duo = useDuo(state => state.active);
-  // On the folded Duo they are the buttons in the sidebar under the status column instead of the control above.
-  const folded = useSidebarInset() !== null;
+  // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, the
+  // Session runs under the column, and Back is "‹ Sessions" at the top left.
+  const besideClock = useSidebarInset();
+  const folded = besideClock !== null;
   const fileCount = files.hidden ? null : files.files.length;
   const focused = useIsFocused();
   useEffect(() => {
@@ -106,8 +108,21 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
 
   return (
     <>
-      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }]}>
+      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }, besideClock]}>
         <View style={styles.row}>
+          {folded ? (
+            <Pressable
+              testID="terminal-back"
+              accessibilityRole="button"
+              accessibilityLabel="Sessions"
+              accessibilityHint={name ? `Back from ${name}` : undefined}
+              onPress={goBack}
+              style={({ pressed }) => [styles.sessions, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.accentText} />
+              <Text variant="callout" tone="accent" maxScale={MAX_TEXT_SCALE}>Sessions</Text>
+            </Pressable>
+          ) : (
           <View style={styles.side}>
             {showsBack && !strip ? (
               <Pressable
@@ -121,7 +136,8 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               </Pressable>
             ) : null}
           </View>
-          <View testID="session-title" style={styles.title} accessible accessibilityRole="header" accessibilityLabel={[name || 'Session', `${profile.label}, ${state}`, machine?.readOnly ? 'Read only' : ''].filter(Boolean).join(', ')}>
+          )}
+          <View testID="session-title" style={[styles.title, folded && styles.leading]} accessible accessibilityRole="header" accessibilityLabel={[name || 'Session', `${profile.label}, ${state}`, machine?.readOnly ? 'Read only' : ''].filter(Boolean).join(', ')}>
             <Text variant="headline" maxScale={MAX_TEXT_SCALE} numberOfLines={1}>{name}</Text>
             <View style={styles.machine}>
               {/* One fixed box, so the name beside it never shifts. */}
@@ -134,7 +150,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               {machine?.readOnly ? <ReadOnlyChip /> : null}
             </View>
           </View>
-          {strip ? <View style={styles.side} /> : (
+          {folded ? null : strip ? <View style={styles.side} /> : (
             <Pressable testID="terminal-more" accessibilityRole="button" accessibilityLabel="More" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
               <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
             </Pressable>
@@ -180,7 +196,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
           wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" onPress={goHome} />,
         ]}
       >
-        {showsBack ? <StripBack testID="terminal-back" label={name ? `Back from ${name}` : 'Back'} onPress={goBack} /> : null}
+        {showsBack && !folded ? <StripBack testID="terminal-back" label={name ? `Back from ${name}` : 'Back'} onPress={goBack} /> : null}
       </ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
     </>
@@ -293,6 +309,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 8 },
   side: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, minWidth: 0, alignItems: 'center' },
+  leading: { alignItems: 'flex-start', paddingLeft: 8 },
+  sessions: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingRight: 4 },
   machine: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' },
   mark: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 7, height: 7, borderRadius: 4 },

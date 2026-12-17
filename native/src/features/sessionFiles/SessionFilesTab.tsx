@@ -6,6 +6,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { useDaemon } from '@/daemon';
+import { BesideColumn, ScrollRest, useFolded, useScrolledBy, useSidebarInset } from '@/features/layout/BesideColumn';
+import { STRIP_CLEARANCE } from '@/features/layout/statusColumn';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
@@ -26,6 +28,9 @@ export function SessionFilesTab({ sessionId }: { sessionId: string }) {
   const { profile } = useDaemon();
   const { live } = useConnectionPresence();
   const { files } = useSessionFiles(sessionId);
+  // On the folded Duo the list runs under the status column: rows beside it step aside, the last clears its buttons.
+  const folded = useFolded();
+  const rest = useScrolledBy();
   const readAgain = useReadFilesAgain(sessionId);
   const readPictures = useReadPicturesAgain();
   useReadOnOpen(sessionId);
@@ -46,6 +51,7 @@ export function SessionFilesTab({ sessionId }: { sessionId: string }) {
       {files.length === 0 ? (
         <Empty testID="session-files-empty" icon={{ ios: 'folder', android: 'folder' }} title="No files yet" message="Pages, mock-ups, screenshots and pull requests from this Session collect here." />
       ) : (
+        <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
         <LegendList
           testID="session-files-list"
           data={rows}
@@ -57,10 +63,12 @@ export function SessionFilesTab({ sessionId }: { sessionId: string }) {
           refreshing={refreshing}
           onRefresh={refresh}
           style={styles.fill}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, folded ? { paddingBottom: STRIP_CLEARANCE } : null]}
           ListHeaderComponent={live ? null : <OfflineNote testID="session-files-offline-note" title={`${profile.label} is offline.`} text="These are the files it last listed. Opening one needs it back online." />}
-          renderItem={({ item }) => <Row row={item} now={now} onOpen={open} />}
+          onScroll={event => rest.onOffset(event.nativeEvent.contentOffset.y)}
+          renderItem={({ item }) => <BesideColumn><Row row={item} now={now} onOpen={open} /></BesideColumn>}
         />
+        </ScrollRest>
       )}
     </View>
   );
