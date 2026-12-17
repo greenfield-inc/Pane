@@ -48,6 +48,9 @@ interface SessionWorkspaceLayoutState {
   reset: () => void;
 }
 
+/** Each host's layout as the window last showed it (null for this computer), drawn at once when the window comes back (D-658). */
+const keptLayouts = new Map<string | null, SessionWorkspaceLayout>();
+
 function activeHostId(): HostId {
   const config = useConfigStore.getState().config;
   return config ? getActiveRemoteHostId(config.remoteDaemon) : undefined;
@@ -126,6 +129,12 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
       return null;
     }
     if (current.loaded && current.hostId === hostId) return null;
+    // Shown as last left while the host's stored layout is read; the read below replaces it.
+    const kept = keptLayouts.get(hostId);
+    if (!current.layout && kept) {
+      const shown = reconcileSessionWorkspaceLayout(kept, liveSessionIds).layout;
+      if (shown) set({ layout: shown });
+    }
 
     const generation = ++hydrateGeneration;
     const stored = await readStoredLayout(hostId);
@@ -177,6 +186,8 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
   },
 
   reset: () => {
+    const { layout, hostId, loaded } = get();
+    if (layout && loaded && hostId !== undefined) keptLayouts.set(hostId, layout);
     hydrateGeneration += 1;
     cancelPendingWrite();
     set({ layout: null, hostId: undefined, loaded: false });

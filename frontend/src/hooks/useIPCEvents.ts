@@ -75,8 +75,12 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
     noteWindowHostReset();
     // Invalidate outgoing Session requests and tile memory before any host read.
     useOrchestrationSessionStore.getState().invalidateHost();
-    // The window has been on this machine before: its Sessions as last shown are drawn now (D-658).
-    if (machineId !== undefined) showSessionViewsOf(machineId);
+    // The window has been on this machine before: its config, views and Sessions as last shown are
+    // drawn now, and the reads below replace them (D-658).
+    if (machineId !== undefined) {
+      useConfigStore.getState().showKeptConfig(machineId);
+      showSessionViewsOf(machineId);
+    }
     const kept = machineId !== undefined && useOrchestrationSessionStore.getState().showKeptList();
     // A press on one of this host's Sessions waits for its list (T-128, T-132), and a kept list is
     // replaced by the host's: read it now, beside the rest of the restore.

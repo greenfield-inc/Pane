@@ -199,3 +199,32 @@ describe('reset', () => {
     expect(hydrated && tree.tiledSessionIds(hydrated.root)).toEqual(['b1', 'b2']);
   });
 });
+
+describe('a host the window comes back to (D-658)', () => {
+  it('shows the layout it last showed there while the stored one is read', async () => {
+    const { store, tree, setHost } = await loadStore();
+    storedLayouts.set('host-a', tiled(['s1', 's2']));
+    setHost('host-a');
+    await store.getState().hydrate(['s1', 's2'], 's1');
+
+    // Away to host-b, then back to host-a.
+    store.getState().reset();
+    setHost('host-b');
+    await store.getState().hydrate(['t1'], 't1');
+    store.getState().reset();
+    setHost('host-a');
+    let answer!: (value: { success: boolean; data: SessionWorkspaceLayout | null }) => void;
+    vi.stubGlobal('window', { electronAPI: { uiState: {
+      getSessionWorkspaceLayout: () => new Promise(resolve => { answer = resolve; }),
+      saveSessionWorkspaceLayout,
+    } } });
+    const hydrating = store.getState().hydrate(['s1', 's2'], 's1');
+
+    // Before the read answers, host-a's tiles are on screen.
+    const shown = store.getState().layout;
+    expect(shown && tree.tiledSessionIds(shown.root)).toEqual(['s1', 's2']);
+    answer({ success: true, data: tiled(['s2', 's1']) });
+    const hydrated = await hydrating;
+    expect(hydrated && tree.tiledSessionIds(hydrated.root)).toEqual(['s2', 's1']);
+  });
+});
