@@ -1058,6 +1058,49 @@ describe('RemotePaneClientController', () => {
     await controller.switchToLocalMode();
   });
 
+  it('switches back onto the connection it left moments ago, with no new dial, and restores that host (D-658)', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const controller = createController();
+    const restores: Array<{ hostChanged: boolean; restoreId: number; repeat?: boolean }> = [];
+    controller.initialize({
+      configManager: createConfigManagerStub(createDefaultRemoteDaemonConfig()),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') {
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, repeat: boundary.optional(boundary.boolean) })));
+        }
+      } },
+    });
+    const host = { id: 'kept', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' as const };
+    await controller.activateProfile(host);
+    controller.commitActivation();
+    await waitFor(() => restores.length === 1);
+    controller.acknowledgeRestore(10, restores[0].restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    const dials = server.getEventRequestCount();
+
+    await controller.switchToLocalMode({ park: true });
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'local' });
+    await controller.activateProfile(host);
+    // Staged until committed: the window still shows this computer.
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'local' });
+    controller.commitActivation();
+    await waitFor(() => restores.length === 2);
+    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId });
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'remote', status: 'connected', activeProfileId: 'kept' });
+    expect(server.getEventRequestCount()).toBe(dials);
+    controller.acknowledgeRestore(10, restores[1].restoreId);
+
+    // A switch away that is not the person's (a removed computer, a config sync) closes it.
+    await controller.switchToLocalMode();
+    await controller.activateProfile(host);
+    controller.commitActivation();
+    await waitFor(() => restores.length === 3);
+    expect(server.getEventRequestCount()).toBe(dials + 1);
+    await controller.switchToLocalMode();
+  });
+
   it('sends a pending restoration again to a renderer that starts listening late', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);

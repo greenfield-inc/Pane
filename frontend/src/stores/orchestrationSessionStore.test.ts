@@ -449,3 +449,44 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
     expect(store.getState().selectedSessionId).toBe('a');
   });
 });
+
+describe('a machine the window comes back to (D-658)', () => {
+  it('draws the Sessions it showed there at once, on the pressed one, until the host\'s list replaces them', async () => {
+    const store = await setup();
+    const { useConfigStore } = await import('./configStore');
+    const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
+    // The window on this computer, or on a saved computer "build", as Settings saves it.
+    const on = (host: string | null) => {
+      const remoteDaemon = createDefaultRemoteDaemonConfig();
+      if (host) remoteDaemon.client = { ...remoteDaemon.client, mode: 'remote', activeProfileId: host, computers: [{ id: host, label: 'Build box', routes: [{ id: 'public:http://127.0.0.1:1', kind: 'public', source: 'link', baseUrl: 'http://127.0.0.1:1', token: 'test-token' }] }] };
+      // SAFETY: the stores read only the window's machine from the config.
+      useConfigStore.setState({ config: { remoteDaemon } as never });
+    };
+    on(null);
+
+    // To "build", which has never been shown: nothing to draw until its list comes.
+    store.getState().invalidateHost();
+    on('build');
+    expect(store.getState().showKeptList()).toBe(false);
+    // SAFETY: only the id is read.
+    store.setState({ sessions: [{ id: 'x', name: 'X' } as OrchestrationSessionRecord], selectedSessionId: 'x', availability: 'ready' });
+
+    // Back, pressing B: this computer's Sessions are drawn as last shown, on B.
+    store.getState().landOn('b');
+    store.getState().invalidateHost();
+    on(null);
+    expect(store.getState().showKeptList()).toBe(true);
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b']);
+    expect(store.getState().selectedSessionId).toBe('b');
+
+    // The host's own list replaces them; the landing holds.
+    // SAFETY: only ids and names are read.
+    const fresh = [...sessions, { id: 'c', name: 'C' } as OrchestrationSessionRecord];
+    list.mockResolvedValue({ success: true, data: { sessions: fresh, selectedSessionId: 'a' } });
+    await store.getState().refresh({ adoptServerSelection: true });
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b', 'c']);
+    expect(store.getState().selectedSessionId).toBe('b');
+    // Drawn once per return.
+    expect(store.getState().showKeptList()).toBe(false);
+  });
+});

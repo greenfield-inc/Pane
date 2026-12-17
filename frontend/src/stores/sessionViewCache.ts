@@ -8,7 +8,7 @@ import { switchMark } from '../../../shared/switchMarks';
 import type { Session } from '../types/session';
 import type { ChatTabView } from '../../../shared/types/chatTab';
 import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels';
-import type { OrchestrationSessionOpenResult, OrchestrationSessionOverview, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionOpenResult, OrchestrationSessionOverview, OrchestrationSessionSummary, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
 
 /**
  * What this window last read of a Session, so showing it again paints at once (T-87, B):
@@ -198,8 +198,17 @@ export function rememberOverview(sessionId: string, overview: OrchestrationSessi
   }
 }
 
+/** A machine's Session list as the window last showed it, and the Session it had selected. */
+export interface KeptSessionList { sessions: OrchestrationSessionSummary[]; selectedSessionId: string | undefined }
 /** What the window held of a machine's Sessions while it shows another one. */
-interface SetAside { entries: Record<string, SessionViewEntry>; order: string[]; overviews: Map<string, OrchestrationSessionOverview> }
+interface SetAside { entries: Record<string, SessionViewEntry>; order: string[]; overviews: Map<string, OrchestrationSessionOverview>; list: KeptSessionList | undefined }
+/** The Sessions store's list now; registered by it, which imports this module. */
+let currentList: () => KeptSessionList | undefined = () => undefined;
+export function keepSessionListsFrom(read: () => KeptSessionList | undefined): void {
+  currentList = read;
+}
+/** The list set aside for the machine the window shows again, until the Sessions store takes it. */
+let keptList: KeptSessionList | undefined;
 /** By machine id (LOCAL_MACHINE_ID for this computer). */
 const setAside = new Map<string, SetAside>();
 /** The machine whose Sessions the cache holds now; undefined from a switch until the window's config names the next one. */
@@ -223,6 +232,7 @@ function showMachine(machineId: string): void {
   const kept = setAside.get(machineId);
   setAside.delete(machineId);
   if (!kept) return;
+  keptList = kept.list;
   const current = useSessionViewCache.getState().entries;
   const entries: Record<string, SessionViewEntry> = {};
   for (const sessionId of kept.order) {
@@ -245,8 +255,10 @@ followConfig(useConfigStore.getState().config);
 /** The window is leaving the machine it shows (a switch). What it held is set aside for that machine; replies still in flight are dropped. */
 export function clearSessionViewCache(): void {
   const { entries } = useSessionViewCache.getState();
-  if (shownMachine !== undefined && order.length > 0) setAside.set(shownMachine, { entries, order: [...order], overviews: new Map(overviews) });
+  const list = shownMachine === undefined ? undefined : currentList();
+  if (shownMachine !== undefined && (order.length > 0 || list)) setAside.set(shownMachine, { entries, order: [...order], overviews: new Map(overviews), list });
   shownMachine = undefined;
+  keptList = undefined;
   configAtSwitch = useConfigStore.getState().config;
   overviews.clear();
   generation += 1;
@@ -255,6 +267,16 @@ export function clearSessionViewCache(): void {
   order.length = 0;
   heldFrom.clear();
   useSessionViewCache.setState({ entries: {} });
+}
+
+/**
+ * The Session list the window showed when it last left the machine it shows again, once: a host
+ * switch's restore draws it at once, and the host's own list replaces it (D-658).
+ */
+export function takeKeptSessionList(): KeptSessionList | undefined {
+  const list = keptList;
+  keptList = undefined;
+  return list;
 }
 
 export function cachedSessionView(sessionId: string): SessionViewEntry | undefined {

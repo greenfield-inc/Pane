@@ -100,6 +100,11 @@ async function reloadRemoteRuntimeState(loadSessions: (sessions: Session[]) => v
   await useConfigStore.getState().fetchConfig(ownsRuntime);
   lap('config');
   if (!ownsRuntime()) return;
+  // The window has been on this machine before: its Sessions as last shown are drawn now, and the
+  // host's list read beside the rest of the restore replaces them (D-658).
+  if (hostChanged && !repeat && useOrchestrationSessionStore.getState().showKeptList()) {
+    void useOrchestrationSessionStore.getState().refresh().catch(() => undefined);
+  }
   // The to-dos are the host's too, and the incoming one may not say it changed (T-37): read them now.
   if (hostChanged) void switchTodosHost();
 

@@ -653,7 +653,7 @@ export function registerRemoteDaemonHandlers(
 
         await remotePaneClientController.activateProfile(activeProfile, options);
       } else {
-        await remotePaneClientController.switchToLocalMode();
+        await remotePaneClientController.switchToLocalMode({ park: true });
       }
 
       return {
