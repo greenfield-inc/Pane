@@ -171,3 +171,16 @@ export function approvalCount(item: NotifyItem): string {
   const count = item.questions?.length ?? 1;
   return count > 1 ? `Approval · ${count} questions` : 'Approval';
 }
+
+/** The approval screen's bar (Back, "1 of N" and the arrows), in points, without the safe area above it. */
+const APPROVAL_BAR = 44;
+/** The answer box at its smallest (its chip, one line, its buttons) with the room around it, in points. */
+const ANSWER_BOX_MIN = 170;
+
+/**
+ * Whether the approval bar still fits above the keyboard with the answer box under it. A phone on its
+ * side leaves too little: the bar steps aside while the box is open, and comes back with the keyboard down.
+ */
+export function barFitsWhileAnswering(windowHeight: number, keyboardHeight: number, topInset: number): boolean {
+  return windowHeight - keyboardHeight - topInset >= APPROVAL_BAR + ANSWER_BOX_MIN;
+}

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
 
-import { answersInPlace, draftAnswer, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, targetLabel, withSuggestion } from './answerInPlace';
+import { answersInPlace, barFitsWhileAnswering, draftAnswer, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, targetLabel, withSuggestion } from './answerInPlace';
 
 const base: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
 const several: NotifyItem = {
@@ -136,4 +136,16 @@ it('opens in full what a card can’t take', () => {
   expect(answersInPlace({ ...base, ui: 'secret' })).toBe(false);
   expect(answersInPlace({ ...base, ui: 'approve', lease: { names: ['A'] } as NotifyItem['lease'] })).toBe(false);
   expect(answersInPlace({ ...one, state: 'answered' })).toBe(false);
+});
+
+describe('barFitsWhileAnswering', () => {
+  // Window, keyboard and top inset in points, measured on the iOS 27.3 simulators with the keyboard up.
+  it('keeps the bar on an upright phone and the folded Duo', () => {
+    expect(barFitsWhileAnswering(874, 332, 62)).toBe(true);
+    expect(barFitsWhileAnswering(678, 304, 0)).toBe(true);
+  });
+
+  it('lets the bar step aside on a phone on its side, where the box alone fills what is left', () => {
+    expect(barFitsWhileAnswering(402, 225, 0)).toBe(false);
+  });
 });

@@ -38,7 +38,9 @@ const Shown = vi.hoisted(() => async () => {
 vi.mock('react-native', async () => ({
   Platform: { OS: 'ios' }, View: await Shown(), Pressable: (await import('@/testing/touch')).Pressable,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 }, Alert: {}, Keyboard: {}, BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+  useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
+vi.mock('@/features/layout/useKeyboardEnd', () => ({ useKeyboardEnd: () => 0 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }) }));
 vi.mock('expo-clipboard', () => ({}));
