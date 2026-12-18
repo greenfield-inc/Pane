@@ -84,7 +84,9 @@ export function ThumbRail({ inset }: { inset: number }) {
 function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: number; top?: number; bottom?: number } }) {
   const { colors } = useTheme();
   return (
-    <Glass testID="duo-thumbs" style={[styles.capsule, style, { shadowColor: colors.shadow }]}>
+    <View testID="duo-thumbs" style={[styles.capsule, style, { shadowColor: colors.shadow }]}>
+      {/* The glass clips what it holds, so it sits behind the buttons: a badge on the top one shows whole. */}
+      <Glass pointerEvents="none" style={styles.glass} />
       {thumbs.map(thumb => (
         <Pressable key={thumb.key} testID={`duo-thumb-${thumb.key}`} accessibilityRole="button" accessibilityLabel={thumb.badge ? `${thumb.label}, ${thumb.counts}` : thumb.label}
           accessibilityState={{ selected: thumb.on }} onPress={thumb.onPress}
@@ -95,7 +97,7 @@ function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: 
           ) : null}
         </Pressable>
       ))}
-    </Glass>
+    </View>
   );
 }
 
@@ -106,6 +108,7 @@ export function filled(ios: Glyph['ios']): Glyph['ios'] {
 
 const styles = StyleSheet.create({
   capsule: { position: 'absolute', width: THUMB_CAPSULE, borderRadius: THUMB_CAPSULE / 2, paddingVertical: 4, gap: 6, alignItems: 'center', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  glass: { ...StyleSheet.absoluteFill, borderRadius: THUMB_CAPSULE / 2 },
   thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', top: -3, right: -3, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   badgeText: { fontSize: 11, lineHeight: 13, fontWeight: '700' },
