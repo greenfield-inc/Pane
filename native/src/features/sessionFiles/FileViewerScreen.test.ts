@@ -106,9 +106,9 @@ it('still asks about a file that is only too large to send, with no Share', () =
 it('cuts nothing off a link’s tile at the largest text', () => {
   const link = file({ path: undefined, url: 'https://example.com/a', label: 'A long name for a page', addedBy: 'reviewer', addedAt: 1 });
   const tile = () => draw(createElement(FileTile, { file: link, now: 1, onPress: () => undefined, testID: 't' })).filter(element => element.type === 'Text').map(element => [textOf(element), element.props.numberOfLines]);
-  expect(tile()).toEqual([['example.com', 1], ['A long name for a page', 3], ['A long name for a page', 1], ['reviewer', 1], [' · now', 1]]);
+  expect(tile()).toEqual([['A long name for a page', 1], ['example.com · reviewer', 1], [' · now', 1]]);
   phone.fontScale = 3;
-  expect(tile()).toEqual([['example.com', undefined], ['A long name for a page', undefined], ['A long name for a page', 3], ['reviewer · now', undefined]]);
+  expect(tile()).toEqual([['A long name for a page', 3], ['example.com · reviewer · now', undefined]]);
 });
 
 it('goes through an approval’s files once each, though it links one twice', () => {
