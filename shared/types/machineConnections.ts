@@ -77,6 +77,8 @@ export const MACHINE_READ_CHANNELS = [
   'autopilot:read-doc',
   'autopilot:doc-preview',
   'notify:summary-page',
+  // The original of an image an approval's page shows shrunk to send (D-680).
+  'notify:page-image',
   'panels:agent-statuses',
   'orchestration-sessions:activity-list',
   // Host snapshots (T-116): the owner's other machines keep each chat Session ready ahead of opening.

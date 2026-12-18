@@ -36,6 +36,10 @@ const namespace = (name: string) => new Proxy(method(name), { get: (_target, key
 const api = {
   // No snapshot: the theme follows the system (the test's colour scheme).
   appearanceSnapshot: undefined,
+  // No walled-off pages (D-680): plain Chromium has no <webview>, so the Explainer shows in its
+  // same-origin frame, as in the web app. The desktop's walled-off page gets Esc and the Expand key
+  // the way every webview page does (useGuestEscape, main's key forwarding).
+  approvalPages: undefined,
   // The toolbar's Ports count: nothing listening.
   invoke: (channel: string) => (channel === 'ports:list' ? Promise.resolve({ host: 'this machine', ports: [] }) : empty()),
   // An approval's Explainer: a long page Pane writes, in its sandboxed frame.

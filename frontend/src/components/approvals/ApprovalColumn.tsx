@@ -14,8 +14,11 @@ import { useApprovalColumnStore, type ApprovalSurface } from '../../stores/appro
 import { AutopilotDocument, AutopilotWebPage } from '../autopilot/AutopilotDocument';
 import { isLightTheme, useTheme } from '../../contexts/ThemeContext';
 import { readSummaryPage, type SummaryRead } from './summaryPage';
-import { SUMMARY_FRAME_SANDBOX, withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { MachineDocument } from './MachineContext';
+import { ApprovalPageFrame, pageSafetyWords } from './ApprovalPageFrame';
+import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
+import { openImageViewer } from './imageViewer/imageViewerStore';
+import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
 import { linkedFileReadsHere } from './machineDoc';
 import { ItemCloseForm, NotifyCard } from '../notify/NotifyCard';
 import { relayReadOnlyLine } from './approvalGroups';
@@ -238,7 +241,7 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
 
   return (
     // Focusable, so its ← → keys belong to it alone; clicking anywhere in it gives it focus.
-    <div ref={rootRef} role="region" aria-label={`Approval: ${item.title}`} tabIndex={-1} data-focus-entry={focused !== undefined || undefined} onKeyDown={cardKey} className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary outline-none" data-testid={APPROVAL_COLUMN_ID} data-surface={surface} data-item-id={item.id} data-narrow={narrow || undefined}>
+    <div ref={rootRef} role="region" aria-label={`Approval: ${item.title}`} tabIndex={-1} data-focus-entry={focused !== undefined || undefined} onKeyDown={cardKey} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-bg-primary outline-none" data-testid={APPROVAL_COLUMN_ID} data-surface={surface} data-item-id={item.id} data-narrow={narrow || undefined}>
       <ColumnHeader
         narrow={narrow}
         index={index}
@@ -261,12 +264,14 @@ export function ApprovalColumn({ surface, itemId, order, onSelect, groupLabel, c
             // A new version starts afresh: its options may have changed under the picks.
             : <QuestionsTab key={`${item.id}:${item.version ?? 1}`} item={item} onDone={onDone} tabs={allTabs} onOpenTab={openTab} menuFor={menuFor} />
         )}
-        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Explainer: ${item.title}`}><SummaryTab key={item.id} item={item} />{expandedBar}</ExpandableRegion>}
+        {tab?.kind === 'summary' && expandId && <ExpandableRegion id={expandId} label={`Explainer: ${item.title}`}><SummaryTab key={item.id} item={item} />{expandedBar}{expanded && <ApprovalImageViewer item={item} />}</ExpandableRegion>}
         {tab?.kind === 'link' && 'approval' in tab.link && <LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={resolveApprovalLink(items ?? [], item, tab.link.approval)} onOpenApproval={(id) => openNested(surface, itemId, id)} />}
         {tab?.kind === 'link' && isTabLink(tab.link) && <ApprovalTabLink key={tab.key} item={item} link={tab.link} />}
-        {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} />{expandedBar}</ExpandableRegion>}
+        {tab?.kind === 'link' && !('approval' in tab.link) && expandId && <ExpandableRegion id={expandId} label={tab.label}><LinkTab key={`${tab.key}:${reloads[tab.key] ?? 0}`} item={item} link={tab.link} target={undefined} onOpenApproval={(id) => openNested(surface, itemId, id)} />{expandedBar}{expanded && <ApprovalImageViewer item={item} />}</ExpandableRegion>}
         {tab?.kind === 'origin' && (renderOrigin?.(item) ?? <p className="p-6 text-[13px] text-text-tertiary">Asked in {item.source.name}.</p>)}
       </ApprovalCardMotion>
+      {/* Pane's image viewer covers the approval's own split; inside an expanded page, the page (D-680). */}
+      {!expanded && <ApprovalImageViewer item={item} />}
     </div>
   );
 }
@@ -936,7 +941,7 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
           <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate font-medium text-text-secondary" data-testid="approval-summary-source">{label}</span>
           {machine && <span className="min-w-0 shrink truncate" data-testid="approval-summary-machine">· on {machine}</span>}
-          <span className="shrink-0">· sandboxed, no scripts</span>
+          <span className="shrink-0">· {pageSafetyWords()}</span>
         </div>
         {page?.kind === 'failed' ? (
           <div className="m-auto px-6 text-center text-[13px] text-text-secondary" role="status">
@@ -954,15 +959,16 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
           </Skeleton>
         </>}>
         {(page?.kind === 'page' || page?.kind === 'template') && (
-          // Sandboxed: no scripts, no forms, no navigation; the page's own policy blocks the network. Same origin (never
-          // with scripts) only so Pane's find can read and highlight its text.
-          <iframe title={`Explainer: ${item.title}`} sandbox={SUMMARY_FRAME_SANDBOX} srcDoc={withSummaryPolicy(page.html)} data-find-frame="" className="min-h-0 w-full flex-1 border-0 bg-surface-primary" data-testid="approval-summary-frame" />
+          // Scripts on, walled off on the desktop; scripts off in the web app (ApprovalPageFrame, D-680).
+          <ApprovalPageFrame item={item} html={page.html} title={`Explainer: ${item.title}`} tabKey={SUMMARY_TAB_KEY} tabLabel="Explainer" source={SUMMARY_SOURCE} testId="approval-summary-frame" />
         )}
         </SkeletonSwap>}
       </div>
     </div>
   );
 }
+
+const SUMMARY_SOURCE = { kind: 'summary' } as const;
 
 function baseName(file: string): string {
   return file.replace(/#.*$/u, '').split(/[\\/]/u).pop() ?? file;
@@ -989,8 +995,13 @@ export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyIt
   }
   if (isTabLink(link)) return <ApprovalTabLink item={item} link={link} />;
   if ('url' in link) return <div className="absolute inset-0 flex flex-col"><AutopilotWebPage key={link.url} src={link.url} title={link.label} /></div>;
-  if (linkedFileReadsHere(item, activeMachineId)) return <div className="absolute inset-0 flex flex-col overflow-y-auto"><AutopilotDocument key={link.path} path={link.path} label={link.label} /></div>;
-  return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'the asking machine'} /></MachineFileFrame>;
+  const tabKey = linkTabKey(link.path);
+  const page = { item, tabKey, tabLabel: link.label, source: { kind: 'link', path: link.path } } as const;
+  // A page is shown the same way from every machine (D-680): read as text, with its files inline, and run walled off.
+  if (linkedFileReadsHere(item, activeMachineId) && !/\.html?$/iu.test(link.path)) {
+    return <div className="absolute inset-0 flex flex-col overflow-y-auto"><AutopilotDocument key={link.path} path={link.path} label={link.label} onOpenImage={(src) => openImageViewer({ itemId: item.id, tabKey, src })} /></div>;
+  }
+  return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'this machine'} page={page} /></MachineFileFrame>;
 }
 
 /** Where a Q-n link looks, in words, and the machine when it's another one; `undefined` when a Q-n can't be looked up. */
@@ -1020,8 +1031,8 @@ export function MachineFileFrame({ item, label, children }: { item: NotifyItem; 
           <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate font-medium text-text-secondary">{label}</span>
           {machine && <span className="min-w-0 shrink truncate" data-testid="approval-file-machine">· on {machine}</span>}
-          {/* An HTML page from another machine shows as text in a frame with no scripts (MachineDocView). */}
-          <span className="shrink-0">· no scripts</span>
+          {/* An HTML page shows walled off on the desktop, with scripts off in the web app (ApprovalPageFrame). */}
+          <span className="shrink-0">· {pageSafetyWords()}</span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       </div>

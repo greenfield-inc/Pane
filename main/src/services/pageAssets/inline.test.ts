@@ -526,7 +526,9 @@ describe('the page budget', () => {
     const html = '<img src="shots/wide.png"><img src="shots/also.png"><img src="shots/many.png">';
     const result = await inline(html, page, { budget: 6000, resize, machine: 'mini' });
     expect(result.downscaled).toEqual(['shots/wide.png']);
-    expect(result.html).toContain(`data:image/jpeg;base64,${b64('SMALL')}`);
+    // Marked with the file the page used, so a screen can ask for the original (D-680); the others aren't.
+    expect(result.html).toContain(`data:image/jpeg;base64,${b64('SMALL')}" data-pane-original="shots/wide.png"`);
+    expect(result.html.match(/data-pane-original/g)).toHaveLength(1);
     expect(result.placeholders).toEqual(expect.arrayContaining([{ ref: 'shots/many.png', reason: 'pixel-limit', bytes: 3000 }]));
     expect(Buffer.byteLength(result.html)).toBeLessThanOrEqual(6000);
     expect(Buffer.from(result.html.match(/data:image\/svg\+xml;base64,([^"]+)/)?.[1] ?? '', 'base64').toString()).toContain('open it on mini');

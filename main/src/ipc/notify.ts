@@ -1,4 +1,6 @@
 import { ChatTabNotifyBridge } from '../services/chatTabs/notifyBridge';
+import { PAGE_IMAGE_CHANNEL, type PageImageRead } from '../../../shared/types/approvalPage';
+import { readOriginalImage } from '../services/pageAssets/originalImage';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
 import { randomUUID } from 'crypto';
@@ -60,6 +62,12 @@ const MAX_DETAIL = 20_000;
 const MAX_DETAIL_LABEL = 40;
 
 /** A related link as an agent sends it: checked further in parseLinks. */
+/** Which of an approval's pages an image is in (PAGE_IMAGE_CHANNEL). */
+const pageImageSourceSchema = boundary.union(
+  boundary.object({ kind: boundary.literal('summary') }),
+  boundary.object({ kind: boundary.literal('link'), path: boundary.nonEmptyString }),
+);
+
 const linkInputSchema = boundary.object({
   label: boundary.string,
   path: boundary.optional(boundary.string),
@@ -712,6 +720,18 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     const item = notify.queue.snapshot().items.find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
     if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Explainer to show. Nothing was changed.`, 'Open the approval again from Approvals.');
     return summaryPage(item, theme, approvalScopes(item, scopeLookup));
+  });
+  // The original of an image an approval's page shows shrunk to send (D-680): only from that approval's own pages.
+  commandRegistry.register(PAGE_IMAGE_CHANNEL, async (id: PaneCommandValue, source: PaneCommandValue, ref: PaneCommandValue): Promise<PageImageRead> => {
+    const wanted = decodeBoundary(id, boundary.nonEmptyString);
+    const from = decodeBoundary(source, pageImageSourceSchema);
+    const item = notify.queue.keptItems().find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
+    if (!item) return { kind: 'missing', message: `There's no approval ${wanted} on this machine any more.` };
+    const page = from.kind === 'summary'
+      ? item.summaryPage
+      : item.links?.find(link => 'path' in link && link.path === from.path && !link.machine) && from.path;
+    if (!page) return { kind: 'missing', message: 'That page is not one of this approval\'s.' };
+    return readOriginalImage(page, decodeBoundary(ref, boundary.nonEmptyString), approvalScopes(item, scopeLookup));
   });
   commandRegistry.register('notify:remote-command', async (command: PaneCommandValue, sender: PaneCommandValue) => {
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
