@@ -14,7 +14,7 @@ import { clickInApprovalPage, inApprovalPage } from './approvalPageGuest';
  * - The page's own scripts run (its lightbox), its `#` links stay in the page (they used to blank
  *   it), and it reaches neither Pane's page, its storage nor the network.
  * - A click on a plain image opens Pane's viewer over the approval's split: ← → walk the Explainer,
- *   then the linked page, then the linked image file; Esc closes it; the approval pager stays put.
+ *   then the linked page, then the linked image file; Esc closes it; the approval stays on its tab.
  * - An image A shrank to send (over 8 MiB) is swapped for its original, read from A.
  */
 
@@ -87,8 +87,10 @@ body{font:15px system-ui;margin:20px}img{display:block;margin:12px 0}
 document.title = 'script ran';
 document.getElementById('js-open').addEventListener('click', () => document.getElementById('lb').classList.add('on'));
 const probe = {};
-try { probe.parent = String(window.parent.document.title); } catch (error) { probe.parent = 'blocked'; }
-try { probe.storage = String(localStorage.length); } catch (error) { probe.storage = 'blocked'; }
+// The page is the top of its own process: no parent or opener to reach Pane through.
+probe.top = window.top === window && window.parent === window && window.opener === null;
+// Storage is the page's own, empty, at an origin no other page has.
+try { probe.storage = String(localStorage.length) + ' ' + location.origin.startsWith('pane-page://'); } catch (error) { probe.storage = 'blocked'; }
 try { probe.cookie = document.cookie; } catch (error) { probe.cookie = 'blocked'; }
 probe.electron = typeof require + ' ' + typeof process + ' ' + typeof window.electronAPI;
 fetch('https://example.com/').then(() => { probe.fetch = 'reached'; }, () => { probe.fetch = 'blocked'; })
@@ -152,7 +154,6 @@ test('another machine\'s approval: its pages run walled off, and every image ope
       await dismissDialogs(B.page);
       await B.page.getByTestId('approvals-nav').click();
       await B.page.getByText('Q-1: Check the new screens').first().click({ timeout: 60_000 });
-      const title = await B.page.getByTestId('approval-title').textContent();
       await B.page.getByRole('tab', { name: /Explainer/ }).click();
 
       // The page runs its own script, walled off: nothing of Pane's, no storage, no network.
@@ -160,7 +161,7 @@ test('another machine\'s approval: its pages run walled off, and every image ope
       const first = await pageState(B.app);
       expect(first.title).toBe('script ran');
       expect(first.href).toMatch(/^pane-page:\/\/[0-9a-f-]+\/$/u);
-      expect(JSON.parse(first.probe)).toEqual({ parent: 'blocked', storage: 'blocked', cookie: 'blocked', electron: 'undefined undefined undefined', fetch: 'blocked' });
+      expect(JSON.parse(first.probe)).toEqual({ top: true, storage: '0 true', cookie: '', electron: 'undefined undefined undefined', fetch: 'blocked' });
       await expect(B.page.getByTestId('approval-summary')).toContainText('walled off, no network');
       await shot(B.page, 'b-explainer');
 
@@ -199,7 +200,7 @@ test('another machine\'s approval: its pages run walled off, and every image ope
         'Shot · Shot',
         'Sign-up screen · Explainer',
       ]);
-      await expect(B.page.getByTestId('approval-title')).toHaveText(title ?? '');
+      await expect(B.page.getByRole('tab', { name: /Explainer/ })).toHaveAttribute('aria-selected', 'true');
       await B.page.keyboard.press('ArrowLeft');
       await expect(B.page.getByTestId('approval-image-caption')).toHaveText('Shot · Shot');
       // A long screenshot opens at Full size; F fits it.
@@ -219,7 +220,8 @@ test('another machine\'s approval: its pages run walled off, and every image ope
       // Esc closes it; the approval is where it was.
       await B.page.keyboard.press('Escape');
       await expect(viewer).toHaveCount(0);
-      await expect(B.page.getByTestId('approval-title')).toHaveText(title ?? '');
+      await expect(B.page.getByRole('tab', { name: /Explainer/ })).toHaveAttribute('aria-selected', 'true');
+      expect((await pageState(B.app)).heading).toBe('Explainer: screens to check');
 
       // The linked image file opens the viewer too.
       await B.page.getByRole('tab', { name: /^Shot/ }).click();
