@@ -49,7 +49,7 @@ export function TrashButton({ item }: { item: NotifyItem }) {
   const archiving = useArchiveHold();
   if (!canClose(item)) return null;
   return (
-    <Pressable testID={`answer-trash-${item.id}`} accessibilityRole="button" accessibilityLabel="Dismiss approval" accessibilityHint="Close now, or with a message" hitSlop={8}
+    <Pressable testID={`answer-trash-${item.id}`} accessibilityRole="button" accessibilityLabel="Dismiss approval" accessibilityHint="Close now, or with a message" hitSlop={{ top: 4, bottom: 12, left: 12, right: 12 }}
       onPress={() => showTrashMenu(item, 'card', () => dismissWithUndo(archiving, profile.id, item))}
       style={({ pressed }) => [styles.trash, { opacity: pressedOpacity(pressed) }]}>
       <Icon ios="trash" android="delete" size={16} color={colors.textMuted} />
@@ -111,11 +111,9 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
       </Pressable>
       <Text variant="footnote" tone="secondary">{`${item.source.agent} is told you closed it${message ? ', with your message' : ''}.`}</Text>
       <View style={styles.actions}>
-        <View style={styles.action}><Button testID="close-message-cancel" title="Cancel" variant="secondary" disabled={command.isPending} onPress={cancel} /></View>
-        <View style={styles.action}>
-          <Button testID="close-message-send" title={message ? 'Close with message' : 'Close'} variant="destructive" loading={command.isPending || voice.phase === 'transcribing'} disabled={voice.phase === 'starting'}
-            onPress={() => { if (!voice.finishAndSend()) close(); }} />
-        </View>
+        <Button testID="close-message-send" title={message ? 'Close with message' : 'Close'} variant="destructive" loading={command.isPending || voice.phase === 'transcribing'} disabled={voice.phase === 'starting'}
+          onPress={() => { if (!voice.finishAndSend()) close(); }} />
+        <Button testID="close-message-cancel" title="Cancel" variant="secondary" disabled={command.isPending} onPress={cancel} />
       </View>
       {command.isError ? <Notice testID="close-message-error" danger message={command.error.message} /> : null}
     </View>
@@ -124,10 +122,9 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
 
 const styles = StyleSheet.create({
   stack: { gap: 8 },
-  // A 32-point target, its icon level with the time's right edge.
-  trash: { width: 32, height: 32, marginRight: -8, alignItems: 'center', justifyContent: 'center' },
+  // As tall as its icon, so a one-line title gains little height; hitSlop makes the target 44 points.
+  trash: { width: 32, height: 20, marginRight: -8, alignItems: 'center', justifyContent: 'center' },
   shrink: { flexShrink: 1 },
   box: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, borderRadius: 22, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  action: { flex: 1 },
+  actions: { gap: 8, marginTop: 4 },
 });
