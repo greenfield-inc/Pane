@@ -30,6 +30,8 @@ const launchRemoteSetup = hasRemoteSetupLaunchArg();
 // Fix GTK 2/3 and GTK 4 conflict on Linux (Electron 36 issue)
 // This MUST be done before importing electron
 import { app, powerMonitor, protocol } from 'electron';
+// Imported here, before its use below: the compiled requires run in this order.
+import { APPROVAL_PAGE_SCHEME } from '../../shared/types/approvalPage';
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'pane-media',
@@ -199,7 +201,6 @@ import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions
 import { hardenWebviewPreferences } from './services/webviewPreferences';
 import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
 import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
-import { APPROVAL_PAGE_SCHEME } from '../../shared/types/approvalPage';
 import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
 import { APP_MENU_ACTION_CHANNEL, attachEditContextMenu, installApplicationMenu, type AppMenuAction } from './services/nativeMenus';
 import { fitBoundsToWorkAreas, parseSavedWindowState, trackWindowState, WINDOW_STATE_KEY } from './utils/windowState';
