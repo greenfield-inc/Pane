@@ -12,13 +12,14 @@ import { showTrashMenu, useCloseNow } from '@/features/approvals/CloseWithMessag
 import { walkApprovals } from '@/features/approvals/approvalWalk';
 import { Empty } from '@/features/home/HomeNotes';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { useAvoidsKeyboard } from '@/features/layout/wideLayout';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { cardOf } from '@/features/notify/replyDrafts';
 import { FilePage, useViewedFiles } from '@/features/sessionFiles/FileViewerScreen';
 import { fileKey } from '@/features/sessionFiles/sessionFiles';
 import { PageSkeleton } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
-import { Icon, pressedOpacity, Text } from '@/ui';
+import { Icon, KeyboardAvoider, pressedOpacity, Text } from '@/ui';
 
 import { back, backTarget, dismissApproval, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
@@ -34,8 +35,10 @@ export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
   const target = useDuo(backTarget);
   const go = useDuo(state => state.go);
   const title = useItemTitle(item);
+  const avoidsKeyboard = useAvoidsKeyboard();
+  // The panel rises with the keyboard as the approval screen does, so an answer's box and Send stay above it.
   return (
-    <View testID="duo-panel" style={[styles.fill, { backgroundColor: colors.background }]}>
+    <KeyboardAvoider testID="duo-panel" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.background }]}>
       <View style={styles.head}>
         {front ? <BackButton target={target} onPress={() => go(back)} /> : null}
         <Text testID="duo-panel-title" variant="headline" numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
@@ -48,7 +51,7 @@ export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
         ) : null}
       </View>
       {item.kind === 'approval' ? <ApprovalBody notifyId={item.notifyId} /> : <FileBody item={item} />}
-    </View>
+    </KeyboardAvoider>
   );
 }
 
