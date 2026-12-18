@@ -1,5 +1,6 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
+import { useEffect } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
@@ -42,6 +43,9 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const openId = openNow?.pathname === '/session/[sessionId]' ? screenId(openNow) : undefined;
   const sayOffline = offlineAlert(feeds, chipMachines);
   const keyboard = useKeyboardHeight();
+  // The search has the keyboard: what is open beside the sidebar stays where it is (`useAvoidsKeyboard`).
+  const setSearching = useWideLayout(state => state.setSearching);
+  useEffect(() => () => setSearching(false), [setSearching]);
   const foot = useAnimatedStyle(() => ({ transform: [{ translateY: -keyboard.value }] }));
   const currentKey = here.profile.id;
 
@@ -97,6 +101,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
         <View style={[styles.search, { backgroundColor: colors.skeleton }]}>
           <Icon ios="magnifyingglass" android="search" size={17} color={colors.textMuted} />
           <TextInput testID="duo-search" accessibilityLabel="Search Sessions" placeholder="Search" placeholderTextColor={colors.textMuted} value={query} onChangeText={setQuery}
+            onFocus={() => setSearching(true)} onBlur={() => setSearching(false)}
             returnKeyType="search" clearButtonMode="while-editing" style={[styles.searchInput, { color: colors.text }]} />
         </View>
         <Round testID="home-new" label="New Session" ios="square.and.pencil" android="edit_square" filled onPress={() => go(() => router.push({ pathname: '/new', params: { kind: 'session' } }))} />
