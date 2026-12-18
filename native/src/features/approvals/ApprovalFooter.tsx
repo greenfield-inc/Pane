@@ -72,7 +72,7 @@ export function OnwardFooter({ walk, onStep, onLeave, leaveTitle }: { walk: Appr
     <ApprovalFooter>
       {onward
         ? <FooterButton testID="approval-next-approval" title="Next approval" detail={`${onward.left} left`} onPress={() => onStep(onward.stop)} />
-        : <FooterButton testID="approval-done" title={leaveTitle} onPress={onLeave} />}
+        : <FooterButton testID="approval-done" title={leaveTitle} label={`All done. ${leaveTitle}`} onPress={onLeave} />}
     </ApprovalFooter>
   );
 }

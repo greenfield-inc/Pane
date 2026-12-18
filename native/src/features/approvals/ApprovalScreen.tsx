@@ -90,7 +90,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     if (inSession && router.canGoBack()) router.back();
     else router.dismissTo('/');
   };
-  const leaveTitle = inSession ? 'All done. Back to the Session' : 'All done. Back to Sessions';
+  // Short enough for the bar's right half at any text size; the button's label says "All done" too.
+  const leaveTitle = inSession ? 'Back to Session' : 'Back to Sessions';
 
   // While the item is loading or gone, the alert's Pane stands in. The asker of one opened already finished may be gone, so nothing mounts beside it.
   // Built at every width, so a fold keeps one tree and the page its state; on a phone's width the approval shows alone.
@@ -123,7 +124,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     content = (
       <View style={styles.fill}>
         <View style={[styles.fill, styles.centered]}><Empty testID="approval-gone" icon={{ ios: 'checkmark', android: 'check' }} title="No longer waiting" message="This approval was dealt with, or is too old to show here." /></View>
-        <OnwardFooter walk={walk} onStep={step} onLeave={leave} leaveTitle={inSession ? 'Back to the Session' : 'Back to Sessions'} />
+        <OnwardFooter walk={walk} onStep={step} onLeave={leave} leaveTitle={leaveTitle} />
       </View>
     );
   } else if (shared.isError) {
