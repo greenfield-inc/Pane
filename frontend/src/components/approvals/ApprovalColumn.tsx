@@ -720,7 +720,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
           {composing && (closing ? (
             // Close turns the reply box itself into the close's note (optional), tinted so it reads as closing.
             <ReplyBox card={item.id} box="reply" label="Note before closing" placeholder="Add a note before closing (optional)" boxRef={replyBox} closing
-              onSend={() => void closeWithNote()} canSend={!item.unreachable} sendLabel="Close" sendTip="Close" testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-close-send" />
+              onSend={() => void closeWithNote()} canSend sendLabel="Close" sendTip="Close" testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-close-send" />
           ) : (
             <ReplyBox card={item.id} box="reply" label="Reply" placeholder="Reply, or ask about it" boxRef={replyBox} attach={attach} canAttach={canAttach}
               onSend={() => void send()} canSend={!sendDisabled} sendTip={sendTip} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-send" />
