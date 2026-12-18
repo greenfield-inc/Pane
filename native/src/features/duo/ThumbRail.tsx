@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -7,7 +7,7 @@ import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
-import { itemApproval, openApproval, openRef, toggleFull, type DuoState } from './duoSteps';
+import { itemApproval, openApproval, openRef, sideShown, toggleFull, type DuoState } from './duoSteps';
 import { duoLeave, useDuo, useSessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
@@ -34,18 +34,19 @@ export const badgeText = (count: number) => (count > 99 ? '99+' : String(count))
  * The thumb buttons on the right edge, over the status column's width and clear of its clock (HIG,
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's three views
  * (Chat, Files, Approvals) or an open approval's own buttons (the approval and each of its files);
- * Full screen at the top for a Session's chat. In full screen of the chat, one button brings the
- * sidebar back.
+ * at the top, Full screen (which hides the sidebar and nothing else), the ••• menu, and the switcher
+ * between the Session's terminals and chats when it has more than one.
  */
 export function ThumbRail({ inset }: { inset: number }) {
   const duo = useDuo();
   const session = useSessionThumbs(state => state.shown);
   const shared = useNotifyShared();
   const { profile } = useDaemon();
+  const { height } = useWindowDimensions();
   const go = duo.go;
   const set = (step: (state: DuoState) => DuoState) => () => go(step);
   let bottom: Thumb[] = [];
-  let top: Thumb | null = null;
+  let top: Thumb[] = [];
 
   const approvalId = itemApproval(duo.item);
   if (approvalId) {
@@ -55,29 +56,44 @@ export function ThumbRail({ inset }: { inset: number }) {
       { key: 'approval', label: 'The approval', ios: 'tray', android: 'inbox', on: duo.item?.kind === 'approval', onPress: set(state => openApproval(state, approvalId)) },
       ...files.map(file => ({ key: fileKey(file), label: file.label, ...fileIcon(file), on: duo.item?.kind === 'ref' && duo.item.file === fileKey(file), onPress: set(state => openRef(state, approvalId, fileKey(file))) })),
     ];
-  } else if (duo.chatFull) {
-    bottom = [{ key: 'exit', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) }];
   } else if (session && !duo.full) {
     // A file open beside the chat keeps the views, marking the one it came from; picking one closes the file.
     bottom = sessionViews({ ...session, select: segment => {
       duoLeave();
       session.select(segment);
     } });
-    if (!duo.item) top = { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) };
+  }
+  if (session && !duo.full) {
+    const full = !sideShown(duo);
+    top = [
+      ...(duo.item ? [] : [full
+        ? { key: 'full', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) } as Thumb
+        : { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) } as Thumb]),
+      { key: 'more', label: 'More', ios: 'ellipsis', android: 'more_horiz', on: false, onPress: session.openMenu },
+      ...(session.openTabs ? [{ key: 'tabs', label: 'Switch tab', ios: 'square.on.square', android: 'tab', on: false, onPress: session.openTabs } as Thumb] : []),
+    ];
   }
   const right = (inset - THUMB_CAPSULE) / 2;
+  // The bottom capsule (an approval can link many files) stops short of the top one and scrolls past that.
+  const topEnd = top.length > 0 ? STRIP_TOP_INNER + capsuleHeight(top.length) + CAPSULE_GAP : 0;
   return (
     <>
-      {top ? <Capsule thumbs={[top]} style={{ right, top: STRIP_TOP_INNER }} /> : null}
-      {bottom.length > 0 ? <Capsule thumbs={bottom} style={{ right, bottom: THUMB_BOTTOM }} /> : null}
+      {top.length > 0 ? <Capsule thumbs={top} style={{ right, top: STRIP_TOP_INNER }} /> : null}
+      {bottom.length > 0 ? <Capsule thumbs={bottom} style={{ right, bottom: THUMB_BOTTOM }} maxHeight={height - THUMB_BOTTOM - topEnd} /> : null}
     </>
   );
 }
 
-function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: number; top?: number; bottom?: number } }) {
+const THUMB_SPACING = 6;
+const CAPSULE_PADDING = 4;
+const CAPSULE_GAP = 12;
+const capsuleHeight = (count: number) => count * THUMB + (count - 1) * THUMB_SPACING + 2 * CAPSULE_PADDING;
+
+function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style: { right: number; top?: number; bottom?: number }; maxHeight?: number }) {
   const { colors } = useTheme();
-  return (
-    <Glass testID="duo-thumbs" style={[styles.capsule, style, { shadowColor: colors.shadow }]}>
+  const scrolls = maxHeight !== undefined && capsuleHeight(thumbs.length) > maxHeight;
+  const buttons = (
+    <>
       {thumbs.map(thumb => (
         <Pressable key={thumb.key} testID={`duo-thumb-${thumb.key}`} accessibilityRole="button" accessibilityLabel={thumb.badge ? `${thumb.label}, ${thumb.counts}` : thumb.label}
           accessibilityState={{ selected: thumb.on }} onPress={thumb.onPress}
@@ -88,6 +104,11 @@ function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: 
           ) : null}
         </Pressable>
       ))}
+    </>
+  );
+  return (
+    <Glass testID="duo-thumbs" style={[styles.capsule, style, scrolls ? { height: maxHeight } : null, { shadowColor: colors.shadow }]}>
+      {scrolls ? <ScrollView style={styles.scroll} contentContainerStyle={styles.scrolled} showsVerticalScrollIndicator={false}>{buttons}</ScrollView> : buttons}
     </Glass>
   );
 }
@@ -98,7 +119,10 @@ export function filled(ios: Glyph['ios']): Glyph['ios'] {
 }
 
 const styles = StyleSheet.create({
-  capsule: { position: 'absolute', width: THUMB_CAPSULE, borderRadius: THUMB_CAPSULE / 2, paddingVertical: 4, gap: 6, alignItems: 'center', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  capsule: { position: 'absolute', width: THUMB_CAPSULE, borderRadius: THUMB_CAPSULE / 2, paddingVertical: CAPSULE_PADDING, gap: THUMB_SPACING, alignItems: 'center', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  scroll: { alignSelf: 'stretch', flex: 1 },
+  // Room for a badge, which sits 3 pt past its button.
+  scrolled: { gap: THUMB_SPACING, alignItems: 'center', paddingVertical: 3 },
   thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', top: -3, right: -3, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   badgeText: { fontSize: 11, lineHeight: 13, fontWeight: '700' },

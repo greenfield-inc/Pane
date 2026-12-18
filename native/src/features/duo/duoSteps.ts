@@ -29,13 +29,11 @@ export interface DuoState extends DuoStep {
   autoHidden: boolean;
   /** The sidebar slides over the chat while something is open beside it. */
   peek: boolean;
-  /** The chat or a list in full screen: no sidebar, and one button brings it back. */
-  chatFull: boolean;
   /** Which way the last change went, for its motion: forward, back, or one item swapped for another. */
   move: 'push' | 'pop' | 'swap' | null;
 }
 
-export const DUO_START: DuoState = { item: null, full: false, pair: false, history: [], sideHidden: false, autoHidden: false, peek: false, chatFull: false, move: null };
+export const DUO_START: DuoState = { item: null, full: false, pair: false, history: [], sideHidden: false, autoHidden: false, peek: false, move: null };
 
 const snapshot = ({ item, full, pair }: DuoState): DuoStep => ({ item, full, pair });
 
@@ -115,21 +113,24 @@ export function openFile(state: DuoState, source: FilesSource, file: string): Du
   return push(state, { ...hideSide(state), item, full: false, pair: false });
 }
 
-/** Full screen: what is open grows over the chat (a step of its own); the chat alone hides the sidebar. */
+/**
+ * Full screen: what is open grows over the chat (a step of its own); the chat alone hides the
+ * sidebar, the same state the sidebar button makes, so the thumb buttons stay where they are.
+ */
 export function toggleFull(state: DuoState): DuoState {
   if (state.item) return state.full ? back(state) : push(state, { full: true, peek: false });
-  return { ...state, chatFull: !state.chatFull, peek: false, move: null };
+  return toggleSide(state);
 }
 
 /** The sidebar button: with something open beside the chat it slides the list over the chat. */
 export function toggleSide(state: DuoState): DuoState {
   if (isSplit(state)) return { ...state, peek: !state.peek, move: null };
-  return { ...state, sideHidden: !state.sideHidden, autoHidden: false, chatFull: false, move: null };
+  return { ...state, sideHidden: !state.sideHidden, autoHidden: false, move: null };
 }
 
 /** Leaving for another Session, list or screen: nothing stays open beside the chat. */
 export function leave(state: DuoState): DuoState {
-  return state.item ? closeAll(state) : { ...state, peek: false, chatFull: false, move: null };
+  return state.item ? closeAll(state) : { ...state, peek: false, move: null };
 }
 
 /** Something open beside what it came from, which stays on the left. */
@@ -139,7 +140,7 @@ export function isSplit(state: DuoStep): boolean {
 
 /** Whether the sidebar shows in its place on the left. */
 export function sideShown(state: DuoState): boolean {
-  return !state.sideHidden && !state.chatFull && state.item === null;
+  return !state.sideHidden && state.item === null;
 }
 
 /** The approval an open item belongs to, for the thumb buttons: the approval and each of its files. */

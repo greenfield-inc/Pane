@@ -40,7 +40,7 @@ vi.mock('./ColumnHandle', () => ({ ColumnHandle: 'ColumnHandle' }));
 vi.mock('@/features/duo/DuoLayer', () => ({ DuoLayer: 'DuoLayer', duoTiming: () => ({}) }));
 vi.mock('@/features/duo/DuoSidebar', () => ({ DuoSidebar: 'DuoSidebar' }));
 vi.mock('@/features/duo/duoStore', () => ({
-  useDuo: Object.assign((select: (state: object) => unknown) => select({ item: null, sideHidden: false, chatFull: false }), { getState: () => ({ setActive: () => undefined }) }),
+  useDuo: Object.assign((select: (state: object) => unknown) => select({ item: null, sideHidden: false }), { getState: () => ({ setActive: () => undefined }) }),
 }));
 vi.mock('./ControlStrip', () => ({ StripHost: ({ children }: { children: unknown }) => children }));
 vi.mock('./wideLayout', () => ({
