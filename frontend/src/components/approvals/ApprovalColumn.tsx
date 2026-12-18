@@ -720,16 +720,13 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
           {composing && (closing ? (
             // Close turns the reply box itself into the close's note (optional), tinted so it reads as closing.
             <ReplyBox card={item.id} box="reply" label="Note before closing" placeholder="Add a note before closing (optional)" boxRef={replyBox} closing
-              onSend={() => void closeWithNote()} canSend sendLabel="Close" sendTip="Close" testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-close-send" />
+              onSend={() => void closeWithNote()} canSend onCancel={() => setClosing(false)} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-close-send" />
           ) : (
             <ReplyBox card={item.id} box="reply" label="Reply" placeholder="Reply, or ask about it" boxRef={replyBox} attach={attach} canAttach={canAttach}
               onSend={() => void send()} canSend={!sendDisabled} sendTip={sendTip} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-send" />
           ))}
           {waiting && closing && composing && (
-            <div className="mt-2 flex items-center gap-3" data-testid="approval-close-form">
-              <p className="min-w-0 flex-1 text-[12.5px] text-status-warning-on-tint" role="status">Closing this: {item.source.agent} is told. A note is optional.</p>
-              <button type="button" onClick={() => setClosing(false)} className="shrink-0 text-[12.5px] font-medium text-text-tertiary hover:text-text-primary">Cancel</button>
-            </div>
+            <p className="mt-2 text-[12.5px] text-status-warning-on-tint" role="status" data-testid="approval-close-hint">Closing this: {item.source.agent} is told. A note is optional.</p>
           )}
           {waiting && closing && !composing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (
