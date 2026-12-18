@@ -1,5 +1,5 @@
 import * as Linking from 'expo-linking';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import type { DataDetectorTypes } from 'react-native-webview/lib/WebViewTypes';
 
@@ -9,6 +9,7 @@ import { withSummaryPolicy } from '@shared/utils/summaryPolicy';
 
 import { useDaemon } from '@/daemon';
 import { browserPage } from '@/features/browser/browserPage';
+import { GoogleSignInLine } from '@/features/browser/GoogleSignInLine';
 import { usePorts } from '@/features/browser/usePorts';
 import { MarkdownView } from '@/features/files/FileViewer';
 import { opensInGitHubApp } from '@/features/links/links';
@@ -149,8 +150,7 @@ export function UrlDoc({ url, offline = false }: { url: string; offline?: boolea
 }
 
 function UrlDocBody({ url, page }: { url: string; page: ReturnType<typeof browserPage> }) {
-  // As the page tabs do: every scheme stays in the view, and a link that asks for a new window opens here.
-  if (page.kind === 'web') return <WebView testID="autopilot-doc-page" source={{ uri: page.src }} originWhitelist={['*']} setSupportMultipleWindows={false} style={styles.fill} />;
+  if (page.kind === 'web') return <UrlDocPage src={page.src} />;
   if (page.kind === 'loading') return null;
   let message = 'The phone can’t load this page here.';
   if (page.kind === 'refused') message = `Nothing is listening on port ${page.port} on the computer right now.`;
@@ -158,6 +158,20 @@ function UrlDocBody({ url, page }: { url: string; page: ReturnType<typeof browse
   else if (page.kind === 'update') message = 'The computer’s Pane is too old to share its pages with the phone.';
   return <StateScreen testID="autopilot-doc-unavailable" icon={{ ios: 'globe', android: 'language' }} title={`Can’t open ${page.address || url}`} message={message}
     actions={/^https?:/i.test(url) ? <Button title="Open in the browser" variant="secondary" onPress={() => void Linking.openURL(url)} /> : undefined} />;
+}
+
+/** A web page, with the line that offers Google's sign-in in the phone's browser. */
+function UrlDocPage({ src }: { src: string }) {
+  // The address the page is on now, which leaves `src` as the person follows links.
+  const [at, setAt] = useState<string | null>(null);
+  return (
+    <View style={styles.fill}>
+      <GoogleSignInLine url={at} />
+      {/* As the page tabs do: every scheme stays in the view, and a link that asks for a new window opens here. */}
+      <WebView testID="autopilot-doc-page" source={{ uri: src }} originWhitelist={['*']} setSupportMultipleWindows={false}
+        onNavigationStateChange={state => setAt(state.url)} style={styles.fill} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
