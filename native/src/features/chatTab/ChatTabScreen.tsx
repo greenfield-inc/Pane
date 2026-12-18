@@ -439,8 +439,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
             renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></View>}
-          {/* In a strip of its own under the conversation, so it never covers a message. */}
-          {away && body === 'messages' ? <View style={[styles.latest, floats ? { marginBottom: dockHeight } : null]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
+          {/* A small circle over the conversation, just above the box, rather than a band across it. */}
+          {away && body === 'messages' ? <View pointerEvents="box-none" style={[styles.latest, { bottom: floats ? dockHeight : 0 }]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
       {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null, besideColumn]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => setDockHeight(event.nativeEvent.layout.height) : undefined}>
@@ -494,11 +494,11 @@ const styles = StyleSheet.create({
   rows: { paddingHorizontal: CHAT_LIST.side, paddingTop: CHAT_LIST.top, paddingBottom: 18 - CHAT_LIST.gap },
   row: { paddingBottom: CHAT_LIST.gap },
   bones: { gap: CHAT_LIST.gap },
-  latest: { height: 52 },
+  latest: { position: 'absolute', left: 0, right: 0, height: 0 },
   earlier: { alignSelf: 'center', marginBottom: 8 },
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },
   dock: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6, gap: 8 },
-  floating: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 16 },
+  floating: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   inline: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });
