@@ -1,14 +1,18 @@
+import { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 
 import type { SessionFile } from '@shared/types/sessionFiles';
 
+import { browserPage } from '@/features/browser/browserPage';
+import { usePorts } from '@/features/browser/usePorts';
 import { Focusable } from '@/features/controller/Focusable';
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
+import { WebView } from '@/ui/WebView';
 
 import { useFilePreview } from './hooks';
-import { factsLine, fileFacts, fileIcon, fileWords, type FileFacts } from './sessionFiles';
+import { factsLine, fileFacts, fileIcon, isFarLocalPage, type FileFacts } from './sessionFiles';
 
 type Glyph = Pick<IconProps, 'ios' | 'android'>;
 
@@ -45,21 +49,68 @@ function FilePicture({ file, iconSize }: { file: SessionFile; iconSize: number }
   return <Icon {...fileIcon(file)} size={iconSize} color={colors.textSecondary} />;
 }
 
-/** In place of the picture a web page or pull request never has: its icon, what it is and its title. */
-function LinkFace({ file, large }: { file: SessionFile; large: boolean }) {
+/** A page is laid out in a phone's window, as in the viewer, then shrunk into its tile, which shows its top. */
+const PAGE_WIDTH = 390;
+const PAGE_HEIGHT = 844;
+/** How often a tile not yet on screen checks whether it has come into view. */
+const LOOK_MS = 400;
+
+/** Whether the view has been on screen: once it has, it stays true. Pages load only for tiles someone has seen. */
+function useSeen() {
+  const ref = useRef<View>(null);
+  const [seen, setSeen] = useState(false);
+  const { width, height } = useWindowDimensions();
+  useEffect(() => {
+    if (seen) return undefined;
+    const look = () => ref.current?.measureInWindow((x, y, w, h) => {
+      if (w > 0 && x < width && x + w > 0 && y < height && y + h > 0) setSeen(true);
+    });
+    look();
+    const timer = setInterval(look, LOOK_MS);
+    return () => clearInterval(timer);
+  }, [seen, width, height]);
+  return { ref, seen };
+}
+
+/** Only the page's own addresses load in a tile: nothing it does opens another app. */
+const stayInTile = ({ url }: { url: string }) => /^(?:https?|about|data|blob):/iu.test(url);
+
+/**
+ * A web page or pull request's top: the page itself, loaded as the viewer loads it and shrunk, once its tile has
+ * been on screen. Its icon until the page has drawn, and for good when it can't load, as a private GitHub page
+ * signed out answers 404. The viewer's web views share one cookie store, so a page signed in there is here too.
+ */
+function PagePicture({ file, iconSize }: { file: SessionFile; iconSize: number }) {
   const { colors } = useTheme();
+  const page = browserPage(isFarLocalPage(file) ? '' : file.url ?? '', usePorts(), 'autopilot');
+  const { ref, seen } = useSeen();
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const [state, setState] = useState<'loading' | 'drawn' | 'failed'>('loading');
+  const scale = box ? box.width / PAGE_WIDTH : 0;
   return (
-    <View style={[styles.link, large ? styles.linkGrown : StyleSheet.absoluteFill]}>
-      <View style={styles.linkKind}>
-        <Icon {...fileIcon(file)} size={20} color={colors.textSecondary} />
-        <Text variant="rowDetail" tone="secondary" maxScale={MAX_TEXT_SCALE} numberOfLines={large ? undefined : 1} style={styles.shrink}>{fileWords(file)}</Text>
-      </View>
-      <Text variant="callout" maxScale={MAX_TEXT_SCALE} numberOfLines={large ? undefined : 3} style={styles.rowName}>{file.label}</Text>
+    <View ref={ref} style={[StyleSheet.absoluteFill, styles.center]} onLayout={({ nativeEvent: { layout } }) => setBox(box?.width === layout.width && box.height === layout.height ? box : { width: layout.width, height: layout.height })}>
+      {state === 'drawn' ? null : <Icon {...fileIcon(file)} size={iconSize} color={colors.textSecondary} />}
+      {seen && box && page.kind === 'web' && state !== 'failed' ? (
+        <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, { opacity: state === 'drawn' ? 1 : 0 }]}>
+          <WebView
+            source={{ uri: page.src }}
+            originWhitelist={['*']}
+            onShouldStartLoadWithRequest={stayInTile}
+            setSupportMultipleWindows={false}
+            scrollEnabled={false}
+            mediaPlaybackRequiresUserAction
+            onLoad={() => setState('drawn')}
+            onError={() => setState('failed')}
+            onHttpError={() => setState('failed')}
+            style={[styles.page, { transform: [{ scale }] }]}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
 
-/** One tile of the grid: the picture (or an icon) over its name and one line. */
+/** One tile of the grid: a card with the picture (or an icon) on top and its name and one line under it. */
 export function Tile({ title, facts, icon, file, label, onPress, testID }: {
   title: string;
   facts: FileFacts;
@@ -72,16 +123,20 @@ export function Tile({ title, facts, icon, file, label, onPress, testID }: {
 }) {
   const { colors } = useTheme();
   const large = useLargeText();
+  let picture;
+  if (file?.url) picture = <PagePicture file={file} iconSize={30} />;
+  else if (file) picture = <FilePicture file={file} iconSize={30} />;
+  else picture = <Icon {...icon} size={30} color={colors.textSecondary} />;
   return (
     <Focusable onActivate={onPress} style={styles.tile}>
-      <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
-        <View style={[styles.picture, large && file?.url ? styles.grownPicture : styles.tilePicture, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
-          {file?.url ? <LinkFace file={file} large={large} /> : file ? <FilePicture file={file} iconSize={30} /> : <Icon {...icon} size={30} color={colors.textSecondary} />}
-        </View>
-        <Text variant="callout" maxScale={MAX_TEXT_SCALE} numberOfLines={large ? 3 : 1} style={styles.tileName}>{title}</Text>
-        <View style={styles.tileLine}>
-          <Icon {...icon} size={14} color={colors.textMuted} />
-          <FactsText facts={facts} />
+      <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.tileCard, { borderColor: colors.cardBorder, backgroundColor: colors.card, opacity: pressedOpacity(pressed) }]}>
+        <View style={[styles.picture, styles.tilePicture, { borderColor: colors.cardBorder, backgroundColor: colors.skeleton }]}>{picture}</View>
+        <View style={styles.tileWords}>
+          <Text variant="callout" maxScale={MAX_TEXT_SCALE} numberOfLines={large ? 3 : 1} style={styles.rowName}>{title}</Text>
+          <View style={styles.tileLine}>
+            <Icon {...icon} size={14} color={colors.textMuted} />
+            <FactsText facts={facts} />
+          </View>
         </View>
       </Pressable>
     </Focusable>
@@ -90,7 +145,7 @@ export function Tile({ title, facts, icon, file, label, onPress, testID }: {
 
 /** A Session's or approval's file in the grid. */
 export function FileTile({ file, now, onPress, testID }: { file: SessionFile; now: number; onPress: () => void; testID: string }) {
-  return <Tile file={file} icon={fileIcon(file)} title={file.label} facts={fileFacts(file, now, false)} label={`${file.label}, ${factsLine(fileFacts(file, now))}`} onPress={onPress} testID={testID} />;
+  return <Tile file={file} icon={fileIcon(file)} title={file.label} facts={fileFacts(file, now, file.url !== undefined)} label={`${file.label}, ${factsLine(fileFacts(file, now))}`} onPress={onPress} testID={testID} />;
 }
 
 /** A file as a row: a small picture, its name, what it is, and a chevron. The Files tab's list and the chat's cards. */
@@ -122,14 +177,15 @@ const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
   picture: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth * 2 },
+  center: { alignItems: 'center', justifyContent: 'center' },
   tile: { flex: 1, minWidth: 0 },
-  tilePicture: { aspectRatio: TILE_RATIO, borderRadius: 16 },
-  grownPicture: { minHeight: 128, borderRadius: 16 },
+  tileCard: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth * 2, overflow: 'hidden' },
+  // The card draws the outer edge; the picture keeps only the line under it. Its own top corners clip a page,
+  // which on iOS draws past the card's rounded corner when it is scaled up.
+  tilePicture: { aspectRatio: TILE_RATIO, borderWidth: 0, borderBottomWidth: StyleSheet.hairlineWidth * 2, borderTopLeftRadius: 15, borderTopRightRadius: 15 },
+  page: { position: 'absolute', top: 0, left: 0, width: PAGE_WIDTH, height: PAGE_HEIGHT, transformOrigin: 'left top' },
+  tileWords: { paddingHorizontal: 11, paddingTop: 9, paddingBottom: 10, gap: 2 },
   facts: { flexDirection: 'row', flexShrink: 1, minWidth: 0 },
-  link: { padding: 12, gap: 6, justifyContent: 'center' },
-  linkGrown: { alignSelf: 'stretch' },
-  linkKind: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  tileName: { fontWeight: '600', marginTop: 8 },
   tileLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
   rowPicture: { borderRadius: 10 },
