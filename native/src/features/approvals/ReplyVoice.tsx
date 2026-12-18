@@ -124,6 +124,12 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   }, []);
   // A recording that began listening while the app was away ends as it does.
   useEffect(() => { if (voice.phase === 'listening' && AppState.currentState === 'background') away(); }, [voice.phase]);
+  /** Ends the recording from afar: its words go in, with a note saying where. */
+  const finishAway = () => {
+    if (voice.phase === 'idle') return;
+    if (target) noted.current = target.card;
+    voice.finish();
+  };
   const take = (place: LandingPlace, at: number) => setTarget({ card: place.card, box: place.box, at, landing: startLanding(place) });
   const shared: Voice = {
     ...voice,
@@ -133,17 +139,12 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   return (
     <Context value={{
       voice: shared, target, take, senders, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor,
-      finishAway: () => {
-        if (voice.phase === 'idle') return;
-        if (target) noted.current = target.card;
-        voice.finish();
-      },
+      finishAway,
       openReply: (card, at, box) => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: box ?? added.get(card)?.box ?? 'reply', at })),
       afterWords: then => {
         if (voice.phase === 'idle') return then();
         waiting.current = then;
-        if (target) noted.current = target.card;
-        voice.finish();
+        finishAway();
       },
     }}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
