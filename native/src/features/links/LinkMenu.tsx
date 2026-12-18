@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
-import { cloneElement, createContext, createElement, isValidElement, use, type ReactNode } from 'react';
-import { Text as RNText, ScrollView, View, type ImageStyle, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
+import { cloneElement, createContext, createElement, isValidElement, use, useState, type ReactNode } from 'react';
+import { Dimensions, Platform, Pressable, Text as RNText, ScrollView, View, type ImageStyle, type ScrollViewProps, type StyleProp, type TextProps, type TextStyle, type ViewStyle } from 'react-native';
 import { Renderer } from 'react-native-marked';
 
 import type { RunpanePanelOpenRequest, RunpanePanelOpenResult } from '@shared/types/runpaneOrchestration';
@@ -24,6 +24,49 @@ const LINK_ACTION_ICONS = {
 
 /** The Pane whose tabs are on screen: Open in Pane opens a link there. */
 export const LinkPane = createContext<string | undefined>(undefined);
+
+/** The long press of the message a document is drawn in, when the message has one. */
+export const MessageLongPress = createContext<(() => void) | undefined>(undefined);
+
+/**
+ * Content wider than the screen, dragged sideways. On iOS a scroll view never scrolls while a view
+ * around it holds the touch, and a message's long press holds it from the moment a finger lands, so
+ * the press is taken here, inside the scroll view. Not cancelled by a scroll on iOS (the chat reports
+ * one whenever it redraws, as `messageMenu` says); on Android a press that can't be cancelled stops
+ * the scroll view around it.
+ */
+export function SidewaysScroll({ children, contentContainerStyle, testID, onLayout }: { children: ReactNode; contentContainerStyle?: StyleProp<ViewStyle>; testID?: string; onLayout?: ScrollViewProps['onLayout'] }) {
+  const onLongPress = use(MessageLongPress);
+  return (
+    <ScrollView testID={testID} horizontal contentContainerStyle={contentContainerStyle} onLayout={onLayout}>
+      {onLongPress ? <Pressable accessible={false} cancelable={Platform.OS !== 'ios'} onLongPress={onLongPress}>{children}</Pressable> : children}
+    </ScrollView>
+  );
+}
+
+/** A table's column: a little under half the width it has, as the library draws them, so part of a third column shows past the edge. */
+const columnWidth = (width: number) => Math.floor(width * (1.3 / 3));
+
+/** A Markdown table, the library's look, its columns sized to the width it is drawn in rather than the window's. */
+function MarkdownTable({ header, rows, tableStyle, rowStyle, cellStyle }: { header: ReactNode[][]; rows: ReactNode[][][]; tableStyle?: ViewStyle; rowStyle?: ViewStyle; cellStyle?: ViewStyle }) {
+  const [shown, setShown] = useState<number>();
+  const width = columnWidth(shown ?? Dimensions.get('window').width);
+  const borderWidth = tableStyle?.borderWidth ?? 0;
+  const borderColor = tableStyle?.borderColor;
+  const line = (cells: ReactNode[][], key: string) => (
+    <View key={key} style={rowStyle}>
+      {cells.map((cell, index) => <View key={index} style={{ width, justifyContent: 'center', borderTopWidth: borderWidth, borderRightWidth: borderWidth, borderColor }}><View style={cellStyle}>{cell}</View></View>)}
+    </View>
+  );
+  return (
+    <SidewaysScroll testID="markdown-table" onLayout={event => setShown(event.nativeEvent.layout.width)}>
+      <View style={{ borderLeftWidth: borderWidth, borderBottomWidth: borderWidth, borderColor }}>
+        {line(header, 'header')}
+        {rows.map((row, index) => line(row, `row-${index}`))}
+      </View>
+    </SidewaysScroll>
+  );
+}
 
 /** Draws a fenced code block in place of the library's; `key` is unique within the document. */
 export type CodeBlockRenderer = (code: string, key: string, containerStyle?: ViewStyle, textStyle?: TextStyle) => ReactNode;
@@ -146,7 +189,12 @@ class LinkMenuRenderer extends Renderer {
     if (this.renderCode) return this.renderCode(text, key, containerStyle, textStyle);
     if (!this.select) return super.code(text, language, containerStyle, textStyle);
     // The library's block, with its text selectable in part. The View lets the Text be measured inside a horizontal ScrollView.
-    return <ScrollView key={key} horizontal contentContainerStyle={containerStyle}><View><SelectableText selectable style={textStyle}>{text}</SelectableText></View></ScrollView>;
+    return <SidewaysScroll key={key} contentContainerStyle={containerStyle}><View><SelectableText selectable style={textStyle}>{text}</SelectableText></View></SidewaysScroll>;
+  }
+
+  /** The library's table, in a `SidewaysScroll` so a message's long press doesn't stop it scrolling. */
+  override table(header: ReactNode[][], rows: ReactNode[][][], tableStyle?: ViewStyle, rowStyle?: ViewStyle, cellStyle?: ViewStyle): ReactNode {
+    return <MarkdownTable key={this.getKey()} header={header} rows={rows} tableStyle={tableStyle} rowStyle={rowStyle} cellStyle={cellStyle} />;
   }
 
   override link(children: string | ReactNode[], href: string, styles?: TextStyle, title?: string): ReactNode {
