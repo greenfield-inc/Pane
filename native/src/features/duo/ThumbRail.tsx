@@ -1,13 +1,13 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { useDaemon } from '@/daemon';
+import { approvalParts } from '@/features/approvals/ApprovalPage';
+import type { ApprovalPart } from '@/features/approvals/approvalRules';
 import { useNotifyShared } from '@/features/notify/hooks';
-import { approvalFile, fileIcon, fileKey } from '@/features/sessionFiles/sessionFiles';
 import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
-import { itemApproval, openApproval, openRef, toggleFull, type DuoState } from './duoSteps';
+import { itemApproval, showPart, toggleFull, type DuoState } from './duoSteps';
 import { duoLeave, useDuo, useSessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
@@ -27,13 +27,20 @@ export function sessionViews({ segment, files, waiting, select }: { segment: 'ch
   ];
 }
 
+const PART_ICONS: Record<ApprovalPart, Glyph> = {
+  questions: { ios: 'questionmark.bubble', android: 'help' },
+  files: { ios: 'folder', android: 'folder' },
+  explainer: { ios: 'text.book.closed', android: 'menu_book' },
+  activity: { ios: 'clock.arrow.circlepath', android: 'history' },
+};
+
 /** A badge's count as it fits on a button. */
 export const badgeText = (count: number) => (count > 99 ? '99+' : String(count));
 
 /**
  * The thumb buttons on the right edge, over the status column's width and clear of its clock (HIG,
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's three views
- * (Chat, Files, Approvals) or an open approval's own buttons (the approval and each of its files);
+ * (Chat, Files, Approvals) or an open approval's parts (Questions, Files, Explainer, Activity);
  * Full screen at the top for a Session's chat. In full screen of the chat, one button brings the
  * sidebar back.
  */
@@ -41,7 +48,6 @@ export function ThumbRail({ inset }: { inset: number }) {
   const duo = useDuo();
   const session = useSessionThumbs(state => state.shown);
   const shared = useNotifyShared();
-  const { profile } = useDaemon();
   const go = duo.go;
   const set = (step: (state: DuoState) => DuoState) => () => go(step);
   let bottom: Thumb[] = [];
@@ -50,11 +56,12 @@ export function ThumbRail({ inset }: { inset: number }) {
   const approvalId = itemApproval(duo.item);
   if (approvalId) {
     const item = shared.data?.items.find(candidate => candidate.id === approvalId);
-    const files = (item?.links ?? []).flatMap(link => (item ? approvalFile(item, link, profile.label) ?? [] : []));
-    bottom = [
-      { key: 'approval', label: 'The approval', ios: 'tray', android: 'inbox', on: duo.item?.kind === 'approval', onPress: set(state => openApproval(state, approvalId)) },
-      ...files.map(file => ({ key: fileKey(file), label: file.label, ...fileIcon(file), on: duo.item?.kind === 'ref' && duo.item.file === fileKey(file), onPress: set(state => openRef(state, approvalId, fileKey(file))) })),
-    ];
+    // With one of its files open, Files is the part it came from.
+    const current = duo.item?.kind === 'ref' && !duo.pair ? 'files' : duo.part;
+    bottom = (item ? approvalParts(item) : []).map(part => ({
+      key: part.id, label: part.title, ...PART_ICONS[part.id], on: part.id === current, badge: part.count, counts: `${part.count} ${part.counts}`,
+      onPress: set(state => showPart(state, approvalId, part.id)),
+    }));
   } else if (duo.chatFull) {
     bottom = [{ key: 'exit', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) }];
   } else if (session && !duo.full) {
@@ -94,7 +101,7 @@ function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: 
 
 /** The selected view's symbol is the filled one (HIG, Tab bars). */
 export function filled(ios: Glyph['ios']): Glyph['ios'] {
-  return ({ 'bubble.left': 'bubble.left.fill', folder: 'folder.fill', tray: 'tray.fill', 'doc.text': 'doc.text.fill', photo: 'photo.fill' } as Partial<Record<string, Glyph['ios']>>)[ios] ?? ios;
+  return ({ 'bubble.left': 'bubble.left.fill', folder: 'folder.fill', tray: 'tray.fill', 'questionmark.bubble': 'questionmark.bubble.fill', 'text.book.closed': 'text.book.closed.fill' } as Partial<Record<string, Glyph['ios']>>)[ios] ?? ios;
 }
 
 const styles = StyleSheet.create({

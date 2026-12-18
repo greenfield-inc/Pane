@@ -15,7 +15,7 @@ import { PageSkeleton } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { back, backTarget, openApproval, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
+import { back, backTarget, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
 
 /**
@@ -100,12 +100,14 @@ function ApprovalBody({ notifyId }: { notifyId: string }) {
   const shared = useNotifyShared();
   const { profile } = useDaemon();
   const go = useDuo(state => state.go);
+  const part = useDuo(state => state.part);
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   let body: ReactNode;
   if (item && shared.data) {
     const stop = { id: notifyId, machineKey: profile.id };
     body = (
       <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walkApprovals([], stop, [])} beside={false}
+        rail={{ part, onPart: next => go(state => showPart(state, notifyId, next)) }}
         onStep={next => go(state => openApproval(state, next.id))} onLeave={() => go(back)} leaveTitle="Back to the chat" onRefresh={() => shared.refetch()} />
     );
   } else if (shared.data) {

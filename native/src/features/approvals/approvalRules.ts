@@ -4,6 +4,9 @@ import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 /** What one approval's page says: its questions' buttons, what was sent, and its activity. */
 
+/** The parts of an approval's page. */
+export type ApprovalPart = 'questions' | 'files' | 'explainer' | 'activity';
+
 /** The button under a question. */
 export type QuestionStep =
   | { kind: 'send' }

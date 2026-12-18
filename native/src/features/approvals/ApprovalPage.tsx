@@ -25,9 +25,10 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom } from './approvalRules';
+import { activityLines, approvalFrom, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
+import { placedQuestions } from './answerInPlace';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
@@ -42,7 +43,20 @@ import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
 import { VoiceReplyBar } from './VoiceReply';
 
-type Part = 'questions' | 'files' | 'explainer' | 'activity';
+type Part = ApprovalPart;
+
+/** An approval's parts, each with how many it holds: the toggle under its heading, or the unfolded Duo's thumb buttons. */
+export function approvalParts(item: NotifyItem): { id: Part; title: string; count?: number; counts?: string }[] {
+  const questions = asksQuestions(item) ? placedQuestions(item, [], { text: '' }).length : 0;
+  const files = item.links?.length ?? 0;
+  const activity = activityLines(item).length;
+  return [
+    { id: 'questions', title: 'Questions', count: questions, counts: questions === 1 ? 'question' : 'questions' },
+    { id: 'files', title: 'Files', count: files, counts: files === 1 ? 'file' : 'files' },
+    ...(summaryItemId(item) ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
+    { id: 'activity', title: 'Activity', count: activity, counts: activity === 1 ? 'entry' : 'entries' },
+  ];
+}
 
 /**
  * One approval: what it needs, then its questions one at a time, the files attached to it, its
@@ -50,12 +64,14 @@ type Part = 'questions' | 'files' | 'explainer' | 'activity';
  * It stays where it is when it is answered, here or elsewhere, until the person goes on.
  * Mount it with a `key` of the item, so each one starts on its questions.
  */
-export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leaveTitle, onRefresh }: {
+export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave, leaveTitle, onRefresh }: {
   item: NotifyItem;
   shared: NotifySharedState;
   walk: ApprovalWalk;
   /** The asking Pane's tabs show beside it (a tablet). */
   beside: boolean;
+  /** The unfolded Duo's thumb buttons pick the part, in place of the toggle under the heading. */
+  rail?: { part: Part; onPart: (part: Part) => void };
   onStep: (stop: ApprovalStop) => void;
   onLeave: () => void;
   /** The footer once nothing is left. */
@@ -65,7 +81,9 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { colors } = useTheme();
   const { profile } = useDaemon();
   const now = useClock();
-  const [part, setPart] = useState<Part>('questions');
+  const [ownPart, setOwnPart] = useState<Part>('questions');
+  const part = rail?.part ?? ownPart;
+  const setPart = rail?.onPart ?? setOwnPart;
   const [questionAt, setQuestionAt] = useState(0);
   const [asSent, setAsSent] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -126,17 +144,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
           </Pressable>
         </View>
       ) : null}
-      <Segments<Part>
-        testIDPrefix="approval-part"
-        selected={part}
-        onSelect={open}
-        items={[
-          { id: 'questions', title: 'Questions', count: asksQuestions(item) ? names.length : 0, counts: names.length === 1 ? 'question' : 'questions' },
-          { id: 'files', title: 'Files', count: item.links?.length, counts: item.links?.length === 1 ? 'file' : 'files' },
-          ...(explainer ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
-          { id: 'activity', title: 'Activity', count: activityLines(item).length, counts: activityLines(item).length === 1 ? 'entry' : 'entries' },
-        ]}
-      />
+      {rail ? null : <Segments<Part> testIDPrefix="approval-part" selected={part} onSelect={open} items={approvalParts(item)} />}
     </>
   );
 
