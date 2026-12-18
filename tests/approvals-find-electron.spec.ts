@@ -61,7 +61,7 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
   test.setTimeout(4 * 60_000);
   const pane = isolatedPane('approvals-find');
   const docs = path.join(pane.root, 'docs');
-  write(path.join(docs, 'page.html'), '<!doctype html><html><body><h1>Linked page</h1><p>A lighthouse stands in the linked page.</p><p>A second lighthouse.</p><p>A third lighthouse.</p></body></html>');
+  write(path.join(docs, 'pane-page://'), '<!doctype html><html><body><h1>Linked page</h1><p>A lighthouse stands in the linked page.</p><p>A second lighthouse.</p><p>A third lighthouse.</p></body></html>');
   const server: Server = createServer((request, response) => {
     response.setHeader('content-type', 'text/html');
     // /own-find is a page with its own ⌘F: it notes the key in its title.
@@ -87,7 +87,7 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     post(['notify', '--ui', 'approve', '--title', 'Q-12: Approve the harbour plan', '--context', 'The harbour has no tower.']);
     post(['notify', '--ui', 'options', '--title', 'Q-11: Pick the lighthouse colour', '--context', 'The lighthouse needs a colour before the build.',
       '--choices', '[{"label":"Red","detail":"Paints it red.","recommended":true},{"label":"White","detail":"Paints it white."}]',
-      '--links', JSON.stringify([{ label: 'Page', path: path.join(docs, 'page.html') }, { label: 'Web', url: webUrl }])]);
+      '--links', JSON.stringify([{ label: 'Page', path: path.join(docs, 'pane-page://') }, { label: 'Web', url: webUrl }])]);
     // Not on macOS, where window focus would activate the test Pane over the person's app.
     await evaluateInMain(app, ({ BrowserWindow }) => {
       if (process.platform !== 'darwin') BrowserWindow.getAllWindows().find(candidate => !candidate.webContents.getURL().includes('notify.html'))?.focus();
@@ -120,41 +120,41 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     await escape(page);
     await page.getByText('Q-11: Pick the lighthouse colour').first().click();
 
-    // Inside the linked HTML page (a <webview>): ⌘F, then ⌘G from the page itself.
+    // Inside the linked HTML page (a <webview> at its own pane-page:// address, D-680): ⌘F, then ⌘G from the page itself.
     await page.getByRole('tab', { name: /^Page/ }).click();
     const webview = page.getByTestId('autopilot-webview');
     await expect(webview).toBeVisible({ timeout: 20_000 });
     await expect.poll(() => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents()
-      .some(contents => contents.getType() === 'webview' && contents.getURL().includes('page.html') && !contents.isLoading())), { timeout: 20_000 }).toBe(true);
+      .some(contents => contents.getType() === 'webview' && contents.getURL().startsWith('pane-page://') && !contents.isLoading())), { timeout: 20_000 }).toBe(true);
     await webview.click();
-    await press(app, 'f', [MOD], 'page.html');
+    await press(app, 'f', [MOD], 'pane-page://');
     await search(page, 'lighthouse', '1 of 3');
     await shot(page, 'linked-page');
     // A click in the page moves where find starts (Chromium's own rule): from the top, the first
     // ⌘G lands on the first match and the next one steps on.
     await webview.click({ position: { x: 4, y: 4 } });
-    await press(app, 'g', [MOD], 'page.html');
+    await press(app, 'g', [MOD], 'pane-page://');
     await expect(findBar(page)).toContainText('1 of 3');
-    await press(app, 'g', [MOD], 'page.html');
+    await press(app, 'g', [MOD], 'pane-page://');
     await expect(findBar(page)).toContainText('2 of 3');
-    await press(app, 'g', [MOD, 'shift'], 'page.html');
+    await press(app, 'g', [MOD, 'shift'], 'pane-page://');
     await expect(findBar(page)).toContainText('1 of 3');
     // Esc in the page closes the bar first (an expanded page would otherwise collapse).
-    await press(app, 'Escape', [], 'page.html');
+    await press(app, 'Escape', [], 'pane-page://');
     await expect(findBar(page)).toHaveCount(0);
     await expect(webview).toBeFocused();
     // Esc from the bar gives focus back to the page ⌘F came from.
-    await press(app, 'f', [MOD], 'page.html');
+    await press(app, 'f', [MOD], 'pane-page://');
     await expect(findInput(page)).toBeFocused();
     await escape(page);
     await expect(webview).toBeFocused();
     // The bar owns Esc while it is open, whatever is typed in it: blank, or cleared.
     for (const query of ['', 'light']) {
-      await press(app, 'f', [MOD], 'page.html');
+      await press(app, 'f', [MOD], 'pane-page://');
       await findInput(page).fill(query);
       await findInput(page).fill('');
       await webview.click({ position: { x: 4, y: 4 } });
-      await press(app, 'Escape', [], 'page.html');
+      await press(app, 'Escape', [], 'pane-page://');
       await expect(findBar(page)).toHaveCount(0);
     }
 

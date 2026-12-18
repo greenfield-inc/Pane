@@ -34,6 +34,10 @@ import { app, powerMonitor, protocol } from 'electron';
 protocol.registerSchemesAsPrivileged([{
   scheme: 'pane-media',
   privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true },
+}, {
+  // Approval pages (D-680): standard, so each page's host is an origin of its own.
+  scheme: APPROVAL_PAGE_SCHEME,
+  privileges: { standard: true, secure: true },
 }]);
 
 keepTestLaunchInactive();
@@ -193,6 +197,9 @@ import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_N
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
+import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
+import { APPROVAL_PAGE_SCHEME } from '../../shared/types/approvalPage';
 import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
 import { APP_MENU_ACTION_CHANNEL, attachEditContextMenu, installApplicationMenu, type AppMenuAction } from './services/nativeMenus';
 import { fitBoundsToWorkAreas, parseSavedWindowState, trackWindowState, WINDOW_STATE_KEY } from './utils/windowState';
@@ -880,9 +887,14 @@ async function createWindow() {
   });
 
   // Security and opacity hook for every webview tag, including the docs dialog
-  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, _params) => {
+  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
     hardenWebviewPreferences(webPreferences);
+    // An approval page (D-680): scripts on, walled off, with Pane's own preload in an isolated world.
+    if (isApprovalPageWebview(params)) approvalPagePreferences(webPreferences, __dirname);
   });
+  // Before any webview names the partition: it must be created with this session's setup.
+  approvalPageSession();
+  registerApprovalPageIpc();
 
   // Set up popup interception on webviews IMMEDIATELY when they attach (before any page loads).
   // This prevents the race condition where a page calls window.open() before dom-ready fires.
@@ -906,6 +918,9 @@ async function createWindow() {
       refuseSignIn: ({ url, site, panelId }) => { if (panelId) refuseSignIn(panelId, site, url); },
       popupTab: popupTabFor,
     });
+
+    // An approval page goes nowhere and opens nothing; its links reach Pane through its preload (D-680).
+    if (wvContents.session === approvalPageSession()) confineApprovalPage(wvContents);
 
     wvContents.setBackgroundThrottling(true);
     // One cleanup per guest, however many times its find bar opens and closes.

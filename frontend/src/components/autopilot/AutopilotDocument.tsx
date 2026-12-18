@@ -38,8 +38,12 @@ function scrollbarCss(): string {
     + `::-webkit-scrollbar-corner{background:${track}}`;
 }
 
-/** A live page (an HTML document or the app's URL) in the stack. */
-export function AutopilotWebPage({ src, title }: { src: string; title: string }) {
+/**
+ * A live page (an HTML document or the app's URL) in the stack. `partition`: the browser session it
+ * loads in (an approval's page loads walled off in its own, D-680). `onGuestMessage`: what the page's
+ * Pane preload reports (`ipc-message`), where its session gives it one.
+ */
+export function AutopilotWebPage({ src, title, partition, onGuestMessage }: { src: string; title: string; partition?: string; onGuestMessage?: (channel: string, args: unknown[]) => void }) {
   const ref = useRef<Electron.WebviewTag>(null);
   // Shown in an expandable region (an approval's page, T-161): Esc the page leaves alone collapses it.
   const [webview, setWebview] = useState<Electron.WebviewTag | null>(null);
@@ -75,12 +79,24 @@ export function AutopilotWebPage({ src, title }: { src: string; title: string })
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     return () => { themeWatch.disconnect(); webview.removeEventListener('dom-ready', onReady); };
   }, [src]);
+  const onMessage = useRef(onGuestMessage);
+  onMessage.current = onGuestMessage;
+  useEffect(() => {
+    if (!webview) return;
+    const listener = (event: Event) => {
+      // SAFETY: only ipc-message events are listened for here.
+      const { channel, args } = event as Electron.IpcMessageEvent;
+      onMessage.current?.(channel, args);
+    };
+    webview.addEventListener('ipc-message', listener);
+    return () => { webview.removeEventListener('ipc-message', listener); };
+  }, [webview]);
   return (
     <webview
       ref={attach}
       src={src}
       title={title}
-      partition={SHARED_BROWSER_PARTITION}
+      partition={partition ?? SHARED_BROWSER_PARTITION}
       className="min-h-0 w-full min-w-0 flex-1 border-0"
       style={{ display: 'flex', width: '100%' }}
       data-testid="autopilot-webview"
@@ -93,9 +109,10 @@ export function AutopilotWebPage({ src, title }: { src: string; title: string })
  * An image shown big (a to-do's screenshot, an Autopilot image): fitted to the space, centered on
  * a neutral backdrop; a click shows it at its actual size, scrolling, and another fits it again.
  */
-export function FittedImage({ src, label }: { src: string; label: string }) {
+export function FittedImage({ src, label, onOpen }: { src: string; label: string; onOpen?: (src: string) => void }) {
   const [actual, setActual] = useState(false);
-  const toggle = () => setActual((current) => !current);
+  // In an approval, a click opens Pane's image viewer instead (D-680); elsewhere it switches size in place.
+  const toggle = () => (onOpen ? onOpen(src) : setActual((current) => !current));
   return (
     <div className="relative min-h-0 flex-1 bg-surface-secondary" data-testid="autopilot-image-doc" data-fit={actual ? 'actual' : 'contain'}>
       {/* A div, not a <button>: at actual size it is the scroll box. */}
@@ -104,9 +121,9 @@ export function FittedImage({ src, label }: { src: string; label: string }) {
         tabIndex={0}
         onClick={toggle}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); } }}
-        aria-pressed={actual}
-        aria-label={actual ? `Fit ${label} to the space` : `Show ${label} at actual size`}
-        title={actual ? 'Fit' : 'Actual size'}
+        aria-pressed={onOpen ? undefined : actual}
+        aria-label={onOpen ? `Open ${label} full screen` : actual ? `Fit ${label} to the space` : `Show ${label} at actual size`}
+        title={onOpen ? 'Open full screen' : actual ? 'Fit' : 'Actual size'}
         className={cn('absolute inset-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive', actual ? 'cursor-zoom-out overflow-auto' : 'cursor-zoom-in overflow-hidden')}
       >
         {actual ? (
@@ -243,7 +260,7 @@ export function LocalFileDocument({ doc, label }: { doc: Extract<AutopilotDocume
  * `goneLine` replaces the missing-file message when the file isn't there at all (a to-do's attachment whose Pane
  * was archived, D-442): one line, and nothing to open outside.
  */
-export function AutopilotDocument({ path, label, goneLine }: { path: string; label: string; goneLine?: string }) {
+export function AutopilotDocument({ path, label, goneLine, onOpenImage }: { path: string; label: string; goneLine?: string; onOpenImage?: (src: string) => void }) {
   const [content, setContent] = useState<AutopilotDocumentContent | null>(null);
   useEffect(() => {
     let live = true;
@@ -276,7 +293,7 @@ export function AutopilotDocument({ path, label, goneLine }: { path: string; lab
       </>
     }>
       {content?.kind === 'html' ? <AutopilotWebPage src={content.url} title={label} /> : content?.kind === 'image' ? (
-        <FittedImage src={content.dataUrl} label={label} />
+        <FittedImage src={content.dataUrl} label={label} onOpen={onOpenImage} />
       ) : content?.kind === 'text' && (
         <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-[12.5px] leading-relaxed text-text-primary" data-testid="autopilot-text-doc">
           {content.text}
