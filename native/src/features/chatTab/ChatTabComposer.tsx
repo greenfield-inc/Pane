@@ -120,6 +120,7 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
   // keyboard up (a hardware keyboard), Return sends and Shift+Return adds a line (P-17).
   const keyboard = useHardwareKeyboard();
   // The preview replaces what the input shows and ignores keys, so the runtime's text stays the draft.
+  const oneLine = styles.input.lineHeight * theme.uiScale + 2 * styles.input.paddingVertical;
   const shown = previewing
     ? { value: dictationPreview(text, voice.preview), children: undefined, onChangeText: () => undefined }
     : marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined;
@@ -133,26 +134,28 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
       onChange={event => { if (!previewing) onDraft(event.nativeEvent.text); }}
       onSelectionChange={event => { if (!previewing) onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end); }}
       selection={caret === undefined || previewing ? undefined : { start: caret, end: caret }}
-      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { minHeight: 2 * styles.input.lineHeight * theme.uiScale + 2 * styles.input.paddingVertical, color: previewing ? theme.chat.mutedForeground : theme.chat.foreground }]}
+      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { minHeight: oneLine, color: previewing ? theme.chat.mutedForeground : theme.chat.foreground },
+        // iOS keeps a multiline box's last height when a send clears it: an empty box is one line again.
+        text === '' && !previewing ? { height: oneLine } : null]}
       {...shown} />
     <View style={styles.actions}>
       {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View>
         : canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach} android_ripple={ripple}
         style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
-        <Icon ios="paperclip" android="attach_file" size={20} color={theme.chat.foreground} />
+        <View style={[styles.round, { backgroundColor: theme.chat.muted }]}><Icon ios="plus" android="add" size={18} color={theme.chat.foreground} /></View>
       </ComposerPrimitive.AddAttachment>}
-      {riskyMode && <View testID="chat-risky-mode" accessible accessibilityRole="image" accessibilityLabel={`Permissions: ${riskyMode}`} style={styles.marker}>
-        <Icon ios="shield.slash" android="remove_moderator" size={15} color={theme.colors.warning} />
-      </View>}
-      <View style={styles.spacer} />
       {/* The settings give way to a recording's keys. */}
       {settings && !recording && <Pressable testID="chat-settings" accessibilityRole="button" accessibilityLabel={`Model and options: ${[model, effort].filter(Boolean).join(' · ') || 'Agent settings'}`}
-        disabled={!canConfigure || disabled} onPress={onSettings} style={({ pressed }) => [styles.model, { backgroundColor: pressed ? theme.chat.muted : 'transparent', opacity: !canConfigure || disabled ? 0.5 : 1 }]}>
+        disabled={!canConfigure || disabled} onPress={onSettings} hitSlop={5} style={({ pressed }) => [styles.model, { backgroundColor: theme.chat.muted, opacity: !canConfigure || disabled ? 0.5 : pressedOpacity(pressed) }]}>
         {model || effort
           ? <>{model && <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>{model}</Text>}
             {effort && <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.mutedForeground }]}>{effort}</Text>}</>
           : <Text numberOfLines={1} style={[styles.modelText, { color: theme.chat.foreground }]}>Agent settings</Text>}
       </Pressable>}
+      {riskyMode && <View testID="chat-risky-mode" accessible accessibilityRole="image" accessibilityLabel={`Permissions: ${riskyMode}`} style={styles.marker}>
+        <Icon ios="shield.slash" android="remove_moderator" size={15} color={theme.colors.warning} />
+      </View>}
+      <View style={styles.spacer} />
       {/* A recording already running keeps its keys. */}
       {recording ? <DictationKeys testID="chat-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
         : showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
@@ -179,14 +182,15 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
 }
 
 const styles = StyleSheet.create({
-  composer: { borderWidth: 1, borderRadius: 24, padding: 8, gap: 4 },
-  input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
+  composer: { borderWidth: 1, borderRadius: 24, paddingHorizontal: 8, paddingTop: 10, paddingBottom: 4, gap: 2 },
+  input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 2, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },
   marker: { width: 28, height: 44, alignItems: 'center', justifyContent: 'center' },
-  model: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 8, borderRadius: 12 },
-  modelText: { fontSize: 16, flexShrink: 1 },
+  model: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 12, borderRadius: 17 },
+  modelText: { fontSize: 15, flexShrink: 1 },
+  round: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   target: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   send: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   thumbs: { gap: 8, paddingHorizontal: 4, paddingTop: 4 },
