@@ -19,7 +19,7 @@ describe('createArchiveHold', () => {
     vi.advanceTimersByTime(4_999);
     expect(close).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
-    expect(close).toHaveBeenCalledWith('q1');
+    expect(close).toHaveBeenCalledWith('q1', undefined);
     // Still hidden while the close is in flight.
     expect(hold.snapshot().held).toEqual([]);
     expect(hold.snapshot().hidden.has(deploy.key)).toBe(true);
@@ -45,7 +45,7 @@ describe('createArchiveHold', () => {
     vi.advanceTimersByTime(3_000);
     expect(close).not.toHaveBeenCalled();
     vi.advanceTimersByTime(2_000);
-    expect(close.mock.calls).toEqual([['q1'], ['q2']]);
+    expect(close.mock.calls).toEqual([['q1', undefined], ['q2', undefined]]);
   });
 
   it('shows the row again with why its close failed, until the person dismisses it', async () => {
@@ -90,7 +90,14 @@ describe('dismissWithUndo', () => {
     expect(toast()).toMatchObject({ message: 'Dismissed Deploy to staging?', duration: 5_000, action: { label: 'Undo' } });
     expect(hold.snapshot().hidden.has(deploy.key)).toBe(true);
     vi.advanceTimersByTime(5_000);
-    expect(close).toHaveBeenCalledWith('q1');
+    expect(close).toHaveBeenCalledWith('q1', undefined);
+  });
+
+  it('closes with the reason it was given: the words recorded into it as it was dismissed', () => {
+    const close = vi.fn(() => Promise.resolve());
+    dismissWithUndo(createArchiveHold(close), 'mac', deploy, 'Not this sprint.');
+    vi.advanceTimersByTime(5_000);
+    expect(close).toHaveBeenCalledWith('q1', 'Not this sprint.');
   });
 
   it('Undo takes the toast away and closes nothing', () => {

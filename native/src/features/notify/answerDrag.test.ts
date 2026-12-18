@@ -38,7 +38,7 @@ vi.mock('@/features/approvals/ReplyBox', async () => {
   return { ReplyBox: ({ testID, canSend, onSend }: { testID: string; canSend: boolean; onSend: () => void }) => react.createElement(Pressable, { testID: `${testID}-send`, disabled: !canSend, onPress: onSend }) };
 });
 vi.mock('@/features/approvals/ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: [] }) }));
-vi.mock('@/features/approvals/ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
+vi.mock('@/features/approvals/ReplyVoice', () => ({ useFooterBar: () => undefined, usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, ''), useWordsFirst: () => (_card: string, then: (words: string) => void) => then(''), useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
 vi.mock('@/features/allMachines/allMachinesList', () => ({ sinceLabel: () => 'now' }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');

@@ -19,7 +19,7 @@ import { useAnsweringState } from './Answering';
 import { CloseWithMessage, TrashButton, useClosing } from './CloseWithMessage';
 import { isWithAgent } from './approvals';
 import { useReplyUploads } from './ReplyUploads';
-import { useCardVoice } from './ReplyVoice';
+import { useCardVoice, usePicksWithWords } from './ReplyVoice';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { useGuardedPress } from './tapGuard';
 import { useSendAnswer } from './useSendAnswer';
@@ -94,13 +94,14 @@ function CardActions({ item, onOpen }: { item: NotifyItem; onOpen: () => void })
   const { live } = useAnsweringState();
   const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
+  const sendPicks = usePicksWithWords(reply.card, answer.sendPicks);
   const { copying } = useReplyUploads(reply.card, item.source.paneId);
   const recommended = recommendedPicks(item);
   const several = (item.questions?.length ?? 0) > 1;
   return (
     <View style={styles.buttons}>
       <PillButton testID={`answer-open-${item.id}`} title={several ? 'Go through them' : 'Open'} primary onPress={onOpen} />
-      {recommended ? <PillButton testID={`answer-recommended-${item.id}`} title="Take recommended" hint={recommended.join(', ')} disabled={!live || copying.length > 0} busy={answer.busy} onPress={() => answer.sendPicks(recommended)} /> : null}
+      {recommended ? <PillButton testID={`answer-recommended-${item.id}`} title="Take recommended" hint={recommended.join(', ')} disabled={!live || copying.length > 0} busy={answer.busy} onPress={() => sendPicks(recommended)} /> : null}
     </View>
   );
 }

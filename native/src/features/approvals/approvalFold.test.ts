@@ -69,8 +69,8 @@ vi.mock('./ApprovalPage', () => ({
     return null;
   },
 }));
-vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
-vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined, useCloseNow: () => () => undefined }));
+vi.mock('./ReplyVoice', () => ({ useFooterBar: () => undefined, usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, ''), useWordsFirst: () => (_card: string, then: (words: string) => void) => then(''), useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
 vi.mock('./ApprovalNav', async () => {
   const View = await Shown();
   return { ApprovalNav: ({ children }: { children?: ReactNode }) => children, ApprovalStrip: () => null, NavButton: ({ testID }: { testID: string }) => createElement(View, { testID }) };

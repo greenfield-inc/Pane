@@ -33,7 +33,7 @@ export function useArchiveHold(): ArchiveHold {
 
 function useHeldArchives() {
   const command = useNotifyCommand();
-  const [hold] = useState(() => createArchiveHold(id => command.mutateAsync([{ type: 'close', id }])));
+  const [hold] = useState(() => createArchiveHold((id, reason) => command.mutateAsync([reason ? { type: 'close', id, reason } : { type: 'close', id }])));
   const state = useSyncExternalStore(hold.subscribe, hold.snapshot);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', next => {

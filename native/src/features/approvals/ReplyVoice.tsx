@@ -1,5 +1,6 @@
 import { createContext, use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 
+import * as Clipboard from 'expo-clipboard';
 import { AppState, Keyboard } from 'react-native';
 
 import { ScreenFocus } from '@/daemon/screenFocus';
@@ -7,9 +8,11 @@ import { ColumnActive } from '@/features/controller/focusContext';
 
 import { sameDraft, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 
-import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
+import type { NotifyItem } from '@shared/types/notify';
+
+import { useVoiceDictation, type ReadAgain } from '@/features/voice/useVoiceDictation';
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
-import { showToast } from '@/ui/toast';
+import { failureMessage, showToast } from '@/ui/toast';
 
 import { useItemOfCard } from '../notify/hooks';
 import { addWords, draftOf, startLanding, type Landing, type LandingPlace } from '../notify/replyDrafts';
@@ -39,6 +42,9 @@ interface ReplyVoice {
   /** How many recording rows on screen sit where the floating button would (`useRecordingBar`). */
   bars: number;
   showBar: (by: 1 | -1) => void;
+  /** How many approval bottom bars (Next, Send) are on screen (`useFooterBar`). */
+  footers: number;
+  showFooter: (by: 1 | -1) => void;
   /** What a tap on the docked round button does, by box: the box's own Use. */
   dockPress: Map<string, () => void>;
   /** How a screen over an approval (its open file) steps back to it, by card. */
@@ -54,6 +60,8 @@ interface ReplyVoice {
   openReply: (card: string, at?: number, box?: ReplyBoxName) => void;
   /** Runs `then` once no recording is left: at once, or after the one going on has ended and its words are in. */
   afterWords: (then: () => void) => void;
+  /** Runs `then` with the words of the card's recording once they are in, or at once with none when the card isn't recording. */
+  wordsFirst: (card: string, then: (words: string) => void) => void;
 }
 interface Added { at: number; box: ReplyBoxName }
 
@@ -61,6 +69,17 @@ const Context = createContext<ReplyVoice | null>(null);
 /** Long enough to read why a Send didn't go. */
 const UNSENT_MS = 5000;
 const nameOf = ({ card, box }: LandingPlace) => `${card}/${box}`;
+/** The approval, once it no longer waits for an answer: answered here or elsewhere, closed, or expired. */
+const settledItem = (item: NotifyItem | undefined): NotifyItem | null => (item && item.state !== 'waiting' ? item : null);
+
+/** Words that can no longer go with their approval stay in a toast, until the person copies or dismisses them. */
+function keepToCopy(item: NotifyItem, words: string): void {
+  showToast({
+    message: `“${item.title}” ${item.state === 'expired' ? 'was closed' : 'was already answered'}, so your words weren’t sent: “${words}”`,
+    duration: 0,
+    action: { label: 'Copy', onPress: () => void Clipboard.setStringAsync(words).catch(() => undefined) },
+  });
+}
 
 /**
  * Dictation for every approval's reply boxes, above the screens: a recording carries on while the
@@ -74,8 +93,10 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [holds] = useState(() => new Map<string, number>());
   const [added, setAdded] = useState<ReadonlyMap<string, Added>>(new Map());
   const [opening, setOpening] = useState<ReplyVoice['opening']>(null);
-  /** What waits for the recording to end (`afterWords`). */
-  const waiting = useRef<(() => void) | null>(null);
+  /** What waits for the recording to end (`afterWords`, `wordsFirst`), given its words. */
+  const waiting = useRef<((words: string) => void)[]>([]);
+  /** The words the recording that just ended put in. */
+  const heard = useRef('');
   /** The card whose words, once in, get a note: they were stopped away from its reply box. */
   const noted = useRef<string | null>(null);
   // "Send when I stop" is for chats and terminals: an approval goes only when its own Send is pressed.
@@ -85,6 +106,8 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [onScreen, setOnScreen] = useState<ReadonlyMap<string, number>>(new Map());
   const [bars, setBars] = useState(0);
   const [showBar] = useState(() => (by: 1 | -1) => setBars(before => Math.max(0, before + by)));
+  const [footers, setFooters] = useState(0);
+  const [showFooter] = useState(() => (by: 1 | -1) => setFooters(before => Math.max(0, before + by)));
   const [dockPress] = useState(() => new Map<string, () => void>());
   const [exits] = useState(() => new Map<string, () => void>());
   const [anchors, setAnchors] = useState<ReadonlyMap<string, Anchor>>(new Map());
@@ -101,11 +124,49 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     return last && last.x === anchor.x && last.y === anchor.y && last.width === anchor.width && last.height === anchor.height && last.boxTop === anchor.boxTop ? before : new Map(before).set(name, anchor);
   }));
   // A reply is dictated while its approval and files are read in silence, so only the 15-minute limit ends it on its own.
+  /** Words read again (Retry, Undo) go where their recording was for, and say so when its box is away. */
+  const landAgain = useEffectEvent((place: LandingPlace, words: string) => {
+    const item = itemOf(place.card);
+    if (!words) return void showToast({ message: 'Nothing was heard in that recording.' });
+    const done = settledItem(item);
+    if (done) return keepToCopy(done, words);
+    startLanding(place).land(addWords(words));
+    setAdded(before => new Map(before).set(place.card, { at: Date.now(), box: place.box }));
+    if (!onScreen.has(nameOf(place))) showToast({ message: `Added to your reply on “${item?.title ?? 'the approval'}”. Not sent.` });
+  });
+  /** Reads a recording's words again; a failure says so, with Retry while the clip is kept. */
+  const readAgain = (place: LandingPlace, again: ReadAgain) => {
+    again().then(words => landAgain(place, words), (cause: unknown) => failedAway(place, cause, again));
+  };
+  const failedAway = (place: LandingPlace, cause: unknown, again: ReadAgain | null) => showToast({
+    message: failureMessage(`Couldn’t read your reply to “${itemOf(place.card)?.title ?? 'the approval'}”`, cause),
+    tone: 'danger',
+    action: again ? { label: 'Retry', onPress: () => readAgain(place, again) } : undefined,
+  });
+  // A recording that failed while its box was away says so wherever the person is; its box says so itself.
+  const onFailed = useEffectEvent((message: string, again: ReadAgain | null) => {
+    if (target && !onScreen.has(nameOf(target))) failedAway(target, new Error(message), again);
+  });
+  // The × in its box or Discard on the floating button: Undo reads its words after all.
+  const onDiscarded = useEffectEvent((again: ReadAgain) => {
+    if (!target) return;
+    const place: LandingPlace = { card: target.card, box: target.box };
+    showToast({ message: 'Recording discarded.', action: { label: 'Undo', onPress: () => readAgain(place, again) } });
+  });
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
     const asOf = send ? pressed.current : null;
     const before = draftOf(target.card);
+    const done = settledItem(itemOf(target.card));
+    if (words && done) {
+      // Answered on the computer, by Autopilot or another phone, or closed, while this recorded.
+      target.landing.end();
+      noted.current = null;
+      keepToCopy(done, words);
+      return;
+    }
     if (words) {
+      heard.current = words;
       target.landing.land(addWords(words));
       setAdded(before => new Map(before).set(target.card, { at: Date.now(), box: target.box }));
       if (noted.current === target.card) showToast({ message: `Added to your reply on “${itemOf(target.card)?.title ?? 'the approval'}”. Not sent.` });
@@ -118,14 +179,15 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     else if (!sameDraft(before, asOf.draft) || draftOf(target.card).picks.join('\n') !== asOf.draft.picks.join('\n')) showToast({ message: 'Your answer changed, so it wasn’t sent. Check it and press Send again.', duration: UNSENT_MS });
     // Only the Send that was pressed: one that went with its form (a close started, or cancelled) sends nothing.
     else if (senders.get(target.card)?.includes(asOf.sender)) asOf.sender();
-  }, { stopsOnSilence: false });
+  }, { stopsOnSilence: false, onFailed: (message, again) => onFailed(message, again), onDiscarded: again => onDiscarded(again) });
   // Refused, thrown away, nothing heard, or this computer left: no words are coming.
   const ended = useEffectEvent(() => target?.landing.end());
   const settled = useEffectEvent(() => {
     ended();
-    const then = waiting.current;
-    waiting.current = null;
-    then?.();
+    const then = waiting.current.splice(0);
+    const words = heard.current;
+    heard.current = '';
+    for (const next of then) next(words);
   });
   useEffect(() => { if (voice.phase === 'idle') settled(); }, [voice.phase, target]);
   useEffect(() => () => ended(), []);
@@ -138,6 +200,10 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   }, []);
   // A recording that began listening while the app was away ends as it does.
   useEffect(() => { if (voice.phase === 'listening' && AppState.currentState === 'background') away(); }, [voice.phase]);
+  // Its approval stopped waiting while it records: it ends now, and its words are kept to copy.
+  const orphaned = target !== null && voice.phase === 'listening' && settledItem(itemOf(target.card)) !== null;
+  const end = useEffectEvent(() => voice.finish());
+  useEffect(() => { if (orphaned) end(); }, [orphaned]);
   /** Ends the recording from afar: its words go in, with a note saying where. */
   const finishAway = () => {
     if (voice.phase === 'idle') return;
@@ -147,7 +213,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const take = (place: LandingPlace, at: number) => setTarget({ card: place.card, box: place.box, at, landing: startLanding(place) });
   const shared: Voice = {
     ...voice,
-    start: (mode, confirmMs) => { pressed.current = null; noted.current = null; return voice.start(mode, confirmMs); },
+    start: (mode, confirmMs) => { pressed.current = null; noted.current = null; heard.current = ''; return voice.start(mode, confirmMs); },
   };
   const finishAndSend = (sender: () => void) => {
     if (target) pressed.current = { draft: draftOf(target.card), mark: markOf(target.card), sender };
@@ -155,13 +221,18 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   };
   return (
     <Context value={{
-      voice: shared, target, take, senders, finishAndSend, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor, bars, showBar, dockPress, exits,
+      voice: shared, target, take, senders, finishAndSend, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor, bars, showBar, footers, showFooter, dockPress, exits,
       finishAway,
       openReply: (card, at, box) => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: box ?? added.get(card)?.box ?? 'reply', at })),
       afterWords: then => {
         if (voice.phase === 'idle') return then();
-        waiting.current = then;
+        waiting.current.push(() => then());
         finishAway();
+      },
+      wordsFirst: (card, then) => {
+        if (voice.phase === 'idle' || target?.card !== card) return then('');
+        waiting.current.push(then);
+        voice.finish();
       },
     }}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
@@ -300,6 +371,17 @@ export function useRecordingBar(card: string, shows: boolean, exit?: () => void)
   }, [card, shown, leaves, showBar, exits]);
 }
 
+/** An approval's bottom bar on screen (Next, Send): away from its approval, the floating button rises above it. */
+export function useFooterBar(): void {
+  const showFooter = use(Context)?.showFooter;
+  const shown = use(ScreenFocus);
+  useEffect(() => {
+    if (!shown || !showFooter) return undefined;
+    showFooter(1);
+    return () => showFooter(-1);
+  }, [shown, showFooter]);
+}
+
 /**
  * Tells the floating button where this box's round button is, so it appears in the same place. Only
  * a box in view tells: one on a card parked beside the deck sits off screen.
@@ -312,24 +394,27 @@ export function useRecordingAnchor(card: string, box: ReplyBoxName): (anchor: An
 
 /**
  * The reply recording going on, if any, for the floating button. `docked`: its answer box is on
- * screen, and a tap is that box's Use. `raised`: another box or a recording row sits where the
- * button would, so it rises above them. `back` opens the reply box on the approval under the screen
+ * screen, and a tap is that box's Use. `home`: its approval is on screen, so the button may keep its
+ * box's spot. `raised`: another box, a recording row or, away from its approval, another's bottom
+ * bar sits where the button would, so it rises above them. `heard`: the words so far, when the
+ * transcription streams. `back` opens the reply box on the approval under the screen
  * in view and returns true, or returns false when no such approval is mounted, for the caller to open it.
  * `since` tells one recording from the next, so a menu opened on one never acts on another.
  */
 export function useReplyRecording(): {
-  card: string; title: string; itemId: string | null; phase: Voice['phase']; since: number; docked: boolean; raised: boolean; anchor: Anchor | null;
+  card: string; title: string; itemId: string | null; phase: Voice['phase']; since: number; docked: boolean; home: boolean; raised: boolean; anchor: Anchor | null; heard: string;
   /** The round button of another answer box on screen, which this one rises above. */
   over: Anchor | null;
   press: () => void; back: () => boolean; stop: () => void; discard: () => void;
 } | null {
-  const { voice, target, onScreen, bars, anchors, holds, exits, dockPress, openReply, finishAway } = useVoiceContext();
+  const { voice, target, onScreen, bars, footers, anchors, holds, exits, dockPress, openReply, finishAway } = useVoiceContext();
   const itemOf = useItemOfCard();
   if (!target || voice.phase === 'idle') return null;
   const item = itemOf(target.card);
   const name = nameOf(target);
   const docked = onScreen.has(name);
   const other = [...onScreen.keys()].find(key => key !== name);
+  const home = holds.has(target.card);
   return {
     card: target.card,
     title: item?.title ?? 'the approval',
@@ -337,7 +422,9 @@ export function useReplyRecording(): {
     phase: voice.phase,
     since: voice.startedAt,
     docked,
-    raised: bars > 0 || other !== undefined,
+    home,
+    raised: bars > 0 || other !== undefined || (!home && footers > 0),
+    heard: voice.preview,
     over: other === undefined ? null : anchors.get(other) ?? null,
     anchor: anchors.get(name) ?? null,
     press: () => dockPress.get(name)?.(),
@@ -386,6 +473,20 @@ export function useReplyOpening(card: string, onOpen: (box: ReplyBoxName, at?: n
 export function useAfterWords(): (then: () => void) => void {
   // Signed out there is no dictation to wait for.
   return use(Context)?.afterWords ?? (then => then());
+}
+
+/**
+ * Runs a step that ends a card's approval (a one-tap answer, Close now, Close with a message) with
+ * the words of the card's recording: it ends first, and the step gets its words once they are in.
+ */
+export function useWordsFirst(): (card: string, then: (words: string) => void) => void {
+  return use(Context)?.wordsFirst ?? ((_card, then) => then(''));
+}
+
+/** A one-tap answer on `card`: a recording into it ends first, and the reply its words went into goes with the picks. */
+export function usePicksWithWords(card: string, sendPicks: (picks: string[], text: string) => void): (picks: string[]) => void {
+  const wordsFirst = useWordsFirst();
+  return picks => wordsFirst(card, words => sendPicks(picks, words ? draftOf(card).text : ''));
 }
 
 /** The box this card is being dictated into now, or null when it isn't. */

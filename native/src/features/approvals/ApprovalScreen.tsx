@@ -28,8 +28,8 @@ import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { dismissWithUndo, questionRowKey, withoutHeld } from './archiveHold';
-import { showTrashMenu } from './CloseWithMessage';
+import { questionRowKey, withoutHeld } from './archiveHold';
+import { showTrashMenu, useCloseNow } from './CloseWithMessage';
 import { approvalStops, keptInPlace, onwardFrom, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
@@ -67,6 +67,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   if (walk.position && orderKey(before) !== orderKey(stops)) setBefore(stops);
 
   const afterWords = useAfterWords();
+  const closeNow = useCloseNow();
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   // The deck's order: the list, with the approval the route names and the one stepped to kept in
   // their places once answered, so a flick from either reaches its neighbours. The deck reads the
@@ -158,7 +159,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const approvalShown = !wide || workspace.kind === 'none' || (panelId ?? 'approval') === 'approval';
   const dismissable = shownItem && approvalShown && canClose(shownItem) && !archiving.hidden.has(questionRowKey(profile.id, shownItem.id));
   const dismiss = dismissable ? () => showTrashMenu(shownItem, 'page', () => {
-    dismissWithUndo(archiving, profile.id, shownItem);
+    closeNow(shownItem);
     // Only to one on this machine: another machine's opens under its own frame, which sends what this one holds at once.
     if (next?.machineKey === profile.id) press(1, next);
     else if (previous?.machineKey === profile.id) press(-1, previous);

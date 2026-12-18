@@ -73,9 +73,9 @@ export function useSendAnswer(item: NotifyItem, reply: Pick<ApprovalReply, 'read
       const { answer, sent } = reply.read();
       if (answer && !busy) deliver(answer, sent);
     },
-    /** Sends these picks instead; Undo brings back what the draft held. */
-    sendPicks: (picks: string[]) => {
-      const answer = pickedAnswer(item, picks);
+    /** Sends these picks instead, with `text` as the reply; Undo brings back what the draft held. */
+    sendPicks: (picks: string[], text = '') => {
+      const answer = pickedAnswer(item, picks, text);
       if (answer && !busy) deliver(answer, reply.read().sent);
     },
     undo,

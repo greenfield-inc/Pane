@@ -8,9 +8,7 @@ import { useDaemon } from '@/daemon';
 import { AnsweringProvider } from '@/features/approvals/Answering';
 import { ApprovalPage } from '@/features/approvals/ApprovalPage';
 import { useHeldVoice } from '@/features/approvals/ReplyVoice';
-import { useArchiveHold } from '@/features/approvals/ArchiveUndo';
-import { dismissWithUndo } from '@/features/approvals/archiveHold';
-import { showTrashMenu } from '@/features/approvals/CloseWithMessage';
+import { showTrashMenu, useCloseNow } from '@/features/approvals/CloseWithMessage';
 import { walkApprovals } from '@/features/approvals/approvalWalk';
 import { Empty } from '@/features/home/HomeNotes';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
@@ -106,13 +104,12 @@ function PillButton({ testID, label, ios, android, onPress }: { testID: string; 
 /** The approval's trash button, while it can be closed: Close now holds it for Undo as on the approval screen, and the panel closes. */
 function DismissButton({ notifyId, onDismissed }: { notifyId: string; onDismissed: () => void }) {
   const shared = useNotifyShared();
-  const { profile } = useDaemon();
-  const archiving = useArchiveHold();
+  const closeNow = useCloseNow();
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   if (!item || !canClose(item)) return null;
   return (
     <PillButton testID="duo-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={() => showTrashMenu(item, 'page', () => {
-      dismissWithUndo(archiving, profile.id, item);
+      closeNow(item);
       onDismissed();
     })} />
   );

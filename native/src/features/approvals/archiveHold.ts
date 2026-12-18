@@ -7,6 +7,8 @@ export interface HeldArchive {
   key: string;
   id: string;
   title: string;
+  /** Sent as the close's reason: the words of a reply recorded as it was dismissed. */
+  reason?: string;
   /** Dismissed from its own screen: the app's toast offers its Undo, so a list's Undo bar leaves it out. */
   toast?: boolean;
 }
@@ -30,7 +32,7 @@ export const questionRowKey = (machineKey: string, id: string): string => `${mac
  * archive joins the hold and restarts its timer. `flush` sends what is held now; a close that fails
  * shows its row again. State is replaced on every change, for `useSyncExternalStore`.
  */
-export function createArchiveHold(close: (id: string) => Promise<unknown>, delayMs = ARCHIVE_HOLD_MS) {
+export function createArchiveHold(close: (id: string, reason?: string) => Promise<unknown>, delayMs = ARCHIVE_HOLD_MS) {
   let state: ArchiveHoldState = { held: [], hidden: new Set(), failed: new Map() };
   let sending: readonly HeldArchive[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,7 +54,7 @@ export function createArchiveHold(close: (id: string) => Promise<unknown>, delay
     update([], [...sending, ...batch]);
     for (const entry of batch) {
       // Settled once the next snapshot is read: gone when it closed, back when it failed.
-      void close(entry.id).then(
+      void close(entry.id, entry.reason).then(
         () => update(state.held, sending.filter(sent => sent !== entry)),
         (error: unknown) => update(state.held, sending.filter(sent => sent !== entry), new Map(state.failed).set(entry.key, error instanceof Error ? error.message : String(error))),
       );
@@ -101,8 +103,8 @@ export function notArchivedLine(reason: string): string {
  * app's one toast offering Undo for as long as the hold lasts. The toast goes once the hold ends,
  * by Undo anywhere or by the close going out.
  */
-export function dismissWithUndo(hold: Pick<ReturnType<typeof createArchiveHold>, 'archive' | 'undo' | 'subscribe' | 'snapshot'>, machineKey: string, item: { id: string; title: string }): void {
-  const entry: HeldArchive = { key: questionRowKey(machineKey, item.id), id: item.id, title: item.title, toast: true };
+export function dismissWithUndo(hold: Pick<ReturnType<typeof createArchiveHold>, 'archive' | 'undo' | 'subscribe' | 'snapshot'>, machineKey: string, item: { id: string; title: string }, reason = ''): void {
+  const entry: HeldArchive = { key: questionRowKey(machineKey, item.id), id: item.id, title: item.title, toast: true, ...(reason ? { reason } : {}) };
   hold.archive(entry);
   const toast = showToast({
     message: `Dismissed ${entry.title}`,
