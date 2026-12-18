@@ -499,6 +499,6 @@ const styles = StyleSheet.create({
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },
   dock: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6, gap: 8 },
-  floating: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  floating: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 10 },
   inline: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });

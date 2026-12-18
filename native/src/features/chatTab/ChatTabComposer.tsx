@@ -179,7 +179,7 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
 }
 
 const styles = StyleSheet.create({
-  composer: { borderWidth: 1, borderRadius: 24, paddingHorizontal: 6, paddingTop: 10, paddingBottom: 4, gap: 2 },
+  composer: { borderWidth: 1, borderRadius: 24, paddingHorizontal: 8, paddingTop: 10, paddingBottom: 4, gap: 2 },
   input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 2, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
