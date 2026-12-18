@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { WebPreferences } from 'electron';
 import { APPROVAL_PAGE_CSP, APPROVAL_PAGE_PARTITION } from '../../../shared/types/approvalPage';
@@ -58,9 +59,10 @@ describe('approval pages (D-680)', () => {
     expect(isApprovalPageWebview({ partition: APPROVAL_PAGE_PARTITION })).toBe(true);
     expect(isApprovalPageWebview({ partition: 'persist:pane-browser' })).toBe(false);
     const preferences: WebPreferences = { preload: '/tmp/evil.js', nodeIntegration: true, contextIsolation: false, javascript: false };
-    approvalPagePreferences(preferences, '/app/dist/main/src');
+    const folder = path.join('app', 'dist', 'main', 'src');
+    approvalPagePreferences(preferences, folder);
     expect(preferences).toMatchObject({
-      preload: '/app/dist/main/src/approvalPagePreload.js', javascript: true, sandbox: true, contextIsolation: true,
+      preload: path.join(folder, 'approvalPagePreload.js'), javascript: true, sandbox: true, contextIsolation: true,
       nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true,
     });
     expect(preferences.additionalArguments).toContain('--blink-settings=dnsPrefetchingEnabled=false');
