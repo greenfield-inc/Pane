@@ -629,3 +629,24 @@ it('drops a close that waited for the words once it is withdrawn, as Cancel does
   react.unmount(form);
   card.leave();
 });
+
+it('never sends a close taken back after its words failed, even once Retry reads them', async () => {
+  phone.broken = true;
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const closed: string[] = [];
+  const form = react.create();
+  const withdraw = react.render(form, () => useWordsFirst())(reply().card, words => void closed.push(words));
+  await card.until('idle');
+  // Cancel after the failure, while its toast still offers Retry.
+  withdraw();
+  phone.broken = false;
+  phone.toasts.find(toast => toast.action?.label === 'Retry')?.action?.onPress();
+  // Retry still brings the words back into the reply; the close stays taken back.
+  await vi.waitFor(() => expect(draftOf(reply().card).text).toBe('hello'));
+  expect(closed).toEqual([]);
+  react.unmount(form);
+  card.leave();
+});

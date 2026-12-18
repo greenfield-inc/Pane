@@ -67,8 +67,11 @@ interface ReplyVoice {
    */
   wordsFirst: (card: string, then: (words: string, box: ReplyBoxName) => void) => () => void;
 }
-/** A step waiting for the recording to end. `holds`: it needs the words, so a failed transcription keeps it for Retry instead of running it without them. */
-interface Waiting { then: (words: string, box: ReplyBoxName) => void; holds: boolean }
+/**
+ * A step waiting for the recording to end. `holds`: it needs the words, so a failed transcription
+ * keeps it for Retry instead of running it without them. `withdrawn`: taken back (Cancel), so it never runs, even after Retry.
+ */
+interface Waiting { then: (words: string, box: ReplyBoxName) => void; holds: boolean; withdrawn?: boolean }
 interface Added { at: number; box: ReplyBoxName }
 
 const Context = createContext<ReplyVoice | null>(null);
@@ -219,7 +222,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
       // An answer or close that waited for these words never goes without them: it waits for Retry.
       const place: LandingPlace = { card: target.card, box };
       const held = queued.filter(step => step.holds);
-      const after = held.length > 0 ? (found: string) => { for (const step of held) step.then(found, box); } : undefined;
+      const after = held.length > 0 ? (found: string) => { for (const step of held) if (!step.withdrawn) step.then(found, box); } : undefined;
       // With nothing waiting, a box on screen says why itself.
       if (after || !onScreen.has(nameOf(place))) failedAway(place, new Error(failure.message), failure.again, after);
     }
@@ -275,7 +278,10 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
         const step: Waiting = { then, holds: true };
         waiting.current.push(step);
         voice.finish();
-        return () => { waiting.current = waiting.current.filter(other => other !== step); };
+        return () => {
+          step.withdrawn = true;
+          waiting.current = waiting.current.filter(other => other !== step);
+        };
       },
     }}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
