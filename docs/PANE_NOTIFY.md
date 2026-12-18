@@ -401,7 +401,7 @@ asker stopped waiting").
   column's **Close…** with no reason. Archiving again while the toast shows
   joins it and starts it over, so one Undo brings back every one. The
   selection moves to the next row. On the phone, swipe a Needs you row left
-  to **Archive**, with the same Undo; a close the computer refuses shows why
+  to **Archive**, or tap an opened approval's trash button, with the same Undo; a close the computer refuses shows why
   under its row until dismissed. Permission prompts, relayed questions
   and items on an unreachable machine have no archive. Under Most
   recent, once a typed reply is with an agent, Waiting splits into **Waiting

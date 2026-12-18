@@ -520,6 +520,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
           onAdd={addTab}
           onClose={readOnly ? undefined : closePanel}
           sidePanel={sidePanel.offered ? { expanded: sidePanel.expanded, onToggle: toggleSidePanel } : undefined}
+          onDismiss={leadingTab ? leading?.onDismiss : undefined}
         />
         </SkeletonSwap>
       </View>}
@@ -605,6 +606,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 export interface OwnTab {
   tab: LeadingTab;
   body: ReactNode;
+  /** Its trash button in the strip, shown while it is the open tab. */
+  onDismiss?: () => void;
 }
 
 /**

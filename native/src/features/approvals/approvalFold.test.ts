@@ -68,7 +68,10 @@ vi.mock('./ApprovalPage', () => ({
   },
 }));
 vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
-vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, ApprovalStrip: () => null, NavButton: () => null }));
+vi.mock('./ApprovalNav', async () => {
+  const View = await Shown();
+  return { ApprovalNav: ({ children }: { children?: ReactNode }) => children, ApprovalStrip: () => null, NavButton: ({ testID }: { testID: string }) => createElement(View, { testID }) };
+});
 // The deck draws the card the route names; its motion runs on the UI thread, which isn't here.
 vi.mock('./ApprovalDeck', () => ({
   ApprovalDeck: ({ routeId, renderCard }: { routeId: string; renderCard: (key: string) => ReactNode }) => renderCard(routeId),
@@ -78,7 +81,10 @@ vi.mock('./ApprovalDeck', () => ({
 vi.mock('./approvalDeckStore', () => ({ usePendingApproval: () => null, useShownApproval: (_store: unknown, routeId: string) => routeId }));
 vi.mock('@/features/terminal/PanelTabs', async () => {
   const View = await Shown();
-  return { offerClose: () => undefined, TAB_TYPES: {}, PanelTabs: () => createElement(View, { testID: 'tabs' }) };
+  return {
+    offerClose: () => undefined, TAB_TYPES: {},
+    PanelTabs: ({ onDismiss }: { onDismiss?: () => void }) => createElement(View, { testID: 'tabs' }, onDismiss ? createElement(View, { testID: 'tabs-dismiss' }) : null),
+  };
 });
 vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFilesLive: () => undefined, useSessionFiles: (id: string | undefined) => { phone.filesOf = id; return { files: [], hidden: true }; } }));
 vi.mock('@/features/sessionFiles/SessionFilesTab', () => ({ SessionFilesTab: () => null }));
@@ -91,7 +97,7 @@ vi.mock('@/features/composer/useComposerDraft', () => ({ useComposerDraft: () =>
 vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
 // Nothing below is drawn or asked here.
 vi.mock('@/features/home/HomeNotes', () => ({ Empty: () => null }));
-vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({}) }));
+vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({ held: [] }) }));
 vi.mock('@/features/home/useHomeData', () => ({ useHomeFeeds: () => ({ feeds: [], notice: null, retry: () => undefined }) }));
 vi.mock('@/features/hosts/ConnectionStatus', () => ({ ConnectionBar: () => null, Dimmed: () => null }));
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: true, presence: 'live' }) }));
@@ -233,4 +239,15 @@ describe('the Pane that asked', () => {
     await change({ wide: true });
     expect(new Set(phone.seen)).toEqual(new Set(['ready p1', 'viewed p1', 'opened p1', 'alerts p1']));
   });
+});
+
+it('offers one trash button for a waiting approval: in its bar on a phone, in the tabs’ strip when wide', async () => {
+  const trash = () => [phone.shown.has('approval-dismiss'), phone.shown.has('tabs-dismiss')];
+  await openApproval();
+  expect(trash()).toEqual([true, false]);
+  await change({ wide: true });
+  expect(trash()).toEqual([false, true]);
+  // Answered, there is nothing left to dismiss.
+  await change({ items: [asked({ state: 'answered' })] });
+  expect(trash()).toEqual([false, false]);
 });

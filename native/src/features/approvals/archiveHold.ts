@@ -1,3 +1,5 @@
+import { dismissToast, showToast } from '@/ui/toast';
+
 /** A swiped approval: its row's key (what the list hides), its question's id (what is closed) and title. */
 export interface HeldArchive {
   key: string;
@@ -85,4 +87,17 @@ export function archivedLine(held: readonly HeldArchive[]): string {
 /** The line under a row whose close was refused, on Home and on History: "Not archived: <reason>". */
 export function notArchivedLine(reason: string): string {
   return reason ? `Not archived: ${reason}` : 'Not archived.';
+}
+
+/**
+ * Dismisses the approval on screen (its trash button): held for Undo as a swiped row is, with the
+ * app's one toast offering Undo for as long as the hold lasts.
+ */
+export function dismissWithUndo(hold: Pick<ReturnType<typeof createArchiveHold>, 'archive' | 'undo'>, entry: HeldArchive): void {
+  hold.archive(entry);
+  const toast = showToast({
+    message: `Dismissed ${entry.title}`,
+    duration: ARCHIVE_HOLD_MS,
+    action: { label: 'Undo', onPress: () => { dismissToast(toast); hold.undo(); } },
+  });
 }

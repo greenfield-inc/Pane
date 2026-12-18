@@ -3,6 +3,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { canClose } from '@shared/approvalReceipts';
+
 import { useDaemon } from '@/daemon';
 import { Empty } from '@/features/home/HomeNotes';
 import { useBoard } from '@/features/home/useBoard';
@@ -26,6 +28,7 @@ import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
+import { dismissWithUndo } from './archiveHold';
 import { approvalStops, keptInPlace, onwardFrom, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
@@ -45,14 +48,16 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const { profile } = useDaemon();
   const shared = useNotifyShared();
   const { feeds, notice, retry } = useHomeFeeds({ active: useIsFocused() });
-  const { board } = useBoard(feeds);
+  const { board, held, archiving } = useBoard(feeds);
+  // This machine's approvals dismissed and still held for Undo: the Session's walk leaves them out, as the board does.
+  const heldHere = new Set(held.flatMap(row => (row.type === 'question' && row.machineKey === profile.id ? [row.item.id] : [])));
   const sort = useApprovalSort(state => state.sort);
   const wide = useWideLayout(state => state.wide);
   // Read on every approval screen (hooks can't be skipped), used only when one was opened from a Session.
   const todos = useSessionTodoScope(sessionId ?? '');
   const inSession = sessionId !== undefined && list === 'waiting';
   const stops: ApprovalStop[] = inSession
-    ? sessionWaitingApprovals(shared.data, sessionId, todos).map(item => ({ id: item.id, machineKey: profile.id }))
+    ? sessionWaitingApprovals(shared.data, sessionId, todos).filter(item => !heldHere.has(item.id)).map(item => ({ id: item.id, machineKey: profile.id }))
     : approvalStops(board, list, sort);
   const current: ApprovalStop = { id: notifyId, machineKey: profile.id };
   // The order this approval last showed in, so one that leaves the list is followed by the one after it.
@@ -146,10 +151,22 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     if (onDeck) deck.step(dir);
     else step(stop);
   };
+  // The trash button: the approval on screen is held for Undo like a swiped row, then closed; the screen moves on at once.
+  const shownItem = onDeck && shown.machineKey === profile.id ? shared.data?.items.find(candidate => candidate.id === shown.id) : undefined;
+  const dismiss = shownItem && canClose(shownItem) ? () => {
+    const row = board.waiting.find(candidate => candidate.type === 'question' && candidate.machineKey === profile.id && candidate.item.id === shownItem.id);
+    dismissWithUndo(archiving, { key: row?.key ?? shownItem.id, id: shownItem.id, title: shownItem.title });
+    if (next) press(1, next);
+    else if (previous) press(-1, previous);
+    else leave();
+  } : undefined;
+  // Where the Session's tabs show (a wide screen), the trash is in their strip; on a phone's width, in this bar.
+  const stripShown = wide && workspace.kind !== 'none';
   const bar = (
     <>
     <ApprovalBar>
       <ApprovalNav testID="approval-back">
+        {dismiss && !stripShown ? <NavButton testID="approval-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={dismiss} /> : null}
         {shownWalk.position ? <Text testID="approval-position" variant="rowDetail" tone="muted" maxScale={1.3}>{shownWalk.position}</Text> : null}
         {arrow(-1, <NavButton testID="approval-previous" label="Previous approval" ios="chevron.up" android="keyboard_arrow_up" disabled={!previous} onPress={() => press(-1, previous)} />)}
         {arrow(1, <NavButton testID="approval-next" label="Next approval" ios="chevron.down" android="keyboard_arrow_down" disabled={!next} onPress={() => press(1, next)} />)}
@@ -159,7 +176,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     <ApprovalStrip testID="approval-back" />
     </>
   );
-  return <Workspace workspace={workspace} bar={bar} body={body} />;
+  return <Workspace workspace={workspace} bar={bar} body={body} onDismiss={dismiss} />;
 }
 
 const stopKey = (stop: ApprovalStop) => `${stop.machineKey}/${stop.id}`;
@@ -172,7 +189,7 @@ function ApprovalBar({ children }: { children: ReactNode }) {
 }
 
 /** The approval by itself, or as the first tab before its Session's or asking Pane's, which show beside the docked Home. */
-function Workspace({ workspace, bar, body }: { workspace: ApprovalWorkspace; bar: ReactNode; body: ReactNode }) {
+function Workspace({ workspace, bar, body, onDismiss }: { workspace: ApprovalWorkspace; bar: ReactNode; body: ReactNode; onDismiss?: () => void }) {
   const { colors } = useTheme();
   const avoidsKeyboard = useAvoidsKeyboard();
   // On the folded iPhone Duo the approval keeps the sidebar for Back, as its answer has a text box: the page and the box stop at it.
@@ -188,7 +205,7 @@ function Workspace({ workspace, bar, body }: { workspace: ApprovalWorkspace; bar
       </KeepsSidebar>
     );
   }
-  const leading: OwnTab = { tab: { id: 'approval', title: 'Approval', icon: { ios: 'checkmark.circle', android: 'check_circle' } }, body };
+  const leading: OwnTab = { tab: { id: 'approval', title: 'Approval', icon: { ios: 'checkmark.circle', android: 'check_circle' } }, body, onDismiss };
   if (workspace.kind === 'session') return <SessionWorkspace key={workspace.sessionId} sessionId={workspace.sessionId} paneId={workspace.paneId} topBar={bar} leading={leading} />;
   return <TerminalScreen key={workspace.paneId} paneId={workspace.paneId} topBar={bar} leading={leading} />;
 }
