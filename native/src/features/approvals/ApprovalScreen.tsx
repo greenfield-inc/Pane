@@ -28,7 +28,7 @@ import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { dismissWithUndo } from './archiveHold';
+import { dismissWithUndo, questionRowKey } from './archiveHold';
 import { approvalStops, keptInPlace, onwardFrom, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
@@ -48,16 +48,14 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const { profile } = useDaemon();
   const shared = useNotifyShared();
   const { feeds, notice, retry } = useHomeFeeds({ active: useIsFocused() });
-  const { board, held, archiving } = useBoard(feeds);
-  // This machine's approvals dismissed and still held for Undo: the Session's walk leaves them out, as the board does.
-  const heldHere = new Set(held.flatMap(row => (row.type === 'question' && row.machineKey === profile.id ? [row.item.id] : [])));
+  const { board, archiving } = useBoard(feeds);
   const sort = useApprovalSort(state => state.sort);
   const wide = useWideLayout(state => state.wide);
   // Read on every approval screen (hooks can't be skipped), used only when one was opened from a Session.
   const todos = useSessionTodoScope(sessionId ?? '');
   const inSession = sessionId !== undefined && list === 'waiting';
   const stops: ApprovalStop[] = inSession
-    ? sessionWaitingApprovals(shared.data, sessionId, todos).filter(item => !heldHere.has(item.id)).map(item => ({ id: item.id, machineKey: profile.id }))
+    ? sessionWaitingApprovals(shared.data, sessionId, todos).filter(item => !archiving.hidden.has(questionRowKey(profile.id, item.id))).map(item => ({ id: item.id, machineKey: profile.id }))
     : approvalStops(board, list, sort);
   const current: ApprovalStop = { id: notifyId, machineKey: profile.id };
   // The order this approval last showed in, so one that leaves the list is followed by the one after it.
@@ -154,8 +152,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   // The trash button: the approval on screen is held for Undo like a swiped row, then closed; the screen moves on at once.
   const shownItem = onDeck && shown.machineKey === profile.id ? shared.data?.items.find(candidate => candidate.id === shown.id) : undefined;
   const dismiss = shownItem && canClose(shownItem) ? () => {
-    const row = board.waiting.find(candidate => candidate.type === 'question' && candidate.machineKey === profile.id && candidate.item.id === shownItem.id);
-    dismissWithUndo(archiving, { key: row?.key ?? shownItem.id, id: shownItem.id, title: shownItem.title });
+    dismissWithUndo(archiving, profile.id, shownItem);
     if (next) press(1, next);
     else if (previous) press(-1, previous);
     else leave();

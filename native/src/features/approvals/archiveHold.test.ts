@@ -86,7 +86,7 @@ describe('dismissWithUndo', () => {
   it('says what was dismissed, with Undo, and closes it five seconds later', () => {
     const close = vi.fn(() => Promise.resolve());
     const hold = createArchiveHold(close);
-    dismissWithUndo(hold, deploy);
+    dismissWithUndo(hold, 'mac', deploy);
     expect(toast()).toMatchObject({ message: 'Dismissed Deploy to staging?', duration: 5_000, action: { label: 'Undo' } });
     expect(hold.snapshot().hidden.has(deploy.key)).toBe(true);
     vi.advanceTimersByTime(5_000);
@@ -96,7 +96,7 @@ describe('dismissWithUndo', () => {
   it('Undo takes the toast away and closes nothing', () => {
     const close = vi.fn(() => Promise.resolve());
     const hold = createArchiveHold(close);
-    dismissWithUndo(hold, deploy);
+    dismissWithUndo(hold, 'mac', deploy);
     toast()?.action?.onPress();
     expect(useToastStore.getState().queue).toEqual([]);
     expect(hold.snapshot().hidden.has(deploy.key)).toBe(false);

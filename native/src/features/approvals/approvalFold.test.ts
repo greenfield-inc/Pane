@@ -97,7 +97,7 @@ vi.mock('@/features/composer/useComposerDraft', () => ({ useComposerDraft: () =>
 vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
 // Nothing below is drawn or asked here.
 vi.mock('@/features/home/HomeNotes', () => ({ Empty: () => null }));
-vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({ held: [] }) }));
+vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({ archiving: { hidden: new Set() } }) }));
 vi.mock('@/features/home/useHomeData', () => ({ useHomeFeeds: () => ({ feeds: [], notice: null, retry: () => undefined }) }));
 vi.mock('@/features/hosts/ConnectionStatus', () => ({ ConnectionBar: () => null, Dimmed: () => null }));
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: true, presence: 'live' }) }));

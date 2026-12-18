@@ -18,6 +18,9 @@ interface ArchiveHoldState {
 
 const ARCHIVE_HOLD_MS = 5_000;
 
+/** The Approvals row key of question `id` on machine `machineKey`, as `buildAllMachinesList` keys its rows. */
+export const questionRowKey = (machineKey: string, id: string): string => `${machineKey}:question:${id}`;
+
 /**
  * Holds swiped approvals on the phone for `delayMs` before closing them, so Undo can cancel. Another
  * archive joins the hold and restarts its timer. `flush` sends what is held now; a close that fails
@@ -93,7 +96,8 @@ export function notArchivedLine(reason: string): string {
  * Dismisses the approval on screen (its trash button): held for Undo as a swiped row is, with the
  * app's one toast offering Undo for as long as the hold lasts.
  */
-export function dismissWithUndo(hold: Pick<ReturnType<typeof createArchiveHold>, 'archive' | 'undo'>, entry: HeldArchive): void {
+export function dismissWithUndo(hold: Pick<ReturnType<typeof createArchiveHold>, 'archive' | 'undo'>, machineKey: string, item: { id: string; title: string }): void {
+  const entry = { key: questionRowKey(machineKey, item.id), id: item.id, title: item.title };
   hold.archive(entry);
   const toast = showToast({
     message: `Dismissed ${entry.title}`,

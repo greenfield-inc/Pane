@@ -2,10 +2,14 @@ import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { canClose } from '@shared/approvalReceipts';
+
 import { useDaemon } from '@/daemon';
 import { AnsweringProvider } from '@/features/approvals/Answering';
 import { ApprovalPage } from '@/features/approvals/ApprovalPage';
 import { useHeldVoice } from '@/features/approvals/ReplyVoice';
+import { useArchiveHold } from '@/features/approvals/ArchiveUndo';
+import { dismissWithUndo } from '@/features/approvals/archiveHold';
 import { walkApprovals } from '@/features/approvals/approvalWalk';
 import { Empty } from '@/features/home/HomeNotes';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
@@ -38,6 +42,7 @@ export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
         <Text testID="duo-panel-title" variant="headline" numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
         {front ? (
           <View style={[styles.pill, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            {item.kind === 'approval' ? <DismissButton notifyId={item.notifyId} onDismissed={() => go(back)} /> : null}
             {full ? null : <PillButton testID="duo-full" label="Full screen" ios="arrow.up.left.and.arrow.down.right" android="open_in_full" onPress={() => go(toggleFull)} />}
             {item.kind === 'approval' ? null : <PillButton testID="duo-file-more" label="Share and more" ios="ellipsis" android="more_horiz" onPress={() => openInViewer(item)} />}
           </View>
@@ -94,6 +99,21 @@ function PillButton({ testID, label, ios, android, onPress }: { testID: string; 
     <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.pillButton, { opacity: pressedOpacity(pressed) }]}>
       <Icon ios={ios} android={android} size={18} color={colors.textSecondary} />
     </Pressable>
+  );
+}
+
+/** The approval's trash button, while it can be closed: held for Undo as on the approval screen, and the panel closes. */
+function DismissButton({ notifyId, onDismissed }: { notifyId: string; onDismissed: () => void }) {
+  const shared = useNotifyShared();
+  const { profile } = useDaemon();
+  const archiving = useArchiveHold();
+  const item = shared.data?.items.find(candidate => candidate.id === notifyId);
+  if (!item || !canClose(item)) return null;
+  return (
+    <PillButton testID="duo-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={() => {
+      dismissWithUndo(archiving, profile.id, item);
+      onDismissed();
+    }} />
   );
 }
 
