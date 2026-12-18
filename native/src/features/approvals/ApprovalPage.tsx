@@ -25,15 +25,14 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom, type ApprovalPart } from './approvalRules';
+import { activityLines, approvalFrom, approvalParts, asksQuestions, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
-import { placedQuestions } from './answerInPlace';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
-import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
+import { ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
 import { useLiveBox, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
@@ -44,19 +43,6 @@ import { useSendAnswer } from './useSendAnswer';
 import { VoiceReplyBar } from './VoiceReply';
 
 type Part = ApprovalPart;
-
-/** An approval's parts, each with how many it holds: the toggle under its heading, or the unfolded Duo's thumb buttons. */
-export function approvalParts(item: NotifyItem): { id: Part; title: string; count?: number; counts?: string }[] {
-  const questions = asksQuestions(item) ? placedQuestions(item, [], { text: '' }).length : 0;
-  const files = item.links?.length ?? 0;
-  const activity = activityLines(item).length;
-  return [
-    { id: 'questions', title: 'Questions', count: questions, counts: questions === 1 ? 'question' : 'questions' },
-    { id: 'files', title: 'Files', count: files, counts: files === 1 ? 'file' : 'files' },
-    ...(summaryItemId(item) ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
-    { id: 'activity', title: 'Activity', count: activity, counts: activity === 1 ? 'entry' : 'entries' },
-  ];
-}
 
 /**
  * One approval: what it needs, then its questions one at a time, the files attached to it, its

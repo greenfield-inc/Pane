@@ -2,10 +2,32 @@ import { receiptLine } from '@shared/approvalReceipts';
 import { questionsOf } from '@shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
+import { placedQuestions } from './answerInPlace';
+import { summaryItemId } from './approvals';
+
 /** What one approval's page says: its questions' buttons, what was sent, and its activity. */
 
 /** The parts of an approval's page. */
 export type ApprovalPart = 'questions' | 'files' | 'explainer' | 'activity';
+
+/** Whether its questions are answered one at a time here, its picks and words kept in the same draft as the Session's. */
+export function asksQuestions(item: NotifyItem): boolean {
+  if (item.relay || item.agentPrompt?.inTerminal || item.lease) return false;
+  return item.ui === 'options' || item.ui === 'ask' || item.ui === 'approve';
+}
+
+/** An approval's parts, each with how many it holds: the toggle under its heading, or the unfolded Duo's thumb buttons. */
+export function approvalParts(item: NotifyItem): { id: ApprovalPart; title: string; count?: number; counts?: string }[] {
+  const questions = asksQuestions(item) ? placedQuestions(item, [], { text: '' }).length : 0;
+  const files = item.links?.length ?? 0;
+  const activity = activityLines(item).length;
+  return [
+    { id: 'questions', title: 'Questions', count: questions, counts: questions === 1 ? 'question' : 'questions' },
+    { id: 'files', title: 'Files', count: files, counts: files === 1 ? 'file' : 'files' },
+    ...(summaryItemId(item) ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
+    { id: 'activity', title: 'Activity', count: activity, counts: activity === 1 ? 'entry' : 'entries' },
+  ];
+}
 
 /** The button under a question. */
 export type QuestionStep =

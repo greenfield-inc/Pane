@@ -32,7 +32,7 @@ vi.mock('./approvalLinks', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useAnsweringState: () => ({ setTarget: () => undefined }), useRetitled: () => undefined }));
 vi.mock('./FilesPart', () => ({}));
-vi.mock('./QuestionsPart', () => ({ asksQuestions: (shown: NotifyItem) => shown.ui !== 'secret', dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
+vi.mock('./QuestionsPart', () => ({ dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
 vi.mock('./ReplyVoice', () => ({ useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useReplyOpening: () => undefined }));
 vi.mock('./VoiceReply', () => ({ VoiceReplyBar: () => null }));

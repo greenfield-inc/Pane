@@ -1,7 +1,6 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { approvalParts } from '@/features/approvals/ApprovalPage';
-import type { ApprovalPart } from '@/features/approvals/approvalRules';
+import { approvalParts, type ApprovalPart } from '@/features/approvals/approvalRules';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
