@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { back, backTarget, DUO_START, isSplit, openApproval, openFile, openRef, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
+import { back, backTarget, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
 
 const chain = (state: DuoState, ...steps: ((state: DuoState) => DuoState)[]) => steps.reduce((current, step) => step(current), state);
 const answer = (state: DuoState) => openApproval(state, 'a1');
@@ -73,5 +73,19 @@ describe('the Duo split (round 6 state diagram)', () => {
     expect(toggleFull(DUO_START)).toEqual(toggleSide(DUO_START));
     expect(sideShown(toggleSide(toggleFull(DUO_START)))).toBe(true);
     expect(sideShown(toggleFull(toggleSide(DUO_START)))).toBe(true);
+  });
+});
+
+describe('dismissing an approval', () => {
+  it('closes it from full screen instead of going back to it in the split', () => {
+    const gone = dismissApproval(chain(DUO_START, answer, toggleFull), 'a1');
+    expect(gone).toMatchObject({ item: null, full: false, history: [] });
+    expect(sideShown(gone)).toBe(true);
+  });
+
+  it('goes back to the file from the chat it took the place of', () => {
+    const chatFile = (state: DuoState) => openFile(state, { kind: 'chat', sessionId: 's1' } as never, 'notes.md');
+    const opened = chain(DUO_START, chatFile, back, answer, toggleFull);
+    expect(dismissApproval(opened, 'a1').item).toBeNull();
   });
 });

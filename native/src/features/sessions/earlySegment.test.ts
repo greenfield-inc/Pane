@@ -48,6 +48,8 @@ vi.mock('expo-router', () => ({
   useNavigation: () => ({ setParams: (params: Partial<Params>) => { phone.params = { ...phone.params, ...params }; phone.redraw(); } }),
 }));
 vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }), useReadOnlyHost: () => false, useInvokeQuery: () => ({}) }));
+// Nothing is held for Undo here.
+vi.mock('@/features/approvals/ArchiveUndo', () => ({ useUnheldNotify: <T>(state: T) => state, ArchiveUndoBar: () => null }));
 vi.mock('@/theme', () => ({ withAlpha: (color: string) => color, useTheme: () => ({ colors: {}, chat: {}, terminal: {}, machine: ['blue'] }) }));
 vi.mock('@/ui', async () => {
   const react = await import('react');

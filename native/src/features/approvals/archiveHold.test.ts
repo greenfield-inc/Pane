@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useToastStore } from '@/ui/toast';
 
-import { archivedLine, createArchiveHold, dismissWithUndo, notArchivedLine } from './archiveHold';
+import { archivedLine, createArchiveHold, dismissWithUndo, notArchivedLine, withoutHeld } from './archiveHold';
 
 const deploy = { key: 'mac:question:q1', id: 'q1', title: 'Deploy to staging?' };
 const rename = { key: 'mac:question:q2', id: 'q2', title: 'Rename the table?' };
@@ -102,5 +102,36 @@ describe('dismissWithUndo', () => {
     expect(hold.snapshot().hidden.has(deploy.key)).toBe(false);
     vi.advanceTimersByTime(10_000);
     expect(close).not.toHaveBeenCalled();
+  });
+});
+
+describe('the dismiss toast follows its hold', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useToastStore.setState({ queue: [] });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('leaves when a list’s own Undo brings the approval back', () => {
+    const hold = createArchiveHold(() => Promise.resolve());
+    dismissWithUndo(hold, 'mac', deploy);
+    hold.undo();
+    expect(useToastStore.getState().queue).toEqual([]);
+  });
+
+  it('leaves the moment the close goes out early, when Undo could no longer stop it', () => {
+    const hold = createArchiveHold(() => new Promise(() => {}));
+    dismissWithUndo(hold, 'mac', deploy);
+    hold.flush();
+    expect(useToastStore.getState().queue).toEqual([]);
+  });
+});
+
+describe('withoutHeld', () => {
+  it('leaves out this machine’s held questions and keeps the rest', () => {
+    const item = (id: string) => ({ id, title: id, ui: 'options', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } }) as never;
+    const state = { machine: 'host', epoch: 'e1', revision: 1, enabled: true, queue: [], hidden: [], items: [item('q1'), item('q2')] } as never;
+    const shown = withoutHeld(state, new Set(['mac:question:q1', 'studio:question:q2']), 'mac');
+    expect(shown?.items.map(entry => entry.id)).toEqual(['q2']);
   });
 });

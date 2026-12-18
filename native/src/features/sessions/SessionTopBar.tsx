@@ -12,6 +12,7 @@ import { useTheme } from '@/theme';
 import { Icon, ListRow, Segments, Text } from '@/ui';
 
 import { goBack, goHome } from '../app/goBack';
+import { useUnheldNotify } from '../approvals/ArchiveUndo';
 import { sessionWaitingApprovals } from '../approvals/sessionApprovals';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { ComposerSheet, useAfterSheetCloses } from '../composer/ComposerSheet';
@@ -80,7 +81,9 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
   const statuses = useAgentStatuses();
   const shared = useNotifyShared();
   const todos = useSessionTodoScope(sessionId);
-  const waiting = sessionWaitingApprovals(shared.data, sessionId, todos).length;
+  // One dismissed and held for Undo no longer counts.
+  const unheld = useUnheldNotify(shared.data);
+  const waiting = sessionWaitingApprovals(unheld, sessionId, todos).length;
   const files = useSessionFiles(sessionId);
   const [menuOpen, setMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);

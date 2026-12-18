@@ -21,7 +21,7 @@ import { PageSkeleton } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { back, backTarget, openApproval, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
+import { back, backTarget, dismissApproval, openApproval, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
 
 /**
@@ -42,7 +42,7 @@ export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
         <Text testID="duo-panel-title" variant="headline" numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
         {front ? (
           <View style={[styles.pill, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            {item.kind === 'approval' ? <DismissButton notifyId={item.notifyId} onDismissed={() => go(back)} /> : null}
+            {item.kind === 'approval' ? <DismissButton notifyId={item.notifyId} onDismissed={() => go(state => dismissApproval(state, item.notifyId))} /> : null}
             {full ? null : <PillButton testID="duo-full" label="Full screen" ios="arrow.up.left.and.arrow.down.right" android="open_in_full" onPress={() => go(toggleFull)} />}
             {item.kind === 'approval' ? null : <PillButton testID="duo-file-more" label="Share and more" ios="ellipsis" android="more_horiz" onPress={() => openInViewer(item)} />}
           </View>
