@@ -142,6 +142,8 @@ export interface AnswerTarget {
   itemId: string;
   at: number;
   box: ReplyBoxName;
+  /** Opened by the row's mic: the words come by voice, so the keyboard stays down. */
+  byVoice?: boolean;
 }
 
 /** What the composer's chip says it is answering: "Replying · Ship the checkout?". */

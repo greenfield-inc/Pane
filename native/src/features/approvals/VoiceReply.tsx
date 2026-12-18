@@ -13,7 +13,7 @@ import { useTheme, viewerColors } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { ApprovalFooter } from './ApprovalFooter';
-import { useApprovalVoice, useOpenReply, useWordsAdded } from './ReplyVoice';
+import { useApprovalVoice, useLiveBox, useOpenReply, useRecordingOnScreen, useWordsAdded } from './ReplyVoice';
 
 /** Long enough to read the note and reach Open reply. */
 const ADDED_MS = 5000;
@@ -30,6 +30,8 @@ type VoiceReply = ReturnType<typeof useVoiceReply>;
  */
 export function useVoiceReply(item: NotifyItem, card: string, onOpenReply?: () => void) {
   const voice = useApprovalVoice(card);
+  // Its recording row shows the recording here, with ✓ and ×, so the floating button stays away.
+  useRecordingOnScreen(card, useLiveBox(card) ?? 'reply', voice.phase !== 'idle');
   const sheets = useDictationSheets();
   const added = useWordsAdded(card);
   const openReply = useOpenReply(card);

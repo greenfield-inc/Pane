@@ -50,9 +50,10 @@ interface Finished { text: string; notice?: string }
  * it, and only one box on screen records at a time.
  *
  * `onText` gets the finished text and whether to send it right away ("Send
- * when I stop" is on and the recording ended cleanly).
+ * when I stop" is on and the recording ended cleanly). `stopsOnSilence: false`
+ * keeps it through 30 seconds of quiet; the 15-minute limit still ends it.
  */
-export function useVoiceDictation(onText: (text: string, send: boolean) => void) {
+export function useVoiceDictation(onText: (text: string, send: boolean) => void, { stopsOnSilence = true }: { stopsOnSilence?: boolean } = {}) {
   const { client, profile } = useDaemon();
   const affordances = useAffordances();
   const voice = affordances.data?.voiceTranscription;
@@ -277,7 +278,7 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void)
       void stop(LIMIT_NOTICE);
       return true;
     }
-    if (silence.current.silent(now)) {
+    if (stopsOnSilence && silence.current.silent(now)) {
       void stop(SILENCE_NOTICE);
       return true;
     }

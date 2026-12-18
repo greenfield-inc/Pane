@@ -2,6 +2,9 @@ import { createContext, use, useEffect, useEffectEvent, useRef, useState, type R
 
 import { AppState, Keyboard } from 'react-native';
 
+import { ScreenFocus } from '@/daemon/screenFocus';
+import { ColumnActive } from '@/features/controller/focusContext';
+
 import { sameDraft, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
@@ -13,25 +16,33 @@ import { addWords, draftOf, startLanding, type Landing, type LandingPlace } from
 import { approvalMark } from './heldRows';
 
 type Voice = ReturnType<typeof useVoiceDictation>;
-interface Target { card: string; box: ReplyBoxName; landing: Landing }
+/** `at`: the question on screen when the recording started, so a way back lands on it. */
+interface Target { card: string; box: ReplyBoxName; at: number; landing: Landing }
+/** Where the round button of the box's recording row sits on screen, so the floating one takes its place. */
+export interface Anchor { x: number; y: number; width: number; height: number }
 
 interface ReplyVoice {
   voice: Voice;
   /** The box the recording, or the last one, is for. */
   target: Target | null;
   /** A recording for `place` starts now. */
-  take: (place: LandingPlace) => void;
+  take: (place: LandingPlace, at: number) => void;
   /** Sends a card, by its draft's key: the last one drawn when two screens show it. A card that has gone sends nothing. */
   senders: Map<string, (() => void)[]>;
-  /** How many open approvals hold each card's recording (`useHeldVoice`). */
+  /** How many approvals on screen show each card (`useHeldVoice`). */
   holds: Map<string, number>;
-  /** The last open approval of `card` has gone: its recording ends, with a note once its words are in. */
-  letGo: (card: string) => void;
+  /** How many places on screen show each box's recording with its controls (`useRecordingOnScreen`). */
+  onScreen: ReadonlyMap<string, number>;
+  showOnScreen: (name: string, by: 1 | -1) => void;
+  anchors: ReadonlyMap<string, Anchor>;
+  setAnchor: (name: string, anchor: Anchor) => void;
+  /** Ends the recording from afar: its words go in, with a note saying where. */
+  finishAway: () => void;
   /** When words last went into each card, and the box they went into. */
   added: ReadonlyMap<string, Added>;
-  /** The last card whose reply was asked to open, counted so each ask is new, with the box to open. */
-  opening: { card: string; count: number; box: ReplyBoxName } | null;
-  openReply: (card: string) => void;
+  /** The last card whose reply was asked to open, counted so each ask is new, with the box and question to open. */
+  opening: { card: string; count: number; box: ReplyBoxName; at?: number } | null;
+  openReply: (card: string, at?: number, box?: ReplyBoxName) => void;
   /** Runs `then` once no recording is left: at once, or after the one going on has ended and its words are in. */
   afterWords: (then: () => void) => void;
 }
@@ -43,8 +54,9 @@ const UNSENT_MS = 5000;
 const nameOf = ({ card, box }: LandingPlace) => `${card}/${box}`;
 
 /**
- * Dictation for every approval's reply boxes, above the screens: leaving a card ends its recording
- * and its words still land on that card, though the card has gone.
+ * Dictation for every approval's reply boxes, above the screens: a recording carries on while the
+ * person reads the approval's parts and files, other approvals and other screens, and its words land
+ * on its card wherever the person is when it stops.
  */
 export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<Target | null>(null);
@@ -55,12 +67,27 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [opening, setOpening] = useState<ReplyVoice['opening']>(null);
   /** What waits for the recording to end (`afterWords`). */
   const waiting = useRef<(() => void) | null>(null);
-  /** The card whose words, once in, get a note: they went in after the person left its approval. */
+  /** The card whose words, once in, get a note: they were stopped away from its reply box. */
   const noted = useRef<string | null>(null);
   // "Send when I stop" is for chats and terminals: an approval goes only when its own Send is pressed.
   const markOf = (card: string) => { const item = itemOf(card); return item && approvalMark(item); };
   /** The draft and the approval as they stood when Send was pressed on a recording; null while none waits. */
   const pressed = useRef<{ draft: ApprovalDraft; mark?: string } | null>(null);
+  const [onScreen, setOnScreen] = useState<ReadonlyMap<string, number>>(new Map());
+  const [anchors, setAnchors] = useState<ReadonlyMap<string, Anchor>>(new Map());
+  // Kept for the provider's life, so the effects that call them run only when what they show changes.
+  const [showOnScreen] = useState(() => (name: string, by: 1 | -1) => setOnScreen(before => {
+    const next = new Map(before);
+    const count = (next.get(name) ?? 0) + by;
+    if (count > 0) next.set(name, count);
+    else next.delete(name);
+    return next;
+  }));
+  const [setAnchor] = useState(() => (name: string, anchor: Anchor) => setAnchors(before => {
+    const last = before.get(name);
+    return last && last.x === anchor.x && last.y === anchor.y && last.width === anchor.width && last.height === anchor.height ? before : new Map(before).set(name, anchor);
+  }));
+  // A reply is dictated while its approval and files are read in silence, so only the 15-minute limit ends it on its own.
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
     const asOf = send ? pressed.current : null;
@@ -77,7 +104,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     else if (markOf(target.card) !== asOf.mark) showToast({ message: 'This approval changed, so nothing was sent. Check it and press Send again.', duration: UNSENT_MS });
     else if (!sameDraft(before, asOf.draft) || draftOf(target.card).picks.join('\n') !== asOf.draft.picks.join('\n')) showToast({ message: 'Your answer changed, so it wasn’t sent. Check it and press Send again.', duration: UNSENT_MS });
     else senders.get(target.card)?.at(-1)?.();
-  });
+  }, { stopsOnSilence: false });
   // Refused, thrown away, nothing heard, or this computer left: no words are coming.
   const ended = useEffectEvent(() => target?.landing.end());
   const settled = useEffectEvent(() => {
@@ -97,12 +124,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   }, []);
   // A recording that began listening while the app was away ends as it does.
   useEffect(() => { if (voice.phase === 'listening' && AppState.currentState === 'background') away(); }, [voice.phase]);
-  const letGo = useEffectEvent((card: string) => {
-    if (target?.card !== card || voice.phase === 'idle') return;
-    noted.current = card;
-    voice.finish();
-  });
-  const take = (place: LandingPlace) => setTarget({ card: place.card, box: place.box, landing: startLanding(place) });
+  const take = (place: LandingPlace, at: number) => setTarget({ card: place.card, box: place.box, at, landing: startLanding(place) });
   const shared: Voice = {
     ...voice,
     start: (mode, confirmMs) => { pressed.current = null; noted.current = null; return voice.start(mode, confirmMs); },
@@ -110,9 +132,13 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   };
   return (
     <Context value={{
-      voice: shared, target, take, senders, holds, added, opening,
-      letGo,
-      openReply: card => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: added.get(card)?.box ?? 'reply' })),
+      voice: shared, target, take, senders, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor,
+      finishAway: () => {
+        if (voice.phase === 'idle') return;
+        if (target) noted.current = target.card;
+        voice.finish();
+      },
+      openReply: (card, at, box) => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: box ?? added.get(card)?.box ?? 'reply', at })),
       afterWords: then => {
         if (voice.phase === 'idle') return then();
         waiting.current = then;
@@ -156,18 +182,19 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
   };
 }
 
-/** One box's dictation: idle unless the recording is its own. Starting one starts a landing (`startLanding`). */
-export function useReplyVoice(card: string, box: ReplyBoxName): Voice {
-  const { voice, target, take, holds } = useVoiceContext();
+/**
+ * One box's dictation: idle unless the recording is its own. Starting one starts a landing (`startLanding`).
+ * The recording outlives the box: only ✓, ×, Send, the box's own close or the app leaving the screen end it.
+ * `at` is the question on screen, where a way back to the recording lands.
+ */
+export function useReplyVoice(card: string, box: ReplyBoxName, at = 0): Voice {
+  const { voice, target, take } = useVoiceContext();
   const here: LandingPlace = { card, box };
   const name = nameOf(here);
   const mine = target !== null && nameOf(target) === name;
-  // An approval that is still open keeps it going: the box went with a part, or under a file opened over it.
-  const leave = useEffectEvent(() => { if (mine && !holds.has(card)) voice.finish(); });
-  useEffect(() => () => leave(), [name]);
   const claim = () => {
     if (voice.phase !== 'idle') return;
-    take(here);
+    take(here, at);
     // The heard words take the text field's place. Closed while that still has focus: Android leaves its keyboard up over them after.
     Keyboard.dismiss();
   };
@@ -187,23 +214,87 @@ export function useReplyVoice(card: string, box: ReplyBoxName): Voice {
   };
 }
 
+/** Whether the screen around this is the one in view: not under another screen, nor a card parked beside the deck's. */
+function useInView(): boolean {
+  return use(ScreenFocus) && use(ColumnActive);
+}
+
 /**
- * While an approval is open, its recording outlives the box it started in: the person can read its
- * other parts and files. Leaving the approval ends it, and its words go in with a note saying so.
+ * The approval on screen: its mic may start a recording (`useApprovalVoice`), and a way back to its
+ * recording opens its reply box in place (`useBackToRecording`).
  */
 export function useHeldVoice(card: string): void {
-  const { holds, letGo } = useVoiceContext();
+  const { holds } = useVoiceContext();
+  const shown = useInView();
   useEffect(() => {
+    if (!shown) return undefined;
     holds.set(card, (holds.get(card) ?? 0) + 1);
     return () => {
       const left = (holds.get(card) ?? 1) - 1;
       if (left > 0) holds.set(card, left);
-      else {
-        holds.delete(card);
-        letGo(card);
-      }
+      else holds.delete(card);
     };
-  }, [card, holds]);
+  }, [card, holds, shown]);
+}
+
+/**
+ * This box's recording shows here with its controls, while it is the one in view. Showing one ends a
+ * recording going into another box (its words go in there), so two recordings never show at once.
+ */
+export function useRecordingOnScreen(card: string, box: ReplyBoxName, shows = true): void {
+  const { voice, target, showOnScreen, finishAway } = useVoiceContext();
+  const name = nameOf({ card, box });
+  const shown = useInView() && shows;
+  const elsewhere = target !== null && nameOf(target) !== name && voice.phase !== 'idle';
+  const endElsewhere = useEffectEvent(() => { if (elsewhere) finishAway(); });
+  useEffect(() => {
+    if (!shown) return undefined;
+    endElsewhere();
+    showOnScreen(name, 1);
+    return () => showOnScreen(name, -1);
+  }, [name, shown, showOnScreen]);
+}
+
+/** Tells the floating button where this box's round button is, so it appears in the same place. */
+export function useRecordingAnchor(card: string, box: ReplyBoxName): (anchor: Anchor) => void {
+  const { setAnchor } = useVoiceContext();
+  return anchor => setAnchor(nameOf({ card, box }), anchor);
+}
+
+/**
+ * The reply recording going on, if any, for the floating button: whether a place on screen shows it
+ * with its controls, and what the button does. `back` opens its reply box on the approval in view
+ * and returns true, or returns false when that approval isn't on screen, for the caller to open it.
+ */
+export function useReplyRecording(): {
+  card: string; title: string; itemId: string | null; phase: Voice['phase']; onScreen: boolean; anchor: Anchor | null;
+  back: () => boolean; stop: () => void; discard: () => void;
+} | null {
+  const { voice, target, onScreen, anchors, holds, openReply, finishAway } = useVoiceContext();
+  const itemOf = useItemOfCard();
+  if (!target || voice.phase === 'idle') return null;
+  const item = itemOf(target.card);
+  return {
+    card: target.card,
+    title: item?.title ?? 'the approval',
+    itemId: item?.id ?? null,
+    phase: voice.phase,
+    onScreen: onScreen.has(nameOf(target)),
+    anchor: anchors.get(nameOf(target)) ?? null,
+    back: () => {
+      if (!holds.has(target.card)) return false;
+      openReply(target.card, target.at, target.box);
+      return true;
+    },
+    stop: finishAway,
+    discard: () => voice.cancel(),
+  };
+}
+
+/** The question a recording into this card started on, while it goes on; else null. */
+export function useRecordingQuestion(card: string): number | null {
+  const { voice, target } = useVoiceContext();
+  return target?.card === card && voice.phase !== 'idle' ? target.at : null;
 }
 
 /** When dictated words last went into the card, or null before any did. */
@@ -217,10 +308,10 @@ export function useOpenReply(card: string): () => void {
   return () => openReply(card);
 }
 
-/** Calls `onOpen` with the box the card's words last went into, each time its reply is asked to open (`useOpenReply`). */
-export function useReplyOpening(card: string, onOpen: (box: ReplyBoxName) => void): void {
+/** Calls `onOpen` with the box the card's words last went into and the question to show, each time its reply is asked to open (`useOpenReply`). */
+export function useReplyOpening(card: string, onOpen: (box: ReplyBoxName, at?: number) => void): void {
   const { opening } = useVoiceContext();
-  const open = useEffectEvent(() => onOpen(opening?.box ?? 'reply'));
+  const open = useEffectEvent(() => onOpen(opening?.box ?? 'reply', opening?.at));
   const count = opening?.card === card ? opening.count : 0;
   const [seen] = useState(count);
   useEffect(() => { if (count > seen) open(); }, [count, seen]);
