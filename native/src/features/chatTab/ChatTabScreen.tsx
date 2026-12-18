@@ -494,7 +494,8 @@ const styles = StyleSheet.create({
   rows: { paddingHorizontal: CHAT_LIST.side, paddingTop: CHAT_LIST.top, paddingBottom: 18 - CHAT_LIST.gap },
   row: { paddingBottom: CHAT_LIST.gap },
   bones: { gap: CHAT_LIST.gap },
-  latest: { position: 'absolute', left: 0, right: 0, height: 0 },
+  // Tall enough to hold the button (12 + 36 + its 4pt hit slop): a touch outside a view's bounds can miss it.
+  latest: { position: 'absolute', left: 0, right: 0, height: 56 },
   earlier: { alignSelf: 'center', marginBottom: 8 },
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },
