@@ -14,7 +14,7 @@ import { useVoiceDictation, type ReadAgain } from '@/features/voice/useVoiceDict
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
 import { failureMessage, showToast } from '@/ui/toast';
 
-import { useItemOfCard } from '../notify/hooks';
+import { useCardItem, useItemOfCard } from '../notify/hooks';
 import { addWords, draftOf, startLanding, type Landing, type LandingPlace } from '../notify/replyDrafts';
 import { approvalMark } from './heldRows';
 
@@ -61,9 +61,14 @@ interface ReplyVoice {
   openReply: (card: string, at?: number, box?: ReplyBoxName) => void;
   /** Runs `then` once no recording is left: at once, or after the one going on has ended and its words are in. */
   afterWords: (then: () => void) => void;
-  /** Runs `then` with the words of the card's recording once they are in, or at once with none when the card isn't recording. */
-  wordsFirst: (card: string, then: (words: string) => void) => void;
+  /**
+   * Runs `then` with the words of the card's recording and the box they went into once they are in,
+   * or at once with none when the card isn't recording. Returns a call that withdraws `then`.
+   */
+  wordsFirst: (card: string, then: (words: string, box: ReplyBoxName) => void) => () => void;
 }
+/** A step waiting for the recording to end. `holds`: it needs the words, so a failed transcription keeps it for Retry instead of running it without them. */
+interface Waiting { then: (words: string, box: ReplyBoxName) => void; holds: boolean }
 interface Added { at: number; box: ReplyBoxName }
 
 const Context = createContext<ReplyVoice | null>(null);
@@ -87,6 +92,7 @@ function keepToCopy(item: NotifyItem, words: string): void {
     message: `“${item.title}” ${item.state === 'expired' ? 'was closed' : 'was already answered'}, so your words weren’t sent: “${words}”`,
     duration: 0,
     action: { label: 'Copy', onPress: () => void Clipboard.setStringAsync(words).catch(() => undefined) },
+    keep: true,
   });
 }
 
@@ -102,8 +108,10 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [holds, setHolds] = useState<ReadonlyMap<string, number>>(new Map());
   const [added, setAdded] = useState<ReadonlyMap<string, Added>>(new Map());
   const [opening, setOpening] = useState<ReplyVoice['opening']>(null);
-  /** What waits for the recording to end (`afterWords`, `wordsFirst`), given its words. */
-  const waiting = useRef<((words: string) => void)[]>([]);
+  /** What waits for the recording to end (`afterWords`, `wordsFirst`). */
+  const waiting = useRef<Waiting[]>([]);
+  /** Why the recording that just ended could not be read, and how to read it again. */
+  const lost = useRef<{ message: string; again: ReadAgain | null } | null>(null);
   /** The words the recording that just ended put in. */
   const heard = useRef('');
   /** The card whose words, once in, get a note: they were stopped away from its reply box. */
@@ -127,34 +135,47 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     const last = before.get(name);
     return last && last.x === anchor.x && last.y === anchor.y && last.width === anchor.width && last.height === anchor.height && last.boxTop === anchor.boxTop ? before : new Map(before).set(name, anchor);
   }));
-  /** Words read again (Retry, Undo) go where their recording was for, and say so when its box is away. */
-  const landAgain = useEffectEvent((place: LandingPlace, words: string) => {
+  /**
+   * Words read again (Retry, Undo) go where their recording was for. `sends`: an answer or close
+   * held for them goes next, so no note says they are unsent. Says whether they went in.
+   */
+  const landAgain = useEffectEvent((place: LandingPlace, words: string, sends: boolean): boolean => {
     const item = itemOf(place.card);
-    if (!words) return void showToast({ message: 'Nothing was heard in that recording.' });
+    if (!words) {
+      showToast({ message: sends ? 'Nothing was heard in that recording, so nothing was sent.' : 'Nothing was heard in that recording.' });
+      return false;
+    }
     const done = settledItem(item);
-    if (done) return keepToCopy(done, words);
+    if (done) {
+      keepToCopy(done, words);
+      return false;
+    }
     startLanding(place).land(addWords(words));
     setAdded(before => new Map(before).set(place.card, { at: Date.now(), box: place.box }));
-    if (!onScreen.has(nameOf(place))) showToast({ message: `Added to your reply on “${item?.title ?? 'the approval'}”. Not sent.` });
+    if (!sends && !onScreen.has(nameOf(place))) showToast({ message: `Added to your reply on “${item?.title ?? 'the approval'}”. Not sent.` });
+    return true;
   });
-  /** Reads a recording's words again; a failure says so, with Retry while the clip is kept. */
-  const readAgain = (place: LandingPlace, again: ReadAgain) => {
-    again().then(words => landAgain(place, words), (cause: unknown) => failedAway(place, cause, again));
+  /** Reads a recording's words again, then runs `after` with them; a failure says so, with Retry while the clip is kept. */
+  const readAgain = (place: LandingPlace, again: ReadAgain, after?: (words: string) => void) => {
+    again().then(words => { if (landAgain(place, words, after !== undefined)) after?.(words); }, (cause: unknown) => failedAway(place, cause, again, after));
   };
-  const failedAway = (place: LandingPlace, cause: unknown, again: ReadAgain | null) => showToast({
-    message: failureMessage(`Couldn’t read your reply to “${itemOf(place.card)?.title ?? 'the approval'}”`, cause),
-    tone: 'danger',
-    action: again ? { label: 'Retry', onPress: () => readAgain(place, again) } : undefined,
-  });
-  // A recording that failed while its box was away says so wherever the person is; its box says so itself.
-  const onFailed = useEffectEvent((message: string, again: ReadAgain | null) => {
-    if (target && !onScreen.has(nameOf(target))) failedAway(target, new Error(message), again);
-  });
+  /** `after`: the answer or close that waited for these words, which goes only once they are read. */
+  const failedAway = (place: LandingPlace, cause: unknown, again: ReadAgain | null, after?: (words: string) => void) => {
+    const failed = failureMessage(`Couldn’t read your reply to “${itemOf(place.card)?.title ?? 'the approval'}”`, cause);
+    showToast({
+      message: after ? `${failed} Nothing was sent${again ? ': Retry reads it again, then sends.' : '.'}` : failed,
+      tone: 'danger',
+      action: again ? { label: 'Retry', onPress: () => readAgain(place, again, after) } : undefined,
+      keep: true,
+    });
+  };
+  // Said once the recording has settled, where the person is: what waited for it decides how.
+  const onFailed = useEffectEvent((message: string, again: ReadAgain | null) => { lost.current = { message, again }; });
   // The × in its box or Discard on the floating button: Undo reads its words after all.
   const onDiscarded = useEffectEvent((again: ReadAgain) => {
     if (!target) return;
     const place: LandingPlace = { card: target.card, box: target.box };
-    showToast({ message: 'Recording discarded.', action: { label: 'Undo', onPress: () => readAgain(place, again) } });
+    showToast({ message: 'Recording discarded.', action: { label: 'Undo', onPress: () => readAgain(place, again) }, keep: true });
   });
   // A reply is dictated while its approval and files are read in silence, so only the 15-minute limit ends it on its own.
   const voice = useVoiceDictation((words, send) => {
@@ -188,10 +209,21 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const ended = useEffectEvent(() => target?.landing.end());
   const settled = useEffectEvent(() => {
     ended();
-    const then = waiting.current.splice(0);
+    const queued = waiting.current.splice(0);
     const words = heard.current;
     heard.current = '';
-    for (const next of then) next(words);
+    const failure = lost.current;
+    lost.current = null;
+    const box = target?.box ?? 'reply';
+    if (failure && target) {
+      // An answer or close that waited for these words never goes without them: it waits for Retry.
+      const place: LandingPlace = { card: target.card, box };
+      const held = queued.filter(step => step.holds);
+      const after = held.length > 0 ? (found: string) => { for (const step of held) step.then(found, box); } : undefined;
+      // With nothing waiting, a box on screen says why itself.
+      if (after || !onScreen.has(nameOf(place))) failedAway(place, new Error(failure.message), failure.again, after);
+    }
+    for (const step of queued) if (!failure || !step.holds) step.then(words, box);
   });
   useEffect(() => { if (voice.phase === 'idle') settled(); }, [voice.phase, target]);
   useEffect(() => () => ended(), []);
@@ -205,7 +237,9 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   // A recording that began listening while the app was away ends as it does.
   useEffect(() => { if (voice.phase === 'listening' && AppState.currentState === 'background') away(); }, [voice.phase]);
   // Its approval stopped waiting while it records: it ends now, and its words are kept to copy.
-  const orphaned = target !== null && voice.phase === 'listening' && settledItem(itemOf(target.card)) !== null;
+  // Read from this render's snapshot, so the answer arriving redraws this and ends the recording.
+  const targetItem = useCardItem(target?.card ?? null);
+  const orphaned = voice.phase === 'listening' && settledItem(targetItem) !== null;
   const end = useEffectEvent(() => voice.finish());
   useEffect(() => { if (orphaned) end(); }, [orphaned]);
   /** Ends the recording from afar: its words go in, with a note saying where. */
@@ -230,13 +264,18 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
       openReply: (card, at, box) => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: box ?? added.get(card)?.box ?? 'reply', at })),
       afterWords: then => {
         if (voice.phase === 'idle') return then();
-        waiting.current.push(() => then());
+        waiting.current.push({ then: () => then(), holds: false });
         finishAway();
       },
       wordsFirst: (card, then) => {
-        if (voice.phase === 'idle' || target?.card !== card) return then('');
-        waiting.current.push(then);
+        if (voice.phase === 'idle' || target?.card !== card) {
+          then('', 'reply');
+          return () => undefined;
+        }
+        const step: Waiting = { then, holds: true };
+        waiting.current.push(step);
         voice.finish();
+        return () => { waiting.current = waiting.current.filter(other => other !== step); };
       },
     }}>
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
@@ -479,14 +518,15 @@ export function useAfterWords(): (then: () => void) => void {
  * Runs a step that ends a card's approval (a one-tap answer, Close now, Close with a message) with
  * the words of the card's recording: it ends first, and the step gets its words once they are in.
  */
-export function useWordsFirst(): (card: string, then: (words: string) => void) => void {
-  return use(Context)?.wordsFirst ?? ((_card, then) => then(''));
+export function useWordsFirst(): ReplyVoice['wordsFirst'] {
+  return use(Context)?.wordsFirst ?? ((_card, then) => { then('', 'reply'); return () => undefined; });
 }
 
 /** A one-tap answer on `card`: a recording into it ends first, and the reply its words went into goes with the picks. */
 export function usePicksWithWords(card: string, sendPicks: (picks: string[], text: string) => void): (picks: string[]) => void {
   const wordsFirst = useWordsFirst();
-  return picks => wordsFirst(card, words => sendPicks(picks, words ? draftOf(card).text : ''));
+  // Words dictated into another box (a close's message) go with the reply, since sending clears the whole draft.
+  return picks => void wordsFirst(card, (words, box) => sendPicks(picks, !words ? '' : box === 'reply' ? draftOf(card).text : [draftOf(card).text.trim(), words].filter(Boolean).join(' ')));
 }
 
 /** The box this card is being dictated into now, or null when it isn't. */

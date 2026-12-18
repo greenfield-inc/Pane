@@ -280,8 +280,9 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
     if (phase === 'idle') return;
     if (phase === 'listening' && onDiscarded) {
       const live = activeMode.current === 'streaming' ? transcript.current : null;
-      if (live?.rawText) {
-        const request = finalizeRequest(live);
+      // Every word shown, including ones Deepgram had yet to finalize.
+      if (live?.preview) {
+        const request = { ...finalizeRequest(live), rawText: live.preview };
         onDiscarded(async () => (await cleanUp(request)).text.trim());
       } else if (activeMode.current === 'recorded') {
         const read = readClip();

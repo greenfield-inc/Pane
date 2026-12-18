@@ -40,7 +40,10 @@ vi.mock('@/ui/toast', async original => ({
 vi.mock('../notify/hooks', async () => {
   const { itemOfCard } = await import('../notify/replyDrafts');
   // SAFETY: every test puts the approval it shows here.
-  return { useItemOfCard: () => (card: string) => itemOfCard('host-1', card, [phone.item as NotifyItem]) };
+  return {
+    useItemOfCard: () => (card: string) => itemOfCard('host-1', card, [phone.item as NotifyItem]),
+    useCardItem: (card: string | null) => (card === null ? undefined : itemOfCard('host-1', card, [phone.item as NotifyItem])),
+  };
 });
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
@@ -587,5 +590,42 @@ it('offers Undo for a discarded recording, which puts its words back in the repl
   expect(draftOf(reply().card).text).toBe('older');
   toastSaying('Recording discarded.')?.action?.onPress();
   await vi.waitFor(() => expect(draftOf(reply().card).text).toBe('older hello'));
+  card.leave();
+});
+
+it('holds an answer that waited for words that could not be read, and sends it only once Retry reads them', async () => {
+  phone.broken = true;
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const sent: [string, string][] = [];
+  const row = react.create();
+  react.render(row, () => useWordsFirst())(reply().card, (words, box) => void sent.push([words, box]));
+  await card.until('idle');
+  expect(sent).toEqual([]);
+  const failed = 'Couldn’t read your reply to “Run the migration?”. Could not reach the host to transcribe the recording. Nothing was sent: Retry reads it again, then sends.';
+  expect(phone.toasts).toEqual([expect.objectContaining({ message: failed, tone: 'danger', keep: true, action: expect.objectContaining({ label: 'Retry' }) })]);
+  phone.broken = false;
+  toastSaying(failed)?.action?.onPress();
+  await vi.waitFor(() => expect(sent).toEqual([['hello', 'reply']]));
+  expect(draftOf(reply().card).text).toBe('hello');
+  react.unmount(row);
+  card.leave();
+});
+
+it('drops a close that waited for the words once it is withdrawn, as Cancel does', async () => {
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  const closed: string[] = [];
+  const form = react.create();
+  const withdraw = react.render(form, () => useWordsFirst())(reply().card, words => void closed.push(words));
+  withdraw();
+  await card.until('idle');
+  expect(closed).toEqual([]);
+  // The words still land in the reply they were dictated into.
+  expect(draftOf(reply().card).text).toBe('hello');
+  react.unmount(form);
   card.leave();
 });

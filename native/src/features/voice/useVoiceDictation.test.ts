@@ -5,6 +5,7 @@ import { miniReact as react } from '@/testing/miniReact';
 const world = vi.hoisted(() => ({
   permission: true,
   transcribe: (): Promise<{ text: string }> => Promise.resolve({ text: 'hello there' }),
+  calls: [] as [string, unknown[]][],
 }));
 
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
@@ -27,21 +28,44 @@ vi.mock('./dictationPreferences', async () => {
 });
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ client: { whenConnected: () => Promise.resolve() }, profile: { baseUrl: 'http://host', token: 't' } }),
-  invokeChannel: () => world.transcribe(),
+  invokeChannel: (_client: unknown, channel: string, args: unknown[]) => { world.calls.push([channel, args]); return world.transcribe(); },
 }));
 vi.mock('../hosts/hostSettings', () => ({
   useAffordances: () => ({ data: { voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } } }),
 }));
+
+/** The host's voice socket: it opens at once, and `hear` sends it a Deepgram result. */
+const { FakeSocket } = vi.hoisted(() => ({ FakeSocket: class FakeSocket {
+  static OPEN = 1;
+  static last: FakeSocket | null = null;
+  readyState = 1;
+  binaryType = '';
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  constructor() {
+    FakeSocket.last = this;
+    queueMicrotask(() => this.onopen?.());
+  }
+  send() { return undefined; }
+  close() { this.readyState = 3; }
+  hear(transcript: string, isFinal: boolean) {
+    this.onmessage?.({ data: JSON.stringify({ type: 'Results', is_final: isFinal, channel: { alternatives: [{ transcript }] } }) });
+  }
+} }));
+// The hook keeps the WebSocket it finds when it loads.
+vi.stubGlobal('WebSocket', FakeSocket);
 
 const { useVoiceDictation } = await import('./useVoiceDictation');
 const { useDictationOwner, useDictationPreferences } = await import('./dictationPreferences');
 const { MIC_PERMISSION_MESSAGE } = await import('./dictationRules');
 
 /** One box with a mic: the hook, the text it was given, and a recorder that always has a clip. */
-function mountBox() {
+function mountBox(options: Parameters<typeof useVoiceDictation>[1] = {}) {
   const target = react.create();
   const texts: { text: string; send: boolean }[] = [];
-  const hook = () => useVoiceDictation((text, send) => { texts.push({ text, send }); });
+  const hook = () => useVoiceDictation((text, send) => { texts.push({ text, send }); }, options);
   let latest = react.render(target, hook);
   const recorder = {
     uri: 'file:///clip.m4a',
@@ -70,8 +94,8 @@ function mountBox() {
       await vi.waitFor(() => expect(sync().phase).toBe(phase));
     },
     /** Starts a recording and keeps rendering while it opens; resolves to why it could not start, or null. */
-    async start() {
-      const result = sync().start();
+    async start(mode?: 'streaming' | 'recorded') {
+      const result = sync().start(mode);
       const rendering = setInterval(sync, 5);
       try {
         return await result;
@@ -86,6 +110,7 @@ function mountBox() {
 beforeEach(() => {
   world.permission = true;
   world.transcribe = () => Promise.resolve({ text: 'hello there' });
+  world.calls = [];
   useDictationOwner.setState({ owner: null });
   useDictationPreferences.setState({ sendOnStop: false });
   vi.stubGlobal('fetch', () => Promise.resolve({ blob: () => Promise.resolve({}) }));
@@ -203,4 +228,22 @@ it('does not send a later recording because an earlier one was sent', async () =
   }
   expect(box.texts.map(text => text.send)).toEqual([true, false]);
   box.unmount();
+});
+
+it('keeps every word shown when a live recording is thrown away, so Undo can read them back', async () => {
+  const discarded: (() => Promise<string>)[] = [];
+  const box = mountBox({ onDiscarded: again => void discarded.push(again) });
+  expect(await box.start('streaming')).toBeNull();
+  await box.until('listening');
+  // Only interim words so far: Deepgram has finalized none of them.
+  FakeSocket.last?.hear('ship it once the migration', false);
+  expect(box.now.preview).toBe('ship it once the migration');
+  box.now.cancel();
+  await box.until('idle');
+  expect(box.texts).toEqual([]);
+  expect(discarded).toHaveLength(1);
+  world.transcribe = () => Promise.resolve({ text: 'Ship it once the migration.' });
+  expect(await discarded[0]?.()).toBe('Ship it once the migration.');
+  expect(world.calls.at(-1)?.[0]).toBe('voice:finalize-streaming');
+  expect(world.calls.at(-1)?.[1]).toEqual([expect.objectContaining({ rawText: 'ship it once the migration' })]);
 });

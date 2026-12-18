@@ -24,6 +24,13 @@ export function useNotifyShared() {
   return shared;
 }
 
+/** A card's approval as this render's snapshot has it, so what depends on it redraws when it changes. */
+export function useCardItem(card: string | null): NotifyItem | undefined {
+  const { profile } = useDaemon();
+  const items = useNotifyShared().data?.items;
+  return card === null ? undefined : itemOfCard(profile.id, card, items ?? []);
+}
+
 /** Finds a card's approval as it is when called, for work that outlives the render it started in. */
 export function useItemOfCard(): (card: string) => NotifyItem | undefined {
   const { profile } = useDaemon();

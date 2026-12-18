@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { create } from 'zustand';
 
@@ -19,7 +19,7 @@ import { CLOSE_BOX } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { useArchiveHold } from './ArchiveUndo';
 import { dismissWithUndo } from './archiveHold';
-import { useCardVoice, useWordsFirst } from './ReplyVoice';
+import { useCardVoice, useLiveBox, useWordsFirst } from './ReplyVoice';
 
 /** Where a close with a message was started: a Session's card, or the approval's own page. */
 type ClosingWhere = 'card' | 'page';
@@ -102,8 +102,28 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
   // A recording still going ends first, and its words go with the close: into the message, or from the reply.
   const voice = useCardVoice(reply.card, [CLOSE_BOX], () => close());
   const wordsFirst = useWordsFirst();
+  // A close waiting for the reply's words, while that recording ends: Cancel takes it back, and a second tap doesn't queue another.
+  const withdraw = useRef<() => void>(() => undefined);
+  const [waiting, setWaiting] = useState(false);
+  const recording = useLiveBox(reply.card) !== null;
+  const pending = waiting && recording;
+  const closeAfterWords = () => {
+    if (pending) return;
+    let ran = false;
+    const stop = wordsFirst(reply.card, words => {
+      ran = true;
+      setWaiting(false);
+      close(words);
+    });
+    if (ran) return;
+    withdraw.current = stop;
+    setWaiting(true);
+  };
   const typing = target?.itemId === item.id && target.box === CLOSE_BOX;
   const cancel = () => {
+    withdraw.current();
+    withdraw.current = () => undefined;
+    setWaiting(false);
     stopClosing(item.id);
     if (typing) setTarget(null);
   };
@@ -122,8 +142,8 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
       </Pressable>
       <Text variant="footnote" tone="secondary">{`${item.source.agent} is told you closed it${message ? ', with your message' : ''}.`}</Text>
       <View style={styles.actions}>
-        <Button testID="close-message-send" title={message ? 'Close with message' : 'Close'} variant="destructive" loading={command.isPending || voice.phase === 'transcribing'} disabled={voice.phase === 'starting'}
-          onPress={() => { if (!voice.finishAndSend()) wordsFirst(reply.card, close); }} />
+        <Button testID="close-message-send" title={message ? 'Close with message' : 'Close'} variant="destructive" loading={command.isPending || pending || voice.phase === 'transcribing'} disabled={voice.phase === 'starting'}
+          onPress={() => { if (!voice.finishAndSend()) closeAfterWords(); }} />
         <Button testID="close-message-cancel" title="Cancel" variant="secondary" disabled={command.isPending} onPress={cancel} />
       </View>
       {command.isError ? <Notice testID="close-message-error" danger message={command.error.message} /> : null}
