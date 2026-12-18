@@ -12,68 +12,69 @@ import { Icon, showActionMenu } from '@/ui';
 import { useReplyRecording, type Anchor } from './ReplyVoice';
 
 /** The round button's target, and the circle drawn in it: the chat composer's send key. */
-const KNOB_TARGET = 44;
+export const KNOB_TARGET = 44;
 const KNOB = 34;
-/** How long the composer takes to leave or come back around the round button. */
+/** How long the answer box takes to fade in, or slide away around the round button. */
 export const COMPOSER_MOTION_MS = 220;
+/** How far the button rises above another answer box or a recording row in its corner. */
+const RAISE = KNOB_TARGET + 20;
+
+type Recording = NonNullable<ReturnType<typeof useReplyRecording>>;
 
 /**
- * The round button of an approval reply's recording: the accent circle with a waveform, ringed in the
- * danger colour while it records. The composer draws it in its corner; away from the composer it
- * floats in the same place (`FloatingRecording`), so it never moves.
- */
-export function RecordingKnob({ busy = false }: { busy?: boolean }) {
-  const { colors } = useTheme();
-  return (
-    <View style={[styles.ring, { borderColor: colors.danger }]}>
-      <View style={[styles.knob, { backgroundColor: colors.accent }]}>
-        {busy ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Icon ios="waveform" android="graphic_eq" size={17} color={colors.onAccent} />}
-      </View>
-    </View>
-  );
-}
-
-/**
- * Over every screen, while an approval's reply records and its composer is not on screen: its round
- * button, left where the composer had it. A tap goes back to that approval and question, with the
- * box open; a hold offers Stop (the words go in, unsent) and Discard.
+ * Over every screen, while an approval's reply records: its one round button, the accent circle with
+ * a waveform ringed in the danger colour. In its answer box it sits in the box's corner and a tap is
+ * the box's Use; the box comes and goes around it and it never moves. Away from the box a tap goes
+ * back to that approval and question, with the box open. A hold offers Stop (the words go in,
+ * unsent) and Discard.
  */
 export function FloatingRecording() {
   const shown = useReplyRecording();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const frame = useRef<View>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
-  const away = shown !== null && !shown.onScreen;
-  // The composer comes back around the button before it lets go, so the button never blinks.
-  const [lingers, setLingers] = useState(false);
-  useEffect(() => {
-    if (away) {
-      setLingers(true);
-      return undefined;
-    }
-    const timer = setTimeout(() => setLingers(false), COMPOSER_MOTION_MS);
-    return () => clearTimeout(timer);
-  }, [away]);
-  if (!shown || !(away || lingers)) return null;
-  // Where the composer had it, while that is on screen (a rotation or a fold can move it off); else the corner.
-  const at: Anchor | null = shown.anchor && shown.anchor.x >= 0 && shown.anchor.y >= 0 && shown.anchor.x + shown.anchor.width <= window.width && shown.anchor.y + shown.anchor.height <= window.height ? shown.anchor : null;
-  const place = at
-    ? { left: at.x - origin.x, top: at.y - origin.y }
-    : { right: 12 + insets.right, bottom: 12 + Math.max(insets.bottom, 8) };
+  // The menu acts on the recording as it is when an action is picked, never as it was when it opened.
+  const latest = useRef<Recording | null>(shown);
+  useEffect(() => { latest.current = shown; });
+  if (!shown) return null;
+  // Where the box has it, while that is on screen (a rotation or a fold can move it off); else the corner.
+  const anchor: Anchor | null = shown.anchor && shown.anchor.x >= 0 && shown.anchor.y >= 0 && shown.anchor.x + shown.anchor.width <= window.width && shown.anchor.y + shown.anchor.height <= window.height ? shown.anchor : null;
+  // In its box it waits for the box's spot, so it appears there and nowhere else.
+  if (shown.docked && !anchor) return null;
+  const lift = shown.raised && !shown.docked ? RAISE : 0;
+  const place = anchor
+    ? { left: anchor.x - origin.x, top: anchor.y - origin.y - lift }
+    : { right: 12 + insets.right, bottom: 12 + Math.max(insets.bottom, 8) + lift };
   const back = () => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (shown.back() || !shown.itemId) return;
-    if (!duoOpensApproval(shown.itemId)) router.push({ pathname: '/approval/[notifyId]', params: { notifyId: shown.itemId } });
+    const now = latest.current;
+    if (!now || now.since !== shown.since || now.back() || !now.itemId) return;
+    if (!duoOpensApproval(now.itemId)) router.push({ pathname: '/approval/[notifyId]', params: { notifyId: now.itemId } });
   };
-  const menu = () => showActionMenu({
-    title: `Recording your reply to “${shown.title}”`,
-    actions: [
-      { label: 'Stop, keep the words', icon: { ios: 'checkmark', android: 'check' }, onPress: shown.stop },
-      { label: 'Back to the reply', icon: { ios: 'arrow.uturn.backward', android: 'undo' }, onPress: back },
-      { label: 'Discard the recording', icon: { ios: 'trash', android: 'delete' }, destructive: true, onPress: shown.discard },
-    ],
-  });
+  const onSame = (act: (now: Recording) => void) => () => {
+    const now = latest.current;
+    if (now && now.since === shown.since) act(now);
+  };
+  const press = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (shown.docked) shown.press();
+    else back();
+  };
+  // Only a recording that listens takes Stop or Discard: one still starting has no recorder to stop yet.
+  const menu = () => {
+    if (shown.phase !== 'listening') return;
+    void Haptics.selectionAsync();
+    showActionMenu({
+      title: `Recording your reply to “${shown.title}”`,
+      actions: [
+        { label: 'Stop, keep the words', icon: { ios: 'checkmark', android: 'check' }, onPress: onSame(now => now.stop()) },
+        ...(shown.docked ? [] : [{ label: 'Back to the reply', icon: { ios: 'arrow.uturn.backward', android: 'undo' } as const, onPress: back }]),
+        { label: 'Discard the recording', icon: { ios: 'trash', android: 'delete' }, destructive: true, onPress: onSame(now => now.discard()) },
+      ],
+    });
+  };
+  const busy = shown.phase !== 'listening';
   return (
     <View ref={frame} pointerEvents="box-none" style={StyleSheet.absoluteFill}
       onLayout={() => frame.current?.measureInWindow((x, y) => setOrigin(before => (before.x === x && before.y === y ? before : { x, y })))}>
@@ -81,15 +82,19 @@ export function FloatingRecording() {
         <Pressable
           testID="floating-recording"
           accessibilityRole="button"
-          accessibilityLabel={`Recording your reply to “${shown.title}”`}
-          accessibilityHint="Goes back to it. Hold to stop."
+          accessibilityLabel={shown.docked ? 'Stop and use this answer' : `Recording your reply to “${shown.title}”`}
+          accessibilityHint={shown.docked ? 'Keeps it on the approval. Nothing is sent yet.' : 'Goes back to it. Hold to stop.'}
           accessibilityActions={[{ name: 'longpress', label: 'Stop or discard' }]}
           onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'longpress') menu(); }}
-          onPress={back}
-          onLongPress={() => { void Haptics.selectionAsync(); menu(); }}
+          onPress={press}
+          onLongPress={menu}
           style={styles.target}
         >
-          <RecordingKnob busy={shown.phase !== 'listening'} />
+          <View style={[styles.ring, { borderColor: colors.danger }]}>
+            <View style={[styles.knob, { backgroundColor: colors.accent }]}>
+              {busy ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Icon ios="waveform" android="graphic_eq" size={17} color={colors.onAccent} />}
+            </View>
+          </View>
         </Pressable>
       </Animated.View>
     </View>

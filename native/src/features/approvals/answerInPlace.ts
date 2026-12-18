@@ -146,9 +146,14 @@ export interface AnswerTarget {
   byVoice?: boolean;
 }
 
-/** What the composer's chip says it is answering: "Replying · Ship the checkout?". */
-export function targetLabel(item: NotifyItem): string {
-  return `${item.ui === 'ask' ? 'Answering' : 'Replying'} · ${item.title}`;
+/**
+ * What the composer's chip says it is answering: "Replying · Ship the checkout?", and on a card that
+ * asks several questions, the one `at` is on: "Replying · 2 of 3 · Ship the checkout?".
+ */
+export function targetLabel(item: NotifyItem, at?: number): string {
+  const count = item.questions?.length ?? 0;
+  const which = at !== undefined && count > 1 ? ` · ${at + 1} of ${count}` : '';
+  return `${item.ui === 'ask' ? 'Answering' : 'Replying'}${which} · ${item.title}`;
 }
 
 /** How far down its card a question ends, so the list can bring it into view above the keyboard: 0 is its top, 1 its end. */

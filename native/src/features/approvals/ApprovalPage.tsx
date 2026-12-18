@@ -78,9 +78,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { setTarget } = useAnsweringState();
   const typing = useAnswering([item]);
   // On Questions a recording always shows in the reply box, wherever it was started.
-  const recorded = live ? { item, target: { itemId: item.id, at: 0, box: live }, done: () => setTarget(null) } : null;
-  // Elsewhere the approval shows its heading; a box left open comes back with Questions.
-  const answering = part === 'questions' ? typing ?? recorded : null;
+  const recorded = live ? { item, target: { itemId: item.id, at: recordingAt ?? 0, box: live }, done: () => setTarget(null) } : null;
   // As on the Session's tab: an open question's words stay in the reply box, held.
   useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
@@ -99,6 +97,9 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { names } = pageQuestions(item, reply);
   // An update can ask fewer questions than the one that was open.
   const at = Math.min(questionAt, Math.max(0, names.length - 1));
+  // Elsewhere the approval shows its heading; a box left open comes back with Questions. A recording's
+  // box shows only on the question it started on; on another, its button floats, a way back to it.
+  const answering = part === 'questions' && !(live && at !== recordingAt) ? typing ?? recorded : null;
   const explainer = summaryItemId(item);
   const shownItem = asSent && item.asSent ? { ...item, title: item.asSent.title, context: item.asSent.context } : item;
   const refresh = () => {

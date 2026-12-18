@@ -31,9 +31,16 @@ interface ReplyVoice {
   senders: Map<string, (() => void)[]>;
   /** How many approvals on screen show each card (`useHeldVoice`). */
   holds: Map<string, number>;
-  /** How many places on screen show each box's recording with its controls (`useRecordingOnScreen`). */
+  /** How many answer boxes on screen dock each box's round button (`useRecordingDock`). */
   onScreen: ReadonlyMap<string, number>;
   showOnScreen: (name: string, by: 1 | -1) => void;
+  /** How many recording rows on screen sit where the floating button would (`useRecordingBar`). */
+  bars: number;
+  showBar: (by: 1 | -1) => void;
+  /** What a tap on the docked round button does, by box: the box's own Use. */
+  dockPress: Map<string, () => void>;
+  /** How a screen over an approval (its open file) steps back to it, by card. */
+  exits: Map<string, () => void>;
   anchors: ReadonlyMap<string, Anchor>;
   setAnchor: (name: string, anchor: Anchor) => void;
   /** Ends the recording from afar: its words go in, with a note saying where. */
@@ -74,6 +81,10 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   /** The draft and the approval as they stood when Send was pressed on a recording; null while none waits. */
   const pressed = useRef<{ draft: ApprovalDraft; mark?: string } | null>(null);
   const [onScreen, setOnScreen] = useState<ReadonlyMap<string, number>>(new Map());
+  const [bars, setBars] = useState(0);
+  const [showBar] = useState(() => (by: 1 | -1) => setBars(before => Math.max(0, before + by)));
+  const [dockPress] = useState(() => new Map<string, () => void>());
+  const [exits] = useState(() => new Map<string, () => void>());
   const [anchors, setAnchors] = useState<ReadonlyMap<string, Anchor>>(new Map());
   // Kept for the provider's life, so the effects that call them run only when what they show changes.
   const [showOnScreen] = useState(() => (name: string, by: 1 | -1) => setOnScreen(before => {
@@ -138,7 +149,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   };
   return (
     <Context value={{
-      voice: shared, target, take, senders, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor,
+      voice: shared, target, take, senders, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor, bars, showBar, dockPress, exits,
       finishAway,
       openReply: (card, at, box) => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: box ?? added.get(card)?.box ?? 'reply', at })),
       afterWords: then => {
@@ -239,21 +250,46 @@ export function useHeldVoice(card: string): void {
 }
 
 /**
- * This box's recording shows here with its controls, while it is the one in view. Showing one ends a
- * recording going into another box (its words go in there), so two recordings never show at once.
+ * The answer box on screen for this box: while it records, the floating round button sits in its
+ * corner (at the spot `useRecordingAnchor` reports) and a tap on it is `press`, the box's own Use.
+ * Another box's recording carries on; its button rises above this box.
  */
-export function useRecordingOnScreen(card: string, box: ReplyBoxName, shows = true): void {
-  const { voice, target, showOnScreen, finishAway } = useVoiceContext();
+export function useRecordingDock(card: string, box: ReplyBoxName, press: () => void): void {
+  const { showOnScreen, dockPress } = useVoiceContext();
   const name = nameOf({ card, box });
-  const shown = useInView() && shows;
-  const elsewhere = target !== null && nameOf(target) !== name && voice.phase !== 'idle';
-  const endElsewhere = useEffectEvent(() => { if (elsewhere) finishAway(); });
+  const shown = useInView();
+  const pressNow = useEffectEvent(press);
   useEffect(() => {
     if (!shown) return undefined;
-    endElsewhere();
     showOnScreen(name, 1);
-    return () => showOnScreen(name, -1);
-  }, [name, shown, showOnScreen]);
+    const handler = () => pressNow();
+    dockPress.set(name, handler);
+    return () => {
+      if (dockPress.get(name) === handler) dockPress.delete(name);
+      showOnScreen(name, -1);
+    };
+  }, [name, shown, showOnScreen, dockPress]);
+}
+
+/**
+ * A recording row on screen near the bottom (a file opened from the approval): the floating button
+ * rises above it. `exit` leaves that screen, so the button's way back lands on the approval under it.
+ */
+export function useRecordingBar(card: string, shows: boolean, exit?: () => void): void {
+  const { showBar, exits } = useVoiceContext();
+  const shown = useInView() && shows;
+  const leave = useEffectEvent(() => exit?.());
+  const leaves = exit !== undefined;
+  useEffect(() => {
+    if (!shown) return undefined;
+    showBar(1);
+    const handler = () => leave();
+    if (leaves) exits.set(card, handler);
+    return () => {
+      if (exits.get(card) === handler) exits.delete(card);
+      showBar(-1);
+    };
+  }, [card, shown, leaves, showBar, exits]);
 }
 
 /**
@@ -267,28 +303,37 @@ export function useRecordingAnchor(card: string, box: ReplyBoxName): (anchor: An
 }
 
 /**
- * The reply recording going on, if any, for the floating button: whether a place on screen shows it
- * with its controls, and what the button does. `back` opens its reply box on the approval in view
- * and returns true, or returns false when that approval isn't on screen, for the caller to open it.
+ * The reply recording going on, if any, for the floating button. `docked`: its answer box is on
+ * screen, and a tap is that box's Use. `raised`: another box or a recording row sits where the
+ * button would, so it rises above them. `back` opens the reply box on the approval under the screen
+ * in view and returns true, or returns false when no such approval is mounted, for the caller to open it.
+ * `since` tells one recording from the next, so a menu opened on one never acts on another.
  */
 export function useReplyRecording(): {
-  card: string; title: string; itemId: string | null; phase: Voice['phase']; onScreen: boolean; anchor: Anchor | null;
-  back: () => boolean; stop: () => void; discard: () => void;
+  card: string; title: string; itemId: string | null; phase: Voice['phase']; since: number; docked: boolean; raised: boolean; anchor: Anchor | null;
+  press: () => void; back: () => boolean; stop: () => void; discard: () => void;
 } | null {
-  const { voice, target, onScreen, anchors, holds, openReply, finishAway } = useVoiceContext();
+  const { voice, target, onScreen, bars, anchors, holds, exits, dockPress, openReply, finishAway } = useVoiceContext();
   const itemOf = useItemOfCard();
   if (!target || voice.phase === 'idle') return null;
   const item = itemOf(target.card);
+  const name = nameOf(target);
+  const docked = onScreen.has(name);
   return {
     card: target.card,
     title: item?.title ?? 'the approval',
     itemId: item?.id ?? null,
     phase: voice.phase,
-    onScreen: onScreen.has(nameOf(target)),
-    anchor: anchors.get(nameOf(target)) ?? null,
+    since: voice.startedAt,
+    docked,
+    raised: bars > 0 || [...onScreen.keys()].some(other => other !== name),
+    anchor: anchors.get(name) ?? null,
+    press: () => dockPress.get(name)?.(),
     back: () => {
-      if (!holds.has(target.card)) return false;
+      const exit = exits.get(target.card);
+      if (!exit && !holds.has(target.card)) return false;
       openReply(target.card, target.at, target.box);
+      exit?.();
       return true;
     },
     stop: finishAway,
@@ -327,7 +372,8 @@ export function useReplyOpening(card: string, onOpen: (box: ReplyBoxName, at?: n
  * closes this one's dictation, which would lose words still being read.
  */
 export function useAfterWords(): (then: () => void) => void {
-  return useVoiceContext().afterWords;
+  // Signed out there is no dictation to wait for.
+  return use(Context)?.afterWords ?? (then => then());
 }
 
 /** The box this card is being dictated into now, or null when it isn't. */

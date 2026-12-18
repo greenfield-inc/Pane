@@ -43,7 +43,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
 
-const { ReplyVoiceProvider, useAfterWords, useApprovalVoice, useCardVoice, useHeldVoice, useOpenReply, useRecordingOnScreen, useReplyOpening, useReplyRecording, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
+const { ReplyVoiceProvider, useAfterWords, useApprovalVoice, useCardVoice, useHeldVoice, useOpenReply, useRecordingBar, useRecordingDock, useReplyOpening, useReplyRecording, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
 const { draftOf, setBoxText, useApprovalReply } = await import('../notify/replyDrafts');
 
 let count = 0;
@@ -68,7 +68,7 @@ function mount(box = 'reply', key = reply().card) {
     }
     return {
       card: react.render(card, () => useCardVoice(key, [box], sent)),
-      box: open ? react.render(composer, () => { useRecordingOnScreen(key, box); return useReplyVoice(key, box, 1); }) : null,
+      box: open ? react.render(composer, () => { const voice = useReplyVoice(key, box, 1); useRecordingDock(key, box, () => voice.finish()); return voice; }) : null,
     };
   };
   sync();
@@ -229,12 +229,12 @@ it('keeps recording when the reply box, then its approval, leave the screen, and
   showPage();
   card.now.box?.toggle();
   await card.until('listening');
-  // The box shows the recording: no floating button.
-  expect(button.now?.onScreen).toBe(true);
+  // In its box, the round button sits in the box's corner, and a tap there is the box's Use.
+  expect(button.now?.docked).toBe(true);
   // Files: the box goes, the recording carries on, and the button floats.
   card.hide();
   expect(card.now.card.phase).toBe('listening');
-  expect(button.now).toMatchObject({ onScreen: false, title: 'Run the migration?', itemId: item.id, phase: 'listening' });
+  expect(button.now).toMatchObject({ docked: false, raised: false, title: 'Run the migration?', itemId: item.id, phase: 'listening' });
   // Next, Back, another screen.
   react.unmount(page);
   await new Promise(resolve => setTimeout(resolve, 50));
@@ -274,18 +274,51 @@ it('goes back from the floating button to the question the recording started on,
   card.leave();
 });
 
-it('ends a recording when another approval shows its own answer box, and puts the words in the first', async () => {
+it('keeps recording when another approval opens its answer box to type, and raises the button above that box', async () => {
   const card = mount('reply');
-  const first = reply().card;
+  const button = floating();
   card.now.box?.toggle();
   await card.until('listening');
   card.hide();
-  expect(card.now.card.phase).toBe('listening');
   const other = react.create();
-  react.render(other, () => useRecordingOnScreen('approval/host-1/q-other', 'reply'));
-  await card.until('idle');
-  expect(draftOf(first).text).toBe('hello');
+  react.render(other, () => useRecordingDock('approval/host-1/q-other', 'reply', () => undefined));
+  card.now;
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(card.now.card.phase).toBe('listening');
+  expect(button.now).toMatchObject({ docked: false, raised: true });
   react.unmount(other);
+  button.now?.discard();
+  await card.until('idle');
+  button.gone();
+  card.leave();
+});
+
+it('goes back from a file opened over the approval by leaving the file for the approval, on the starting question', async () => {
+  const card = mount('reply');
+  const button = floating();
+  const page = react.create();
+  let opened: [string, number | undefined] | null = null;
+  // The approval stays mounted under the file, out of view: it holds nothing.
+  const showPage = () => react.render(page, () => { useReplyOpening(reply().card, (box, at) => { opened = [box, at]; }); });
+  showPage();
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const file = react.create();
+  const left = vi.fn();
+  react.render(file, () => useRecordingBar(reply().card, true, left));
+  card.now;
+  expect(button.now).toMatchObject({ docked: false, raised: true });
+  expect(button.now?.back()).toBe(true);
+  expect(left).toHaveBeenCalledOnce();
+  card.now;
+  showPage();
+  expect(opened).toEqual(['reply', 1]);
+  expect(card.now.card.phase).toBe('listening');
+  react.unmount(file);
+  button.now?.discard();
+  await card.until('idle');
+  button.gone();
   card.leave();
 });
 
