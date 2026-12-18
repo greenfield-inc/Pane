@@ -18,16 +18,11 @@ import { useAnsweringState } from './Answering';
 import { ApprovalFooter, FooterButton, PreviousQuestion } from './ApprovalFooter';
 import { openTabLink } from './approvalLinks';
 import { questionStep } from './approvalRules';
+import { asksQuestions } from './approvalRules';
 import { linkIcon, OLDER_MACHINE_NOTE } from './approvals';
 import type { useReplyUploads } from './ReplyUploads';
 import { useCardVoice, useReplyVoice } from './ReplyVoice';
 import type { useSendAnswer } from './useSendAnswer';
-
-/** Whether its questions are answered one at a time here, its picks and words kept in the same draft as the Session's. */
-export function asksQuestions(item: NotifyItem): boolean {
-  if (item.relay || item.agentPrompt?.inTerminal || item.lease) return false;
-  return item.ui === 'options' || item.ui === 'ask' || item.ui === 'approve';
-}
 
 /** Whether it waits with a reply box to dictate into: not a secret, a permission prompt or a choice-only question. */
 export function dictatesReply(item: NotifyItem): boolean {

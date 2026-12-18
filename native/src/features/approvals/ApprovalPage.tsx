@@ -25,7 +25,7 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom } from './approvalRules';
+import { activityLines, approvalFrom, approvalParts, asksQuestions, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
 import { CLOSE_BOX } from './answerInPlace';
@@ -34,7 +34,7 @@ import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
-import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
+import { ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
 import { useLiveBox, useRecordingQuestion, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
@@ -44,7 +44,7 @@ import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
 import { VoiceReplyBar } from './VoiceReply';
 
-type Part = 'questions' | 'files' | 'explainer' | 'activity';
+type Part = ApprovalPart;
 
 /**
  * One approval: what it needs, then its questions one at a time, the files attached to it, its
@@ -52,12 +52,14 @@ type Part = 'questions' | 'files' | 'explainer' | 'activity';
  * It stays where it is when it is answered, here or elsewhere, until the person goes on.
  * Mount it with a `key` of the item, so each one starts on its questions.
  */
-export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leaveTitle, onRefresh }: {
+export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave, leaveTitle, onRefresh }: {
   item: NotifyItem;
   shared: NotifySharedState;
   walk: ApprovalWalk;
   /** The asking Pane's tabs show beside it (a tablet). */
   beside: boolean;
+  /** The unfolded Duo's thumb buttons pick the part, in place of the toggle under the heading. */
+  rail?: { part: Part; onPart: (part: Part) => void };
   onStep: (stop: ApprovalStop) => void;
   onLeave: () => void;
   /** The footer once nothing is left. */
@@ -68,7 +70,9 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { profile } = useDaemon();
   const now = useClock();
   const reply = useApprovalReply(item);
-  const [part, setPart] = useState<Part>('questions');
+  const [ownPart, setOwnPart] = useState<Part>('questions');
+  const part = rail?.part ?? ownPart;
+  const setPart = rail?.onPart ?? setOwnPart;
   // Opened from the floating button, it shows the question its recording started on.
   const recordingAt = useRecordingQuestion(reply.card);
   const [questionAt, setQuestionAt] = useState(recordingAt ?? 0);
@@ -139,17 +143,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
           </Pressable>
         </View>
       ) : null}
-      <Segments<Part>
-        testIDPrefix="approval-part"
-        selected={part}
-        onSelect={open}
-        items={[
-          { id: 'questions', title: 'Questions', count: asksQuestions(item) ? names.length : 0, counts: names.length === 1 ? 'question' : 'questions' },
-          { id: 'files', title: 'Files', count: item.links?.length, counts: item.links?.length === 1 ? 'file' : 'files' },
-          ...(explainer ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
-          { id: 'activity', title: 'Activity', count: activityLines(item).length, counts: activityLines(item).length === 1 ? 'entry' : 'entries' },
-        ]}
-      />
+      {rail ? null : <Segments<Part> testIDPrefix="approval-part" selected={part} onSelect={open} items={approvalParts(item)} />}
     </>
   );
 

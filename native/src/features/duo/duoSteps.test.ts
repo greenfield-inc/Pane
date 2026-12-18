@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { back, backTarget, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
+import { back, backTarget, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
 
 const chain = (state: DuoState, ...steps: ((state: DuoState) => DuoState)[]) => steps.reduce((current, step) => step(current), state);
 const answer = (state: DuoState) => openApproval(state, 'a1');
@@ -40,8 +40,15 @@ describe('the Duo split (round 6 state diagram)', () => {
     expect(ref.item).toEqual({ kind: 'ref', notifyId: 'a1', file: 'f5' });
     expect(ref.history).toHaveLength(2);
     expect(backTarget(ref)).toBe('approval');
-    // The approval's thumb button is the same step back.
-    expect(openApproval(ref, 'a1')).toMatchObject({ item: { kind: 'approval' }, history: [{ item: null }] });
+    // A part's thumb button is the same step back, onto that part.
+    expect(showPart(ref, 'a1', 'activity')).toMatchObject({ item: { kind: 'approval' }, history: [{ item: null }], part: 'activity' });
+  });
+
+  it('keeps the part picked on the thumb buttons through a file, and starts the next approval on its questions', () => {
+    const files = showPart(answer(DUO_START), 'a1', 'files');
+    expect(chain(files, file('f4'), back).part).toBe('files');
+    expect(openApproval(files, 'a2').part).toBe('questions');
+    expect(back(files).part).toBe('questions');
   });
 
   it('full screen from a file is a step of its own, and ⤡ returns to the same file', () => {

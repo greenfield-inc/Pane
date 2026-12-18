@@ -22,7 +22,7 @@ import { PageSkeleton } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { back, backTarget, dismissApproval, openApproval, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
+import { back, backTarget, dismissApproval, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
 
 /**
@@ -123,6 +123,7 @@ function ApprovalBody({ notifyId }: { notifyId: string }) {
   const shared = useNotifyShared();
   const { profile } = useDaemon();
   const go = useDuo(state => state.go);
+  const part = useDuo(state => state.part);
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
   // The approval beside the chat is on screen: its mic records, and the floating button comes back to it here.
   useHeldVoice(cardOf(profile.id, notifyId));
@@ -131,6 +132,7 @@ function ApprovalBody({ notifyId }: { notifyId: string }) {
     const stop = { id: notifyId, machineKey: profile.id };
     body = (
       <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walkApprovals([], stop, [])} beside={false}
+        rail={{ part, onPart: next => go(state => showPart(state, notifyId, next)) }}
         onStep={next => go(state => openApproval(state, next.id))} onLeave={() => go(back)} leaveTitle="Back to the chat" onRefresh={() => shared.refetch()} />
     );
   } else if (shared.data) {

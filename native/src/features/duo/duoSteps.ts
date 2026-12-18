@@ -1,3 +1,4 @@
+import type { ApprovalPart } from '../approvals/approvalRules';
 import type { FilesSource } from '../sessionFiles/openFile';
 
 /**
@@ -31,9 +32,11 @@ export interface DuoState extends DuoStep {
   peek: boolean;
   /** Which way the last change went, for its motion: forward, back, or one item swapped for another. */
   move: 'push' | 'pop' | 'swap' | null;
+  /** The open approval's part, picked with the thumb buttons: it stays while one of its files is open. */
+  part: ApprovalPart;
 }
 
-export const DUO_START: DuoState = { item: null, full: false, pair: false, history: [], sideHidden: false, autoHidden: false, peek: false, move: null };
+export const DUO_START: DuoState = { item: null, full: false, pair: false, history: [], sideHidden: false, autoHidden: false, peek: false, move: null, part: 'questions' };
 
 const snapshot = ({ item, full, pair }: DuoState): DuoStep => ({ item, full, pair });
 
@@ -63,7 +66,7 @@ export function sameItem(a: DuoItem | null, b: DuoItem | null): boolean {
 
 /** Closes whatever is open beside the chat, all steps at once. */
 function closeAll(state: DuoState): DuoState {
-  return { ...state, ...restoreSide(state), item: null, full: false, pair: false, history: [], move: 'pop' };
+  return { ...state, ...restoreSide(state), item: null, full: false, pair: false, history: [], move: 'pop', part: 'questions' };
 }
 
 /** One step back: the button at the top left of what is open. */
@@ -90,11 +93,16 @@ export function backTarget(state: DuoState): BackTarget {
  */
 export function openApproval(state: DuoState, notifyId: string): DuoState {
   const item: DuoItem = { kind: 'approval', notifyId };
-  if (!state.item) return push(state, { ...hideSide(state), item, full: false, pair: false });
+  if (!state.item) return push(state, { ...hideSide(state), item, full: false, pair: false, part: 'questions' });
   const last = state.history.at(-1);
   if (state.item.kind === 'ref' && last?.item && sameItem(last.item, item)) return back(state);
   if (sameItem(state.item, item)) return { ...state, peek: false, move: null };
-  return { ...state, item, pair: false, peek: false, move: 'swap' };
+  return { ...state, item, pair: false, peek: false, move: 'swap', part: 'questions' };
+}
+
+/** A thumb button for one of an approval's parts: back to the approval (from one of its files) on that part. */
+export function showPart(state: DuoState, notifyId: string, part: ApprovalPart): DuoState {
+  return { ...openApproval(state, notifyId), part };
 }
 
 /** The approval was dismissed: it and its files leave, and what was open before them comes back. */
@@ -148,7 +156,7 @@ export function sideShown(state: DuoState): boolean {
   return !state.sideHidden && state.item === null;
 }
 
-/** The approval an open item belongs to, for the thumb buttons: the approval and each of its files. */
+/** The approval an open item belongs to, for the thumb buttons: its parts. */
 export function itemApproval(item: DuoItem | null): string | undefined {
   return item?.kind === 'approval' || item?.kind === 'ref' ? item.notifyId : undefined;
 }

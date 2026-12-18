@@ -1,13 +1,12 @@
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { useDaemon } from '@/daemon';
+import { approvalParts, type ApprovalPart } from '@/features/approvals/approvalRules';
 import { useNotifyShared } from '@/features/notify/hooks';
-import { approvalFile, fileIcon, fileKey } from '@/features/sessionFiles/sessionFiles';
 import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
-import { itemApproval, openApproval, openRef, sideShown, toggleFull, type DuoState } from './duoSteps';
+import { itemApproval, showPart, sideShown, toggleFull, type DuoState } from './duoSteps';
 import { duoLeave, useDuo, useSessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
@@ -27,13 +26,20 @@ export function sessionViews({ segment, files, waiting, select }: { segment: 'ch
   ];
 }
 
+const PART_ICONS: Record<ApprovalPart, Glyph> = {
+  questions: { ios: 'questionmark.bubble', android: 'help' },
+  files: { ios: 'folder', android: 'folder' },
+  explainer: { ios: 'text.book.closed', android: 'menu_book' },
+  activity: { ios: 'clock.arrow.circlepath', android: 'history' },
+};
+
 /** A badge's count as it fits on a button. */
 export const badgeText = (count: number) => (count > 99 ? '99+' : String(count));
 
 /**
  * The thumb buttons on the right edge, over the status column's width and clear of its clock (HIG,
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's three views
- * (Chat, Files, Approvals) or an open approval's own buttons (the approval and each of its files);
+ * (Chat, Files, Approvals) or an open approval's parts (Questions, Files, Explainer, Activity);
  * at the top, Full screen (which hides the sidebar and nothing else), the ••• menu, and the switcher
  * between the Session's terminals and chats when it has more than one.
  */
@@ -41,7 +47,6 @@ export function ThumbRail({ inset }: { inset: number }) {
   const duo = useDuo();
   const session = useSessionThumbs(state => state.shown);
   const shared = useNotifyShared();
-  const { profile } = useDaemon();
   const { height } = useWindowDimensions();
   const go = duo.go;
   const set = (step: (state: DuoState) => DuoState) => () => go(step);
@@ -51,11 +56,12 @@ export function ThumbRail({ inset }: { inset: number }) {
   const approvalId = itemApproval(duo.item);
   if (approvalId) {
     const item = shared.data?.items.find(candidate => candidate.id === approvalId);
-    const files = (item?.links ?? []).flatMap(link => (item ? approvalFile(item, link, profile.label) ?? [] : []));
-    bottom = [
-      { key: 'approval', label: 'The approval', ios: 'tray', android: 'inbox', on: duo.item?.kind === 'approval', onPress: set(state => openApproval(state, approvalId)) },
-      ...files.map(file => ({ key: fileKey(file), label: file.label, ...fileIcon(file), on: duo.item?.kind === 'ref' && duo.item.file === fileKey(file), onPress: set(state => openRef(state, approvalId, fileKey(file))) })),
-    ];
+    // With one of its files open, Files is the part it came from.
+    const current = duo.item?.kind === 'ref' && !duo.pair ? 'files' : duo.part;
+    bottom = (item ? approvalParts(item) : []).map(part => ({
+      key: part.id, label: part.title, ...PART_ICONS[part.id], on: part.id === current, badge: part.count, counts: `${part.count} ${part.counts}`,
+      onPress: set(state => showPart(state, approvalId, part.id)),
+    }));
   } else if (session && !duo.full) {
     // A file open beside the chat keeps the views, marking the one it came from; picking one closes the file.
     bottom = sessionViews({ ...session, select: segment => {
@@ -107,19 +113,22 @@ function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style
     </>
   );
   return (
-    <Glass testID="duo-thumbs" style={[styles.capsule, style, scrolls ? { height: maxHeight } : null, { shadowColor: colors.shadow }]}>
+    <View testID="duo-thumbs" style={[styles.capsule, style, scrolls ? { height: maxHeight } : null, { shadowColor: colors.shadow }]}>
+      {/* The glass clips what it holds, so it sits behind the buttons: a badge on the top one shows whole. */}
+      <Glass pointerEvents="none" style={styles.glass} />
       {scrolls ? <ScrollView style={styles.scroll} contentContainerStyle={styles.scrolled} showsVerticalScrollIndicator={false}>{buttons}</ScrollView> : buttons}
-    </Glass>
+    </View>
   );
 }
 
 /** The selected view's symbol is the filled one (HIG, Tab bars). */
 export function filled(ios: Glyph['ios']): Glyph['ios'] {
-  return ({ 'bubble.left': 'bubble.left.fill', folder: 'folder.fill', tray: 'tray.fill', 'doc.text': 'doc.text.fill', photo: 'photo.fill' } as Partial<Record<string, Glyph['ios']>>)[ios] ?? ios;
+  return ({ 'bubble.left': 'bubble.left.fill', folder: 'folder.fill', tray: 'tray.fill', 'questionmark.bubble': 'questionmark.bubble.fill', 'text.book.closed': 'text.book.closed.fill' } as Partial<Record<string, Glyph['ios']>>)[ios] ?? ios;
 }
 
 const styles = StyleSheet.create({
   capsule: { position: 'absolute', width: THUMB_CAPSULE, borderRadius: THUMB_CAPSULE / 2, paddingVertical: CAPSULE_PADDING, gap: THUMB_SPACING, alignItems: 'center', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  glass: { ...StyleSheet.absoluteFill, borderRadius: THUMB_CAPSULE / 2 },
   scroll: { alignSelf: 'stretch', flex: 1 },
   // Room for a badge, which sits 3 pt past its button.
   scrolled: { gap: THUMB_SPACING, alignItems: 'center', paddingVertical: 3 },
