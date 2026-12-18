@@ -536,7 +536,10 @@ nothing but the page itself and `data:` URIs; the page's header policy
 (`APPROVAL_PAGE_CSP` in `shared/types/approvalPage.ts`) allows inline scripts and
 styles and nothing from the network. The page can't reach Pane's window, its
 storage or its API, can't open a window or navigate away, and a page that
-hangs runs in its own process. Its own scripts run: a lightbox, tabs or a
+hangs runs in its own process. WebRTC can't leave either (UDP only through the
+session's proxy, which goes nowhere), and `alert()`, `confirm()` and `print()`
+do nothing. Only the person's own clicks count: a click the page's script
+makes opens no link and no viewer. Its own scripts run: a lightbox, tabs or a
 slider work as they would in a browser, and `#` links scroll within the page.
 A link that leaves the page (`http`, `https`, `mailto`) opens as
 Settings › Links says. The web app, whose own policy allows no inline

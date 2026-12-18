@@ -1,10 +1,10 @@
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { WebPreferences } from 'electron';
+import type { WebContents, WebPreferences } from 'electron';
 import { APPROVAL_PAGE_CSP, APPROVAL_PAGE_PARTITION } from '../../../shared/types/approvalPage';
 import {
-  approvalPagePreferences, approvalPageRequestAllowed, approvalPageResponse, confineApprovalPage, isApprovalPageWebview,
-  registerApprovalPage, releaseApprovalPage,
+  APPROVAL_PAGE_PROXY, approvalPagePreferences, approvalPageRequestAllowed, approvalPageResponse, confineApprovalPage, isApprovalPageWebview,
+  registerApprovalPage, releaseApprovalPage, wallOffPageSession,
 } from './approvalPageRules';
 
 describe('approval pages (D-680)', () => {
@@ -63,7 +63,7 @@ describe('approval pages (D-680)', () => {
     approvalPagePreferences(preferences, folder);
     expect(preferences).toMatchObject({
       preload: path.join(folder, 'approvalPagePreload.js'), javascript: true, sandbox: true, contextIsolation: true,
-      nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true,
+      nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true, disableDialogs: true,
     });
     expect(preferences.additionalArguments).toContain('--blink-settings=dnsPrefetchingEnabled=false');
   });
@@ -71,15 +71,36 @@ describe('approval pages (D-680)', () => {
   it('confines the page: no window opens and no navigation leaves it', () => {
     const handlers = new Map<string, (event: { preventDefault: () => void }) => void>();
     let opener: (() => { action: string }) | undefined;
+    let webrtc: string | undefined;
     confineApprovalPage({
       on(name, handler) { handlers.set(name, handler); },
       setWindowOpenHandler(handler) { opener = handler; },
+      setWebRTCIPHandlingPolicy(policy) { webrtc = policy; },
     });
+    // WebRTC's own sockets bypass the policy and the request filter: UDP only through the (dead) proxy.
+    expect(webrtc).toBe('disable_non_proxied_udp');
     expect(opener?.()).toEqual({ action: 'deny' });
     for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
       const preventDefault = vi.fn();
       handlers.get(name)?.({ preventDefault });
       expect(preventDefault, name).toHaveBeenCalled();
     }
+  });
+
+  it('walls the session off: every permission refused, and a proxy that goes nowhere (WebRTC over TCP)', async () => {
+    let proxy: typeof APPROVAL_PAGE_PROXY | undefined;
+    let request: ((contents: WebContents, permission: string, callback: (granted: boolean) => void) => void) | undefined;
+    let check: (() => boolean) | undefined;
+    await wallOffPageSession({
+      setProxy: async (config) => { proxy = config; },
+      setPermissionRequestHandler(handler) { request = handler; },
+      setPermissionCheckHandler(handler) { check = handler; },
+    });
+    expect(proxy).toEqual({ proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '' });
+    const granted = vi.fn();
+    // SAFETY: the handler never reads the contents asking; any value stands in for it.
+    request?.({} as WebContents, 'media', granted);
+    expect(granted).toHaveBeenCalledWith(false);
+    expect(check?.()).toBe(false);
   });
 });

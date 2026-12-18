@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type { WebPreferences } from 'electron';
+import type { WebContents, WebPreferences } from 'electron';
 import { APPROVAL_PAGE_CSP, APPROVAL_PAGE_PARTITION, APPROVAL_PAGE_SCHEME } from '../../../shared/types/approvalPage';
 
 /**
@@ -11,6 +11,30 @@ import { APPROVAL_PAGE_CSP, APPROVAL_PAGE_PARTITION, APPROVAL_PAGE_SCHEME } from
  * an isolated world, and may not navigate anywhere or open windows.
  * This file is the rules, with nothing of Electron's at run time; approvalPageSession.ts applies them.
  */
+
+/**
+ * The page session's proxy: a closed port on loopback, so anything that would leave through the
+ * network stack (WebRTC's TURN over TCP, say) fails there. The page's own requests never reach it:
+ * the scheme handler answers them in process, and data: URLs are never fetched.
+ */
+export const APPROVAL_PAGE_PROXY = { proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '' };
+
+/** The parts of the pages' session wallOffPageSession sets up. */
+export interface WalledSession {
+  setProxy(config: typeof APPROVAL_PAGE_PROXY): Promise<void>;
+  setPermissionRequestHandler(handler: (contents: WebContents, permission: string, callback: (granted: boolean) => void) => void): void;
+  setPermissionCheckHandler(handler: () => boolean): void;
+}
+
+/**
+ * Walls the pages' session off: no permission of any kind (camera, microphone, notifications,
+ * clipboard reads) and a proxy that goes nowhere. Answers once the proxy is in place.
+ */
+export function wallOffPageSession(pages: WalledSession): Promise<void> {
+  pages.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  pages.setPermissionCheckHandler(() => false);
+  return pages.setProxy(APPROVAL_PAGE_PROXY);
+}
 
 /** Pages a window keeps registered at once: the oldest is let go past this (a page shown is already loaded). */
 const MAX_PAGES = 48;
@@ -89,6 +113,8 @@ export function approvalPagePreferences(webPreferences: WebPreferences, preloadD
   webPreferences.webSecurity = true;
   webPreferences.allowRunningInsecureContent = false;
   webPreferences.navigateOnDragDrop = false;
+  // alert(), confirm() and print() from a page would be native dialogs over Pane's window.
+  webPreferences.disableDialogs = true;
   webPreferences.additionalArguments = [...(webPreferences.additionalArguments ?? []), NO_DNS_PREFETCH];
 }
 
@@ -99,10 +125,14 @@ export function approvalPagePreferences(webPreferences: WebPreferences, preloadD
 export interface ConfinedContents {
   setWindowOpenHandler(handler: () => { action: 'deny' }): void;
   on(event: 'will-navigate' | 'will-frame-navigate' | 'will-redirect', listener: (event: { preventDefault(): void }) => void): void;
+  setWebRTCIPHandlingPolicy(policy: 'disable_non_proxied_udp'): void;
 }
 
 export function confineApprovalPage(contents: ConfinedContents): void {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // WebRTC opens its own sockets (STUN over UDP, TURN over TCP), which neither the page's policy nor
+  // the request filter sees. UDP only through the proxy, and the proxy goes nowhere (APPROVAL_PAGE_PROXY).
+  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   contents.on('will-navigate', event => event.preventDefault());
   contents.on('will-frame-navigate', (event) => {
     // A fragment link on the page itself is a same-document navigation and never comes here.

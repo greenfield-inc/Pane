@@ -1,6 +1,8 @@
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import dgram from 'node:dgram';
+import net from 'node:net';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -60,7 +62,7 @@ function png(width: number, height: number, rgb: [number, number, number], noise
 }
 
 /** The Explainer: a script lightbox, a CSS :target lightbox, a # link, plain screenshots, one too big to send as it is, and a probe. */
-function pages(folder: string) {
+function pages(folder: string, webrtc: { udp: number; tcp: number }) {
   write(path.join(folder, 'shots/a.png'), png(640, 360, [26, 127, 55]));
   write(path.join(folder, 'shots/thumb.png'), png(320, 180, [9, 105, 218]));
   write(path.join(folder, 'shots/js.png'), png(320, 180, [200, 80, 20]));
@@ -93,6 +95,13 @@ probe.top = window.top === window && window.parent === window && window.opener =
 try { probe.storage = String(localStorage.length) + ' ' + location.origin.startsWith('pane-page://'); } catch (error) { probe.storage = 'blocked'; }
 try { probe.cookie = document.cookie; } catch (error) { probe.cookie = 'blocked'; }
 probe.electron = typeof require + ' ' + typeof process + ' ' + typeof window.electronAPI;
+// WebRTC's own sockets (STUN over UDP, TURN over TCP) to listeners the test holds: none may get a byte.
+try {
+  const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${webrtc.udp}' }, { urls: 'turn:127.0.0.1:${webrtc.tcp}?transport=tcp', username: 'u', credential: 'p' }] });
+  peer.createDataChannel('x');
+  peer.createOffer().then(offer => peer.setLocalDescription(offer));
+  probe.webrtc = 'tried';
+} catch (error) { probe.webrtc = 'blocked'; }
 fetch('https://example.com/').then(() => { probe.fetch = 'reached'; }, () => { probe.fetch = 'blocked'; })
   .finally(() => { document.getElementById('probe').textContent = JSON.stringify(probe); });
 </script>
@@ -146,7 +155,16 @@ test('another machine\'s approval: its pages run walled off, and every image ope
   test.setTimeout(6 * 60_000);
   const a = isolatedPane('viewer-a', { PANE_DISABLE_TAILSCALE: '1' });
   const b = isolatedPane('viewer-b', { PANE_DISABLE_TAILSCALE: '1' });
-  const files = pages(path.join(a.root, 'review'));
+  // Listeners a page's WebRTC would reach if the wall let it (check of #2146).
+  const reached: string[] = [];
+  const udp = dgram.createSocket('udp4');
+  udp.on('message', () => reached.push('udp'));
+  await new Promise<void>(resolve => udp.bind(0, '127.0.0.1', resolve));
+  const tcp = net.createServer(socket => { reached.push('tcp'); socket.destroy(); });
+  await new Promise<void>(resolve => tcp.listen(0, '127.0.0.1', resolve));
+  // SAFETY: a server listening on a TCP port answers its AddressInfo.
+  const tcpAddress = tcp.address() as net.AddressInfo;
+  const files = pages(path.join(a.root, 'review'), { udp: udp.address().port, tcp: tcpAddress.port });
   const code = connectionCode(a);
   const waiting: ChildProcess[] = [];
   const A = await launchIsolated(a, baseURL);
@@ -170,7 +188,10 @@ test('another machine\'s approval: its pages run walled off, and every image ope
       const first = await pageState(B.app);
       expect(first.title).toBe('script ran');
       expect(first.href).toMatch(/^pane-page:\/\/[0-9a-f-]+\/$/u);
-      expect(JSON.parse(first.probe)).toEqual({ top: true, storage: '0 true', cookie: '', electron: 'undefined undefined undefined', fetch: 'blocked' });
+      expect(JSON.parse(first.probe)).toEqual({ top: true, storage: '0 true', cookie: '', electron: 'undefined undefined undefined', webrtc: 'tried', fetch: 'blocked' });
+      // ICE gathering has had its time: no STUN packet, no TURN connection left the page.
+      await B.page.waitForTimeout(3_000);
+      expect(reached).toEqual([]);
       await expect(B.page.getByTestId('approval-summary')).toContainText('walled off, no network');
       await shot(B.page, 'b-explainer');
 
@@ -254,6 +275,8 @@ test('another machine\'s approval: its pages run walled off, and every image ope
       .every(contents => contents.session.getStoragePath() === null))).toBe(true);
   } finally {
     for (const child of waiting) child.kill();
+    udp.close();
+    tcp.close();
     await A.app.close();
   }
 });
