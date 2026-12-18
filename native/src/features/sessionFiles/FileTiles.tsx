@@ -12,7 +12,7 @@ import type { IconProps } from '@/ui/Icon';
 import { WebView } from '@/ui/WebView';
 
 import { useFilePreview } from './hooks';
-import { factsLine, fileFacts, fileIcon, isFarLocalPage, isGitHubPageRoute, previewsLive, type FileFacts } from './sessionFiles';
+import { factsLine, fileFacts, fileIcon, isFarLocalPage, type FileFacts } from './sessionFiles';
 
 type Glyph = Pick<IconProps, 'ios' | 'android'>;
 
@@ -92,12 +92,10 @@ function useLivePage(wants: boolean) {
 /** Only the page's own addresses load in a tile: nothing it does opens another app. */
 const stayInTile = ({ url }: { url: string }) => /^(?:https?|about|data|blob):/iu.test(url);
 /**
- * On Android a tile's page runs no script and goes nowhere but a GitHub pull request or issue page, so nothing in it
- * can start a download. (The library lets a navigation through when the app is too busy to answer in time; with
- * scripts off, a server redirect is the only navigation left.)
+ * Android's web view saves anything that answers as a download to the phone's Downloads, with the person's cookies,
+ * and only native code can stop it, so there a link's tile keeps its icon until the page is opened.
  */
-const stayOnGitHubPage = ({ url }: { url: string }) => isGitHubPageRoute(url);
-const ANDROID = Platform.OS === 'android';
+const PREVIEWS_PAGES = Platform.OS !== 'android';
 
 /**
  * A web page or pull request's top: the page itself, loaded as the viewer loads it and shrunk, once its tile has
@@ -108,15 +106,16 @@ const ANDROID = Platform.OS === 'android';
 function PagePicture({ file, iconSize }: { file: SessionFile; iconSize: number }) {
   const { colors } = useTheme();
   const url = file.url ?? '';
-  const page = browserPage(isFarLocalPage(file) || !previewsLive(url, Platform.OS) ? '' : url, usePorts(), 'autopilot');
+  const page = browserPage(isFarLocalPage(file) ? '' : url, usePorts(), 'autopilot');
   const src = page.kind === 'web' ? page.src : null;
-  const { ref, live } = useLivePage(src !== null);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   // Kept by address, so another link in the same place starts again from its icon.
   const [load, setLoad] = useState<{ src: string; state: 'drawn' | 'failed' } | null>(null);
+  const state = load && load.src === src ? load.state : 'loading';
+  // A page that failed takes no place among the live ones.
+  const { ref, live } = useLivePage(src !== null && state !== 'failed');
   // A drawn page that was let go loads again from its icon; a failed one stays failed.
   if (!live && load?.state === 'drawn') setLoad(null);
-  const state = load && load.src === src ? load.state : 'loading';
   const scale = box ? box.width / PAGE_WIDTH : 0;
   return (
     <View ref={ref} style={[StyleSheet.absoluteFill, styles.center]} onLayout={({ nativeEvent: { layout } }) => setBox(box?.width === layout.width && box.height === layout.height ? box : { width: layout.width, height: layout.height })}>
@@ -127,8 +126,7 @@ function PagePicture({ file, iconSize }: { file: SessionFile; iconSize: number }
             key={src}
             source={{ uri: src }}
             originWhitelist={['*']}
-            onShouldStartLoadWithRequest={ANDROID ? stayOnGitHubPage : stayInTile}
-            javaScriptEnabled={!ANDROID}
+            onShouldStartLoadWithRequest={stayInTile}
             setSupportMultipleWindows={false}
             scrollEnabled={false}
             mediaPlaybackRequiresUserAction
@@ -157,7 +155,7 @@ export function Tile({ title, facts, icon, file, label, onPress, testID }: {
   const { colors } = useTheme();
   const large = useLargeText();
   let picture;
-  if (file?.url) picture = <PagePicture file={file} iconSize={30} />;
+  if (file?.url) picture = PREVIEWS_PAGES ? <PagePicture file={file} iconSize={30} /> : <Icon {...fileIcon(file)} size={30} color={colors.textSecondary} />;
   else if (file) picture = <FilePicture file={file} iconSize={30} />;
   else picture = <Icon {...icon} size={30} color={colors.textSecondary} />;
   return (
