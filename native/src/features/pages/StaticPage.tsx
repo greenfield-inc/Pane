@@ -150,7 +150,7 @@ export function UrlDoc({ url, offline = false }: { url: string; offline?: boolea
 }
 
 function UrlDocBody({ url, page }: { url: string; page: ReturnType<typeof browserPage> }) {
-  if (page.kind === 'web') return <UrlDocPage src={page.src} />;
+  if (page.kind === 'web') return <UrlDocPage key={page.src} src={page.src} />;
   if (page.kind === 'loading') return null;
   let message = 'The phone can’t load this page here.';
   if (page.kind === 'refused') message = `Nothing is listening on port ${page.port} on the computer right now.`;
