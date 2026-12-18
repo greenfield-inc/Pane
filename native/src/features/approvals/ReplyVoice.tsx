@@ -35,7 +35,8 @@ interface ReplyVoice {
   /** Ends the recording and, once its words are in, calls `sender`: the Send that was pressed, only while it is still drawn. */
   finishAndSend: (sender: () => void) => void;
   /** How many approvals on screen show each card (`useHeldVoice`). */
-  holds: Map<string, number>;
+  holds: ReadonlyMap<string, number>;
+  showHold: (card: string, by: 1 | -1) => void;
   /** How many answer boxes on screen dock each box's round button (`useRecordingDock`). */
   onScreen: ReadonlyMap<string, number>;
   showOnScreen: (name: string, by: 1 | -1) => void;
@@ -69,6 +70,14 @@ const Context = createContext<ReplyVoice | null>(null);
 /** Long enough to read why a Send didn't go. */
 const UNSENT_MS = 5000;
 const nameOf = ({ card, box }: LandingPlace) => `${card}/${box}`;
+/** `counts` with `key`'s count moved by `by`, and the key gone at zero. */
+function counted(counts: ReadonlyMap<string, number>, key: string, by: 1 | -1): ReadonlyMap<string, number> {
+  const next = new Map(counts);
+  const count = (next.get(key) ?? 0) + by;
+  if (count > 0) next.set(key, count);
+  else next.delete(key);
+  return next;
+}
 /** The approval, once it no longer waits for an answer: answered here or elsewhere, closed, or expired. */
 const settledItem = (item: NotifyItem | undefined): NotifyItem | null => (item && item.state !== 'waiting' ? item : null);
 
@@ -90,7 +99,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [target, setTarget] = useState<Target | null>(null);
   const itemOf = useItemOfCard();
   const [senders] = useState(() => new Map<string, (() => void)[]>());
-  const [holds] = useState(() => new Map<string, number>());
+  const [holds, setHolds] = useState<ReadonlyMap<string, number>>(new Map());
   const [added, setAdded] = useState<ReadonlyMap<string, Added>>(new Map());
   const [opening, setOpening] = useState<ReplyVoice['opening']>(null);
   /** What waits for the recording to end (`afterWords`, `wordsFirst`), given its words. */
@@ -112,13 +121,8 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const [exits] = useState(() => new Map<string, () => void>());
   const [anchors, setAnchors] = useState<ReadonlyMap<string, Anchor>>(new Map());
   // Kept for the provider's life, so the effects that call them run only when what they show changes.
-  const [showOnScreen] = useState(() => (name: string, by: 1 | -1) => setOnScreen(before => {
-    const next = new Map(before);
-    const count = (next.get(name) ?? 0) + by;
-    if (count > 0) next.set(name, count);
-    else next.delete(name);
-    return next;
-  }));
+  const [showOnScreen] = useState(() => (name: string, by: 1 | -1) => setOnScreen(before => counted(before, name, by)));
+  const [showHold] = useState(() => (card: string, by: 1 | -1) => setHolds(before => counted(before, card, by)));
   const [setAnchor] = useState(() => (name: string, anchor: Anchor) => setAnchors(before => {
     const last = before.get(name);
     return last && last.x === anchor.x && last.y === anchor.y && last.width === anchor.width && last.height === anchor.height && last.boxTop === anchor.boxTop ? before : new Map(before).set(name, anchor);
@@ -221,7 +225,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   };
   return (
     <Context value={{
-      voice: shared, target, take, senders, finishAndSend, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor, bars, showBar, footers, showFooter, dockPress, exits,
+      voice: shared, target, take, senders, finishAndSend, holds, showHold, added, opening, onScreen, anchors, showOnScreen, setAnchor, bars, showBar, footers, showFooter, dockPress, exits,
       finishAway,
       openReply: (card, at, box) => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: box ?? added.get(card)?.box ?? 'reply', at })),
       afterWords: then => {
@@ -315,17 +319,13 @@ function useInView(): boolean {
  * recording opens its reply box in place (`useBackToRecording`).
  */
 export function useHeldVoice(card: string): void {
-  const { holds } = useVoiceContext();
+  const { showHold } = useVoiceContext();
   const shown = useInView();
   useEffect(() => {
     if (!shown) return undefined;
-    holds.set(card, (holds.get(card) ?? 0) + 1);
-    return () => {
-      const left = (holds.get(card) ?? 1) - 1;
-      if (left > 0) holds.set(card, left);
-      else holds.delete(card);
-    };
-  }, [card, holds, shown]);
+    showHold(card, 1);
+    return () => showHold(card, -1);
+  }, [card, showHold, shown]);
 }
 
 /**

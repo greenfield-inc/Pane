@@ -294,6 +294,7 @@ it('goes back from the floating button to the question the recording started on,
   expect(opened).toEqual(['reply', 1]);
   // On another screen: the caller opens the approval.
   react.unmount(page);
+  card.now;
   expect(button.now?.back()).toBe(false);
   button.now?.discard();
   await card.until('idle');
@@ -480,6 +481,7 @@ it('starts a recording only for the approval on screen, not one parked beside it
   // Back on screen, the same mic records.
   shown = reply().card;
   showScreen();
+  card.now;
   parked().toggle();
   await card.until('listening');
   parked().cancel();
