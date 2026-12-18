@@ -123,7 +123,6 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     const last = before.get(name);
     return last && last.x === anchor.x && last.y === anchor.y && last.width === anchor.width && last.height === anchor.height && last.boxTop === anchor.boxTop ? before : new Map(before).set(name, anchor);
   }));
-  // A reply is dictated while its approval and files are read in silence, so only the 15-minute limit ends it on its own.
   /** Words read again (Retry, Undo) go where their recording was for, and say so when its box is away. */
   const landAgain = useEffectEvent((place: LandingPlace, words: string) => {
     const item = itemOf(place.card);
@@ -153,6 +152,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     const place: LandingPlace = { card: target.card, box: target.box };
     showToast({ message: 'Recording discarded.', action: { label: 'Undo', onPress: () => readAgain(place, again) } });
   });
+  // A reply is dictated while its approval and files are read in silence, so only the 15-minute limit ends it on its own.
   const voice = useVoiceDictation((words, send) => {
     if (!target) return;
     const asOf = send ? pressed.current : null;
