@@ -7,11 +7,13 @@ import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import type { ApprovalWalk } from './approvalWalk';
+import { useFooterBar } from './ReplyVoice';
 import { useGuardedPress } from './tapGuard';
 
 /** The bar under an approval that holds its one main button. */
 export function ApprovalFooter({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
+  useFooterBar();
   return <RowTouch style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>{children}</RowTouch>;
 }
 

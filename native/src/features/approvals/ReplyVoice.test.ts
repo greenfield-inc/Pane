@@ -5,7 +5,8 @@ import type { NotifyItem } from '@shared/types/notify';
 import { miniReact as react } from '@/testing/miniReact';
 
 
-const phone = vi.hoisted((): { granted: boolean; heard: string; broken: boolean; item: unknown; said: string[]; appState: string; appListeners: ((state: string) => void)[]; level: number } => ({ granted: true, heard: 'hello', broken: false, item: undefined, said: [], appState: 'active', appListeners: [], level: 0 }));
+interface Said { message: string; tone?: string; action?: { label: string; onPress: () => void } }
+const phone = vi.hoisted((): { granted: boolean; heard: string; broken: boolean; item: unknown; said: string[]; toasts: Said[]; copied: string[]; appState: string; appListeners: ((state: string) => void)[]; level: number } => ({ granted: true, heard: 'hello', broken: false, item: undefined, said: [], toasts: [], copied: [], appState: 'active', appListeners: [], level: 0 }));
 
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
 vi.mock('react-native', () => ({
@@ -16,6 +17,7 @@ vi.mock('react-native', () => ({
   },
 }));
 vi.mock('expo-audio', () => ({ requestRecordingPermissionsAsync: () => Promise.resolve({ granted: phone.granted }), setAudioModeAsync: () => Promise.resolve() }));
+vi.mock('expo-clipboard', () => ({ setStringAsync: (text: string) => Promise.resolve(void phone.copied.push(text)) }));
 vi.mock('expo-haptics', () => ({ notificationAsync: () => Promise.resolve(), NotificationFeedbackType: {} }));
 vi.mock('@/features/voice/VoiceAudio', () => ({ VoiceAudio: 'VoiceAudio' }));
 vi.mock('@/features/voice/dictationPreferences', async () => {
@@ -31,11 +33,17 @@ vi.mock('@/daemon', () => ({
   invokeChannel: () => phone.broken ? Promise.reject(new Error('The host could not read the recording.')) : Promise.resolve({ text: phone.heard }),
 }));
 vi.mock('@/features/hosts/hostSettings', () => ({ useAffordances: () => ({ data: { voiceTranscription: { availableModes: ['recorded'], defaultMode: 'recorded' } } }) }));
-vi.mock('@/ui/toast', () => ({ showToast: ({ message }: { message: string }) => void phone.said.push(message) }));
+vi.mock('@/ui/toast', async original => ({
+  ...await original<typeof import('@/ui/toast')>(),
+  showToast: (toast: Said) => { phone.said.push(toast.message); phone.toasts.push(toast); return phone.toasts.length; },
+}));
 vi.mock('../notify/hooks', async () => {
   const { itemOfCard } = await import('../notify/replyDrafts');
   // SAFETY: every test puts the approval it shows here.
-  return { useItemOfCard: () => (card: string) => itemOfCard('host-1', card, [phone.item as NotifyItem]) };
+  return {
+    useItemOfCard: () => (card: string) => itemOfCard('host-1', card, [phone.item as NotifyItem]),
+    useCardItem: (card: string | null) => (card === null ? undefined : itemOfCard('host-1', card, [phone.item as NotifyItem])),
+  };
 });
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
@@ -43,7 +51,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
 
-const { ReplyVoiceProvider, useAfterWords, useApprovalVoice, useCardVoice, useHeldVoice, useOpenReply, useRecordingBar, useRecordingDock, useReplyOpening, useReplyRecording, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
+const { ReplyVoiceProvider, useAfterWords, useApprovalVoice, useCardVoice, useHeldVoice, useOpenReply, usePicksWithWords, useRecordingBar, useRecordingDock, useReplyOpening, useReplyRecording, useReplyVoice, useWordsAdded, useWordsFirst } = await import('./ReplyVoice');
 const { draftOf, setBoxText, useApprovalReply } = await import('../notify/replyDrafts');
 
 let count = 0;
@@ -91,7 +99,7 @@ function mount(box = 'reply', key = reply().card) {
 
 beforeEach(() => {
   item = { id: `q-${++count}`, ui: 'approve', title: 'Run the migration?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
-  Object.assign(phone, { granted: true, heard: 'hello', broken: false, item, said: [], appState: 'active' });
+  Object.assign(phone, { granted: true, heard: 'hello', broken: false, item, said: [], toasts: [], copied: [], appState: 'active' });
   vi.stubGlobal('fetch', () => Promise.resolve({ blob: () => Promise.resolve({}) }));
   vi.stubGlobal('FileReader', class {
     result = 'data:audio/x-m4a;base64,AAAA';
@@ -289,6 +297,7 @@ it('goes back from the floating button to the question the recording started on,
   expect(opened).toEqual(['reply', 1]);
   // On another screen: the caller opens the approval.
   react.unmount(page);
+  card.now;
   expect(button.now?.back()).toBe(false);
   button.now?.discard();
   await card.until('idle');
@@ -383,7 +392,8 @@ it.each([['kept', 'hello'], ['thrown away', '']] as const)('stops a recording fr
     await card.until('idle');
     expect(draftOf(reply().card).text, how).toBe(heard);
     expect(control().added !== null, how).toBe(how === 'kept');
-    expect(phone.said, how).toEqual([]);
+    // Only a recording thrown away says so, with Undo.
+    expect(phone.said, how).toEqual(how === 'kept' ? [] : ['Recording discarded.']);
     react.unmount(bar);
     react.unmount(page);
     card.leave();
@@ -474,11 +484,169 @@ it('starts a recording only for the approval on screen, not one parked beside it
   // Back on screen, the same mic records.
   shown = reply().card;
   showScreen();
+  card.now;
   parked().toggle();
   await card.until('listening');
   parked().cancel();
   await card.until('idle');
   react.unmount(bar);
   react.unmount(screen);
+  card.leave();
+});
+
+/** The toast that says `message`, to press its button. */
+const toastSaying = (message: string) => phone.toasts.find(toast => toast.message === message);
+
+it('ends a recording whose approval is answered elsewhere, and keeps its words to copy instead of in an answer that can’t go', async () => {
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  // Answered on the computer, by Autopilot or on another phone.
+  phone.item = item = { ...item, state: 'answered' };
+  await card.until('idle');
+  expect(draftOf(reply().card).text).toBe('');
+  const kept = '“Run the migration?” was already answered, so your words weren’t sent: “hello”';
+  expect(phone.said).toEqual([kept]);
+  toastSaying(kept)?.action?.onPress();
+  expect(phone.copied).toEqual(['hello']);
+  card.leave();
+});
+
+it('sends a one-tap answer on the recording’s approval with its words, once they are in', async () => {
+  const card = mount('reply');
+  setBoxText(reply().card, 'reply', 'Typed first.');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const sent: [string[], string][] = [];
+  const row = react.create();
+  const tap = (key: string) => react.render(row, () => usePicksWithWords(key, (picks, text) => void sent.push([picks, text])));
+  // Another approval's Approve goes at once, and the recording carries on.
+  tap('approval/host-1/q-other')(['Approve']);
+  expect(sent).toEqual([[['Approve'], '']]);
+  expect(card.now.card.phase).toBe('listening');
+  // This one's waits for the words, then sends them with its pick.
+  tap(reply().card)(['Approve']);
+  expect(sent).toHaveLength(1);
+  await card.until('idle');
+  expect(sent[1]).toEqual([['Approve'], 'Typed first. hello']);
+  react.unmount(row);
+  card.leave();
+});
+
+it('closes with the words of a recording into the approval as the reason', async () => {
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  const reasons: string[] = [];
+  const trash = react.create();
+  react.render(trash, () => useWordsFirst())(reply().card, words => void reasons.push(words));
+  expect(reasons).toEqual([]);
+  await card.until('idle');
+  expect(reasons).toEqual(['hello']);
+  react.unmount(trash);
+  card.leave();
+});
+
+it('says a transcription failed away from its box, where the person is, and Retry reads the kept clip again', async () => {
+  phone.broken = true;
+  const card = mount('reply');
+  const button = floating();
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  button.now?.stop();
+  await card.until('idle');
+  const failed = 'Couldn’t read your reply to “Run the migration?”. Could not reach the host to transcribe the recording.';
+  expect(phone.toasts).toEqual([expect.objectContaining({ message: failed, tone: 'danger', action: expect.objectContaining({ label: 'Retry' }) })]);
+  phone.broken = false;
+  toastSaying(failed)?.action?.onPress();
+  await vi.waitFor(() => expect(draftOf(reply().card).text).toBe('hello'));
+  expect(phone.said.at(-1)).toBe('Added to your reply on “Run the migration?”. Not sent.');
+  button.gone();
+  card.leave();
+});
+
+it('leaves a failure in view of its box to the box, with no toast', async () => {
+  phone.broken = true;
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.now.box?.finish();
+  await card.until('idle');
+  expect(card.now.box?.error).toBe('Could not reach the host to transcribe the recording.');
+  expect(phone.toasts).toEqual([]);
+  card.leave();
+});
+
+it('offers Undo for a discarded recording, which puts its words back in the reply', async () => {
+  const card = mount('reply');
+  setBoxText(reply().card, 'reply', 'older');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.now.box?.cancel();
+  await card.until('idle');
+  expect(draftOf(reply().card).text).toBe('older');
+  toastSaying('Recording discarded.')?.action?.onPress();
+  await vi.waitFor(() => expect(draftOf(reply().card).text).toBe('older hello'));
+  card.leave();
+});
+
+it('holds an answer that waited for words that could not be read, and sends it only once Retry reads them', async () => {
+  phone.broken = true;
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const sent: [string, string][] = [];
+  const row = react.create();
+  react.render(row, () => useWordsFirst())(reply().card, (words, box) => void sent.push([words, box]));
+  await card.until('idle');
+  expect(sent).toEqual([]);
+  const failed = 'Couldn’t read your reply to “Run the migration?”. Could not reach the host to transcribe the recording. Nothing was sent: Retry reads it again, then sends.';
+  expect(phone.toasts).toEqual([expect.objectContaining({ message: failed, tone: 'danger', keep: true, action: expect.objectContaining({ label: 'Retry' }) })]);
+  phone.broken = false;
+  toastSaying(failed)?.action?.onPress();
+  await vi.waitFor(() => expect(sent).toEqual([['hello', 'reply']]));
+  expect(draftOf(reply().card).text).toBe('hello');
+  react.unmount(row);
+  card.leave();
+});
+
+it('drops a close that waited for the words once it is withdrawn, as Cancel does', async () => {
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  const closed: string[] = [];
+  const form = react.create();
+  const withdraw = react.render(form, () => useWordsFirst())(reply().card, words => void closed.push(words));
+  withdraw();
+  await card.until('idle');
+  expect(closed).toEqual([]);
+  // The words still land in the reply they were dictated into.
+  expect(draftOf(reply().card).text).toBe('hello');
+  react.unmount(form);
+  card.leave();
+});
+
+it('never sends a close taken back after its words failed, even once Retry reads them', async () => {
+  phone.broken = true;
+  const card = mount('reply');
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const closed: string[] = [];
+  const form = react.create();
+  const withdraw = react.render(form, () => useWordsFirst())(reply().card, words => void closed.push(words));
+  await card.until('idle');
+  // Cancel after the failure, while its toast still offers Retry.
+  withdraw();
+  phone.broken = false;
+  phone.toasts.find(toast => toast.action?.label === 'Retry')?.action?.onPress();
+  // Retry still brings the words back into the reply; the close stays taken back.
+  await vi.waitFor(() => expect(draftOf(reply().card).text).toBe('hello'));
+  expect(closed).toEqual([]);
+  react.unmount(form);
   card.leave();
 });

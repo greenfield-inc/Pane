@@ -17,6 +17,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { doneDetail, rowAnswers, rowCommand } from './approvalRules';
 import { questionSubtitle } from './approvals';
+import { usePicksWithWords } from './ReplyVoice';
 import { useGuardedPress } from './tapGuard';
 import { useSendAnswer } from './useSendAnswer';
 
@@ -47,7 +48,9 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
   onArchive?: () => void;
 }) {
   const { colors } = useTheme();
-  const answer = useSendAnswer(item, useApprovalReply(item), machine);
+  const reply = useApprovalReply(item);
+  const answer = useSendAnswer(item, reply, machine);
+  const sendPicks = usePicksWithWords(reply.card, answer.sendPicks);
   const status = replyStateLine(item);
   const tones: Record<ReplyTone, string> = { success: colors.success, warning: colors.warning, accent: colors.accentText, muted: colors.textSecondary };
   const offered = rowAnswers(item);
@@ -70,7 +73,7 @@ export function WaitingApprovalRow({ item, at, fresh, origin, machineName, machi
             {offered.kind === 'open'
               ? <Chip testID={`${row.testID}-open`} title={offered.title} spoken={`${offered.title}, ${item.title}`} opens onPress={row.onPress} />
               : offered.answers.map(({ label, recommended, opens }, index) => (
-                <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : answer.sendPicks([label]))} />
+                <Chip key={label} testID={`${row.testID}-answer-${index}`} title={label} spoken={[label, recommended && 'recommended', item.title].filter(Boolean).join(', ')} go={recommended} opens={opens} disabled={answer.busy} onPress={() => (opens ? row.onPress() : sendPicks([label]))} />
               ))}
           </View>
         </View>

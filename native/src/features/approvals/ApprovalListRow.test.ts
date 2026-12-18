@@ -14,6 +14,7 @@ vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
 vi.mock('@/features/notify/replyDrafts', () => ({ useApprovalReply: () => ({}) }));
 vi.mock('@/features/panes/SwipeRow', () => ({ SwipeRow: 'SwipeRow', useRowMenu: () => ({}), useSwipeRowAccessibility: () => ({}) }));
+vi.mock('./ReplyVoice', () => ({ usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, '') }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: false, sendPicks: () => undefined, undo: () => undefined }) }));
 
 const { WaitingApprovalRow } = await import('./ApprovalListRow');

@@ -9,6 +9,8 @@ import { dictationPreview } from '@shared/voice/dictationMic';
 import { useDaemon } from '@/daemon';
 import { useAutocorrectInputProps } from '@/features/composer/autocorrectPreference';
 import { isDemoProfile } from '@/features/demo/demoHost';
+import { DUO_MOTION } from '@/features/duo/duoLayout';
+import { useDuo } from '@/features/duo/duoStore';
 import { explainDemoLimit } from '@/features/demo/explainDemoLimit';
 import { setBoxText, useApprovalReply } from '@/features/notify/replyDrafts';
 import { AttachSheet } from '@/features/upload/AttachSheet';
@@ -56,6 +58,12 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
     const hidden = Keyboard.addListener('keyboardDidHide', moved);
     return () => { shown.remove(); hidden.remove(); clearTimeout(settle); };
   }, []);
+  // The Duo's panel glides to and from full screen, or aside for a file, without laying this box out again: measured where it lands.
+  const duoPlace = useDuo(state => `${state.full}/${state.pair !== null}`);
+  useEffect(() => {
+    const landed = setTimeout(() => remeasure(), DUO_MOTION.duration + 40);
+    return () => clearTimeout(landed);
+  }, [duoPlace]);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const uploads = useReplyUploads(reply.card, item.source.paneId);

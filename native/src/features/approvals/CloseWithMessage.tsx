@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { create } from 'zustand';
 
@@ -11,7 +11,7 @@ import { canClose } from '@shared/approvalReceipts';
 import { useDaemon } from '@/daemon';
 import { useNotifyCommand } from '@/features/notify/hooks';
 import { Notice } from '@/features/panes/PaneKit';
-import { draftOf, setBoxText, useApprovalReply } from '@/features/notify/replyDrafts';
+import { cardOf, draftOf, setBoxText, useApprovalReply } from '@/features/notify/replyDrafts';
 import { useTheme } from '@/theme';
 import { Button, Icon, pressedOpacity, showActionMenu, Text } from '@/ui';
 
@@ -19,7 +19,7 @@ import { CLOSE_BOX } from './answerInPlace';
 import { useAnsweringState } from './Answering';
 import { useArchiveHold } from './ArchiveUndo';
 import { dismissWithUndo } from './archiveHold';
-import { useCardVoice } from './ReplyVoice';
+import { useCardVoice, useLiveBox, useWordsFirst } from './ReplyVoice';
 
 /** Where a close with a message was started: a Session's card, or the approval's own page. */
 type ClosingWhere = 'card' | 'page';
@@ -43,15 +43,22 @@ export function showTrashMenu(item: Pick<NotifyItem, 'id' | 'title'>, where: Clo
   });
 }
 
+/** Close now, held for Undo. A reply recording into the approval ends first, and its words go as the close's reason. */
+export function useCloseNow(): (item: Pick<NotifyItem, 'id' | 'title'>) => void {
+  const { profile } = useDaemon();
+  const archiving = useArchiveHold();
+  const wordsFirst = useWordsFirst();
+  return item => wordsFirst(cardOf(profile.id, item.id), words => dismissWithUndo(archiving, profile.id, item, words));
+}
+
 /** A Session card's trash, under its time, while the approval can be closed: Close now (held for Undo) or with a message. */
 export function TrashButton({ item }: { item: NotifyItem }) {
   const { colors } = useTheme();
-  const { profile } = useDaemon();
-  const archiving = useArchiveHold();
+  const closeNow = useCloseNow();
   if (!canClose(item)) return null;
   return (
     <Pressable testID={`answer-trash-${item.id}`} accessibilityRole="button" accessibilityLabel="Dismiss approval" accessibilityHint="Close now, or with a message" hitSlop={{ top: 4, bottom: 12, left: 12, right: 12 }}
-      onPress={() => showTrashMenu(item, 'card', () => dismissWithUndo(archiving, profile.id, item))}
+      onPress={() => showTrashMenu(item, 'card', () => closeNow(item))}
       style={({ pressed }) => [styles.trash, { opacity: pressedOpacity(pressed) }]}>
       <Icon ios="trash" android="delete" size={16} color={colors.textMuted} />
     </Pressable>
@@ -87,14 +94,36 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
     stopClosing(item.id);
     setTarget(current => (current?.itemId === item.id ? null : current));
   });
-  const close = () => {
-    const reason = boxText(draftOf(reply.card), CLOSE_BOX).trim();
+  /** `words`: a reply recorded meanwhile, after the typed message. */
+  const close = (words = '') => {
+    const reason = [boxText(draftOf(reply.card), CLOSE_BOX).trim(), words].filter(Boolean).join(' ');
     command.mutate([reason ? { type: 'close', id: item.id, reason } : { type: 'close', id: item.id }]);
   };
-  // A recording still going ends first, and its words go with the close.
-  const voice = useCardVoice(reply.card, [CLOSE_BOX], close);
+  // A recording still going ends first, and its words go with the close: into the message, or from the reply.
+  const voice = useCardVoice(reply.card, [CLOSE_BOX], () => close());
+  const wordsFirst = useWordsFirst();
+  // A close waiting for the reply's words, while that recording ends: Cancel takes it back, and a second tap doesn't queue another.
+  const withdraw = useRef<() => void>(() => undefined);
+  const [waiting, setWaiting] = useState(false);
+  const recording = useLiveBox(reply.card) !== null;
+  const pending = waiting && recording;
+  const closeAfterWords = () => {
+    if (pending) return;
+    let ran = false;
+    const stop = wordsFirst(reply.card, words => {
+      ran = true;
+      setWaiting(false);
+      close(words);
+    });
+    if (ran) return;
+    withdraw.current = stop;
+    setWaiting(true);
+  };
   const typing = target?.itemId === item.id && target.box === CLOSE_BOX;
   const cancel = () => {
+    withdraw.current();
+    withdraw.current = () => undefined;
+    setWaiting(false);
     stopClosing(item.id);
     if (typing) setTarget(null);
   };
@@ -113,8 +142,8 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
       </Pressable>
       <Text variant="footnote" tone="secondary">{`${item.source.agent} is told you closed it${message ? ', with your message' : ''}.`}</Text>
       <View style={styles.actions}>
-        <Button testID="close-message-send" title={message ? 'Close with message' : 'Close'} variant="destructive" loading={command.isPending || voice.phase === 'transcribing'} disabled={voice.phase === 'starting'}
-          onPress={() => { if (!voice.finishAndSend()) close(); }} />
+        <Button testID="close-message-send" title={message ? 'Close with message' : 'Close'} variant="destructive" loading={command.isPending || pending || voice.phase === 'transcribing'} disabled={voice.phase === 'starting'}
+          onPress={() => { if (!voice.finishAndSend()) closeAfterWords(); }} />
         <Button testID="close-message-cancel" title="Cancel" variant="secondary" disabled={command.isPending} onPress={cancel} />
       </View>
       {command.isError ? <Notice testID="close-message-error" danger message={command.error.message} /> : null}

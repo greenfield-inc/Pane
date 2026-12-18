@@ -41,6 +41,8 @@ export type { DictationPhase };
 
 /** A finished recording's text, and what to tell the person about it. */
 interface Finished { text: string; notice?: string }
+/** Reads a recording's words once more: its kept clip, or the words it heard. Rejects when they still can't be read. */
+export type ReadAgain = () => Promise<string>;
 
 /**
  * Dictation through the host, like the web app: live audio streamed over the
@@ -52,8 +54,15 @@ interface Finished { text: string; notice?: string }
  * `onText` gets the finished text and whether to send it right away ("Send
  * when I stop" is on and the recording ended cleanly). `stopsOnSilence: false`
  * keeps it through 30 seconds of quiet; the 15-minute limit still ends it.
+ * `onFailed` hears of a recording whose words could not be read, with `again`
+ * to read its kept clip once more when there is one; `onDiscarded` hears of one
+ * thrown away while listening, with `again` to read its words after all.
  */
-export function useVoiceDictation(onText: (text: string, send: boolean) => void, { stopsOnSilence = true }: { stopsOnSilence?: boolean } = {}) {
+export function useVoiceDictation(onText: (text: string, send: boolean) => void, { stopsOnSilence = true, onFailed, onDiscarded }: {
+  stopsOnSilence?: boolean;
+  onFailed?: (message: string, again: ReadAgain | null) => void;
+  onDiscarded?: (again: ReadAgain) => void;
+} = {}) {
   const { client, profile } = useDaemon();
   const affordances = useAffordances();
   const voice = affordances.data?.voiceTranscription;
@@ -90,6 +99,8 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
   const ending = useRef(0);
   // The mode this recording started in; a save from the setup sheet can start one the affordances don't show yet.
   const activeMode = useRef<VoiceTranscriptionMode>('streaming');
+  /** The stopped recording's clip, once read, so a failed transcription can be tried again. */
+  const clip = useRef<VoiceTranscriptionRequest | null>(null);
 
   // The native audio objects come with the first dictation (VoiceAudio), not with the screen.
   const [audioWanted, setAudioWanted] = useState(false);
@@ -183,16 +194,21 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
     ws?.close();
     const live = transcript.current;
     if (!live?.rawText) return { text: '' };
+    return cleanUp(finalizeRequest(live));
+  };
+  /** The words as of stopping; the socket's handler can still add late results to `live`. */
+  const finalizeRequest = (live: LiveTranscript): VoiceStreamingFinalizeRequest => {
     const stoppedAt = Date.now();
-    const request: VoiceStreamingFinalizeRequest = {
+    return {
       rawText: live.rawText,
       durationMs: stoppedAt - startedAt,
       language: 'en',
       timings: { asrMs: stoppedAt - startedAt, firstTranscriptMs: live.firstTranscriptMs },
       metadata: live.metadata,
     };
+  };
+  const cleanUp = async (request: VoiceStreamingFinalizeRequest): Promise<Finished> => {
     const result = await invokeWhenConnected<VoiceTranscriptionResult>(client, 'voice:finalize-streaming', [request]);
-    // The words as of stopping; the socket's handler can still add late results to `live`.
     return result ? { text: result.text } : { text: request.rawText, notice: RAW_TEXT_NOTICE };
   };
 
@@ -201,20 +217,25 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
     recorder.record();
   };
 
-  const finishRecording = async (): Promise<Finished> => {
+  /** Stops the recorder and reads its clip. */
+  const readClip = async (): Promise<VoiceTranscriptionRequest> => {
     const recorder = audio.current?.recorder;
     if (!recorder) throw new Error('Voice recording did not start.');
+    const durationMs = Date.now() - startedAt;
     await recorder.stop();
     if (!recorder.uri) throw new Error('Voice recording was empty.');
-    const request: VoiceTranscriptionRequest = {
-      audioDataUrl: await fileToDataUrl(recorder.uri),
-      mimeType: 'audio/mp4',
-      durationMs: Date.now() - startedAt,
-      language: 'en',
-    };
+    return { audioDataUrl: await fileToDataUrl(recorder.uri), mimeType: 'audio/mp4', durationMs, language: 'en' };
+  };
+  const transcribe = async (request: VoiceTranscriptionRequest): Promise<string> => {
     const result = await invokeWhenConnected<VoiceTranscriptionResult>(client, 'voice:transcribe', [request]);
     if (!result) throw new Error('Could not reach the host to transcribe the recording.');
-    return { text: result.text };
+    return result.text.trim();
+  };
+
+  const finishRecording = async (): Promise<Finished> => {
+    const request = await readClip();
+    clip.current = request;
+    return { text: await transcribe(request) };
   };
 
   /** Stops and inserts the text so far; `notice` then shows in the error line. */
@@ -223,6 +244,7 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
     const mine = run.current;
     ending.current = mine;
     clearTimers();
+    clip.current = null;
     setPhase('transcribing');
     try {
       const result = activeMode.current === 'streaming' ? await finishStreaming() : await finishRecording();
@@ -239,7 +261,11 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
       setPreview('');
       if (shown && !(asked && send)) setError(shown);
     } catch (cause) {
-      if (mine === run.current) fail(cause);
+      if (mine === run.current) {
+        fail(cause);
+        const kept = clip.current;
+        onFailed?.(cause instanceof Error ? cause.message : String(cause), kept ? () => transcribe(kept) : null);
+      }
     } finally {
       if (mine === run.current) {
         sendWhenDone.current = false;
@@ -249,9 +275,21 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
       }
     }
   };
-  /** Throws the recording away: its words go nowhere, and the box stays as it was. */
+  /** Throws the recording away: its words go nowhere, and the box stays as it was. `onDiscarded` can still read them. */
   const cancel = () => {
     if (phase === 'idle') return;
+    if (phase === 'listening' && onDiscarded) {
+      const live = activeMode.current === 'streaming' ? transcript.current : null;
+      // Every word shown, including ones Deepgram had yet to finalize.
+      if (live?.preview) {
+        const request = { ...finalizeRequest(live), rawText: live.preview };
+        onDiscarded(async () => (await cleanUp(request)).text.trim());
+      } else if (activeMode.current === 'recorded') {
+        const read = readClip();
+        read.catch(() => undefined);
+        onDiscarded(async () => transcribe(await read));
+      }
+    }
     run.current += 1;
     sendWhenDone.current = false;
     pushToTalk.current = 'off';
@@ -260,7 +298,8 @@ export function useVoiceDictation(onText: (text: string, send: boolean) => void,
     socket.current = null;
     ws?.close();
     audio.current?.stream.stop();
-    if (activeMode.current === 'recorded' && phase === 'listening') void audio.current?.recorder.stop().catch(() => undefined);
+    // A clip kept for `onDiscarded` has its recorder stopped already.
+    if (activeMode.current === 'recorded' && phase === 'listening' && !onDiscarded) void audio.current?.recorder.stop().catch(() => undefined);
     releaseMic();
     setPhase('idle');
     setPreview('');

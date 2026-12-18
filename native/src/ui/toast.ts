@@ -14,6 +14,8 @@ export interface Toast {
   action?: { label: string; onPress: () => void };
   /** Milliseconds it stays; 0 keeps it until it is dismissed. */
   duration?: number;
+  /** Holds the only way back to something (Copy, Undo, Retry): it waits behind later toasts, as a failure does, instead of giving way to them. */
+  keep?: boolean;
 }
 
 /** A toast in the line, with a number that differs for each one shown. */
@@ -37,15 +39,17 @@ export function failureMessage(what: string, error: unknown): string {
 }
 
 /**
- * The line of toasts after one more is shown; the first is on screen. A failure is never lost
- * behind another toast: failures wait their turn, oldest first, and the same failure twice is one
- * toast. A note ("Copied") is about what the person just did, so it shows at once, in front of
- * any failure, which comes back when the note leaves; it gives way to whatever comes next.
+ * The line of toasts after one more is shown; the first is on screen. A failure, or a toast that
+ * is kept (`keep`), is never lost behind another toast: they wait their turn, oldest first, and the
+ * same failure twice is one toast, unless each has its own button. A note ("Copied") is about what
+ * the person just did, so it shows at once, in front of them, and they come back when the note
+ * leaves; it gives way to whatever comes next.
  */
 export function toastsAfter(queue: readonly QueuedToast[], toast: QueuedToast): readonly QueuedToast[] {
-  const failures = queue.filter(waiting => waiting.tone === 'danger');
-  if (toast.tone !== 'danger') return [toast, ...failures];
-  return failures.some(waiting => waiting.message === toast.message) ? failures : [...failures, toast];
+  const waiting = queue.filter(held => held.tone === 'danger' || held.keep);
+  if (toast.tone !== 'danger') return [toast, ...waiting];
+  const same = waiting.some(held => held.tone === 'danger' && held.message === toast.message && !held.action && !toast.action);
+  return same ? waiting : [...waiting, toast];
 }
 
 interface ToastState {
