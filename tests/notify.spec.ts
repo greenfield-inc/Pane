@@ -562,11 +562,20 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     const [options, approve, ask] = snapshot.items;
     const column = page.getByTestId('approval-column');
     const rows = page.getByTestId('approvals-queue').getByTestId('approvals-row');
-    const form = column.getByTestId('notify-close-form');
+    const form = column.getByTestId('approval-composer');
     const closed = (item: NotifyItem, reason = ''): NotifyItem => ({ ...item, state: 'expired', closed: { by: 'you', reason, at: Date.now() } });
     // The last card, 3 of 3, closed with a reason: the one above it opens, not the top one.
     await rows.nth(2).click();
     await expect(column.getByTestId('approval-pager')).toHaveText('3 of 3');
+    // Close turns the reply box itself into the note, tinted; Cancel turns it back. No second box.
+    await column.getByTestId('approval-close-item').click();
+    await expect(form).toHaveAttribute('data-closing', 'true');
+    await expect(form.getByRole('textbox')).toHaveAttribute('placeholder', 'Add a note before closing (optional)');
+    await expect(form.getByRole('textbox')).toBeFocused();
+    await expect(column.getByTestId('approval-reply').getByRole('textbox')).toHaveCount(1);
+    await column.getByTestId('approval-close-form').getByRole('button', { name: 'Cancel' }).click();
+    await expect(form).not.toHaveAttribute('data-closing');
+    await expect(form.getByRole('textbox')).toHaveAttribute('placeholder', 'Reply, or ask about it');
     await column.getByTestId('approval-close-item').click();
     await form.getByRole('textbox').fill('handled it myself');
     await form.getByRole('button', { name: 'Close', exact: true }).click();
@@ -604,7 +613,7 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
       };
     });
     await column.getByTestId('approval-close-item').click();
-    const form = column.getByTestId('notify-close-form');
+    const form = column.getByTestId('approval-composer');
     await form.getByRole('textbox').fill('handled it myself');
     await form.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Could not close this approval' })).toBeVisible();

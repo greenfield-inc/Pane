@@ -6,6 +6,9 @@
 .reply-box-row .chat-icon,.reply-box-row .chat-send { width:30px; height:30px; }
 .reply-box-row .chat-dictation-recording { height:30px; }
 .chat-tab.reply-box .chat-input { min-height:30px; padding:3px 8px; }
+/* Closing (ApprovalColumn's Close…): the same box, tinted, its ring and send in the warning color. */
+.reply-box[data-closing] { --chat-ring:var(--color-status-warning); }
+.reply-box[data-closing] .chat-composer { background:color-mix(in oklab,var(--color-status-warning) 9%,var(--chat-surface)); border-color:color-mix(in srgb,var(--color-status-warning) 45%,var(--chat-border)); }
 @media (pointer:coarse) {
   .chat-tab.reply-box .chat-composer { padding:3px; border-radius:18px; }
   .reply-box-row { gap:0; }

@@ -4155,9 +4155,9 @@ test('D-121: Close, with a reason or none, moves a Session\'s column on as Send 
   await expect(split.getByTestId('approval-pager')).toHaveText('3 of 3');
   await expect(split.getByTestId('approval-title')).toHaveText(realUse.title);
   await split.getByTestId('approval-close-item').click();
-  await split.getByTestId('notify-close-form').getByRole('textbox').fill('no longer relevant, I already handled it');
+  await split.getByTestId('approval-composer').getByRole('textbox').fill('no longer relevant, I already handled it');
   await page.screenshot({ path: testInfo.outputPath('d121-01-closing-last-card.png') });
-  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await split.getByTestId('approval-close-send').click();
   await expect.poll(commands).toEqual([{ type: 'close', id: 'real-use', reason: 'no longer relevant, I already handled it' }]);
   await emit({ ...waiting, items: [closed(realUse, 'no longer relevant, I already handled it'), q20, q21], queue: ['q21', 'q20'] });
   // It moves on: the nearest card above it, never staying on the closed one.
@@ -4168,7 +4168,7 @@ test('D-121: Close, with a reason or none, moves a Session\'s column on as Send 
 
   // Closed with no reason: the same.
   await split.getByTestId('approval-close-item').click();
-  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await split.getByTestId('approval-close-send').click();
   await expect.poll(commands).toHaveLength(2);
   expect((await commands())[1]).toEqual({ type: 'close', id: 'q20' });
   await emit({ ...waiting, items: [closed(realUse), closed(q20), q21], queue: ['q21'] });
@@ -4176,7 +4176,7 @@ test('D-121: Close, with a reason or none, moves a Session\'s column on as Send 
 
   // The last one closed: the column goes back, and no toast says anything was sent.
   await split.getByTestId('approval-close-item').click();
-  await split.getByTestId('notify-close-form').getByRole('button', { name: 'Close', exact: true }).click();
+  await split.getByTestId('approval-close-send').click();
   await expect.poll(commands).toHaveLength(3);
   await emit({ ...waiting, items: [closed(realUse), closed(q20), closed(q21)], queue: [] });
   await expect(split).toHaveCount(0);
