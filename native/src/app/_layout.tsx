@@ -10,6 +10,7 @@ import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
 import { ReplyUploadsProvider } from '@/features/approvals/ReplyUploads';
 import { ReplyVoiceProvider } from '@/features/approvals/ReplyVoice';
+import { FloatingRecording } from '@/features/approvals/FloatingRecording';
 import { AndroidChrome } from '@/features/app/AndroidChrome';
 import { ReopenLastScreen } from '@/features/app/ReopenLastScreen';
 import { CheatSheet } from '@/features/controller/CheatSheet';
@@ -101,6 +102,7 @@ export default function RootLayout() {
                       <WideFrame>
                         <RootStack signedIn />
                       </WideFrame>
+                      <FloatingRecording />
                     </ReplyUploadsProvider>
                   </ReplyVoiceProvider>
                   <TerminalPrewarm />

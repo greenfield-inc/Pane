@@ -1,6 +1,7 @@
 import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
 
 import { questionsOf, standingPicks } from '@shared/approvalReply';
+import { micState } from '@shared/voice/dictationMic';
 import { mainTabLink, type NotifyChoice, type NotifyItem } from '@shared/types/notify';
 
 import { Focusable } from '@/features/controller/Focusable';
@@ -19,7 +20,7 @@ import { openTabLink } from './approvalLinks';
 import { questionStep } from './approvalRules';
 import { linkIcon, OLDER_MACHINE_NOTE } from './approvals';
 import type { useReplyUploads } from './ReplyUploads';
-import { useCardVoice } from './ReplyVoice';
+import { useCardVoice, useReplyVoice } from './ReplyVoice';
 import type { useSendAnswer } from './useSendAnswer';
 
 /** Whether its questions are answered one at a time here, its picks and words kept in the same draft as the Session's. */
@@ -47,6 +48,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
   const { target, setTarget, wanted } = useAnsweringState();
   const { placed } = pageQuestions(item, reply);
   const question = placed[at];
+  const rowVoice = useReplyVoice(reply.card, 'reply', at);
   const asked = questionsOf(item)[at];
   const several = placed.length > 1;
   // The composer shows the files of the box it is typing into.
@@ -100,7 +102,13 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
             label={choice.label} note={choice.detail} recommended={choice.recommended} on={choice.on} last={!replies && index === choices.length - 1} disabled={busy} onPress={() => pick(choice.label, choice.on)} />
         ))}
         {replies ? (
-          <Option testID="notify-reply-row" label={typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: 'reply' })} />
+          <Option testID="notify-reply-row" label={typed ? `“${typed}”` : item.ui === 'ask' ? 'Type your answer' : 'Reply, or ask about it'} own on={Boolean(typed)} last disabled={busy} onPress={() => setTarget({ itemId: item.id, at: question.at, box: 'reply' })}
+            // The row's mic records into the reply with no keyboard; without a voice key, the composer's own mic sets one up.
+            onMic={() => {
+              const startNow = micState({ phase: rowVoice.phase, loaded: rowVoice.loaded, available: rowVoice.available, blocked: false, recordingElsewhere: rowVoice.recordingElsewhere }).press === 'start';
+              setTarget({ itemId: item.id, at: question.at, box: 'reply', byVoice: startNow });
+              if (startNow) void rowVoice.start();
+            }} />
         ) : null}
       </View>
       {receipts.length > 0 ? <View style={styles.together}><UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} /></View> : null}
@@ -156,7 +164,7 @@ function ActInButton({ item, beside }: { item: NotifyItem; beside: boolean }) {
   return <Button testID="approval-act-in" pill title={link.label} icon={<Icon {...linkIcon(link)} size={16} color={theme.colors.onAccent} />} onPress={() => openTabLink(item, link, beside)} />;
 }
 
-function Option({ label, note, recommended = false, own = false, on, last, disabled, onPress, testID }: {
+function Option({ label, note, recommended = false, own = false, on, last, disabled, onPress, onMic, testID }: {
   label: string;
   note?: string;
   recommended?: boolean;
@@ -166,6 +174,8 @@ function Option({ label, note, recommended = false, own = false, on, last, disab
   last: boolean;
   disabled: boolean;
   onPress: () => void;
+  /** The reply row's mic. */
+  onMic?: () => void;
   testID: string;
 }) {
   const { colors } = useTheme();
@@ -194,6 +204,12 @@ function Option({ label, note, recommended = false, own = false, on, last, disab
             </View>
             {note ? <Text variant="subhead" tone="muted">{note}</Text> : null}
           </View>
+          {onMic ? (
+            <Pressable testID={`${testID}-mic`} accessibilityRole="button" accessibilityLabel="Reply by voice" accessibilityHint="Records into your reply. Nothing is sent." disabled={disabled} hitSlop={6} onPress={onMic}
+              style={({ pressed }) => [styles.rowMic, { backgroundColor: colors.surfaceRaised, opacity: pressedOpacity(pressed) }]}>
+              <Icon ios="mic" android="mic" size={18} color={colors.text} />
+            </Pressable>
+          ) : null}
           {own ? <View style={styles.pencil}><Icon ios="pencil" android="edit" size={17} /></View> : null}
         </Pressable>
       </Focusable>
@@ -220,6 +236,7 @@ const styles = StyleSheet.create({
   label: { flexShrink: 1, fontWeight: '500' },
   tag: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 1 },
   pencil: { alignSelf: 'center' },
+  rowMic: { alignSelf: 'center', width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', marginVertical: -8 },
   together: { paddingHorizontal: 16, paddingBottom: 16, gap: 4 },
   elsewhere: { paddingHorizontal: 16, paddingTop: 18, gap: 12 },
 });

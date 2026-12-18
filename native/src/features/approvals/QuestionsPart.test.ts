@@ -24,7 +24,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: true, target: null, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./ReplyUploads', () => ({}));
-vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
+vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }), useReplyVoice: () => ({ phase: 'idle' }) }));
 
 const { ElsewhereLines, QuestionsFooter, QuestionsPart, dictatesReply } = await import('./QuestionsPart');
 const { setBoxText, useApprovalReply } = await import('@/features/notify/replyDrafts');

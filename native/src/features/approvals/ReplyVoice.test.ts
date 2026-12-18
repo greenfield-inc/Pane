@@ -5,7 +5,7 @@ import type { NotifyItem } from '@shared/types/notify';
 import { miniReact as react } from '@/testing/miniReact';
 
 
-const phone = vi.hoisted((): { granted: boolean; heard: string; broken: boolean; item: unknown; said: string[]; appState: string; appListeners: ((state: string) => void)[] } => ({ granted: true, heard: 'hello', broken: false, item: undefined, said: [], appState: 'active', appListeners: [] }));
+const phone = vi.hoisted((): { granted: boolean; heard: string; broken: boolean; item: unknown; said: string[]; appState: string; appListeners: ((state: string) => void)[]; level: number } => ({ granted: true, heard: 'hello', broken: false, item: undefined, said: [], appState: 'active', appListeners: [], level: 0 }));
 
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
 vi.mock('react-native', () => ({
@@ -43,7 +43,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
 
-const { ReplyVoiceProvider, useAfterWords, useApprovalVoice, useCardVoice, useHeldVoice, useOpenReply, useReplyOpening, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
+const { ReplyVoiceProvider, useAfterWords, useApprovalVoice, useCardVoice, useHeldVoice, useOpenReply, useRecordingBar, useRecordingDock, useReplyOpening, useReplyRecording, useReplyVoice, useWordsAdded } = await import('./ReplyVoice');
 const { draftOf, setBoxText, useApprovalReply } = await import('../notify/replyDrafts');
 
 let count = 0;
@@ -64,19 +64,21 @@ function mount(box = 'reply', key = reply().card) {
     type.value = props.value;
     if (props.value.voice.audio && !audioGiven) {
       audioGiven = true;
-      props.value.voice.audio.onReady({ recorder: { uri: 'file:///a.m4a', prepareToRecordAsync: () => Promise.resolve(), record: () => undefined, stop: () => Promise.resolve(), getStatus: () => ({ metering: 0 }) }, stream: { stop: () => undefined } });
+      props.value.voice.audio.onReady({ recorder: { uri: 'file:///a.m4a', prepareToRecordAsync: () => Promise.resolve(), record: () => undefined, stop: () => Promise.resolve(), getStatus: () => ({ metering: phone.level }) }, stream: { stop: () => undefined } });
     }
     return {
       card: react.render(card, () => useCardVoice(key, [box], sent)),
-      box: open ? react.render(composer, () => useReplyVoice(key, box)) : null,
+      box: open ? react.render(composer, () => { const voice = useReplyVoice(key, box, 1); useRecordingDock(key, box, () => voice.finish()); return voice; }) : null,
     };
   };
   sync();
   return {
     sent,
     get now() { return sync(); },
-    /** The composer unmounts, as it does when its answer is done with. */
-    close: () => { open = false; react.unmount(composer); },
+    /** ✓ or × closes the composer, which ends its recording and keeps the words. */
+    close: () => { sync().box?.finish(); open = false; react.unmount(composer); },
+    /** The composer goes from the screen with its part (Files), its approval or its Session tab; the recording carries on. */
+    hide: () => { open = false; react.unmount(composer); },
     /** The phone switches to another computer. */
     leave: () => react.unmount(above),
     until: (phase: string) => vi.waitFor(() => expect(sync().card.phase).toBe(phase)),
@@ -109,7 +111,7 @@ it('sends a dictated answer once its words are in, when Send also closes the com
   card.now.box?.toggle();
   await card.until('listening');
   expect(card.now.card.finishAndSend()).toBe(true);
-  card.close();
+  card.hide();
   expect(card.sent).not.toHaveBeenCalled();
   await card.until('idle');
   expect(reply().read().answer).toEqual({ picks: [''], text: 'hello' });
@@ -213,24 +215,132 @@ it.each([
   expect(reply().text).toContain('hello');
 });
 
-it('keeps recording the reply while its approval stays open, and puts the words in once the approval is left', async () => {
+/** What the floating button shows and does, drawn above the screens. */
+function floating() {
+  const button = react.create();
+  return { get now() { return react.render(button, () => useReplyRecording()); }, gone: () => react.unmount(button) };
+}
+
+it('keeps recording when the reply box, then its approval, leave the screen, and the floating button stops it with the words in, unsent', async () => {
   const card = mount('reply');
+  const button = floating();
   const page = react.create();
   const showPage = () => react.render(page, () => useHeldVoice(reply().card));
   showPage();
   card.now.box?.toggle();
-  // The approval draws again as the recording starts.
-  showPage();
   await card.until('listening');
-  showPage();
-  // The reply box goes with its part (Files, or a file opened over the approval).
-  card.close();
+  // In its box, the round button sits in the box's corner, and a tap there is the box's Use.
+  expect(button.now?.docked).toBe(true);
+  // Files: the box goes, the recording carries on, and the button floats.
+  card.hide();
   expect(card.now.card.phase).toBe('listening');
-  // Previous, Next or Back.
+  expect(button.now).toMatchObject({ docked: false, raised: false, title: 'Run the migration?', itemId: item.id, phase: 'listening' });
+  // Next, Back, another screen.
   react.unmount(page);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(card.now.card.phase).toBe('listening');
+  button.now?.stop();
   await card.until('idle');
+  expect(button.now).toBeNull();
   expect(draftOf(reply().card).text).toBe('hello');
+  expect(card.sent).not.toHaveBeenCalled();
   expect(phone.said).toEqual(['Added to your reply on “Run the migration?”. Not sent.']);
+  button.gone();
+  card.leave();
+});
+
+it('goes back from the floating button to the question the recording started on, in place when its approval is on screen', async () => {
+  const card = mount('reply');
+  const button = floating();
+  const page = react.create();
+  let opened: [string, number | undefined] | null = null;
+  const showPage = () => react.render(page, () => { useHeldVoice(reply().card); useReplyOpening(reply().card, (box, at) => { opened = [box, at]; }); });
+  showPage();
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  // On the approval's Files: back opens its reply box on question 2 (`at` 1) where it began.
+  expect(button.now?.back()).toBe(true);
+  card.now;
+  showPage();
+  expect(opened).toEqual(['reply', 1]);
+  // On another screen: the caller opens the approval.
+  react.unmount(page);
+  expect(button.now?.back()).toBe(false);
+  button.now?.discard();
+  await card.until('idle');
+  expect(draftOf(reply().card).text).toBe('');
+  button.gone();
+  card.leave();
+});
+
+it('keeps recording when another approval opens its answer box to type, and raises the button above that box', async () => {
+  const card = mount('reply');
+  const button = floating();
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const other = react.create();
+  react.render(other, () => useRecordingDock('approval/host-1/q-other', 'reply', () => undefined));
+  card.now;
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(card.now.card.phase).toBe('listening');
+  expect(button.now).toMatchObject({ docked: false, raised: true });
+  react.unmount(other);
+  button.now?.discard();
+  await card.until('idle');
+  button.gone();
+  card.leave();
+});
+
+it('goes back from a file opened over the approval by leaving the file for the approval, on the starting question', async () => {
+  const card = mount('reply');
+  const button = floating();
+  const page = react.create();
+  let opened: [string, number | undefined] | null = null;
+  // The approval stays mounted under the file, out of view: it holds nothing.
+  const showPage = () => react.render(page, () => { useReplyOpening(reply().card, (box, at) => { opened = [box, at]; }); });
+  showPage();
+  card.now.box?.toggle();
+  await card.until('listening');
+  card.hide();
+  const file = react.create();
+  const left = vi.fn();
+  react.render(file, () => useRecordingBar(reply().card, true, left));
+  card.now;
+  expect(button.now).toMatchObject({ docked: false, raised: true });
+  expect(button.now?.back()).toBe(true);
+  expect(left).toHaveBeenCalledOnce();
+  card.now;
+  showPage();
+  expect(opened).toEqual(['reply', 1]);
+  expect(card.now.card.phase).toBe('listening');
+  react.unmount(file);
+  button.now?.discard();
+  await card.until('idle');
+  button.gone();
+  card.leave();
+});
+
+it('keeps recording through 30 seconds of silence while the approval is read', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const card = mount('reply');
+    card.now.box?.toggle();
+    await card.until('listening');
+    phone.level = -160;
+    vi.setSystemTime(Date.now() + 45_000);
+    // Past a few of the recording's quarter-second checks.
+    await new Promise(resolve => setTimeout(resolve, 600));
+    expect(card.now.card.phase).toBe('listening');
+    card.close();
+    await card.until('idle');
+    expect(draftOf(reply().card).text).toBe('hello');
+    card.leave();
+  } finally {
+    vi.useRealTimers();
+    phone.level = 0;
+  }
 });
 
 it.each([['kept', 'hello'], ['thrown away', '']] as const)('stops a recording from another control on the same reply (%s), and says when its words are in', async (how, heard) => {
@@ -240,7 +350,7 @@ it.each([['kept', 'hello'], ['thrown away', '']] as const)('stops a recording fr
     react.render(page, () => useHeldVoice(reply().card));
     card.now.box?.toggle();
     await card.until('listening');
-    card.close();
+    card.hide();
     const bar = react.create();
     const control = () => react.render(bar, () => ({ voice: useReplyVoice(reply().card, 'reply'), added: useWordsAdded(reply().card) }));
     expect(control().voice.phase, how).toBe('listening');
@@ -274,7 +384,7 @@ it('switches to another computer only once the words are in this approval', asyn
   react.render(page, () => useHeldVoice(reply().card));
   card.now.box?.toggle();
   await card.until('listening');
-  card.close();
+  card.hide();
   const switched = vi.fn();
   const arrows = react.create();
   react.render(arrows, () => useAfterWords())(switched);
@@ -303,7 +413,7 @@ it('opens the reply box the words went into, and the bar still says why a record
     draw();
     card.now.box?.toggle();
     await card.until('listening');
-    card.close();
+    card.hide();
     draw().voice.finish();
     await card.until('idle');
     expect(reply().read().answer).toEqual({ picks: [''], text: 'hello' });
@@ -324,28 +434,6 @@ it('opens the reply box the words went into, and the bar still says why a record
     react.unmount(page);
     card.leave();
   }
-});
-
-it('ends the recording when the screen holds another approval, and puts the words in the first', async () => {
-  const card = mount('reply');
-  const first = reply().card;
-  const screen = react.create();
-  let shown = first;
-  const showScreen = () => react.render(screen, () => useHeldVoice(shown));
-  showScreen();
-  card.now.box?.toggle();
-  await card.until('listening');
-  card.close();
-  showScreen();
-  expect(card.now.card.phase).toBe('listening');
-  // Next: the deck shows another approval, while the first stays mounted beside it.
-  shown = 'approval/host-1/q-other';
-  showScreen();
-  await card.until('idle');
-  expect(draftOf(first).text).toBe('hello');
-  expect(phone.said).toEqual(['Added to your reply on “Run the migration?”. Not sent.']);
-  react.unmount(screen);
-  card.leave();
 });
 
 it('starts a recording only for the approval on screen, not one parked beside it', async () => {

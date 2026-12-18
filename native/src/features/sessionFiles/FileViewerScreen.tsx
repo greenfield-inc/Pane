@@ -170,7 +170,7 @@ const ActionsLive = createContext(true);
  */
 function VoiceActions({ item, full, children }: { item: NotifyItem; full: boolean; children: (mic: ReactNode) => ReactNode }) {
   const { card } = useApprovalReply(item);
-  // A file opened over the approval keeps its recording going.
+  // A file opened over the approval is on screen for it: its mic records into the approval's reply.
   useHeldVoice(card);
   const reply = useVoiceReply(item, card, goBack);
   const away = reply.shows !== 'mic';

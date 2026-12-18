@@ -34,7 +34,7 @@ import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
 import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
-import { useLiveBox, useReplyOpening } from './ReplyVoice';
+import { useLiveBox, useRecordingQuestion, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
@@ -65,20 +65,20 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { colors } = useTheme();
   const { profile } = useDaemon();
   const now = useClock();
+  const reply = useApprovalReply(item);
   const [part, setPart] = useState<Part>('questions');
-  const [questionAt, setQuestionAt] = useState(0);
+  // Opened from the floating button, it shows the question its recording started on.
+  const recordingAt = useRecordingQuestion(reply.card);
+  const [questionAt, setQuestionAt] = useState(recordingAt ?? 0);
   const [asSent, setAsSent] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
   const live = useLiveBox(reply.card);
   const { setTarget } = useAnsweringState();
   const typing = useAnswering([item]);
   // On Questions a recording always shows in the reply box, wherever it was started.
-  const recorded = live ? { item, target: { itemId: item.id, at: 0, box: live }, done: () => setTarget(null) } : null;
-  // Elsewhere the approval shows its heading; a box left open comes back with Questions.
-  const answering = part === 'questions' ? typing ?? recorded : null;
+  const recorded = live ? { item, target: { itemId: item.id, at: recordingAt ?? 0, box: live }, done: () => setTarget(null) } : null;
   // As on the Session's tab: an open question's words stay in the reply box, held.
   useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
@@ -97,6 +97,11 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { names } = pageQuestions(item, reply);
   // An update can ask fewer questions than the one that was open.
   const at = Math.min(questionAt, Math.max(0, names.length - 1));
+  // Elsewhere the approval shows its heading; a box left open comes back with Questions. A recording's
+  // box shows only on the question it started on, or one whose reply row was tapped; on another, its
+  // button floats, a way back to it.
+  const onOther = live !== null && at !== recordingAt;
+  const answering = part !== 'questions' ? null : onOther ? (typing?.target.at === at ? typing : null) : (recorded ?? typing);
   const explainer = summaryItemId(item);
   const shownItem = asSent && item.asSent ? { ...item, title: item.asSent.title, context: item.asSent.context } : item;
   const refresh = () => {
@@ -107,12 +112,14 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     if (!live) typing?.done();
     setPart(next);
   };
-  // Open reply, under Files or Explainer, or on a file opened from them.
-  useReplyOpening(reply.card, () => {
+  // Open reply, under Files or Explainer, on a file opened from them, or the floating button with the question it started on.
+  useReplyOpening(reply.card, (box, opensAt) => {
     setPart('questions');
-    setTarget({ itemId: item.id, at: 0, box: 'reply' });
+    if (opensAt !== undefined) setQuestionAt(opensAt);
+    setTarget({ itemId: item.id, at: opensAt ?? 0, box });
   });
-  const voiceBar = dictatesReply(item) ? <VoiceReplyBar item={item} card={reply.card} /> : null;
+  // A recording shows as the floating button here, until Questions brings its composer back around it.
+  const voiceBar = dictatesReply(item) && !live ? <VoiceReplyBar item={item} card={reply.card} /> : null;
 
   const head = (
     <>

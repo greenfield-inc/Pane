@@ -134,8 +134,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const body = <AnsweringProvider><SkeletonSwap loading={content === null} skeleton={<PageSkeleton />} style={styles.fill}>{content}</SkeletonSwap></AnsweringProvider>;
   // The bar follows the deck, which is ahead of the route while stepping.
   const shown = deckStops.find(stop => stopKey(stop) === shownKey) ?? current;
-  // The approval on screen keeps its recording while the person reads its parts and files. The deck keeps its
-  // neighbours mounted, so the hold follows the one shown: a step ends the recording, its words go in where it began.
+  // The approval on screen: its mic records, and the floating button comes back to it in place. The deck keeps its
+  // neighbours mounted, so the hold follows the one shown.
   useHeldVoice(approvalCard(shown.machineKey, shown.id));
   const shownWalk = onDeck ? walkApprovals(stops, shown, before) : walk;
   const at = order.indexOf(shownKey);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { useHostsStore } from '@/auth/hostsStore';
+import { useAfterWords } from '@/features/approvals/ReplyVoice';
 import { useNavigatorReady } from '@/features/app/useNavigatorReady';
 import { openRoute, resolveOpenTarget } from '@/features/links/links';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
@@ -26,6 +27,9 @@ export default function OpenScreen() {
   const profiles = useHostsStore(state => state.profiles);
   const activeId = useHostsStore(state => state.activeId);
   const setActive = useHostsStore(state => state.setActive);
+  // Switching computers closes this one's dictation: a reply being dictated lands its words first.
+  const afterWords = useAfterWords();
+  const switching = useRef(false);
   const resolved = host ? resolveOpenTarget({ host, paneId, panelId }, { profiles, activeId }) : { type: 'unknown-host' as const };
 
   const hostId = resolved.type === 'open' ? resolved.hostId : null;
@@ -51,7 +55,9 @@ export default function OpenScreen() {
     if (!hostId || !ready || opened.current) return;
     // Switching hosts remounts the signed-in stack; this screen runs again on the new host.
     if (switchHost) {
-      void setActive(hostId);
+      if (switching.current) return;
+      switching.current = true;
+      afterWords(() => void setActive(hostId));
       return;
     }
     if (waiting) return;
@@ -65,7 +71,7 @@ export default function OpenScreen() {
     // A Notify alert opens its approval screen over the pane list.
     const route = openRoute({ paneId, panelId, notifyId, sessionId: sessionId ?? chatOf, sessionPaneId, list, autopilot });
     if (route) router.push(route);
-  }, [ready, hostId, switchHost, waiting, paneId, panelId, notifyId, sessionId, chatOf, sessionPaneId, list, only, autopilot, from, setActive]);
+  }, [ready, hostId, switchHost, waiting, paneId, panelId, notifyId, sessionId, chatOf, sessionPaneId, list, only, autopilot, from, setActive, afterWords]);
 
   if (resolved.type === 'unknown-host') {
     return (

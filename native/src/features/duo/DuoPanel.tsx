@@ -5,10 +5,12 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { useDaemon } from '@/daemon';
 import { AnsweringProvider } from '@/features/approvals/Answering';
 import { ApprovalPage } from '@/features/approvals/ApprovalPage';
+import { useHeldVoice } from '@/features/approvals/ReplyVoice';
 import { walkApprovals } from '@/features/approvals/approvalWalk';
 import { Empty } from '@/features/home/HomeNotes';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useNotifyShared } from '@/features/notify/hooks';
+import { cardOf } from '@/features/notify/replyDrafts';
 import { FilePage, useViewedFiles } from '@/features/sessionFiles/FileViewerScreen';
 import { fileKey } from '@/features/sessionFiles/sessionFiles';
 import { PageSkeleton } from '@/features/pages/StaticPage';
@@ -101,6 +103,8 @@ function ApprovalBody({ notifyId }: { notifyId: string }) {
   const { profile } = useDaemon();
   const go = useDuo(state => state.go);
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
+  // The approval beside the chat is on screen: its mic records, and the floating button comes back to it here.
+  useHeldVoice(cardOf(profile.id, notifyId));
   let body: ReactNode;
   if (item && shared.data) {
     const stop = { id: notifyId, machineKey: profile.id };

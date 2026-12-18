@@ -52,7 +52,7 @@ vi.mock('./ReplyBox', async () => {
   return { ReplyBox: ({ testID, canSend, onSend }: { testID: string; canSend: boolean; onSend: () => void }) => createElement(Pressable, { testID: `${testID}-send`, disabled: !canSend, onPress: onSend }) };
 });
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: [] }) }));
-vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }), useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useReplyOpening: () => undefined }));
+vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }), useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useRecordingQuestion: () => null, useReplyOpening: () => undefined, useReplyVoice: () => ({ phase: 'idle' }) }));
 vi.mock('./VoiceReply', () => ({ VoiceReplyBar: () => null }));
 vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: () => void did.push('opened') }));
 vi.mock('./sessionApprovalRows', () => ({ sessionApprovalRows: () => tabRows }));
