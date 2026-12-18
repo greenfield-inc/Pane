@@ -36,6 +36,12 @@ export interface ReplyBoxProps {
   /** Files with the reply, by +, drop or paste; `canAttach` draws the +. */
   attach?: ReplyAttachments;
   canAttach?: boolean;
+  /**
+   * The box is the note of a Close: tinted, its send button names what it does ("Close", "Close
+   * with note") and `onCancel`'s Cancel sits beside it.
+   */
+  closing?: boolean;
+  onCancel?: () => void;
   testId?: string;
   fieldTestId?: string;
   sendTestId?: string;
@@ -59,7 +65,7 @@ function useGrowingBox(ref: RefObject<HTMLTextAreaElement | null>, value: string
  * one a picked option opens for the person's words. One line that grows: files, the words, its own
  * mic, then Send. The words live in the card's draft, so leaving the card keeps them.
  */
-export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendTip, enterSends = false, boxRef, onFieldFocusRequest, attach, canAttach = false, testId, fieldTestId, sendTestId }: ReplyBoxProps) {
+export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendTip, enterSends = false, boxRef, onFieldFocusRequest, attach, canAttach = false, closing = false, onCancel, testId, fieldTestId, sendTestId }: ReplyBoxProps) {
   const text = useApprovalDrafts((state) => boxText(state.drafts[card] ?? approvalDraft(card), box));
   const own = useRef<HTMLTextAreaElement>(null);
   const field = boxRef ?? own;
@@ -96,7 +102,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
 
   return (
     // The chat's palette and composer styles (agentChat.css, chatTab.css) apply inside `agent-chat chat-tab`.
-    <div ref={root} className="agent-chat chat-tab reply-box" data-box={box === 'reply' ? 'reply' : 'option'} data-testid={testId}>
+    <div ref={root} className="agent-chat chat-tab reply-box" data-box={box === 'reply' ? 'reply' : 'option'} data-closing={closing || undefined} data-testid={testId}>
       {(attach?.problems.length ?? 0) > 0 && (
         <div role="alert" className="chat-alert chat-attach-alert !mx-0 !mt-0 flex items-start gap-2" data-testid="approval-attach-problems">
           <ul className="min-w-0 flex-1">{attach?.problems.map((problem, at) => <li key={at}>{problem}</li>)}</ul>
@@ -190,11 +196,20 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
             {heard && <ChatDictationPreview draft={text} dictation={dictation} />}
           </div>
           <DictationControls dictation={dictation} sendsOnStop={false} />
-          <ComposerTooltip content={sendTip ?? 'Send'} side="top">
-            <button type="button" aria-label="Send" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className="chat-send" data-testid={sendTestId}>
-              <ArrowUp size={16} strokeWidth={2.25} aria-hidden />
-            </button>
-          </ComposerTooltip>
+          {closing ? (
+            <>
+              <button type="button" onClick={onCancel} className="reply-box-cancel" data-testid="approval-close-cancel">Cancel</button>
+              <button type="button" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className="reply-box-close" data-testid={sendTestId}>
+                {text.trim() ? 'Close with note' : 'Close'}
+              </button>
+            </>
+          ) : (
+            <ComposerTooltip content={sendTip ?? 'Send'} side="top">
+              <button type="button" aria-label="Send" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className="chat-send" data-testid={sendTestId}>
+                <ArrowUp size={16} strokeWidth={2.25} aria-hidden />
+              </button>
+            </ComposerTooltip>
+          )}
         </div>
       </div>
     </div>

@@ -493,6 +493,15 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
   const closeItem = async (command: NotifyCommand) => {
     if (await finishWith(command)) setClosing(false);
   };
+  // Closing from the reply box: what it holds goes as the close's note, and only once accepted is it cleared.
+  const closeWithNote = async () => {
+    if (reply.finishDictation()) return;
+    const sent = approvalDraft(item.id);
+    const note = sent.text.trim();
+    if (!await finishWith(note ? { type: 'close', id: item.id, reason: note } : { type: 'close', id: item.id })) return;
+    reply.clear(sent);
+    setClosing(false);
+  };
   const before = previousVersion(item);
   const earlier = [...item.versions ?? []].reverse();
   const [showSent, setShowSent] = useState(false);
@@ -505,7 +514,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
   const tidied = item.asSent;
   // ⌘↩ (the send-approval command) sends from anywhere in the approval: an option, the reply box.
   const rootRef = useRef<HTMLDivElement>(null);
-  const latestSend = useCommittedRef(send);
+  // In the reply box's closing state (composing && closing), sending closes the card.
+  const latestSend = useCommittedRef(closing && !item.agentPrompt && !item.optionsOnly ? closeWithNote : send);
   const sendable = !plain && !ended && waiting;
   useEffect(() => {
     const root = rootRef.current;
@@ -712,11 +722,18 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
               <button type="button" className="font-medium text-interactive hover:underline" onClick={() => runNotify({ type: 'undo', id: item.id })}>Undo</button>
             </div>
           )}
-          {composing && (
+          {composing && (closing ? (
+            // Close turns the reply box itself into the close's note (optional), tinted so it reads as closing.
+            <ReplyBox card={item.id} box="reply" label="Note before closing" placeholder="Add a note before closing (optional)" boxRef={replyBox} closing
+              onSend={() => void closeWithNote()} canSend onCancel={() => setClosing(false)} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-close-send" />
+          ) : (
             <ReplyBox card={item.id} box="reply" label="Reply" placeholder="Reply, or ask about it" boxRef={replyBox} attach={attach} canAttach={canAttach}
               onSend={() => void send()} canSend={!sendDisabled} sendTip={sendTip} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-send" />
+          ))}
+          {waiting && closing && composing && (
+            <p className="mt-2 text-[12.5px] text-status-warning-on-tint" role="status" data-testid="approval-close-hint">Closing this: {item.source.agent} is told. A note is optional.</p>
           )}
-          {waiting && closing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
+          {waiting && closing && !composing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (
             <div className="mt-2 flex items-center gap-3">
               <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
@@ -725,7 +742,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
                     : 'Reply in your own words: an answer, or a question about it.'}
               </p>
               {!item.agentPrompt && (
-                <button type="button" onClick={() => setClosing(true)} className="shrink-0 text-[12.5px] text-text-tertiary hover:text-text-primary" data-testid="approval-close-item">Close…</button>
+                <button type="button" onClick={() => { setClosing(true); replyBox.current?.focus(); }} className="shrink-0 text-[12.5px] text-text-tertiary hover:text-text-primary" data-testid="approval-close-item">Close…</button>
               )}
               {!composing && sendButton}
             </div>
