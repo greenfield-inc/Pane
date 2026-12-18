@@ -30,10 +30,10 @@ const { ElsewhereLines, QuestionsFooter, QuestionsPart, dictatesReply } = await 
 const { setBoxText, useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 /** The full approval's questions and its footer, drawn as they stand. */
-function Page({ item }: { item: NotifyItem }) {
+function Page({ item, closing = false }: { item: NotifyItem; closing?: boolean }) {
   const reply = useApprovalReply(item);
   return [
-    createElement(QuestionsPart, { key: 'part', item, reply, uploads: { receipts: [] } as never, at: 0, busy: false, beside: false, onAt: () => undefined }),
+    createElement(QuestionsPart, { key: 'part', item, reply, uploads: { receipts: [] } as never, at: 0, busy: false, beside: false, onAt: () => undefined, closing }),
     createElement(QuestionsFooter, { key: 'footer', item, reply, copying: [], answer: { busy: false, undoing: false, send: () => { phone.sent += 1; }, sendPicks: () => undefined, undo: () => undefined }, at: 0, onAt: () => undefined }),
   ];
 }
@@ -53,6 +53,12 @@ it('keeps the reply to an open question that was reworded, and sends it (D-653)'
   expect(textOf(find(reworded, 'notify-reply-row'))).toContain('Yes, go ahead');
   press(reworded, 'notify-reply-send');
   expect(phone.sent).toBe(1);
+});
+
+it('hides the reply row and its mic while the approval is closed with a message, so spoken words go to the close', () => {
+  const asking: NotifyItem = { id: 'q-c', ui: 'options', title: 'Which colors?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Tokens' }, { label: 'New palette' }] };
+  const rows = (closing: boolean) => draw(createElement(Page, { item: asking, closing })).filter(element => element.props.testID === 'notify-reply-row').length;
+  expect([rows(false), rows(true)]).toEqual([1, 0]);
 });
 
 it('says an agent’s prompt is only in its terminal now, once the agent stopped waiting on Pane', () => {
