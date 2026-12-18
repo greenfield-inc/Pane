@@ -487,6 +487,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             const next = panels.find(tab => tab.id === picked?.id);
             if (next) selectPanel(next);
           }}
+          chatTab={phoneSession.panel}
           tabs={workspace.filter(tab => tab.id !== phoneSession.panel.id)}
           openTab={workspace.find(tab => tab.id === focusedPanel?.id && tab.id !== phoneSession.panel.id)}
           onOpenTab={selectPanel}

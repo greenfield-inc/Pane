@@ -16,7 +16,7 @@ interface Wanted {
 /** What is being typed into on a Session's Approvals tab, and whether its approvals can be answered now. */
 interface Answering {
   target: AnswerTarget | null;
-  setTarget: (target: AnswerTarget | null) => void;
+  setTarget: (target: AnswerTarget | null | ((current: AnswerTarget | null) => AnswerTarget | null)) => void;
   wanted: Wanted | null;
   bringIntoView: (itemId: string, at: number) => void;
   /** Whether answers can go now. Read once here: a card that mounts while the computer is away must not start its own grace period. */

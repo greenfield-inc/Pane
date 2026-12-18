@@ -1,7 +1,9 @@
-import { router, useIsFocused } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { canClose } from '@shared/approvalReceipts';
 
 import { useDaemon } from '@/daemon';
 import { Empty } from '@/features/home/HomeNotes';
@@ -26,7 +28,9 @@ import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { approvalStops, keptInPlace, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { dismissWithUndo, questionRowKey, withoutHeld } from './archiveHold';
+import { showTrashMenu } from './CloseWithMessage';
+import { approvalStops, keptInPlace, onwardFrom, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
 import { sessionWaitingApprovals } from './sessionApprovals';
@@ -44,15 +48,17 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   useScreenJourney('approval', notifyId);
   const { profile } = useDaemon();
   const shared = useNotifyShared();
+  // The tab open beside the approval, as the workspace reads it ('approval' or none: the approval).
+  const { panelId } = useLocalSearchParams<{ panelId?: string }>();
   const { feeds, notice, retry } = useHomeFeeds({ active: useIsFocused() });
-  const { board } = useBoard(feeds);
+  const { board, archiving } = useBoard(feeds);
   const sort = useApprovalSort(state => state.sort);
   const wide = useWideLayout(state => state.wide);
   // Read on every approval screen (hooks can't be skipped), used only when one was opened from a Session.
   const todos = useSessionTodoScope(sessionId ?? '');
   const inSession = sessionId !== undefined && list === 'waiting';
   const stops: ApprovalStop[] = inSession
-    ? sessionWaitingApprovals(shared.data, sessionId, todos).map(item => ({ id: item.id, machineKey: profile.id }))
+    ? sessionWaitingApprovals(withoutHeld(shared.data, archiving.hidden, profile.id), sessionId, todos).map(item => ({ id: item.id, machineKey: profile.id }))
     : approvalStops(board, list, sort);
   const current: ApprovalStop = { id: notifyId, machineKey: profile.id };
   // The order this approval last showed in, so one that leaves the list is followed by the one after it.
@@ -90,7 +96,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     if (inSession && router.canGoBack()) router.back();
     else router.dismissTo('/');
   };
-  const leaveTitle = inSession ? 'All done. Back to the Session' : 'All done. Back to Sessions';
+  // Short enough for the bar's right half at any text size; the button's label says "All done" too.
+  const leaveTitle = inSession ? 'Back to Session' : 'Back to Sessions';
 
   // While the item is loading or gone, the alert's Pane stands in. The asker of one opened already finished may be gone, so nothing mounts beside it.
   // Built at every width, so a fold keeps one tree and the page its state; on a phone's width the approval shows alone.
@@ -114,14 +121,16 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     const renderCard = (key: string) => {
       const found = cardOf(key);
       if (!found) return <PageSkeleton />;
-      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walkApprovals(stops, found.stop, before)} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+      // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
+      const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
+      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
     };
     content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {
     content = (
       <View style={styles.fill}>
         <View style={[styles.fill, styles.centered]}><Empty testID="approval-gone" icon={{ ios: 'checkmark', android: 'check' }} title="No longer waiting" message="This approval was dealt with, or is too old to show here." /></View>
-        <OnwardFooter walk={walk} onStep={step} onLeave={leave} leaveTitle={inSession ? 'Back to the Session' : 'Back to Sessions'} />
+        <OnwardFooter walk={walk} onStep={step} onLeave={leave} leaveTitle={leaveTitle} />
       </View>
     );
   } else if (shared.isError) {
@@ -131,8 +140,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const body = <AnsweringProvider><SkeletonSwap loading={content === null} skeleton={<PageSkeleton />} style={styles.fill}>{content}</SkeletonSwap></AnsweringProvider>;
   // The bar follows the deck, which is ahead of the route while stepping.
   const shown = deckStops.find(stop => stopKey(stop) === shownKey) ?? current;
-  // The approval on screen keeps its recording while the person reads its parts and files. The deck keeps its
-  // neighbours mounted, so the hold follows the one shown: a step ends the recording, its words go in where it began.
+  // The approval on screen: its mic records, and the floating button comes back to it in place. The deck keeps its
+  // neighbours mounted, so the hold follows the one shown.
   useHeldVoice(approvalCard(shown.machineKey, shown.id));
   const shownWalk = onDeck ? walkApprovals(stops, shown, before) : walk;
   const at = order.indexOf(shownKey);
@@ -143,10 +152,23 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     if (onDeck) deck.step(dir);
     else step(stop);
   };
+  // The trash button's Close now: the approval on screen is held for Undo like a swiped row, then closed; the screen moves on at once.
+  const shownItem = onDeck && shown.machineKey === profile.id ? shared.data?.items.find(candidate => candidate.id === shown.id) : undefined;
+  // Only while the approval is the tab on screen: beside the Pane's tabs, another can be open in its place.
+  const approvalShown = !wide || workspace.kind === 'none' || (panelId ?? 'approval') === 'approval';
+  const dismissable = shownItem && approvalShown && canClose(shownItem) && !archiving.hidden.has(questionRowKey(profile.id, shownItem.id));
+  const dismiss = dismissable ? () => showTrashMenu(shownItem, 'page', () => {
+    dismissWithUndo(archiving, profile.id, shownItem);
+    // Only to one on this machine: another machine's opens under its own frame, which sends what this one holds at once.
+    if (next?.machineKey === profile.id) press(1, next);
+    else if (previous?.machineKey === profile.id) press(-1, previous);
+    else leave();
+  }) : undefined;
   const bar = (
     <>
     <ApprovalBar>
       <ApprovalNav testID="approval-back">
+        {dismiss ? <NavButton testID="approval-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={dismiss} /> : null}
         {shownWalk.position ? <Text testID="approval-position" variant="rowDetail" tone="muted" maxScale={1.3}>{shownWalk.position}</Text> : null}
         {arrow(-1, <NavButton testID="approval-previous" label="Previous approval" ios="chevron.up" android="keyboard_arrow_up" disabled={!previous} onPress={() => press(-1, previous)} />)}
         {arrow(1, <NavButton testID="approval-next" label="Next approval" ios="chevron.down" android="keyboard_arrow_down" disabled={!next} onPress={() => press(1, next)} />)}

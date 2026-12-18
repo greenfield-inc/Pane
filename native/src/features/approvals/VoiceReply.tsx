@@ -13,7 +13,7 @@ import { useTheme, viewerColors } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { ApprovalFooter } from './ApprovalFooter';
-import { useApprovalVoice, useOpenReply, useWordsAdded } from './ReplyVoice';
+import { useApprovalVoice, useOpenReply, useRecordingBar, useWordsAdded } from './ReplyVoice';
 
 /** Long enough to read the note and reach Open reply. */
 const ADDED_MS = 5000;
@@ -30,6 +30,8 @@ type VoiceReply = ReturnType<typeof useVoiceReply>;
  */
 export function useVoiceReply(item: NotifyItem, card: string, onOpenReply?: () => void) {
   const voice = useApprovalVoice(card);
+  // Its recording row sits at the bottom, so the floating button rises above it; its way back leaves this screen for the approval.
+  useRecordingBar(card, voice.phase !== 'idle', onOpenReply);
   const sheets = useDictationSheets();
   const added = useWordsAdded(card);
   const openReply = useOpenReply(card);

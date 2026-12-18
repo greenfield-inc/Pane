@@ -50,6 +50,10 @@ export interface SessionThumbs {
   /** How many files the computer lists for the Session; null when it doesn't list them for this phone. */
   files: number | null;
   select(segment: 'chat' | 'files' | 'approvals'): void;
+  /** Opens the Session's ••• menu. */
+  openMenu(): void;
+  /** Opens the list of its terminals and chats; null with only one of them. */
+  openTabs: (() => void) | null;
 }
 
 export const useSessionThumbs = create<{ shown: SessionThumbs | null }>(() => ({ shown: null }));

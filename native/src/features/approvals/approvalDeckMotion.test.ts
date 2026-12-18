@@ -37,8 +37,9 @@ describe('poses', () => {
     expect(stackOrder(-1, 5)).toBeGreaterThan(stackOrder(0, 5));
   });
 
-  it('a flick sends the card all the way off, at the finger\'s speed', () => {
+  it('a flick sends the card all the way off, at the finger\'s speed, the way it was thrown', () => {
     expect(exitPose(1, 400, true, false)).toEqual({ x: -400, y: 0, s: 1 });
+    expect(exitPose(-1, 400, true, false)).toEqual({ x: 400, y: 0, s: 1 });
   });
 
   it('reduce motion: a crossfade in place, nothing travels', () => {
@@ -57,15 +58,20 @@ describe('dragging', () => {
     expect(poses.previous).toBeNull();
   });
 
-  it('right: the earlier card follows the finger in on top while this one tucks', () => {
+  it('right: this card follows the finger, with the earlier card on its left edge', () => {
     const poses = dragPoses(100, 400, true, true);
+    expect(poses.front).toEqual({ x: 100, y: 0, s: 1, o: 1 });
     expect(poses.previous).toEqual({ x: -300, y: 0, s: 1, o: 1 });
-    expect(poses.front).toMatchObject({ x: 0 });
-    expect(poses.front.s).toBeCloseTo(0.9875);
+    expect(poses.next).toBeNull();
   });
 
   it('with nothing that way, the card drags stiffly and nothing peeks', () => {
     expect(dragPoses(-100, 400, false, true)).toEqual({ front: { x: -25, y: 0, s: 1, o: 1 }, next: null, previous: null });
+  });
+
+  it('Reduce Motion: the card still follows the finger, and its neighbours wait for the crossfade', () => {
+    expect(dragPoses(-100, 400, true, true, true)).toEqual({ front: { x: -100, y: 0, s: 1, o: 1 }, next: null, previous: null });
+    expect(dragPoses(100, 400, true, true, true)).toEqual({ front: { x: 100, y: 0, s: 1, o: 1 }, next: null, previous: null });
   });
 
   it('the next card never shows blank: at the end of a full drag it is fully drawn', () => {
@@ -167,30 +173,42 @@ describe('assignSlots', () => {
 });
 
 describe('A sideways flick on the card', () => {
-  it('flips on a sideways flick: left for the next card, right for the one before', () => {
-    const both = { previous: true, next: true };
+  const both = { previous: true, next: true };
+  /** A drag released at rest unless `vx`/`vy` say otherwise; `dx` is how far the card travelled with the finger. */
+  const drag = (dx: number, more: { dy?: number; vx?: number; vy?: number; width?: number } = {}) => ({ dx, dy: 0, vx: 0, vy: 0, width: 400, ...more });
+
+  it('flips on a sideways drag or flick: left for the next card, right for the one before', () => {
     // A drag past a quarter of the card, however slow.
-    expect(flickOutcome({ dx: -120, vx: 0, width: 400 }, both)).toBe('next');
-    expect(flickOutcome({ dx: 120, vx: 0, width: 400 }, both)).toBe('previous');
+    expect(flickOutcome(drag(-120), both)).toBe('next');
+    expect(flickOutcome(drag(120), both)).toBe('previous');
     // A short, fast flick.
-    expect(flickOutcome({ dx: -40, vx: -900, width: 400 }, both)).toBe('next');
-    expect(flickOutcome({ dx: 40, vx: 900, width: 400 }, both)).toBe('previous');
+    expect(flickOutcome(drag(-40, { vx: -900 }), both)).toBe('next');
+    expect(flickOutcome(drag(40, { vx: 900 }), both)).toBe('previous');
     // Too short and too slow: the card springs back.
-    expect(flickOutcome({ dx: -40, vx: -100, width: 400 }, both)).toBe('stay');
+    expect(flickOutcome(drag(-40, { vx: -100 }), both)).toBe('stay');
     // A fast flick back against the drag doesn't flip.
-    expect(flickOutcome({ dx: -40, vx: 900, width: 400 }, both)).toBe('stay');
+    expect(flickOutcome(drag(-40, { vx: 900 }), both)).toBe('stay');
   });
 
   it('needs a quarter of a narrow card, and at least 24 points however fast', () => {
-    const both = { previous: true, next: true };
     // A 200-wide card flips at 50; a 400-wide one needs 96, not 100.
-    expect(flickOutcome({ dx: -50, vx: 0, width: 200 }, both)).toBe('next');
-    expect(flickOutcome({ dx: -49, vx: 0, width: 200 }, both)).toBe('stay');
-    expect(flickOutcome({ dx: -96, vx: 0, width: 400 }, both)).toBe('next');
-    expect(flickOutcome({ dx: -95, vx: 0, width: 400 }, both)).toBe('stay');
+    expect(flickOutcome(drag(-50, { width: 200 }), both)).toBe('next');
+    expect(flickOutcome(drag(-49, { width: 200 }), both)).toBe('stay');
+    expect(flickOutcome(drag(-96), both)).toBe('next');
+    expect(flickOutcome(drag(-95), both)).toBe('stay');
     // A brush: fast, but under the minimum.
-    expect(flickOutcome({ dx: -10, vx: -900, width: 400 }, both)).toBe('stay');
-    expect(flickOutcome({ dx: -24, vx: -900, width: 400 }, both)).toBe('next');
+    expect(flickOutcome(drag(-10, { vx: -900 }), both)).toBe('stay');
+    expect(flickOutcome(drag(-24, { vx: -900 }), both)).toBe('next');
+  });
+
+  it('never flips a scroll: a drag that ends up more vertical than sideways stays, however far or fast it drifted', () => {
+    // A thumb scrolls 220 points down the card, drifting 100 sideways and flung at the end.
+    expect(flickOutcome(drag(-100, { dy: -220, vx: -700, vy: -1600 }), both)).toBe('stay');
+    // A short drift released mid-scroll, fast sideways but faster down.
+    expect(flickOutcome(drag(30, { dy: 40, vx: 800, vy: 1200 }), both)).toBe('stay');
+    // A sloppy but deliberate swipe still flips: more sideways than down.
+    expect(flickOutcome(drag(-150, { dy: 60, vx: -300, vy: 200 }), both)).toBe('next');
+    expect(flickOutcome(drag(-40, { dy: 15, vx: -900, vy: 300 }), both)).toBe('next');
   });
 
   it('does not flip while the keyboard is up, when a drag is the reply box’s caret', () => {
@@ -199,8 +217,8 @@ describe('A sideways flick on the card', () => {
   });
 
   it('refuses a flick past the first or last card', () => {
-    expect(flickOutcome({ dx: 120, vx: 0, width: 400 }, { previous: false, next: true })).toBe('refused');
-    expect(flickOutcome({ dx: -120, vx: 0, width: 400 }, { previous: true, next: false })).toBe('refused');
-    expect(flickOutcome({ dx: -20, vx: 0, width: 400 }, { previous: true, next: false })).toBe('stay');
+    expect(flickOutcome(drag(120), { previous: false, next: true })).toBe('refused');
+    expect(flickOutcome(drag(-120), { previous: true, next: false })).toBe('refused');
+    expect(flickOutcome(drag(-20), { previous: true, next: false })).toBe('stay');
   });
 });

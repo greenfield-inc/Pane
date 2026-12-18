@@ -27,6 +27,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'autopilot:doc-preview',
   // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
+  // The original of an image an approval's page shows shrunk; nothing on the host changes.
+  'notify:page-image',
   'runpane:update:progress',
   // Machine health (Resources) on a linked machine; nothing on the host changes.
   'resource-monitor:machine-health',

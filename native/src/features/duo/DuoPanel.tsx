@@ -2,20 +2,27 @@ import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { canClose } from '@shared/approvalReceipts';
+
 import { useDaemon } from '@/daemon';
 import { AnsweringProvider } from '@/features/approvals/Answering';
 import { ApprovalPage } from '@/features/approvals/ApprovalPage';
+import { useHeldVoice } from '@/features/approvals/ReplyVoice';
+import { useArchiveHold } from '@/features/approvals/ArchiveUndo';
+import { dismissWithUndo } from '@/features/approvals/archiveHold';
+import { showTrashMenu } from '@/features/approvals/CloseWithMessage';
 import { walkApprovals } from '@/features/approvals/approvalWalk';
 import { Empty } from '@/features/home/HomeNotes';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useNotifyShared } from '@/features/notify/hooks';
+import { cardOf } from '@/features/notify/replyDrafts';
 import { FilePage, useViewedFiles } from '@/features/sessionFiles/FileViewerScreen';
 import { fileKey } from '@/features/sessionFiles/sessionFiles';
 import { PageSkeleton } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { back, backTarget, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
+import { back, backTarget, dismissApproval, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
 
 /**
@@ -36,6 +43,7 @@ export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
         <Text testID="duo-panel-title" variant="headline" numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
         {front ? (
           <View style={[styles.pill, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            {item.kind === 'approval' ? <DismissButton notifyId={item.notifyId} onDismissed={() => go(state => dismissApproval(state, item.notifyId))} /> : null}
             {full ? null : <PillButton testID="duo-full" label="Full screen" ios="arrow.up.left.and.arrow.down.right" android="open_in_full" onPress={() => go(toggleFull)} />}
             {item.kind === 'approval' ? null : <PillButton testID="duo-file-more" label="Share and more" ios="ellipsis" android="more_horiz" onPress={() => openInViewer(item)} />}
           </View>
@@ -95,6 +103,21 @@ function PillButton({ testID, label, ios, android, onPress }: { testID: string; 
   );
 }
 
+/** The approval's trash button, while it can be closed: Close now holds it for Undo as on the approval screen, and the panel closes. */
+function DismissButton({ notifyId, onDismissed }: { notifyId: string; onDismissed: () => void }) {
+  const shared = useNotifyShared();
+  const { profile } = useDaemon();
+  const archiving = useArchiveHold();
+  const item = shared.data?.items.find(candidate => candidate.id === notifyId);
+  if (!item || !canClose(item)) return null;
+  return (
+    <PillButton testID="duo-dismiss" label="Dismiss approval" ios="trash" android="delete" onPress={() => showTrashMenu(item, 'page', () => {
+      dismissWithUndo(archiving, profile.id, item);
+      onDismissed();
+    })} />
+  );
+}
+
 /** The approval page itself (its questions, files, Explainer and activity), as the approval screen draws it. */
 function ApprovalBody({ notifyId }: { notifyId: string }) {
   const shared = useNotifyShared();
@@ -102,6 +125,8 @@ function ApprovalBody({ notifyId }: { notifyId: string }) {
   const go = useDuo(state => state.go);
   const part = useDuo(state => state.part);
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
+  // The approval beside the chat is on screen: its mic records, and the floating button comes back to it here.
+  useHeldVoice(cardOf(profile.id, notifyId));
   let body: ReactNode;
   if (item && shared.data) {
     const stop = { id: notifyId, machineKey: profile.id };

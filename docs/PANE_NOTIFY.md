@@ -55,7 +55,9 @@ page written for the person: a worker's `--summary-file`, or `summary` in a
 [`docs/approval-page.html`](approval-page.html), which
 `runpane docs read --doc docs/approval-page.html` prints: one scroll, one box
 per decision with its number, why it came up, the screen it changes and the
-recommended pick in green, light or dark with the app. Scripts are off in it.
+recommended pick in green, light or dark with the app. It may use inline
+scripts (a lightbox, tabs) but nothing from the network (see
+[Pages and pictures](#pages-and-pictures)).
 Without one, Pane builds the Explainer from these fields in the same look (D-225): the two share
 one style sheet (`main/src/services/notify/approvalPageStyle.ts`). Either page
 follows the light or dark theme Pane shows it in, not the system's: the machine
@@ -83,7 +85,8 @@ only up to the page's reference limit, and the rest stays as written. `http(s)`,
 pass 16 MiB first leaves out a stylesheet too large for it alone, then
 downscales images wider than 1600 px to at most 1600 px (macOS's thumbnailer,
 which keeps the work off the main thread, may give 1024 px), within pixel
-limits, largest first, then
+limits, largest first, marking each such `<img>` with `data-pane-original`
+(the reference as written, so the image viewer can fetch the original), then
 replaces the largest that still don't fit with a placeholder naming the file,
 why, and the machine; a page whose own HTML is over 16 MiB still opens only on
 that machine. Waiting for a turn and downscaling share a budget of about 7
@@ -401,7 +404,10 @@ asker stopped waiting").
   column's **Close…** with no reason. Archiving again while the toast shows
   joins it and starts it over, so one Undo brings back every one. The
   selection moves to the next row. On the phone, swipe a Needs you row left
-  to **Archive**, with the same Undo; a close the computer refuses shows why
+  to **Archive**, or tap the trash on an opened approval or a Session's
+  approval card and pick **Close now**, with the same Undo; **Close with a
+  message** sends the close at once with the typed or dictated message as
+  its reason. A close the computer refuses shows why
   under its row until dismissed. Permission prompts, relayed questions
   and items on an unreachable machine have no archive. Under Most
   recent, once a typed reply is with an agent, Waiting splits into **Waiting
@@ -417,8 +423,9 @@ asker stopped waiting").
   marked but none selected until you pick, the references and one reply box that grows up to half the
   column; see [Picking, typing and sending](#picking-typing-and-sending)), **Explainer** (one HTML page: the asker's own, an `.html` passed as a
   worker's `--summary-file` or `summary` in `needs_you`, else one Pane writes
-  from the card and the worker's status file; it renders with scripts and
-  network off, the same on the Mac, from another machine and on the phone),
+  from the card and the worker's status file; it renders walled off with no
+  network, the same on the Mac and from another machine, and with scripts off
+  in the web app and on the phone; see [Pages and pictures](#pages-and-pictures)),
   each linked file (in the document viewer), URL (in the
   in-app browser) or other approval (in place, with Back), and the chat where
   it was asked, left out when you're already in it. In a **Session**, the
@@ -440,9 +447,7 @@ asker stopped waiting").
   person, recommended or not. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
   while Pane is in front. ⌘F finds text in Decide, the Explainer and each
-  reference, a linked page or web page included (the Explainer and another
-  computer's page share Pane's origin so they can be searched, with scripts
-  still off), wherever focus is: the sidebar just after opening Approvals,
+  reference, a linked page or web page included, wherever focus is: the sidebar just after opening Approvals,
   the reply box, or inside a page. A card opened from a chat takes ⌘F in its
   column. ⌘/ lists every key. The right
   sidebar (Files, Changes) is never covered. The Session's title
@@ -522,6 +527,48 @@ Right-click ✕ to bring it back in 10 minutes, in 1 hour, or when you next
 switch to Pane. The clock at the bottom right of a card snoozes it for 3, 5
 or 15 minutes: it leaves the queue, then comes back in its place in it, and Approvals shows it with its return time. The agent keeps
 waiting through a snooze or reminder.
+
+### Pages and pictures
+
+An approval's HTML pages (its Explainer and each linked `.html`) are pages the
+asker wrote, so Pane runs them like a browser tab with walls (D-680). In the
+desktop app each page is served from memory at its own `pane-page://` address
+(`main/src/services/approvalPageRules.ts` and `approvalPageSession.ts`), inside a `<webview>` whose in-memory
+session keeps no storage, refuses every permission and download, and loads
+nothing but the page itself and `data:` URIs; the page's header policy
+(`APPROVAL_PAGE_CSP` in `shared/types/approvalPage.ts`) allows inline scripts and
+styles and nothing from the network. The page can't reach Pane's window, its
+storage or its API, can't open a window or navigate away, and a page that
+hangs runs in its own process. One thing does leave the machine: DNS lookups.
+A page's script can name a TURN server by hostname in WebRTC, and Chromium
+looks that name up before anything else, so a page can put its own text in a
+DNS query and learn when it was opened (accepted, D-683). Nothing else leaves:
+WebRTC's UDP goes only through the session's proxy, which goes nowhere, and so
+do its TCP connections, except that Chromium may still open TURN over TCP to
+this machine's own loopback ports (fixed STUN bytes, which the page can't
+choose). `alert()`, `confirm()` and `print()` do nothing. Only the person's own clicks count: a click the page's script
+makes opens no link and no viewer. Its own scripts run: a lightbox, tabs or a
+slider work as they would in a browser, and `#` links scroll within the page.
+A link that leaves the page (`http`, `https`, `mailto`) opens as
+Settings › Links says. The web app, whose own policy allows no inline
+scripts, shows the page with scripts off in a sandboxed frame; there too a
+`#` link scrolls within the page (it used to blank it), and links that leave
+open in a new browser tab. The phone shows pages as before (see
+[Other screens and your phone](#other-screens-and-your-phone)).
+
+A click on a plain picture in a page (not inside a link, button or control,
+at least 48 px), or on a linked image file, opens Pane's **image viewer** over
+the approval's own split (over the expanded page when one is expanded). It walks every picture in the approval, the
+Explainer's first, then each linked page and image file in tab order: ← →
+(and the on-screen arrows) step and wrap, Home and End jump, F or Space
+switch between Fit and Full size (a long screenshot opens at Full size), and
+Esc or ✕ close it and give focus back. Each picture is captioned with its
+`alt` text, its `<figcaption>` or "<tab>, image n", and the tab it is in. A
+picture the sending machine shrank to fit 16 MiB (marked
+`data-pane-original`) is fetched at full size from the machine that holds the
+approval (`notify:page-image`, the same files and scope as the page); a
+machine running an older Pane can't send it, and the viewer says "Reduced to
+send".
 
 ## Where approvals are kept
 

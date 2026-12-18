@@ -43,9 +43,12 @@ describe('several questions', () => {
     expect(draftAnswer(several, ['Message', 'Other'], { text: 'A grid' })).toEqual({ picks: ['Message', 'Other'], text: 'A grid' });
   });
 
-  it('names the card in the composer', () => {
+  it('names the card in the composer, and the question on a card that asks several', () => {
     expect(targetLabel(several)).toBe('Replying · Ship it?');
+    expect(targetLabel(several, 1)).toBe('Replying · 2 of 2 · Ship it?');
+    expect(targetLabel(one, 0)).toBe('Replying · Ship it?');
     expect(targetLabel({ ...base, ui: 'ask' })).toBe('Answering · Ship it?');
+    expect(targetLabel(several, 1, 'close')).toBe('Closing · Ship it?');
   });
 });
 

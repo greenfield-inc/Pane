@@ -1185,6 +1185,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openSettings: (): Promise<void> => invokeIpc('notifications:open-settings'),
   },
 
+  // An approval's page with scripts on, walled off (D-680): served from memory at its own pane-page:// address.
+  approvalPages: {
+    register: (html: string): Promise<string> => ipcRenderer.invoke('approval-page:register', html),
+    release: (url: string): Promise<void> => ipcRenderer.invoke('approval-page:release', url),
+  },
+
   // Pane Notify: the queue's snapshot and the actions every surface sends back
   notify: {
     getSnapshot: (): Promise<NotifySnapshot> => invokeIpc('notify:snapshot'),

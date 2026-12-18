@@ -861,9 +861,10 @@ export interface NotifyWindowSize {
 /**
  * `notify:summary-page <id> [{ theme }]`: an approval's Explainer as one HTML page, the same on the
  * Mac, from another machine and on the phone. `page` is the asker's own page; `template` is the
- * one Pane writes from the card and the worker's status file. Either renders with scripts and
- * network off: the html carries a Content-Security-Policy that allows neither, and every viewer
- * also turns scripts off. `missing` says why there is no page (the file was removed, say).
+ * one Pane writes from the card and the worker's status file. The html carries a
+ * Content-Security-Policy that allows no scripts and no network; the desktop replaces it with its
+ * walled-off page's (inline scripts, still no network; D-680), and the web app and phone keep
+ * scripts off. `missing` says why there is no page (the file was removed, say).
  */
 export type NotifySummaryPage =
   | { kind: 'page'; path: string; html: string }

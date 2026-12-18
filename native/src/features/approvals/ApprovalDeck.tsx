@@ -20,7 +20,7 @@ import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
-import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, dragPoses, enterPose, exitPose, flickAllowed, flickOutcome, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, stepTarget, TAP_SHIELD_MS } from './approvalDeckMotion';
+import { arrivalOpacity, assignSlots, DECK, DECK_SLOTS, deckStep, DRAG_LOCK, dragPoses, enterPose, exitPose, flickAllowed, flickOutcome, PARKED_X, pressStepsFromJs, SETTLE_SHIELD_MS, settlesOnFinalize, stackOrder, stepTarget, TAP_SHIELD_MS } from './approvalDeckMotion';
 import { raiseShield } from './tapShield';
 import { createApprovalDeckStore, useShownApproval, type ApprovalDeckStore } from './approvalDeckStore';
 
@@ -69,6 +69,8 @@ interface DeckState {
   shieldX: SharedValue<number>;
   /** A pan began moving the cards (its onStart ran) and hasn't finished. */
   panning: SharedValue<boolean>;
+  /** The pan's sideways translation when it took the drag: the card follows the finger from there. */
+  panFrom: SharedValue<number>;
   slots: readonly Slot[];
 }
 
@@ -102,7 +104,7 @@ export function useApprovalDeck(order: readonly string[], routeId: string | unde
     }));
     return {
       pos: makeMutable(at), front: makeMutable(at >= 0 ? 0 : -1), count: makeMutable(order.length), width: makeMutable(0),
-      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), pressPlayed: makeMutable(false), shieldX: makeMutable(PARKED_X), panning: makeMutable(false), slots,
+      reduced: makeMutable(false), seq: makeMutable(0), lastDir: makeMutable(1), pressPlayed: makeMutable(false), shieldX: makeMutable(PARKED_X), panning: makeMutable(false), panFrom: makeMutable(0), slots,
     };
   });
   const latest = useRef<{ order: readonly string[]; seen: number; timer: ReturnType<typeof setTimeout> | null; onSettle: (id: string) => void }>({ order, seen: 0, timer: null, onSettle });
@@ -184,7 +186,7 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
     if (card.o.value < 0.98 || card.s.value < 0.995) interrupted = true;
     const out = exitPose(dir, w, flicked, reduced);
     if (out) {
-      card.x.value = withSpring(out.x, { ...DECK.exit, velocity: flicked && dir === 1 ? velocity : 0 });
+      card.x.value = withSpring(out.x, { ...DECK.exit, velocity: flicked ? velocity : 0 });
       card.y.value = withSpring(out.y, DECK.exit);
       card.s.value = withSpring(out.s, DECK.exit);
     }
@@ -192,7 +194,7 @@ function playMove(deck: DeckState, target: number, dir: 1 | -1, velocity: number
     // fade(): with Reduce Motion on, Reanimated's default would cut a fade; a crossfade is what it keeps.
     if (reduced) fadeOutAndPark(card, DECK.reduced, Easing.linear);
     else if (card.done.value) fadeOutAndPark(card, DECK.doneFade, Easing.in(Easing.quad));
-    else if (flicked && dir === 1) fadeOutAndPark(card, DECK.flickFade, Easing.linear);
+    else if (flicked) fadeOutAndPark(card, DECK.flickFade, Easing.linear);
     else fadeOutAndPark(card, DECK.fadeOut, Easing.out(Easing.quad));
   }
   deck.front.value = target;
@@ -342,11 +344,12 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
 
   const pan = Gesture.Pan()
     .enabled(flickAllowed({ keyboardVisible }))
-    .activeOffsetX([-16, 16])
-    .failOffsetY([-12, 12])
+    .activeOffsetX([-DRAG_LOCK.activeX, DRAG_LOCK.activeX])
+    .failOffsetY([-DRAG_LOCK.failY, DRAG_LOCK.failY])
     .hitSlop({ left: -BACK_EDGE })
-    .onStart(() => {
+    .onStart(event => {
       state.panning.value = true;
+      state.panFrom.value = event.translationX;
       const front = state.front.value;
       if (front >= 0) {
         cancelAnimation(state.slots[front].x);
@@ -354,11 +357,11 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
     })
     .onUpdate(event => {
       const front = state.front.value;
-      // Reduce Motion: the cards stay put until the crossfade.
-      if (front < 0 || state.reduced.value) return;
+      // Under Reduce Motion the card still follows the finger (dragPoses); a step plays as a crossfade.
+      if (front < 0) return;
       const next = slotAt(state, state.pos.value + 1);
       const previous = slotAt(state, state.pos.value - 1);
-      const poses = dragPoses(event.translationX, state.width.value, next >= 0, previous >= 0);
+      const poses = dragPoses(event.translationX - state.panFrom.value, state.width.value, next >= 0, previous >= 0, state.reduced.value);
       setPose(state.slots[front], poses.front);
       if (next >= 0) {
         if (poses.next) setPose(state.slots[next], poses.next);
@@ -371,7 +374,8 @@ export function ApprovalDeck({ deck, routeId, order, renderCard, isDone }: {
     })
     .onEnd(event => {
       const has = (dir: 1 | -1) => stepTarget(state.pos.value, dir, state.count.value) !== null;
-      const outcome = flickOutcome({ dx: event.translationX, vx: event.velocityX, width: state.width.value }, { previous: has(-1), next: has(1) });
+      const drag = { dx: event.translationX - state.panFrom.value, dy: event.translationY, vx: event.velocityX, vy: event.velocityY, width: state.width.value };
+      const outcome = flickOutcome(drag, { previous: has(-1), next: has(1) });
       const stepped = outcome === 'next' || outcome === 'previous' ? stepDeck(state, onStepped, outcome === 'next' ? 1 : -1, event.velocityX, true) : 'none';
       if (stepped !== 'none') scheduleOnRN(landed);
       if (stepped === 'moved') return;
@@ -423,8 +427,7 @@ function setPose(card: Slot, pose: { x: number; y: number; s: number; o: number 
 function settleBack(deck: DeckState, velocity: number): void {
   'worklet';
   const front = deck.front.value;
-  // Reduce Motion: the drag moved nothing.
-  if (front < 0 || deck.reduced.value) return;
+  if (front < 0) return;
   // Its neighbours fade away: hold taps until they are gone, so none reaches them.
   raiseShield(deck.shieldX, SETTLE_SHIELD_MS);
   const card = deck.slots[front];

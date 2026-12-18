@@ -169,6 +169,8 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   // A Session on another computer types an owed answer into one of this computer's tabs.
   'notify:type-into-tab',
   'notify:summary-page',
+  // The original of an image an approval's page shows shrunk (D-680).
+  'notify:page-image',
   'file:copy',
   'file:delete',
   'file:duplicate',

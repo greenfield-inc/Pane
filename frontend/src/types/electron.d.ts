@@ -928,6 +928,11 @@ interface ElectronAPI {
   };
 
   // Pane Notify: the queue's snapshot and the actions every surface sends back
+  /** An approval's page with scripts on, walled off (D-680): register its HTML, get its pane-page:// address. */
+  approvalPages?: {
+    register: (html: string) => Promise<string>;
+    release: (url: string) => Promise<void>;
+  };
   notify: {
     getSnapshot: () => Promise<NotifySnapshot>;
     run: (command: NotifyCommand) => Promise<void>;
