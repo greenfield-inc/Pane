@@ -6,7 +6,7 @@ import { Icon, Text } from '@/ui';
 
 import { isGoogleSignIn } from './googleSignIn';
 
-const BROWSER = Platform.OS === 'ios' ? 'Safari' : 'your browser';
+const IOS = Platform.OS === 'ios';
 
 /**
  * A line over a web view while its page is Google's sign-in: a passkey sign-in fails in the app's
@@ -19,16 +19,15 @@ export function GoogleSignInLine({ url }: { url: string | null }) {
   return (
     <View testID="google-sign-in-line" style={[styles.line, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
       <Icon ios="person.badge.key" android="passkey" size={16} color={colors.textSecondary} />
-      <Text variant="footnote" tone="secondary" style={styles.message}>{`Google sign-in with a passkey works in ${BROWSER}`}</Text>
+      <Text variant="footnote" tone="secondary" style={styles.message}>{`Google sign-in with a passkey works in ${IOS ? 'Safari' : 'your browser'}`}</Text>
       <Pressable
         testID="google-sign-in-open"
         accessibilityRole="button"
-        accessibilityLabel={`Open in ${Platform.OS === 'ios' ? 'Safari' : 'the browser'}`}
         hitSlop={8}
         onPress={() => openOutside(url)}
         style={({ pressed }) => [styles.action, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : 'transparent' }]}
       >
-        <Text variant="footnote" tone="accent" style={styles.semibold}>{Platform.OS === 'ios' ? 'Open in Safari' : 'Open in the browser'}</Text>
+        <Text variant="footnote" tone="accent" style={styles.semibold}>{IOS ? 'Open in Safari' : 'Open in the browser'}</Text>
       </Pressable>
     </View>
   );
