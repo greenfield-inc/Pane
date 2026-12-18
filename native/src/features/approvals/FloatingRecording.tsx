@@ -53,10 +53,12 @@ export function FloatingRecording() {
   const lift = shown.raised && !shown.docked ? RAISE : 0;
   // Over another answer box it sits just above that box's top edge, in line with its corner, wherever the keyboard put the box.
   const over = !shown.docked && shown.over ? shown.over : null;
+  // Never under the keyboard.
+  const aboveKeys = (top: number) => Math.min(top, keyboardTop === null ? Infinity : keyboardTop - KNOB_TARGET - 8) - origin.y;
   const place = over
-    ? { left: over.x - origin.x, top: (over.boxTop === undefined ? over.y - RAISE : over.boxTop - KNOB_TARGET - 8) - origin.y }
+    ? { left: over.x - origin.x, top: aboveKeys(over.boxTop === undefined ? over.y - RAISE : over.boxTop - KNOB_TARGET - 8) }
     : anchor
-    ? { left: anchor.x - origin.x, top: Math.min(anchor.y - lift, keyboardTop === null ? Infinity : keyboardTop - KNOB_TARGET - 8) - origin.y }
+    ? { left: anchor.x - origin.x, top: aboveKeys(anchor.y - lift) }
     : { right: 12 + insets.right, bottom: 12 + Math.max(insets.bottom, 8) + lift };
   const back = () => {
     const now = latest.current;

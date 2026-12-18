@@ -98,8 +98,10 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   // An update can ask fewer questions than the one that was open.
   const at = Math.min(questionAt, Math.max(0, names.length - 1));
   // Elsewhere the approval shows its heading; a box left open comes back with Questions. A recording's
-  // box shows only on the question it started on; on another, its button floats, a way back to it.
-  const answering = part === 'questions' && !(live && at !== recordingAt) ? typing ?? recorded : null;
+  // box shows only on the question it started on, or one whose reply row was tapped; on another, its
+  // button floats, a way back to it.
+  const onOther = live !== null && at !== recordingAt;
+  const answering = part !== 'questions' ? null : onOther ? (typing?.target.at === at ? typing : null) : (recorded ?? typing);
   const explainer = summaryItemId(item);
   const shownItem = asSent && item.asSent ? { ...item, title: item.asSent.title, context: item.asSent.context } : item;
   const refresh = () => {

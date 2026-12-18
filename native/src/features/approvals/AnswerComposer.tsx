@@ -45,9 +45,16 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const measureKnob = () => box.current?.measureInWindow((_left, boxTop) => knob.current?.measureInWindow((x, y, width, height) => { if (width > 0) setAnchor({ x, y, width, height, boxTop }); }));
   const remeasure = useEffectEvent(measureKnob);
   useEffect(() => {
-    const shown = Keyboard.addListener('keyboardDidShow', () => remeasure());
-    const hidden = Keyboard.addListener('keyboardDidHide', () => remeasure());
-    return () => { shown.remove(); hidden.remove(); };
+    // Again once the screen has made room for the keyboard: the event can come before that layout.
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const moved = () => {
+      remeasure();
+      clearTimeout(settle);
+      settle = setTimeout(() => remeasure(), 250);
+    };
+    const shown = Keyboard.addListener('keyboardDidShow', moved);
+    const hidden = Keyboard.addListener('keyboardDidHide', moved);
+    return () => { shown.remove(); hidden.remove(); clearTimeout(settle); };
   }, []);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
