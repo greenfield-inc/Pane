@@ -132,6 +132,15 @@ export function fileMachine(file: Pick<SessionFile, 'machine' | 'elsewhere'>, cu
   return saved.find(profile => profile.id !== current.id && name !== '' && (plain(profile.tailnetMachine ?? '') === name || plain(profile.label) === name)) ?? null;
 }
 
+/**
+ * Whether a link's tile may load the page by itself. Android's web view saves anything that answers as a download
+ * to the phone's Downloads, with the person's cookies, so there only GitHub pull request and issue pages, which are
+ * always web pages, load before a tap. Every other link keeps its icon until it is opened.
+ */
+export function previewsLive(url: string, os: string): boolean {
+  return os !== 'android' || /^https:\/\/github\.com\/[^/?#]+\/[^/?#]+\/(?:pull|issues)\/\d+(?:\/(?:files|commits|checks))?\/?(?:[?#].*)?$/u.test(url);
+}
+
 /** An address that only means something on the computer it was written on, when that isn't the one the phone is on. */
 export function isFarLocalPage(file: SessionFile): boolean {
   return file.elsewhere === true && file.url !== undefined && loopbackPortOf(file.url) !== null;

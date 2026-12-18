@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 
 import type { SessionFile } from '@shared/types/sessionFiles';
 
@@ -12,7 +12,7 @@ import type { IconProps } from '@/ui/Icon';
 import { WebView } from '@/ui/WebView';
 
 import { useFilePreview } from './hooks';
-import { factsLine, fileFacts, fileIcon, isFarLocalPage, type FileFacts } from './sessionFiles';
+import { factsLine, fileFacts, fileIcon, isFarLocalPage, previewsLive, type FileFacts } from './sessionFiles';
 
 type Glyph = Pick<IconProps, 'ios' | 'android'>;
 
@@ -52,24 +52,30 @@ function FilePicture({ file, iconSize }: { file: SessionFile; iconSize: number }
 /** A page is laid out in a phone's window, as in the viewer, then shrunk into its tile, which shows its top. */
 const PAGE_WIDTH = 390;
 const PAGE_HEIGHT = 844;
-/** How often a tile not yet on screen checks whether it has come into view. */
+/** How often a tile checks whether it is on screen, and how long it stays live after it leaves. */
 const LOOK_MS = 400;
+const LEAVE_MS = 2_000;
 
-/** Whether the view has been on screen: once it has, it stays true. Pages load only for tiles someone has seen. */
-function useSeen() {
+/**
+ * Whether the view is on screen, or left it less than `LEAVE_MS` ago. Pages load only in tiles on screen, so the
+ * live ones are those a person can see, and a page that scrolls away is let go.
+ */
+function useOnScreen() {
   const ref = useRef<View>(null);
-  const [seen, setSeen] = useState(false);
+  const [shown, setShown] = useState(false);
   const { width, height } = useWindowDimensions();
   useEffect(() => {
-    if (seen) return undefined;
+    let lastSeen = 0;
     const look = () => ref.current?.measureInWindow((x, y, w, h) => {
-      if (w > 0 && x < width && x + w > 0 && y < height && y + h > 0) setSeen(true);
+      const now = Date.now();
+      if (w > 0 && x < width && x + w > 0 && y < height && y + h > 0) lastSeen = now;
+      setShown(lastSeen > 0 && now - lastSeen < LEAVE_MS);
     });
     look();
     const timer = setInterval(look, LOOK_MS);
     return () => clearInterval(timer);
-  }, [seen, width, height]);
-  return { ref, seen };
+  }, [width, height]);
+  return { ref, shown };
 }
 
 /** Only the page's own addresses load in a tile: nothing it does opens another app. */
@@ -79,29 +85,35 @@ const stayInTile = ({ url }: { url: string }) => /^(?:https?|about|data|blob):/i
  * A web page or pull request's top: the page itself, loaded as the viewer loads it and shrunk, once its tile has
  * been on screen. Its icon until the page has drawn, and for good when it can't load, as a private GitHub page
  * signed out answers 404. The viewer's web views share one cookie store, so a page signed in there is here too.
+ * A page that scrolls away is let go, and draws again from its icon when it comes back.
  */
 function PagePicture({ file, iconSize }: { file: SessionFile; iconSize: number }) {
   const { colors } = useTheme();
-  const page = browserPage(isFarLocalPage(file) ? '' : file.url ?? '', usePorts(), 'autopilot');
-  const { ref, seen } = useSeen();
+  const url = file.url ?? '';
+  const page = browserPage(isFarLocalPage(file) || !previewsLive(url, Platform.OS) ? '' : url, usePorts(), 'autopilot');
+  const src = page.kind === 'web' ? page.src : null;
+  const { ref, shown } = useOnScreen();
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
-  const [state, setState] = useState<'loading' | 'drawn' | 'failed'>('loading');
+  // Kept by address, so another link in the same place starts again from its icon.
+  const [load, setLoad] = useState<{ src: string; state: 'drawn' | 'failed' } | null>(null);
+  const state = load && load.src === src ? load.state : 'loading';
   const scale = box ? box.width / PAGE_WIDTH : 0;
   return (
     <View ref={ref} style={[StyleSheet.absoluteFill, styles.center]} onLayout={({ nativeEvent: { layout } }) => setBox(box?.width === layout.width && box.height === layout.height ? box : { width: layout.width, height: layout.height })}>
       {state === 'drawn' ? null : <Icon {...fileIcon(file)} size={iconSize} color={colors.textSecondary} />}
-      {seen && box && page.kind === 'web' && state !== 'failed' ? (
+      {shown && box && src && state !== 'failed' ? (
         <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, { opacity: state === 'drawn' ? 1 : 0 }]}>
           <WebView
-            source={{ uri: page.src }}
+            key={src}
+            source={{ uri: src }}
             originWhitelist={['*']}
             onShouldStartLoadWithRequest={stayInTile}
             setSupportMultipleWindows={false}
             scrollEnabled={false}
             mediaPlaybackRequiresUserAction
-            onLoad={() => setState('drawn')}
-            onError={() => setState('failed')}
-            onHttpError={() => setState('failed')}
+            onLoad={() => setLoad({ src, state: 'drawn' })}
+            onError={() => setLoad({ src, state: 'failed' })}
+            onHttpError={() => setLoad({ src, state: 'failed' })}
             style={[styles.page, { transform: [{ scale }] }]}
           />
         </View>
