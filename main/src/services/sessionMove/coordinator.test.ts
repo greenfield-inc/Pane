@@ -63,7 +63,7 @@ describe('MoveCoordinator.start', () => {
     const record = recordFixture as OrchestrationSessionRecord;
     const servicesFixture = {
       configManager: { getConfig: () => ({}) },
-      orchestrationSessionManager: { get: async () => record },
+      orchestrationSessionManager: { get: async () => record, holdTimersForMove: () => undefined },
       sessionManager: { getSession: (id: string) => id === 'member' ? { id, name: 'member', worktreePath: worktree, archived: false } : undefined },
     };
     // SAFETY: the fixture supplies the exact AppServices members start, fail and status read, with their call shapes.
@@ -136,7 +136,7 @@ describe('the text Pane kept for a moved Session\'s files', () => {
     const recordFixture = { id: 'session', name: 'Session', internalSessionId: 'owner', associations: [] };
     // SAFETY: the coordinator reads only these record fields on the path this test drives.
     const record = recordFixture as OrchestrationSessionRecord;
-    const servicesFixture = { configManager: { getConfig: () => ({}) }, orchestrationSessionManager: { get: async () => record }, sessionManager: { getSession: () => undefined } };
+    const servicesFixture = { configManager: { getConfig: () => ({}) }, orchestrationSessionManager: { get: async () => record, holdTimersForMove: () => undefined }, sessionManager: { getSession: () => undefined } };
     // SAFETY: the fixture supplies the exact AppServices members the steps up to the send read, with their call shapes.
     const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
     const sent: string[] = [];
@@ -193,7 +193,7 @@ describe('MoveCoordinator: a to-do\'s former Session', () => {
     const servicesFixture = {
       // No saved machine, so the first check past the Session's own can't reach the target.
       configManager: { getConfig: () => ({}) },
-      orchestrationSessionManager: { get: async () => record },
+      orchestrationSessionManager: { get: async () => record, holdTimersForMove: () => undefined },
     };
     // SAFETY: the fixture supplies the exact AppServices members check reads before it needs the target.
     const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());

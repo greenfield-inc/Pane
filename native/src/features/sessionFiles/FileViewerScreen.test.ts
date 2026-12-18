@@ -24,6 +24,10 @@ vi.mock('@/daemon', () => ({ useDaemon: () => ({ profile: here }), useReadOnlyHo
 vi.mock('@/theme', () => ({ monoFontFamily: '', viewerColors: { fill: 'dark', text: 'white' }, useTheme: () => ({ uiScale: 1, scheme: 'light', colors: { surface: 'cream', background: 'paper' } }) }));
 vi.mock('@/ui', () => ({ Button: 'Button', ErrorState: 'ErrorState', Icon: 'Icon', Skeleton: 'Skeleton', Text: 'Text', pressedOpacity: () => 1, SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children) }));
 vi.mock('@/ui/toast', () => ({}));
+vi.mock('../approvals/VoiceReply', () => ({}));
+vi.mock('../approvals/ReplyVoice', () => ({}));
+vi.mock('../approvals/QuestionsPart', () => ({ dictatesReply: () => false }));
+vi.mock('../notify/replyDrafts', () => ({}));
 vi.mock('@/features/browser/browserPage', () => ({ browserPage: () => ({ kind: 'loading' }) }));
 vi.mock('@/features/browser/usePorts', () => ({ usePorts: () => null }));
 vi.mock('@/features/files/FileViewer', () => ({ MarkdownView: 'MarkdownView' }));
@@ -102,9 +106,9 @@ it('still asks about a file that is only too large to send, with no Share', () =
 it('cuts nothing off a link’s tile at the largest text', () => {
   const link = file({ path: undefined, url: 'https://example.com/a', label: 'A long name for a page', addedBy: 'reviewer', addedAt: 1 });
   const tile = () => draw(createElement(FileTile, { file: link, now: 1, onPress: () => undefined, testID: 't' })).filter(element => element.type === 'Text').map(element => [textOf(element), element.props.numberOfLines]);
-  expect(tile()).toEqual([['example.com', 1], ['A long name for a page', 3], ['A long name for a page', 1], ['reviewer', 1], [' · now', 1]]);
+  expect(tile()).toEqual([['A long name for a page', 1], ['example.com · reviewer', 1], [' · now', 1]]);
   phone.fontScale = 3;
-  expect(tile()).toEqual([['example.com', undefined], ['A long name for a page', undefined], ['A long name for a page', 3], ['reviewer · now', undefined]]);
+  expect(tile()).toEqual([['A long name for a page', 3], ['example.com · reviewer · now', undefined]]);
 });
 
 it('goes through an approval’s files once each, though it links one twice', () => {

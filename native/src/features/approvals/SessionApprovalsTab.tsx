@@ -1,11 +1,13 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { RowTouch } from '@/features/panes/RowTouch';
+import { BesideColumn, ScrollRest, useFolded, useScrolledBy, useSidebarInset } from '@/features/layout/BesideColumn';
+import { STRIP_CLEARANCE } from '@/features/layout/statusColumn';
 import { useTheme } from '@/theme';
 import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
@@ -14,12 +16,12 @@ import { CardSkeleton } from '@/features/home/BoardRows';
 import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
 import { useAnswering, useRetitled, useWanted } from './Answering';
-import { boxStands, targetPosition } from './answerInPlace';
+import { targetPosition } from './answerInPlace';
+import { useUnheldNotify } from './ArchiveUndo';
 import { approvalMark } from './heldRows';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
 import { TapGuard, useTapGuard } from './tapGuard';
-import { UndoFrame } from './undoInView';
 import { useSessionTodoScope } from './useSessionTodoScope';
 
 /**
@@ -29,10 +31,16 @@ import { useSessionTodoScope } from './useSessionTodoScope';
  */
 export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const shared = useNotifyShared();
+  // One dismissed and held for Undo has left its list.
+  const unheld = useUnheldNotify(shared.data);
+  // On the folded Duo the list runs under the status column: rows beside it step aside, the last clears its buttons.
+  const folded = useFolded();
+  const besideColumn = useSidebarInset();
+  const rest = useScrolledBy();
   const todos = useSessionTodoScope(sessionId);
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
-  const rows = sessionApprovalRows(shared.data, sessionId, Date.now(), todos);
+  const rows = sessionApprovalRows(unheld, sessionId, Date.now(), todos);
   const cards = rows.flatMap(row => (row.kind === 'card' ? [row.item] : []));
   const answering = useAnswering(cards);
   const wanted = useWanted(cards);
@@ -41,15 +49,11 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     setRefreshing(true);
     void shared.refetch().catch(() => undefined).then(() => setRefreshing(false));
   };
-  // An update reworded what was being typed into: its words stay on the card, for the person to copy.
-  const reworded = answering !== null && !boxStands(answering.item, answering.target.box);
-  const stopAnswering = useEffectEvent(() => {
+  // An open question reworded while its reply was typed: the words stay in the reply box, held.
+  useRetitled(answering?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept on its card.' });
     answering?.done();
   });
-  useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
-  // An open question types into the shared reply box, which stands through a new title: its words stay there, held.
-  useRetitled(answering?.item, () => stopAnswering());
   // The composer and the keyboard take the lower half: the question being answered stays above them.
   const list = useRef<LegendListRef>(null);
   const keyboard = useKeyboardVisible();
@@ -79,7 +83,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   return (
     <TapGuard value={settled}>
     <View testID="session-approvals" style={styles.fill}>
-      <UndoFrame style={styles.fill}>
+      <View style={styles.fill}>
       <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={styles.content}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
         {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
           <EmptyState
@@ -89,6 +93,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             message={readOnly ? `This phone only watches ${profile.label}, so its questions stay there.` : 'Questions from this Session show up here, and you can answer them in place.'}
           />
         ) : (
+          <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
           <LegendList
             ref={list}
             testID="session-approvals-list"
@@ -105,13 +110,15 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             style={styles.fill}
-            contentContainerStyle={styles.content}
-            renderItem={({ item: row }) => <ApprovalsRow row={row} sessionId={sessionId} />}
+            contentContainerStyle={[styles.content, folded ? { paddingBottom: STRIP_CLEARANCE } : null]}
+            onScroll={event => rest.onOffset(event.nativeEvent.contentOffset.y)}
+            renderItem={({ item: row }) => <BesideColumn><ApprovalsRow row={row} sessionId={sessionId} /></BesideColumn>}
           />
+          </ScrollRest>
         )}
       </SkeletonSwap>
-      </UndoFrame>
-      {answering && !reworded ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
+      </View>
+      {answering ? <View style={[styles.dock, besideColumn]}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
     </View>
     </TapGuard>
   );

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { canClose } from '@shared/approvalReceipts';
 
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { feedsAnswered, type WaitingRow } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachinesRows';
 import { noteScroll, takeScroll } from '@/features/app/keptScroll';
@@ -23,17 +24,16 @@ import { useTheme } from '@/theme';
 import { Button, GroupedRow, Segments, SkeletonSwap, Text } from '@/ui';
 
 import { DoneRow, PermissionRow, WaitingApprovalRow, WithAgentRow } from './ApprovalListRow';
-import { ApprovalNav, NavButton } from './ApprovalNav';
+import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { offlineWaiting } from './approvalRules';
 import { groupApprovals } from './approvals';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalTabs } from './approvalWalk';
 import { notArchivedLine } from './archiveHold';
 import { ArchiveUndoBar } from './ArchiveUndo';
-import { approvalMark, placeInList, useHeldRows } from './heldRows';
+import { approvalMark } from './heldRows';
 import { openFromApprovals } from './openApproval';
 import { TapGuard, useTapGuard } from './tapGuard';
-import { UndoFrame } from './undoInView';
 
 const SCROLL_KEY = 'approvals';
 type Tab = 'waiting' | 'agent' | 'answered';
@@ -47,6 +47,7 @@ type Tab = 'waiting' | 'agent' | 'answered';
 export function ApprovalsScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const sidebar = useSidebarInset();
   const { here, all, feeds, chipMachines, current, notice, retry, refetch } = useHomeFeeds({ active: useIsFocused() });
   const { archiving, board, held } = useBoard(feeds);
   const actions = usePaneActions();
@@ -66,8 +67,7 @@ export function ApprovalsScreen() {
   const machineOf = (key: string) => chipMachines.find(machine => machine.key === key);
   // On All machines, a screen reader hears each row's machine.
   const nameOf = (key: string) => (all ? machineOf(key)?.name : undefined);
-  const { held: answered, end: endHeld } = useHeldRows(board.waiting);
-  const tabs = approvalTabs(board, answered);
+  const tabs = approvalTabs(board);
   const groups = groupApprovals(tabs.waiting, sort);
   const inTerminal = terminalWaiting(board, held);
   const loading = !feedsAnswered(feeds).approvals;
@@ -97,9 +97,6 @@ export function ApprovalsScreen() {
           origin={origin}
           machine={here ? null : machine?.profile ?? null}
           canAnswer={!machine?.readOnly}
-          held={answered.has(row.key)}
-          place={`${above}/${placeInList(groups, row.key)}`}
-          onHeldEnd={() => endHeld(row.key)}
           // The card's Close with no reason, for this machine's questions it can close.
           onArchive={here && canClose(row.item) ? () => archiving.archive({ key: row.key, id: row.item.id, title: row.item.title }) : undefined}
         />
@@ -177,7 +174,9 @@ export function ApprovalsScreen() {
 
   return (
     <TapGuard value={settled}>
-    <View style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
+    <KeepsSidebar>
+    {/* On the folded iPhone Duo the list keeps the sidebar for Back, as its answers have text boxes: rows and boxes stop at it. */}
+    <View style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }, sidebar]}>
       <ApprovalNav testID="approvals-back">
         <NavButton testID="approvals-sort" label="Sort approvals" ios="line.3.horizontal.decrease" android="sort" onPress={() => router.push('/sort-approvals')} />
       </ApprovalNav>
@@ -195,7 +194,7 @@ export function ApprovalsScreen() {
       {/* A machine that isn't connected leaves the list: say why. */}
       <ConnectionBar notice={notice} onRetry={retry} />
       {/* The groups are one block, laid out by the sort, so the list holds it whole. */}
-      <UndoFrame style={styles.fill}>
+      <View style={styles.fill}>
       <LegendList
         key={tab}
         testID="approvals-list"
@@ -211,9 +210,11 @@ export function ApprovalsScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
         renderItem={() => list}
       />
-      </UndoFrame>
+      </View>
       <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={insets.bottom + 12} />
+      <ApprovalStrip testID="approvals-back" />
     </View>
+    </KeepsSidebar>
     </TapGuard>
   );
 }

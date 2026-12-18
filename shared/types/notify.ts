@@ -65,17 +65,12 @@ export interface NotifyChoice {
    */
   short?: string;
   /**
-   * Picking it asks for the person's words ("Change something"): the card opens a text box in the
-   * choice, and nothing goes until there are words. They come back as the reply's text beside the
-   * pick. Alerts and the Watch leave its button out. Older machines and phones ignore it.
+   * Deprecated, still accepted: picking it moves to the reply box and holds Send until the box has
+   * words, which come back as the reply's text beside the pick. Alerts and the Watch leave its
+   * button out. Agents now say in `detail` that a choice needs words instead.
    */
   needsText?: boolean;
-  /**
-   * A picture of the choice (a layout, mock-up or screenshot): an absolute path to a PNG, JPEG or
-   * WebP file on the asking machine (NOTIFY_CHOICE_IMAGE). The card keeps only the path; a screen
-   * reads the file through the approval's linked-file read when it shows it. Older machines,
-   * phones and the Watch ignore it.
-   */
+  /** Deprecated (it fed the approvals shelf, now gone): accepted from agents and ignored. */
   image?: string;
   /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
@@ -186,8 +181,6 @@ export function isTodosOwnCard(item: { todo?: NotifyTodoLink }): boolean {
 /** Up to this many links per card; a label takes up to NOTIFY_LINK_LABEL_MAX characters. */
 export const NOTIFY_LINKS_MAX = 6;
 export const NOTIFY_LINK_LABEL_MAX = 80;
-/** A choice's `image`: an absolute path (POSIX or a Windows drive) to a .png, .jpg, .jpeg or .webp file. */
-export const NOTIFY_CHOICE_IMAGE = /^(?:\/|[A-Za-z]:[\\/]).*\.(?:png|jpe?g|webp)$/iu;
 
 /**
  * The small text an agent writes once per card (D-28): what phones, widgets, the Watch and the Live
@@ -285,15 +278,14 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   /** Keep waiting on a question an earlier call returned `waiting` for. */
   resume?: string;
   /**
-   * `runpane notify --took <id|Q-n> answer|question`: the reader of the person's reply says how it
-   * took it. A delivered reply is already the answer, so `answer` changes nothing; `question`
-   * reopens the approval and shows "Getting more context…".
+   * `runpane notify --took <id|Q-n> answer|question`: deprecated (D-653), accepted and changes
+   * nothing. A delivered reply is already the answer, and `--update` reopens it for a question.
    */
   took?: string;
   tookAs?: 'answer' | 'question';
   /** `runpane notify --close <id|Q-n>`: the asker withdraws a card it asked that still waits. */
   close?: string;
-  /** --took question: what the reader is doing, shown on the approval. Default "Getting more context…". */
+  /** --took: deprecated, accepted and ignored. */
   status?: string;
   /**
    * `runpane notify --update <id|Q-n> --asked … --what-changed …`: saves a new version of the
@@ -349,12 +341,12 @@ export type NotifyResultBody =
   | { answer: string; note?: string; answers?: string[] }
   /**
    * The person typed a reply, and Pane recorded it as the answer. The call ends; when the reply
-   * asks a question instead, run `runpane notify --took <replyId> question` (see `next`), which
-   * reopens the approval. `replyId` is given only to this call, so it lets its agent continue with
-   * --took and --update even from outside a Pane tab (D-294).
+   * asks a question instead, run `runpane notify --update <replyId>` (see `next`), which reopens
+   * the approval. `replyId` is given only to this call, so it lets its agent continue with --update
+   * even from outside a Pane tab (D-294).
    */
   | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
-  /** --took: how the reply was recorded. */
+  /** --took (deprecated): the word it was given back; nothing changed. */
   | { took: 'answer' | 'question'; id: string; next?: string }
   /** --close: the asker withdrew its own card; nothing was sent. */
   | { closed: true; id: string }
@@ -372,7 +364,6 @@ export type NotifyPosition = 'bottom-center' | 'top-right' | 'bottom-right';
 
 export interface NotifySettings {
   enabled: boolean;
-  showOutsidePane: boolean;
   position: NotifyPosition;
   /** An Electron accelerator, such as `Control+Shift+Space`. */
   shortcut: string;
@@ -392,7 +383,6 @@ export interface NotifyCardsOn {
 
 export const DEFAULT_NOTIFY_SETTINGS: NotifySettings = {
   enabled: true,
-  showOutsidePane: false,
   position: 'bottom-center',
   shortcut: 'Control+Shift+Space',
   updatesHideAfterSeconds: 6,
@@ -535,12 +525,6 @@ export interface NotifyItem extends NotifyQuestion {
   unreachable?: boolean;
   /** Snapshot only: from a saved machine the app isn't on, so it offers no Open in Pane. */
   elsewhere?: boolean;
-  /**
-   * Snapshot only: the machine holding it takes `{ answers }`, typed words for each of its questions.
-   * Absent from an older machine, which refuses that shape, and on a card that takes no such words:
-   * a client sends those one labelled reply instead (`questionsAnswer` in shared/approvalReply.ts).
-   */
-  takesQuestionWords?: boolean;
   /** From an older machine only (state `waiting`, never in `queue`): it takes no answer. */
   relay?: NotifyRelay;
   /** Where it came from. Absent from an older machine. */
@@ -589,7 +573,7 @@ export interface NotifyItem extends NotifyQuestion {
 
 /**
  * The person's typed reply on an approval (P1 of the approval card): it becomes the answer once
- * the asker's agent (or the next reader) gets it, and the reader reopens it with `--took question`.
+ * the asker's agent (or the next reader) gets it, and the reader reopens it with `--update`.
  */
 export interface NotifyReply {
   /** Each reply is delivered once, by id. */
@@ -600,8 +584,8 @@ export interface NotifyReply {
   /** Epoch ms. */
   at: number;
   /**
-   * reading: on its way to its reader (or waiting for a busy one). answer / question: how it was
-   * taken; delivery takes it as the answer. unread: no agent can read replies right now. sent: a built-in question's
+   * reading: on its way to its reader (or waiting for a busy one). answer: delivered, so taken as
+   * the answer. question: set only by Pane before D-653. unread: no agent can read replies right now. sent: a built-in question's
    * answer, typed into the chat tab's paused turn.
    */
   state: 'reading' | 'answer' | 'question' | 'unread' | 'sent';
@@ -609,9 +593,9 @@ export interface NotifyReply {
   reader?: NotifyReplyReader;
   /** Epoch ms when its line was typed into the reader's tab or returned to its call. */
   deliveredAt?: number;
-  /** --took question: what the reader is doing ("Getting more context…"). */
+  /** Before D-653, --took question: what the reader was doing ("Getting more context…"). */
   status?: string;
-  /** The person's fix of how it was taken, if they made one. */
+  /** Before D-653, the person's fix of how it was taken. */
   fixed?: 'answer' | 'question';
 }
 
@@ -672,7 +656,7 @@ export interface NotifySnapshot {
   hidden: string[];
   strip: NotifyStripView | null;
   /** Where the strip shows right now. `pane`: inside Pane's main window. */
-  stripSurface: 'window' | 'pane' | null;
+  stripSurface: 'pane' | null;
   /** Epoch ms; strips and sound are off until then. */
   pausedUntil: number | null;
   /** False when another app holds the answer-all shortcut. */
@@ -776,11 +760,9 @@ export type NotifyAnswer =
    */
   | { picks: string[]; text?: string }
   /**
-   * One entry per question of an approval that asks several, each with a pick, the person's own
-   * words, or both. An answer like picks alone: held for Undo, then delivered. Only for an item with
-   * `takesQuestionWords`, and only in an answer command that names its `version`, so words never land
-   * on another question than they were typed for. It is a shape of its own, with no `picks` beside it, because an older
-   * machine ignores a field it doesn't know but refuses a whole answer it can't read.
+   * Deprecated (D-653): typed words for each question, from a phone before one reply box per card.
+   * The machine turns it into one reply that names each question. Only in an answer command that
+   * names its `version`. Accepted for one release; nothing sends it now.
    */
   | { answers: NotifyQuestionAnswer[] }
   | { choice: string; note?: string }
@@ -848,7 +830,7 @@ export type NotifyCommand =
   /** The one-click fix of how a reply was taken: it was a question, or it was the answer. */
   | NotifyFixCommand;
 
-/** "It was a question" on a reply taken as the answer, or "It was my answer" on one taken as a question. */
+/** "It was a question" / "It was my answer" from a screen before D-653: accepted and ignored. */
 export interface NotifyFixCommand {
   type: 'fix-reply';
   id: string;
@@ -872,19 +854,6 @@ export type NotifyNavigateTarget = 'inbox' | 'toggle-inbox' | 'settings' | { app
 
 /** The round reports its card's size so main can fit and place it. */
 export interface NotifyWindowSize {
-  width: number;
-  height: number;
-}
-
-/** The shortcut or the tray asks the shelf to open a card with the keyboard: this one, else the next. */
-export interface NotifyShelfOpen {
-  id?: string;
-}
-
-/** A part of the shelf that takes the mouse, in window coordinates (Linux X11 shapes its window to these). */
-export interface NotifyShelfRect {
-  x: number;
-  y: number;
   width: number;
   height: number;
 }

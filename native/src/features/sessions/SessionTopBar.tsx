@@ -1,6 +1,6 @@
 import { LegendList } from '@legendapp/list/react-native';
-import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { router, useIsFocused } from 'expo-router';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,7 +11,8 @@ import { useDaemon, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Icon, ListRow, Segments, Text } from '@/ui';
 
-import { goBack } from '../app/goBack';
+import { goBack, goHome } from '../app/goBack';
+import { useUnheldNotify } from '../approvals/ArchiveUndo';
 import { sessionWaitingApprovals } from '../approvals/sessionApprovals';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { ComposerSheet, useAfterSheetCloses } from '../composer/ComposerSheet';
@@ -20,7 +21,11 @@ import { WorkingRing } from '../home/SessionRows';
 import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
-import { useShowsBack } from '../layout/wideLayout';
+import { useDuo, useSessionThumbs } from '../duo/duoStore';
+import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
+import { BesideClock, useSidebarInset } from '../layout/BesideColumn';
+import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
+import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
 import { useNotifyShared } from '../notify/hooks';
 import { paneDisplayStatus } from '../panes/agentStatus';
@@ -30,7 +35,7 @@ import { usePaneActions } from '../panes/usePaneActions';
 import { TAB_TYPES } from '../terminal/PanelTabs';
 import { tabView } from '../terminal/panels';
 import { useSessionActivity, useSessions } from './hooks';
-import { sessionHeaderState, sessionMenuRows, type SessionMenuRow, type SessionSegment } from './sessionHeader';
+import { sessionHeaderState, sessionMenuRows, switcherTabs, type SessionMenuRow, type SessionSegment } from './sessionHeader';
 
 /** The bar is one height: its text stops growing here. */
 const MAX_TEXT_SCALE = 1.3;
@@ -40,6 +45,8 @@ export interface SessionTopBarProps {
   /** Null while another of the Session's tabs shows. */
   segment: SessionSegment | null;
   onSegment: (segment: SessionSegment) => void;
+  /** The Session's chat, first in the tab switcher. */
+  chatTab?: ToolPanel;
   /** Every tab but the chat, for the ••• menu. */
   tabs?: readonly ToolPanel[];
   /** The one of them that shows. */
@@ -54,13 +61,15 @@ export interface SessionTopBarProps {
 }
 
 /**
- * A Session's header on a phone: back, its name over its machine and what it is doing, the •••
- * menu, then Chat, Files with how many there are, and Approvals with how many wait on you. Files is
+ * A Session's header on a phone: back, its name over its machine and what it is doing, the tab
+ * switcher (with more than one terminal or chat) and the ••• menu, then Chat, Files with how many there are, and Approvals with how many wait on you. Files is
  * left out where the computer has no list of them for this phone.
  * Everything else the Session holds (its Overview, its other tabs, its Panes, a new tab, Pause) is
- * in the menu, and a tab opened from there is named under the control.
+ * in the menu, and a tab opened from there is named under the control. On the iPhone Duo, Back,
+ * the ••• menu, a new tab and Home are in the sidebar (`ControlStrip`); unfolded on its side, the
+ * ••• menu and the switcher are thumb buttons on the right edge (`ThumbRail`).
  */
-export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: SessionTopBarProps) {
+export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: SessionTopBarProps) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -72,10 +81,31 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const statuses = useAgentStatuses();
   const shared = useNotifyShared();
   const todos = useSessionTodoScope(sessionId);
-  const waiting = sessionWaitingApprovals(shared.data, sessionId, todos).length;
+  // One dismissed and held for Undo no longer counts.
+  const unheld = useUnheldNotify(shared.data);
+  const waiting = sessionWaitingApprovals(unheld, sessionId, todos).length;
   const files = useSessionFiles(sessionId);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const switchable = onOpenTab ? switcherTabs(chatTab, tabs ?? []) : [];
+  const openTabs = switchable.length > 1 ? () => setSwitcherOpen(true) : null;
   const showsBack = useShowsBack();
+  // On the iPhone Duo, Back and the ••• button stack under the status column (ControlStrip).
+  const strip = useControlStrip();
+  const wide = useWideLayout(layout => layout.wide);
+  // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
+  const duo = useDuo(state => state.active);
+  // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, the
+  // Session runs under the column, and Back is "‹ Sessions" at the top left.
+  const besideClock = useSidebarInset();
+  const folded = besideClock !== null;
+  const fileCount = files.hidden ? null : files.files.length;
+  const focused = useIsFocused();
+  useEffect(() => {
+    if (!duo || !focused) return undefined;
+    useSessionThumbs.setState({ shown: { sessionId, segment, waiting, files: fileCount, select: onSegment, openMenu: () => setMenuOpen(true), openTabs } });
+    return () => useSessionThumbs.setState(state => (state.shown?.sessionId === sessionId ? { shown: null } : state));
+  });
   const name = session?.name ?? '';
   const state = sessionHeaderState({
     live,
@@ -87,10 +117,23 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
 
   return (
     <>
-      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }]}>
+      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }, besideClock]}>
         <View style={styles.row}>
-          <View style={styles.side}>
-            {showsBack ? (
+          {folded ? (
+            <Pressable
+              testID="terminal-back"
+              accessibilityRole="button"
+              accessibilityLabel="Sessions"
+              accessibilityHint={name ? `Back from ${name}` : undefined}
+              onPress={goBack}
+              style={({ pressed }) => [styles.sessions, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              <Icon ios="chevron.left" android="arrow_back" size={20} color={colors.accentText} />
+              <Text variant="callout" tone="accent" maxScale={MAX_TEXT_SCALE}>Sessions</Text>
+            </Pressable>
+          ) : (
+          <View style={[styles.side, openTabs && !duo && !strip ? styles.sidePair : null]}>
+            {showsBack && !strip ? (
               <Pressable
                 testID="terminal-back"
                 accessibilityRole="button"
@@ -102,7 +145,8 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               </Pressable>
             ) : null}
           </View>
-          <View testID="session-title" style={styles.title} accessible accessibilityRole="header" accessibilityLabel={[name || 'Session', `${profile.label}, ${state}`, machine?.readOnly ? 'Read only' : ''].filter(Boolean).join(', ')}>
+          )}
+          <View testID="session-title" style={[styles.title, folded && styles.leading]} accessible accessibilityRole="header" accessibilityLabel={[name || 'Session', `${profile.label}, ${state}`, machine?.readOnly ? 'Read only' : ''].filter(Boolean).join(', ')}>
             <Text variant="headline" maxScale={MAX_TEXT_SCALE} numberOfLines={1}>{name}</Text>
             <View style={styles.machine}>
               {/* One fixed box, so the name beside it never shifts. */}
@@ -115,16 +159,28 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               {machine?.readOnly ? <ReadOnlyChip /> : null}
             </View>
           </View>
-          <Pressable testID="terminal-more" accessibilityRole="button" accessibilityLabel="More" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
-            <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
-          </Pressable>
+          {/* On the unfolded Duo on its side the ••• menu and the switcher are thumb buttons (ThumbRail). */}
+          {folded ? null : strip || duo ? <View style={styles.side} /> : (
+            <View style={[styles.side, openTabs ? styles.sidePair : null]}>
+              {openTabs ? (
+                <Pressable testID="session-tabs" accessibilityRole="button" accessibilityLabel="Switch tab" onPress={openTabs} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
+                  <Icon ios="square.on.square" android="tab" size={20} color={colors.accentText} />
+                </Pressable>
+              ) : null}
+              <Pressable testID="terminal-more" accessibilityRole="button" accessibilityLabel="More" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
+                <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
+              </Pressable>
+            </View>
+          )}
         </View>
-        <Segments<SessionSegment>
-          testIDPrefix="session-segment"
-          selected={segment}
-          onSelect={onSegment}
-          items={[{ id: 'chat', title: 'Chat' }, ...(files.hidden ? [] : [{ id: 'files' as const, title: 'Files', count: files.files.length, counts: files.files.length === 1 ? 'file' : 'files' }]), { id: 'approvals', title: 'Approvals', count: waiting, alert: true }]}
-        />
+        {duo || folded ? null : (
+          <Segments<SessionSegment>
+            testIDPrefix="session-segment"
+            selected={segment}
+            onSelect={onSegment}
+            items={[{ id: 'chat', title: 'Chat' }, ...(files.hidden ? [] : [{ id: 'files' as const, title: 'Files', count: files.files.length, counts: files.files.length === 1 ? 'file' : 'files' }]), { id: 'approvals', title: 'Approvals', count: waiting, alert: true }]}
+          />
+        )}
         {openTab ? (
           <View testID="session-open-tab" accessible accessibilityRole="header" accessibilityLabel={`${openTab.title}, ${TAB_TYPES[openTab.type].label}`} style={styles.openTab}>
             <Icon {...tabIcon(openTab)} size={15} color={colors.textSecondary} />
@@ -145,7 +201,29 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
         onCopyReply={onCopyReply}
         onClearScrollback={onClearScrollback}
       />
-      <ConnectionBar notice={notice} onRetry={retry} />
+      <TabSwitcher
+        visible={switcherOpen}
+        onClose={() => setSwitcherOpen(false)}
+        tabs={switchable}
+        current={segment === 'chat' ? chatTab?.id : openTab?.id}
+        chatId={chatTab?.id}
+        onPick={panel => (panel.id === chatTab?.id ? onSegment('chat') : onOpenTab?.(panel))}
+      />
+      {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the ••• button, which opens the same menu, then a new tab and Home as one group. */}
+      <ControlStrip
+        more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
+        group={folded ? sessionViews({ segment, files: fileCount, waiting, select: onSegment }).map(view => (
+          <StripButton key={view.key} testID={`session-thumb-${view.key}`} ios={view.on ? filled(view.ios) : view.ios} android={view.android}
+            label={view.badge ? `${view.label}, ${view.counts}` : view.label} tint={view.on ? colors.accentText : undefined}
+            badge={view.badge ? badgeText(view.badge) : undefined} onPress={view.onPress} />
+        )) : [
+          onAdd ? <StripButton key="new-tab" testID="terminal-new-tab" ios="plus" android="add" label="New tab" onPress={onAdd} /> : null,
+          wide ? null : <StripButton key="home" testID="terminal-home" ios="house" android="home" label="Home" onPress={goHome} />,
+        ]}
+      >
+        {showsBack && !folded ? <StripBack testID="terminal-back" label={name ? `Back from ${name}` : 'Back'} onPress={goBack} /> : null}
+      </ControlStrip>
+      <BesideClock><ConnectionBar notice={notice} onRetry={retry} /></BesideClock>
     </>
   );
 }
@@ -154,6 +232,53 @@ const tabIcon = (panel: ToolPanel) => {
   const { ios, android } = TAB_TYPES[panel.type];
   return { ios, android };
 };
+
+/** The Session's terminals and chats, the current one marked; a tap switches to it. */
+function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
+  visible: boolean;
+  onClose: () => void;
+  tabs: readonly ToolPanel[];
+  current: string | undefined;
+  chatId: string | undefined;
+  onPick: (panel: ToolPanel) => void;
+}) {
+  const theme = useTheme();
+  const { colors } = theme;
+  const { height, fontScale } = useWindowDimensions();
+  const { afterClose, onDismiss } = useAfterSheetCloses();
+  // As the ••• menu: a list in a sheet needs a set height, and it scrolls past 70% of the window.
+  const full = tabs.length * MENU_ROW * Math.max(1, theme.uiScale * fontScale);
+  return (
+    <ComposerSheet visible={visible} onClose={onClose} onDismiss={onDismiss} testID="session-tabs-sheet">
+      <LegendList
+        testID="session-tabs-list"
+        data={tabs}
+        keyExtractor={panel => panel.id}
+        estimatedItemSize={MENU_ROW}
+        extraData={current}
+        style={{ height: Math.min(full, height * 0.7) }}
+        renderItem={({ item: panel }) => {
+          const chat = panel.id === chatId;
+          return (
+            <ListRow
+              testID={`session-tabs-${panel.id}`}
+              title={chat ? 'Chat' : panel.title}
+              leading={<Icon {...(chat ? CHAT_ICON : tabIcon(panel))} size={18} color={colors.textSecondary} />}
+              selected={panel.id === current}
+              value={panel.id === current ? 'Open' : undefined}
+              onPress={() => {
+                afterClose(() => onPick(panel));
+                onClose();
+              }}
+            />
+          );
+        }}
+      />
+    </ComposerSheet>
+  );
+}
+
+const CHAT_ICON = { ios: 'bubble.left', android: 'chat_bubble' } as const;
 
 const ACTIONS = {
   'new-tab': { title: 'New tab', ios: 'plus', android: 'add' },
@@ -255,7 +380,11 @@ const styles = StyleSheet.create({
   bar: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 8 },
   side: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  /** Two buttons on the right; the left side matches, so the name stays centred. */
+  sidePair: { width: 88, flexDirection: 'row', justifyContent: 'flex-start' },
   title: { flex: 1, minWidth: 0, alignItems: 'center' },
+  leading: { alignItems: 'flex-start', paddingLeft: 8 },
+  sessions: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingRight: 4 },
   machine: { flexDirection: 'row', alignItems: 'center', gap: 5, maxWidth: '100%' },
   mark: { width: 12, height: 12, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 7, height: 7, borderRadius: 4 },

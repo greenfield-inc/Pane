@@ -41,6 +41,7 @@ import { registerUsageHandlers } from './usage';
 import { registerSessionImportHandlers } from './sessionImport';
 import { registerSessionMoveHandlers } from './sessionMove';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
+import { registerSessionGroupHandlers } from './sessionGroups';
 import { registerExportHandlers } from './export';
 import { registerSetupHandlers } from './setup';
 import { registerLoopHandlers } from './loops';
@@ -55,6 +56,7 @@ import { registerFeedbackHandlers } from './feedback';
 import { registerMobilePushHandlers } from './mobilePush';
 import { registerStatusHistoryHandlers } from './statusHistory';
 import { getAppDirectory } from '../utils/appDirectory';
+import { raiseWindow } from '../utils/windowActivation';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import path from 'path';
@@ -167,9 +169,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   const raiseMainWindow = (): BrowserWindow | undefined => {
     const window = services.getMainWindow();
     if (!window || window.isDestroyed()) return undefined;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    raiseWindow(window);
     return window;
   };
   const showMessage = (options: MessageBoxOptions) => {
@@ -214,6 +214,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerSshHostHandlers(ipcMain, services, commandRegistry);
   registerSshRouteHandlers(ipcMain, services, commandRegistry);
   registerOrchestrationSessionHandlers(ipcMain, services, commandRegistry);
+  registerSessionGroupHandlers(ipcMain, services, commandRegistry);
   registerAutopilotHandlers(services, commandRegistry, notify);
   registerUsageHandlers(ipcMain, commandRegistry);
   registerSessionImportHandlers(ipcMain, services, commandRegistry);

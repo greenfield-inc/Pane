@@ -401,8 +401,8 @@ function installLoopSessions() {
 
 const pauseCalls = async (page: Page): Promise<string> => (await page.evaluate(() => window.localStorage.getItem('pause-calls'))) ?? '[]';
 
-test(`keeps a loop's Session and run Panes under Loops, and marks one that waits on you`, async ({ page }) => {
-  // No card waits: the loop's Session and its run Panes stay out of the main lists, even pinned.
+test(`lists a loop's Session with its clock, keeps run Panes under Loops, and marks one that waits on you`, async ({ page }) => {
+  // No card waits: the loop's Session is listed with its clock (never pinned); its run Panes stay out of the main lists.
   await open(page, {
     initialSessions: seededSessions,
     initialLoops: [seededLoops[0], watchLoop],
@@ -411,7 +411,7 @@ test(`keeps a loop's Session and run Panes under Loops, and marks one that waits
     notifySnapshot: emptyApprovals,
   }, installLoopSessions);
   await expect(page.getByTestId('orchestration-session-__orchestration_session_launch__')).toBeVisible();
-  await expect(page.getByTestId('orchestration-session-__orchestration_session_watch__')).toHaveCount(0);
+  await expect(page.getByTestId('orchestration-session-__orchestration_session_watch__').getByTestId('session-clock').first()).toBeVisible();
   await expect(page.getByTestId('orchestration-pinned-session-__orchestration_session_watch__')).toHaveCount(0);
   await expect(page.locator('[data-pane-part="sidebar-pane"]')).toHaveCount(0);
 

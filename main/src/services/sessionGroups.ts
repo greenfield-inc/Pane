@@ -1,0 +1,164 @@
+import { EventEmitter } from 'events';
+import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
+import { PaneError } from '../../../shared/paneError';
+import {
+  byPosition,
+  findSessionGroup,
+  mergeSessionGroups,
+  sessionGroupSchema,
+  SESSION_GROUP_COLORS,
+  type SessionGroup,
+  type SessionGroupInput,
+} from '../../../shared/types/sessionGroups';
+import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+
+const fileSchema = boundary.object({ version: boundary.literal(1), groups: boundary.array(boundary.json) });
+
+/**
+ * This computer's Session Groups (docs/SESSIONS.md, "Session Groups"), in `<PANE_DIR>/session-groups.json`.
+ * A deleted group stays as a marker so sync deletes it on the other computers too. Emits `changed`.
+ */
+export class SessionGroupStore extends EventEmitter {
+  private groups: SessionGroup[] | null = null;
+
+  constructor(private readonly filePath: string, private readonly now: () => number = Date.now) {
+    super();
+  }
+
+  /** Live groups, in tile order. */
+  list(): SessionGroup[] {
+    return this.all().filter(group => !group.deleted);
+  }
+
+  /** Every group, deleted markers included: what sync sends. */
+  all(): SessionGroup[] {
+    this.groups ??= this.read();
+    return this.groups.map(group => ({ ...group, icon: { ...group.icon } }));
+  }
+
+  /** A live group by id or name, or a refusal naming what exists. */
+  get(selector: string): SessionGroup {
+    const group = findSessionGroup(this.all(), selector);
+    if (!group) {
+      const names = this.list().map(item => item.name);
+      throw new PaneError('ERR_GROUP_NOT_FOUND', `No Session Group is named or has the id "${selector}".${names.length ? ` Groups: ${names.join(', ')}.` : ' There are no groups yet.'}`, 'Pick one from `runpane groups list`, or make one with `runpane groups create --name <name>`.');
+    }
+    return group;
+  }
+
+  create(input: SessionGroupInput): SessionGroup {
+    const name = input.name?.trim();
+    if (!name) throw new PaneError('ERR_GROUP_NAME_REQUIRED', 'A Session Group needs a name.', 'Give it a name, such as --name "Storefront".');
+    this.refuseTakenName(name);
+    const live = this.list();
+    const group: SessionGroup = {
+      id: randomUUID(),
+      name,
+      icon: input.icon ?? { kind: 'letter', letter: [...name][0].toLocaleUpperCase() },
+      color: input.color ?? SESSION_GROUP_COLORS[live.length % SESSION_GROUP_COLORS.length],
+      position: live.reduce((highest, item) => Math.max(highest, item.position), -1) + 1,
+      updatedAt: this.now(),
+      ...(input.description?.trim() && { description: input.description.trim() }),
+      ...(input.instructions?.trim() && { instructions: input.instructions.trim() }),
+    };
+    this.save([...this.all(), group]);
+    return group;
+  }
+
+  update(selector: string, input: SessionGroupInput): SessionGroup {
+    const current = this.get(selector);
+    const name = input.name?.trim() ?? current.name;
+    if (!name) throw new PaneError('ERR_GROUP_NAME_REQUIRED', 'A Session Group needs a name.', 'Give it a name.');
+    if (name !== current.name) this.refuseTakenName(name, current.id);
+    const next: SessionGroup = {
+      ...current,
+      name,
+      icon: input.icon ?? current.icon,
+      color: input.color ?? current.color,
+      updatedAt: Math.max(this.now(), current.updatedAt + 1),
+    };
+    const description = input.description === undefined ? current.description : input.description.trim();
+    const instructions = input.instructions === undefined ? current.instructions : input.instructions.trim();
+    if (description) next.description = description; else delete next.description;
+    if (instructions) next.instructions = instructions; else delete next.instructions;
+    this.save(this.all().map(group => (group.id === current.id ? next : group)));
+    return next;
+  }
+
+  delete(selector: string): SessionGroup {
+    const current = this.get(selector);
+    const marker: SessionGroup = { ...current, deleted: true, updatedAt: Math.max(this.now(), current.updatedAt + 1) };
+    delete marker.instructions;
+    if (marker.icon.kind === 'image') marker.icon = { kind: 'letter', letter: [...current.name][0] };
+    this.save(this.all().map(group => (group.id === current.id ? marker : group)));
+    return current;
+  }
+
+  /** Puts the named groups in this order, first to last; groups not named keep their places after them. */
+  reorder(ids: readonly string[]): SessionGroup[] {
+    const live = this.list();
+    const named = ids.map(id => live.find(group => group.id === id)).filter((group): group is SessionGroup => group !== undefined);
+    const rest = live.filter(group => !ids.includes(group.id));
+    const now = this.now();
+    const positions = new Map([...named, ...rest].map((group, index) => [group.id, index]));
+    this.save(this.all().map(group => {
+      const position = positions.get(group.id);
+      return position === undefined || position === group.position ? group : { ...group, position, updatedAt: Math.max(now, group.updatedAt + 1) };
+    }));
+    return this.list();
+  }
+
+  /** Takes another computer's groups: newer changes replace these. True when anything changed here. */
+  apply(groups: readonly SessionGroup[]): boolean {
+    const current = this.all();
+    const merged = mergeSessionGroups(current, groups);
+    if (JSON.stringify(merged) === JSON.stringify([...current].sort(byPosition))) return false;
+    this.save(merged);
+    return true;
+  }
+
+  private refuseTakenName(name: string, except?: string): void {
+    if (this.list().some(group => group.id !== except && group.name.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      throw new PaneError('ERR_GROUP_NAME_TAKEN', `A Session Group named "${name}" already exists.`, 'Pick another name, or edit that group.');
+    }
+  }
+
+  private read(): SessionGroup[] {
+    let text: string;
+    try {
+      text = fs.readFileSync(this.filePath, 'utf8');
+    } catch {
+      return [];
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      console.warn(`[Session Groups] ${this.filePath} is not JSON; starting with no groups.`);
+      return [];
+    }
+    const file = decodeOptionalBoundary(parsed, fileSchema);
+    // A group that can't be read is dropped; the others stay.
+    return (file?.groups ?? []).flatMap(entry => decodeOptionalBoundary(entry, sessionGroupSchema) ?? []).sort(byPosition);
+  }
+
+  private save(groups: SessionGroup[]): void {
+    const sorted = [...groups].sort(byPosition);
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
+    const temporary = `${this.filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, groups: sorted }, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(temporary, this.filePath);
+    this.groups = sorted;
+    this.emit('changed');
+  }
+}
+
+let store: { directory: string; store: SessionGroupStore } | null = null;
+
+/** This computer's group store, in Pane's app folder. */
+export function sessionGroupStore(directory: string): SessionGroupStore {
+  if (store?.directory !== directory) store = { directory, store: new SessionGroupStore(path.join(directory, 'session-groups.json')) };
+  return store.store;
+}

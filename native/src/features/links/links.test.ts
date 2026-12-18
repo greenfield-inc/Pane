@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { isComputerPush, isPushForPane, linkHref, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
+import { isComputerPush, isPushForPane, opensInGitHubApp, linkHref, openHref, openRoute, parseIncomingLink, placeHref, parseNotifyPush, parsePushTarget, resolveOpenTarget } from './links';
 
 const work: RemotePaneConnectionProfile = { id: 'Work Mac:http://127.0.0.1:42157:abcd1234', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157', token: 't', transport: 'http+sse' };
 const home: RemotePaneConnectionProfile = { id: 'Home:https://home.tail.ts.net:efgh5678', label: 'Home', baseUrl: 'https://home.tail.ts.net', token: 't', transport: 'http+sse' };
@@ -211,7 +211,7 @@ describe('parseIncomingLink', () => {
     expect(parseIncomingLink('pane://recent')).toEqual({ type: 'recent' });
   });
 
-  it('opens New Pane, on the computer the link names', () => {
+  it('opens New Session, on the computer the link names', () => {
     expect(parseIncomingLink('pane://new?host=studio-mac')).toEqual({ type: 'new', host: 'studio-mac' });
     expect(parseIncomingLink('pane://new?host=a%20b')).toEqual({ type: 'new', host: 'a b' });
     expect(parseIncomingLink('pane://new')).toEqual({ type: 'new' });
@@ -291,7 +291,7 @@ describe('placeHref', () => {
     expect(placeHref({ type: 'recent' })).toBe('/?sheet=recent');
   });
 
-  it('routes New Pane links through Home, which opens the sheet with the computer', () => {
+  it('routes New Session links through Home, which opens the sheet with the computer', () => {
     expect(placeHref({ type: 'new', host: 'a b' })).toBe('/?sheet=new&host=a%20b');
     expect(placeHref({ type: 'new' })).toBe('/?sheet=new');
   });
@@ -325,5 +325,28 @@ describe('linkHref', () => {
 
   it('leaves a link it does not know to Expo Router', () => {
     expect(linkHref(parseIncomingLink('pane://somewhere-else'))).toBeNull();
+  });
+});
+
+describe('opensInGitHubApp', () => {
+  it('hands GitHub pages to the phone', () => {
+    expect(opensInGitHubApp('https://github.com/greenfield-inc/Pane/pull/795')).toBe(true);
+    expect(opensInGitHubApp('https://www.github.com/greenfield-inc/Pane')).toBe(true);
+    expect(opensInGitHubApp('https://gist.github.com/someone/abc123')).toBe(true);
+    expect(opensInGitHubApp('HTTP://GitHub.com')).toBe(true);
+    expect(opensInGitHubApp('https://github.com?tab=repositories')).toBe(true);
+    expect(opensInGitHubApp('https://github.com:443/a/b')).toBe(true);
+  });
+
+  it('keeps every other page in Pane', () => {
+    expect(opensInGitHubApp('https://github.com.example.com/pull/1')).toBe(false);
+    expect(opensInGitHubApp('https://notgithub.com/a')).toBe(false);
+    expect(opensInGitHubApp('https://api.github.com/repos/a/b')).toBe(false);
+    expect(opensInGitHubApp('https://example.com/?next=https://github.com/a')).toBe(false);
+    expect(opensInGitHubApp('http://localhost:5173/')).toBe(false);
+    expect(opensInGitHubApp('github.com/a/b')).toBe(false);
+    // A login in front of the real host: the browser goes to example.com.
+    expect(opensInGitHubApp('https://github.com:pw@example.com/a')).toBe(false);
+    expect(opensInGitHubApp('https://github.com:443@example.com/a')).toBe(false);
   });
 });

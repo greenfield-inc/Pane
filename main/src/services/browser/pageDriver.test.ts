@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import { describe, expect, it, vi } from 'vitest';
-import { agentInputInFlight, ALLOWED_CDP_METHODS, PageDriver, type BrowserPageContents } from './pageDriver';
+import { agentInputInFlight, ALLOWED_CDP_METHODS, driverSendingKey, PageDriver, pageMayHaveTakenFocus, personLeftPage, type BrowserPageContents } from './pageDriver';
 
 /** What a capture or a cleared size waits for before it answers. */
 interface SlowAnswers { capture?: Promise<void>; clear?: Promise<void> }
@@ -261,6 +261,23 @@ describe('page driver', () => {
     expect(agentInputInFlight(1)).toBe(false);
   });
 
+  it('sends an editing chord to the page itself and runs its command there, never through what has the window\'s focus', async () => {
+    const { page, log, sent } = recordingPage();
+    const calls: string[] = [];
+    const answer = page.executeJavaScriptInIsolatedWorld.bind(page);
+    page.executeJavaScriptInIsolatedWorld = (world, scripts) => {
+      const call = /\.(armChord|chordDone)\([^)]*\)$/.exec(scripts[0].code)?.[0];
+      if (call) { calls.push(call); log.push(call); return Promise.resolve(true); }
+      return answer(world, scripts);
+    };
+    const driver = new PageDriver(page);
+    await driver.press('Meta+A', undefined);
+    expect(calls).toEqual(['.armChord("a", "selectAll", false)', '.chordDone()']);
+    // The page listens before the key is sent.
+    expect(log.indexOf(calls[0])).toBeLessThan(log.findIndex(line => line.startsWith('key keyDown A')));
+    expect(sent).not.toContain('Input.dispatchKeyEvent');
+  });
+
   it('keeps the page focused across an agent\'s turns, and gives focus back after a minute without calls', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {
@@ -295,5 +312,84 @@ describe('page driver', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('says an agent\'s click may have moved the window\'s focus into its page, for as long as the click lets the page focus itself', async () => {
+    const { page } = recordingPage();
+    Object.assign(page, { id: 78 });
+    // A page no agent drives, or only reads, is the person's to focus however they like.
+    expect(pageMayHaveTakenFocus(page.id)).toBe(false);
+    const driver = new PageDriver(page);
+    await driver.snapshot();
+    expect(pageMayHaveTakenFocus(page.id)).toBe(false);
+    await driver.click({ ref: 'e1' }, 'left', false);
+    await driver.answerDialog(true, undefined);
+    const now = Date.now();
+    expect(pageMayHaveTakenFocus(page.id, now)).toBe(true);
+    expect(pageMayHaveTakenFocus(page.id, now + 4_000)).toBe(true);
+    expect(pageMayHaveTakenFocus(page.id, now + 7_000)).toBe(false);
+    // The person's keys or wheel in the page move no focus, so they say nothing about who did.
+    driver.notePersonInput(now);
+    expect(pageMayHaveTakenFocus(page.id, now + 500)).toBe(true);
+  });
+
+  it('tells the person\'s press from the agent\'s own, right after it and even in the middle of it', async () => {
+    const { page } = recordingPage();
+    Object.assign(page, { id: 79 });
+    const driver = new PageDriver(page);
+    let person = false;
+    const send = page.debugger.sendCommand.bind(page.debugger);
+    page.debugger.sendCommand = (method: string, params?: { type?: string }) => {
+      if (params?.type === 'mousePressed') {
+        // Chromium reports the driver's press to the page before it answers the debugger.
+        driver.notePress();
+        if (person) driver.notePress();
+      }
+      return send(method, params);
+    };
+    await driver.click({ ref: 'e1' }, 'left', false);
+    await driver.answerDialog(true, undefined);
+    expect(pageMayHaveTakenFocus(page.id)).toBe(true);
+    driver.notePress();
+    expect(pageMayHaveTakenFocus(page.id)).toBe(false);
+    // Once they leave the page, that press speaks for no later focus move.
+    personLeftPage(page.id);
+    expect(pageMayHaveTakenFocus(page.id)).toBe(true);
+    person = true;
+    await driver.click({ ref: 'e1' }, 'left', false);
+    expect(pageMayHaveTakenFocus(page.id)).toBe(false);
+  });
+
+  it('never sends a chord that uses this computer\'s clipboard, for an agent or another screen', async () => {
+    const { page, log } = recordingPage();
+    const selections: string[] = [];
+    const answer = page.executeJavaScriptInIsolatedWorld.bind(page);
+    page.executeJavaScriptInIsolatedWorld = (world, scripts) => {
+      const call = /\.selection\([^)]*\)$/.exec(scripts[0].code)?.[0];
+      if (!call) return answer(world, scripts);
+      selections.push(call);
+      return Promise.resolve('picked');
+    };
+    const driver = new PageDriver(page);
+    const command = process.platform === 'darwin' ? 'Meta' : 'Control';
+    for (const key of ['C', 'X', 'V']) await expect(driver.press(`${command}+${key}`, undefined)).rejects.toMatchObject({ code: 'ERR_BROWSER_INVALID_REQUEST' });
+    const modifiers = command === 'Meta' ? 4 : 2;
+    // Another screen gets the text for its own clipboard, and pastes by sending text.
+    expect((await driver.personInput([{ kind: 'key', key: 'c', modifiers }])).copied).toBe('picked');
+    expect((await driver.personInput([{ kind: 'key', key: 'x', modifiers }])).copied).toBe('picked');
+    await driver.personInput([{ kind: 'key', key: 'v', modifiers }]);
+    expect(selections).toEqual(['.selection(false)', '.selection(true)']);
+    expect(log.filter(line => line.startsWith('key '))).toEqual([]);
+  });
+
+  it('knows its own keys from the person\'s, even right after its click', async () => {
+    const { page } = recordingPage();
+    const during: boolean[] = [];
+    Object.assign(page, { id: 79, sendInputEvent: () => { during.push(driverSendingKey(79)); } });
+    const driver = new PageDriver(page);
+    await driver.press('x');
+    expect(during).toEqual([true, true, true]);
+    expect(agentInputInFlight(79)).toBe(true);
+    expect(driverSendingKey(79)).toBe(false);
   });
 });

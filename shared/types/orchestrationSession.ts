@@ -108,6 +108,21 @@ export interface SessionReadState {
   replied: number;
 }
 
+export interface SessionSnooze {
+  until: string;
+  message?: string;
+  /** When it was snoozed. */
+  at: string;
+}
+
+export interface SessionLaterMessage {
+  id: string;
+  at: string;
+  message: string;
+  /** Set once the time came and the agent was busy or down: the host keeps trying. */
+  due?: true;
+}
+
 export interface OrchestrationSessionRecord {
   /** Omitted means the native host. 'windows' is a legacy alias for native and is dropped on read. */
   runtime?: 'windows' | 'wsl';
@@ -131,6 +146,18 @@ export interface OrchestrationSessionRecord {
    * it as a Session of its own, even before the to-do stores the Session's id. Older records omit it.
    */
   todoNumber?: number;
+  /**
+   * Set while the Session is snoozed: it sits under Snoozed until `until` (ISO 8601, one exact
+   * moment), when the host wakes it and sends `message`, if any. Waking it early, a question from it
+   * or a worker's report ends it for good. Stored.
+   */
+  snooze?: SessionSnooze;
+  /** Messages the host sends the Session's agent at their time (Send a message later, a snooze's wake-up message), soonest first. Stored. */
+  later?: SessionLaterMessage[];
+  /** When the Session's own Claude agent checks back by itself (its ScheduleWakeup), while ahead. Computed when read, never stored. */
+  checkBack?: { at: string; reason?: string };
+  /** The Session Group it belongs to, if any (one at most). Stored. */
+  groupId?: string;
   /** Set while the Session's chat and every Pane in it are paused. Computed when read, never stored. */
   paused?: TerminalPausedMark;
   /** When someone last opened the Session, on the desktop or a phone (its chat Pane's last view). Computed when read, never stored. */
@@ -453,6 +480,8 @@ export interface OrchestrationSessionCreateInput {
   /** The person left the name blank; the Session agent names the Session once it understands the work. */
   nameFromFirstMessage?: boolean;
   isPinned?: boolean;
+  /** The Session Group it starts in (the window's chosen group), so its agent reads the group's instructions from its first start. */
+  groupId?: string;
   /** The to-do (T-n) this Session is created for; see `OrchestrationSessionRecord.todoNumber`. */
   todoNumber?: number;
   agent?: PaneChatAgent;

@@ -24,17 +24,16 @@ vi.mock('@/features/composer/composerDrafts', async () => {
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: true, target: null, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./ReplyUploads', () => ({}));
-vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
-vi.mock('./StrandedWords', () => ({ StrandedWords: 'StrandedWords' }));
+vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }), useReplyVoice: () => ({ phase: 'idle' }) }));
 
-const { ElsewhereLines, QuestionsFooter, QuestionsPart } = await import('./QuestionsPart');
+const { ElsewhereLines, QuestionsFooter, QuestionsPart, dictatesReply } = await import('./QuestionsPart');
 const { setBoxText, useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 /** The full approval's questions and its footer, drawn as they stand. */
-function Page({ item }: { item: NotifyItem }) {
+function Page({ item, closing = false }: { item: NotifyItem; closing?: boolean }) {
   const reply = useApprovalReply(item);
   return [
-    createElement(QuestionsPart, { key: 'part', item, reply, uploads: { receipts: [] } as never, at: 0, busy: false, beside: false, onAt: () => undefined }),
+    createElement(QuestionsPart, { key: 'part', item, reply, uploads: { receipts: [] } as never, at: 0, busy: false, beside: false, onAt: () => undefined, closing }),
     createElement(QuestionsFooter, { key: 'footer', item, reply, copying: [], answer: { busy: false, undoing: false, send: () => { phone.sent += 1; }, sendPicks: () => undefined, undo: () => undefined }, at: 0, onAt: () => undefined }),
   ];
 }
@@ -46,26 +45,32 @@ const press = (item: NotifyItem, testID: string) => {
   (button.props.onPress as () => void)();
 };
 
-it('holds the reply to an open question that was reworded, says so, and sends it once kept', () => {
+it('keeps the reply to an open question that was reworded, and sends it (D-653)', () => {
   const asked: NotifyItem = { id: 'q1', ui: 'ask', title: 'Run it on staging?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' } };
-  setBoxText('approval/host-1/q1', 'reply', 'Yes, go ahead', undefined, asked.title);
-  expect(find(asked, 'answer-changed')).toBeUndefined();
-
+  setBoxText('approval/host-1/q1', 'reply', 'Yes, go ahead');
   const reworded = { ...asked, title: 'Run it on production?', version: 2 };
-  const line = find(reworded, 'answer-changed');
-  expect(line && textOf(line)).toContain('The question changed after you wrote this');
-  expect(textOf(find(reworded, 'notify-own-0'))).toContain('Yes, go ahead');
-  press(reworded, 'notify-reply-send');
-  expect(phone.sent).toBe(0);
-  expect(phone.said[0]).toContain('The question changed after you wrote this');
-
-  press(reworded, 'answer-changed-keep');
   expect(find(reworded, 'answer-changed')).toBeUndefined();
+  expect(textOf(find(reworded, 'notify-reply-row'))).toContain('Yes, go ahead');
   press(reworded, 'notify-reply-send');
   expect(phone.sent).toBe(1);
+});
+
+it('hides the reply row and its mic while the approval is closed with a message, so spoken words go to the close', () => {
+  const asking: NotifyItem = { id: 'q-c', ui: 'options', title: 'Which colors?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Tokens' }, { label: 'New palette' }] };
+  const rows = (closing: boolean) => draw(createElement(Page, { item: asking, closing })).filter(element => element.props.testID === 'notify-reply-row').length;
+  expect([rows(false), rows(true)]).toEqual([1, 0]);
 });
 
 it('says an agent’s prompt is only in its terminal now, once the agent stopped waiting on Pane', () => {
   const prompt: NotifyItem = { id: 'q2', ui: 'options', title: 'Run it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No', inTerminal: true } };
   expect(textOf(draw(createElement(ElsewhereLines, { item: prompt, beside: false })).find(element => element.props.testID === 'approval-read-only'))).toBe('Claude is asking in the terminal now. Open the Pane to answer.');
+});
+
+it('offers a reply to dictate into only where the approval has a reply box', () => {
+  const asking: NotifyItem = { id: 'q-r', ui: 'options', title: 'Which colors?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Tokens' }, { label: 'New palette' }] };
+  expect(dictatesReply(asking)).toBe(true);
+  expect(dictatesReply({ ...asking, ui: 'ask' })).toBe(true);
+  expect(dictatesReply({ ...asking, optionsOnly: true })).toBe(false);
+  expect(dictatesReply({ ...asking, ui: 'secret' })).toBe(false);
+  expect(dictatesReply({ ...asking, state: 'answered' })).toBe(false);
 });

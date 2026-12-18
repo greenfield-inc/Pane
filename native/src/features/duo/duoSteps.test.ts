@@ -1,0 +1,91 @@
+import { describe, expect, it } from 'vitest';
+
+import { back, backTarget, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
+
+const chain = (state: DuoState, ...steps: ((state: DuoState) => DuoState)[]) => steps.reduce((current, step) => step(current), state);
+const answer = (state: DuoState) => openApproval(state, 'a1');
+const file = (key: string) => (state: DuoState) => openRef(state, 'a1', key);
+
+describe('the Duo split (round 6 state diagram)', () => {
+  it('opens an approval beside the chat, hiding the sidebar until X', () => {
+    const split = answer(DUO_START);
+    expect(isSplit(split)).toBe(true);
+    expect(sideShown(split)).toBe(false);
+    expect(backTarget(split)).toBe('close');
+    const closed = back(split);
+    expect(closed.item).toBeNull();
+    expect(sideShown(closed)).toBe(true);
+  });
+
+  it('leaves a sidebar the person hid hidden after X', () => {
+    const closed = chain(DUO_START, toggleSide, answer, back);
+    expect(sideShown(closed)).toBe(false);
+  });
+
+  it('steps back one state at a time from a file beside a full-screen approval', () => {
+    const pair = chain(DUO_START, answer, toggleFull, file('f4'));
+    expect(pair).toMatchObject({ full: true, pair: true, item: { kind: 'ref', file: 'f4' } });
+    expect(backTarget(pair)).toBe('close-file');
+    const full = back(pair);
+    expect(full).toMatchObject({ full: true, pair: false, item: { kind: 'approval' } });
+    expect(backTarget(full)).toBe('split');
+    const split = back(full);
+    expect(split).toMatchObject({ full: false, item: { kind: 'approval' } });
+    expect(backTarget(split)).toBe('close');
+    expect(back(split).item).toBeNull();
+  });
+
+  it('swaps files in place and goes back to the approval with one step', () => {
+    const ref = chain(DUO_START, answer, file('f4'), file('f5'));
+    expect(ref.item).toEqual({ kind: 'ref', notifyId: 'a1', file: 'f5' });
+    expect(ref.history).toHaveLength(2);
+    expect(backTarget(ref)).toBe('approval');
+    // The approval's thumb button is the same step back.
+    expect(openApproval(ref, 'a1')).toMatchObject({ item: { kind: 'approval' }, history: [{ item: null }] });
+  });
+
+  it('full screen from a file is a step of its own, and ⤡ returns to the same file', () => {
+    const full = chain(DUO_START, answer, file('f4'), toggleFull);
+    expect(backTarget(full)).toBe('split');
+    expect(toggleFull(full)).toMatchObject({ full: false, item: { kind: 'ref', file: 'f4' } });
+  });
+
+  it('a file from the chat replaces the one open beside it', () => {
+    const one = openFile(DUO_START, { sessionId: 's' }, 'x');
+    const two = openFile(one, { sessionId: 's' }, 'y');
+    expect(two.item).toMatchObject({ file: 'y' });
+    expect(two.history).toEqual(one.history);
+    expect(two.move).toBe('swap');
+  });
+
+  it('the sidebar button peeks over the chat while something is open, and hides the list otherwise', () => {
+    expect(toggleSide(answer(DUO_START)).peek).toBe(true);
+    expect(toggleSide(DUO_START).sideHidden).toBe(true);
+  });
+
+  it('full screen of the chat hides the sidebar, and the same button brings it back', () => {
+    const full = toggleFull(DUO_START);
+    expect(sideShown(full)).toBe(false);
+    expect(sideShown(toggleFull(full))).toBe(true);
+  });
+
+  it('full screen of the chat and the sidebar button make the same state, so either undoes the other', () => {
+    expect(toggleFull(DUO_START)).toEqual(toggleSide(DUO_START));
+    expect(sideShown(toggleSide(toggleFull(DUO_START)))).toBe(true);
+    expect(sideShown(toggleFull(toggleSide(DUO_START)))).toBe(true);
+  });
+});
+
+describe('dismissing an approval', () => {
+  it('closes it from full screen instead of going back to it in the split', () => {
+    const gone = dismissApproval(chain(DUO_START, answer, toggleFull), 'a1');
+    expect(gone).toMatchObject({ item: null, full: false, history: [] });
+    expect(sideShown(gone)).toBe(true);
+  });
+
+  it('goes back to the file from the chat it took the place of', () => {
+    const chatFile = (state: DuoState) => openFile(state, { kind: 'chat', sessionId: 's1' } as never, 'notes.md');
+    const opened = chain(DUO_START, chatFile, back, answer, toggleFull);
+    expect(dismissApproval(opened, 'a1').item).toBeNull();
+  });
+});

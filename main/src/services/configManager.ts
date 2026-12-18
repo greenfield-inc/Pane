@@ -189,6 +189,7 @@ export class ConfigManager extends EventEmitter {
       chatTabsEnabled: true,
       autopilotEnabled: false,
       notesEnabled: false,
+      sessionGroupsEnabled: false,
       todosEnabled: false,
       sessionProfilesEnabled: false,
       autoStartOnBoot: true,

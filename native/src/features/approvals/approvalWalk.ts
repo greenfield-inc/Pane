@@ -16,9 +16,9 @@ export interface ApprovalStop {
 const sameStop = (a: ApprovalStop, b: ApprovalStop) => a.id === b.id && a.machineKey === b.machineKey;
 
 /** The three parts of the Approvals list. An answer still held for Undo is already with Done today; one in `held` keeps its place in Waiting too. */
-export function approvalTabs(board: Pick<AllMachinesList, 'waiting' | 'answered'>, held: ReadonlySet<string> = new Set()): { waiting: WaitingRow[]; agents: WaitingRow[]; done: WaitingRow[] } {
+export function approvalTabs(board: Pick<AllMachinesList, 'waiting' | 'answered'>): { waiting: WaitingRow[]; agents: WaitingRow[]; done: WaitingRow[] } {
   return {
-    waiting: board.waiting.filter(row => row.waiting || held.has(row.key)),
+    waiting: board.waiting.filter(row => row.waiting),
     agents: board.waiting.filter(row => row.withAgent).sort((a, b) => b.at - a.at),
     done: [...board.waiting.filter(row => row.type === 'question' && row.item.state === 'sent'), ...board.answered].sort((a, b) => b.at - a.at),
   };
@@ -61,10 +61,40 @@ export function walkApprovals(stops: readonly ApprovalStop[], current: ApprovalS
   };
 }
 
+/**
+ * The order the approval screen's deck walks: `stops`, with each of `kept` that has left the list
+ * back where it was in `before` (ahead of the next one still listed), so the approval on screen
+ * keeps its neighbours after it is answered. One with nothing listed after it, or never shown in
+ * `before` (answered elsewhere before it opened), goes first: its next is the first still listed.
+ */
+export function keptInPlace(stops: readonly ApprovalStop[], kept: readonly ApprovalStop[], before: readonly ApprovalStop[]): ApprovalStop[] {
+  let order = [...stops];
+  for (const stop of kept) {
+    if (order.some(candidate => sameStop(candidate, stop))) continue;
+    const then = before.findIndex(candidate => sameStop(candidate, stop));
+    const after = then < 0 ? undefined : before.slice(then + 1).find(candidate => order.some(listed => sameStop(listed, candidate)));
+    const at = after ? order.findIndex(candidate => sameStop(candidate, after)) : -1;
+    order = at < 0 ? [stop, ...order] : [...order.slice(0, at), stop, ...order.slice(at)];
+  }
+  return order;
+}
+
 /** What Back says, from the screen under this one. */
 export function backLabel(under: string | undefined): string {
   if (under === 'approvals') return 'Approvals';
   if (under === 'session/[sessionId]') return 'Session';
   if (under === undefined || under === 'index') return 'Sessions';
   return 'Back';
+}
+
+/**
+ * Where Next approval goes from `current` in the deck's `order`: the next approval in it that is
+ * still listed, the same one a swipe left and the down arrow reach, else the first still listed.
+ * `left` counts the listed ones other than `current`. Null when none is left.
+ */
+export function onwardFrom(order: readonly ApprovalStop[], stops: readonly ApprovalStop[], current: ApprovalStop): ApprovalWalk['onward'] {
+  const listed = (stop: ApprovalStop) => !sameStop(stop, current) && stops.some(candidate => sameStop(candidate, stop));
+  const at = order.findIndex(stop => sameStop(stop, current));
+  const stop = order.slice(at + 1).find(listed) ?? order.find(listed);
+  return stop ? { stop, left: stops.filter(listed).length } : null;
 }

@@ -116,10 +116,11 @@ describe('Pane home skill', () => {
     const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
     expect(skill).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
     expect(skill).toContain('Pane records the reply as the answer once it reaches you');
-    expect(skill).toContain('run `runpane notify --took <id|Q-n> question --json` at once. That reopens the approval');
+    expect(skill).not.toContain('--took');
     expect(skill).toContain('`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>" --json`');
     expect(skill).toContain('never post a second approval for it.');
-    expect(skill).toContain('`correction: Q-n → that was your answer: "…" (by you)` means it is recorded as the answer: act on it.');
+    expect(skill).toContain('That reopens the approval as a new version');
+    expect(skill).toContain('**Another reply** may follow at any time');
     expect(skill).toContain('about 80 to 100 characters on one line');
     expect(skill).toContain('{"label":"Q-12","approval":"<id|Q-n>"}');
   });

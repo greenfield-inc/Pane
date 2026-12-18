@@ -1869,7 +1869,7 @@ const PARSER_DEFAULT_DIFFERENCES = {
   asFilePointer: false, interrupt: false, noAssociate: false, removeWorktree: false, merged: false, closed: false,
   quiet: false, readOnly: false, launch: false, chat: false, fullAccess: false, launchArgs: {},
   all: false, inboxIds: [], waitForResult: false, paused: false, stackTabs: [], stackNext: false,
-  todoArgs: [], messageArgs: [], awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
+  todoArgs: [], messageArgs: [], groupArgs: [], groupFlags: {}, awaitReply: false, forPerson: false, noStart: false, escalate: false, remindMe: false,
   answerApprove: false, answerDeny: false, hook: false, web: false, yaml: false, newConversation: false,
 };
 
@@ -8197,21 +8197,21 @@ async function checkNotifyParity() {
     [{ status: 'saved', project: 'stripe', name: 'STRIPE_SECRET_KEY' }, 'Saved as stripe/STRIPE_SECRET_KEY'],
     [{ status: 'declined' }, 'Declined'],
     [{ waiting: true, id: 'n-1', next: 'Call `runpane notify --resume n-1` now.' }, 'Still waiting (id n-1). Call `runpane notify --resume n-1` now.'],
-    // A typed reply may be an answer or a question; the reader says which with --took.
-    [{ reply: 'Only if it can be undone', picks: ['Yes', 'One train'], id: 'n-1', replyId: 'r-1', next: 'Run `runpane notify --took r-1 answer` if this answers it.' },
-      'Reply r-1 on n-1: "Only if it can be undone" (picked: Yes · One train). Run `runpane notify --took r-1 answer` if this answers it.'],
+    // A typed reply may be an answer or a question; the reader updates the card for a question.
+    [{ reply: 'Only if it can be undone', picks: ['Yes', 'One train'], id: 'n-1', replyId: 'r-1', next: 'If it asks something, run `runpane notify --update r-1`.' },
+      'Reply r-1 on n-1: "Only if it can be undone" (picked: Yes · One train). If it asks something, run `runpane notify --update r-1`.'],
     // A partial pick keeps its question's place (D-294 replies carry their own id).
-    [{ reply: 'Only the train', picks: ['', 'One train'], id: 'n-1', replyId: 'r-2', next: 'Run `runpane notify --took r-2 answer` if this answers it.' },
-      'Reply r-2 on n-1: "Only the train" (picked: — · One train). Run `runpane notify --took r-2 answer` if this answers it.'],
+    [{ reply: 'Only the train', picks: ['', 'One train'], id: 'n-1', replyId: 'r-2', next: 'If it asks something, run `runpane notify --update r-2`.' },
+      'Reply r-2 on n-1: "Only the train" (picked: — · One train). If it asks something, run `runpane notify --update r-2`.'],
     [{ answer: 'Yes · One train', answers: ['Yes', 'One train'] }, 'Answer: Yes · One train'],
-    [{ took: 'question', id: 'n-1' }, 'Taken as a question (id n-1).'],
+    [{ took: 'question', id: 'n-1' }, 'Nothing changed (id n-1): --took is deprecated. For a question, run runpane notify --update.'],
     [{ closed: true, id: 'n-1' }, 'Closed n-1. Nothing was sent.'],
   ];
   const links = [{ label: 'Notes', path: 'docs/RELEASE.md' }, { label: 'PR #812', url: 'https://github.com/org/repo/pull/812' }];
   const notifyLinks = JSON.stringify(links);
   const questions = [
     { title: 'Release notes', choices: [{ label: 'Ship', recommended: true }, { label: 'Hold' }] },
-    // A choice's picture is sent as its path, unread.
+    // A deprecated choice picture is still accepted and sent as it was given.
     { title: 'Intel build', choices: [{ label: 'Include', image: '/Users/me/shots/intel.png' }, { label: 'Skip', detail: 'Ships a day sooner', image: 'C:\\shots\\skip.WEBP' }] },
   ];
   const notifyQuestions = JSON.stringify(questions);
@@ -8245,9 +8245,9 @@ async function checkNotifyParity() {
       assert.deepStrictEqual(JSON.parse(approval.stdout), { approved: true });
       const resumed = await withFakeDaemon(paneDir, notifyReply(runtime, { approved: true }), () => runCliOnce(runtime, ['notify', '--resume', 'n-1', '--json'], paneDir, 20_000, outsidePane));
       assert.deepStrictEqual(JSON.parse(resumed.stdout), { approved: true });
-      // --took takes its id and then answer or question; --update needs whatChanged, and asked when it answers a typed question.
+      // --took (deprecated, a no-op) still parses its id and then answer or question; --update needs whatChanged, and asked when it answers a typed question.
       const took = await withFakeDaemon(paneDir, notifyReply(runtime, { took: 'answer', id: 'n-1' }), () => runCliOnce(runtime, ['notify', '--took', 'Q-20', 'answer'], paneDir, 20_000, outsidePane));
-      assert.strictEqual(took.stdout.trim(), 'Taken as the answer (id n-1).', `${runtime} notify --took: ${took.stderr}`);
+      assert.strictEqual(took.stdout.trim(), 'Nothing changed (id n-1): --took is deprecated. For a question, run runpane notify --update.', `${runtime} notify --took: ${took.stderr}`);
       await withFakeDaemon(paneDir, notifyReply(runtime, { took: 'question', id: 'n-1' }), () => runCliOnce(runtime, ['notify', '--took=Q-20', 'question', '--status', 'Checking the logs', '--json'], paneDir, 20_000, outsidePane));
       const updated = await withFakeDaemon(paneDir, notifyReply(runtime, { answer: 'Turn it on' }), () => runCliOnce(runtime, [
         'notify', '--update', 'Q-20', '--asked', 'Can it be undone?', '--what-changed', 'Added: Settings turns it off',
@@ -8365,9 +8365,6 @@ async function checkNotifyParity() {
     ['questions', ['--ui', 'options', '--title', 'x', '--questions', `[{"title":"A","choices":[{"label":"a"}]},{"title":"B","choices":${tenChoices}}]`], 'questions[1].choices takes 1 to 9 choices; got 10.'],
     ['questions', ['--ui', 'options', '--title', 'x', '--questions', '[{"title":"A","choices":[{"label":"a"}]},{"title":"B","choices":[{"label":"b"},{"label":"b"}]}]'], 'questions[1].choices[1] repeats the label "b"; each choice needs its own label.'],
     ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","was":"b"}]'], 'choices[0] has "was", the old label of a reworded choice, which only --update takes.'],
-    ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":"shots/a.png"}]'], 'choices[0] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".'],
-    ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":"/Users/me/a.gif"}]'], 'choices[0] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".'],
-    ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":"/Users/me/a.png\\n"}]'], 'choices[0] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".'],
     ['choices', ['--ui', 'options', '--title', 'x', '--choices', '[{"label":"a","image":true}]'], undefined],
     ['took', ['--took', 'Q-20'], 'took needs answer or question after the id: question if the reply asks something (it reopens the approval), answer to confirm the recorded answer.'],
     ['took', ['--took', 'Q-20', 'maybe'], 'took takes answer or question after the id; got "maybe".'],

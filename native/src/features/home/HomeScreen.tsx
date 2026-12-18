@@ -16,6 +16,11 @@ import { FocusListContext } from '@/features/controller/focusContext';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useFocusList } from '@/features/controller/useFocusList';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { badgeText } from '@/features/duo/ThumbRail';
+import { BesideClock, BesideColumn, ScrollRest, useFolded, useScrolledBy, useSidebarInset } from '@/features/layout/BesideColumn';
+import { ClockGlass } from '@/features/layout/ClockGlass';
+import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
+import { STRIP_CLEARANCE } from '@/features/layout/statusColumn';
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
@@ -25,14 +30,20 @@ import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
+import { useAssignGroup, useGroupView, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
+import { DragGhost } from '@/features/sessionGroups/DragToGroup';
+import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
+import { listedRows, snoozedRows, waitingByGroup } from '@/features/sessionGroups/sessionGroups';
+import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
 import { useTheme } from '@/theme';
-import { Button, Icon, SkeletonSwap } from '@/ui';
+import { Button, Icon, SkeletonSwap, toastFailure } from '@/ui';
 
-import { FilterChips, HomeBar, HomeTitle } from './HomeHeader';
+import { bottomBarHeight, HomeBottomBar } from './HomeBottomBar';
+import { FilterChips, FoldedTitle, HomeBar, HomeTitle } from './HomeHeader';
+import { SearchField } from './SearchField';
 import { Empty, OfflineNote, useClock } from './HomeNotes';
 import { filterSessions, homeSessions, noSessions, offlineWords, railCounts, sessionsMissed, workingSessions, type SessionRow } from './homeSessions';
 import { useHomeView } from './homeView';
-import { SearchField } from './SearchField';
 import { usePublishWaiting } from './seenStore';
 import { waitingThings } from './seenWaiting';
 import { SessionRowsSkeleton, SessionRowView } from './SessionRows';
@@ -51,6 +62,13 @@ import { useOpenedOnPhone } from './useOpenedOnPhone';
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // On the iPhone Duo, New Session is in the sidebar (ControlStrip). Folded, Home runs the full width under the
+  // status column: the machine menu is under the clock, Search, New and Approvals float at the bottom of the column.
+  const strip = useControlStrip();
+  const folded = useFolded();
+  const besideClock = useSidebarInset();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const rest = useScrolledBy();
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -76,8 +94,16 @@ export function HomeScreen() {
   const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden);
   const listedMachines = feeds.flatMap(feed => chipMachines.find(machine => machine.key === feed.key) ?? []);
   // A machine's filter is gone once Home lists one machine, or the machine is signed out.
-  const filter = picked === 'working' || (all && feeds.some(feed => feed.key === picked)) ? picked : 'all';
-  const rows = filterSessions(sessions, filter, query);
+  const filter = picked === 'working' || (picked === 'needs' && folded) || (all && feeds.some(feed => feed.key === picked)) ? picked : 'all';
+  // Session Groups: the chosen tile filters the list; snoozed Sessions wait under it in Snoozed.
+  const { groups, hostHasGroups } = useSessionGroups();
+  const pickedGroup = useGroupView(state => state.chosen);
+  const group = groups.some(item => item.id === pickedGroup) ? pickedGroup : null;
+  const assignGroup = useAssignGroup();
+  const { wake } = useSnooze();
+  const [snoozedOpen, setSnoozedOpen] = useState(true);
+  const rows = listedRows(filterSessions(sessions, filter, query), group);
+  const snoozed = snoozedRows(filterSessions(sessions, filter, query), group);
   const searching = query.trim().length > 0;
   const none = sessions.length === 0 ? noSessions(feeds) : undefined;
   const loading = none === 'loading';
@@ -188,20 +214,33 @@ export function HomeScreen() {
   const bar = notice && (notice.pairAgain || presence !== 'unreachable') ? notice : null;
 
   return (
-    <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background, paddingTop: insets.top }]}>
+    <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background }]}>
+      <View style={[styles.fill, { paddingTop: insets.top }]}>
+      {folded ? (
+        // Beside the clock: the title and the filters stop at the column.
+        <View style={besideClock}>
+          {searchOpen ? (
+            <View style={styles.search}>
+              <View style={styles.fill}><SearchField query={query} onQuery={setQuery} label="Search Sessions" testID="sessions-search" takesRequests /></View>
+              <Button testID="sessions-search-cancel" title="Cancel" variant="plain" onPress={() => { setQuery(''); setSearchOpen(false); }} />
+            </View>
+          ) : <FoldedTitle machines={listedMachines} all={all} current={currentName} presence={presence} />}
+          {sessions.length > 0 ? <FilterChips filter={filter} working={working} needs machines={all ? listedMachines : []} onPick={setFilter} /> : null}
+        </View>
+      ) : <>
       <HomeBar
         machines={listedMachines}
         all={all}
         current={currentName}
         presence={presence}
-        waiting={waiting}
-        canCreate={canCreate}
         // With nothing open beside Home there is nothing to widen.
         onCollapse={openNow ? () => setCollapsed(true) : undefined}
       />
       <HomeTitle />
-      {sessions.length > 0 || loading ? <SearchField query={query} onQuery={setQuery} label="Search Sessions" testID="sessions-search" takesRequests /> : null}
+      <GroupTiles groups={groups} waiting={waitingByGroup(sessions)} />
       {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
+      </>}
+      <BesideClock>
       <ConnectionBar notice={bar} onRetry={retry} />
       {offline.length > 0 && !bar && none !== 'unreachable' ? (
         <OfflineNote testID="home-offline" {...offlineWords(offline, now)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} retry={{ label: `Retry ${offline.map(feed => feed.name).join(' and ')}`, onPress: () => offline.forEach(feed => feed.retry()) }} />
@@ -211,8 +250,10 @@ export function HomeScreen() {
           <Notice testID={`home-read-error-${feed.name}`} danger message={`${feed.name}: ${feed.error ?? 'Couldn’t read its Sessions.'}`} action={{ title: 'Try again', onPress: feed.retry }} />
         </View>
       ))}
+      </BesideClock>
       <SkeletonSwap loading={loading} skeleton={<SessionRowsSkeleton />} style={styles.fill}>
         <FocusListContext value={focusList}>
+          <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
           <LegendList
             ref={listRef}
             // Each machine and filter keeps its own place. An emptied list is a new one too: after its
@@ -223,10 +264,13 @@ export function HomeScreen() {
             keyExtractor={keyOfRow}
             estimatedItemSize={83}
             getFixedItemSize={getFixedItemSize}
-            extraData={[now, openNow, chipMachines, steppedBack]}
+            extraData={[now, openNow, chipMachines, steppedBack, groups.length]}
             {...scroll.start}
             maintainVisibleContentPosition={{ data: true, shouldRestorePosition: row => scroll.staysInPlace(row.key) }}
-            onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
+            onScroll={event => {
+              scroll.onScroll(event.nativeEvent.contentOffset.y);
+              rest.onOffset(event.nativeEvent.contentOffset.y);
+            }}
             onScrollBeginDrag={scroll.onScrollBeginDrag}
             onScrollToTop={scroll.onScrollToTop}
             onContentSizeChange={(_width, height) => scroll.onContentSizeChange(height)}
@@ -236,16 +280,30 @@ export function HomeScreen() {
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             style={styles.fill}
-            contentContainerStyle={[{ paddingBottom: insets.bottom + 16 }, none ? styles.centered : undefined]}
+            contentContainerStyle={[{ paddingBottom: folded ? STRIP_CLEARANCE : bottomBarHeight(insets.bottom) + 16 }, none ? styles.centered : undefined]}
+            ListFooterComponent={(
+              <SnoozedSection
+                sessions={snoozed.map(row => row.session)}
+                open={snoozedOpen}
+                onToggle={() => setSnoozedOpen(!snoozedOpen)}
+                onOpen={sessionId => { const row = snoozed.find(item => item.session.id === sessionId); if (row) openSession(row); }}
+                onWake={snoozed.every(row => row.machineKey === currentKey) ? sessionId => void wake(sessionId).catch((error: unknown) => toastFailure('Couldn’t wake the Session', error)) : undefined}
+                now={now}
+              />
+            )}
             ListEmptyComponent={none
               ? <NoSessions none={none} machine={all ? undefined : currentName} canCreate={canCreate} onRetry={() => feeds.forEach(feed => feed.retry())} />
               : searching
                 ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." />
-                : <Empty testID="sessions-none-here" title={filter === 'working' ? 'Nothing working' : 'No Sessions here'} message={filter === 'working' ? 'Sessions show here while their agents work.' : 'Sessions on this machine show here.'} />}
+                : group !== null && filter === 'all'
+                  ? null
+                  : <Empty testID="sessions-none-here" title={filter === 'working' ? 'Nothing working' : 'No Sessions here'} message={filter === 'working' ? 'Sessions show here while their agents work.' : 'Sessions on this machine show here.'} />}
             renderItem={({ item: row }) => {
               const onCurrent = row.machineKey === currentKey && !row.stale;
               const { session } = row;
               return (
+                // Folded, a row beside the clock or the machine button keeps its time and badges clear of them.
+                <BesideColumn>
                 <OpenMark open={isOpen('/session/[sessionId]', session.id, row.machineKey)}>
                   <SessionRowView
                     row={row}
@@ -259,14 +317,29 @@ export function HomeScreen() {
                       onTogglePinned: () => actions.toggleSessionPinned(session.id, !session.isPinned),
                       onArchive: () => actions.archiveSession(session.id),
                       pause: { paused: row.paused, onToggle: () => actions.setSessionPaused(session.id, !row.paused) },
+                      snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
                     } : undefined}
+                    onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
                   />
                 </OpenMark>
+                </BesideColumn>
               );
             }}
           />
+          </ScrollRest>
         </FocusListContext>
       </SkeletonSwap>
+      {folded ? null : <HomeBottomBar query={query} onQuery={setQuery} waiting={waiting} canCreate={canCreate && !strip} searchable={sessions.length > 0 || loading} />}
+      </View>
+      <DragGhost />
+      <ClockGlass />
+      <ControlStrip group={[
+        folded && (sessions.length > 0 || loading) ? <StripButton key="search" testID="home-search" ios="magnifyingglass" android="search" label="Search Sessions" onPress={() => { setSearchOpen(true); useWideLayout.getState().requestSearch(); }} /> : null,
+        canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : null,
+        folded ? <StripButton key="approvals" testID="home-approvals" ios="tray" android="inbox" label={waiting > 0 ? `Approvals, ${waiting} waiting` : 'Approvals, nothing waiting'} badge={waiting > 0 ? badgeText(waiting) : undefined} onPress={() => open({ pathname: '/approvals', params: {} })} /> : null,
+      ]}>
+        {folded ? <StripButton testID="home-machines" ios="desktopcomputer" android="computer" label={`${all ? 'All machines' : currentName}. Machines and more`} onPress={() => router.push('/menu')} /> : null}
+      </ControlStrip>
     </View>
   );
 }
@@ -296,6 +369,7 @@ function NoSessions({ none, machine, canCreate, onRetry }: { none: ReturnType<ty
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingLeft: 16, paddingRight: 8 },
   centered: { flexGrow: 1, justifyContent: 'center' },
   note: { marginHorizontal: 16, marginBottom: 8 },
 });

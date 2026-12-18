@@ -203,17 +203,13 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
   answer your relay returned doesn't stand, and the answer to the new version
   comes as \`correction: Q-n → <answer> (by you)\`. Pane records
   it as the answer once its reader gets it. If it answers, act on it. If it's
-  a question, run \`runpane notify --took <id|Q-n> question\` at once (it
-  reopens the approval), find out, then run
+  a question, find out, then run
   \`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"\`
   in the background, with any changed \`--title\`, \`--context\`, \`--choices\`,
   \`--questions\` or \`--links\` (a reworded choice carries
   \`"was":"<old label>"\`). It saves a new version of the same approval and
   waits for the answer like a notify call; never post a second approval for
-  it. \`correction: Q-n → that was a question: "…" (by you)\` means update the
-  approval; \`correction: Q-n → that was your answer: "…" (by you)\` means it is
-  recorded as the answer: act on it. Only the reply's reader may run
-  \`--took\` and \`--update\`.
+  it; it reopens the approval. Only the reply's reader may run \`--update\`.
 - Withdraw an item that is superseded or no longer needed with
   \`runpane notify --close <id|Q-n>\`: stopping its background command no
   longer closes the card. Never leave a stale card up.
@@ -402,6 +398,9 @@ export class SkillCacheManager {
     }
   }
 
+  /** The guide's text as this run last wrote it (writePaneChatGuide). */
+  private writtenGuide: string | undefined;
+
   async ensurePaneChatGuide(): Promise<string> {
     // The entry skill still works without the bundle, so a failed install
     // shouldn't stop a Session from opening.
@@ -494,6 +493,10 @@ export class SkillCacheManager {
     const todos = todosOn();
     const runtimeContext = withAutoContinueText(withTodosText(await this.buildPaneChatRuntimeContext(), todos), autoContinueOn());
     const orchestratorSkill = withAutoContinueText(withTodosText(this.buildPaneOrchestratorSkill(), todos), autoContinueOn());
+    // Every Session open asks for the guide: unchanged since this run wrote it, and still there, it is left alone.
+    const written = `${runtimeContext}\0${orchestratorSkill}`;
+    if (this.writtenGuide === written && await exists(this.paneChatRuntimeContextPath)) return;
+    this.writtenGuide = undefined;
     await fs.mkdir(this.paneChatRoot, { recursive: true });
     await fs.writeFile(this.paneChatRuntimeContextPath, runtimeContext, 'utf8');
     await this.writeTextFile(this.paneChatOrchestratorSkillPath, orchestratorSkill);
@@ -509,6 +512,7 @@ export class SkillCacheManager {
     await fs.chmod(this.paneWatchScriptPath, 0o755);
     await this.writeTextFile(this.paneIdleWatchScriptPath, this.buildPaneIdleWatchScript());
     await fs.chmod(this.paneIdleWatchScriptPath, 0o755);
+    this.writtenGuide = written;
   }
 
   /** Cursor reads .cursor/rules/*.mdc, not SKILL.md files — swap the frontmatter. */

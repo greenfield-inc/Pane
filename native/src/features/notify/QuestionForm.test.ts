@@ -11,6 +11,7 @@ import { setBoxText } from './replyDrafts';
 vi.mock('react', async (importOriginal) => ({
   ...await importOriginal<typeof import('react')>(),
   useState: <T>(initial: T | (() => T)) => [initial instanceof Function ? initial() : initial, () => undefined],
+  useRef: <T>(current: T) => ({ current }),
   useEffect: () => undefined,
   useSyncExternalStore: <T>(_subscribe: unknown, read: () => T) => read(),
 }));
@@ -134,12 +135,12 @@ describe('picks and replies (P7)', () => {
   const byId = (tree: ReactElement<Props>[], testID: string) => tree.filter(element => element.props.testID === testID);
   const text = (element: ReactElement<Props> | undefined) => element?.props.children;
 
-  it('shows a revised approval’s What changed and "Updated · ready again", and marks a reworded choice', () => {
+  it('shows a revised approval’s What changed and "Updated · ready again", and no Reworded mark (D-653)', () => {
     const tree = drawn('q-trains');
     expect(text(byId(tree, 'notify-reply-state')[0])).toBe('Updated · ready again');
     expect(text(byId(tree, 'notify-revision-asked')[0])).toBe('You asked: “Can it be undone?”');
     expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Added an undo step']);
-    expect(tree.some(element => element.props.children === 'Reworded, was “Yes”')).toBe(true);
+    expect(tree.some(element => String(element.props.children).startsWith('Reworded'))).toBe(false);
   });
 
   it('shows an update that answers no question without "You asked"', () => {
@@ -167,38 +168,50 @@ describe('picks and replies (P7)', () => {
     expect(picked()).toEqual({ checked: false, disabled: false });
   });
 
-  it('opens a picked option’s own box when it needs words, and holds Send until there are some', () => {
+  it('sends a pick an older agent marked needsText on its own (D-653)', () => {
     const form = () => drawn('q-words');
-    expect(byId(form(), 'notify-words-0')).toEqual([]);
+    const tree = form();
+    const focus = vi.fn();
+    (byId(tree, 'notify-reply')[0]?.props.inputRef as { current: unknown }).current = { focus };
+    (byId(tree, 'notify-choice-1')[0]?.props.onPress as () => void)();
+    expect(focus).not.toHaveBeenCalled();
+    expect(byId(form(), 'notify-choice-1')[0]?.props.accessibilityState).toEqual({ checked: true, disabled: false });
+    expect(byId(form(), 'notify-reply')[0]?.props.canSend).toBe(true);
     (byId(form(), 'notify-choice-1')[0]?.props.onPress as () => void)();
-    const box = byId(form(), 'notify-words-0')[0];
-    expect(box?.props).toMatchObject({ label: 'Change something', canSend: false });
-    setBoxText(box?.props.card as string, box?.props.box as string, 'Say by Friday');
-    expect(byId(form(), 'notify-words-0')[0]?.props.canSend).toBe(true);
+  });
+
+  it('focuses nothing for a pick that needs no words', () => {
+    const tree = drawn('q-trains');
+    const focus = vi.fn();
+    (byId(tree, 'notify-reply')[0]?.props.inputRef as { current: unknown }).current = { focus };
+    (byId(tree, 'notify-choice-1')[0]?.props.onPress as () => void)();
+    expect(focus).not.toHaveBeenCalled();
+    // Taken off again, so the card starts clean for the next test.
+    (byId(drawn('q-trains'), 'notify-choice-1')[0]?.props.onPress as () => void)();
   });
 
   it('holds every Send while a file is copying, and sends once a dictation’s words are in', () => {
     command.mutateAsync.mockClear();
     const form = () => drawn('q-words');
-    const box = () => byId(form(), 'notify-words-0')[0];
+    const box = () => byId(form(), 'notify-reply')[0];
     const pick = byId(form(), 'notify-choice-1')[0]?.props;
     if (!(pick?.accessibilityState as { checked: boolean }).checked) (pick?.onPress as () => void)();
-    const { card, box: name } = box()?.props as { card: string; box: string };
-    setBoxText(card, name, 'Say by Friday');
+    const { card } = box()?.props as { card: string };
+    setBoxText(card, 'reply', 'Say by Friday');
 
-    // A file added in the reply box is still copying: the option's own Send waits too.
+    // A file added in the reply box is still copying: Send waits.
     phone.copies = [{ state: 'copying' }];
     expect(box()?.props.canSend).toBe(false);
     (box()?.props.onSend as () => void)();
     expect(command.mutateAsync).not.toHaveBeenCalled();
 
-    // The reply box is dictating: Send in the option's box waits for those words, then sends once.
+    // The reply box is dictating: Send waits for those words, then sends once.
     phone.copies = [];
     phone.phase = 'listening';
     phone.finishAndSend = () => true;
     (box()?.props.onSend as () => void)();
     expect(command.mutateAsync).not.toHaveBeenCalled();
-    setBoxText(card, 'reply', 'and copy Sam');
+    setBoxText(card, 'reply', 'Say by Friday\nand copy Sam');
     phone.deliver();
     expect(command.mutateAsync).toHaveBeenCalledTimes(1);
     expect(command.mutateAsync).toHaveBeenCalledWith([{ type: 'answer', id: 'q-words', answer: { picks: ['Change something'], text: 'Say by Friday\nand copy Sam' }, version: 1 }]);

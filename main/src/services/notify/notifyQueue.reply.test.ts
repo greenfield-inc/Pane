@@ -29,7 +29,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
 
   const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
     // The floating strip is off by default; these tests read it.
-    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true }),
+    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }),
     showOutsideSupported: true,
     shortcutRegistered: () => true,
     instructionFiles: () => [],
@@ -91,7 +91,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(() => queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on'] } })).toThrow(/each of the 2 questions/);
   });
 
-  describe('a pick or typed words for each question', () => {
+  describe('typed words for each question, from a phone before D-653', () => {
     const three: NotifyQuestion = {
       ui: 'options',
       title: 'Q-21: Plan the release?',
@@ -101,94 +101,33 @@ describe('NotifyQueue replies (the reply contract)', () => {
         { title: 'Keep the old page?', choices: [{ label: 'Yes' }, { label: 'Change something', needsText: true }] },
       ],
     };
-    const answers = [{ pick: 'Monday' }, { words: ' Sam, by email ' }, { words: 'Only for a week' }];
-    const result = { answer: 'Monday · "Sam, by email" · "Only for a week"', answers: ['Monday', 'Sam, by email', 'Only for a week'] };
-    const line = 'answer: Q-21 → Monday · "Sam, by email" · "Only for a week" (by you)';
 
-    it('is held for Undo, then reaches the open call once as one answer per question', async () => {
-      const queue = queueWith();
-      const got: NotifyResult[] = [];
-      void queue.ask({ question: three, source: orchestrator, id: 'q21' }).then(value => got.push(value));
-      queue.run({ type: 'answer', id: 'q21', answer: { answers }, version: 1 });
-      await vi.advanceTimersByTimeAsync(2_999);
-      expect(got).toEqual([]);
-      expect(item(queue, 'q21')).toMatchObject({ state: 'sent', answerSummary: result.answer });
-      queue.run({ type: 'undo', id: 'q21' });
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(got).toEqual([]);
-      expect(item(queue, 'q21')).toMatchObject({ state: 'waiting', answerSummary: undefined });
-
-      queue.run({ type: 'answer', id: 'q21', answer: { answers }, version: 1 });
-      await vi.advanceTimersByTimeAsync(3_000);
-      expect(got).toEqual([result]);
-      expect(typed).toEqual([]);
-      // An answer, not a reply: there is nothing to take as a question.
-      expect(item(queue, 'q21')?.reply).toBeUndefined();
-    });
-
-    it('is typed into the asking tab once when no call is open, also when Pane quit during the hold', async () => {
-      const first = queueWith();
-      void first.ask({ question: three, source: orchestrator, id: 'q21' });
-      first.dispose();
-      const second = queueWith();
-      second.runRemote({ type: 'answer', id: 'q21', answer: { answers }, version: 1 }, 'iPhone', null);
-      expect(typed).toEqual([]);
-      second.dispose();
-      const third = queueWith();
-      await vi.advanceTimersByTimeAsync(3_000);
-      third.sweep();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(typed).toEqual([['orch', line]]);
-      expect(item(third, 'q21')).toMatchObject({ state: 'answered', answeredOn: 'iPhone', delivered: { via: 'tab' } });
-    });
-
-    it('keeps the words typed beside a pick', async () => {
+    it('becomes one reply that names each question, with the picks beside it', async () => {
       const queue = queueWith();
       const call = queue.ask({ question: three, source: orchestrator, id: 'q21' });
-      queue.run({ type: 'answer', id: 'q21', answer: { answers: [{ pick: 'Today', words: 'after lunch' }, { pick: 'Nobody' }, { pick: 'Change something', words: 'New title' }] }, version: 1 });
-      await vi.advanceTimersByTimeAsync(3_000);
-      const each = ['Today — "after lunch"', 'Nobody', 'Change something — "New title"'];
-      await expect(call).resolves.toEqual({ answer: each.join(' · '), answers: each });
+      queue.run({ type: 'answer', id: 'q21', answer: { answers: [{ pick: 'Monday' }, { words: ' Sam, by email ' }, { pick: 'Change something', words: 'Only for a week' }] }, version: 1 });
+      await vi.advanceTimersByTimeAsync(1);
+      const text = 'Who tells customers? → Sam, by email\nKeep the old page? → Change something: Only for a week';
+      await expect(call).resolves.toMatchObject({ reply: text, picks: ['Monday', '', 'Change something'] });
+      expect(item(queue, 'q21')).toMatchObject({ state: 'answered', reply: { state: 'answer', text } });
     });
 
-    it('refuses an answer to an earlier version, and one that leaves a question open, and keeps waiting', () => {
+    it('is an answer like any picks when nothing was typed', async () => {
+      const queue = queueWith();
+      const call = queue.ask({ question: three, source: orchestrator, id: 'q21' });
+      queue.run({ type: 'answer', id: 'q21', answer: { answers: [{ pick: 'Monday' }, { pick: 'Nobody' }, { pick: 'Yes' }] }, version: 1 });
+      await vi.advanceTimersByTimeAsync(3_000);
+      await expect(call).resolves.toEqual({ answer: 'Monday · Nobody · Yes', answers: ['Monday', 'Nobody', 'Yes'] });
+    });
+
+    it('is refused without the card’s version, or for the wrong number of questions', () => {
       const queue = queueWith();
       void queue.ask({ question: three, source: orchestrator, id: 'q21' });
-      void queue.update({ panelId: 'orch' }, 'Q-21', { whatChanged: 'Monday is a holiday', asked: '', context: 'Monday is a holiday.' });
-      const send = (given: Array<{ pick?: string; words?: string }>, version = 2) => () => queue.run({ type: 'answer', id: 'q21', answer: { answers: given }, version });
-      expect(send(answers, 1)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
-      expect(send(answers.slice(0, 2))).toThrow(/answers 2 questions, but the approval asks 3/);
-      expect(send([{ pick: 'Monday' }, { words: '  ' }, { pick: 'Yes' }])).toThrow(/"Who tells customers\?" has no answer/);
-      expect(send([{ pick: 'Friday' }, { pick: 'Nobody' }, { pick: 'Yes' }])).toThrow(/"Friday" isn't one of the choices/);
-      expect(send([{ pick: 'Monday' }, { pick: 'Nobody' }, { pick: 'Change something' }])).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NEEDS_WORDS', next: 'Type your words on that question, then send it.' }));
-      expect(item(queue, 'q21')).toMatchObject({ state: 'waiting', version: 2 });
-    });
-
-    it('is refused without a version, so words never land on another question after an update swaps them', async () => {
-      const [customers, staff] = ['Who tells customers?', 'Who tells staff?'].map(title => ({ title, choices: [{ label: 'Support' }, { label: 'Nobody' }] }));
-      const queue = queueWith();
-      void queue.ask({ question: { ui: 'options', title: 'Q-22: Who tells whom?', questions: [customers, staff] }, source: orchestrator, id: 'q22' });
-      const unversioned = () => queue.run({ type: 'answer', id: 'q22', answer: { answers: [{ words: 'Sam' }, { words: 'Ann' }] } });
-      expect(unversioned).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_INVALID' }));
-      const call = queue.update({ panelId: 'orch' }, 'Q-22', { whatChanged: 'Staff first', asked: '', questions: [staff, customers] });
-      expect(unversioned).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
-      expect(item(queue, 'q22')).toMatchObject({ state: 'waiting', version: 2 });
-      // Picks from a sender that predates versions are taken as before.
-      queue.run({ type: 'answer', id: 'q22', answer: { picks: ['Nobody', 'Support'] } });
-      await vi.advanceTimersByTimeAsync(3_000);
-      await expect(call).resolves.toMatchObject({ answers: ['Nobody', 'Support'] });
-    });
-
-    it('is offered, and taken, only on a card whose questions take words', () => {
-      const queue = queueWith();
-      const ask = (id: string, question: NotifyQuestion) => void queue.ask({ question, source: orchestrator, id });
-      ask('several', three);
-      ask('one', { ui: 'options', title: 'Ship?', choices: [{ label: 'Yes' }] });
-      ask('options-only', { ...three, optionsOnly: true });
-      expect(queue.sharedState().items.filter(shared => shared.takesQuestionWords).map(shared => shared.id)).toEqual(['several']);
-      expect(() => queue.run({ type: 'answer', id: 'options-only', answer: { answers }, version: 1 })).toThrow(/doesn't take typed words/);
-      // Said about a snapshot, never saved with the card.
-      expect(store.openItems().some(saved => 'takesQuestionWords' in saved)).toBe(false);
+      const words = [{ words: 'Sam' }, { words: 'Ann' }, { pick: 'Yes' }];
+      expect(() => queue.run({ type: 'answer', id: 'q21', answer: { answers: words } })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_INVALID' }));
+      expect(() => queue.run({ type: 'answer', id: 'q21', answer: { answers: words.slice(0, 2) }, version: 1 })).toThrow(/answers 2 questions, but the approval asks 3/);
+      expect(item(queue, 'q21')).toMatchObject({ state: 'waiting' });
+      expect(queue.sharedState().items.some(shared => 'takesQuestionWords' in shared)).toBe(false);
     });
   });
 
@@ -298,12 +237,12 @@ describe('NotifyQueue replies (the reply contract)', () => {
     // Its continuation id is its own: never the reply's public id, which every screen sees (F-6).
     expect('replyId' in result && result.replyId).toEqual(expect.any(String));
     expect('replyId' in result && result.replyId).not.toBe(item(queue, 'q20')?.reply?.id);
-    expect('next' in result && 'replyId' in result && result.next).toContain(`--took ${'replyId' in result ? result.replyId : ''} question`);
+    expect('next' in result && 'replyId' in result && result.next).toContain(`--update ${'replyId' in result ? result.replyId : ''} `);
     expect(typed).toEqual([]);
     expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Can it be undone?', reply: { state: 'answer', reader: { kind: 'asker' } } });
   });
 
-  it('a reply taken as the answer comes back ready again when its reader updates it, with or without --took question', async () => {
+  it('a reply taken as the answer comes back ready again when its reader updates it; --took changes nothing (D-653)', async () => {
     for (const tookFirst of [true, false]) {
       const queue = queueWith();
       const call = queue.ask({ question: q20, source: orchestrator, id: 'q20' });
@@ -311,8 +250,8 @@ describe('NotifyQueue replies (the reply contract)', () => {
       const result = await call;
       if (!('replyId' in result)) throw new Error(`expected a reply result, got ${JSON.stringify(result)}`);
       if (tookFirst) {
-        expect(queue.took({}, result.replyId, 'question')).toMatchObject({ took: 'question', id: 'q20' });
-        expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', reply: { state: 'question', status: 'Getting more context…' } });
+        expect(queue.took({}, result.replyId, 'question')).toEqual({ took: 'question', id: 'q20' });
+        expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { state: 'answer' } });
       }
       const updated = queue.update({}, result.replyId, { asked: 'Can it be undone?', whatChanged: 'Added the undo path', context: 'One reverse UPDATE undoes it.' });
       expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', version: 2, context: 'One reverse UPDATE undoes it.' });
@@ -333,14 +272,12 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.run({ type: 'answer', id: 'q50', answer: { picks: [], text: 'What goes in it?' } });
     const result = await call;
     if (!('replyId' in result)) throw new Error(`expected a reply result, got ${JSON.stringify(result)}`);
-    expect(result.next).toContain(`--took ${result.replyId} question`);
+    expect(result.next).toContain(`--update ${result.replyId} `);
+    expect(result.next).not.toContain('--took');
     // Not by the approval's id or Q-n alone: that names the approval, not the reader.
     expect(() => queue.took({}, 'q50', 'question')).toThrow(/Only the agent reading/);
     expect(() => queue.took({ panelId: 'some-tab' }, 'Q-50', 'question')).toThrow(/Only the agent reading/);
-    const took = queue.took({}, result.replyId, 'question');
-    expect(took).toMatchObject({ took: 'question', id: 'q50' });
-    // Its next step names the reply id too, since that's what this reader is known by.
-    expect('next' in took && took.next).toContain(`--update ${result.replyId} `);
+    expect(queue.took({}, result.replyId, 'question')).toMatchObject({ took: 'question', id: 'q50' });
     const updated = queue.update({}, result.replyId, { asked: 'What goes in it?', whatChanged: 'Listed the commits', context: 'Eight commits since 2.4.215.' });
     expect(item(queue, 'q50')).toMatchObject({ version: 2, context: 'Eight commits since 2.4.215.' });
     queue.run({ type: 'answer', id: 'q50', answer: { picks: ['Tag it'] } });
@@ -405,10 +342,9 @@ describe('NotifyQueue replies (the reply contract)', () => {
 
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Which two?' } });
     await vi.advanceTimersByTimeAsync(1);
-    queue.took({ panelId: 'orch' }, 'Q-20', 'question');
     // The reader got the words, so it must say what it answers; the refusal still shows them (#1464).
     expect(() => queue.update({ panelId: 'orch' }, 'Q-20', { asked: ' ', whatChanged: 'Named them' })).toThrow(/has a question the person typed: "Which two\?", and this update didn't say what it was/);
-    expect(item(queue, 'q20')).toMatchObject({ version: 2, reply: { state: 'question', text: 'Which two?' } });
+    expect(item(queue, 'q20')).toMatchObject({ version: 2, reply: { state: 'answer', text: 'Which two?' } });
     queue.update({ panelId: 'orch' }, 'Q-20', { asked: 'Which two?', whatChanged: 'Named them' });
     expect(item(queue, 'q20')).toMatchObject({ version: 3, revision: { asked: 'Which two?', by: 'the Doozy orchestrator' } });
     expect(item(queue, 'q20')?.reply).toBeUndefined();
@@ -473,7 +409,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect((await updated).warnings?.[0]).toContain('it went to Autopilot');
   });
 
-  it('a dismissed card reopened by --took question counts as open for its Session again, and the row says so', async () => {
+  it('a dismissed card reopened by --update counts as open for its Session again', async () => {
     const queue = restoredQ20();
     queue.run({ type: 'dismiss', id: 'q20' });
     expect(item(queue, 'q20')?.dismissedAt).toBeDefined();
@@ -482,18 +418,20 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { state: 'answer' } });
 
-    queue.took({ panelId: 'orch' }, 'Q-20', 'question');
-    expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', reply: { state: 'question' } });
+    void queue.update({ panelId: 'orch' }, 'Q-20', { asked: 'Can it be undone?', whatChanged: 'Added the undo path' });
+    expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', version: 2 });
     expect(item(queue, 'q20')?.dismissedAt).toBeUndefined();
     expect(store.readItem('q20')?.dismissedAt).toBeUndefined();
   });
 
-  it('J7: --took question, then --update makes v2 with the question, what changed and v1 kept', async () => {
+  it('J7: --update on a reply taken as the answer makes v2 with the question, what changed and v1 kept; --took changes nothing', async () => {
     const queue = restoredQ20();
+    // The "updated" notice shows on the strip inside Pane.
+    queue.setPaneFocused(true);
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Can the switch be turned off again if the test goes badly?' } });
     await vi.advanceTimersByTimeAsync(1);
     expect(queue.took({ panelId: 'orch' }, 'Q-20', 'question')).toMatchObject({ took: 'question', id: 'q20' });
-    expect(item(queue, 'q20')?.reply).toMatchObject({ state: 'question', status: 'Getting more context…' });
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { state: 'answer' } });
 
     const v1 = structuredClone(item(queue, 'q20'));
     const updated = queue.update({ panelId: 'orch' }, 'Q-20', {
@@ -532,32 +470,14 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(latest?.versions?.at(-1)?.version).toBe(12);
   });
 
-  it('J8: "It was a question" reopens an answer and sends only a correction', async () => {
-    const queue = restoredQ20();
-    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on', 'One train'], text: 'only if it can be undone' } });
-    await vi.advanceTimersByTimeAsync(1);
-    queue.took({ panelId: 'orch' }, 'Q-20', 'answer');
-    queue.run({ type: 'fix-reply', id: 'q20', as: 'question' });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(typed.map(([, text]) => text)).toEqual([
-      'reply: Q-20 → "only if it can be undone" (picked: Yes, turn it on · One train) (by you)',
-      'correction: Q-20 → that was a question: "only if it can be undone" (by you)',
-    ]);
-    expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', reply: { state: 'question', fixed: 'question' } });
-  });
-
-  it('J8: "It was my answer" answers a reply taken as a question, with the typed text', async () => {
+  it('J8 (D-653): an older screen\'s fix-reply changes nothing and sends no correction', async () => {
     const queue = restoredQ20();
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Yes, one train' } });
     await vi.advanceTimersByTimeAsync(1);
-    queue.took({ panelId: 'orch' }, 'Q-20', 'question');
-    queue.run({ type: 'fix-reply', id: 'q20', as: 'answer' });
+    queue.run({ type: 'fix-reply', id: 'q20', as: 'question' });
     await vi.advanceTimersByTimeAsync(1);
-    expect(typed.map(([, text]) => text)).toEqual([
-      'reply: Q-20 → "Yes, one train" (by you)',
-      'correction: Q-20 → that was your answer: "Yes, one train" (by you)',
-    ]);
-    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Yes, one train', reply: { state: 'answer', fixed: 'answer' } });
+    expect(typed.map(([, text]) => text)).toEqual(['reply: Q-20 → "Yes, one train" (by you)']);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Yes, one train', reply: { state: 'answer' } });
   });
 
   it('J10: a relayed worker question stays open when only its tab closed, since its orchestrator can still read', () => {
@@ -615,13 +535,12 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'what is latency like in eu-west?' } });
     await vi.advanceTimersByTimeAsync(1);
     await expect(relay).resolves.toEqual({ answer: 'what is latency like in eu-west?' });
-    expect(queue.took({ panelId: 'w1' }, 'Q-21', 'question')).toMatchObject({ took: 'question' });
+    void queue.update({ panelId: 'w1' }, 'Q-21', { asked: 'what is latency like in eu-west?', whatChanged: 'Added latency per region', context: 'eu-west: 40 ms; us-east: 90 ms.' });
     await vi.advanceTimersByTimeAsync(1);
     expect(typed).toContainEqual(['orch', 'reopened: Q-21 → doozy-overhaul took "what is latency like in eu-west?" as a question and is updating the card (by doozy-overhaul)']);
     // The orchestrator acks the answer its relay returned: the reopened card stays.
     queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
     expect(item(queue, 'in-1')?.state).toBe('waiting');
-    void queue.update({ panelId: 'w1' }, 'Q-21', { asked: 'what is latency like in eu-west?', whatChanged: 'Added latency per region', context: 'eu-west: 40 ms; us-east: 90 ms.' });
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west' } });
     await vi.advanceTimersByTimeAsync(1);
     expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answerSummary: 'eu-west' });
@@ -634,7 +553,6 @@ describe('NotifyQueue replies (the reply contract)', () => {
     void queue.ask({ relays: 'in-1', question: { ui: 'ask', title: 'Q-21: which region?' }, source: orchestrator });
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'what is latency like in eu-west?' } });
     await vi.advanceTimersByTimeAsync(1);
-    queue.took({ panelId: 'w1' }, 'Q-21', 'question');
     void queue.update({ panelId: 'w1' }, 'Q-21', { asked: 'what is latency like in eu-west?', whatChanged: 'Added latency per region' });
     tabs.set('w1', 'busy');
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west then' } });
@@ -653,7 +571,6 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'what is latency like?' } });
     await vi.advanceTimersByTimeAsync(1);
     await expect(relay).resolves.toMatchObject({ reply: 'what is latency like?' });
-    queue.took({ panelId: 'orch' }, 'Q-21', 'question');
     const updated = queue.update({ panelId: 'orch' }, 'Q-21', { asked: 'what is latency like?', whatChanged: 'Added latency per region' });
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: ['eu'] } });
     await vi.advanceTimersByTimeAsync(3_000);
@@ -670,7 +587,6 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Can it be undone?' } });
     const result = await resumed;
     if (!('replyId' in result)) throw new Error(`expected a reply result, got ${JSON.stringify(result)}`);
-    queue.took({}, result.replyId, 'question');
     const updated = queue.update({}, result.replyId, { asked: 'Can it be undone?', whatChanged: 'Added the undo path' }, 50_000);
     await vi.advanceTimersByTimeAsync(50_000);
     await expect(updated).resolves.toMatchObject({ waiting: true });
@@ -713,16 +629,6 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await own;
     expect(queue.took({ paneId: 'run-2', panelId: 'r2' }, 'Q-1', 'question')).toMatchObject({ took: 'question', id: 'second' });
     expect(item(queue, 'first')?.state).toBe('answered');
-  });
-
-  it('an agent cannot reopen a reply the person marked as their answer', async () => {
-    const queue = restoredQ20();
-    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'One train' } });
-    await vi.advanceTimersByTimeAsync(1);
-    queue.took({ panelId: 'orch' }, 'Q-20', 'question');
-    queue.run({ type: 'fix-reply', id: 'q20', as: 'answer' });
-    expect(() => queue.took({ panelId: 'orch' }, 'Q-20', 'question')).toThrow(/no waiting approval/);
-    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { fixed: 'answer' } });
   });
 
   it('J10: with the asker gone, the reply goes to the relaying orchestrator; with that gone too, to Autopilot; else unread', async () => {
@@ -807,6 +713,14 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(queue, 'chat:c1:q')).toMatchObject({ state: 'answered', reply: { state: 'sent', reader: { name: 'Claude' } } });
   });
 
+  it('J12: words typed beside a pick on a chat tab question come back as the pick\'s note (D-643)', async () => {
+    const queue = queueWith();
+    const call = queue.ask({ id: 'chat:c1:q', question: { ui: 'options', title: 'Which tests?', choices: [{ label: 'Unit' }, { label: 'E2E' }], replyIsAnswer: true }, source: { ...orchestrator, panelId: 'c1', agent: 'Claude' } });
+    queue.run({ type: 'answer', id: 'chat:c1:q', answer: { picks: ['Unit'], text: 'and skip the slow ones' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(call).resolves.toEqual({ answer: 'Unit', note: 'and skip the slow ones' });
+  });
+
   it('J12: Undo on a typed answer to a chat tab question takes the "Sent to" line back with it', async () => {
     const queue = queueWith();
     void queue.ask({ id: 'chat:c1:q', question: { ui: 'options', title: 'Which tests?', choices: [{ label: 'Unit' }, { label: 'E2E' }], replyIsAnswer: true }, source: { ...orchestrator, panelId: 'c1', agent: 'Claude' } });
@@ -839,29 +753,32 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(typed).toEqual([['orch', 'reply: Q-20 → "B" (by you)']]);
   });
 
-  it('F-2: a second reply is refused while the first is still being typed into its reader\'s tab', async () => {
-    let release: (outcome: 'delivered') => void = () => undefined;
+  it('F-2 (D-653): a second reply while the first is still being typed goes too, and is the answer', async () => {
+    const releases: Array<() => void> = [];
     const queue = (() => {
       const first = queueWith();
       void first.ask({ question: q20, source: orchestrator, id: 'q20' });
       first.dispose();
       return queueWith({
         typeIntoTab: (panelId, text) => new Promise((resolve) => {
-          release = (outcome) => {
+          releases.push(() => {
             typed.push([panelId, text]);
-            resolve(outcome);
-          };
+            resolve('delivered');
+          });
         }),
       });
     })();
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'A: Do not proceed' } });
     await vi.advanceTimersByTimeAsync(1);
-    // A is on its way into the tab: B can't replace it.
-    expect(() => queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'B: What will be deleted?' } })).toThrow(/getting your last reply/);
-    release('delivered');
+    // A is on its way into the tab: B is taken all the same.
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'B: What will be deleted?' } });
     await vi.advanceTimersByTimeAsync(1);
-    expect(typed).toEqual([['orch', 'reply: Q-20 → "A: Do not proceed" (by you)']]);
-    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'A: Do not proceed' });
+    while (releases.length) {
+      releases.shift()?.();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "A: Do not proceed" (by you)'], ['orch', 'reply: Q-20 → "B: What will be deleted?" (by you)']]);
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'B: What will be deleted?' });
   });
 
   it('F-2: a line its tab turned away as busy releases the reply, so a newer one can replace it', async () => {

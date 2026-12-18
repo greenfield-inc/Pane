@@ -18,6 +18,9 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { BesideColumn, KeepsSidebar, useClearOfColumn, useSidebarInset } from '@/features/layout/BesideColumn';
+import { ClockGlass } from '@/features/layout/ClockGlass';
+import { useDuo } from '@/features/duo/duoStore';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -68,6 +71,8 @@ import { VoiceAudio } from '../voice/VoiceAudio';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '../voice/DictationSheets';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { ColumnActive } from '../controller/focusContext';
+import { requestChatSettings } from '../chatTab/chatSettingsRequest';
+import type { StripMenuItem } from '../layout/StripMenuLayer';
 import { Focusable } from '../controller/Focusable';
 import { KeyPad } from '../controller/KeyPad';
 import { rumbleOnConfirm } from '../controller/rumble';
@@ -200,7 +205,9 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   const strip = stripPanels(panelList.data ?? [], readOnly);
   // A phone shows a Session as its chat, files and approvals; its other tabs open from the header's menu.
-  const phoneSession = leading || wide ? undefined : session;
+  // So does the unfolded Duo on its side, whose thumb buttons pick between the three.
+  const duo = useDuo(state => state.active);
+  const phoneSession = leading || (wide && !duo) ? undefined : session;
   const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
   // Alone, nothing shows the Session's files, so their list isn't read.
   const filesOf = ownOnly ? undefined : session?.session.id;
@@ -218,7 +225,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const split: SplitState = { left: panel?.id ?? null, right: right?.id ?? null, focus: right && focus === 'right' ? 'right' : 'left' };
   // Decide the split from the width this screen lands at, not the wider one it is laid out at while Home's column moves.
   const landing = use(LandingWidth);
-  const fitsTwo = splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
+  // On the unfolded Duo the thumb buttons switch between the chat and its side views, so it shows one at a time.
+  const fitsTwo = !duo && splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
   // The side panel expanded to full screen draws one column, as a folded phone does. The choice is the
   // panel's, not a tab's: it holds through other tabs, approvals and screens until the person shrinks it.
   const expanded = useSidePanel(state => state.expanded);
@@ -436,8 +444,28 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     onTerminalPans: setTerminalPans,
   };
 
+  // What this screen adds to the top bar's "…" menu, and to the iPhone Duo's sidebar.
+  const chatPanel = !leadingTab && focusedPanel && tabView(focusedPanel) === 'chat' ? focusedPanel : undefined;
+  const openModel = chatPanel && !readOnly ? () => requestChatSettings(chatPanel.id) : undefined;
+  const openNewTab = readOnly ? undefined : () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } });
+  const boxActions = terminalActive && !readOnly;
+  const menu: StripMenuItem[] = [
+    ...(openModel ? [{ id: 'model', title: 'Model and options', ios: 'slider.horizontal.3' as const, android: 'tune' as const, onPress: openModel }] : []),
+    ...(openNewTab ? [{ id: 'new-tab', title: 'New tab', ios: 'plus' as const, android: 'add' as const, onPress: openNewTab }] : []),
+    ...(sidePanel.offered ? [{ id: 'side-panel', title: sidePanel.expanded ? 'Hide side panel' : 'Show side panel', ios: 'sidebar.right' as const, android: 'side_navigation' as const, onPress: toggleSidePanel }] : []),
+    ...(boxActions ? [
+      { id: 'shortcuts', title: 'Shortcuts', ios: 'bolt' as const, android: 'bolt' as const, onPress: () => terminalActions.current?.shortcuts() },
+      { id: 'copy', title: 'Copy from terminal', ios: 'doc.on.doc' as const, android: 'content_copy' as const, onPress: () => terminalActions.current?.copy() },
+      { id: 'controller', title: 'Arrow keys and joystick', ios: 'gamecontroller' as const, android: 'sports_esports' as const, onPress: () => terminalActions.current?.toggleController() },
+      { id: 'dictation', title: 'Dictation options', ios: 'mic' as const, android: 'mic' as const, onPress: () => terminalActions.current?.dictationOptions() },
+    ] : []),
+  ];
+  // On the folded iPhone Duo a Pane keeps the sidebar for its controls; a Session runs under the column, its buttons float over it.
+  const sidebar = useSidebarInset();
+
   return (
     <ColumnActive value={focused}>
+    <KeepsSidebar keeps={!phoneSession}>
     <ShareDestination value={session?.session.id ?? paneId}>
     <AnsweringProvider>
     <SessionApprovalMentions sessionId={session?.session.id}>
@@ -446,7 +474,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
       // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
-      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true)]}
+      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), phoneSession ? null : sidebar]}
     >
       {/* A terminal drawn at another screen's size pans sideways, so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(terminalPans && terminalActive) }} />
@@ -459,6 +487,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             const next = panels.find(tab => tab.id === picked?.id);
             if (next) selectPanel(next);
           }}
+          chatTab={phoneSession.panel}
           tabs={workspace.filter(tab => tab.id !== phoneSession.panel.id)}
           openTab={workspace.find(tab => tab.id === focusedPanel?.id && tab.id !== phoneSession.panel.id)}
           onOpenTab={selectPanel}
@@ -472,6 +501,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
           paneName={title}
           onCopyReply={onCopyReply}
           onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+          menu={menu}
+          onNewTab={openNewTab}
           trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
         />
       ))}
@@ -557,10 +588,12 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       </View>
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
+      {phoneSession ? <ClockGlass /> : null}
     </KeyboardAvoider>
     </SessionApprovalMentions>
     </AnsweringProvider>
     </ShareDestination>
+    </KeepsSidebar>
     </ColumnActive>
   );
 }
@@ -712,6 +745,11 @@ interface TerminalActions {
   clearScrollback: () => void;
   /** Sends the box, as Send does. */
   submit: () => void;
+  /** The text box's own actions, for the "…" menu. */
+  shortcuts: () => void;
+  copy: () => void;
+  toggleController: () => void;
+  dictationOptions: () => void;
 }
 
 function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads, voice, shortcuts, shortcutsLoading, onOpenShortcuts, onPans }: {
@@ -786,6 +824,10 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
         void terminal.clearScrollback().catch(() => undefined);
       },
       submit: () => submit(),
+      shortcuts: () => openShortcuts(),
+      copy: () => setShowCopy(true),
+      toggleController: () => setControllerShown(!controllerShown),
+      dictationOptions: () => dictation.openOptions(),
     };
     return () => {
       actions.current = null;
@@ -877,11 +919,13 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     onOpenShortcuts();
     setShowShortcuts(true);
   };
+  // In a Session on the folded Duo the terminal and its box stop at the status column; the background runs under it.
+  const clear = useClearOfColumn();
 
   return (
     <>
       <View
-        style={[styles.fill, { backgroundColor: theme.terminal.background }]}
+        style={[styles.fill, { backgroundColor: theme.terminal.background, paddingRight: clear }]}
         onLayout={({ nativeEvent: { layout } }) => {
           // A fold or a turn: this layout lands before the page refits, so the cover goes up first.
           if (terminalWidth.current > 0 && layout.width !== terminalWidth.current) terminal.coverRefit();
@@ -953,7 +997,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       </View>
       {readOnly ? null : <>
       {/* The composer: a platform docked under the terminal. */}
-      <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+      <View style={[styles.inputArea, { marginRight: clear, backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}

@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { app, BrowserWindow, globalShortcut } from 'electron';
+import { raiseWindow } from '../../utils/windowActivation';
 import { AUTOPILOT_OWNER_PANE_PREFIX } from '../../../../shared/types/autopilot';
 import type { LinksOpenIn } from '../../../../shared/types/browser';
 import { randomUUID } from 'crypto';
@@ -28,8 +29,6 @@ import {
   type NotifySharedState,
   type NotifySnapshot,
   type NotifySource,
-  type NotifyShelfOpen,
-  type NotifyShelfRect,
   type NotifyWindowSize,
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
@@ -38,7 +37,7 @@ import { type NotifyQueueEnvironment, NotifyQueue, type NotifyAgentActed, type M
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { canFloatOverOtherApps, NotifyWindows } from './notifyWindows';
-import { NotifyTray, taskbarDot } from './notifyTray';
+import { NotifyTray, taskbarDot, type PaneTrayApp } from './notifyTray';
 import { syncNotifyInstructions, syncWslNotifyInstructions } from './notifyInstructions';
 import { isPaneHomeSkillEnabled } from '../paneHomeSkill';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -158,8 +157,6 @@ const IN_USE_SECONDS = 120;
 /** How often Pane re-reads that, while it matters (`inUseMatters`). */
 const IN_USE_POLL_MS = 5_000;
 const SWEEP_MS = 60_000;
-/** How long the shelf's page takes to end on All clear (the last card leaving, the pill, its fade). */
-const SHELF_ALL_CLEAR_MS = 4_200;
 /** Bursts of Pane and Session events settle before one sweep. */
 const SWEEP_SETTLE_MS = 500;
 
@@ -222,7 +219,6 @@ export class NotifyService {
       askerClosing: deps.askerClosing,
       todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
-      screenReader: deps.headless ? undefined : () => app.accessibilitySupportEnabled,
       cardsOn: deps.cardsOn,
       typeIntoTab: deps.typeIntoTab,
       tabAlive: deps.tabAlive,
@@ -241,13 +237,6 @@ export class NotifyService {
     });
     this.tray = new NotifyTray({
       openRound: (itemId) => this.openRound(itemId),
-      setShowOutsidePane: (show) => {
-        this.updateSettings({ showOutsidePane: show }).catch((error: Error) => {
-          // The menu flipped its checkbox; redraw it from the setting that is still saved.
-          console.error(`[Notify] Show outside Pane was not saved because Pane could not write its config (${error.message}). The setting is unchanged. Free disk space or fix the config folder's permissions, then try again in Settings → Approvals.`);
-          this.scheduleBroadcast();
-        });
-      },
       pause: () => this.queue.run({ type: 'pause', minutes: 60 }),
       resume: () => this.queue.run({ type: 'resume' }),
       openInbox: () => this.navigate('inbox'),
@@ -468,7 +457,7 @@ export class NotifyService {
 
   /** The `runpane:notify` daemon command. */
   ask(request: NotifyRequest, signal?: AbortSignal): Promise<NotifyResult> {
-    const { resume, relays, aboutSession, returnAfterMs, caller, took, tookAs, close, status, update, asked, whatChanged, todoRef, ...question } = request;
+    const { resume, relays, aboutSession, returnAfterMs, caller, took, tookAs, close, status: _status, update, asked, whatChanged, todoRef, ...question } = request;
     const source = this.describeSource(caller);
     if (!resume && took === undefined && update === undefined && close === undefined) {
       const todo = this.deps.todoOf?.(source.panelId, todoRef);
@@ -476,7 +465,7 @@ export class NotifyService {
     }
     // A reader saying how it took a reply, or updating the approval: not a new ask, so a worker may too.
     const reader = { paneId: source.paneId, panelId: source.panelId };
-    if (took !== undefined) return Promise.resolve(this.queue.took(reader, took, tookAs ?? 'answer', status));
+    if (took !== undefined) return Promise.resolve(this.queue.took(reader, took, tookAs ?? 'answer'));
     if (close !== undefined) return Promise.resolve(this.queue.withdrawByAsker(reader, close));
     if (update !== undefined) {
       return this.queue.update(reader, update, {
@@ -739,28 +728,6 @@ export class NotifyService {
     this.windows.resize(sender, size);
   }
 
-  /** The shelf's page asks for the keyboard: a click on a card, or a text field. */
-  focusWindow(sender: Electron.WebContents): void {
-    if (this.windows.isShelf(sender)) this.windows.focusShelf();
-  }
-
-  /** The shelf's page gives the keyboard back to the app you were in. */
-  releaseWindow(sender: Electron.WebContents): void {
-    this.windows.releaseShelf(sender);
-  }
-
-  setShelfMouse(sender: Electron.WebContents, interactive: boolean): void {
-    this.windows.setShelfMouse(sender, interactive);
-  }
-
-  setShelfHitAreas(sender: Electron.WebContents, rects: NotifyShelfRect[]): void {
-    this.windows.setShelfHitAreas(sender, rects);
-  }
-
-  takeShelfOpen(sender: Electron.WebContents): NotifyShelfOpen | null {
-    return this.windows.takePendingOpen(sender);
-  }
-
   /**
    * Windows and Linux quit when the last window closes. Hidden floating windows still count, so
    * once only they are left they close too, and Pane quits as it did before Notify.
@@ -784,16 +751,19 @@ export class NotifyService {
     this.windows.destroy();
   }
 
-  /**
-   * Answer all (the shortcut over another app, or the tray): while the shelf floats, it opens the
-   * shelf's card with the keyboard (D-49); otherwise the round.
-   */
+  /** Puts Pane itself in the tray menu: agents running, Open Pane, Quit and stop agents. */
+  showAppInTray(app: PaneTrayApp): void {
+    this.tray.setApp(app);
+  }
+
+  /** Pane runs without its window, so the tray icon shows even while Approvals is off. */
+  setRunningInBackground(background: boolean): void {
+    this.tray.setBackground(background);
+  }
+
+  /** Answer all (the shortcut over another app, or the tray): the round. */
   private openRound(itemId?: string): void {
     if (!this.settings().enabled || !this.queue.hasWaiting()) return;
-    if (this.queue.snapshot().stripSurface === 'window') {
-      this.windows.openShelfCard(itemId ? { id: itemId } : {});
-      return;
-    }
     this.queue.setRoundOpen(true);
     this.windows.openRound(itemId);
   }
@@ -895,10 +865,7 @@ export class NotifyService {
   private navigate(target: NotifyNavigateTarget): void {
     const window = this.deps.getMainWindow();
     if (!window || window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
-    if (process.platform === 'darwin') app.focus({ steal: true });
+    raiseWindow(window, { steal: true });
     window.webContents.send('notify:navigate', target);
   }
 
@@ -990,21 +957,12 @@ export class NotifyService {
     const unannounced = this.queue.takeUnannounced();
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
-    if (snapshot.stripSurface === 'window') {
-      this.windows.showShelf();
-      this.queue.noteStripShown();
-    } else {
-      // The last approval answered over another app: the shelf ends on All clear before it hides.
-      const allClear = snapshot.strip === null && !this.mainWindowFocused && snapshot.settings.enabled && snapshot.pausedUntil === null;
-      this.windows.hideShelf(allClear ? SHELF_ALL_CLEAR_MS : 0);
-      if (snapshot.stripSurface === 'pane') this.queue.noteStripShown();
-    }
+    if (snapshot.stripSurface === 'pane') this.queue.noteStripShown();
     if (!this.windows.isRoundOpen()) this.queue.setRoundOpen(false);
     this.tray.update({
       settings: snapshot.settings,
       waiting: this.queue.waitingItems().filter(item => item.staleSince === undefined && !item.quiet),
       paused: snapshot.pausedUntil !== null,
-      showOutsideSupported: snapshot.showOutsideSupported,
     });
     this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && !item.quiet).length : 0);
     this.announce(unannounced);

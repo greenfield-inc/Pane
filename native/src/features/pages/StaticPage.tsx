@@ -11,6 +11,8 @@ import { useDaemon } from '@/daemon';
 import { browserPage } from '@/features/browser/browserPage';
 import { usePorts } from '@/features/browser/usePorts';
 import { MarkdownView } from '@/features/files/FileViewer';
+import { opensInGitHubApp } from '@/features/links/links';
+import { openOutside } from '@/features/links/openOutside';
 import { ZoomableImage } from '@/features/files/ZoomableImage';
 import { StateScreen } from '@/features/tabs/StateScreen';
 import { monoFontFamily, useTheme } from '@/theme';
@@ -127,10 +129,17 @@ function OfflineDoc({ computer }: { computer: string }) {
   return <StateScreen testID="doc-offline" icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} title={`${computer} is offline`} message="This file shows here once it’s back online." />;
 }
 
-/** A page: through the phone addresses the computer makes for its dev servers, or the address itself. */
+/**
+ * A page: through the phone addresses the computer makes for its dev servers, or the address itself.
+ * A GitHub page (reached by a swipe in the viewer) offers the GitHub app in place of loading here.
+ */
 export function UrlDoc({ url, offline = false }: { url: string; offline?: boolean }) {
   const { profile } = useDaemon();
   const page = browserPage(url, usePorts(), 'autopilot');
+  if (opensInGitHubApp(url)) {
+    return <StateScreen testID="autopilot-doc-github" icon={{ ios: 'arrow.up.forward.app', android: 'open_in_new' }} title="Opens in GitHub" message="GitHub pages open in the GitHub app, or in the browser without it."
+      actions={<Button title="Open in GitHub" variant="secondary" onPress={() => openOutside(url)} />} />;
+  }
   if (page.kind === 'loading' && offline) return <OfflineDoc computer={profile.label} />;
   return (
     <SkeletonSwap loading={page.kind === 'loading'} skeleton={<PageSkeleton testID="doc-skeleton" label="Loading the page" />} style={styles.fill}>

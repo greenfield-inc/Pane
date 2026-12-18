@@ -58,6 +58,9 @@ export interface AnalyticsIdentity {
 
 export type HtmlFileOpenMode = 'preview' | 'source';
 
+/** Settings > General > When I quit Pane. */
+export type QuitBehavior = 'ask' | 'keep-running' | 'stop-agents';
+
 /**
  * How Pane launches Claude Code. `ignore` (the default) passes
  * `--dangerously-skip-permissions`; `auto` makes the Claude terminal tabs Pane
@@ -118,6 +121,8 @@ export interface AppConfig {
   autoCheckUpdates?: boolean;
   // Start Pane automatically when the user logs in
   autoStartOnBoot?: boolean;
+  /** What quitting does, and closing the last window on Windows and Linux (default ask). */
+  quitBehavior?: QuitBehavior;
   // Master toggle: prevent idle sleep while Pane sessions are active
   keepAwakeWhileSessionsActive?: boolean;
   // Under the master toggle: hold keep-awake on AC power (default on) and on battery (default off)
@@ -140,6 +145,8 @@ export interface AppConfig {
   archiveRetentionDays?: number;
   // Under the same switch: stop a chat tab's agent after this many idle minutes (default 30; whole minutes 5 to 1440)
   chatIdleReleaseMinutes?: number;
+  // Snooze and Send a message later: the time a day lands on ("tomorrow", "fri"), in minutes after midnight (default 540, 9:00 AM)
+  snoozeMorningMinutes?: number;
   // Theme preference
   appearanceMode?: AppearanceMode;
   theme?: ThemeChoice;
@@ -208,6 +215,8 @@ export interface AppConfig {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
+  // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
+  sessionGroupsEnabled?: boolean;
   // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.
@@ -305,6 +314,7 @@ export interface UpdateConfigRequest {
   autopilotEnabled?: boolean;
   autoCheckUpdates?: boolean;
   autoStartOnBoot?: boolean;
+  quitBehavior?: QuitBehavior;
   keepAwakeWhileSessionsActive?: boolean;
   keepAwakeWhilePluggedIn?: boolean;
   keepAwakeOnBattery?: boolean;
@@ -317,6 +327,7 @@ export interface UpdateConfigRequest {
   autoPauseAfterHours?: number;
   archiveRetentionDays?: number;
   chatIdleReleaseMinutes?: number;
+  snoozeMorningMinutes?: number;
   theme?: AppConfig['theme'];
   appearanceMode?: AppearanceMode;
   systemLightTheme?: ThemeChoice;
@@ -337,6 +348,8 @@ export interface UpdateConfigRequest {
   missionControlEnabled?: boolean;
   // Experimental: show Notes tabs and give agents their scoped notes (off by default).
   notesEnabled?: boolean;
+  // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
+  sessionGroupsEnabled?: boolean;
   // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.

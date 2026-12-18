@@ -1,6 +1,7 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { LoopInput } from '../../shared/types/loop';
+import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -50,7 +51,7 @@ import type { PanelActivationRequest, SessionPanelLayout, ToolPanel } from '../.
 import type { PaneChatAgent } from '../../shared/types/paneChat';
 import type { DiffScope, FileDiffRequest } from '../../shared/types/gitDiff';
 import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
-import type { NotifyCommand, NotifyNavigateTarget, NotifyShelfOpen, NotifyShelfRect, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
+import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
 import type { AutopilotDocument, AutopilotInstructionsView, AutopilotSnapshot, AutopilotStackCommand, AutopilotStackPushRequest } from '../../shared/types/autopilot';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
 import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
@@ -593,6 +594,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     activityList: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:activity-list'),
     archivePreview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive-preview', selector),
     archive: (selector: OrchestrationSessionSelector, selection: OrchestrationSessionArchiveSelection): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive', selector, selection),
+    snooze: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:snooze', selector, request),
+    wake: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:wake', selector),
+    sendLater: (selector: OrchestrationSessionSelector, request: { at: number; message: string; replaces?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:send-later', selector, request),
+    cancelLater: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:cancel-later', selector, { id }),
+  },
+
+  // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
+  sessionGroups: {
+    list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
+    create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
+    update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
+    delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),
+    reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
+    assign: (sessionIds: string[], group: string | null): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -990,6 +1005,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
     onLoopsChanged: onSignal('loops:changed'),
+    onSessionGroupsChanged: onSignal('session-groups:changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),
@@ -1081,8 +1097,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Window focus state from BrowserWindow (more reliable than document.hasFocus())
     onAppMenuAction: on<[action: 'open-about' | 'open-settings']>('app:menu-action'),
     onWindowFocusChanged: on<[focused: boolean]>('window:focus-changed'),
-    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean; restoreId?: number }) => callback({ hostChanged: payload?.hostChanged === true, restoreId: payload?.restoreId });
+    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => void) => {
+      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => callback({ hostChanged: payload?.hostChanged === true, restoreId: payload?.restoreId, repeat: payload?.repeat === true, machineId: payload?.machineId });
       ipcRenderer.on('remote-daemon:resync-required', wrappedCallback);
       return () => ipcRenderer.removeListener('remote-daemon:resync-required', wrappedCallback);
     },
@@ -1180,18 +1196,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onNavigate: on<[target: NotifyNavigateTarget]>('notify:navigate'),
     /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize): void => ipcRenderer.send('notify:window-size', size),
-    /** The shelf only: take the keyboard (a click on a card, a text field). */
-    focusWindow: (): Promise<void> => invokeIpc('notify:window-focus'),
-    /** The shelf only: give the keyboard back to the app you were in. */
-    releaseWindow: (): Promise<void> => invokeIpc('notify:window-release'),
-    /** The shelf only (macOS, Windows): the pointer is over one of its parts, so the window takes the mouse. */
-    setShelfMouse: (interactive: boolean): void => ipcRenderer.send('notify:shelf-mouse', interactive),
-    /** The shelf only (Linux X11): the parts that take the mouse; clicks anywhere else pass through. */
-    setShelfHitAreas: (rects: NotifyShelfRect[]): void => ipcRenderer.send('notify:shelf-hit-areas', rects),
-    /** The shelf only: the shortcut or the tray asked it to open a card. */
-    onShelfOpen: onSignal('notify:shelf-open'),
-    /** The shelf only: the card asked for, once (null when none is). */
-    takeShelfOpen: (): Promise<NotifyShelfOpen | null> => invokeIpc('notify:shelf-take-open'),
   },
 
   // Every machine the desktop knows: this computer and each saved machine, addressed by id
@@ -1235,6 +1239,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: async (): Promise<boolean> => decodeBoundary(await invokeIpc('app:consume-unclean-shutdown'), boundary.boolean),
+    /** More › Quit and stop agents, where Pane has no native menu: quits even when set to keep running. */
+    quitAndStopAgents: (): Promise<void> => invokeIpc('app:quit-and-stop-agents'),
     isFocused: async (): Promise<boolean> => decodeBoundary(await invokeIpc('window:is-focused'), boundary.boolean),
     reportVisibility: (visible: boolean): void => {
       ipcRenderer.send('window:visibility-changed', visible);

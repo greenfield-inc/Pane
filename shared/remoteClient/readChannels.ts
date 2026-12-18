@@ -7,6 +7,8 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:history',
   'chat-tab:receipt',
   'chat-tab:keys',
+  // A tab's sent and received messages (T-105), read with its chat; nothing on the host changes.
+  'agent-messages:for-panel',
   // The host's chat agent catalog; nothing on the host changes.
   'chat-tab:agents',
   // The host's Agent Farm profiles (T-63); nothing on the host changes.
@@ -69,6 +71,9 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:list',
   'orchestration-sessions:get',
   'orchestration-sessions:overview',
+  // Session Groups for the phone's tiles; nothing on the host changes.
+  'session-groups:list',
+  'session-groups:enabled',
   // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
   'orchestration-sessions:files',
   'orchestration-sessions:runtimes',

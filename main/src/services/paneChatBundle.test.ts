@@ -91,10 +91,10 @@ describe('Pane Chat skill bundle', () => {
     expect(guide).toContain('`runpane inbox ack <item> --decision <D-n>`');
     expect(guide).toContain('`correction: Q-n → <answer> (by you)`');
     expect(guide).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
-    expect(guide).toContain('`runpane notify --took <id|Q-n> question`');
+    expect(guide).not.toContain('--took');
     expect(guide).toContain('`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"`');
     expect(guide).toContain('Never post a second approval for it.');
-    expect(guide).toContain('`correction: Q-n → that was a question: "…" (by you)`');
+    expect(guide).toContain('Another reply may follow at any time');
     expect(guide).toContain('about 80 to 100 characters on one line');
     expect(guide).toContain('{"label":"Q-12","approval":"<id|Q-n>"}');
     expect(guide).toContain('`runpane notify --close <id|Q-n>`: stopping its background command no longer');
@@ -179,7 +179,7 @@ describe('Pane Chat skill bundle', () => {
     expect(guide).not.toContain('D-66');
     // Autopilot reads the replies their asker can't, and updates instead of re-asking.
     expect(guide).toContain('**Read replies their asker can\'t.**');
-    expect(guide).toContain('`runpane notify --took <id|Q-n> question --json`');
+    expect(guide).not.toContain('--took');
     expect(guide).toContain('Never post a second approval for it.');
     expect(guide).not.toMatch(/never answers? an approval/i);
   });

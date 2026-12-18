@@ -403,8 +403,7 @@ shell tab, `--source user`) gets no reply line.
 - **Title**: what you need, about 80 to 100 characters on one line. Pane refuses a title over 160 characters or with a line break.
 - **Subtitle** (`--context`, or `why` in `needs_you`): one or two sentences on why it matters, up to 240 characters. It shows under the title everywhere and opens the Explainer.
 - **Options**: 2 to 4, each with a consequence (`detail`), and exactly one recommended. Several questions go in `--questions` (in `needs_you`, one entry each); each gets its own buttons. Pane refuses two recommended options in one question.
-- **An option that needs the person's words**, such as "Change something": add `"needsText": true` to it. Picking it opens a text box with dictation in the option, and nothing goes until there are words; they come back as the reply's text with the pick. Name it by what it does, and say in its `detail` what happens to the work meanwhile ("Nothing goes out. Say what to change.").
-- **A choice you can see**: when the options are visual (layouts, mock-ups, screenshots), give each one an `image`: the absolute path of a PNG, JPEG or WebP file, as in `{"label": "Layout A", "image": "/abs/path/layout-a.png"}` (the same in `needs_you`). The card shows the picture with the option.
+- **An option that needs the person's words**, such as "Change something": name it by what it does, and say in its `detail` that it needs their words and what happens to the work meanwhile ("Nothing goes out. Say what to change in the reply."). The person types the words in the card's reply box, and they come back as the reply's text with the pick. The pick can also come back alone: then ask what to change.
 - **Phone text**: on a card that waits (not `ui info`), phones, widgets, the Watch and the Live Activity show a headline, a subhead and a word per button in place of the title, subtitle and labels. Give a headline (`--headline`, up to 40 characters: what you need, starting with the verb), a subhead (`--subhead`, up to 80: why, in plain words) and a button word on each choice whose label is longer (`short`, up to 12). In `needs_you` they are `"compact": {"headline": "…", "subhead": "…"}` and an option written as `{"label": "…", "short": "…"}`. Never put a Q-number, #123, a commit hash, a file path or a secret in them: they show on a locked phone. Pane refuses one that is empty, past its limit or with a line break, and a word that is another choice's word or label; without them it cuts the text down from the title and warns.
 - **References**: files, PRs, pages and other approvals (`{"label":"Q-12","approval":"<id|Q-n>"}`) in `--links` (`files` in `needs_you`), never bare paths in the text. A Pane tab the person must act in (a sign-in page, a prompt in a terminal) is linked as `{"label":"Sign-in tab","panel":"<panel-id>"}` and opens beside the card, so they never hunt for it; a worker names it with `runpane report --state blocked --act-in <panel-id>`, which shows it as the main action on the card (in `needs_you.files`, write the tab as its `pane://open?pane=…&panel=…` link). Use `path` for local files and `url` only for http(s) pages: `--links '[{"label":"Mock-ups","path":"/abs/path/index.html"},{"label":"PR #1611","url":"https://github.com/org/repo/pull/1611"}]'`. A file the title, subtitle or an option names but no link opens is attached for you, and a card naming a file that isn't there is refused. Attach what the person reviews: PRs, HTML pages, mock-ups and screenshots. Leave agent-facing files (Markdown briefs, status JSON, logs, handoff notes, review findings) off unless the person needs one for this decision.
 - **An HTML page that explains it**: make sure the person has at least one. When the card approves a plan, design or other HTML page that already explains the decision, link that page. Otherwise write one and pass it as the card's Explainer, not in its links: an `.html` file passed as a worker's `--summary-file`, or a `summary` path in `needs_you` (a status file's, or one passed as `runpane notify --context`). Start from Pane's example: `runpane docs read --doc docs/approval-page.html > page.html`, then replace the words and pictures and keep its style sheet as it is. Without either, Pane writes a plainer Explainer from the card.
@@ -418,8 +417,8 @@ shell tab, `--source user`) gets no reply line.
 
 ### Replies
 
-- Pane records a typed reply as the answer once its reader gets it. When the reply asks a question instead, the reader runs `runpane notify --took <id|Q-n> question`.
-- For a question: find out, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links`. The card shows "Updated · ready again" and waits for the answer. Don't post a second card.
+- Pane records a typed reply as the answer once its reader gets it. The answered card takes no more replies: when you misread a reply, the person corrects it in your tab.
+- When the reply asks a question instead: find out, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links`. That reopens the card, which shows "Updated · ready again" and waits for the answer. Don't post a second card.
 <!-- approvals-rules:end -->
 
 ## What waits on the person: Approvals
@@ -512,27 +511,23 @@ approval, a PR ready to merge, and a next step only they can take.
   over the answer and update your D-n.
 - **A typed reply is the answer unless it asks a question.** Picks alone
   come back as `answer:`. Anything typed comes back as a reply: your open call's result
-  `{reply, picks?, id, replyId, next}` (pass its `replyId` to `--took` and
+  `{reply, picks?, id, replyId, next}` (pass its `replyId` to
   `--update`), or in your tab
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)`. A reply to a
   worker's question you relayed goes to the worker's tab; it comes to you
   when the worker can't read it, and to Autopilot when neither of you can.
   Pane records it as the answer once its reader gets it.
   - If it answers, record it and act on it.
-  - If it's a question, run `runpane notify --took <id|Q-n> question` at once
-    (it reopens the approval, which reads "Getting more context…"), find out,
-    then run
+  - If it's a question, find out, then run
     `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"`
     as a background command, with any changed `--title`, `--context`,
     `--choices`, `--questions` or `--links`. A reworded choice carries
-    `"was":"<old label>"`. It saves a new version of the same approval
+    `"was":"<old label>"`. It reopens the approval as a new version
     ("Updated · ready again") and waits for the answer like a notify call.
     Never post a second approval for it.
-  - `correction: Q-n → that was a question: "…" (by you)` means treat it as a
-    question: update the approval. `correction: Q-n → that was your answer:
-    "…" (by you)` means it is recorded as the answer: act on it.
+  - Another reply may follow at any time: read each one the same way.
 
-  Only the reply's reader may run `--took` and `--update`.
+  Only the reply's reader may run `--update` on it.
 - **Withdraw an item** that is superseded or no longer needed with
   `runpane notify --close <id|Q-n>`: stopping its background command no longer
   closes the card. Never leave a stale card up.

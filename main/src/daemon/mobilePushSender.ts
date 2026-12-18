@@ -101,8 +101,6 @@ const NOTIFY_MAX_CHOICE_BUTTONS = 3;
 interface NotifyAlertButtons {
   category?: string;
   choices?: string[];
-  /** A choice was left out because it needs the person's words, so the alert says to open the card. */
-  partial?: boolean;
 }
 
 /** What a Notify alert reads (S-6): the headline, who asked on the line beneath, then the subhead. */
@@ -843,7 +841,7 @@ function androidQuestionMessage(token: string, drawsButtons: boolean, question: 
 function notifyAlertText(item: NotifyItem, buttons: NotifyAlertButtons): NotifyAlertText {
   const compact = compactText(item);
   const lines = [compact.subhead?.text];
-  if (compact.open && (!buttons.category || buttons.partial)) lines.push(compact.open);
+  if (compact.open && !buttons.category) lines.push(compact.open);
   return {
     title: compact.headline.text,
     subtitle: item.source.name.trim() || 'Pane',
@@ -867,12 +865,9 @@ function notifyButtons(item: NotifyItem): NotifyAlertButtons {
   const choices = item.choices ?? [];
   if (item.ui !== 'options' || item.questions?.length || choices.length === 0 || choices.length > NOTIFY_MAX_CHOICE_BUTTONS) return {};
   const words = compactText(item).words.map(word => word.text);
-  const buttons = choices.flatMap((choice, index) => (choice.needsText ? [] : [{ word: words[index] ?? choice.label, recommended: choice.recommended }]));
-  if (buttons.length === 0) return {};
+  const buttons = choices.map((choice, index) => ({ word: words[index] ?? choice.label, recommended: choice.recommended }));
   const ordered = [...buttons.filter(button => button.recommended), ...buttons.filter(button => !button.recommended)];
-  const shown: NotifyAlertButtons = { category: NOTIFY_CATEGORIES.options, choices: ordered.map(button => button.word) };
-  if (buttons.length < choices.length) shown.partial = true;
-  return shown;
+  return { category: NOTIFY_CATEGORIES.options, choices: ordered.map(button => button.word) };
 }
 
 /**

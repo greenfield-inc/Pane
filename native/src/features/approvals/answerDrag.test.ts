@@ -17,6 +17,8 @@ vi.mock('@legendapp/list/react-native', () => ({ LegendList: ({ data, renderItem
 vi.mock('expo-haptics', () => ({}));
 vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
+// Nothing is held for Undo here.
+vi.mock('@/features/approvals/ArchiveUndo', () => ({ useUnheldNotify: <T>(state: T) => state, ArchiveUndoBar: () => null }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {}, machine: ['blue'] }) }));
 vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, pressedOpacity: () => 1 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
@@ -52,26 +54,25 @@ vi.mock('./ReplyBox', async () => {
   return { ReplyBox: ({ testID, canSend, onSend }: { testID: string; canSend: boolean; onSend: () => void }) => createElement(Pressable, { testID: `${testID}-send`, disabled: !canSend, onPress: onSend }) };
 });
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: [] }) }));
-vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
+vi.mock('./ReplyVoice', () => ({ useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }), useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useRecordingQuestion: () => null, useReplyOpening: () => undefined, useReplyVoice: () => ({ phase: 'idle' }) }));
+vi.mock('./VoiceReply', () => ({ VoiceReplyBar: () => null }));
 vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: () => void did.push('opened') }));
 vi.mock('./sessionApprovalRows', () => ({ sessionApprovalRows: () => tabRows }));
 vi.mock('./useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
-vi.mock('./StrandedWords', () => ({ StrandedWords: () => null }));
 vi.mock('./SummaryTab', () => ({}));
-vi.mock('./undoInView', () => ({ UndoFrame: 'RCTView', useUndoInView: () => ({ current: null }) }));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: false, send: () => void did.push('sent'), sendPicks: (picks: string[]) => void did.push(`sent ${picks.join()}`), undo: () => void did.push('undone') }) }));
 
 const { AnswerCard } = await import('./AnswerCard');
-const { AskBox } = await import('./AskBox');
 const { WaitingApprovalRow } = await import('./ApprovalListRow');
 const { ApprovalPage } = await import('./ApprovalPage');
 const { SessionApprovalsTab } = await import('./SessionApprovalsTab');
-const { setBoxText, useApprovalReply } = await import('@/features/notify/replyDrafts');
+const { useApprovalReply } = await import('@/features/notify/replyDrafts');
 
 let asked = 0;
 const ask = (state: NotifyItem['state'] = 'waiting'): NotifyItem => ({ id: `q${++asked}`, ui: 'options', title: 'Merge it?', state, answerSummary: state === 'waiting' ? undefined : 'Merge', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Merge', recommended: true }, { label: 'Wait' }] });
-const row = (item: NotifyItem) => createElement(WaitingApprovalRow, { item, held: item.state === 'sent', place: 'recent', onHeldEnd: () => undefined, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: () => void did.push('opened'), testID: 'row' });
+const row = (item: NotifyItem) => createElement(WaitingApprovalRow, { item, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: () => void did.push('opened'), testID: 'row' });
 const card = (item: NotifyItem, inChat = false) => createElement(AnswerCard, { item, sessionId: 's1', inChat });
 const page = (item: NotifyItem) => createElement(ApprovalPage, {
   item, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false,
@@ -81,11 +82,6 @@ const page = (item: NotifyItem) => createElement(ApprovalPage, {
 const answeredRow = (item: NotifyItem) => {
   tabRows.splice(0, tabRows.length, { kind: 'done', key: item.id, item });
   return createElement(SessionApprovalsTab, { sessionId: 's1' });
-};
-/** The Ask box under Activity, with a question typed. */
-const askBox = (item: NotifyItem) => {
-  setBoxText(`approval/host-1/${item.id}/ask`, 'reply', 'Is it safe?');
-  return createElement(AskBox, { item });
 };
 /** A card or page with Merge picked, so Send sends. */
 function Picked({ item, show }: { item: NotifyItem; show: (item: NotifyItem) => ReactElement }) {
@@ -100,15 +96,11 @@ afterEach(() => vi.useRealTimers());
 
 describe.each([
   { where: 'an answer on the Approvals list, on a row with no swipes', button: 'row-answer-0', show: row, does: 'sent Merge' },
-  { where: 'Undo on an answered row', button: 'row-undo', state: 'sent' as const, show: row, does: 'undone' },
   { where: 'the row itself', button: 'row', show: row, does: 'opened' },
   { where: 'Take recommended on a card in the chat', button: 'answer-recommended-ID', show: (item: NotifyItem) => card(item, true), does: 'sent Merge' },
   { where: 'Send on a card in the Approvals tab', button: 'answer-send-ID', show: picked(card), does: 'sent' },
-  { where: 'Undo on an answered card', button: 'answered-undo-ID', state: 'sent' as const, show: card, does: 'undone' },
   { where: 'an answered row at the bottom of the Approvals tab', button: 'answered-row-ID', state: 'answered' as const, show: answeredRow, does: 'opened' },
   { where: 'Send on the approval’s page', button: 'notify-reply-send', show: picked(page), does: 'sent' },
-  { where: 'Send on the Ask box', button: 'approval-ask-send', show: askBox, does: 'sent' },
-  { where: 'Undo on the approval’s page', button: 'notify-undo', state: 'sent' as const, show: page, does: 'undone' },
 ])('$where', ({ button, state, show, does }) => {
   const draw = () => {
     const item = ask(state);

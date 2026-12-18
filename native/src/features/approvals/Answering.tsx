@@ -4,7 +4,7 @@ import type { NotifyItem } from '@shared/types/notify';
 
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 
-import { askedTitle, type AnswerTarget } from './answerInPlace';
+import type { AnswerTarget } from './answerInPlace';
 
 /** A question to bring into view: a tap on an unfinished Send asks for it, each tap anew. */
 interface Wanted {
@@ -16,7 +16,7 @@ interface Wanted {
 /** What is being typed into on a Session's Approvals tab, and whether its approvals can be answered now. */
 interface Answering {
   target: AnswerTarget | null;
-  setTarget: (target: AnswerTarget | null) => void;
+  setTarget: (target: AnswerTarget | null | ((current: AnswerTarget | null) => AnswerTarget | null)) => void;
   wanted: Wanted | null;
   bringIntoView: (itemId: string, at: number) => void;
   /** Whether answers can go now. Read once here: a card that mounts while the computer is away must not start its own grace period. */
@@ -59,10 +59,10 @@ export function useAnswering(items: readonly NotifyItem[]): { item: NotifyItem; 
   return item ? { item, target, done: () => value.setTarget(null) } : null;
 }
 
-/** Calls `onChange` when the open question being answered is reworded. A question with options has boxes named by its title (`boxStands`). */
+/** Calls `onChange` when the open question being answered is reworded. */
 export function useRetitled(item: NotifyItem | undefined, onChange: () => void): void {
   const id = item?.id;
-  const title = item && askedTitle(item);
+  const title = item?.ui === 'ask' ? item.title : undefined;
   const before = useRef({ id, title });
   const changed = useEffectEvent(onChange);
   useEffect(() => {

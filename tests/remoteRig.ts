@@ -78,8 +78,24 @@ async function saveHost(page: Page, proxyPort: number, token: string): Promise<v
   }, { baseUrl: `http://127.0.0.1:${proxyPort}`, secret: token, label: HOST_LABEL });
 }
 
+/** "This is my computer" on the desktop's one saved computer (Remote Access settings). */
+async function markMine(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const config = await window.electronAPI.remoteDaemon.getConfig();
+    const computerId = config.success ? config.data?.client.computers[0]?.id : undefined;
+    if (!computerId) throw new Error('The desktop has no saved computer to mark as its own.');
+    await window.electronAPI.invoke('computers:set-mine', { computerId, mine: true });
+  });
+}
+
 export interface RigOptions {
   latencyMs: number;
+  /**
+   * The desktop marks the host "This is my computer", as the person's own computers are: it mirrors
+   * the host's Sessions, so their rows show as the cursor passes and Enter switches with the mirror's
+   * view held on screen (T-132). Off, the host is a computer only connected to.
+   */
+  mine?: boolean;
   hostChats: Array<{ name: string; turns: number }>;
   desktopChats: Array<{ name: string; turns: number }>;
 }
@@ -89,8 +105,9 @@ export async function startRig(baseURL: string | undefined, options: RigOptions)
   const desktopPane = isolatedPane('rig-desktop');
   withFakeClaude(hostPane);
   withFakeClaude(desktopPane);
-  const hostSessions = await seedChatSessions(hostPane, baseURL, options.hostChats);
-  const desktopSessions = await seedChatSessions(desktopPane, baseURL, options.desktopChats);
+  // Both computers' chats have run before, as real chats have: each has a saved window.
+  const hostSessions = await seedChatSessions(hostPane, baseURL, options.hostChats, { savedWindows: true });
+  const desktopSessions = await seedChatSessions(desktopPane, baseURL, options.desktopChats, { savedWindows: true });
 
   const token = randomBytes(32).toString('hex');
   const hostPort = await freePort();
@@ -106,6 +123,7 @@ export async function startRig(baseURL: string | undefined, options: RigOptions)
     opened.push(desktop.app);
     await assertNoTailscale(desktop.page, 'the desktop');
     await saveHost(desktop.page, proxy.port, token);
+    if (options.mine) await markMine(desktop.page);
     const link = proxy;
     return {
       host: { pane: hostPane, ...host, sessions: hostSessions },

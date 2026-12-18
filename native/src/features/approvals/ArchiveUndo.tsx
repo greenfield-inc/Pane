@@ -1,10 +1,13 @@
 import { createContext, use, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 
+import type { NotifySharedState } from '@shared/types/notify';
+
+import { useDaemon } from '@/daemon';
 import { useNotifyCommand } from '@/features/notify/hooks';
 import { ToastCard } from '@/ui';
 
-import { archivedLine, createArchiveHold, type HeldArchive } from './archiveHold';
+import { archivedLine, createArchiveHold, withoutHeld, type HeldArchive } from './archiveHold';
 
 type ArchiveHold = ReturnType<typeof useHeldArchives>;
 const ArchiveHoldContext = createContext<ArchiveHold | null>(null);
@@ -46,14 +49,25 @@ function useHeldArchives() {
     archive: hold.archive,
     undo: hold.undo,
     dismiss: hold.dismiss,
+    subscribe: hold.subscribe,
+    snapshot: hold.snapshot,
   };
+}
+
+/** This machine's Approvals snapshot without what is held for Undo, for a Session's counts and lists. */
+export function useUnheldNotify(state: NotifySharedState | undefined): NotifySharedState | undefined {
+  const { hidden } = useArchiveHold();
+  const { profile } = useDaemon();
+  return withoutHeld(state, hidden, profile.id);
 }
 
 /**
  * "Archived <title> · Undo", floating `bottom` points above the screen's foot while a close is
  * held. It is the app's toast, kept up for as long as the hold lasts.
  */
-export function ArchiveUndoBar({ held, onUndo, bottom }: { held: readonly HeldArchive[]; onUndo: () => void; bottom: number }) {
+export function ArchiveUndoBar({ held: all, onUndo, bottom }: { held: readonly HeldArchive[]; onUndo: () => void; bottom: number }) {
+  // One dismissed from its own screen has the app's toast for its Undo.
+  const held = all.filter(entry => !entry.toast);
   if (held.length === 0) return null;
   return (
     <View style={[styles.bar, { bottom }]}>

@@ -837,6 +837,10 @@ unchanged, and ⌘1–9 number the Inbox rows while it is shown.
 
 A Session opens on its conversation. A page, file or browser tab opened beside
 the chat makes a split to its right, and closing the last one closes the split.
+An open split holds across Sessions: another Session draws its own split at the
+same width, or an empty one ("Nothing open here", with **+** and ✕), so the
+chat never moves on a switch. Closing a split yourself closes it everywhere;
+tiled Sessions keep their own.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
 sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
 **Files** and **Changes**; drag its edge to resize it. A `pane://open?session=`
@@ -1109,6 +1113,92 @@ agent session's files are copied too, and the new Session starts on that
 conversation right away; check that it shows the last message. With a
 different agent, or `--note-only`, only the note moves. The Session folder and
 its Panes stay where they are, and the original Session is not archived.
+
+## Snooze, Send a message later and the clock
+
+**Snooze** puts a Session away until a time. Right-click a Session (or press
+**H** on a focused row) and choose **Snooze…**, or on the phone hold its row
+and tap **Snooze until…**. Type when it should come back: `4h`, `3d`,
+`tomorrow`, `fri`, `fri 2pm`, `dec 24`, `in 2 days`. Pane shows what it read
+and the exact time before you press Enter; text it can't read says "Try 4h,
+3d or fri 2pm". A day with no time lands at your morning time (9:00 AM; change
+it in Settings › AI Agents › Morning time). The phone uses 9:00 AM for now.
+Press Tab to add a message the Session's agent gets when it wakes.
+
+A snoozed Session leaves the Sessions list for **Snoozed** under it, with when
+it wakes; **Wake** brings it back at once. It wakes on time even with every
+Pane window closed, since the host keeps the timer. If the host was asleep,
+the row reads "Due 9:00 AM, waiting for Studio Mac" until it is back. A
+Session also wakes when its agent asks you something (a question, approval or
+`runpane notify`).
+
+**Send a message later** (right-click › Send a message later…) types a message
+into the Session's agent at a time you choose, with the same reader. Until
+then the Session shows a clock; hover it for the time and message, **Change
+time** or **Cancel**.
+
+**The clock** on a Session row marks what will happen there by itself: a
+message sent later, a Claude check-back (when Claude's `ScheduleWakeup` says
+it will check back; cleared when that runs, is cancelled or the agent stops),
+or a loop's next run. A loop's Session is listed with its clock, not hidden
+under Loops; the clock's card says when it next runs, the schedule, and has
+**Open in Loops**.
+
+From the command line:
+
+```bash
+runpane sessions snooze --session "Q4 board deck" --until "in 2 days" [--message "..."]
+runpane sessions wake --session "Q4 board deck"
+runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"
+```
+
+Each prints the exact time it read, such as `Fri 9:00 AM
+(2026-12-18T09:00:00-08:00)`. Agents snooze or send later only when the person
+asks. `runpane sessions get` shows `snooze`, `later`, `checkBack` and
+`groupId`.
+
+## Session Groups
+
+Session Groups is experimental and off until you turn on **Settings ›
+Advanced › Experimental › Session Groups**. Phones paired to the computer
+follow its switch (a Pane without the switch counts as off). Turning it off
+hides the tiles, the group pages and drag onto a group, and keeps every group
+and the Sessions in it; turning it back on shows them again. While it is off,
+`runpane groups` still works, and a grouped Session's agent still reads its
+group's instructions. Snooze, Send a message later and the clock don't depend
+on it.
+
+A Session Group gathers Sessions under one tile above **New** in the sidebar:
+a name, an icon (a letter, an emoji or a picture, which Pane crops square and
+shrinks to 256 px), a description and instructions in Markdown. Click **+**
+beside the tiles to make one. Drag a Session onto a tile to move it there
+(onto **All** to take it out); a Session is in at most one group. Choosing a
+tile shows only its Sessions, in this window, and **New** then starts a
+Session in that group. Drag tiles to reorder them; the order is kept.
+
+A tile's ••• menu has **Edit group…**, **Show details** (a side panel with its
+counts, description and instructions), **Change icon…**, **New Session here**
+and **Delete group…**. Deleting a group leaves its Sessions in place, in no
+group.
+
+Each Session's agent reads its group's instructions when it starts: Pane
+writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
+Its workers get what it passes on. Groups sync to your other computers and the
+phone, which shows the tiles above Home's list: tap one to filter, hold a
+Session and drag it onto a tile to move it.
+
+```bash
+runpane groups create --name Storefront --icon ./storefront.png --instructions-file ./storefront.md
+runpane groups add Storefront "Checkout latency fix" "Warehouse price sync"
+runpane groups list
+runpane groups show Storefront --instructions
+runpane groups move Platform --position 1
+runpane groups remove "Checkout latency fix"
+runpane groups delete Storefront
+```
+
+Agents regroup Sessions only when the person asks. Groups are for Sessions
+only, not Panes or projects.
 
 ## Bring your existing sessions into Pane
 
@@ -2023,7 +2113,9 @@ while it works, holds a queued message or waits on the person. Opening the tab
 or sending it a message resumes it in its conversation, and it reports no
 `panel.paused`. A Session whose chat auto-pause paused reads as paused (its row
 shows the pause mark) once every Pane in it is paused too, and `runpane
-sessions resume` or **Resume** starts its chat again. Resting the sidebar
+sessions resume` or **Resume** starts its chat again. Once a message or an
+open wakes that chat, the Session reads as awake again, even while terminal
+tabs beside the chat stay paused. Resting the sidebar
 cursor on it shows it without resuming it; Enter or a click resumes it.
 A paused terminal tab stays stopped through clicks, app restarts and updates until
 `runpane panels resume --panel <panel-id>`, `runpane panes resume --pane
@@ -2482,17 +2574,15 @@ default), a Session has one voice to the person: its orchestrator.
 - **Typed replies.** Anything the person types on an approval arrives as
   `reply: Q-n → "<their words>" (picked: <picks>) (by you)` (or as the open
   call's `{reply, picks?, id, replyId, next}` result, whose `replyId` the
-  reader passes to `--took` and `--update`). A worker's question's reply goes
+  reader passes to `--update`). A worker's question's reply goes
   to the worker's tab; when the worker can't read it, to the orchestrator that
   relayed it; else to Autopilot. Pane records it as the answer once its reader
   gets it. When it asks a question instead, the reader runs
-  `runpane notify --took <id|Q-n> question`, then `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
+  `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
   "<one line per change>"` with any changed fields. That saves a new version of
   the same approval ("Updated · ready again", at most 10 kept) and waits for the
-  answer; nobody posts a second approval for it. `correction: Q-n → that was a
-  question: "…"` and `correction: Q-n → that was your answer: "…"` are the
-  person's fix of how it was taken. A worker may run `--took` and `--update`:
-  they aren't new asks. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
+  answer; nobody posts a second approval for it. The answered card takes no
+  more replies: the person corrects a misread reply in the agent's tab. A worker may run `--update`: it isn't a new ask. [docs/PANE_NOTIFY.md](PANE_NOTIFY.md#replies-and-new-versions)
   has the lines, the reader order and what the approval shows.
 - **Standard mode.** The generated orchestrator skill, the Session's
   `AGENTS.md` and the orchestrator guide

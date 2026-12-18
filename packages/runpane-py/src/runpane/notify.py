@@ -23,8 +23,6 @@ MAX_LINK_LABEL = 80
 LINK_URL = re.compile(r"https?://\S+")
 # Each optional field and the one ui it belongs to.
 FIELD_UI = [("choices", "options"), ("questions", "options"), ("detail", "approve"), ("detailLabel", "approve"), ("suggestions", "ask"), ("action", "info")]
-# A choice's `image`: an absolute path (POSIX or a Windows drive) to a .png, .jpg, .jpeg or .webp file; Pane checks it the same way.
-CHOICE_IMAGE = re.compile(r"^(?:/|[A-Za-z]:[\\/]).*\.(?:png|jpe?g|webp)\Z", re.IGNORECASE)
 CHOICES_EXPECTED = 'choices must be a JSON array of choices, such as [{"label":"Ship it","recommended":true},{"label":"Wait"}].'
 SUGGESTIONS_EXPECTED = 'suggestions must be a JSON array of strings, such as ["main","release"].'
 ACTION_EXPECTED = 'action must be a JSON object with a non-empty "label" and "url", such as {"label":"Open PR","url":"https://github.com/org/repo/pull/1"}.'
@@ -328,11 +326,9 @@ def parse_choices(value: Any, field: str, where: str, allow_was: bool) -> List[D
             or (needs_text is not _MISSING and not isinstance(needs_text, bool))
             or (image is not _MISSING and not isinstance(image, str))
         ):
-            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false), and "image" (the path of a picture).')
+            raise invalid(field, f'{where}[{index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false); "needsText" (true or false) and "image" (text) are deprecated and still accepted.')
         if was is not _MISSING and not allow_was:
             raise invalid(field, f'{where}[{index}] has "was", the old label of a reworded choice, which only --update takes.')
-        if image is not _MISSING and not CHOICE_IMAGE.match(image):
-            raise invalid(field, f'{where}[{index}] image must be the absolute path of a .png, .jpg, .jpeg or .webp file, such as "/Users/me/shots/layout-a.png".')
         label = item["label"]
         if label in labels:
             raise invalid(field, f'{where}[{index}] repeats the label "{label}"; each choice needs its own label.')
@@ -520,8 +516,8 @@ def describe_notify_outcome(result: Dict[str, Any]) -> str:
     if "closed" in result:
         return f"Closed {result.get('id')}. Nothing was sent."
     if "took" in result:
-        taken = "the answer" if result["took"] == "answer" else "a question"
-        return f"Taken as {taken} (id {result.get('id')})." + (f" {result['next']}" if result.get("next") else "")
+        # Deprecated: a reply is already the answer, and --update reopens it for a question.
+        return f"Nothing changed (id {result.get('id')}): --took is deprecated. For a question, run runpane notify --update."
     if "unavailable" in result:
         return f"Unavailable: {result.get('unavailable')} {result.get('next')}"
     if "approved" in result:

@@ -20,7 +20,6 @@ import { AnswerCard } from '../approvals/AnswerCard';
 import { approvalMark } from '../approvals/heldRows';
 import { chatApprovals } from '../approvals/sessionApprovalRows';
 import { TapGuard, useTapGuard } from '../approvals/tapGuard';
-import { UndoFrame } from '../approvals/undoInView';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
@@ -102,7 +101,7 @@ export function ChatTabBody({ panel, panels, title }: {
   }, [client, paneId, cwd]);
   // The chat stays mounted under the file, so its draft, images and reading place are kept.
   return <TapGuard value={settled}><View style={styles.fill}>
-    <UndoFrame covered={!!file} style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
+    <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
       <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
         session={!!sessionId}
         placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
@@ -117,7 +116,7 @@ export function ChatTabBody({ panel, panels, title }: {
         onOpenWorker={openWorker}
         onOpenDevice={readOnly ? undefined : openDevice}
         onViewDiff={diffId ? viewDiff : undefined} />
-    </UndoFrame>
+    </View>
     {file && <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background }]}>
       <FileViewer key={file.path} sessionId={paneId} path={file.path} size={file.size} back={{ label: 'Chat', onPress: close }} />
     </View>}

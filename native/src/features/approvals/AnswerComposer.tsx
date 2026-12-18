@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import Animated, { FadeIn, FadeOutDown } from 'react-native-reanimated';
 
 import { boxText } from '@shared/approvalReply';
 import type { NotifyItem } from '@shared/types/notify';
@@ -19,9 +20,10 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { askedTitle, replacedPick, targetLabel, type AnswerTarget } from './answerInPlace';
+import { CLOSE_BOX, targetLabel, type AnswerTarget } from './answerInPlace';
+import { COMPOSER_MOTION_MS, KNOB_TARGET } from './FloatingRecording';
 import { useReplyUploads } from './ReplyUploads';
-import { useReplyVoice } from './ReplyVoice';
+import { useRecordingAnchor, useRecordingDock, useReplyVoice } from './ReplyVoice';
 
 /**
  * The composer of a Session's Approvals tab while it types an answer: the chat's box, with a chip that names the
@@ -34,29 +36,54 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const { profile } = useDaemon();
   const reply = useApprovalReply(item);
   const text = boxText(reply.draft, target.box);
-  // Words of the person's own stand in place of a pick; an option's own words belong to it.
-  const replaces = replacedPick(item, target);
-  const asked = target.box === 'reply' ? askedTitle(item) : undefined;
-  const voice = useReplyVoice(reply.card, target.box, replaces, asked);
+  const voice = useReplyVoice(reply.card, target.box, target.at);
+  const setAnchor = useRecordingAnchor(reply.card, target.box);
+  const knob = useRef<View>(null);
+  const box = useRef<View>(null);
+  // Where the round button is: the floating one sits there while this box records and stays there when the box
+  // leaves, or rises above it while another box's recording goes on. Measured again as the keyboard moves the box.
+  const measureKnob = () => box.current?.measureInWindow((_left, boxTop) => knob.current?.measureInWindow((x, y, width, height) => { if (width > 0) setAnchor({ x, y, width, height, boxTop }); }));
+  const remeasure = useEffectEvent(measureKnob);
+  useEffect(() => {
+    // Again once the screen has made room for the keyboard: the event can come before that layout.
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const moved = () => {
+      remeasure();
+      clearTimeout(settle);
+      settle = setTimeout(() => remeasure(), 250);
+    };
+    const shown = Keyboard.addListener('keyboardDidShow', moved);
+    const hidden = Keyboard.addListener('keyboardDidHide', moved);
+    return () => { shown.remove(); hidden.remove(); clearTimeout(settle); };
+  }, []);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const uploads = useReplyUploads(reply.card, item.source.paneId);
   const receipts = uploads.receipts.filter(receipt => receipt.target?.box === target.box);
   const [attaching, setAttaching] = useState(false);
   const dictating = voice.phase !== 'idle';
+  const closing = target.box === CLOSE_BOX;
   const recording = voice.phase === 'listening';
   const ready = dictating || receipts.length > 0 || Boolean(text.trim());
-  // Closing ends a recording and keeps its words (useReplyVoice), and a file on its way still lands on the card.
-  const keep = () => {
-    if (!dictating) setBoxText(reply.card, target.box, text, replaces, asked);
+  // Closing ends a recording and keeps its words, and a file on its way still lands on the card.
+  const close = () => {
+    voice.finish();
     onDone();
   };
+  const keep = () => {
+    if (!dictating) setBoxText(reply.card, target.box, text);
+    close();
+  };
+  // While it records, a tap on the floating round button in this box's corner is its Use.
+  useRecordingDock(reply.card, target.box, keep);
   const ripple = { color: chat.border, borderless: true, radius: 22 };
   return (
-    <View testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
+    // It fades in and slides away around its round button, which floats over it and stays put. The fade
+    // moves nothing, so the button's spot measures true from the first frame.
+    <Animated.View ref={box} entering={FadeIn.duration(COMPOSER_MOTION_MS)} exiting={FadeOutDown.duration(COMPOSER_MOTION_MS)} onLayout={measureKnob} testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
       <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
-        <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target)}</Text>
-        <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={onDone} style={styles.chipClose}>
+        <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target.at, target.box)}</Text>
+        <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={close} style={styles.chipClose}>
           <Icon ios="xmark" android="close" size={13} color={colors.accentText} />
         </Pressable>
       </View>
@@ -64,17 +91,17 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
       <TextInput
         {...autocorrect}
         testID="answer-input"
-        accessibilityLabel="Your answer"
-        placeholder="Your answer"
+        accessibilityLabel={closing ? 'Your message' : 'Your answer'}
+        placeholder={closing ? `Your message to ${item.source.agent}` : 'Your answer'}
         placeholderTextColor={chat.mutedForeground}
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
         onChangeText={next => {
-          if (!dictating) setBoxText(reply.card, target.box, next, replaces, asked);
+          if (!dictating) setBoxText(reply.card, target.box, next);
         }}
         editable={!dictating}
         multiline
-        autoFocus
+        autoFocus={!target.byVoice}
         style={[scaleType(styles.input, theme.uiScale), { color: dictating ? chat.mutedForeground : chat.foreground }]}
       />
       <View style={styles.actions}>
@@ -88,17 +115,20 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         {recording
           ? <DictationKeys testID="answer-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
           : <DictationMic testID="answer-mic" variant="chat" voice={voice} blocked={false} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
-        <Pressable testID="answer-use" accessibilityRole="button" accessibilityLabel="Use this answer" accessibilityHint="Keeps it on the approval. Nothing is sent yet." accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={keep}
-          android_ripple={{ ...ripple, foreground: true }} style={({ pressed }) => [styles.target, { opacity: ready ? pressedOpacity(pressed) : 0.5 }]}>
-          <View style={[styles.send, { backgroundColor: chat.primary }]}><Icon ios="checkmark" android="check" size={16} color={chat.onPrimary} /></View>
-        </Pressable>
+        {/* While it records, the round button is the floating one (FloatingRecording), drawn over this slot. */}
+        {dictating ? <View ref={knob} onLayout={measureKnob} testID="answer-knob-slot" style={styles.target} /> : (
+          <Pressable ref={knob} onLayout={measureKnob} testID="answer-use" accessibilityRole="button" accessibilityLabel={closing ? 'Use this message' : 'Use this answer'} accessibilityHint="Keeps it on the approval. Nothing is sent yet." accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={keep}
+            android_ripple={{ ...ripple, foreground: true }} style={({ pressed }) => [styles.target, { opacity: ready ? pressedOpacity(pressed) : 0.5 }]}>
+            <View style={[styles.send, { backgroundColor: chat.primary }]}><Icon ios="checkmark" android="check" size={16} color={chat.onPrimary} /></View>
+          </Pressable>
+        )}
       </View>
       {sheets.saved ? <VoiceSavedNotice /> : null}
       {voice.error ? <VoiceMessage testID="answer-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box, replaces, asked)} />
+      <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, target.box)} />
       {uploads.pickError ? <Text testID="answer-attach-error" variant="footnote" tone="danger" onPress={uploads.clearPickError}>{uploads.pickError}</Text> : null}
-    </View>
+    </Animated.View>
   );
 }
 
@@ -112,6 +142,6 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },
-  target: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  target: { width: KNOB_TARGET, height: KNOB_TARGET, alignItems: 'center', justifyContent: 'center' },
   send: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
 });

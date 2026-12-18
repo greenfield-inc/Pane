@@ -2272,6 +2272,48 @@ async function openAgentPage(page: Page, sessionKey: string, id: string, title: 
   }, { sessionKey, id, title });
 }
 
+test('a split open in one Session holds in another, empty, so the chat stays put until the person closes it', async ({ page }, testInfo) => {
+  const now = new Date(0).toISOString();
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now), sessionFixture('other', 'Other work', '', '', now)], [], { initialConfig: { todosEnabled: false } });
+  await gotoApp(page);
+  const groupStrips = page.locator('.panel-group-tab-bar');
+  const chatColumn = async () => layoutBox(page.locator('[data-focus-region="main"] [data-panel-group-id]').first());
+  const shot = async (name: string) => {
+    const path = testInfo.outputPath(name);
+    await page.screenshot({ path });
+    await testInfo.attach(name, { path, contentType: 'image/png' });
+  };
+
+  await page.getByTestId('orchestration-session-plans').click();
+  await openAgentPage(page, 'plans', 'plan-page', 'plan.html');
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['plan.html']);
+  const withSplit = await chatColumn();
+  await shot('split-session.png');
+
+  // The other Session has nothing to show on the right: an empty split of the same width.
+  await page.getByTestId('orchestration-session-other').click();
+  const placeholder = page.getByTestId('held-split-placeholder');
+  await expect(placeholder).toHaveText('Nothing open here');
+  expect(await chatColumn()).toEqual(withSplit);
+  await shot('held-split-session.png');
+
+  // Its "+" opens a tool there, at the same width.
+  await groupStrips.nth(1).getByRole('button', { name: 'Add tool' }).click();
+  await page.getByRole('menuitem', { name: 'Browser' }).click();
+  await expect.poll(() => tabNames(groupStrips.nth(1))).toEqual(['Browser']);
+  expect(await chatColumn()).toEqual(withSplit);
+
+  // Closing the split closes it for every Session.
+  await groupStrips.nth(1).getByRole('button', { name: 'Close Browser' }).click();
+  await expect(groupStrips).toHaveCount(0);
+  await page.getByTestId('orchestration-session-plans').click();
+  await groupStrips.nth(1).getByRole('button', { name: 'Close plan.html' }).click();
+  await expect(groupStrips).toHaveCount(0);
+  await page.getByTestId('orchestration-session-other').click();
+  await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
+  await expect(placeholder).toHaveCount(0);
+});
+
 /** Opens a Session with a Browser tab beside the conversation and an agent page split to its right. */
 async function openSplitSession(page: Page, key: string, pages: string[]): Promise<{ groupStrips: Locator; stages: Locator }> {
   await page.getByTestId(`orchestration-session-${key}`).click();
@@ -3462,13 +3504,13 @@ test('Move to machine… sits between Rename and Archive in the Session menu, by
   await row.click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Session actions for Alpha' });
   // Chat tabs are off in this fixture, so Switch to chat says so and offers to turn them on (D-337).
-  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
   await page.keyboard.press('Escape');
 
   await row.focus();
   await page.keyboard.press('Shift+F10');
   await expect(menu.getByRole('menuitem', { name: 'Pin Session' })).toBeFocused();
-  for (let step = 0; step < 5; step++) await page.keyboard.press('ArrowDown');
+  for (let step = 0; step < 7; step++) await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem', { name: 'Move to machine…' })).toBeFocused();
   await page.screenshot({ path: 'tmp/verify/session-move-host/01-menu-keyboard.png' });
   // Closing the dialog returns focus to the row the menu was opened from, not the page.
@@ -3489,7 +3531,7 @@ test('Move to machine… sits between Rename and Archive in the Session menu, by
 
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
   await page.getByTestId('compact-orchestration-session-alpha').click({ button: 'right' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
   await page.screenshot({ path: 'tmp/verify/session-move-host/01b-menu-rail.png' });
 });
 
@@ -3994,7 +4036,7 @@ test('T-117: a reply that lands behind the Overview or in a blurred window stays
   await expect.poll(marks).toBeGreaterThan(before);
 });
 
-test('T-88: ⇧↩ in a Session\'s column picks the recommended option, and ↩ sends it and moves on to the next', async ({ page }) => {
+test('1 picks in a Session\'s column, and ⌘↩ sends it and moves on to the next (D-653)', async ({ page }) => {
   const approvals = sessionApprovalsSnapshot();
   const [realUse, q20] = approvals.items;
   const q21: NotifyItem = { ...realUse, id: 'q21', title: 'Q-21: Rename the org setting?', choices: [{ label: 'Rename it', recommended: true }, { label: 'Keep the name' }], createdAt: Date.now() - 60_000 };
@@ -4013,12 +4055,12 @@ test('T-88: ⇧↩ in a Session\'s column picks the recommended option, and ↩ 
   await page.getByTestId('session-approvals-button').click();
   const split = page.getByTestId('session-approval-split');
   await expect(split.getByTestId('approval-title')).toHaveText(q21.title);
-  await expect(split.getByTestId('approval-recommended')).toHaveText(/^Recommended · (⇧↩|Shift\+Enter) picks$/);
-  await split.getByRole('radio', { name: /Rename it/ }).focus();
-  await page.keyboard.press('Shift+Enter');
+  await expect(split.getByTestId('approval-recommended')).toHaveText('Recommended');
+  await split.getByRole('radio', { name: /Keep the name/ }).focus();
+  await page.keyboard.press('1');
   await expect(split.getByRole('radio', { name: /Rename it/ })).toHaveAttribute('aria-checked', 'true');
   expect(await answers()).toEqual([]);
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
   await expect.poll(answers).toEqual([{ type: 'answer', id: 'q21', answer: { picks: ['Rename it'] }, version: 1 }]);
   await emit({ ...waiting, items: [realUse, q20, { ...q21, state: 'sent', answerSummary: 'Rename it' }], queue: ['q20', 'real-use'] });
   await expect(split.getByTestId('approval-title')).toHaveText(q20.title);
@@ -4748,7 +4790,7 @@ for (const theme of ['light', 'night-owl']) {
     await row.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'Session actions for Session profiles plan' });
     // Switch to chat carries a note under it (here, that the mock can't preview); only the item's start matters.
-    await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Rename Session…', /^Switch to chat…/, 'Move to machine…', 'Archive Session']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'Rename Session…', /^Switch to chat…/, 'Move to machine…', 'Archive Session']);
     await expect(page.getByTestId('session-switch-profile')).toHaveCount(0);
     await expect(page.getByTestId('session-reload-profile')).toHaveCount(0);
     // main's 192px menu.
@@ -4869,4 +4911,36 @@ test('⌘F after Open on a chat\'s approval card searches the column that opened
   await page.keyboard.press('ControlOrMeta+f');
   await expect(columnInput).toBeFocused();
   await expect(bar(chat.id)).toHaveCount(0);
+});
+
+test('Session Groups stays out of the sidebar until its Experimental switch is on, while the Snooze item stays (D-673)', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [sessionFixture('alpha', 'Checkout latency fix', 'Goal.', 'Context.', '2026-12-16T12:00:00.000Z')]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-alpha');
+  await expect(row).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('session-group-tiles')).toHaveCount(0);
+  await row.click({ button: 'right' });
+  await expect(page.getByRole('menu', { name: 'Session actions for Checkout latency fix' }).getByRole('menuitem', { name: /^Snooze…/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const setSwitch = async (enabled: boolean) => {
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(page.getByTestId('settings-page')).toBeVisible();
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click();
+    const toggle = page.getByRole('switch', { name: 'Session Groups' });
+    await expect(toggle).toHaveAttribute('aria-checked', String(!enabled));
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-checked', String(enabled));
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+  };
+  await setSwitch(true);
+  const tiles = page.getByTestId('session-group-tiles');
+  await expect(tiles.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('session-group-new')).toBeVisible();
+
+  await setSwitch(false);
+  await expect(page.getByTestId('session-group-tiles')).toHaveCount(0);
+  await expect(row).toBeVisible();
 });

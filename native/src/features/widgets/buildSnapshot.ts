@@ -3,8 +3,8 @@ import type { NotifyQuestion } from '@shared/types/notify';
 import { STATUS_HISTORY_SLOTS, type StatusHistory } from '@shared/types/statusHistory';
 
 import { buildAllMachinesList, recentlyOpened, type MachineFeed, type MachinePart, type RecentRow, type WaitingRow } from '@/features/allMachines/allMachinesList';
+import { homeSessions, railCounts, type SessionRow } from '@/features/home/homeSessions';
 import { boardCounts, terminalWaiting, tilePanes, type PaneRecentRow } from '@/features/home/statusBoard';
-import { WATCH_OPEN } from '@/features/watch/watchAnswers';
 
 import { buildHoldMenu, type OpenedPane } from './holdMenu';
 import { versionedValue, WIDGET_SNAPSHOT_VERSION, type WidgetColor, type WidgetMachine, type WidgetPaneRow, type WidgetQuestion, type WidgetLive, type WidgetQuickAnswer, type WidgetSnapshot, type WidgetStatus } from './widgetSnapshot';
@@ -15,7 +15,7 @@ export interface WidgetComputer {
   color: WidgetColor;
   /** Its last two hours (`mobile:status-history`); null from a computer whose Pane is too old to report it. */
   history: StatusHistory | null;
-  /** Paired read only: the Watch answers none of its approvals, and New Pane never creates on it. */
+  /** Paired read only: the Watch answers none of its approvals, and New Session never creates on it. */
   readOnly?: boolean;
 }
 
@@ -24,7 +24,7 @@ export interface BuildWidgetSnapshotInput {
   computers: readonly WidgetComputer[];
   /** When this phone last opened each Pane, by computer, then Pane id (features/home/openedOnPhone.ts). */
   onPhone?: Readonly<Record<string, Readonly<Record<string, number>>>>;
-  /** The computer New last created on (`useMachinePrefs.lastNew`): the hold menu's New Pane creates there. */
+  /** The computer New last created on (`useMachinePrefs.lastNew`): the hold menu's New Session creates there. */
   lastNew?: string | null;
   /** Epoch ms of the newest fresh read. */
   updatedAt: number;
@@ -48,7 +48,7 @@ const NO_LIVE: WidgetLive = { counts: { all: 0, needs: 0, working: 0, pinned: 0 
 export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, updatedAt, now, clock }: BuildWidgetSnapshotInput): WidgetSnapshot {
   // Every count, list and line below is made from the lists each computer answered with this time.
   const computers = saved.map(computer => ({ ...computer, feed: answeredLists(computer.feed) }));
-  // New Pane creates on the computer New was last used on, else the first that takes new Panes.
+  // New Session creates on the computer New was last used on, else the first that takes new Sessions.
   const creators = computers.filter(computer => !computer.readOnly);
   const creator = (creators.find(computer => computer.feed.key === lastNew) ?? creators[0])?.feed;
   const newOn = creator ? { key: creator.key, name: creator.name } : null;
@@ -98,7 +98,9 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
   ];
 
   // Home's counts, and Ready for the widgets on builds from before Pinned replaced it.
-  const counts = lost ? NO_COUNTS : { ...boardCounts(list), ready: tilePanes(panes, 'ready').length };
+  // Built once a refresh: the Live Activity's totals take the same rows, less the computers that didn't answer.
+  const sessions = homeSessions(feeds).rows;
+  const counts = lost ? NO_COUNTS : { ...sessionCounts(list, sessions), ready: tilePanes(panes, 'ready').length };
   // The Pane this phone opened last, pinned or not; and what any device opened lately, to fill the menu.
   const openedHere = panes.flatMap(row => {
     const at = onPhone[row.machineKey]?.[row.pane.id];
@@ -124,22 +126,25 @@ export function buildWidgetSnapshot({ computers: saved, onPhone = {}, lastNew, u
     menu: buildHoldMenu({ state: 'ready', counts, lost: unreachable, waiting, lastOpened, pinned: pinnedRows, opened: openedLately, newOn, clock }),
     lastOpened: lastOpened?.row ?? null,
     topPin: pinnedRows[0] ?? null,
-    live: liveOf(list, answering, computers, paneRow, clock),
+    live: liveOf(list, answering, computers, paneRow, clock, sessions),
   };
 }
 
 const TERMINAL_WAIT = 'Waiting in its terminal';
 
+/** The collapsed rail's counts, with All and Working counting Sessions: a tap on either opens that filter of Home's Sessions. */
+const sessionCounts = (list: Parameters<typeof railCounts>[0], sessions: readonly SessionRow[]) => ({ ...railCounts(list, [], sessions), all: sessions.length });
+
 /**
  * Home's counts and the longest-working Pane over the computers that answered, and the ones that
  * didn't: the Live Activity leaves an unreachable computer out of its totals and names it instead.
  */
-function liveOf(list: ReturnType<typeof buildAllMachinesList>, answering: ReadonlySet<string>, computers: readonly WidgetComputer[], paneRow: (row: PaneRecentRow) => WidgetPaneRow, clock: (at: number) => string): WidgetLive {
+function liveOf(list: ReturnType<typeof buildAllMachinesList>, answering: ReadonlySet<string>, computers: readonly WidgetComputer[], paneRow: (row: PaneRecentRow) => WidgetPaneRow, clock: (at: number) => string, sessions: readonly SessionRow[]): WidgetLive {
   const reached = { waiting: list.waiting.filter(row => answering.has(row.machineKey)), recent: list.recent.filter(row => answering.has(row.machineKey)) };
   const panes = reached.recent.filter((row): row is PaneRecentRow => row.type === 'pane');
   const longest = tilePanes(panes, 'working').reduce<PaneRecentRow | undefined>((oldest, row) => (!oldest || row.pane.activeAt < oldest.pane.activeAt ? row : oldest), undefined);
   return {
-    counts: boardCounts(reached),
+    counts: sessionCounts(reached, sessions.filter(row => answering.has(row.machineKey))),
     longest: longest ? paneRow(longest) : null,
     offline: computers.filter(computer => !answering.has(computer.feed.key)).map(({ feed }) => ({ name: feed.name, since: feed.offlineSince === undefined ? '' : clock(feed.offlineSince) })),
   };
@@ -173,7 +178,7 @@ export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
     return [{ label: 'Approve', value: 'approve', recommended: true }, { label: 'Deny', value: 'deny' }];
   }
   if (item.ui === 'options' && !item.questions) {
-    const choices = (item.choices ?? []).filter(choice => !choice.needsText);
+    const choices = item.choices ?? [];
     const marked = choices.filter(choice => choice.recommended);
     const preferred = marked.length === 1 ? marked[0] : undefined;
     return [...choices.filter(choice => choice === preferred), ...choices.filter(choice => choice !== preferred)].map(choice => choiceButton(choice, choice === preferred));
@@ -181,11 +186,9 @@ export function oneTapAnswers(item: Answerable): WidgetQuickAnswer[] {
   return [];
 }
 
-/** The watch's buttons: the one-tap answers and, when an option needs the person's words, the card on the iPhone for it. */
+/** The watch's buttons: the one-tap answers. With none, the watch draws Open on iPhone itself. */
 function watchOptions(item: Answerable, versioned: (answer: WidgetQuickAnswer) => WidgetQuickAnswer): WidgetQuickAnswer[] {
-  const answers = oneTapAnswers(item).map(versioned);
-  // With no answers at all the watch draws this button itself.
-  return answers.length > 0 && item.choices?.some(choice => choice.needsText) ? [...answers, { label: 'Open on iPhone', value: WATCH_OPEN }] : answers;
+  return oneTapAnswers(item).map(versioned);
 }
 
 /** The two one-tap answers the card offers, or none (`quick` in widgetSnapshot.ts says when). */
@@ -198,7 +201,7 @@ export function quickAnswers(item: Answerable): WidgetQuickAnswer[] {
   }
   if (item.ui === 'options' && !item.questions && item.choices?.length === 2) {
     const [first, second] = item.choices;
-    if (!first || !second || first.needsText || second.needsText) return [];
+    if (!first || !second) return [];
     // Only a choice the asker marked is filled, and it goes last, on the right. Nothing says the
     // first choice is the one to prefer.
     if (first.recommended && !second.recommended) return [choiceButton(second, false), choiceButton(first, true)];

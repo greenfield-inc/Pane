@@ -83,6 +83,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('the view held while an engage switches (D-658)', () => {
+  it('reads the mirror\'s copy as the engage starts, for a row the cursor never showed', async () => {
+    const switchMachine = vi.fn(() => new Promise<MachineSelectOutcome>(() => undefined));
+    const { engage } = await setup(switchMachine);
+    const session = vi.mocked(window.electronAPI.machineMirror.session);
+    expect(session).not.toHaveBeenCalled();
+    engage.engageRemoteSession(target, 'click');
+    expect(session).toHaveBeenCalledWith('build', 'b');
+  });
+
+  it('hands over to the chat there once the window restores that machine, before the switch call answers', async () => {
+    const answer = deferred<MachineSelectOutcome>();
+    const { engage, handover, state, shownError } = await setup(() => answer.promise);
+    engage.engageRemoteSession(target, 'click');
+    // A restore for another machine says nothing about this engage.
+    engage.windowRestoresMachine('local');
+    expect(state().engaging?.switched).toBe(false);
+
+    engage.windowRestoresMachine('build');
+    expect(state().engaging?.switched).toBe(true);
+    handover.chatTabShown('panel-b');
+    expect(state().engaging).toBeUndefined();
+
+    // The switch call's own answer comes later and changes nothing, even a failure.
+    answer.resolve({ ok: false, error: 'Timed out' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state().failure).toBeUndefined();
+    expect(shownError()).toBeFalsy();
+  });
+});
+
 describe('a 1 s rest on another machine\'s Session engages it (T-132, D-2)', () => {
   it('starts exactly one switch, after the rest, landing quietly; none while the cursor keeps moving', async () => {
     const switchMachine = vi.fn(async (): Promise<MachineSelectOutcome> => ({ ok: true }));

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { BOARD_STEP_LABEL, BOARD_WAITS_LABEL, boardActivity, boardDoneDetail, boardDuration, boardProgress, boardRowNote, boardTime, sessionBoard, type BoardRow, type BoardWaitsOn } from '@shared/sessionBoard';
 import { SESSION_BOARD_STEPS, type OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
@@ -9,9 +9,10 @@ import { useDaemonEvent, useInvokeQuery } from '@/daemon';
 import { openSessionApproval } from '@/features/approvals/SessionApprovalsPill';
 import { sessionOpenApprovals } from '@/features/approvals/sessionApprovals';
 import { useSessionTodoScope } from '@/features/approvals/useSessionTodoScope';
+import { openOutside } from '@/features/links/openOutside';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
-import { Button, ErrorState, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { Button, ErrorState, Icon, pressedOpacity, Skeleton, SkeletonSwap, Text } from '@/ui';
 
 import { linkTarget } from './linkTarget';
 
@@ -263,7 +264,7 @@ function FoldLine({ text, note, link }: { text: string; note?: string; link?: st
   const target = linkTarget(link);
   const open = () => {
     if (target?.kind === 'pane') openPane(target);
-    else if (target) Linking.openURL(target.url).catch(() => toastFailure('Couldn’t open the link', 'No app on this phone opens it.'));
+    else if (target) openOutside(target.url);
   };
   return (
     <Text variant="subhead" selectable={!target} accessibilityRole={target ? 'link' : undefined} tone={target ? 'accent' : 'primary'} onPress={target ? open : undefined}>

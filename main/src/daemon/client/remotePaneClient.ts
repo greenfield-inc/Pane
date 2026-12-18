@@ -69,6 +69,18 @@ import {
   type ProbeOutcome,
 } from './connectionChecks';
 
+/**
+ * What a window is told when it must restore: a host restore names the machine, so the window
+ * draws what it kept of it before reading its config (D-658); `repeat` only when set.
+ */
+interface ResyncPayload { hostChanged: boolean; restoreId: number; machineId?: string; repeat?: true }
+function resyncPayload(restore: { id: number; hostChanged: boolean; repeat: boolean; machineId: string }): ResyncPayload {
+  const payload: ResyncPayload = { hostChanged: restore.hostChanged, restoreId: restore.id };
+  if (restore.hostChanged) payload.machineId = restore.machineId;
+  if (restore.repeat) payload.repeat = true;
+  return payload;
+}
+
 interface RemoteConnectionStateMetadata {
   lastSeenAt?: string | null;
   /** The host's Pane version from its ready event; absent before ready and from older hosts. */
@@ -287,6 +299,8 @@ const UNKNOWN_COMMAND_MESSAGE = 'No Pane daemon command registered';
 const PORTS_LIST_RETRY_MS = 5_000;
 /** A machine heard from this recently is reachable: switching to it skips the connection checklist (T-128). */
 const RECENT_ANSWER_MS = 30_000;
+/** How long the connection a switch leaves stays open, so switching back takes it instead of dialling (D-658). The host keeps an idle connection as long. */
+const PARKED_CONNECTION_MS = 65_000;
 
 /** Answers whether a saved machine answered in the last `ms`, and the route it is on; `MachineConnections.answeredWithin`. */
 export type RecentAnswers = (computerId: string, ms: number) => LiveRoute | null;
@@ -1466,8 +1480,12 @@ export class RemotePaneClientController extends EventEmitter {
   private rendererIds: () => number[] = () => [];
   private restoreSequence = 0;
   private pendingRestore: {
-    id: number; hostChanged: boolean; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
+    id: number; hostChanged: boolean; repeat: boolean; machineId: string; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
   } | null = null;
+  /** The host the windows were last told to clear what they held for; none once they show this computer again (D-658). */
+  private renderersResetFor: string | null = null;
+  /** The connection the window last switched away from, kept for a switch back, with how it was shown (D-658). */
+  private parked: { client: RemotePaneClient; state: RemotePaneConnectionState; timer: ReturnType<typeof setTimeout> } | null = null;
   private activationCommitted: (() => void) | null = null;
   private connectionGeneration = 0;
   /** Mirrors the active host's forwarded ports onto this machine's loopback. */
@@ -1726,6 +1744,11 @@ export class RemotePaneClientController extends EventEmitter {
       return this.getConnectionState();
     }
     const generation = ++this.activationGeneration;
+    const parked = this.parked;
+    if (!sameProfile && !options.recheck && parked?.client.profile.id === profile.id && parked.client.adoptRoutes(this.routesFor(profile))) {
+      this.unpark(parked);
+      return this.getConnectionState();
+    }
     const startedAt = performance.now();
     const recent = sameProfile || options.recheck ? null : this.recentAnswers?.(profile.id, RECENT_ANSWER_MS) ?? null;
     if (recent) {
@@ -1873,17 +1896,22 @@ export class RemotePaneClientController extends EventEmitter {
   rendererReady(rendererId: number): void {
     const pending = this.pendingRestore;
     if (!pending?.waiting.has(rendererId)) return;
-    this.rendererEventSink.send('remote-daemon:resync-required', { hostChanged: pending.hostChanged, restoreId: pending.id });
+    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload(pending));
   }
 
-  private restoreRenderers(hostChanged: boolean): Promise<void> {
+  private restoreRenderers(hostChanged: boolean, profileId: string): Promise<void> {
     this.pendingRestore?.reject(new Error('Restoration superseded'));
+    // A host restore again for the host the windows were already told to clear for (one that did
+    // not finish, then a reconnect) repeats it: what they hold is that host's, and clearing it
+    // again would blank the Session on screen (D-658).
+    const repeat = hostChanged && this.renderersResetFor === profileId;
+    if (hostChanged) this.renderersResetFor = profileId;
     const id = ++this.restoreSequence;
     const waiting = new Set(this.rendererIds());
     const result = waiting.size ? new Promise<void>((resolve, reject) => {
-      this.pendingRestore = { id, hostChanged, waiting, resolve, reject };
+      this.pendingRestore = { id, hostChanged, repeat, machineId: profileId, waiting, resolve, reject };
     }) : Promise.resolve();
-    this.rendererEventSink.send('remote-daemon:resync-required', { hostChanged, restoreId: id });
+    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload({ id, hostChanged, repeat, machineId: profileId }));
     return result;
   }
 
@@ -1938,10 +1966,11 @@ export class RemotePaneClientController extends EventEmitter {
     return this.check?.id === checkId ? profile : null;
   }
 
-  async switchToLocalMode(): Promise<RemotePaneConnectionState> {
+  /** `park` (a switch the person made) keeps the host's connection a while for a switch back (D-658). */
+  async switchToLocalMode(options: { park?: boolean } = {}): Promise<RemotePaneConnectionState> {
     this.check = null;
     this.connectionGeneration += 1;
-    await this.disconnectActiveClient();
+    await this.disconnectActiveClient(options.park === true);
     this.setConnectionState(createDefaultRemotePaneConnectionState());
     return this.getConnectionState();
   }
@@ -2199,6 +2228,11 @@ export class RemotePaneClientController extends EventEmitter {
         },
       },
       onConnectionStateChange: (status, errorMessage, metadata) => {
+        if (this.parked?.client === client) {
+          // A parked connection that drops is not kept: a switch back dials as before.
+          if (status !== 'connected') this.dropParked();
+          return;
+        }
         if (staged && this.stagedClient === client) {
           stagedStatus = { status, errorMessage, metadata: { ...stagedStatus?.metadata, ...metadata } };
           if (status === 'connected') quietFailure = false;
@@ -2232,7 +2266,7 @@ export class RemotePaneClientController extends EventEmitter {
         await promotion;
         if (this.activeClient !== client) return;
         this.emit('resync');
-        await this.restoreRenderers(hostChanged);
+        await this.restoreRenderers(hostChanged, client.profile.id);
         hostChanged = false;
         void this.refreshTunnelledPorts(client);
       },
@@ -2263,11 +2297,12 @@ export class RemotePaneClientController extends EventEmitter {
         // The window is on the new machine now: a cancel can no longer stop this switch, which
         // would redial the old one while its link still closes (review 1781 R2-SF-2).
         if (this.cancelPending?.profileId === savedProfile.id) this.cancelPending = null;
+        const previousState = this.state;
         const shown = stagedStatus ?? { status: 'restoring' as const, errorMessage: null, metadata: undefined };
         this.setConnectionState(stateFor(shown.status, shown.errorMessage, shown.metadata, client.profile.baseUrl));
         promoted();
         await tunnel?.close();
-        await previous?.disconnect();
+        if (previous) this.park(previous, previousState);
       };
       if (staged) {
         // A caller that commits the switch shows it then, so a cancel until then still leaves the
@@ -2426,6 +2461,73 @@ export class RemotePaneClientController extends EventEmitter {
     }
   }
 
+  /** Keeps a connection the window left, while it is up, for a switch back; the one kept before closes. */
+  private park(client: RemotePaneClient, state: RemotePaneConnectionState): void {
+    this.dropParked();
+    if (state.status !== 'connected') {
+      void client.disconnect();
+      return;
+    }
+    const timer = setTimeout(() => { if (this.parked?.client === client) this.dropParked(); }, PARKED_CONNECTION_MS);
+    timer.unref?.();
+    this.parked = { client, state, timer };
+  }
+
+  private dropParked(): void {
+    const parked = this.parked;
+    this.parked = null;
+    if (!parked) return;
+    clearTimeout(parked.timer);
+    void parked.client.disconnect();
+  }
+
+  /**
+   * A switch back to the machine whose connection is parked takes it: no checks and no dial. Like a
+   * dialled switch it is staged until its caller commits it, then the windows restore that host.
+   */
+  private unpark(parked: NonNullable<RemotePaneClientController['parked']>): void {
+    const { client } = parked;
+    const profileId = client.profile.id;
+    clearTimeout(parked.timer);
+    this.parked = null;
+    // A dial still finding its route to another machine is superseded, like any newer switch.
+    this.connectionGeneration += 1;
+    this.dropStagedClient();
+    this.settleActivation();
+    this.stagedClient = client;
+    const promote = async (): Promise<void> => {
+      // Cancelled or replaced before its commit: the window stays where it is.
+      if (this.stagedClient !== client) { await client.disconnect(); return; }
+      this.stagedClient = null;
+      const previous = this.activeClient;
+      const previousState = this.state;
+      const tunnel = this.portTunnel;
+      this.pendingRestore?.reject(new Error('Connection changed'));
+      this.pendingRestore = null;
+      this.activeClient = client;
+      this.portTunnel = createPortTunnel(port => client.openPortStream(port));
+      this.tunnelledSnapshot = null;
+      if (this.cancelPending?.profileId === profileId) this.cancelPending = null;
+      this.setConnectionState({ ...parked.state, status: 'connected', lastError: null });
+      await tunnel?.close();
+      if (previous) this.park(previous, previousState);
+      this.emit('resync');
+      await this.restoreRenderers(true, profileId).catch(() => undefined);
+      if (this.activeClient === client) void this.refreshTunnelledPorts(client);
+    };
+    if (this.rendererIds().length === 0) {
+      void promote();
+      return;
+    }
+    // Shown once its caller commits it (its config written); a cancel until then leaves the window where it is (QA 1781 F-3).
+    this.committing = profileId;
+    this.cancelPending = { profileId, beforeCommit: true, cancel: () => {
+      this.dropStagedClient();
+      this.cancelledBeforeCommit = profileId;
+    } };
+    this.stagedPromotion = () => { void promote().catch(error => console.warn('[Pane remote daemon] Could not switch back onto the kept connection:', error)); };
+  }
+
   /** Closes the connection a switch was dialing beside the window's own; the window stays as it is. */
   private dropStagedClient(): void {
     const staged = this.stagedClient;
@@ -2441,18 +2543,22 @@ export class RemotePaneClientController extends EventEmitter {
     else void staged.disconnect();
   }
 
-  private async disconnectActiveClient(): Promise<void> {
+  private async disconnectActiveClient(park = false): Promise<void> {
     this.dropStagedClient();
     this.settleActivation();
     this.pendingRestore?.reject(new Error('Connection changed'));
     this.pendingRestore = null;
+    this.renderersResetFor = null;
     const client = this.activeClient;
+    const state = this.state;
     this.activeClient = null;
     const tunnel = this.portTunnel;
     this.portTunnel = null;
     this.tunnelledSnapshot = null;
     await tunnel?.close();
-    if (client) {
+    if (client && park) {
+      this.park(client, state);
+    } else if (client) {
       await client.disconnect();
       trackRemotePaneEvent(this.analyticsManager, 'remote_pane_client_disconnected', {
         surface: 'desktop',

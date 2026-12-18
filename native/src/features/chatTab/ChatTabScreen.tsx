@@ -30,11 +30,15 @@ import { useVoiceDictation } from '../voice/useVoiceDictation';
 import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
-import { UndoFrame } from '../approvals/undoInView';
+import { useDuo } from '../duo/duoStore';
+import { useClearOfColumn } from '../layout/BesideColumn';
+import { STRIP_CLEARANCE } from '../layout/statusColumn';
 
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
-import { ChatTabSettings } from './ChatTabSettings';
+import { onChatSettingsRequest } from './chatSettingsRequest';
+import { nativeMenus, presentSettings, updateSettings } from '../../../modules/pane-menu';
+import { ChatTabSettings, settingsSheetGroups } from './ChatTabSettings';
 import { CLOSED_MENU, menuAfterCaret, menuAfterEdit, type ComposerMenuState } from './composerMenu';
 import { ApprovalCard, DockButton, ProblemBanner, QuestionCard, QueueList } from './ChatTabDock';
 import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from './ChatTabRows';
@@ -81,8 +85,6 @@ export interface ChatTabScreenProps {
   /** A queued message's label instead of its raw text (Autopilot's Pane lines), or undefined to keep it. */
   queuedLabel?: (text: string) => string | undefined;
   userNotice?: (text: string) => string | undefined;
-  /** Shows the agent's settings control in the composer; Autopilot's chat has none to change. */
-  settings?: boolean;
   /** Whether a message is Pane's own line about an approval, not the person's. */
   paneLine?: (text: string) => boolean;
   /** The Session's approvals, shown where they were asked and drawn by `renderApproval`. */
@@ -103,7 +105,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, settings: showSettings = true, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, whenConnected } = useChatTab(panelId);
@@ -117,10 +119,23 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** A message tapped while the connection comes back waits for it; nothing else goes out meanwhile. */
   const [awaitingConnection, setAwaitingConnection] = useState(false);
   const [settings, setSettings] = useState(false);
+  /** Why the last change in the system settings sheet failed: the chat's banner is behind the sheet. */
+  const [configureError, setConfigureError] = useState<string>();
+  // A Pane's "…" menu can open the sheet too.
+  useEffect(() => onChatSettingsRequest(panelId, () => setSettings(true)), [panelId]);
   const [menu, setMenu] = useState<ComposerMenuState>(CLOSED_MENU);
   /** The picked references tinted in the box, for exactly this text; undefined until the draft is first edited or restored. */
   const [marked, setMarked] = useState<{ text: string; marks: readonly ComposerMark[] }>();
   const [caret, setCaret] = useState<number>();
+  // On the unfolded Duo on its side the composer floats over the chat with no band behind it (round 3):
+  // the conversation runs to the screen's bottom and keeps its last message clear of the box.
+  // On the folded Duo it floats as well, stopping at the status column, and the last message clears the column's buttons.
+  // A screen that already keeps the column (a Pane, Autopilot) has nothing more to clear.
+  const clear = useClearOfColumn();
+  const folded = clear > 0;
+  const besideColumn = folded ? { paddingRight: clear } : null;
+  const floats = useDuo(state => state.active) || folded;
+  const [dockHeight, setDockHeight] = useState(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
@@ -147,6 +162,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   // Full strength and typing while the connection comes back; a send waits for it.
   const disabled = !live || !view || view.status === 'stopped';
   useJourneyMark('chat', 'messages', messages.length > 0);
+  // Opening a Session (D-659): its chat's messages on screen, and each time they go and come back (a blank-and-redraw).
+  useJourneyMark('session', 'messages', messages.length > 0);
+  useJourneyMark('session', `shown=${messages.length > 0 ? 1 : 0}`, true, true);
   useJourneyMark('chat', 'live', !disabled);
   useLiveMarks('chat', !disabled);
   /** A restored draft has no picks of its own: its references are found as a sent message's are. */
@@ -357,6 +375,29 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
 
   const error = snapshot.error ?? unsentNotice;
   const arranged = arrangeComposerControls(view?.controls ?? []);
+  // On iPhone the settings open as the system's sheet: it drags closed from anywhere and wears the system's material.
+  const settingsDisabled = disabled || busy || view?.status !== 'idle';
+  const sheetConfig = { title: 'Model and options', disabled: settingsDisabled, groups: settingsSheetGroups(arranged), error: configureError, scheme: theme.scheme, tint: theme.colors.accent };
+  const sheetJson = JSON.stringify(sheetConfig);
+  const configureRef = useRef<(id: string, value: string) => void>(() => undefined);
+  useEffect(() => {
+    configureRef.current = (id, value) => void act(async () => {
+      setConfigureError(undefined);
+      try { await chat.configure(panelId, id, value); }
+      catch (error) { setConfigureError(errorText(error)); throw error; }
+    });
+  });
+  useEffect(() => {
+    if (!settings || !nativeMenus) return;
+    // SAFETY: sheetJson is this render's own config, serialized above.
+    return presentSettings(JSON.parse(sheetJson) as typeof sheetConfig, { onChange: (id, value) => configureRef.current(id, value), onDismiss: () => { setSettings(false); setConfigureError(undefined); } });
+    // The open sheet takes later values through updateSettings, below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings]);
+  useEffect(() => {
+    // SAFETY: as above.
+    if (settings && nativeMenus) updateSettings(JSON.parse(sheetJson) as typeof sheetConfig);
+  }, [settings, sheetJson]);
   const labels = triggerLabels(arranged);
   // The never-asks marker: the agent's own bypass mode, or Pane's Full access answering approvals for it.
   const riskyMode = arranged.mode && isRiskyMode(arranged.mode) ? choiceName(arranged.mode) : paneFullAccessOn(view?.controls ?? [])?.name;
@@ -386,8 +427,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'not-running' ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} />
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
-            : body === 'loading' ? null : <UndoFrame style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
-            contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+            contentContainerStyle={[styles.rows, floats ? { paddingBottom: Math.max(dockHeight, folded ? STRIP_CLEARANCE : 0) + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
@@ -397,12 +438,12 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={0.05}
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
-            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></UndoFrame>}
+            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></View>}
           {/* In a strip of its own under the conversation, so it never covers a message. */}
-          {away && body === 'messages' ? <View style={styles.latest}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
+          {away && body === 'messages' ? <View style={[styles.latest, floats ? { marginBottom: dockHeight } : null]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
-      {readOnly ? null : <View style={styles.dock}>
+      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null, besideColumn]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => setDockHeight(event.nativeEvent.layout.height) : undefined}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, false)} />
@@ -422,7 +463,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
           disabled={disabled} pending={pending} stopped={view?.status === 'stopped'} working={working} canStop={!busy && live} canAttach={!!view?.canAttachImages}
           model={labels.model} effort={labels.effort}
-          riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings={showSettings}
+          riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings
           marks={marksOf(snapshot.draft)} caret={caret}
           onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))}
           onSubmit={() => runtime.thread.composer.send()}
@@ -432,7 +473,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
-      <ComposerSheet visible={settings} onClose={() => setSettings(false)} testID="chat-settings-sheet">
+      {/* On iPhone the settings are the system's own sheet (below); this one is Android's. */}
+      <ComposerSheet visible={settings && !nativeMenus} onClose={() => setSettings(false)} testID="chat-settings-sheet">
         <ChatTabSettings arranged={arranged} disabled={disabled || busy || view?.status !== 'idle'} configure={(id, value) => void act(() => chat.configure(panelId, id, value))} />
       </ComposerSheet>
     </ThreadPrimitive.Root>
@@ -457,5 +499,6 @@ const styles = StyleSheet.create({
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },
   dock: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6, gap: 8 },
+  floating: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 16 },
   inline: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });

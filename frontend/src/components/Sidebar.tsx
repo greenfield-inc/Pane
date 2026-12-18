@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { ProjectSessionList } from './ProjectSessionList';
 import { confirmPaneArchive } from './archiveConfirm';
 import { ArchiveButton } from './ArchiveButton';
-import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
+import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
 import { PaneMarkButton } from './PaneMarkButton';
@@ -26,6 +26,7 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { AgentActivityDot, AgentStatusDot, PausedGlyph } from './ui/AgentStatusDot';
 import { resumeIfOpenResumes } from '../utils/pause';
 import { cn } from '../utils/cn';
+import { isMac } from '../utils/platformUtils';
 import { SIDEBAR_RAIL_WIDTH } from '../utils/sidebarDock';
 import { useSessionAgentDisplayStatus, useBlockedAgentCount } from '../hooks/useAgentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
@@ -46,7 +47,7 @@ import { RemoteHostSwitcher } from './RemoteHostSwitcher';
 import { AllMachinesSidebar } from './machines/AllMachinesSidebar';
 import { usePaneSort } from '../hooks/usePaneSort';
 import { isAllMachinesOn, startAllMachinesFeed, useAllMachinesStore } from '../stores/allMachinesStore';
-import { isMissionControlEnabled, isProfilesEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
+import { isMissionControlEnabled, isProfilesEnabled, isSessionGroupsEnabled, isTodosEnabled, useConfigStore } from '../stores/configStore';
 import { usePanelStore } from '../stores/panelStore';
 import { rollupAgentDisplayStatus, rollupSessionAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { createProjectById, getPinnedSessions, groupSessionsByProject } from '../utils/sessionOrdering';
@@ -56,6 +57,7 @@ import { requestOpenSettings } from '../utils/openSettings';
 const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { AutopilotRailButton } from './autopilot/AutopilotNavRow';
+import { SessionGroupTiles } from './sessionGroups/SessionGroupTiles';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSshHostsRefresh, useSshHostsStore } from '../stores/sshHostsStore';
 import { navigateToLoops, useLoopsStore } from '../stores/loopsStore';
@@ -415,6 +417,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const missionControlEnabled = useConfigStore((state) => isMissionControlEnabled(state.config));
   const todosEnabled = useConfigStore((state) => isTodosEnabled(state.config));
   const profilesRailOn = useConfigStore((state) => isProfilesEnabled(state.config));
+  const sessionGroupsOn = useConfigStore((state) => isSessionGroupsEnabled(state.config));
   const paneChatStatus = useSessionAgentDisplayStatus(PANE_CHAT_SESSION_ID);
   const orchestrationAvailability = useOrchestrationSessionStore((state) => state.availability);
   const loadOrchestrationSessions = useOrchestrationSessionStore((state) => state.load);
@@ -605,14 +608,23 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           icon: Info,
           onClick: onAboutClick
         },
-        { id: 'discord', label: 'Discord', icon: DiscordIcon, onClick: onDiscordClick }
+        { id: 'discord', label: 'Discord', icon: DiscordIcon, onClick: onDiscordClick },
   ] satisfies DropdownItem[];
+
+  // Last in both menus. macOS has this in the Pane menu.
+  const quitItems = isMac() ? [] : [{
+    id: 'quit-and-stop-agents',
+    label: 'Quit and stop agents',
+    icon: Power,
+    onClick: () => void window.electronAPI.window.quitAndStopAgents()
+  }] satisfies DropdownItem[];
 
   // The collapsed rail has Home and Settings buttons but no Secrets or Feedback.
   const compactMoreMenuItems = [
     ...moreMenuItems,
     { id: 'secrets', label: 'Secrets', icon: Key, onClick: openSecrets },
     { id: 'feedback', label: 'Feedback', icon: MessageSquare, onClick: onFeedbackClick },
+    ...quitItems,
   ] satisfies DropdownItem[];
 
   // Expanded controls sit beside the window controls. The collapsed toggle stays
@@ -1033,7 +1045,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         data-testid="sidebar"
         data-pane-part="sidebar"
         data-focus-region="sidebar"
-        className="pane-sidebar-shell bg-surface-secondary text-text-primary h-full flex flex-col relative flex-shrink-0"
+        className={`pane-sidebar-shell${allMachines ? ' pane-sidebar-roomy' : ''} bg-surface-secondary text-text-primary h-full flex flex-col relative flex-shrink-0`}
         style={{ width: maximized ? '100%' : `${width}px` }}
       >
         {/* Resize handle */}
@@ -1070,6 +1082,9 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           <span>{allMachines ? 'Search all machines' : 'Search'}</span>
         </button>
 
+        {/* Session Groups: tiles under Search; New below them starts a Session in the chosen group. */}
+        {!allMachines && sessionGroupsOn && <div className="mx-2 mt-1.5 flex-shrink-0"><SessionGroupTiles /></div>}
+
         <button
           type="button"
           data-sidebar-item
@@ -1077,7 +1092,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
           onClick={() => setShowNewDialog(true)}
           // Profiles on, New is a page in the main area (T-63 round 6): the row reads as where you are.
           aria-current={showNewDialog && profilesRailOn ? 'page' : undefined}
-          className={`${allMachines ? '' : 'needs-full-access '}mx-2 mt-1 flex h-7 flex-shrink-0 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
+          className={`${allMachines ? '' : 'needs-full-access '}mx-2 mt-1 flex h-[var(--pane-sidebar-row-height,1.75rem)] flex-shrink-0 items-center gap-2 rounded-md px-2 text-[length:var(--pane-sidebar-row-text,13px)] font-medium hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive ${showNewDialog && profilesRailOn ? 'bg-surface-selected text-text-primary' : 'bg-surface-hover text-text-secondary'}`}
         >
           <Plus className="h-3.5 w-3.5 flex-shrink-0" />
           <span>New</span>
@@ -1158,7 +1173,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 </button>
               </Tooltip>
             }
-            items={moreMenuItems}
+            items={[...moreMenuItems, ...quitItems]}
             position="top-right"
             width="sm"
           />

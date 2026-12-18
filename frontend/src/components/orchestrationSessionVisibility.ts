@@ -1,25 +1,32 @@
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 
 export interface SessionListFilter {
-  /** The Session on screen: listed even when it is a loop's. */
-  openSessionId?: string | null;
-  /** Loops' Sessions, which live under Loops. */
-  loopSessionIds?: { has(sessionId: string): boolean };
-  /** Cards waiting on the person from this Session: a loop's Session joins the list while one waits. */
-  waitingCount?: (sessionId: string) => number;
+  /** The window's chosen Session Group; null or absent is All. */
+  groupId?: string | null;
 }
 
 /**
- * The active Sessions the Sessions sidebar lists. A loop's joins while a card from it waits or while
- * it is open. A Session To-dos made (`todoNumber`, from this computer or an older one) is like any other.
+ * The active Sessions the Sessions sidebar lists, in the window's chosen group. Snoozed ones go to
+ * the Snoozed section instead (`snoozedOrchestrationSessions`). A loop's Session is listed like any
+ * other, with its clock. A Session To-dos made (`todoNumber`) is like any other too.
  */
 export function visibleOrchestrationSessions<Session extends OrchestrationSessionSummary>(
   sessions: readonly Session[],
-  { openSessionId, loopSessionIds, waitingCount }: SessionListFilter,
+  { groupId }: SessionListFilter,
 ): Session[] {
-  return sessions.filter(session => {
-    if (session.archived === true) return false;
-    if (session.id === openSessionId || !loopSessionIds?.has(session.id)) return true;
-    return (waitingCount?.(session.id) ?? 0) > 0;
-  });
+  return sessions.filter(session => session.archived !== true && !session.snooze && inGroup(session, groupId));
+}
+
+/** The chosen group's snoozed Sessions, soonest to wake first. */
+export function snoozedOrchestrationSessions<Session extends OrchestrationSessionSummary>(
+  sessions: readonly Session[],
+  { groupId }: SessionListFilter,
+): Session[] {
+  return sessions
+    .filter(session => session.archived !== true && session.snooze && inGroup(session, groupId))
+    .sort((a, b) => Date.parse(a.snooze?.until ?? '') - Date.parse(b.snooze?.until ?? ''));
+}
+
+function inGroup(session: OrchestrationSessionSummary, groupId: string | null | undefined): boolean {
+  return !groupId || session.groupId === groupId;
 }

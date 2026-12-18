@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { OrchestrationPaneOverview } from '@shared/types/orchestrationSession';
 import type { ToolPanel } from '@shared/types/panels';
 
-import { sessionHeaderState, sessionMenuRows } from './sessionHeader';
+import { sessionHeaderState, sessionMenuRows, switcherTabs } from './sessionHeader';
 
 describe('the word under a Session’s name', () => {
   const at = { live: true, paused: false, sessionId: 's1', chatStatus: undefined };
@@ -44,5 +44,19 @@ describe('the ••• menu', () => {
 
   it('offers Resume for a paused Session', () => {
     expect(sessionMenuRows({ tabs: [], panes: [], canAdd: false, paused: true, canClear: false })[0].kind).toBe('resume');
+  });
+});
+
+describe('the tab switcher', () => {
+  const panel = (id: string, type: ToolPanel['type']): ToolPanel => ({ id, sessionId: 'ws', type, title: id, state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } });
+  const chat = panel('orchestrator', 'terminal');
+
+  it('lists the chat, then the other terminals and chats, and nothing else', () => {
+    const tabs = [panel('session-overview:s1', 'dashboard'), panel('session-files:s1', 'dashboard'), panel('shell', 'terminal'), panel('page', 'browser'), panel('codex', 'chat'), panel('notes', 'editor')];
+    expect(switcherTabs(chat, tabs).map(tab => tab.id)).toEqual(['orchestrator', 'shell', 'codex']);
+  });
+
+  it('has one entry when the chat is the only terminal or chat, so it stays hidden', () => {
+    expect(switcherTabs(chat, [panel('page', 'browser'), panel('session-overview:s1', 'dashboard')])).toHaveLength(1);
   });
 });

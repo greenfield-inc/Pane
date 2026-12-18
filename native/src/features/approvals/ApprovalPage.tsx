@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -25,23 +25,24 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom, canAsk } from './approvalRules';
+import { activityLines, approvalFrom } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
-import { boxStands } from './answerInPlace';
-import { AskBox } from './AskBox';
-import { useAnswering, useRetitled } from './Answering';
+import { CLOSE_BOX } from './answerInPlace';
+import { CloseWithMessage, useClosing } from './CloseWithMessage';
+import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
-import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart } from './QuestionsPart';
+import { asksQuestions, ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
+import { useLiveBox, useRecordingQuestion, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
 import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
-import { UndoFrame } from './undoInView';
 import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
+import { VoiceReplyBar } from './VoiceReply';
 
 type Part = 'questions' | 'files' | 'explainer' | 'activity';
 
@@ -66,29 +67,33 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { colors } = useTheme();
   const { profile } = useDaemon();
   const now = useClock();
+  const reply = useApprovalReply(item);
   const [part, setPart] = useState<Part>('questions');
-  const [questionAt, setQuestionAt] = useState(0);
+  // Opened from the floating button, it shows the question its recording started on.
+  const recordingAt = useRecordingQuestion(reply.card);
+  const [questionAt, setQuestionAt] = useState(recordingAt ?? 0);
   const [asSent, setAsSent] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const reply = useApprovalReply(item);
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
+  const live = useLiveBox(reply.card);
+  const { setTarget } = useAnsweringState();
   const typing = useAnswering([item]);
-  // An update reworded what was being typed into: its words stay here, for the person to copy.
-  const reworded = typing !== null && !boxStands(item, typing.target.box);
-  const answering = reworded ? null : typing;
-  const stopAnswering = useEffectEvent(() => {
+  // On Questions a recording always shows in the reply box, wherever it was started.
+  const recorded = live ? { item, target: { itemId: item.id, at: recordingAt ?? 0, box: live }, done: () => setTarget(null) } : null;
+  // Its trash's Close with a message: the close's composer, then Close with message, in place of the answer's.
+  const closing = useClosing(item, 'page');
+  // The Explainer has no footer: the close's message is written on Questions.
+  if (closing && part === 'explainer') setPart('questions');
+  // As on the Session's tab: an open question's words stay in the reply box, held.
+  useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
     typing?.done();
   });
-  useEffect(() => { if (reworded) stopAnswering(); }, [reworded]);
-  // As on the Session's tab: an open question's words stay in the reply box, held.
-  useRetitled(answering?.item, () => stopAnswering());
   // The A that opened this item (+ or a row) can't also answer it.
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
   const command = useNotifyCommand(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
-  const pending = command.isPending ? command.variables[0].type : null;
   const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView();
 
   const settled = useTapGuard(approvalMark(item));
@@ -98,6 +103,11 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const { names } = pageQuestions(item, reply);
   // An update can ask fewer questions than the one that was open.
   const at = Math.min(questionAt, Math.max(0, names.length - 1));
+  // Elsewhere the approval shows its heading; a box left open comes back with Questions. A recording's
+  // box shows only on the question it started on, or one whose reply row was tapped; on another, its
+  // button floats, a way back to it.
+  const onOther = live !== null && at !== recordingAt;
+  const answering = closing ? (typing?.target.box === CLOSE_BOX ? typing : null) : part !== 'questions' ? null : onOther ? (typing?.target.at === at ? typing : null) : (recorded ?? typing);
   const explainer = summaryItemId(item);
   const shownItem = asSent && item.asSent ? { ...item, title: item.asSent.title, context: item.asSent.context } : item;
   const refresh = () => {
@@ -105,9 +115,17 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
     void onRefresh().catch(() => undefined).then(() => setRefreshing(false));
   };
   const open = (next: Part) => {
-    answering?.done();
+    if (!live) typing?.done();
     setPart(next);
   };
+  // Open reply, under Files or Explainer, on a file opened from them, or the floating button with the question it started on.
+  useReplyOpening(reply.card, (box, opensAt) => {
+    setPart('questions');
+    if (opensAt !== undefined) setQuestionAt(opensAt);
+    setTarget({ itemId: item.id, at: opensAt ?? 0, box });
+  });
+  // A recording shows as the floating button here, until Questions brings its composer back around it.
+  const voiceBar = dictatesReply(item) && !live ? <VoiceReplyBar item={item} card={reply.card} /> : null;
 
   const head = (
     <>
@@ -140,15 +158,16 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
       <View testID="approval-card" style={[styles.fill, { backgroundColor: colors.background }]}>
         {head}
         <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} /></View>
+        {voiceBar}
       </View>
     );
   }
 
   let body: ReactNode;
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
-  else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} fixing={pending === 'fix-reply'} onFix={as => command.mutate([{ type: 'fix-reply', id: item.id, as }])} />;
-  else if (!waiting) body = <SentPart item={item} undoing={answer.undoing} onUndo={answer.undo} />;
-  else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} />;
+  else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} />;
+  else if (!waiting) body = <SentPart item={item} />;
+  else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} closing={closing} />;
   else if (item.ui === 'secret' || item.lease) {
     body = (
       <View style={styles.form}>
@@ -162,15 +181,16 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
   const reading = steps && isWithAgent(item) && !names.some(question => question.answered);
   let footer: ReactNode = null;
-  if (part === 'questions') {
+  if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;
+  else if (part === 'questions') {
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
     else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
-  } else if (part === 'activity' && canAsk(item)) footer = <AskBox item={item} />;
+  } else if (part === 'files') footer = voiceBar;
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>
-      <UndoFrame style={styles.fill}>
+      <View style={styles.fill}>
       <ScrollView
         {...boxInView}
         key={part}
@@ -185,7 +205,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
         <RowTouch>{body}</RowTouch>
         {command.isError ? <View style={styles.form}><Notice testID="notify-error" danger message={command.error.message} /></View> : null}
       </ScrollView>
-      </UndoFrame>
+      </View>
       {/* Send becomes Next approval in the same place. */}
       <TapGuard value={settled}>{footer}</TapGuard>
     </View>
@@ -236,4 +256,5 @@ const styles = StyleSheet.create({
   form: { paddingHorizontal: 16, paddingTop: 14, gap: 10 },
   page: { paddingTop: 12 },
   composer: { paddingHorizontal: 12, paddingVertical: 8 },
+  closing: { paddingHorizontal: 16, paddingVertical: 8 },
 });

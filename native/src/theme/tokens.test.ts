@@ -4,7 +4,7 @@ import { THEME_PALETTES } from '@shared/theme/generatedThemePalettes';
 import { ALL_THEME_OPTIONS } from '@shared/theme/themeCatalog';
 import { THEME_CLASSES, themeBase, type Theme } from '@shared/types/appearance';
 
-import { contrast, desktopTokenFor, flatten, GLASS_ALPHA, glassAlpha, glassBackdrops, MIN_TEXT_CONTRAST, phoneTheme, SOLID_SCRIM, TEXT_SURFACES, WASH_ACCENT, withOpacity, type ThemeColors } from './themePalettes';
+import { contrast, desktopTokenFor, flatten, GLASS_ALPHA, glassAlpha, glassBackdrops, MIN_SYMBOL_CONTRAST, MIN_TEXT_CONTRAST, phoneTheme, SOLID_SCRIM, symbolOn, TEXT_SURFACES, WASH_ACCENT, withOpacity, type ThemeColors } from './themePalettes';
 
 /** A token every shipped theme sets. */
 function desktopToken(palette: (typeof THEME_PALETTES)[Theme], token: '--color-interactive-primary' | '--color-status-warning' | '--color-status-error' | '--color-interactive-text' | '--color-surface-hover'): string {
@@ -53,6 +53,11 @@ describe('colours equal the desktop tokens', () => {
     const reads = (color: string) => surfaces.every(surface => contrast(color, surface) >= MIN_TEXT_CONTRAST);
     if (reads(desktop('--color-status-error'))) expect.soft(colors.danger, 'danger').toBe(desktop('--color-status-error'));
     if (reads(desktop('--color-interactive-text'))) expect.soft(colors.accentText, 'accentText').toBe(desktop('--color-interactive-text'));
+  });
+
+  it.each(THEMES)(`draws the symbol on Autopilot’s fill at ${MIN_SYMBOL_CONTRAST}:1 in %s`, theme => {
+    const { colors } = phoneTheme(theme);
+    expect(contrast(symbolOn(colors.autopilot), colors.autopilot)).toBeGreaterThanOrEqual(MIN_SYMBOL_CONTRAST);
   });
 
   it.each(THEMES)('draws the pressed surface opaque, as the desktop’s hover over a raised surface, in %s', theme => {

@@ -558,7 +558,10 @@ composer marks it in amber like a mode that never asks.
   conversation, including messages scrolled out of the window, under **You:**
   and the agent's name, with each tool step as one short line and no raw output. Code blocks have their own copy button. On the
   phone app, a long press on a message offers **Copy** and **Select text**,
-  and only code blocks show a button.
+  and only code blocks show a button. On the iPhone a code block, a step's
+  output and the plan's text select in part with the system's handles and its
+  Copy menu (drawn in a `UITextView`, `native/src/ui/SelectableText.tsx`,
+  because React Native's own selectable text only copies a whole block).
 - **Attachments** (desktop and PWA): drop photos and files anywhere on the chat,
   paste them into the composer, or open **+** and choose Upload. Cmd+U or
   Ctrl+U opens the picker from the message box. An image the agent

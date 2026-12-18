@@ -49,7 +49,7 @@ import type {
 } from '../../../shared/types/panels';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
-import type { NotifyCommand, NotifyNavigateTarget, NotifySharedState, NotifyShelfOpen, NotifyShelfRect, NotifySnapshot, NotifyWindowSize } from '../../../shared/types/notify';
+import type { NotifyCommand, NotifyNavigateTarget, NotifySharedState, NotifySnapshot, NotifyWindowSize } from '../../../shared/types/notify';
 import type { DiffManifest, DiffScope, FileDiffRequest, FileDiffResult } from '../../../shared/types/gitDiff';
 import type { AgentUsageSnapshot } from '../../../shared/types/agentUsage';
 import type { PaneChatAgent, PaneChatState } from '../../../shared/types/paneChat';
@@ -75,6 +75,7 @@ import type {
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
+import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -352,6 +353,21 @@ interface ElectronAPI {
     activityList?: () => Promise<IPCResponse<SessionActivity[]>>;
     archivePreview: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionArchivePreview>>;
     archive: (selector: OrchestrationSessionSelector, selection: OrchestrationSessionArchiveSelection) => Promise<IPCResponse<OrchestrationSessionArchiveResult>>;
+    /** Snooze until an instant (ms); absent on an older host. */
+    snooze?: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    wake?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    sendLater?: (selector: OrchestrationSessionSelector, request: { at: number; message: string; replaces?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    cancelLater?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+  };
+
+  /** Session Groups; absent on an older host. */
+  sessionGroups?: {
+    list: () => Promise<IPCResponse<SessionGroup[]>>;
+    create: (input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
+    update: (group: string, input: SessionGroupInput) => Promise<IPCResponse<SessionGroup>>;
+    delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
+    reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
+    assign: (sessionIds: string[], group: string | null) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
   };
 
   // Token usage, cost and rate-limit reporting
@@ -691,6 +707,7 @@ interface ElectronAPI {
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
     /** Loops or their runs changed; read them again with `loops.list`. */
     onLoopsChanged: (callback: () => void) => () => void;
+    onSessionGroupsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;
@@ -772,7 +789,11 @@ interface ElectronAPI {
     // Window focus state from BrowserWindow (more reliable than document.hasFocus())
     onAppMenuAction: (callback: (action: 'open-about' | 'open-settings') => void) => () => void;
     onWindowFocusChanged: (callback: (focused: boolean) => void) => () => void;
-    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number }) => void) => () => void;
+    /**
+     * `machineId`: the machine a host restore is for. `repeat`: a host restore again for the host
+     * the window was just reset to; what it holds is already that host's (D-658).
+     */
+    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => void) => () => void;
 
     // Spotlight events
     onSpotlightStatusChanged?: (callback: (data: { sessionId: string; projectId: number; active: boolean }) => void) => () => void;
@@ -917,18 +938,6 @@ interface ElectronAPI {
     onNavigate: (callback: (target: NotifyNavigateTarget) => void) => () => void;
     /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize) => void;
-    /** The shelf only: take the keyboard (a click on a card, a text field). */
-    focusWindow: () => Promise<void>;
-    /** The shelf only: give the keyboard back to the app you were in. */
-    releaseWindow: () => Promise<void>;
-    /** The shelf only (macOS, Windows): the pointer is over one of its parts, so the window takes the mouse. */
-    setShelfMouse: (interactive: boolean) => void;
-    /** The shelf only (Linux X11): the parts that take the mouse; clicks anywhere else pass through. */
-    setShelfHitAreas: (rects: NotifyShelfRect[]) => void;
-    /** The shelf only: the shortcut or the tray asked it to open a card. */
-    onShelfOpen: (callback: () => void) => () => void;
-    /** The shelf only: the card asked for, once (null when none is). */
-    takeShelfOpen: () => Promise<NotifyShelfOpen | null>;
   };
 
   // Every machine the desktop knows, addressed by id: LOCAL_MACHINE_ID for this computer, else a saved profile id
@@ -961,6 +970,7 @@ interface ElectronAPI {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: () => Promise<boolean>;
+    quitAndStopAgents: () => Promise<void>;
     isFocused: () => Promise<boolean>;
     /** Tells main whether the window is on screen, so Pane knows when nobody is looking. */
     reportVisibility: (visible: boolean) => void;
