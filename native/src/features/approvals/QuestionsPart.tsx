@@ -132,7 +132,7 @@ export function QuestionsFooter({ item, reply, copying, answer, at, onAt }: { it
       {names.length > 1 ? <PreviousQuestion disabled={at === 0} onPress={() => onAt(at - 1)} /> : null}
       {step.kind === 'send'
         ? <FooterButton testID="notify-reply-send" title={title} quiet={!ready || blocked} disabled={blocked} busy={answer.busy || voice.phase === 'transcribing'} onPress={() => { if (!voice.finishAndSend()) deliver(); setTarget(null); }} />
-        : <FooterButton testID="question-next" title={step.title} quiet={!step.ready} onPress={() => onAt(step.to)} />}
+        : <FooterButton testID="question-next" title={step.title} label={`${step.title}, ${names[step.to]?.name ?? ''}`} quiet={!step.ready} onPress={() => onAt(step.to)} />}
     </ApprovalFooter>
   );
 }

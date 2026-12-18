@@ -16,6 +16,13 @@ describe('keptInPlace', () => {
   it('puts one with nothing listed after it last, and leaves a listed one alone', () => {
     expect(keptInPlace([stop('a'), stop('b', 'mini')], [stop('d'), stop('a')], deck)).toEqual([stop('a'), stop('b', 'mini'), stop('d')]);
   });
+
+  it('opens one already gone from the list first, so a swipe left and Next approval both go to the first listed', () => {
+    // Q-9 was answered on another phone before this one opened it: the list holds a and c.
+    const listed = [stop('a'), stop('c')];
+    expect(keptInPlace(listed, [stop('q9')], [])).toEqual([stop('q9'), stop('a'), stop('c')]);
+    expect(walkApprovals(listed, stop('q9'), []).onward).toEqual({ stop: stop('a'), left: 2 });
+  });
 });
 
 describe('walkApprovals', () => {

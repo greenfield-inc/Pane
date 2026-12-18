@@ -17,8 +17,8 @@ describe('questionStep', () => {
   const asked = (...answered: boolean[]) => answered.map((done, at) => ({ name: `Q${at + 1}`, answered: done }));
 
   it('skips an open question, and goes on from an answered one', () => {
-    expect(questionStep(asked(false, false, false), 0)).toEqual({ kind: 'go', to: 1, title: 'Skip to Q2', ready: false });
-    expect(questionStep(asked(true, false, false), 0)).toEqual({ kind: 'go', to: 1, title: 'Next: Q2', ready: true });
+    expect(questionStep(asked(false, false, false), 0)).toEqual({ kind: 'go', to: 1, title: 'Next', ready: false });
+    expect(questionStep(asked(true, false, false), 0)).toEqual({ kind: 'go', to: 1, title: 'Next', ready: true });
   });
 
   it('goes back from the last question to the first still open', () => {

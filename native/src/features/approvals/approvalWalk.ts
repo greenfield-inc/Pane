@@ -64,7 +64,8 @@ export function walkApprovals(stops: readonly ApprovalStop[], current: ApprovalS
 /**
  * The order the approval screen's deck walks: `stops`, with each of `kept` that has left the list
  * back where it was in `before` (ahead of the next one still listed, else last), so the approval
- * on screen keeps its neighbours after it is answered.
+ * on screen keeps its neighbours after it is answered. One never shown in `before` (answered
+ * elsewhere before it opened) goes first, so its next is the first listed, where Next approval goes.
  */
 export function keptInPlace(stops: readonly ApprovalStop[], kept: readonly ApprovalStop[], before: readonly ApprovalStop[]): ApprovalStop[] {
   let order = [...stops];
@@ -73,7 +74,8 @@ export function keptInPlace(stops: readonly ApprovalStop[], kept: readonly Appro
     const then = before.findIndex(candidate => sameStop(candidate, stop));
     const after = then < 0 ? undefined : before.slice(then + 1).find(candidate => order.some(listed => sameStop(listed, candidate)));
     const at = after ? order.findIndex(candidate => sameStop(candidate, after)) : -1;
-    order = at < 0 ? [...order, stop] : [...order.slice(0, at), stop, ...order.slice(at)];
+    if (then < 0) order = [stop, ...order];
+    else order = at < 0 ? [...order, stop] : [...order.slice(0, at), stop, ...order.slice(at)];
   }
   return order;
 }

@@ -15,9 +15,14 @@ export function ApprovalFooter({ children }: { children: ReactNode }) {
   return <RowTouch style={[styles.footer, { borderTopColor: colors.border, backgroundColor: colors.background }]}>{children}</RowTouch>;
 }
 
-/** The main button: filled once it can act, quiet while there is still something to do. */
-export function FooterButton({ title, detail, quiet = false, disabled = false, busy = false, onPress, testID }: {
+/**
+ * The main button: filled once it can act, quiet while there is still something to do. It always
+ * takes the bar's right half, in thumb reach, so every state sits in the same box.
+ */
+export function FooterButton({ title, detail, label, quiet = false, disabled = false, busy = false, onPress, testID }: {
   title: string;
+  /** What a screen reader says, when the title alone is too short to. */
+  label?: string;
   /** Beside the title, lighter. */
   detail?: string;
   quiet?: boolean;
@@ -32,9 +37,9 @@ export function FooterButton({ title, detail, quiet = false, disabled = false, b
   const press = useGuardedPress(onPress);
   const tone = quiet ? 'muted' : 'onAccent';
   return (
-    <View style={styles.fill}>
+    <View style={styles.half}>
       <Focusable enabled={!inactive} onActivate={onPress}>
-        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={[title, detail].filter(Boolean).join(', ')} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
+        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? [title, detail].filter(Boolean).join(', ')} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
           style={({ pressed }) => [styles.button, { backgroundColor: quiet ? colors.skeleton : colors.accent, opacity: pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
           <View style={[styles.label, busy && styles.hidden]}>
@@ -73,7 +78,7 @@ export function OnwardFooter({ walk, onStep, onLeave, leaveTitle }: { walk: Appr
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
+  half: { width: '50%', marginLeft: 'auto' },
   footer: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth },
   button: { minHeight: 50, borderRadius: 25, paddingHorizontal: 16, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
   label: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6 },
