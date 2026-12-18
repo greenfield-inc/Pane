@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { Focusable } from '@/features/controller/Focusable';
 import { RowTouch } from '@/features/panes/RowTouch';
@@ -32,7 +32,6 @@ export function FooterButton({ title, detail, label, quiet = false, disabled = f
   testID: string;
 }) {
   const { colors } = useTheme();
-  const { fontScale } = useWindowDimensions();
   const inactive = disabled || busy;
   const press = useGuardedPress(onPress);
   const tone = quiet ? 'muted' : 'onAccent';
@@ -43,8 +42,9 @@ export function FooterButton({ title, detail, label, quiet = false, disabled = f
           style={({ pressed }) => [styles.button, { backgroundColor: quiet ? colors.skeleton : colors.accent, opacity: pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
           <View style={[styles.label, busy && styles.hidden]}>
-            <Text variant="headline" tone={tone} maxScale={1.6} numberOfLines={fontScale > 1.3 ? 2 : 1} style={styles.title}>{title}</Text>
-            {detail ? <Text variant="body" tone={tone} style={styles.detail}>{`· ${detail}`}</Text> : null}
+            {/* In a narrow half or at a large text size the title wraps rather than lose its words, and the detail moves to a line of its own. */}
+            <Text variant="headline" tone={tone} maxScale={1.6} numberOfLines={2} style={styles.title}>{title}</Text>
+            {detail ? <Text variant="body" tone={tone} numberOfLines={1} style={styles.detail}>{`· ${detail}`}</Text> : null}
           </View>
           {busy ? <ActivityIndicator style={StyleSheet.absoluteFill} color={quiet ? colors.textMuted : colors.onAccent} /> : null}
         </Pressable>
@@ -81,9 +81,9 @@ const styles = StyleSheet.create({
   half: { width: '50%', marginLeft: 'auto' },
   footer: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth },
   button: { minHeight: 50, borderRadius: 25, paddingHorizontal: 16, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
-  label: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 6 },
+  label: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'center', columnGap: 6 },
   title: { flexShrink: 1, textAlign: 'center' },
-  detail: { opacity: 0.8 },
+  detail: { opacity: 0.8, flexShrink: 1 },
   hidden: { opacity: 0 },
   square: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
 });

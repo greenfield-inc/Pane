@@ -26,7 +26,7 @@ import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { approvalStops, keptInPlace, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { approvalStops, keptInPlace, onwardFrom, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
 import { sessionWaitingApprovals } from './sessionApprovals';
@@ -114,7 +114,9 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     const renderCard = (key: string) => {
       const found = cardOf(key);
       if (!found) return <PageSkeleton />;
-      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walkApprovals(stops, found.stop, before)} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+      // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
+      const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
+      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
     };
     content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {
