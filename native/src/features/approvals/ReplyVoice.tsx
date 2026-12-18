@@ -255,10 +255,14 @@ export function useRecordingOnScreen(card: string, box: ReplyBoxName, shows = tr
   }, [name, shown, showOnScreen]);
 }
 
-/** Tells the floating button where this box's round button is, so it appears in the same place. */
+/**
+ * Tells the floating button where this box's round button is, so it appears in the same place. Only
+ * a box in view tells: one on a card parked beside the deck sits off screen.
+ */
 export function useRecordingAnchor(card: string, box: ReplyBoxName): (anchor: Anchor) => void {
   const { setAnchor } = useVoiceContext();
-  return anchor => setAnchor(nameOf({ card, box }), anchor);
+  const shown = useInView();
+  return anchor => { if (shown) setAnchor(nameOf({ card, box }), anchor); };
 }
 
 /**

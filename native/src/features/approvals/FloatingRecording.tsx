@@ -1,14 +1,13 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { duoOpensApproval } from '@/features/duo/duoStore';
 import { useTheme } from '@/theme';
-import { Icon } from '@/ui';
-import { ActionMenu } from '@/ui/ActionMenu';
+import { Icon, showActionMenu } from '@/ui';
 
 import { useReplyRecording, type Anchor } from './ReplyVoice';
 
@@ -42,6 +41,7 @@ export function RecordingKnob({ busy = false }: { busy?: boolean }) {
 export function FloatingRecording() {
   const shown = useReplyRecording();
   const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
   const frame = useRef<View>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
   const away = shown !== null && !shown.onScreen;
@@ -56,7 +56,8 @@ export function FloatingRecording() {
     return () => clearTimeout(timer);
   }, [away]);
   if (!shown || !(away || lingers)) return null;
-  const at: Anchor | null = shown.anchor;
+  // Where the composer had it, while that is on screen (a rotation or a fold can move it off); else the corner.
+  const at: Anchor | null = shown.anchor && shown.anchor.x >= 0 && shown.anchor.y >= 0 && shown.anchor.x + shown.anchor.width <= window.width && shown.anchor.y + shown.anchor.height <= window.height ? shown.anchor : null;
   const place = at
     ? { left: at.x - origin.x, top: at.y - origin.y }
     : { right: 12 + insets.right, bottom: 12 + Math.max(insets.bottom, 8) };
@@ -65,28 +66,31 @@ export function FloatingRecording() {
     if (shown.back() || !shown.itemId) return;
     if (!duoOpensApproval(shown.itemId)) router.push({ pathname: '/approval/[notifyId]', params: { notifyId: shown.itemId } });
   };
+  const menu = () => showActionMenu({
+    title: `Recording your reply to “${shown.title}”`,
+    actions: [
+      { label: 'Stop, keep the words', icon: { ios: 'checkmark', android: 'check' }, onPress: shown.stop },
+      { label: 'Back to the reply', icon: { ios: 'arrow.uturn.backward', android: 'undo' }, onPress: back },
+      { label: 'Discard the recording', icon: { ios: 'trash', android: 'delete' }, destructive: true, onPress: shown.discard },
+    ],
+  });
   return (
     <View ref={frame} pointerEvents="box-none" style={StyleSheet.absoluteFill}
       onLayout={() => frame.current?.measureInWindow((x, y) => setOrigin(before => (before.x === x && before.y === y ? before : { x, y })))}>
       <Animated.View entering={FadeIn.duration(COMPOSER_MOTION_MS)} exiting={FadeOut.duration(COMPOSER_MOTION_MS)} style={[styles.float, place]}>
-        <ActionMenu
+        <Pressable
           testID="floating-recording"
-          trigger="hold"
-          label={`Recording your reply to “${shown.title}”`}
-          hint="Goes back to it. Hold to stop."
+          accessibilityRole="button"
+          accessibilityLabel={`Recording your reply to “${shown.title}”`}
+          accessibilityHint="Goes back to it. Hold to stop."
+          accessibilityActions={[{ name: 'longpress', label: 'Stop or discard' }]}
+          onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'longpress') menu(); }}
           onPress={back}
-          menu={{
-            title: `Recording your reply to “${shown.title}”`,
-            actions: [
-              { label: 'Stop, keep the words', icon: { ios: 'checkmark', android: 'check' }, onPress: shown.stop },
-              { label: 'Back to the reply', icon: { ios: 'arrow.uturn.backward', android: 'undo' }, onPress: back },
-              { label: 'Discard the recording', icon: { ios: 'trash', android: 'delete' }, destructive: true, onPress: shown.discard },
-            ],
-          }}
+          onLongPress={() => { void Haptics.selectionAsync(); menu(); }}
           style={styles.target}
         >
           <RecordingKnob busy={shown.phase !== 'listening'} />
-        </ActionMenu>
+        </Pressable>
       </Animated.View>
     </View>
   );
