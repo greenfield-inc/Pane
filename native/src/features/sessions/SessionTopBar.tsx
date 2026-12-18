@@ -34,7 +34,7 @@ import { usePaneActions } from '../panes/usePaneActions';
 import { TAB_TYPES } from '../terminal/PanelTabs';
 import { tabView } from '../terminal/panels';
 import { useSessionActivity, useSessions } from './hooks';
-import { sessionHeaderState, sessionMenuRows, type SessionMenuRow, type SessionSegment } from './sessionHeader';
+import { sessionHeaderState, sessionMenuRows, switcherTabs, type SessionMenuRow, type SessionSegment } from './sessionHeader';
 
 /** The bar is one height: its text stops growing here. */
 const MAX_TEXT_SCALE = 1.3;
@@ -44,6 +44,8 @@ export interface SessionTopBarProps {
   /** Null while another of the Session's tabs shows. */
   segment: SessionSegment | null;
   onSegment: (segment: SessionSegment) => void;
+  /** The Session's chat, first in the tab switcher. */
+  chatTab?: ToolPanel;
   /** Every tab but the chat, for the ••• menu. */
   tabs?: readonly ToolPanel[];
   /** The one of them that shows. */
@@ -58,14 +60,15 @@ export interface SessionTopBarProps {
 }
 
 /**
- * A Session's header on a phone: back, its name over its machine and what it is doing, the •••
- * menu, then Chat, Files with how many there are, and Approvals with how many wait on you. Files is
+ * A Session's header on a phone: back, its name over its machine and what it is doing, the tab
+ * switcher (with more than one terminal or chat) and the ••• menu, then Chat, Files with how many there are, and Approvals with how many wait on you. Files is
  * left out where the computer has no list of them for this phone.
  * Everything else the Session holds (its Overview, its other tabs, its Panes, a new tab, Pause) is
  * in the menu, and a tab opened from there is named under the control. On the iPhone Duo, Back,
- * the ••• menu, a new tab and Home are in the sidebar (`ControlStrip`).
+ * the ••• menu, a new tab and Home are in the sidebar (`ControlStrip`); unfolded on its side, the
+ * ••• menu and the switcher are thumb buttons on the right edge (`ThumbRail`).
  */
-export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: SessionTopBarProps) {
+export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: SessionTopBarProps) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -80,6 +83,9 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const waiting = sessionWaitingApprovals(shared.data, sessionId, todos).length;
   const files = useSessionFiles(sessionId);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const switchable = onOpenTab ? switcherTabs(chatTab, tabs ?? []) : [];
+  const openTabs = switchable.length > 1 ? () => setSwitcherOpen(true) : null;
   const showsBack = useShowsBack();
   // On the iPhone Duo, Back and the ••• button stack under the status column (ControlStrip).
   const strip = useControlStrip();
@@ -94,7 +100,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
   const focused = useIsFocused();
   useEffect(() => {
     if (!duo || !focused) return undefined;
-    useSessionThumbs.setState({ shown: { sessionId, segment, waiting, files: fileCount, select: onSegment } });
+    useSessionThumbs.setState({ shown: { sessionId, segment, waiting, files: fileCount, select: onSegment, openMenu: () => setMenuOpen(true), openTabs } });
     return () => useSessionThumbs.setState(state => (state.shown?.sessionId === sessionId ? { shown: null } : state));
   });
   const name = session?.name ?? '';
@@ -123,7 +129,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               <Text variant="callout" tone="accent" maxScale={MAX_TEXT_SCALE}>Sessions</Text>
             </Pressable>
           ) : (
-          <View style={styles.side}>
+          <View style={[styles.side, openTabs && !duo && !strip ? styles.sidePair : null]}>
             {showsBack && !strip ? (
               <Pressable
                 testID="terminal-back"
@@ -150,10 +156,18 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
               {machine?.readOnly ? <ReadOnlyChip /> : null}
             </View>
           </View>
-          {folded ? null : strip ? <View style={styles.side} /> : (
-            <Pressable testID="terminal-more" accessibilityRole="button" accessibilityLabel="More" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
-              <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
-            </Pressable>
+          {/* On the unfolded Duo on its side the ••• menu and the switcher are thumb buttons (ThumbRail). */}
+          {folded ? null : strip || duo ? <View style={styles.side} /> : (
+            <View style={[styles.side, openTabs ? styles.sidePair : null]}>
+              {openTabs ? (
+                <Pressable testID="session-tabs" accessibilityRole="button" accessibilityLabel="Switch tab" onPress={openTabs} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
+                  <Icon ios="square.on.square" android="tab" size={20} color={colors.accentText} />
+                </Pressable>
+              ) : null}
+              <Pressable testID="terminal-more" accessibilityRole="button" accessibilityLabel="More" onPress={() => setMenuOpen(true)} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
+                <Icon ios="ellipsis" android="more_horiz" size={22} color={colors.accentText} />
+              </Pressable>
+            </View>
           )}
         </View>
         {duo || folded ? null : (
@@ -184,6 +198,14 @@ export function SessionTopBar({ sessionId, segment, onSegment, tabs, openTab, on
         onCopyReply={onCopyReply}
         onClearScrollback={onClearScrollback}
       />
+      <TabSwitcher
+        visible={switcherOpen}
+        onClose={() => setSwitcherOpen(false)}
+        tabs={switchable}
+        current={segment === 'chat' ? chatTab?.id : openTab?.id}
+        chatId={chatTab?.id}
+        onPick={panel => (panel.id === chatTab?.id ? onSegment('chat') : onOpenTab?.(panel))}
+      />
       {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the ••• button, which opens the same menu, then a new tab and Home as one group. */}
       <ControlStrip
         more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
@@ -207,6 +229,42 @@ const tabIcon = (panel: ToolPanel) => {
   const { ios, android } = TAB_TYPES[panel.type];
   return { ios, android };
 };
+
+/** The Session's terminals and chats, the current one marked; a tap switches to it. */
+function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
+  visible: boolean;
+  onClose: () => void;
+  tabs: readonly ToolPanel[];
+  current: string | undefined;
+  chatId: string | undefined;
+  onPick: (panel: ToolPanel) => void;
+}) {
+  const { colors } = useTheme();
+  const { afterClose, onDismiss } = useAfterSheetCloses();
+  return (
+    <ComposerSheet visible={visible} onClose={onClose} onDismiss={onDismiss} testID="session-tabs-sheet">
+      {tabs.map(panel => {
+        const chat = panel.id === chatId;
+        return (
+          <ListRow
+            key={panel.id}
+            testID={`session-tabs-${panel.id}`}
+            title={chat ? 'Chat' : panel.title}
+            leading={<Icon {...(chat ? CHAT_ICON : tabIcon(panel))} size={18} color={colors.textSecondary} />}
+            selected={panel.id === current}
+            value={panel.id === current ? 'Open' : undefined}
+            onPress={() => {
+              afterClose(() => onPick(panel));
+              onClose();
+            }}
+          />
+        );
+      })}
+    </ComposerSheet>
+  );
+}
+
+const CHAT_ICON = { ios: 'bubble.left', android: 'chat_bubble' } as const;
 
 const ACTIONS = {
   'new-tab': { title: 'New tab', ios: 'plus', android: 'add' },
@@ -308,6 +366,8 @@ const styles = StyleSheet.create({
   bar: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 8 },
   side: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  /** Two buttons on the right; the left side matches, so the name stays centred. */
+  sidePair: { width: 88, flexDirection: 'row', justifyContent: 'flex-start' },
   title: { flex: 1, minWidth: 0, alignItems: 'center' },
   leading: { alignItems: 'flex-start', paddingLeft: 8 },
   sessions: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44, paddingRight: 4 },

@@ -7,7 +7,7 @@ import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
-import { itemApproval, openApproval, openRef, toggleFull, type DuoState } from './duoSteps';
+import { itemApproval, openApproval, openRef, sideShown, toggleFull, type DuoState } from './duoSteps';
 import { duoLeave, useDuo, useSessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
@@ -34,8 +34,8 @@ export const badgeText = (count: number) => (count > 99 ? '99+' : String(count))
  * The thumb buttons on the right edge, over the status column's width and clear of its clock (HIG,
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's three views
  * (Chat, Files, Approvals) or an open approval's own buttons (the approval and each of its files);
- * Full screen at the top for a Session's chat. In full screen of the chat, one button brings the
- * sidebar back.
+ * at the top, Full screen (which hides the sidebar and nothing else), the ••• menu, and the switcher
+ * between the Session's terminals and chats when it has more than one.
  */
 export function ThumbRail({ inset }: { inset: number }) {
   const duo = useDuo();
@@ -45,7 +45,7 @@ export function ThumbRail({ inset }: { inset: number }) {
   const go = duo.go;
   const set = (step: (state: DuoState) => DuoState) => () => go(step);
   let bottom: Thumb[] = [];
-  let top: Thumb | null = null;
+  let top: Thumb[] = [];
 
   const approvalId = itemApproval(duo.item);
   if (approvalId) {
@@ -55,20 +55,27 @@ export function ThumbRail({ inset }: { inset: number }) {
       { key: 'approval', label: 'The approval', ios: 'tray', android: 'inbox', on: duo.item?.kind === 'approval', onPress: set(state => openApproval(state, approvalId)) },
       ...files.map(file => ({ key: fileKey(file), label: file.label, ...fileIcon(file), on: duo.item?.kind === 'ref' && duo.item.file === fileKey(file), onPress: set(state => openRef(state, approvalId, fileKey(file))) })),
     ];
-  } else if (duo.chatFull) {
-    bottom = [{ key: 'exit', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) }];
   } else if (session && !duo.full) {
     // A file open beside the chat keeps the views, marking the one it came from; picking one closes the file.
     bottom = sessionViews({ ...session, select: segment => {
       duoLeave();
       session.select(segment);
     } });
-    if (!duo.item) top = { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) };
+  }
+  if (session && !duo.full) {
+    const full = !sideShown(duo);
+    top = [
+      ...(duo.item ? [] : [full
+        ? { key: 'full', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) } as Thumb
+        : { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) } as Thumb]),
+      { key: 'more', label: 'More', ios: 'ellipsis', android: 'more_horiz', on: false, onPress: session.openMenu },
+      ...(session.openTabs ? [{ key: 'tabs', label: 'Switch tab', ios: 'square.on.square', android: 'tab', on: false, onPress: session.openTabs } as Thumb] : []),
+    ];
   }
   const right = (inset - THUMB_CAPSULE) / 2;
   return (
     <>
-      {top ? <Capsule thumbs={[top]} style={{ right, top: STRIP_TOP_INNER }} /> : null}
+      {top.length > 0 ? <Capsule thumbs={top} style={{ right, top: STRIP_TOP_INNER }} /> : null}
       {bottom.length > 0 ? <Capsule thumbs={bottom} style={{ right, bottom: THUMB_BOTTOM }} /> : null}
     </>
   );

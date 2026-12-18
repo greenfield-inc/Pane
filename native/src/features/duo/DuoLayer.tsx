@@ -34,8 +34,8 @@ export function DuoLayer({ width, left, inset }: { width: number; left: number; 
   const primary: DuoItem | null = duo.pair && duo.item?.kind === 'ref' ? { kind: 'approval', notifyId: duo.item.notifyId } : duo.item;
   const primaryLeft = !duo.item ? width : duo.full ? 0 : DUO_LEFT;
   const primaryWidth = duo.pair ? DUO_LEFT : width - (duo.full ? 0 : DUO_LEFT);
-  // Full screen has its own way back: ⤡ on what is open, or the thumb button for the chat.
-  const away = !sideShown(duo) && !duo.full && !duo.chatFull;
+  // An item in full screen has its own way back (⤡ on it); the chat's full screen is the sidebar hidden.
+  const away = !sideShown(duo) && !duo.full;
   const edge = Gesture.Pan().activeOffsetX(16).failOffsetY([-12, 12]).onEnd(event => {
     if (event.translationX > 80) scheduleOnRN(go, toggleSide);
   });

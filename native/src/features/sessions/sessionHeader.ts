@@ -66,3 +66,12 @@ export function sessionMenuRows({ tabs, panes, canAdd, paused, canCopyReply = fa
     ...action('settings', true),
   ];
 }
+
+/**
+ * The tab switcher's list: the Session's chat, then its other terminals and chats. Pages, files and
+ * the rest stay in the ••• menu. The switcher shows only when this has more than one.
+ */
+export function switcherTabs(chat: ToolPanel | undefined, tabs: readonly ToolPanel[]): ToolPanel[] {
+  const talks = tabs.filter(panel => panel.id !== chat?.id && (tabView(panel) === 'terminal' || tabView(panel) === 'chat'));
+  return chat ? [chat, ...talks] : talks;
+}

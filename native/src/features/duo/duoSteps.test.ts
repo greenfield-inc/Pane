@@ -68,4 +68,10 @@ describe('the Duo split (round 6 state diagram)', () => {
     expect(sideShown(full)).toBe(false);
     expect(sideShown(toggleFull(full))).toBe(true);
   });
+
+  it('full screen of the chat and the sidebar button make the same state, so either undoes the other', () => {
+    expect(toggleFull(DUO_START)).toEqual(toggleSide(DUO_START));
+    expect(sideShown(toggleSide(toggleFull(DUO_START)))).toBe(true);
+    expect(sideShown(toggleFull(toggleSide(DUO_START)))).toBe(true);
+  });
 });
