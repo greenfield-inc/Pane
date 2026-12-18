@@ -536,10 +536,14 @@ nothing but the page itself and `data:` URIs; the page's header policy
 (`APPROVAL_PAGE_CSP` in `shared/types/approvalPage.ts`) allows inline scripts and
 styles and nothing from the network. The page can't reach Pane's window, its
 storage or its API, can't open a window or navigate away, and a page that
-hangs runs in its own process. WebRTC can't leave the machine either (UDP only
-through the session's proxy, which goes nowhere; Chromium still opens TURN over
-TCP to this machine's own loopback ports), and `alert()`, `confirm()` and `print()`
-do nothing. Only the person's own clicks count: a click the page's script
+hangs runs in its own process. One thing does leave the machine: DNS lookups.
+A page's script can name a TURN server by hostname in WebRTC, and Chromium
+looks that name up before anything else, so a page can put its own text in a
+DNS query and learn when it was opened (accepted, D-683). Nothing else leaves:
+WebRTC's UDP goes only through the session's proxy, which goes nowhere, and so
+do its TCP connections, except that Chromium may still open TURN over TCP to
+this machine's own loopback ports (fixed STUN bytes, which the page can't
+choose). `alert()`, `confirm()` and `print()` do nothing. Only the person's own clicks count: a click the page's script
 makes opens no link and no viewer. Its own scripts run: a lightbox, tabs or a
 slider work as they would in a browser, and `#` links scroll within the page.
 A link that leaves the page (`http`, `https`, `mailto`) opens as
