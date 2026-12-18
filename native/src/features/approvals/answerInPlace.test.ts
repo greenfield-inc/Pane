@@ -48,6 +48,7 @@ describe('several questions', () => {
     expect(targetLabel(several, 1)).toBe('Replying · 2 of 2 · Ship it?');
     expect(targetLabel(one, 0)).toBe('Replying · Ship it?');
     expect(targetLabel({ ...base, ui: 'ask' })).toBe('Answering · Ship it?');
+    expect(targetLabel(several, 1, 'close')).toBe('Closing · Ship it?');
   });
 });
 

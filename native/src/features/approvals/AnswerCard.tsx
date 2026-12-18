@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { standingPicks } from '@shared/approvalReply';
@@ -16,6 +16,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { answersInPlace, approvalCount, LEFT_LINE, placedQuestions, recommendedPicks, sendLabel, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
+import { CloseWithMessage, TrashButton, useClosing } from './CloseWithMessage';
 import { isWithAgent } from './approvals';
 import { useReplyUploads } from './ReplyUploads';
 import { useCardVoice } from './ReplyVoice';
@@ -46,9 +47,13 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
   const list = item.state === 'answered' ? 'answered' : isWithAgent(item) ? 'agent' : 'waiting';
   const openInFull = () => openSessionApproval(sessionId, { id: item.id, list });
   const card = [styles.card, { borderRadius: theme.radius.card, backgroundColor: colors.card, borderColor: colors.border }];
+  const closing = useClosing(item, 'card');
   if (item.state !== 'waiting') return <AnsweredCard item={item} onOpen={openInFull} />;
 
   const inPlace = !inChat && answersInPlace(item);
+  let body: ReactNode;
+  if (closing) body = <View style={[styles.section, { borderTopColor: colors.border }]}><CloseWithMessage item={item} /></View>;
+  else body = inPlace ? <AnswerForm item={item} /> : <CardActions item={item} onOpen={openInFull} />;
   return (
     <RowTouch testID={`answer-card-${item.id}`} style={card}>
       <View style={styles.head}>
@@ -61,7 +66,13 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
         ) : null}
         <View style={stacked ? undefined : styles.titleRow}>
           <Text variant="headline" accessibilityRole="header" style={stacked ? undefined : styles.fill}>{item.title}</Text>
-          {inChat ? null : <Text variant="rowDetail" tone="muted" style={styles.time}>{clock(item.createdAt)}</Text>}
+          {/* The trash sits under the time, so the title keeps its width. */}
+          {inChat ? null : (
+            <View style={stacked ? styles.stackedMeta : styles.meta}>
+              <Text variant="rowDetail" tone="muted" style={styles.time}>{clock(item.createdAt)}</Text>
+              <TrashButton item={item} />
+            </View>
+          )}
         </View>
         {!inChat && item.context?.trim() ? <Text testID={`answer-context-${item.id}`} selectable variant="subhead" tone="muted">{item.context.trim()}</Text> : null}
         {inPlace ? (
@@ -73,7 +84,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
         <RevisionLines item={item} />
         <ReplyStatusLines item={item} />
       </View>
-      {inPlace ? <AnswerForm item={item} /> : <CardActions item={item} onOpen={openInFull} />}
+      {body}
     </RowTouch>
   );
 }
@@ -288,6 +299,8 @@ const styles = StyleSheet.create({
   kind: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   titleRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10 },
   time: { fontVariant: ['tabular-nums'] },
+  meta: { alignItems: 'flex-end', gap: 2 },
+  stackedMeta: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   link: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, minHeight: 24 },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14, paddingBottom: 14 },
   button: { flexGrow: 1 },

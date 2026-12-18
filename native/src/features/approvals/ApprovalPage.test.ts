@@ -37,6 +37,7 @@ vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
 vi.mock('./ReplyVoice', () => ({ useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useRecordingQuestion: () => null, useReplyOpening: () => undefined }));
 vi.mock('./VoiceReply', () => ({ VoiceReplyBar: () => null }));
 vi.mock('./SummaryTab', () => ({}));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: phone.undoing, undo: () => { phone.undone += 1; } }) }));
 

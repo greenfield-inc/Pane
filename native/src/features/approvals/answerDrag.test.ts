@@ -60,6 +60,7 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: () => void did.p
 vi.mock('./sessionApprovalRows', () => ({ sessionApprovalRows: () => tabRows }));
 vi.mock('./useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
 vi.mock('./SummaryTab', () => ({}));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: false, send: () => void did.push('sent'), sendPicks: (picks: string[]) => void did.push(`sent ${picks.join()}`), undo: () => void did.push('undone') }) }));
 

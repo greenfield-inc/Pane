@@ -69,6 +69,7 @@ vi.mock('./ApprovalPage', () => ({
     return null;
   },
 }));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
 vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
 vi.mock('./ApprovalNav', async () => {
   const View = await Shown();
