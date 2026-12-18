@@ -18,8 +18,8 @@ import { approvalMark } from './heldRows';
 type Voice = ReturnType<typeof useVoiceDictation>;
 /** `at`: the question on screen when the recording started, so a way back lands on it. */
 interface Target { card: string; box: ReplyBoxName; at: number; landing: Landing }
-/** Where the round button of the box's recording row sits on screen, so the floating one takes its place. */
-export interface Anchor { x: number; y: number; width: number; height: number }
+/** Where an answer box's round button sits on screen, so the floating one takes its place, and the box's top edge, which another recording's button rises above. */
+export interface Anchor { x: number; y: number; width: number; height: number; boxTop?: number }
 
 interface ReplyVoice {
   voice: Voice;
@@ -96,7 +96,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   }));
   const [setAnchor] = useState(() => (name: string, anchor: Anchor) => setAnchors(before => {
     const last = before.get(name);
-    return last && last.x === anchor.x && last.y === anchor.y && last.width === anchor.width && last.height === anchor.height ? before : new Map(before).set(name, anchor);
+    return last && last.x === anchor.x && last.y === anchor.y && last.width === anchor.width && last.height === anchor.height && last.boxTop === anchor.boxTop ? before : new Map(before).set(name, anchor);
   }));
   // A reply is dictated while its approval and files are read in silence, so only the 15-minute limit ends it on its own.
   const voice = useVoiceDictation((words, send) => {
@@ -311,6 +311,8 @@ export function useRecordingAnchor(card: string, box: ReplyBoxName): (anchor: An
  */
 export function useReplyRecording(): {
   card: string; title: string; itemId: string | null; phase: Voice['phase']; since: number; docked: boolean; raised: boolean; anchor: Anchor | null;
+  /** The round button of another answer box on screen, which this one rises above. */
+  over: Anchor | null;
   press: () => void; back: () => boolean; stop: () => void; discard: () => void;
 } | null {
   const { voice, target, onScreen, bars, anchors, holds, exits, dockPress, openReply, finishAway } = useVoiceContext();
@@ -319,6 +321,7 @@ export function useReplyRecording(): {
   const item = itemOf(target.card);
   const name = nameOf(target);
   const docked = onScreen.has(name);
+  const other = [...onScreen.keys()].find(key => key !== name);
   return {
     card: target.card,
     title: item?.title ?? 'the approval',
@@ -326,7 +329,8 @@ export function useReplyRecording(): {
     phase: voice.phase,
     since: voice.startedAt,
     docked,
-    raised: bars > 0 || [...onScreen.keys()].some(other => other !== name),
+    raised: bars > 0 || other !== undefined,
+    over: other === undefined ? null : anchors.get(other) ?? null,
     anchor: anchors.get(name) ?? null,
     press: () => dockPress.get(name)?.(),
     back: () => {

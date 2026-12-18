@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOutDown } from 'react-native-reanimated';
 
 import { boxText } from '@shared/approvalReply';
@@ -39,8 +39,16 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const voice = useReplyVoice(reply.card, target.box, target.at);
   const setAnchor = useRecordingAnchor(reply.card, target.box);
   const knob = useRef<View>(null);
-  // Where the round button goes: the floating one sits there while this box records, and stays there when the box leaves.
-  const measureKnob = () => knob.current?.measureInWindow((x, y, width, height) => { if (width > 0) setAnchor({ x, y, width, height }); });
+  const box = useRef<View>(null);
+  // Where the round button is: the floating one sits there while this box records and stays there when the box
+  // leaves, or rises above it while another box's recording goes on. Measured again as the keyboard moves the box.
+  const measureKnob = () => box.current?.measureInWindow((_left, boxTop) => knob.current?.measureInWindow((x, y, width, height) => { if (width > 0) setAnchor({ x, y, width, height, boxTop }); }));
+  const remeasure = useEffectEvent(measureKnob);
+  useEffect(() => {
+    const shown = Keyboard.addListener('keyboardDidShow', () => remeasure());
+    const hidden = Keyboard.addListener('keyboardDidHide', () => remeasure());
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
   const sheets = useDictationSheets();
   const autocorrect = useAutocorrectInputProps();
   const uploads = useReplyUploads(reply.card, item.source.paneId);
@@ -64,7 +72,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   return (
     // It fades in and slides away around its round button, which floats over it and stays put. The fade
     // moves nothing, so the button's spot measures true from the first frame.
-    <Animated.View entering={FadeIn.duration(COMPOSER_MOTION_MS)} exiting={FadeOutDown.duration(COMPOSER_MOTION_MS)} testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
+    <Animated.View ref={box} entering={FadeIn.duration(COMPOSER_MOTION_MS)} exiting={FadeOutDown.duration(COMPOSER_MOTION_MS)} onLayout={measureKnob} testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
       <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
         <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target.at)}</Text>
         <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={close} style={styles.chipClose}>
@@ -101,7 +109,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
           : <DictationMic testID="answer-mic" variant="chat" voice={voice} blocked={false} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
         {/* While it records, the round button is the floating one (FloatingRecording), drawn over this slot. */}
         {dictating ? <View ref={knob} onLayout={measureKnob} testID="answer-knob-slot" style={styles.target} /> : (
-          <Pressable testID="answer-use" accessibilityRole="button" accessibilityLabel="Use this answer" accessibilityHint="Keeps it on the approval. Nothing is sent yet." accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={keep}
+          <Pressable ref={knob} onLayout={measureKnob} testID="answer-use" accessibilityRole="button" accessibilityLabel="Use this answer" accessibilityHint="Keeps it on the approval. Nothing is sent yet." accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={keep}
             android_ripple={{ ...ripple, foreground: true }} style={({ pressed }) => [styles.target, { opacity: ready ? pressedOpacity(pressed) : 0.5 }]}>
             <View style={[styles.send, { backgroundColor: chat.primary }]}><Icon ios="checkmark" android="check" size={16} color={chat.onPrimary} /></View>
           </Pressable>

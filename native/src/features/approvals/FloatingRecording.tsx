@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -38,14 +38,25 @@ export function FloatingRecording() {
   // The menu acts on the recording as it is when an action is picked, never as it was when it opened.
   const latest = useRef<Recording | null>(shown);
   useEffect(() => { latest.current = shown; });
+  // The keyboard's top edge while it is up: the button stays above it.
+  const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
+  useEffect(() => {
+    const shownKeys = Keyboard.addListener('keyboardDidShow', event => setKeyboardTop(event.endCoordinates.screenY));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardTop(null));
+    return () => { shownKeys.remove(); hidden.remove(); };
+  }, []);
   if (!shown) return null;
   // Where the box has it, while that is on screen (a rotation or a fold can move it off); else the corner.
   const anchor: Anchor | null = shown.anchor && shown.anchor.x >= 0 && shown.anchor.y >= 0 && shown.anchor.x + shown.anchor.width <= window.width && shown.anchor.y + shown.anchor.height <= window.height ? shown.anchor : null;
   // In its box it waits for the box's spot, so it appears there and nowhere else.
   if (shown.docked && !anchor) return null;
   const lift = shown.raised && !shown.docked ? RAISE : 0;
-  const place = anchor
-    ? { left: anchor.x - origin.x, top: anchor.y - origin.y - lift }
+  // Over another answer box it sits just above that box's top edge, in line with its corner, wherever the keyboard put the box.
+  const over = !shown.docked && shown.over ? shown.over : null;
+  const place = over
+    ? { left: over.x - origin.x, top: (over.boxTop === undefined ? over.y - RAISE : over.boxTop - KNOB_TARGET - 8) - origin.y }
+    : anchor
+    ? { left: anchor.x - origin.x, top: Math.min(anchor.y - lift, keyboardTop === null ? Infinity : keyboardTop - KNOB_TARGET - 8) - origin.y }
     : { right: 12 + insets.right, bottom: 12 + Math.max(insets.bottom, 8) + lift };
   const back = () => {
     const now = latest.current;
