@@ -146,11 +146,16 @@ export interface AnswerTarget {
   byVoice?: boolean;
 }
 
+/** The draft box that holds the message an approval is closed with. */
+export const CLOSE_BOX = 'close';
+
 /**
- * What the composer's chip says it is answering: "Replying · Ship the checkout?", and on a card that
- * asks several questions, the one `at` is on: "Replying · 2 of 3 · Ship the checkout?".
+ * What the composer's chip says it is doing: "Replying · Ship the checkout?", and on a card that
+ * asks several questions, the one `at` is on: "Replying · 2 of 3 · Ship the checkout?". A close's
+ * message (`box` is the close box) says "Closing · Ship the checkout?".
  */
-export function targetLabel(item: NotifyItem, at?: number): string {
+export function targetLabel(item: NotifyItem, at?: number, box: ReplyBoxName = 'reply'): string {
+  if (box === CLOSE_BOX) return `Closing · ${item.title}`;
   const count = item.questions?.length ?? 0;
   const which = at !== undefined && count > 1 ? ` · ${at + 1} of ${count}` : '';
   return `${item.ui === 'ask' ? 'Answering' : 'Replying'}${which} · ${item.title}`;

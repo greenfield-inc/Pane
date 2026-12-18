@@ -19,6 +19,8 @@ const phone = vi.hoisted(() => ({
   seen: [] as string[],
   /** The Session whose files were last asked for. */
   filesOf: undefined as string | undefined,
+  /** The route's params: `panelId` is the tab open beside the approval. */
+  params: {} as { panelId?: string },
 }));
 /** A view that says when it comes and goes. */
 const Shown = vi.hoisted(() => async () => {
@@ -40,7 +42,7 @@ vi.mock('react-native', async () => ({
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }) }));
 vi.mock('expo-clipboard', () => ({}));
-vi.mock('expo-router', () => ({ router: {}, Stack: { Screen: () => null }, useIsFocused: () => true, useLocalSearchParams: () => ({}), useNavigation: () => ({ setParams: () => undefined }) }));
+vi.mock('expo-router', () => ({ router: {}, Stack: { Screen: () => null }, useIsFocused: () => true, useLocalSearchParams: () => phone.params, useNavigation: () => ({ setParams: () => undefined }) }));
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' }, client: { onEvent: () => () => undefined } }), useReadOnlyHost: () => false,
   useInvokeQuery: (channel: string) => ({ data: channel === 'panels:list' ? [chat] : undefined }),
@@ -67,8 +69,12 @@ vi.mock('./ApprovalPage', () => ({
     return null;
   },
 }));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
 vi.mock('./ReplyVoice', () => ({ useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
-vi.mock('./ApprovalNav', () => ({ ApprovalNav: () => null, ApprovalStrip: () => null, NavButton: () => null }));
+vi.mock('./ApprovalNav', async () => {
+  const View = await Shown();
+  return { ApprovalNav: ({ children }: { children?: ReactNode }) => children, ApprovalStrip: () => null, NavButton: ({ testID }: { testID: string }) => createElement(View, { testID }) };
+});
 // The deck draws the card the route names; its motion runs on the UI thread, which isn't here.
 vi.mock('./ApprovalDeck', () => ({
   ApprovalDeck: ({ routeId, renderCard }: { routeId: string; renderCard: (key: string) => ReactNode }) => renderCard(routeId),
@@ -91,7 +97,7 @@ vi.mock('@/features/composer/useComposerDraft', () => ({ useComposerDraft: () =>
 vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
 // Nothing below is drawn or asked here.
 vi.mock('@/features/home/HomeNotes', () => ({ Empty: () => null }));
-vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({}) }));
+vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({ archiving: { hidden: new Set() } }) }));
 vi.mock('@/features/home/useHomeData', () => ({ useHomeFeeds: () => ({ feeds: [], notice: null, retry: () => undefined }) }));
 vi.mock('@/features/hosts/ConnectionStatus', () => ({ ConnectionBar: () => null, Dimmed: () => null }));
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: true, presence: 'live' }) }));
@@ -175,7 +181,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   open = true;
   phone.shown.clear();
-  Object.assign(phone, { wide: false, items: [asked()], session: undefined, pages: 0, beside: undefined, seen: [], filesOf: undefined });
+  Object.assign(phone, { wide: false, items: [asked()], session: undefined, pages: 0, beside: undefined, seen: [], filesOf: undefined, params: {} });
 });
 afterEach(async () => {
   open = false;
@@ -233,4 +239,24 @@ describe('the Pane that asked', () => {
     await change({ wide: true });
     expect(new Set(phone.seen)).toEqual(new Set(['ready p1', 'viewed p1', 'opened p1', 'alerts p1']));
   });
+});
+
+it('offers a trash button in the top bar for a waiting approval, at a phone’s width and beside the Pane’s tabs alike', async () => {
+  await openApproval();
+  expect(phone.shown.has('approval-dismiss')).toBe(true);
+  await change({ wide: true });
+  expect([phone.shown.has('tabs'), phone.shown.has('approval-dismiss')]).toEqual([true, true]);
+  // Answered, there is nothing left to dismiss.
+  await change({ items: [asked({ state: 'answered' })] });
+  expect(phone.shown.has('approval-dismiss')).toBe(false);
+});
+
+it('hides the trash while another of the Pane’s tabs is open in the approval’s place', async () => {
+  phone.wide = true;
+  phone.params = { panelId: 'c1' };
+  await openApproval();
+  expect([phone.shown.has('tabs'), phone.shown.has('approval-dismiss')]).toEqual([true, false]);
+  phone.params = { panelId: 'approval' };
+  await change({});
+  expect(phone.shown.has('approval-dismiss')).toBe(true);
 });

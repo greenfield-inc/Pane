@@ -17,6 +17,8 @@ vi.mock('@legendapp/list/react-native', () => ({ LegendList: ({ data, renderItem
 vi.mock('expo-haptics', () => ({}));
 vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
+// Nothing is held for Undo here.
+vi.mock('@/features/approvals/ArchiveUndo', () => ({ useUnheldNotify: <T>(state: T) => state, ArchiveUndoBar: () => null }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {}, machine: ['blue'] }) }));
 vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, pressedOpacity: () => 1 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
@@ -58,6 +60,7 @@ vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: () => void did.p
 vi.mock('./sessionApprovalRows', () => ({ sessionApprovalRows: () => tabRows }));
 vi.mock('./useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
 vi.mock('./SummaryTab', () => ({}));
+vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
 vi.mock('./useSendAnswer', () => ({ useSendAnswer: () => ({ busy: false, undoing: false, send: () => void did.push('sent'), sendPicks: (picks: string[]) => void did.push(`sent ${picks.join()}`), undo: () => void did.push('undone') }) }));
 

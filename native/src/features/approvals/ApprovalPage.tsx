@@ -28,6 +28,8 @@ import { openApprovalLink } from './approvalLinks';
 import { activityLines, approvalFrom } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
+import { CLOSE_BOX } from './answerInPlace';
+import { CloseWithMessage, useClosing } from './CloseWithMessage';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
@@ -79,6 +81,10 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const typing = useAnswering([item]);
   // On Questions a recording always shows in the reply box, wherever it was started.
   const recorded = live ? { item, target: { itemId: item.id, at: recordingAt ?? 0, box: live }, done: () => setTarget(null) } : null;
+  // Its trash's Close with a message: the close's composer, then Close with message, in place of the answer's.
+  const closing = useClosing(item, 'page');
+  // The Explainer has no footer: the close's message is written on Questions.
+  if (closing && part === 'explainer') setPart('questions');
   // As on the Session's tab: an open question's words stay in the reply box, held.
   useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
@@ -101,7 +107,7 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   // box shows only on the question it started on, or one whose reply row was tapped; on another, its
   // button floats, a way back to it.
   const onOther = live !== null && at !== recordingAt;
-  const answering = part !== 'questions' ? null : onOther ? (typing?.target.at === at ? typing : null) : (recorded ?? typing);
+  const answering = closing ? (typing?.target.box === CLOSE_BOX ? typing : null) : part !== 'questions' ? null : onOther ? (typing?.target.at === at ? typing : null) : (recorded ?? typing);
   const explainer = summaryItemId(item);
   const shownItem = asSent && item.asSent ? { ...item, title: item.asSent.title, context: item.asSent.context } : item;
   const refresh = () => {
@@ -175,7 +181,8 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
   const reading = steps && isWithAgent(item) && !names.some(question => question.answered);
   let footer: ReactNode = null;
-  if (part === 'questions') {
+  if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;
+  else if (part === 'questions') {
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
     else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
@@ -249,4 +256,5 @@ const styles = StyleSheet.create({
   form: { paddingHorizontal: 16, paddingTop: 14, gap: 10 },
   page: { paddingTop: 12 },
   composer: { paddingHorizontal: 12, paddingVertical: 8 },
+  closing: { paddingHorizontal: 16, paddingVertical: 8 },
 });

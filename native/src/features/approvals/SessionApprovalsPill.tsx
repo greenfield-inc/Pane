@@ -6,6 +6,7 @@ import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, Text } from '@/ui';
 
+import { useUnheldNotify } from './ArchiveUndo';
 import type { QnTarget } from './sessionApprovals';
 import { sessionApprovalsLabel, sessionApprovalToOpen, sessionPillShowsLabel, sessionWaitingApprovals } from './sessionApprovals';
 import { useSessionTodoScope } from './useSessionTodoScope';
@@ -37,13 +38,13 @@ export function SessionApprovalsPill({ sessionId, barWidth }: { sessionId: strin
   const theme = useTheme();
   const { colors } = theme;
   const { fontScale } = useWindowDimensions();
-  const shared = useNotifyShared();
+  const shared = useUnheldNotify(useNotifyShared().data);
   const todos = useSessionTodoScope(sessionId);
-  const count = sessionWaitingApprovals(shared.data, sessionId, todos).length;
+  const count = sessionWaitingApprovals(shared, sessionId, todos).length;
   if (count === 0) return null;
   const labelled = sessionPillShowsLabel({ barWidth, textScale: Math.min(theme.uiScale * fontScale, MAX_TEXT_SCALE) });
   const open = () => {
-    const id = sessionApprovalToOpen(shared.data, sessionId, todos);
+    const id = sessionApprovalToOpen(shared, sessionId, todos);
     if (id) openSessionApproval(sessionId, { id, list: 'waiting' });
   };
   return (

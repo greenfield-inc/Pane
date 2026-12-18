@@ -20,7 +20,7 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
-import { targetLabel, type AnswerTarget } from './answerInPlace';
+import { CLOSE_BOX, targetLabel, type AnswerTarget } from './answerInPlace';
 import { COMPOSER_MOTION_MS, KNOB_TARGET } from './FloatingRecording';
 import { useReplyUploads } from './ReplyUploads';
 import { useRecordingAnchor, useRecordingDock, useReplyVoice } from './ReplyVoice';
@@ -62,6 +62,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const receipts = uploads.receipts.filter(receipt => receipt.target?.box === target.box);
   const [attaching, setAttaching] = useState(false);
   const dictating = voice.phase !== 'idle';
+  const closing = target.box === CLOSE_BOX;
   const recording = voice.phase === 'listening';
   const ready = dictating || receipts.length > 0 || Boolean(text.trim());
   // Closing ends a recording and keeps its words, and a file on its way still lands on the card.
@@ -81,7 +82,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
     // moves nothing, so the button's spot measures true from the first frame.
     <Animated.View ref={box} entering={FadeIn.duration(COMPOSER_MOTION_MS)} exiting={FadeOutDown.duration(COMPOSER_MOTION_MS)} onLayout={measureKnob} testID="answer-composer" style={[styles.composer, { backgroundColor: chat.card, borderColor: chat.border }]}>
       <View style={[styles.chip, { backgroundColor: withAlpha(colors.accent, 0.12) }]}>
-        <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target.at)}</Text>
+        <Text testID="answer-target" variant="callout" tone="accent" numberOfLines={1} maxScale={1.5} style={styles.chipText}>{targetLabel(item, target.at, target.box)}</Text>
         <Pressable testID="answer-cancel" accessibilityRole="button" accessibilityLabel="Stop answering" hitSlop={{ top: 8, bottom: 8, right: 8 }} onPress={close} style={styles.chipClose}>
           <Icon ios="xmark" android="close" size={13} color={colors.accentText} />
         </Pressable>
@@ -90,8 +91,8 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
       <TextInput
         {...autocorrect}
         testID="answer-input"
-        accessibilityLabel="Your answer"
-        placeholder="Your answer"
+        accessibilityLabel={closing ? 'Your message' : 'Your answer'}
+        placeholder={closing ? `Your message to ${item.source.agent}` : 'Your answer'}
         placeholderTextColor={chat.mutedForeground}
         selectionColor={colors.accent}
         value={dictating ? dictationPreview(text, voice.preview) : text}
@@ -116,7 +117,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
           : <DictationMic testID="answer-mic" variant="chat" voice={voice} blocked={false} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
         {/* While it records, the round button is the floating one (FloatingRecording), drawn over this slot. */}
         {dictating ? <View ref={knob} onLayout={measureKnob} testID="answer-knob-slot" style={styles.target} /> : (
-          <Pressable ref={knob} onLayout={measureKnob} testID="answer-use" accessibilityRole="button" accessibilityLabel="Use this answer" accessibilityHint="Keeps it on the approval. Nothing is sent yet." accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={keep}
+          <Pressable ref={knob} onLayout={measureKnob} testID="answer-use" accessibilityRole="button" accessibilityLabel={closing ? 'Use this message' : 'Use this answer'} accessibilityHint="Keeps it on the approval. Nothing is sent yet." accessibilityState={{ disabled: !ready }} disabled={!ready} onPress={keep}
             android_ripple={{ ...ripple, foreground: true }} style={({ pressed }) => [styles.target, { opacity: ready ? pressedOpacity(pressed) : 0.5 }]}>
             <View style={[styles.send, { backgroundColor: chat.primary }]}><Icon ios="checkmark" android="check" size={16} color={chat.onPrimary} /></View>
           </Pressable>

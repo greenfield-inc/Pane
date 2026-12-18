@@ -1,8 +1,14 @@
+import type { NotifySharedState } from '@shared/types/notify';
+
+import { dismissToast, showToast } from '@/ui/toast';
+
 /** A swiped approval: its row's key (what the list hides), its question's id (what is closed) and title. */
 export interface HeldArchive {
   key: string;
   id: string;
   title: string;
+  /** Dismissed from its own screen: the app's toast offers its Undo, so a list's Undo bar leaves it out. */
+  toast?: boolean;
 }
 
 interface ArchiveHoldState {
@@ -15,6 +21,9 @@ interface ArchiveHoldState {
 }
 
 const ARCHIVE_HOLD_MS = 5_000;
+
+/** The Approvals row key of question `id` on machine `machineKey`, as `buildAllMachinesList` keys its rows. */
+export const questionRowKey = (machineKey: string, id: string): string => `${machineKey}:question:${id}`;
 
 /**
  * Holds swiped approvals on the phone for `delayMs` before closing them, so Undo can cancel. Another
@@ -85,4 +94,30 @@ export function archivedLine(held: readonly HeldArchive[]): string {
 /** The line under a row whose close was refused, on Home and on History: "Not archived: <reason>". */
 export function notArchivedLine(reason: string): string {
   return reason ? `Not archived: ${reason}` : 'Not archived.';
+}
+
+/**
+ * Dismisses the approval on screen (its trash button): held for Undo as a swiped row is, with the
+ * app's one toast offering Undo for as long as the hold lasts. The toast goes once the hold ends,
+ * by Undo anywhere or by the close going out.
+ */
+export function dismissWithUndo(hold: Pick<ReturnType<typeof createArchiveHold>, 'archive' | 'undo' | 'subscribe' | 'snapshot'>, machineKey: string, item: { id: string; title: string }): void {
+  const entry: HeldArchive = { key: questionRowKey(machineKey, item.id), id: item.id, title: item.title, toast: true };
+  hold.archive(entry);
+  const toast = showToast({
+    message: `Dismissed ${entry.title}`,
+    duration: ARCHIVE_HOLD_MS,
+    action: { label: 'Undo', onPress: () => hold.undo() },
+  });
+  const stop = hold.subscribe(() => {
+    if (hold.snapshot().held.includes(entry)) return;
+    dismissToast(toast);
+    stop();
+  });
+}
+
+/** This machine's Approvals snapshot without the questions held for Undo, as its lists and counts show it. */
+export function withoutHeld(state: NotifySharedState | undefined, hidden: ReadonlySet<string>, machineKey: string): NotifySharedState | undefined {
+  if (!state || hidden.size === 0) return state;
+  return { ...state, items: state.items.filter(item => !hidden.has(questionRowKey(machineKey, item.id))) };
 }

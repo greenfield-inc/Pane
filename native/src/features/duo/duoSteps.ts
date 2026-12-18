@@ -97,6 +97,11 @@ export function openApproval(state: DuoState, notifyId: string): DuoState {
   return { ...state, item, pair: false, peek: false, move: 'swap' };
 }
 
+/** The approval was dismissed: it and its files leave, and what was open before them comes back. */
+export function dismissApproval(state: DuoState, notifyId: string): DuoState {
+  return back({ ...state, history: state.history.filter(step => itemApproval(step.item) !== notifyId) });
+}
+
 /** Opens one of an approval's files: in place of the approval, or beside it when the approval is full screen. */
 export function openRef(state: DuoState, notifyId: string, file: string): DuoState {
   const item: DuoItem = { kind: 'ref', notifyId, file };

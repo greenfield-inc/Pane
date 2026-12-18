@@ -17,6 +17,7 @@ import { AnswerCard } from './AnswerCard';
 import { AnswerComposer } from './AnswerComposer';
 import { useAnswering, useRetitled, useWanted } from './Answering';
 import { targetPosition } from './answerInPlace';
+import { useUnheldNotify } from './ArchiveUndo';
 import { approvalMark } from './heldRows';
 import { sessionApprovalRows, type SessionApprovalRow } from './sessionApprovalRows';
 import { openSessionApproval } from './SessionApprovalsPill';
@@ -30,6 +31,8 @@ import { useSessionTodoScope } from './useSessionTodoScope';
  */
 export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const shared = useNotifyShared();
+  // One dismissed and held for Undo has left its list.
+  const unheld = useUnheldNotify(shared.data);
   // On the folded Duo the list runs under the status column: rows beside it step aside, the last clears its buttons.
   const folded = useFolded();
   const besideColumn = useSidebarInset();
@@ -37,7 +40,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const todos = useSessionTodoScope(sessionId);
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
-  const rows = sessionApprovalRows(shared.data, sessionId, Date.now(), todos);
+  const rows = sessionApprovalRows(unheld, sessionId, Date.now(), todos);
   const cards = rows.flatMap(row => (row.kind === 'card' ? [row.item] : []));
   const answering = useAnswering(cards);
   const wanted = useWanted(cards);
