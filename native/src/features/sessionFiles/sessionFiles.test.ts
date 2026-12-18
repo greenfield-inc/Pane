@@ -4,7 +4,7 @@ import type { NotifyItem } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
-import { approvalFile, askAbout, factsLine, fileFacts, fileKey, fileMachine, fileRows, fileWords, gridColumns, isFarLocalPage, previewsLive, shownFiles } from './sessionFiles';
+import { approvalFile, askAbout, factsLine, fileFacts, fileKey, fileMachine, fileRows, fileWords, gridColumns, isFarLocalPage, isGitHubPageRoute, previewsLive, shownFiles } from './sessionFiles';
 
 const file = (over: Partial<SessionFile>): SessionFile => ({ label: 'Plan', kind: 'page', path: '/w/plan.html', machine: 'studio', ...over });
 const item = (over: Partial<NotifyItem> = {}): NotifyItem => ({ id: 'n1', ui: 'approve', title: 'Ship?', state: 'waiting', createdAt: 5, source: { name: 'lead', agent: 'Claude', paneId: 'p1' }, ...over });
@@ -137,5 +137,22 @@ describe('which link tiles load their page before a tap', () => {
     const iconOnly = ['https://example.com/', 'https://github.com/a/b/pull/3.diff', 'https://github.com/a/b/pull/3/commits/abc.patch', 'https://github.com/a/b/releases/download/v1/app.zip', 'https://github.com.evil.example/a/b/pull/3', 'http://github.com/a/b/pull/3'];
     expect(live.filter(url => previewsLive(url, 'android'))).toEqual(live);
     expect(iconOnly.filter(url => previewsLive(url, 'android'))).toEqual([]);
+  });
+});
+
+describe('a GitHub pull request or issue page address', () => {
+  it('is exactly one owner, repository and numbered pull request or issue on github.com', () => {
+    const pages = ['https://github.com/greenfield-inc/Pane/pull/2142', 'https://github.com/a/b/pull/3/', 'https://github.com/a/b/pull/3/checks', 'https://github.com/a/b.js/issues/7?q=1#top'];
+    expect(pages.filter(isGitHubPageRoute)).toEqual(pages);
+  });
+
+  it('is nothing a browser could turn into another page', () => {
+    const others = [
+      'https://github.com/a/../pull/3', 'https://github.com/./b/pull/3', 'https://github.com/a/b/pull/3/../../releases/download/v1/x.zip',
+      'https://github.com/a%2Fb/c/pull/3', 'https://github.com/a/b\\pull/3', 'https://github.com:443/a/b/pull/3', 'https://user@github.com/a/b/pull/3',
+      'https://github.com@evil.example/a/b/pull/3', 'https://GITHUB.com/a/b/pull/3', 'https://github.com/a/b/pull/03', 'https://github.com/a/b/pull/3/files/x',
+      'https://github.com/a/b/issues/3/files', 'https://github.com/a/b/pull/3.patch', 'https://github.com/a/b', 'https://gist.github.com/a/b/pull/3',
+    ];
+    expect(others.filter(isGitHubPageRoute)).toEqual([]);
   });
 });

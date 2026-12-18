@@ -132,13 +132,34 @@ export function fileMachine(file: Pick<SessionFile, 'machine' | 'elsewhere'>, cu
   return saved.find(profile => profile.id !== current.id && name !== '' && (plain(profile.tailnetMachine ?? '') === name || plain(profile.label) === name)) ?? null;
 }
 
+/** A GitHub owner or repository name: never `.` or `..`, nothing a browser would decode or fold into another path. */
+const GITHUB_NAME = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/u;
+const PR_TABS = new Set(['files', 'commits', 'checks']);
+
+/**
+ * Whether the address is a GitHub pull request or issue page and nothing else: exactly `https://github.com`, then
+ * `/<owner>/<repo>/pull/<n>` (optionally `/files`, `/commits` or `/checks`) or `/<owner>/<repo>/issues/<n>`, with
+ * any query or anchor. Read part by part, so no `..`, `%2F`, `\`, port or login can make it another page.
+ */
+export function isGitHubPageRoute(url: string): boolean {
+  const match = /^https:\/\/github\.com(\/[^?#]*)(?:[?#].*)?$/u.exec(url);
+  if (!match) return false;
+  const parts = match[1].split('/').slice(1);
+  if (parts.at(-1) === '') parts.pop();
+  const [owner, repo, kind, number, tab, ...rest] = parts;
+  if (owner === undefined || repo === undefined || !GITHUB_NAME.test(owner) || !GITHUB_NAME.test(repo)) return false;
+  if (!/^[1-9]\d*$/u.test(number ?? '') || rest.length > 0) return false;
+  if (kind === 'pull') return tab === undefined || PR_TABS.has(tab);
+  return kind === 'issues' && tab === undefined;
+}
+
 /**
  * Whether a link's tile may load the page by itself. Android's web view saves anything that answers as a download
  * to the phone's Downloads, with the person's cookies, so there only GitHub pull request and issue pages, which are
  * always web pages, load before a tap. Every other link keeps its icon until it is opened.
  */
 export function previewsLive(url: string, os: string): boolean {
-  return os !== 'android' || /^https:\/\/github\.com\/[^/?#]+\/[^/?#]+\/(?:pull|issues)\/\d+(?:\/(?:files|commits|checks))?\/?(?:[?#].*)?$/u.test(url);
+  return os !== 'android' || isGitHubPageRoute(url);
 }
 
 /** An address that only means something on the computer it was written on, when that isn't the one the phone is on. */

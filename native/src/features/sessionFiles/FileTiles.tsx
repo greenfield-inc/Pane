@@ -12,7 +12,7 @@ import type { IconProps } from '@/ui/Icon';
 import { WebView } from '@/ui/WebView';
 
 import { useFilePreview } from './hooks';
-import { factsLine, fileFacts, fileIcon, isFarLocalPage, previewsLive, type FileFacts } from './sessionFiles';
+import { factsLine, fileFacts, fileIcon, isFarLocalPage, isGitHubPageRoute, previewsLive, type FileFacts } from './sessionFiles';
 
 type Glyph = Pick<IconProps, 'ios' | 'android'>;
 
@@ -55,59 +55,80 @@ const PAGE_HEIGHT = 844;
 /** How often a tile checks whether it is on screen, and how long it stays live after it leaves. */
 const LOOK_MS = 400;
 const LEAVE_MS = 2_000;
+/** At most this many pages are live at once, across every grid: a tile past it keeps its icon until one is let go. */
+const LIVE_MAX = 4;
+const livePages = new Set<object>();
 
 /**
- * Whether the view is on screen, or left it less than `LEAVE_MS` ago. Pages load only in tiles on screen, so the
- * live ones are those a person can see, and a page that scrolls away is let go.
+ * Whether the tile's page may be live: it wants one, it is on screen or left it less than `LEAVE_MS` ago, and it
+ * holds one of the `LIVE_MAX` places. A page that scrolls away is let go and its place passes to another tile.
  */
-function useOnScreen() {
+function useLivePage(wants: boolean) {
   const ref = useRef<View>(null);
-  const [shown, setShown] = useState(false);
+  const [place] = useState(() => ({}));
+  const [live, setLive] = useState(false);
   const { width, height } = useWindowDimensions();
   useEffect(() => {
+    if (!wants) return undefined;
     let lastSeen = 0;
     const look = () => ref.current?.measureInWindow((x, y, w, h) => {
       const now = Date.now();
       if (w > 0 && x < width && x + w > 0 && y < height && y + h > 0) lastSeen = now;
-      setShown(lastSeen > 0 && now - lastSeen < LEAVE_MS);
+      if (lastSeen > 0 && now - lastSeen < LEAVE_MS && (livePages.has(place) || livePages.size < LIVE_MAX)) livePages.add(place);
+      else livePages.delete(place);
+      setLive(livePages.has(place));
     });
     look();
     const timer = setInterval(look, LOOK_MS);
-    return () => clearInterval(timer);
-  }, [width, height]);
-  return { ref, shown };
+    return () => {
+      clearInterval(timer);
+      livePages.delete(place);
+      setLive(false);
+    };
+  }, [wants, width, height, place]);
+  return { ref, live };
 }
 
 /** Only the page's own addresses load in a tile: nothing it does opens another app. */
 const stayInTile = ({ url }: { url: string }) => /^(?:https?|about|data|blob):/iu.test(url);
+/**
+ * On Android a tile's page runs no script and goes nowhere but a GitHub pull request or issue page, so nothing in it
+ * can start a download. (The library lets a navigation through when the app is too busy to answer in time; with
+ * scripts off, a server redirect is the only navigation left.)
+ */
+const stayOnGitHubPage = ({ url }: { url: string }) => isGitHubPageRoute(url);
+const ANDROID = Platform.OS === 'android';
 
 /**
  * A web page or pull request's top: the page itself, loaded as the viewer loads it and shrunk, once its tile has
  * been on screen. Its icon until the page has drawn, and for good when it can't load, as a private GitHub page
  * signed out answers 404. The viewer's web views share one cookie store, so a page signed in there is here too.
- * A page that scrolls away is let go, and draws again from its icon when it comes back.
+ * A page that scrolls away is let go, and draws again from its icon when it comes back. At most `LIVE_MAX` are live.
  */
 function PagePicture({ file, iconSize }: { file: SessionFile; iconSize: number }) {
   const { colors } = useTheme();
   const url = file.url ?? '';
   const page = browserPage(isFarLocalPage(file) || !previewsLive(url, Platform.OS) ? '' : url, usePorts(), 'autopilot');
   const src = page.kind === 'web' ? page.src : null;
-  const { ref, shown } = useOnScreen();
+  const { ref, live } = useLivePage(src !== null);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   // Kept by address, so another link in the same place starts again from its icon.
   const [load, setLoad] = useState<{ src: string; state: 'drawn' | 'failed' } | null>(null);
+  // A drawn page that was let go loads again from its icon; a failed one stays failed.
+  if (!live && load?.state === 'drawn') setLoad(null);
   const state = load && load.src === src ? load.state : 'loading';
   const scale = box ? box.width / PAGE_WIDTH : 0;
   return (
     <View ref={ref} style={[StyleSheet.absoluteFill, styles.center]} onLayout={({ nativeEvent: { layout } }) => setBox(box?.width === layout.width && box.height === layout.height ? box : { width: layout.width, height: layout.height })}>
       {state === 'drawn' ? null : <Icon {...fileIcon(file)} size={iconSize} color={colors.textSecondary} />}
-      {shown && box && src && state !== 'failed' ? (
+      {live && box && src && state !== 'failed' ? (
         <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants" style={[StyleSheet.absoluteFill, { opacity: state === 'drawn' ? 1 : 0 }]}>
           <WebView
             key={src}
             source={{ uri: src }}
             originWhitelist={['*']}
-            onShouldStartLoadWithRequest={stayInTile}
+            onShouldStartLoadWithRequest={ANDROID ? stayOnGitHubPage : stayInTile}
+            javaScriptEnabled={!ANDROID}
             setSupportMultipleWindows={false}
             scrollEnabled={false}
             mediaPlaybackRequiresUserAction
