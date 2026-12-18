@@ -42,7 +42,9 @@ export function pageQuestions(item: NotifyItem, reply: ApprovalReply): { placed:
 }
 
 /** One question at a time: bars for how far along it is, its options, and the card's one reply box. */
-export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: { item: NotifyItem; reply: ApprovalReply; uploads: ReturnType<typeof useReplyUploads>; at: number; busy: boolean; beside: boolean; onAt: (at: number) => void }) {
+export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt, closing = false }: { item: NotifyItem; reply: ApprovalReply; uploads: ReturnType<typeof useReplyUploads>; at: number; busy: boolean; beside: boolean; onAt: (at: number) => void;
+  /** Closing with a message: the close's composer is where words go, so the reply row and its mic step aside. */
+  closing?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
   const { target, setTarget, wanted } = useAnsweringState();
@@ -66,7 +68,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt }: 
     reply.pick(question.at, on ? '' : label);
   };
   const typed = item.ui === 'ask' && item.suggestions?.includes(reply.text) ? '' : reply.text.trim();
-  const replies = item.ui === 'ask' || takesReply(item);
+  const replies = !closing && (item.ui === 'ask' || takesReply(item));
   return (
     <View>
       {several ? (
