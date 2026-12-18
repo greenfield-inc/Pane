@@ -28,3 +28,17 @@ export function liftHeight({ height, state, reportedHidden }: { height: number; 
   if (reportedHidden && state !== OPENING && state !== CLOSING) return 0;
   return Math.max(0, height);
 }
+
+/**
+ * How much of the window's bottom a keyboard frame covers, from where its top edge is as well as from
+ * its height: the unfolded iPhone Duo's split keyboard has been seen to lift a screen while the
+ * frame-by-frame height read 0. A top edge of 0 says nothing (iOS reports one under Prefer Cross-Fade
+ * Transitions), and a keyboard never covers the whole window: either value is left out then. The result
+ * is at least 1, so a keyboard that is up always reads as up.
+ */
+export function keyboardCover(frame: { height: number; screenY: number } | undefined, windowHeight: number): number {
+  if (!frame) return 1;
+  const usable = (value: number) => (value > 0 && value < windowHeight ? value : 0);
+  const fromTop = frame.screenY > 0 ? usable(windowHeight - frame.screenY) : 0;
+  return Math.max(1, usable(frame.height), fromTop);
+}

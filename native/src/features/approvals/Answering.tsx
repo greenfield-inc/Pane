@@ -44,6 +44,11 @@ export function useAnsweringState(): Answering {
   return value;
 }
 
+/** What is being typed into, or null when nothing is (or there is no AnsweringProvider above). */
+export function useAnswerTarget(): AnswerTarget | null {
+  return use(Context)?.target ?? null;
+}
+
 /** The question to bring into view, while its approval is one of `items` and still waits. */
 export function useWanted(items: readonly NotifyItem[]): { item: NotifyItem; at: number; tap: number } | null {
   const wanted = use(Context)?.wanted;

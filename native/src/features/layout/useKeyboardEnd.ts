@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
 import { AppState, Dimensions, Keyboard, type KeyboardMetrics } from 'react-native';
 
-/**
- * How much of the window's bottom a keyboard frame covers. Taken from where the keyboard's top edge
- * is, as well as from its height: the unfolded iPhone Duo's split keyboard has been seen to lift a
- * screen while the frame-by-frame height read 0.
- */
+import { keyboardCover } from '@/ui/keyboardLift';
+
 function covered(frame: KeyboardMetrics | undefined): number {
-  if (!frame) return 1;
-  return Math.max(1, frame.height, Dimensions.get('window').height - frame.screenY);
+  return keyboardCover(frame, Dimensions.get('window').height);
 }
 
 /** The height the keyboard is at or on its way to, and 0 while it is down or on its way down. */

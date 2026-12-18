@@ -1,7 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { AppState, Keyboard, KeyboardAvoidingView, Platform, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState, Keyboard, LayoutAnimation, Platform, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedKeyboard, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 
 import { bottomGap, KEYBOARD_GAP, liftHeight } from './keyboardLift';
 
@@ -17,8 +19,9 @@ interface KeyboardAvoiderProps {
 /**
  * A screen that rises with the keyboard, the way each platform moves it.
  *
- * iPhone: React Native's own view. iOS announces the keyboard before it moves, so the screen and
- * the keyboard travel together.
+ * iPhone: iOS announces the keyboard before it moves, so the screen and the keyboard travel together.
+ * The height is `useKeyboardEnd`'s: it reads the keyboard's height as well as its top edge, and again
+ * once the keyboard has settled, so an announcement that places the keyboard wrongly still lifts the screen.
  *
  * Android: Android announces the keyboard only once it has stopped, so that view moves the screen
  * in one jump afterwards. Here the screen follows the keyboard's own animation frame by frame, on
@@ -33,8 +36,31 @@ export const KeyboardAvoider = Platform.OS === 'android' ? AndroidKeyboardAvoide
 /** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. Goes last in a `KeyboardAvoider`. */
 export const BottomGap = Platform.OS === 'android' ? AndroidBottomGap : IosBottomGap;
 
-function IosKeyboardAvoider({ enabled = true, children, ...view }: KeyboardAvoiderProps) {
-  return <KeyboardAvoidingView behavior="padding" enabled={enabled} {...view}>{children}</KeyboardAvoidingView>;
+/** The keyboard's own curve and length on iOS. */
+const KEYBOARD_MOTION = LayoutAnimation.create(250, LayoutAnimation.Types.keyboard, LayoutAnimation.Properties.scaleY);
+
+function IosKeyboardAvoider({ enabled = true, style, onLayout, children, ...view }: KeyboardAvoiderProps) {
+  const end = useKeyboardEnd();
+  const window = useWindowDimensions();
+  const box = useRef<View>(null);
+  // How far the screen's bottom edge sits above the window's: the keyboard covers that much less of it.
+  const [above, setAbove] = useState(0);
+  useEffect(() => {
+    // The padding moves with the keyboard, as each announcement of it is applied.
+    const move = () => LayoutAnimation.configureNext(KEYBOARD_MOTION);
+    const show = Keyboard.addListener('keyboardWillShow', move);
+    const hide = Keyboard.addListener('keyboardWillHide', move);
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  const measure = (event: LayoutChangeEvent) => {
+    box.current?.measureInWindow((_x, y, _width, height) => setAbove(Math.max(0, window.height - y - height)));
+    onLayout?.(event);
+  };
+  const lift = enabled ? Math.max(0, end - above) : 0;
+  return <View ref={box} {...view} onLayout={measure} style={[style, { paddingBottom: lift }]}>{children}</View>;
 }
 
 /**

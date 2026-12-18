@@ -1,6 +1,6 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { canClose } from '@shared/approvalReceipts';
@@ -11,6 +11,7 @@ import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { cardOf as approvalCard } from '@/features/notify/replyDrafts';
@@ -20,7 +21,8 @@ import { TerminalScreen, type OwnTab } from '@/features/terminal/TerminalScreen'
 import { useTheme } from '@/theme';
 import { BottomGap, ErrorState, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
 
-import { AnsweringProvider } from './Answering';
+import { barFitsWhileAnswering } from './answerInPlace';
+import { AnsweringProvider, useAnswerTarget } from './Answering';
 import { OnwardFooter } from './ApprovalFooter';
 import { ApprovalDeck, DeckStepTouch, useApprovalDeck } from './ApprovalDeck';
 import { usePendingApproval, useShownApproval } from './approvalDeckStore';
@@ -188,6 +190,11 @@ const orderKey = (stops: readonly ApprovalStop[]) => stops.map(stopKey).join('\n
 function ApprovalBar({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const answering = useAnswerTarget() !== null;
+  const keyboard = useKeyboardEnd();
+  const { height } = useWindowDimensions();
+  // Too short for the bar and the answer box above the keyboard (a phone on its side): the box keeps the room.
+  if (answering && keyboard > 0 && !barFitsWhileAnswering(height, keyboard, insets.top)) return null;
   return <View style={{ paddingTop: insets.top, backgroundColor: colors.background }}>{children}</View>;
 }
 
@@ -198,7 +205,9 @@ function Workspace({ workspace, bar, body }: { workspace: ApprovalWorkspace; bar
   // On the folded iPhone Duo the approval keeps the sidebar for Back, as its answer has a text box: the page and the box stop at it.
   const sidebar = useSidebarInset();
   if (workspace.kind === 'none') {
+    // Around the bar too, so it knows when the answer box is open.
     return (
+      <AnsweringProvider>
       <KeepsSidebar>
       <KeyboardAvoider testID="approval-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.background }, sidebar]}>
         {bar}
@@ -206,6 +215,7 @@ function Workspace({ workspace, bar, body }: { workspace: ApprovalWorkspace; bar
         <BottomGap />
       </KeyboardAvoider>
       </KeepsSidebar>
+      </AnsweringProvider>
     );
   }
   const leading: OwnTab = { tab: { id: 'approval', title: 'Approval', icon: { ios: 'checkmark.circle', android: 'check_circle' } }, body };
