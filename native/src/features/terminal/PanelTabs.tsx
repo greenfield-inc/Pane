@@ -73,8 +73,6 @@ export interface PanelTabsProps {
   onSelectLeading?: () => void;
   /** The side panel's full-screen button, where there is a side panel. */
   sidePanel?: { expanded: boolean; onToggle: () => void };
-  /** A trash button before the side panel's button and the +, while the open tab is an approval it dismisses. */
-  onDismiss?: () => void;
 }
 
 /**
@@ -83,9 +81,8 @@ export interface PanelTabsProps {
  * on the computer is dimmed, and a paused tab is grayed out behind a pause glyph. Ctrl+C lives on the floating controller.
  * A screen's own `leading` tabs come first, in the same style. Where two tabs show side by side, the
  * desktop's Expand button sits before the +: it fills the screen with the side panel, and shrinks it.
- * An open approval adds a trash button before both (`onDismiss`).
  */
-export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading, onSelectLeading, sidePanel, onDismiss }: PanelTabsProps) {
+export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading, onSelectLeading, sidePanel }: PanelTabsProps) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
@@ -166,27 +163,13 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
           );
         })}
       </ScrollView>
-      {onDismiss ? <Pressable
-        testID="approval-dismiss"
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss approval"
-        // Half the 8 dp gap on the side facing the next button, so the targets never overlap.
-        hitSlop={sidePanel || onAdd ? { top: 9, bottom: 9, left: 9, right: 4 } : 9}
-        onPress={() => {
-          void Haptics.selectionAsync();
-          onDismiss();
-        }}
-        style={({ pressed }) => [styles.add, { borderRadius: theme.radius.md, backgroundColor: pressed ? colors.surfacePressed : colors.card }]}
-      >
-        <Icon ios="trash" android="delete" size={16} color={colors.textSecondary} />
-      </Pressable> : null}
       {sidePanel ? <Pressable
         testID="side-panel-expand"
         accessibilityRole="button"
         accessibilityLabel={sidePanel.expanded ? 'Shrink the side panel' : 'Expand the side panel to full screen'}
         accessibilityState={{ expanded: sidePanel.expanded }}
         // Android's 48 dp tall; on the side facing the +, half the 8 dp gap, so the two targets never overlap.
-        hitSlop={{ top: 9, bottom: 9, left: onDismiss ? 4 : 9, right: onAdd ? 4 : 9 }}
+        hitSlop={onAdd ? { top: 9, bottom: 9, left: 9, right: 4 } : 9}
         onPress={() => {
           void Haptics.selectionAsync();
           sidePanel.onToggle();
@@ -210,7 +193,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         accessibilityRole="button"
         accessibilityLabel="Add tool"
         // 30 across with 9 around it: Android's 48 dp target. Beside the Expand button, half the gap on that side.
-        hitSlop={{ top: 9, bottom: 9, left: sidePanel || onDismiss ? 4 : 9, right: 9 }}
+        hitSlop={sidePanel ? { top: 9, bottom: 9, left: 4, right: 9 } : 9}
         onPress={onAdd}
         style={({ pressed }) => [
           styles.add,

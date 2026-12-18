@@ -81,10 +81,7 @@ vi.mock('./ApprovalDeck', () => ({
 vi.mock('./approvalDeckStore', () => ({ usePendingApproval: () => null, useShownApproval: (_store: unknown, routeId: string) => routeId }));
 vi.mock('@/features/terminal/PanelTabs', async () => {
   const View = await Shown();
-  return {
-    offerClose: () => undefined, TAB_TYPES: {},
-    PanelTabs: ({ onDismiss }: { onDismiss?: () => void }) => createElement(View, { testID: 'tabs' }, onDismiss ? createElement(View, { testID: 'tabs-dismiss' }) : null),
-  };
+  return { offerClose: () => undefined, TAB_TYPES: {}, PanelTabs: () => createElement(View, { testID: 'tabs' }) };
 });
 vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFilesLive: () => undefined, useSessionFiles: (id: string | undefined) => { phone.filesOf = id; return { files: [], hidden: true }; } }));
 vi.mock('@/features/sessionFiles/SessionFilesTab', () => ({ SessionFilesTab: () => null }));
@@ -241,13 +238,12 @@ describe('the Pane that asked', () => {
   });
 });
 
-it('offers one trash button for a waiting approval: in its bar on a phone, in the tabs’ strip when wide', async () => {
-  const trash = () => [phone.shown.has('approval-dismiss'), phone.shown.has('tabs-dismiss')];
+it('offers a trash button in the top bar for a waiting approval, at a phone’s width and beside the Pane’s tabs alike', async () => {
   await openApproval();
-  expect(trash()).toEqual([true, false]);
+  expect(phone.shown.has('approval-dismiss')).toBe(true);
   await change({ wide: true });
-  expect(trash()).toEqual([false, true]);
+  expect([phone.shown.has('tabs'), phone.shown.has('approval-dismiss')]).toEqual([true, true]);
   // Answered, there is nothing left to dismiss.
   await change({ items: [asked({ state: 'answered' })] });
-  expect(trash()).toEqual([false, false]);
+  expect(phone.shown.has('approval-dismiss')).toBe(false);
 });
