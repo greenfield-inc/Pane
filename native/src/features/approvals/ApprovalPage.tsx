@@ -83,6 +83,8 @@ export function ApprovalPage({ item, shared, walk, beside, onStep, onLeave, leav
   const recorded = live ? { item, target: { itemId: item.id, at: recordingAt ?? 0, box: live }, done: () => setTarget(null) } : null;
   // Its trash's Close with a message: the close's composer, then Close with message, in place of the answer's.
   const closing = useClosing(item, 'page');
+  // The Explainer has no footer: the close's message is written on Questions.
+  if (closing && part === 'explainer') setPart('questions');
   // As on the Session's tab: an open question's words stay in the reply box, held.
   useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });

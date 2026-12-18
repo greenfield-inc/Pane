@@ -27,8 +27,10 @@ interface ReplyVoice {
   target: Target | null;
   /** A recording for `place` starts now. */
   take: (place: LandingPlace, at: number) => void;
-  /** Sends a card, by its draft's key: the last one drawn when two screens show it. A card that has gone sends nothing. */
+  /** Each card's senders that are drawn, by its draft's key. */
   senders: Map<string, (() => void)[]>;
+  /** Ends the recording and, once its words are in, calls `sender`: the Send that was pressed, only while it is still drawn. */
+  finishAndSend: (sender: () => void) => void;
   /** How many approvals on screen show each card (`useHeldVoice`). */
   holds: Map<string, number>;
   /** How many answer boxes on screen dock each box's round button (`useRecordingDock`). */
@@ -78,8 +80,8 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const noted = useRef<string | null>(null);
   // "Send when I stop" is for chats and terminals: an approval goes only when its own Send is pressed.
   const markOf = (card: string) => { const item = itemOf(card); return item && approvalMark(item); };
-  /** The draft and the approval as they stood when Send was pressed on a recording; null while none waits. */
-  const pressed = useRef<{ draft: ApprovalDraft; mark?: string } | null>(null);
+  /** The draft and the approval as they stood when Send was pressed on a recording, and that Send; null while none waits. */
+  const pressed = useRef<{ draft: ApprovalDraft; mark?: string; sender: () => void } | null>(null);
   const [onScreen, setOnScreen] = useState<ReadonlyMap<string, number>>(new Map());
   const [bars, setBars] = useState(0);
   const [showBar] = useState(() => (by: 1 | -1) => setBars(before => Math.max(0, before + by)));
@@ -114,7 +116,8 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     if (!words) showToast({ message: 'Nothing was heard, so nothing was sent.', duration: UNSENT_MS });
     else if (markOf(target.card) !== asOf.mark) showToast({ message: 'This approval changed, so nothing was sent. Check it and press Send again.', duration: UNSENT_MS });
     else if (!sameDraft(before, asOf.draft) || draftOf(target.card).picks.join('\n') !== asOf.draft.picks.join('\n')) showToast({ message: 'Your answer changed, so it wasn’t sent. Check it and press Send again.', duration: UNSENT_MS });
-    else senders.get(target.card)?.at(-1)?.();
+    // Only the Send that was pressed: one that went with its form (a close started, or cancelled) sends nothing.
+    else if (senders.get(target.card)?.includes(asOf.sender)) asOf.sender();
   }, { stopsOnSilence: false });
   // Refused, thrown away, nothing heard, or this computer left: no words are coming.
   const ended = useEffectEvent(() => target?.landing.end());
@@ -145,11 +148,14 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
   const shared: Voice = {
     ...voice,
     start: (mode, confirmMs) => { pressed.current = null; noted.current = null; return voice.start(mode, confirmMs); },
-    finish: (send = false) => { if (send && target) pressed.current = { draft: draftOf(target.card), mark: markOf(target.card) }; voice.finish(send); },
+  };
+  const finishAndSend = (sender: () => void) => {
+    if (target) pressed.current = { draft: draftOf(target.card), mark: markOf(target.card), sender };
+    voice.finish(true);
   };
   return (
     <Context value={{
-      voice: shared, target, take, senders, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor, bars, showBar, dockPress, exits,
+      voice: shared, target, take, senders, finishAndSend, holds, added, opening, onScreen, anchors, showOnScreen, setAnchor, bars, showBar, dockPress, exits,
       finishAway,
       openReply: (card, at, box) => setOpening(before => ({ card, count: (before?.count ?? 0) + 1, box: box ?? added.get(card)?.box ?? 'reply', at })),
       afterWords: then => {
@@ -176,10 +182,12 @@ function useVoiceContext(): ReplyVoice {
  * there is none to wait for.
  */
 export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliver: () => void): { phase: Voice['phase']; finishAndSend: () => boolean } {
-  const { voice, target, senders } = useVoiceContext();
+  const { voice, target, senders, finishAndSend } = useVoiceContext();
   const send = useEffectEvent(deliver);
+  const own = useRef<(() => void) | null>(null);
   useEffect(() => {
     const sender = () => send();
+    own.current = sender;
     senders.set(card, [...senders.get(card) ?? [], sender]);
     return () => { senders.set(card, (senders.get(card) ?? []).filter(other => other !== sender)); };
   }, [card, senders]);
@@ -187,8 +195,8 @@ export function useCardVoice(card: string, boxes: readonly ReplyBoxName[], deliv
   return {
     phase,
     finishAndSend: () => {
-      if (phase === 'idle') return false;
-      voice.finish(true);
+      if (phase === 'idle' || !own.current) return false;
+      finishAndSend(own.current);
       return true;
     },
   };

@@ -26,7 +26,8 @@ type ClosingWhere = 'card' | 'page';
 
 const useClosingStore = create<{ closing: { id: string; where: ClosingWhere } | null }>(() => ({ closing: null }));
 
-const stopClosing = () => useClosingStore.setState({ closing: null });
+/** Ends closing `id` with a message, unless another approval's close has started since. */
+const stopClosing = (id: string) => useClosingStore.setState(state => (state.closing?.id === id ? { closing: null } : state));
 
 /**
  * The trash's two choices: Close now (the caller's, held for Undo) and Close with a message, which
@@ -82,8 +83,9 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
     if (sent.type !== 'close') return;
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     setBoxText(reply.card, CLOSE_BOX, '');
-    stopClosing();
-    setTarget(null);
+    // Another card's composer may be open by now: it stays.
+    stopClosing(item.id);
+    setTarget(current => (current?.itemId === item.id ? null : current));
   });
   const close = () => {
     const reason = boxText(draftOf(reply.card), CLOSE_BOX).trim();
@@ -93,7 +95,7 @@ export function CloseWithMessage({ item }: { item: NotifyItem }) {
   const voice = useCardVoice(reply.card, [CLOSE_BOX], close);
   const typing = target?.itemId === item.id && target.box === CLOSE_BOX;
   const cancel = () => {
-    stopClosing();
+    stopClosing(item.id);
     if (typing) setTarget(null);
   };
   return (

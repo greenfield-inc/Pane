@@ -52,8 +52,10 @@ const reply = () => useApprovalReply(item);
 
 /** The provider, a card, and the composer open on one of its boxes, each rendered again until nothing changes. */
 function mount(box = 'reply', key = reply().card) {
-  const [above, card, composer] = [react.create(), react.create(), react.create()];
+  const [above, composer] = [react.create(), react.create()];
+  let card = react.create();
   const sent = vi.fn();
+  let sends: () => void = sent;
   let open = true;
   let audioGiven = false;
   const sync = () => {
@@ -67,7 +69,7 @@ function mount(box = 'reply', key = reply().card) {
       props.value.voice.audio.onReady({ recorder: { uri: 'file:///a.m4a', prepareToRecordAsync: () => Promise.resolve(), record: () => undefined, stop: () => Promise.resolve(), getStatus: () => ({ metering: phone.level }) }, stream: { stop: () => undefined } });
     }
     return {
-      card: react.render(card, () => useCardVoice(key, [box], sent)),
+      card: react.render(card, () => useCardVoice(key, [box], sends)),
       box: open ? react.render(composer, () => { const voice = useReplyVoice(key, box, 1); useRecordingDock(key, box, () => voice.finish()); return voice; }) : null,
     };
   };
@@ -75,6 +77,8 @@ function mount(box = 'reply', key = reply().card) {
   return {
     sent,
     get now() { return sync(); },
+    /** The card's form gives way to another with its own Send, as the answer does to a close with a message. */
+    swap: (next: () => void) => { react.unmount(card); card = react.create(); sends = next; sync(); },
     /** ✓ or × closes the composer, which ends its recording and keeps the words. */
     close: () => { sync().box?.finish(); open = false; react.unmount(composer); },
     /** The composer goes from the screen with its part (Files), its approval or its Session tab; the recording carries on. */
@@ -94,6 +98,25 @@ beforeEach(() => {
     onload: (() => void) | null = null;
     readAsDataURL() { queueMicrotask(() => this.onload?.()); }
   });
+});
+
+it('sends only the Send that was pressed: when another form takes its place before the words are in, nothing is sent', async () => {
+  // Send answer, then Close with a message; or Close with message, then Cancel back to the answer.
+  for (const order of ['answer, then a close', 'a close, then back to the answer']) {
+    const card = mount();
+    card.now.box?.toggle();
+    await card.until('listening');
+    expect(card.now.card.finishAndSend(), order).toBe(true);
+    const other = vi.fn();
+    card.swap(other);
+    await card.until('idle');
+    expect([card.sent.mock.calls.length, other.mock.calls.length], order).toEqual([0, 0]);
+    // The words still land in the box they were dictated into.
+    expect(draftOf(reply().card).text, order).toBe('hello');
+    card.leave();
+    item = { ...item, id: `q-${++count}` };
+    phone.item = item;
+  }
 });
 
 it('types a dictated answer once when the check or the X closes the composer, and sends nothing', async () => {
