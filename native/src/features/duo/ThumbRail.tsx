@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -42,6 +42,7 @@ export function ThumbRail({ inset }: { inset: number }) {
   const session = useSessionThumbs(state => state.shown);
   const shared = useNotifyShared();
   const { profile } = useDaemon();
+  const { height } = useWindowDimensions();
   const go = duo.go;
   const set = (step: (state: DuoState) => DuoState) => () => go(step);
   let bottom: Thumb[] = [];
@@ -73,18 +74,26 @@ export function ThumbRail({ inset }: { inset: number }) {
     ];
   }
   const right = (inset - THUMB_CAPSULE) / 2;
+  // The bottom capsule (an approval can link many files) stops short of the top one and scrolls past that.
+  const topEnd = top.length > 0 ? STRIP_TOP_INNER + capsuleHeight(top.length) + CAPSULE_GAP : 0;
   return (
     <>
       {top.length > 0 ? <Capsule thumbs={top} style={{ right, top: STRIP_TOP_INNER }} /> : null}
-      {bottom.length > 0 ? <Capsule thumbs={bottom} style={{ right, bottom: THUMB_BOTTOM }} /> : null}
+      {bottom.length > 0 ? <Capsule thumbs={bottom} style={{ right, bottom: THUMB_BOTTOM }} maxHeight={height - THUMB_BOTTOM - topEnd} /> : null}
     </>
   );
 }
 
-function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: number; top?: number; bottom?: number } }) {
+const THUMB_SPACING = 6;
+const CAPSULE_PADDING = 4;
+const CAPSULE_GAP = 12;
+const capsuleHeight = (count: number) => count * THUMB + (count - 1) * THUMB_SPACING + 2 * CAPSULE_PADDING;
+
+function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style: { right: number; top?: number; bottom?: number }; maxHeight?: number }) {
   const { colors } = useTheme();
-  return (
-    <Glass testID="duo-thumbs" style={[styles.capsule, style, { shadowColor: colors.shadow }]}>
+  const scrolls = maxHeight !== undefined && capsuleHeight(thumbs.length) > maxHeight;
+  const buttons = (
+    <>
       {thumbs.map(thumb => (
         <Pressable key={thumb.key} testID={`duo-thumb-${thumb.key}`} accessibilityRole="button" accessibilityLabel={thumb.badge ? `${thumb.label}, ${thumb.counts}` : thumb.label}
           accessibilityState={{ selected: thumb.on }} onPress={thumb.onPress}
@@ -95,6 +104,11 @@ function Capsule({ thumbs, style }: { thumbs: readonly Thumb[]; style: { right: 
           ) : null}
         </Pressable>
       ))}
+    </>
+  );
+  return (
+    <Glass testID="duo-thumbs" style={[styles.capsule, style, scrolls ? { height: maxHeight } : null, { shadowColor: colors.shadow }]}>
+      {scrolls ? <ScrollView style={styles.scroll} contentContainerStyle={styles.scrolled} showsVerticalScrollIndicator={false}>{buttons}</ScrollView> : buttons}
     </Glass>
   );
 }
@@ -105,7 +119,10 @@ export function filled(ios: Glyph['ios']): Glyph['ios'] {
 }
 
 const styles = StyleSheet.create({
-  capsule: { position: 'absolute', width: THUMB_CAPSULE, borderRadius: THUMB_CAPSULE / 2, paddingVertical: 4, gap: 6, alignItems: 'center', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  capsule: { position: 'absolute', width: THUMB_CAPSULE, borderRadius: THUMB_CAPSULE / 2, paddingVertical: CAPSULE_PADDING, gap: THUMB_SPACING, alignItems: 'center', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 6 } },
+  scroll: { alignSelf: 'stretch', flex: 1 },
+  // Room for a badge, which sits 3 pt past its button.
+  scrolled: { gap: THUMB_SPACING, alignItems: 'center', paddingVertical: 3 },
   thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', top: -3, right: -3, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   badgeText: { fontSize: 11, lineHeight: 13, fontWeight: '700' },

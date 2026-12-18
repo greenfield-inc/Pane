@@ -239,27 +239,38 @@ function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
   chatId: string | undefined;
   onPick: (panel: ToolPanel) => void;
 }) {
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
+  const { height, fontScale } = useWindowDimensions();
   const { afterClose, onDismiss } = useAfterSheetCloses();
+  // As the ••• menu: a list in a sheet needs a set height, and it scrolls past 70% of the window.
+  const full = tabs.length * MENU_ROW * Math.max(1, theme.uiScale * fontScale);
   return (
     <ComposerSheet visible={visible} onClose={onClose} onDismiss={onDismiss} testID="session-tabs-sheet">
-      {tabs.map(panel => {
-        const chat = panel.id === chatId;
-        return (
-          <ListRow
-            key={panel.id}
-            testID={`session-tabs-${panel.id}`}
-            title={chat ? 'Chat' : panel.title}
-            leading={<Icon {...(chat ? CHAT_ICON : tabIcon(panel))} size={18} color={colors.textSecondary} />}
-            selected={panel.id === current}
-            value={panel.id === current ? 'Open' : undefined}
-            onPress={() => {
-              afterClose(() => onPick(panel));
-              onClose();
-            }}
-          />
-        );
-      })}
+      <LegendList
+        testID="session-tabs-list"
+        data={tabs}
+        keyExtractor={panel => panel.id}
+        estimatedItemSize={MENU_ROW}
+        extraData={current}
+        style={{ height: Math.min(full, height * 0.7) }}
+        renderItem={({ item: panel }) => {
+          const chat = panel.id === chatId;
+          return (
+            <ListRow
+              testID={`session-tabs-${panel.id}`}
+              title={chat ? 'Chat' : panel.title}
+              leading={<Icon {...(chat ? CHAT_ICON : tabIcon(panel))} size={18} color={colors.textSecondary} />}
+              selected={panel.id === current}
+              value={panel.id === current ? 'Open' : undefined}
+              onPress={() => {
+                afterClose(() => onPick(panel));
+                onClose();
+              }}
+            />
+          );
+        }}
+      />
     </ComposerSheet>
   );
 }
