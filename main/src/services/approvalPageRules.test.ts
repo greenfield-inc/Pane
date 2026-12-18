@@ -96,7 +96,7 @@ describe('approval pages (D-680)', () => {
       setPermissionRequestHandler(handler) { request = handler; },
       setPermissionCheckHandler(handler) { check = handler; },
     });
-    expect(proxy).toEqual({ proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '' });
+    expect(proxy).toEqual({ proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loopback>' });
     const granted = vi.fn();
     // SAFETY: the handler never reads the contents asking; any value stands in for it.
     request?.({} as WebContents, 'media', granted);

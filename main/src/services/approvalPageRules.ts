@@ -14,10 +14,14 @@ import { APPROVAL_PAGE_CSP, APPROVAL_PAGE_PARTITION, APPROVAL_PAGE_SCHEME } from
 
 /**
  * The page session's proxy: a closed port on loopback, so anything that would leave through the
- * network stack (WebRTC's TURN over TCP, say) fails there. The page's own requests never reach it:
- * the scheme handler answers them in process, and data: URLs are never fetched.
+ * network stack (WebRTC's TURN over TCP, say) fails there. `<-loopback>` takes away Chromium's
+ * built-in exception for localhost for what honours it; WebRTC's TURN over TCP to 127.0.0.1 still
+ * connects directly (Electron 43, seen in the cross-machine spec), so this machine's own ports are
+ * the one place a page's WebRTC reaches. The page's
+ * own requests never reach the proxy: the scheme handler answers them in process, and data: URLs
+ * are never fetched.
  */
-export const APPROVAL_PAGE_PROXY = { proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '' };
+export const APPROVAL_PAGE_PROXY = { proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loopback>' };
 
 /** The parts of the pages' session wallOffPageSession sets up. */
 export interface WalledSession {
