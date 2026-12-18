@@ -9,6 +9,8 @@ export interface WatchCadenceOptions {
   blockedSettleMs: number;
   minIntervalMs: number;
   emitKinds?: readonly RunpaneWorkspaceEntryKind[];
+  /** The only kinds that wait for the minimum interval; without it, every kind that isn't urgent does. */
+  groupKinds?: readonly RunpaneWorkspaceEntryKind[];
   /** Identity of the whole request shape; a different key means a fresh instance. */
   key: string;
 }
@@ -114,7 +116,8 @@ export class WatchCadence {
   }
 
   private hasUrgentHeld(): boolean {
-    return this.held.some(isUrgentEntry);
+    const { groupKinds } = this.options;
+    return this.held.some(entry => isUrgentEntry(entry) || (groupKinds !== undefined && !groupKinds.includes(entry.kind)));
   }
 
   private hold(entry: RunpaneWorkspaceEntry): void {

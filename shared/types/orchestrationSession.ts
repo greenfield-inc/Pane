@@ -1,3 +1,4 @@
+import type { SessionInstructionMode } from './sessionProfile';
 import type { SessionMoveMark } from './sessionMove';
 import type { CustomCommandResume } from './customCommandResume';
 import type { AgentState } from './agentStatus';
@@ -107,6 +108,21 @@ export interface SessionReadState {
   replied: number;
 }
 
+export interface SessionSnooze {
+  until: string;
+  message?: string;
+  /** When it was snoozed. */
+  at: string;
+}
+
+export interface SessionLaterMessage {
+  id: string;
+  at: string;
+  message: string;
+  /** Set once the time came and the agent was busy or down: the host keeps trying. */
+  due?: true;
+}
+
 export interface OrchestrationSessionRecord {
   /** Omitted means the native host. 'windows' is a legacy alias for native and is dropped on read. */
   runtime?: 'windows' | 'wsl';
@@ -130,6 +146,18 @@ export interface OrchestrationSessionRecord {
    * it as a Session of its own, even before the to-do stores the Session's id. Older records omit it.
    */
   todoNumber?: number;
+  /**
+   * Set while the Session is snoozed: it sits under Snoozed until `until` (ISO 8601, one exact
+   * moment), when the host wakes it and sends `message`, if any. Waking it early, a question from it
+   * or a worker's report ends it for good. Stored.
+   */
+  snooze?: SessionSnooze;
+  /** Messages the host sends the Session's agent at their time (Send a message later, a snooze's wake-up message), soonest first. Stored. */
+  later?: SessionLaterMessage[];
+  /** When the Session's own Claude agent checks back by itself (its ScheduleWakeup), while ahead. Computed when read, never stored. */
+  checkBack?: { at: string; reason?: string };
+  /** The Session Group it belongs to, if any (one at most). Stored. */
+  groupId?: string;
   /** Set while the Session's chat and every Pane in it are paused. Computed when read, never stored. */
   paused?: TerminalPausedMark;
   /** When someone last opened the Session, on the desktop or a phone (its chat Pane's last view). Computed when read, never stored. */
@@ -151,6 +179,12 @@ export interface OrchestrationSessionRecord {
    * read (full precision). Stored; for display only: `readState` decides unread.
    */
   agentRepliedAt?: string;
+  /**
+   * The start of the last message the Session's own agent finished, as one line of plain text, and
+   * when its turn ended. Stored; absent when Pane can't read that message, when the Session moved
+   * to another conversation or agent since, and on older records.
+   */
+  latestMessage?: { text: string; at: string };
   /**
    * The host's order of the Session's last reply and last view, so no clock decides unread
    * (sessionIsUnread). `clock` counts every finished turn of the Session's agent and every view
@@ -200,6 +234,7 @@ export interface OrchestrationSessionRecord {
   openingPrompt?: string;
   /** Snapshot of the behavior profile, independent of app defaults. */
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   /**
    * The Agent Farm profile the Session's agent runs (T-63): `pane/claude` or `pane/codex` for the agent
    * on its own, or a profile such as `greenfield/orchestrator`, with its plugin's content hash. Sessions
@@ -377,6 +412,39 @@ export interface OrchestrationPaneOverview {
    * members, so its reports don't reach this computer until it is updated.
    */
   machine?: OrchestrationMemberMachine & { state: 'online' | 'unreachable' | 'older-pane' };
+  /** The Pane's pull request as the host's PR watch last read it. Absent with none watched, or from an older Pane. */
+  pr?: OrchestrationPanePr;
+}
+
+/** Where a pull request's checks stand. */
+export type OrchestrationPrChecks = 'passed' | 'failed' | 'pending';
+
+/** What the live board needs of a Pane's pull request, from the reads the PR watch already makes. */
+export interface OrchestrationPanePr {
+  number: number;
+  url: string;
+  state: 'open' | 'merged' | 'closed';
+  /** Absent until the watch has read them. */
+  checks?: OrchestrationPrChecks;
+  openedAt?: string;
+  /** When it merged or closed. */
+  endedAt?: string;
+}
+
+/** The steps of a piece of work on the live board, in order. */
+export const SESSION_BOARD_STEPS = ['plan', 'build', 'test', 'review', 'merge'] as const;
+export type SessionBoardStep = typeof SESSION_BOARD_STEPS[number];
+
+/**
+ * What an orchestrator wrote in its Session folder's `.agent/status.json`, as the host decoded it
+ * for the live board: plain text, and links whose scheme is http, https, file or pane only.
+ */
+export interface SessionStatusFile {
+  items: Array<{ name: string; paneId?: string; pr?: number; step?: SessionBoardStep; state?: 'now' | 'need' | 'blocked' | 'failed' | 'done'; next?: string }>;
+  done: Array<{ label: string; link?: string; detail?: string }>;
+  decisions: Array<{ id?: string; item?: string; answer: string; by?: string; when?: string }>;
+  /** Its sources, then its links. */
+  pages: Array<{ label: string; link: string; note?: string; group?: string }>;
 }
 
 export interface OrchestrationSessionOverview {
@@ -388,6 +456,10 @@ export interface OrchestrationSessionOverview {
   refreshedAt: string;
   /** With chat tabs on, why this Session's orchestrator runs in a terminal instead of a chat. */
   terminalReason?: string;
+  /** When the person last opened the Session before this visit, on any device. Absent on a first visit, or from an older Pane. */
+  previousOpenedAt?: string;
+  /** Absent when the Session folder holds no readable status file, or from an older Pane. */
+  statusFile?: SessionStatusFile;
 }
 
 /** `orchestration-sessions:runtimes`: where a new Session can run on a machine, and how its first message gets there. */
@@ -408,6 +480,8 @@ export interface OrchestrationSessionCreateInput {
   /** The person left the name blank; the Session agent names the Session once it understands the work. */
   nameFromFirstMessage?: boolean;
   isPinned?: boolean;
+  /** The Session Group it starts in (the window's chosen group), so its agent reads the group's instructions from its first start. */
+  groupId?: string;
   /** The to-do (T-n) this Session is created for; see `OrchestrationSessionRecord.todoNumber`. */
   todoNumber?: number;
   agent?: PaneChatAgent;
@@ -429,6 +503,7 @@ export interface OrchestrationSessionCreateInput {
    */
   openingPrompt?: string;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   goal?: string;
   context?: string;
   decisions?: string[];
@@ -446,6 +521,7 @@ export interface OrchestrationSessionUpdateInput {
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   goal?: string;
   context?: string;
   decisions?: string[];
@@ -560,4 +636,12 @@ export interface OrchestrationSessionProfileSwitchRequest {
   /** The agent `ref` runs, for a profile variant the host can't tell on its own (Undo passes the previous agent). */
   agent?: PaneChatAgent;
   expect: { agent: PaneChatAgent; ref?: string; effect: 'kept' | 'new-conversation' };
+}
+
+/**
+ * What the person saw when they chose Reload profile: the Session's agent and profile. The host refuses
+ * the reload when either changed. A reload always keeps the conversation, so it states no effect.
+ */
+export interface OrchestrationSessionProfileReloadRequest {
+  expect: { agent: PaneChatAgent; ref?: string };
 }

@@ -1,3 +1,5 @@
+import type { TextReadResult, TextWriteResult } from '../../../../shared/types/textFile';
+import type { TextFileHost } from '../../services/openTextFile';
 import type { MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../../shared/types/missionControl';
 import { READ_ONLY_HOST_ANSWERS } from '../../../../shared/remoteClient/readOnlyHost';
 import { tokenAccess, type ReadOnlyMark } from '../../../../shared/types/accessLevel';
@@ -15,6 +17,7 @@ import type {
 } from '../../../../shared/types/orchestrationSession';
 import { SESSION_LIST_SUMMARY } from '../../../../shared/types/orchestrationSession';
 import type { ToolPanel } from '../../../../shared/types/panels';
+import { terminalSizeAnswerSchema, type TerminalResizeOptions, type TerminalSizeAnswer } from '../../../../shared/types/terminalSize';
 import type { FileDiffRequest } from '../../../../shared/types/gitDiff';
 import { BRANCH_SCOPE, decodeFileDiff, decodeManifest, type ChangeList } from '../../../../shared/gitDiffClient';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
@@ -363,16 +366,13 @@ export class RemoteRuntimeAdapter {
     file: async (sessionId: string, request: FileDiffRequest) => decodeFileDiff(await this.client.invoke('sessions:get-file-diff', [sessionId, BRANCH_SCOPE, request])),
   };
 
-  /** A worktree file's text, or null when the host finds it binary. */
-  async readTextFile(sessionId: string, filePath: string): Promise<string | null> {
-    const result = await this.client.invoke<FileCommandResult<{ content?: string; binary?: boolean }>>('file:read', [{ sessionId, filePath }]);
-    if (result.binary) return null;
-    if (!result.success) throw new Error(result.error ?? 'Could not read the file');
-    return result.content ?? '';
-  }
-
-  async writeTextFile(sessionId: string, filePath: string, content: string): Promise<void> {
-    await this.invokeFileCommand('file:write', [{ sessionId, filePath, content }]);
+  /** A worktree text file on the host, as the phone's text box opens and saves it. */
+  textFile(sessionId: string, filePath: string): TextFileHost {
+    return {
+      read: writer => this.client.invoke<TextReadResult>('file:read', [{ sessionId, filePath, writer }]),
+      write: request => this.client.invoke<TextWriteResult>('file:write', [{ sessionId, filePath, ...request }]),
+      closeKept: async id => { await this.client.invoke('file:close-kept', [{ sessionId, id }]); },
+    };
   }
 
   private async invokeFileCommand<T extends object = object>(channel: string, args: unknown[]): Promise<T> {
@@ -402,8 +402,10 @@ export class RemoteRuntimeAdapter {
     return this.invoke<void>('terminal:clearScrollback', [panelId]);
   }
 
-  resizeTerminal(panelId: string, cols: number, rows: number, options?: { force?: boolean }): Promise<void> {
-    return this.invoke<void>('terminal:resize', options ? [panelId, cols, rows, options] : [panelId, cols, rows]);
+  /** Null from a host older than `terminal:size`, which applies every size it is sent. */
+  async resizeTerminal(panelId: string, cols: number, rows: number, options: TerminalResizeOptions): Promise<TerminalSizeAnswer | null> {
+    const answer = await this.invoke<JsonValue>('terminal:resize', [panelId, cols, rows, { ...options }]);
+    return decodeOptionalBoundary(answer, terminalSizeAnswerSchema) ?? null;
   }
 
   setTerminalVisibility(panelId: string, visible: boolean, viewerId: string): Promise<void> {

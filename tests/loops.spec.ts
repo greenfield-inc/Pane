@@ -386,10 +386,23 @@ function installLoopSessions() {
       },
     },
   });
+  // Pause and resume go to the host; record them.
+  const invoke = window.electronAPI.invoke;
+  const pauses: unknown[] = [];
+  Object.assign(window.electronAPI, {
+    invoke: (channel: string, ...args: unknown[]) => {
+      if (!/^runpane:(panels|panes):(pause|resume)$/.test(channel)) return invoke(channel, ...args);
+      pauses.push([channel, ...args]);
+      window.localStorage.setItem('pause-calls', JSON.stringify(pauses));
+      return Promise.resolve({ ok: true, message: 'done' });
+    },
+  });
 }
 
-test(`keeps a loop's Session and run Panes under Loops, and marks one that waits on you`, async ({ page }) => {
-  // No card waits: the loop's Session and its run Panes stay out of the main lists, even pinned.
+const pauseCalls = async (page: Page): Promise<string> => (await page.evaluate(() => window.localStorage.getItem('pause-calls'))) ?? '[]';
+
+test(`lists a loop's Session with its clock, keeps run Panes under Loops, and marks one that waits on you`, async ({ page }) => {
+  // No card waits: the loop's Session is listed with its clock (never pinned); its run Panes stay out of the main lists.
   await open(page, {
     initialSessions: seededSessions,
     initialLoops: [seededLoops[0], watchLoop],
@@ -398,7 +411,7 @@ test(`keeps a loop's Session and run Panes under Loops, and marks one that waits
     notifySnapshot: emptyApprovals,
   }, installLoopSessions);
   await expect(page.getByTestId('orchestration-session-__orchestration_session_launch__')).toBeVisible();
-  await expect(page.getByTestId('orchestration-session-__orchestration_session_watch__')).toHaveCount(0);
+  await expect(page.getByTestId('orchestration-session-__orchestration_session_watch__').getByTestId('session-clock').first()).toBeVisible();
   await expect(page.getByTestId('orchestration-pinned-session-__orchestration_session_watch__')).toHaveCount(0);
   await expect(page.locator('[data-pane-part="sidebar-pane"]')).toHaveCount(0);
 
@@ -425,20 +438,45 @@ test(`keeps a loop's Session and run Panes under Loops, and marks one that waits
   await page.keyboard.press('Escape');
   await shoot(page, `12-sidebar-loop-rows`);
 
-  // Its menu has no Pin, and archiving says what it does to the loop.
+  // Its menu has no Pin, and archiving offers to keep the loop running.
   await sessionRow.click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Session actions for promises-watch' });
   await expect(menu.getByRole('menuitem', { name: /Pin Session|Unpin Session/ })).toHaveCount(0);
   await menu.getByRole('menuitem', { name: 'Archive Session' }).click();
   const dialog = page.getByRole('dialog', { name: 'Archive promises-watch?' });
-  await expect(dialog).toContainText('promises-watch runs here daily at 7:30 AM. Archiving the Session pauses the loop; once it is resumed on the Loops page, its next run brings the Session back.');
+  await expect(dialog).toContainText('promises-watch runs here daily at 7:30 AM.');
+  await expect(dialog).toContainText('Keep the loop running: the Session leaves your list and its agent stops. Each run starts the agent again.');
+  await expect(dialog.getByRole('button', { name: 'Keep the loop running' })).toBeFocused();
   await shoot(page, `13-archive-loop-session`);
-  await dialog.getByRole('button', { name: 'Archive and pause' }).click();
+  // The Session has no Panes, so the choice archives it at once.
+  await dialog.getByRole('button', { name: 'Archive and pause the loop' }).click();
   await expect(page.getByText('Archived promises-watch · paused promises-watch')).toBeVisible();
 
   await page.getByTestId('loops-nav').click();
   await page.getByTestId('loop-list-item').filter({ hasText: 'promises-watch' }).click();
   await expect(page.getByTestId('loop-detail').getByText('paused', { exact: true })).toBeVisible();
+});
+
+test(`puts a loop's Session away with its loop still running, and Undo resumes it`, async ({ page }) => {
+  await open(page, {
+    initialSessions: seededSessions,
+    initialLoops: [seededLoops[0], watchLoop],
+    initialUiState: { expandedProjects: [1], repositoriesSectionExpanded: true },
+    notifySnapshot: loopCards(),
+  }, installLoopSessions);
+  await page.getByTestId('orchestration-session-__orchestration_session_watch__').click({ button: 'right' });
+  await page.getByRole('menu', { name: 'Session actions for promises-watch' }).getByRole('menuitem', { name: 'Archive Session' }).click();
+  await page.getByRole('dialog', { name: 'Archive promises-watch?' }).getByRole('button', { name: 'Keep the loop running' }).click();
+
+  await expect(page.getByText('Paused promises-watch. Its loops keep running; open it from Loops.')).toBeVisible();
+  await expect.poll(() => pauseCalls(page)).toBe(JSON.stringify([['runpane:panes:pause', { paneId: '__orchestration_session_watch__terminal__' }]]));
+  // Not archived, and the loop stays on.
+  await page.getByTestId('loops-nav').click();
+  await page.getByTestId('loop-list-item').filter({ hasText: 'promises-watch' }).click();
+  await expect(page.getByTestId('loop-detail').getByText('paused', { exact: true })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => pauseCalls(page)).toContain(JSON.stringify(['runpane:panes:resume', { paneId: '__orchestration_session_watch__terminal__' }]));
 });
 
 test('says what deleting a Session loop does to its Session', async ({ page }) => {

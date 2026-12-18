@@ -110,20 +110,37 @@ a side drawer where you pick the project, what runs (Claude, Codex, Cursor or a
 command), and the schedule. Each run's branch is named after the loop, as
 above.
 
-A loop's Session and its run Panes live on the Loops page (**Open Session**,
-and **Open** on each run), out of the Sessions and project lists, so a run a
-day never crowds the sidebar. One joins the sidebar list only while a card
-from it waits on you, marked with the loop icon in place of its status dot and
-"Loop: <name>". A loop's Session or run Pane is never pinned: saving a Session loop unpins its
+A loop's run Panes live on the Loops page (**Open** on each run), out of the
+project lists, so a run a day never crowds the sidebar. A loop's Session is in
+the Sessions list, marked with the loop icon and "Loop: <name>", with a clock:
+hover it for the next run, the schedule and **Open in Loops** (see "Snooze,
+Send a message later and the clock" in [SESSIONS.md](SESSIONS.md)). A loop's Session or run Pane is never pinned: saving a Session loop unpins its
 Session, and neither row's menu has Pin.
 
-Archiving a Session a loop sends to pauses the loop, so no scheduled run
-brings the Session back. That holds wherever it is archived: the app, a phone,
-`runpane sessions update` or another machine. In the app it asks first, such
-as "promises-watch runs here daily at 7:30 AM", and Undo restores the Session
-and resumes the loop. Resume the loop later and its next run restores the
-Session. Deleting a loop says what happens to its Session or run Panes: they
-stay, and move back to the sidebar lists.
+Archiving a Session a loop sends to asks first, naming each loop, such as
+"promises-watch runs here daily at 7:30 AM":
+
+- **Keep the loop running** (the default) pauses the Session's own Pane
+  instead of archiving the Session. Its agent stops, it leaves the Sessions
+  list, its other Panes keep running, and the loop
+  keeps its schedule, its conversation and the files in the Session's folder.
+  Each run starts the agent again in the same conversation. A card its agent
+  posted keeps waiting, and your answer waits in `runpane inbox` for the next
+  run. Open the Session from the Loops page. The toast's Undo resumes it.
+- **Archive and pause the loop** archives the Session and pauses the loop, so
+  no scheduled run brings it back. Undo restores the Session and resumes the
+  loop. Resume the loop later and its next run restores the Session.
+
+Archiving anywhere else (a phone, `runpane sessions update` or another
+machine) archives the Session and pauses its loops. To put a loop's Session
+away from the CLI, pause it: `runpane sessions pause --session <id>`.
+
+Archiving any Session stops its agent, so an archived Session holds no memory.
+An idle Claude Session's agent uses about 400 MB. An agent in a chat tab stops
+once it is idle, as auto-pause stops it; one with work in flight keeps running
+until its turn ends and the idle release (30 minutes by default) stops it. Deleting a loop says what
+happens to its Session or run Panes: they stay, and move back to the sidebar
+lists.
 
 The schedule works like Google Calendar's Repeat field. Pick **Hourly**,
 **Daily**, **Every weekday (Monday to Friday)**, **Weekly** (choose the days),
@@ -207,9 +224,10 @@ runpane loops create --session new --name morning-standup --cron "0 9 * * 1-5" \
   `--native-arg=<flag>` (for example `agent-farm run greenfield/orchestrator
   --native-arg=--dangerously-skip-permissions`); one Pane cannot change safely
   (a wrapper such as `sh -c`, an `env` or variable prefix, or `&&`, `;`, a
-  pipe or a redirect) is refused when you save. An Agent Farm Session whose
-  agent already runs in a chat tab is refused too: loops send prompts only to
-  a terminal tab. Picking an agent other than the Session's switches the
+  pipe or a redirect) is refused when you save. A Session whose agent runs in
+  a chat tab is refused too: loops send prompts only to a terminal tab. Pick
+  **New Session for this loop**, which runs its agent in a terminal tab even
+  with chat tabs on. Picking an agent other than the Session's switches the
   Session to it.
 - **The Session's folder is trusted.** When the Session's Claude runs on this
   machine, Pane answers its "trust this folder" prompt for the Session's own
@@ -220,11 +238,15 @@ runpane loops create --session new --name morning-standup --cron "0 9 * * 1-5" \
   the flags it started with. Until you exit it and start it again (it resumes
   the same conversation), runs are held and show as **needs attention**. Pane
   never restarts it for you.
-- **A run.** Pane starts the Session's agent if it is stopped, then sends the
-  prompt to it. An agent busy with a turn gets the prompt queued after it. If
-  the agent is stopped at a prompt of its own, or its launch exited back to
-  the shell, the loop's prompt is not sent (Pane never types it into a shell)
-  and the run shows as **needs attention**; open the Session and fix it.
+- **A run.** Pane starts the Session's agent if it is stopped or paused, then
+  sends the prompt to it. An agent busy with a turn gets the prompt queued
+  after it. If the agent is stopped at a prompt of its own, its launch exited
+  back to the shell, or it runs in a chat tab, the loop's prompt is not sent
+  (Pane never types it into a shell) and the run shows as **needs
+  attention**, with a card that waits (see **A failed run**).
+- **Between runs.** The agent stays running after a run, so opening the
+  Session is instant, until auto-pause stops it after 48 idle hours (**Settings
+  → Pause**) or you put the Session away.
 - **An archived or missing Session.** A run whose Session is archived (a
   resumed loop's next run, or **Run now** on a paused one) restores it and
   sends there, however long ago it was archived. After 14 days (**Settings →
@@ -235,10 +257,12 @@ runpane loops create --session new --name morning-standup --cron "0 9 * * 1-5" \
   an archived Session keeps the name), points the loop at it and sends there.
   Either way you get a card that waits: **Keep it**, or **Undo**, which
   archives the Session and pauses the loop.
-- **A failed run.** A run that did not start raises a card that waits, with
-  the fixes: **Point it at a new Session**, **Run again** or **Pause the
-  loop**. A project loop's card offers the last two. A loop posts no second
-  card while one waits.
+- **A failed run.** A run that did not start, or whose prompt was held,
+  raises a card that waits, "<loop> did not run", with the reason and the
+  fixes: **Point it at a new Session**, **Run again** or **Pause the loop**. A
+  project loop's card offers the last two. A loop posts no second card while
+  one waits, and a later run that gets its prompt through takes the card
+  down.
 - **Kept runs.** The last 10 runs are listed. There is no run Pane to archive.
 
 ## Rules

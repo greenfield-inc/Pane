@@ -25,8 +25,8 @@ interface KeyboardAvoiderProps {
  * the UI thread. The app draws edge to edge, which Reanimated detects, so it leaves the window's
  * own padding alone. `useAnimatedKeyboard` is deprecated in favour of react-native-keyboard-controller.
  * That native library is in the build from runtime 1.8 on and nothing uses it yet, so the move can
- * ship over the air: only `useKeyboardHeight` below calls the deprecated hook (Home's search bar
- * reads the height through that hook too).
+ * ship over the air: only `useKeyboardHeight` below calls the deprecated hook (also the iPhone Duo's
+ * control strip, which rides above the keyboard).
  */
 export const KeyboardAvoider = Platform.OS === 'android' ? AndroidKeyboardAvoider : IosKeyboardAvoider;
 
@@ -67,13 +67,11 @@ export function useKeyboardHeight(): SharedValue<number> {
   useAnimatedReaction(() => keyboard.state.value, state => {
     if (state === KEYBOARD_OPENING) reportedHidden.value = false;
   });
-  // iPhone announces every keyboard move, so its height needs no settling and is passed through.
-  return useDerivedValue(() => (ANDROID ? liftHeight({ height: keyboard.height.value, state: keyboard.state.value, reportedHidden: reportedHidden.value }) : keyboard.height.value));
+  return useDerivedValue(() => liftHeight({ height: keyboard.height.value, state: keyboard.state.value, reportedHidden: reportedHidden.value }));
 }
 
 /** Reanimated's `KeyboardState.OPENING`. */
 const KEYBOARD_OPENING = 1;
-const ANDROID = Platform.OS === 'android';
 
 function AndroidKeyboardAvoider({ enabled = true, style, children, ...view }: KeyboardAvoiderProps) {
   const height = useKeyboardHeight();

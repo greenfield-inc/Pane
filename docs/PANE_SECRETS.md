@@ -68,7 +68,7 @@ as any Notify answer. That host's own Notify history shows "Saved as
 stripe/STRIPE_SECRET_KEY"; other screens drop the card once it is answered. Secret
 cards have no Undo.
 
-The card can be answered on the desktop and its floating strip, on another desktop
+The card can be answered on the desktop, on another desktop
 showing that host, and in the phone app, which uses a secure text field. A
 lock-screen alert only opens the app: it has no Reply field, because the system's
 reply input is not a secure field. Glasses show "Answer on your phone or computer".

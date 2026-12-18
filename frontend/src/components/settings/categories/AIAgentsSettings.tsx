@@ -1,3 +1,4 @@
+import { DEFAULT_MORNING_MINUTES } from '../../../../../shared/utils/sessionWhen';
 import type { CustomCommandResume } from '../../../../../shared/types/customCommandResume';
 import { useEffect, useState } from 'react';
 import { FolderOpen } from 'lucide-react';
@@ -31,16 +32,17 @@ interface AIAgentsSettingsProps {
 export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSettingsProps) {
   const config = persistence.config!;
   const [claudePath, setClaudePath] = useState(config.claudeExecutablePath ?? '');
-  const [sessionResume, setSessionResume] = useState<CustomCommandResume | null>(config.defaultSessionResume ?? null);
+  const [resumeDraft, setResumeDraft] = useState<CustomCommandResume | null>();
   const [sessionCommand, setSessionCommand] = useState(config.defaultSessionCommand ?? '');
-  const [sessionProfile, setSessionProfile] = useState(config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE);
-  const claudeDirty = claudePath !== (config.claudeExecutablePath ?? '');
-  const sessionDirty = JSON.stringify(sessionResume) !== JSON.stringify(config.defaultSessionResume ?? null) || sessionCommand !== (config.defaultSessionCommand ?? '') || sessionProfile !== (config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE);
-  const dirty = claudeDirty || sessionDirty;
+  const sessionResume = resumeDraft === undefined ? config.defaultSessionResume ?? null : resumeDraft;
+  const savedResumeKey = JSON.stringify(config.defaultSessionResume ?? null);
+  const claudeDirty = claudePath.trim() !== (config.claudeExecutablePath ?? '');
+  const commandDirty = JSON.stringify(sessionResume) !== savedResumeKey || sessionCommand !== (config.defaultSessionCommand ?? '');
+  const dirty = claudeDirty || commandDirty;
 
-  useEffect(() => setSessionResume(config.defaultSessionResume ?? null), [config.defaultSessionResume]);
+  // Saving behavior returns a fresh config object even when the resume settings are unchanged.
+  useEffect(() => setResumeDraft(undefined), [savedResumeKey]);
   useEffect(() => setSessionCommand(config.defaultSessionCommand ?? ''), [config.defaultSessionCommand]);
-  useEffect(() => setSessionProfile(config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE), [config.defaultSessionProfile]);
 
   useEffect(() => setClaudePath(config.claudeExecutablePath ?? ''), [config.claudeExecutablePath]);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
@@ -57,11 +59,6 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
     void keys().then((status) => setKeySavedWhileOff(Object.values(status).some(Boolean)), () => undefined);
   }, [chatTabsOn]);
 
-  const applyClaudePath = async () => {
-    const saved = await persistence.saveConfig('claude-executable', { claudeExecutablePath: claudePath.trim() });
-    if (saved) onDirtyChange(sessionDirty);
-  };
-
   return (
     <SettingsPage title="AI & Agents" description="Application-wide defaults for Sessions and coding-agent integrations.">
       <SettingsSection title="Agent defaults">
@@ -75,6 +72,18 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
             label="Chat tabs"
             value={chatTabsOn}
             onSave={(value) => persistence.saveConfig('chat-tabs', { chatTabsEnabled: value })}
+          />
+        </SettingRow>
+        <SettingRow
+          settingId="chat-prompt-suggestions"
+          label="Suggest next prompt"
+          description="After a reply, show a follow-up in the empty chat box; Tab fills it in without sending. Predictions may use an extra request. Turning this off hides hints immediately and stops generation on the next agent launch."
+          saveState={persistence.saveStates['chat-prompt-suggestions']}
+        >
+          <ImmediateToggle
+            label="Suggest next prompt"
+            value={config.chatPromptSuggestions !== false}
+            onSave={(value) => persistence.saveConfig('chat-prompt-suggestions', { chatPromptSuggestions: value })}
           />
         </SettingRow>
         {(chatTabsOn || keySavedWhileOff) && <SettingRow settingId="chat-tab-keys" label="Chat tab sign-in" description={chatTabsOn ? 'Chat tabs use each agent\'s own sign-in on this machine; Pane never sees or copies it. Sign in by running the agent in a terminal tab, or save an API key here.' : 'Chat tabs are off, and a key saved for them is still on this machine. Remove it here, or turn Chat tabs back on to change it.'} saveState={persistence.saveStates['chat-tab-keys']} details={<ChatTabKeys removeOnly={!chatTabsOn} onRemovedAll={() => setKeySavedWhileOff(false)} />}>
@@ -184,11 +193,39 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
           align="start"
         >
           <div className="w-full space-y-3 sm:max-w-xl">
-            <SessionLaunchFields resume={sessionResume} onResumeChange={setSessionResume} command={sessionCommand} profile={sessionProfile} customCommands={config.customCommands} onCommandChange={setSessionCommand} onProfileChange={setSessionProfile} />
+            <SessionLaunchFields
+              resume={sessionResume}
+              onResumeChange={setResumeDraft}
+              command={sessionCommand}
+              customCommands={config.customCommands}
+              onCommandChange={setSessionCommand}
+              profile={config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE}
+              instructionMode={config.defaultSessionInstructionMode ?? 'standard'}
+              onProfileChange={({ profile, instructionMode }) => persistence.saveConfig('session-defaults', {
+                defaultSessionProfile: profile,
+                defaultSessionInstructionMode: instructionMode,
+              })}
+            />
             <div className="flex justify-end">
-              <Button type="button" size="sm" disabled={!sessionDirty} onClick={() => void persistence.saveConfig('session-defaults', { defaultSessionCommand: sessionCommand, defaultSessionResume: sessionResume, defaultSessionProfile: sessionProfile })}>Apply Session defaults</Button>
+              <Button type="button" size="sm" disabled={!commandDirty} onClick={() => void persistence.saveConfig('session-defaults', { defaultSessionCommand: sessionCommand, defaultSessionResume: sessionResume })}>Apply launch command</Button>
             </div>
           </div>
+        </SettingRow>
+        <SettingRow
+          settingId="snooze-morning"
+          label="Morning time"
+          description="When a snoozed Session or a message sent later lands if you type a day without a time (tomorrow, fri, in 2 days)."
+          saveState={persistence.saveStates['snooze-morning']}
+        >
+          <Input
+            type="time"
+            aria-label="Morning time"
+            value={minutesToTime(config.snoozeMorningMinutes ?? DEFAULT_MORNING_MINUTES)}
+            onChange={event => {
+              const minutes = timeToMinutes(event.target.value);
+              if (minutes !== null) void persistence.saveConfig('snooze-morning', { snoozeMorningMinutes: minutes });
+            }}
+          />
         </SettingRow>
       </SettingsSection>
 
@@ -228,11 +265,21 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
               </Button>
             </div>
             <div className="flex justify-end">
-              <Button type="button" size="sm" disabled={!claudeDirty} onClick={applyClaudePath}>Apply</Button>
+              <Button type="button" size="sm" disabled={!claudeDirty} onClick={() => void persistence.saveConfig('claude-executable', { claudeExecutablePath: claudePath.trim() })}>Apply Claude path</Button>
             </div>
           </div>
         </SettingRow>
       </SettingsSection>
     </SettingsPage>
   );
+}
+
+/** "09:00" for 540: the time input's value. */
+function minutesToTime(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+function timeToMinutes(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }

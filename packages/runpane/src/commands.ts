@@ -273,8 +273,21 @@ export interface ParsedArgs {
   noAttachments?: string;
   /** todos done `--person-said <words>`. */
   personSaid?: string;
-  /** todos snooze `--until <time>`, as typed; the CLI reads it in its own zone. */
+  /** todos snooze and sessions snooze `--until <time>`, as typed. */
   snoozeUntil?: string;
+  /** `runpane groups <verb>`: the words after the verb (the group, then Sessions). */
+  groupArgs?: string[];
+  /** sessions send-later and groups' own options, as typed. */
+  groupFlags?: {
+    at?: string;
+    description?: string;
+    icon?: string;
+    color?: string;
+    instructionsFile?: string;
+    before?: string;
+    position?: string;
+    instructions?: boolean;
+  };
   /** todos snooze `--remind-me`: a reminder card for the person instead of waking the agents. */
   remindMe?: boolean;
   /** todos list `--status <status>`. */
@@ -337,7 +350,7 @@ const formatSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.artifactForm
 const channelSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.channels);
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/u;
-const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'workspace', 'lock', 'machine', 'loops', 'todos', 'messages', 'secrets', 'autopilot', 'devices', 'browser']);
+const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'loops', 'todos', 'messages', 'secrets', 'autopilot', 'devices', 'browser']);
 const LOCK_DURATION_PATTERN = /^(\d+)(ms|s|m|h)?$/u;
 const LOCK_DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
 const MAX_LOCK_DURATION_MS = 86_400_000;
@@ -346,6 +359,11 @@ const REMOTE_VALUE_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteValue.ma
 const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolean.map((flag) => flag.name));
 /** Autopilot's commands that take a waiting item's id as their first word. */
 const AUTOPILOT_ITEM_COMMANDS = new Set(['autopilot answer', 'autopilot close', 'autopilot rewrite']);
+/** sessions send-later's and groups' value options, and where each is kept. */
+const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position'>([
+  ['--at', 'at'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
+  ['--instructions-file', 'instructionsFile'], ['--before', 'before'], ['--position', 'position'],
+]);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--profile', ['sessions switch-profile']],
@@ -391,7 +409,15 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--for-person', ['panels submit']],
   ['--no-attachments', ['todos review']],
   ['--person-said', ['todos done']],
-  ['--until', ['todos snooze']],
+  ['--until', ['todos snooze', 'sessions snooze']],
+  ['--at', ['sessions send-later']],
+  ['--description', ['groups create', 'groups edit']],
+  ['--icon', ['groups create', 'groups edit']],
+  ['--color', ['groups create', 'groups edit']],
+  ['--instructions-file', ['groups create', 'groups edit']],
+  ['--before', ['groups move']],
+  ['--position', ['groups move']],
+  ['--instructions', ['groups show']],
   ['--remind-me', ['todos snooze']],
   ['--todo', ['notify', 'report', 'agents start']],
   ['--conversation', ['panels conversation']],
@@ -558,8 +584,8 @@ function invalidAgentError(value: string): Error {
   return new Error(`Invalid --agent "${value}". Expected one of: ${[...AGENTS].join(', ')}. With --chat, --agent takes any agent the host can run.`);
 }
 
-/** The commands that dispatch work and accept `--wait` for its result. */
-const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['panels submit', 'panels create', 'panes create']);
+/** The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end. */
+const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['panels submit', 'panels create', 'panes create', 'run']);
 
 function validateWaitForResultArgs(parsed: ParsedArgs): void {
   // `ask` bounds its one agent turn with --timeout.
@@ -570,7 +596,7 @@ function validateWaitForResultArgs(parsed: ParsedArgs): void {
   if (parsed.waitTimeoutMs !== undefined && !parsed.waitForResult && !parsed.awaitReply && parsed.command !== 'ask' && parsed.command !== 'messages wait') {
     throw new Error('--timeout only applies with --wait or --await-reply.');
   }
-  if (!parsed.waitForResult) return;
+  if (!parsed.waitForResult || parsed.command === 'run') return;
   if (parsed.expectReport === false) {
     throw new Error('--wait waits for the worker\'s report, so it cannot be combined with --no-expect-report.');
   }
@@ -638,8 +664,9 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
 }
 
 /** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; Autopilot's answer, close and rewrite take one; link takes the link; profiles show and launch take the profile's name. */
-function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames'> {
+function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs'> {
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
+  if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
   if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
   if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
   if (AUTOPILOT_ITEM_COMMANDS.has(command)) {
@@ -671,13 +698,14 @@ function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs
     const separator = args.indexOf('--');
     return separator === -1 ? {} : { execCommand: args.splice(separator).slice(1) };
   }
-  if (command === 'workspace exec' || command === 'secrets exec') {
+  if (command === 'workspace exec' || command === 'secrets exec' || command === 'run') {
     const separator = args.indexOf('--');
     if (separator !== -1) return { execCommand: args.splice(separator).slice(1) };
     // PowerShell drops `--` before a .ps1 shim sees it, so the first word that is not
     // one of exec's own options (or its value) starts the command.
     let start = 0;
-    while (args[start]?.startsWith('-')) start += LOCAL_VALUE_FLAGS.has(args[start]) ? 2 : 1;
+    const takesValue = (arg: string) => LOCAL_VALUE_FLAGS.has(arg) && !(command === 'run' && arg === '--wait');
+    while (args[start]?.startsWith('-')) start += takesValue(args[start]) ? 2 : 1;
     return start < args.length ? { execCommand: args.splice(start) } : {};
   }
   if ((command === 'workspace read' || command === 'workspace write') && args[0] && !args[0].startsWith('-')) {
@@ -721,6 +749,13 @@ export function wantsJsonOutput(argv: string[]): boolean {
     const end = argv.indexOf('--');
     return (end === -1 ? argv : argv.slice(0, end)).includes('--json');
   }
+}
+
+/** Whether argv is a `runpane run`, here or on another machine, even when its options do not parse. */
+export function isRunArgv(argv: string[]): boolean {
+  const args = [...(splitWorkspacePassThrough(argv)?.command ?? argv)];
+  takeLeadingPaneDir(args);
+  return args[0] === 'run';
 }
 
 /** `runpane workspace <machine> <command...>` for any command other than read, write, and exec. */
@@ -880,7 +915,7 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       (parsed.stackTabs ??= []).push(value);
       continue;
     }
-    // `lock acquire --wait <ms>` takes a value; on a dispatch command `--wait` is a switch.
+    // `lock acquire --wait <ms>` takes a value; on these commands `--wait` is a switch.
     if (isLocalCommand && arg === '--wait' && WAIT_FOR_RESULT_COMMANDS.has(parsed.command)) {
       parsed.waitForResult = true;
       continue;
@@ -1181,6 +1216,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     parsed.remindMe = true;
     return;
   }
+  if (flag === '--instructions') {
+    (parsed.groupFlags ??= {}).instructions = true;
+    return;
+  }
   if (flag === '--next') {
     if (parsed.command !== 'autopilot stack push') throw new Error('--next is only valid with runpane autopilot stack push.');
     parsed.stackNext = true;
@@ -1256,6 +1295,11 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--until') {
     parsed.snoozeUntil = value;
+    return;
+  }
+  const groupFlag = GROUP_VALUE_FLAGS.get(flag);
+  if (groupFlag) {
+    (parsed.groupFlags ??= {})[groupFlag] = value;
     return;
   }
   if (flag === '--status' && parsed.command === 'todos list') {
@@ -1518,8 +1562,8 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     return;
   }
   if (flag === '--for') {
-    if (!['initialized', 'ready', 'idle', 'text'].includes(value)) {
-      throw new Error('--for must be one of: initialized, ready, idle, text.');
+    if (!['initialized', 'ready', 'idle', 'text', 'exit'].includes(value)) {
+      throw new Error('--for must be one of: initialized, ready, idle, text, exit.');
     }
     parsed.waitCondition = value;
     return;

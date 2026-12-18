@@ -1,5 +1,6 @@
 import { READ_ONLY_ACCESS_CODE } from '../../../shared/types/accessLevel';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { terminalSizeEventSchema } from '../../../shared/types/terminalSize';
 import { GLASSES_CHANNELS, GLASSES_EVENT_CHANNELS } from './glassesAccess';
 
 /**
@@ -44,11 +45,15 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'chat-tab:history',
   // The names of the agents chats can run.
   'chat-tab:agents',
+  // Not `orchestration-sessions:files`: it lists what approvals link, and a read-only device reads neither approvals nor a file (`autopilot:read-doc`).
   // Sessions: their list, one Session (opening it changes nothing here for a read-only device), overview and activity.
   'orchestration-sessions:list',
   'orchestration-sessions:get',
   'orchestration-sessions:overview',
   'orchestration-sessions:activity-list',
+  // Session Groups: their names, icons and instructions, as tiles above the list.
+  'session-groups:list',
+  'session-groups:enabled',
   // Terminal output.
   'terminal:getState',
   'terminal:getAltScreenState',
@@ -57,8 +62,9 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'todos:snapshot',
   'todos:detail',
   'loops:list',
-  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands or voice (`remote:pwa-affordances`).
+  // What a client shows before a Session opens. A read-only device gets no shortcuts, commands, voice, pinned profiles or Start pinned default (`remote:pwa-affordances`).
   'remote:pwa-affordances',
+  // Not `profiles:photos`: the pictures are for New Session, and a read-only device starts none.
   // The same reads for runpane and the pane MCP.
   'runpane:repos:list',
   'runpane:panes:list',
@@ -107,6 +113,8 @@ const READ_EVENT_CHANNELS: ReadonlySet<string> = new Set([
   'terminal:ptyReady',
   'terminal:relaunched',
   'terminal:exited',
+  // The size to draw a terminal at (`readableEvent` leaves out whose device set it).
+  'terminal:size',
   // Agent status.
   'panel:agentStatus',
   'panel:activityStatus',
@@ -143,6 +151,7 @@ const READ_EVENT_CHANNELS: ReadonlySet<string> = new Set([
   // "Read the list again", with no contents.
   'todos:changed',
   'loops:changed',
+  'session-groups:changed',
 ]);
 
 interface Reach { channels: ReadonlySet<string>; events: ReadonlySet<string> }
@@ -185,6 +194,8 @@ export function readOnlyRefusal(what: string) {
 const HIDDEN_FIELDS: ReadonlySet<string> = new Set([
   'system_prompt', 'run_script', 'build_script', 'archive_script', 'open_ide_command',
   'launchCommand', 'toolCommand', 'launch', 'initialInput', 'openingPrompt', 'customResume', 'profile', 'orchestrationProfile',
+  // A Session Group's instructions, given to every agent started in it.
+  'instructions',
 ]);
 
 /** What a tab's own state shows a viewer. Everything else in it, and whatever is added to it later, stays with the owner. */
@@ -237,10 +248,12 @@ export function isReadableTabType(type: string): boolean {
   return READABLE_TAB_TYPES.has(type);
 }
 
-/** A chat without what waits on its owner: approvals, questions and prompts not sent yet. */
+/** A read-only device sees no approvals, questions, unsent prompts or composer suggestions. */
 function readableChat(view: JsonValue | undefined): JsonValue {
   const chat = decodeOptionalBoundary(view, boundary.jsonObject);
-  return chat ? { ...chat, permissions: [], questions: [], queue: [] } : null;
+  if (!chat) return null;
+  delete chat.promptSuggestion;
+  return { ...chat, permissions: [], questions: [], queue: [] };
 }
 
 const listAnswerSchema = boundary.object({ data: boundary.array(boundary.json) });
@@ -262,6 +275,10 @@ export function readableEvent(channel: string, args: JsonValue[]): JsonValue[] |
   switch (channel) {
     case 'terminal:output':
       return args;
+    case 'terminal:size': {
+      const size = decodeOptionalBoundary(args[0], terminalSizeEventSchema);
+      return size ? [{ panelId: size.panelId, cols: size.cols, rows: size.rows, viewerId: '' }] : null;
+    }
     case 'chat-tab:view':
     case 'chat-tab:state':
       return [readableChat(args[0])];

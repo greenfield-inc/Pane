@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { decisionModel, type DecisionModel } from '@shared/autopilotDecision';
@@ -12,12 +12,16 @@ import { approvalOrder, connectedLink } from '@/features/approvals/approvals';
 import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { opensInGitHubApp } from '@/features/links/links';
+import { openOutside } from '@/features/links/openOutside';
+import { BesideColumn } from '@/features/layout/BesideColumn';
+import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
-import { scaleType, useTheme } from '@/theme';
+import { useTheme } from '@/theme';
 import { Button, ErrorState, Icon, KeyboardAvoider, Skeleton, SkeletonSwap, Text } from '@/ui';
 import { useAvoidsKeyboard } from '@/features/layout/wideLayout';
 
-import { answerBar, cardState, contextSource, itemPosition, relatedDocs, stackEntryFor, type CardState, type RelatedDoc, autopilotItems } from './autopilot';
+import { cardState, contextSource, itemPosition, relatedDocs, stackEntryFor, type CardState, type RelatedDoc, autopilotItems } from './autopilot';
 import { DecisionCard, DecisionCardSkeleton, useDecisionAnswer } from './DecisionCard';
 import { useAutopilot } from './hooks';
 
@@ -27,15 +31,19 @@ function backToChat() {
   else router.replace('/autopilot');
 }
 
-/** Opens a related document full screen above the approval. */
+/** Opens a related document full screen above the approval; a GitHub page goes to the GitHub app. */
 function openDoc(notifyId: string, doc: RelatedDoc) {
+  if (doc.kind === 'url' && opensInGitHubApp(doc.url)) {
+    openOutside(doc.url);
+    return;
+  }
   router.push({ pathname: '/autopilot/doc', params: { notifyId, label: doc.label, ...(doc.kind === 'file' ? { path: doc.path } : { url: doc.url }) } });
 }
 
 /**
- * An approval full screen (D-76): "‹ Chat" and "n of N · Session", the decision, then "More
- * context" ("Why I'm asking" on Autopilot's own) and "Related docs" as rows that open and close,
- * and the answer buttons fixed at the bottom. Answering goes back to the chat where you were.
+ * An approval full screen (D-76): "‹ Chat" and "n of N · Session", the decision with its
+ * answer controls, then "More context" ("Why I'm asking" on Autopilot's own) and "Related docs" as
+ * rows that open and close. Answering goes back to the chat where you were.
  */
 export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   const avoidsKeyboard = useAvoidsKeyboard();
@@ -48,6 +56,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   const item = autopilotItems(autopilot.data, notify.data?.items).find(candidate => candidate.id === notifyId);
   const answer = useDecisionAnswer(notifyId, item, backToChat);
   const model = item ? decisionModel(item) : undefined;
+  const state = cardState(item);
   const sort = useApprovalSort(state => state.sort);
   const position = itemPosition(autopilot.data, notifyId, approvalOrder(notify.data, sort));
   const entry = stackEntryFor(autopilot.data, notifyId);
@@ -57,7 +66,8 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   else if (notify.data) {
     body = (
       <ScrollView testID="autopilot-item-scroll" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} />
+        {/* The card rests beside the iPhone Duo's Back button, so it steps aside; what follows runs the full width. */}
+        <BesideColumn><DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} /></BesideColumn>
         {item && model ? (
           <>
             <ConnectedRow link={connectedLink(item, profile.label)} />
@@ -71,24 +81,27 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
     );
   }
 
+  // On the folded iPhone Duo, Back sits under the status column (ControlStrip).
+  const strip = useControlStrip();
   return (
     <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
-      <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
-          <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
+          {strip ? null : <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
             <Text variant="headline">Chat</Text>
-          </Pressable>
+          </Pressable>}
           <Text testID="autopilot-item-position" variant="subhead" tone="muted" numberOfLines={1} style={styles.position}>
             {[position, model?.session ?? (model?.byAutopilot ? 'Autopilot' : undefined)].filter(Boolean).join(' · ')}
           </Text>
         </View>
-      </View>
+      </BesideColumn>
+      <ControlStrip><StripBack testID="autopilot-item-back" label="Back to the chat" onPress={backToChat} /></ControlStrip>
       <PresenceBar />
       <View style={styles.fill}>
         <SkeletonSwap loading={!notify.isError && !notify.data} skeleton={<ItemSkeleton />} style={styles.fill}>{body}</SkeletonSwap>
       </View>
-      {model ? <AnswerBar model={model} state={cardState(item)} answer={answer} bottom={insets.bottom} /> : null}
+      {model && state.kind !== 'open' ? <BackBar state={state} bottom={insets.bottom} /> : null}
     </KeyboardAvoider>
   );
 }
@@ -181,37 +194,13 @@ function DocsSection({ item, docs }: { item: NotifyItem; docs: RelatedDoc[] }) {
   );
 }
 
-/** Fixed at the bottom: the options as buttons, "Pick one above", a text field, or the answer and back. */
-function AnswerBar({ model, state, answer, bottom }: { model: DecisionModel; state: CardState; answer: ReturnType<typeof useDecisionAnswer>; bottom: number }) {
-  const theme = useTheme();
-  const { colors } = theme;
-  const [text, setText] = useState('');
-  const kind = answerBar(model, state);
-  let content: ReactNode;
-  if (kind === 'buttons') {
-    content = model.options.map((option, index) => (
-      <View key={option.key} style={styles.fill}>
-        <Button testID={`autopilot-answer-${option.key}`} title={option.label} variant={index === 0 ? 'primary' : 'secondary'}
-          loading={answer.busy && JSON.stringify(answer.sending) === JSON.stringify(option.answer)} disabled={answer.busy} onPress={() => answer.answer(option.answer)} />
-      </View>
-    ));
-  } else if (kind === 'pick') {
-    content = <Text testID="autopilot-answer-pick" variant="subhead" tone="muted" style={styles.pick}>Pick one above</Text>;
-  } else if (kind === 'text') {
-    content = (
-      <>
-        <TextInput testID="autopilot-answer-text" accessibilityLabel="Your answer" placeholder="Type your answer" placeholderTextColor={colors.textMuted}
-          value={text} onChangeText={setText} multiline style={[scaleType(styles.input, theme.uiScale), styles.fill, { color: colors.text, borderColor: colors.border, borderRadius: theme.radius.md }]} />
-        <Button testID="autopilot-answer-send" title="Send" loading={answer.busy} disabled={!text.trim()} onPress={() => answer.answer({ text: text.trim() })} />
-      </>
-    );
-  } else {
-    const summary = state.kind === 'held' || state.kind === 'answered' ? `Answered: ${state.answer} · back to chat` : 'Back to chat';
-    content = <View style={styles.fill}><Button testID="autopilot-answer-back" title={summary} variant="secondary" onPress={backToChat} /></View>;
-  }
+/** Fixed at the bottom once there is nothing left to answer: the answer, and back to the chat. */
+function BackBar({ state, bottom }: { state: CardState; bottom: number }) {
+  const { colors } = useTheme();
+  const summary = state.kind === 'held' || state.kind === 'answered' ? `Answered: ${state.answer} · back to chat` : 'Back to chat';
   return (
     <View testID="autopilot-answer-bar" style={[styles.answerBar, { paddingBottom: bottom + 10, borderTopColor: colors.border, backgroundColor: colors.surface }]}>
-      {content}
+      <View style={styles.fill}><Button testID="autopilot-answer-back" title={summary} variant="secondary" onPress={backToChat} /></View>
     </View>
   );
 }
@@ -230,6 +219,4 @@ const styles = StyleSheet.create({
   docRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingHorizontal: 14, borderTopWidth: StyleSheet.hairlineWidth },
   docDetail: { maxWidth: '40%' },
   answerBar: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
-  pick: { flex: 1, textAlign: 'center', paddingVertical: 12 },
-  input: { minHeight: 44, maxHeight: 120, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
 });

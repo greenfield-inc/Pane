@@ -55,6 +55,7 @@ Rules with options or a narrower scope:
 | `react/only-export-components` | `frontend/src` | warning, constant exports allowed |
 | `pane/no-discarded-ipc-result`, `pane/require-ime-safe-keydown` | `frontend/src`, tests excepted | error |
 | `pane/no-bare-windows-spawn` | `main/src/**/*.ts`, tests and 20 listed files excepted | error |
+| `pane/require-outbound-timeout` | `main/src`, `shared/remoteClient`, `packages/runpane/src`, `packages/pane-cloud-contract/src`, `glasses/src`, `frontend/src`, tests and 2 listed files excepted | error |
 | `pane/require-pane-error` | nine folders of `main/src`, tests excepted | error |
 
 Legacy octal literals (ESLint's `no-octal`) and `\8`/`\9` escapes are parse
@@ -105,6 +106,7 @@ syntax are written up as review checks in
 | `pane/require-ime-safe-keydown` | `event.isComposing` on a React key event, where it is always `undefined`, and `event.nativeEvent.isComposing` with no `keyCode === 229` check in the same handler. Safari sends the Enter that commits a composition with `isComposing` false and `keyCode` 229. | `isImeComposing(event)` from `frontend/src/utils/ime.ts` | #1761, #1786 |
 | `pane/no-bare-windows-spawn` | `spawn`, `spawnSync`, `execFile` or `execFileSync` from `child_process`, also through `promisify`, given a program name with no folder (`'git'`, `'gh'`, `'powershell.exe'`). Windows runs a file of that name from the working folder first. | `CommandRunner` or `CommandExecutor`, or `windowsProgramToStart`, `windowsSystemProgram` or `windowsCommandShell` from `main/src/utils/windowsProgram.ts` | #1731, #1897, #1996 |
 | `pane/require-pane-error` | `throw new Error(...)` | `throw new PaneError(code, message, next)` from `shared/paneError.ts` | #1987, #2002, #2003 |
+| `pane/require-outbound-timeout` | `fetch`/`net.fetch` without `signal` (skipping local `data:`/`pane-preview:` URLs and forwarded init wrappers), zero-argument `request.destroy()` inside a `'timeout'` handler, or inline un-cleared `new Promise(..., () => setTimeout(...))` inside `Promise.race` | Pass `signal: AbortSignal.timeout(...)` (or linked `AbortController`), pass an `Error` to `request.destroy(new Error(...))`, and use `withTimeout`/`withTimeoutFallback` from `main/src/utils/withTimeout.ts` or clear timers in `finally` | Stability audit |
 
 `pane/no-file-url-open-external` and `pane/no-symlink-following-guard` are on
 everywhere. The other four are scoped:

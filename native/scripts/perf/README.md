@@ -15,7 +15,7 @@ The connection marks are logged on every connection journey still under 30 s old
 
 - `send=<channel>#<args>@<machine>` and `read=…` for each read, and `write=<channel>@<machine>` for anything else. The machine and the arguments are four-character hashes, never names, so the same read sent twice has the same key.
 - `stream-request@…` and `stream-open@…`, `status=<status>`, `restored=workspace-lists` and `terminal-screen`.
-- `counts=<needs>/<working>/<ready>/<all>` when Home's counts change.
+- `counts=<approvals>/<working>/<Sessions>` when Home's counts change.
 - `<screen>-live` (Home, chat or terminal undimmed and taking input) and `<screen>-fresh` (live, with its data read since the journey began).
 
 A perf build also logs `[perf] app stall <ms>` for every JavaScript gap over 100 ms.
@@ -59,7 +59,7 @@ Before each scenario `journeys.sh` resets the hosts to the snapshot (`hosts.sh r
 | `open-terminal`, `reopen-terminal` | T7: first open from a fresh launch, and a revisit |
 | `open-session-chat`, `reopen-session-chat` | T8 |
 | `open-approval` | T9: layout final, layout changes (approval 2 of the seeded ones, then Next) |
-| `switch` | T10: the machine pills, Perf-B then Perf-A |
+| `switch` | T10: the machine menu, Perf-B then Perf-A |
 | any | T12: stalls over 100 ms |
 
 Every scenario starts from a fresh launch, and a reopen goes back with the screen's own back button, so earlier screens never stay mounted underneath. Navigation goes through Maestro, which answers iOS's "Open in Pane?" prompt; its accessibility snapshots can pause the app. On a dev client, read stalls from the `return-*` and `cold-launch` scenarios only. On a Release build (below), the `open-*` scenarios' stalls count too: there the snapshots pause the app for under 100 ms.

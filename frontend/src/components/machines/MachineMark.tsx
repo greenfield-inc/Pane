@@ -43,7 +43,8 @@ export function machineMarkTitle(machine: { name: string; os: MachineOs | null }
 export function MachineMark({ letters, slot, presence = 'solid', size, className }: MachineMarkProps) {
   const { tile, one, two } = SIZES[size];
   const color = machineColorVar(slot);
-  const style: CSSProperties = { width: tile, height: tile, color };
+  // A row mark stays an 18px square, and widens for wide letters (WW) instead of clipping them.
+  const style: CSSProperties = size === 'row' ? { minWidth: tile, height: tile, paddingInline: 1, color } : { width: tile, height: tile, color };
   if (size !== 'logo') style.backgroundColor = `color-mix(in srgb, ${color} 16%, transparent)`;
   if (size === 'rail') style.boxShadow = `inset 0 0 0 1.5px color-mix(in srgb, ${color} 70%, transparent)`;
   return (

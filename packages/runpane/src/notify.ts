@@ -16,6 +16,10 @@ export interface NotifyChoice {
   recommended?: boolean;
   /** The choice's button word on phones and the Watch, up to 12 characters; Pane checks it. */
   short?: string;
+  /** Deprecated: ignored except that picking it waits for words in the reply box; omit it. */
+  needsText?: boolean;
+  /** Deprecated: accepted and ignored; omit it. */
+  image?: string;
   /** `--update` only: the label it had before it was reworded. */
   was?: string;
 }
@@ -143,6 +147,8 @@ const choiceSchema = boundary.object({
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
   was: boundary.optional(boundary.nonEmptyString),
 });
 const subQuestionSchema = boundary.object({ title: boundary.nonEmptyString, choices: boundary.json, why: boundary.optional(boundary.string) });
@@ -524,7 +530,7 @@ function parseChoices(value: JsonValue | undefined, field: 'choices' | 'question
   if (value.length < 1 || value.length > MAX_CHOICES) throw invalid(field, `${where} takes 1 to ${MAX_CHOICES} choices; got ${value.length}.`);
   const labels = new Set<string>();
   return value.map((item, index) => {
-    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false).`));
+    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false); "needsText" (true or false) and "image" (text) are deprecated and still accepted.`));
     if (choice.was !== undefined && !allowWas) throw invalid(field, `${where}[${index}] has "was", the old label of a reworded choice, which only --update takes.`);
     if (labels.has(choice.label)) throw invalid(field, `${where}[${index}] repeats the label "${choice.label}"; each choice needs its own label.`);
     labels.add(choice.label);
@@ -590,7 +596,8 @@ function describeNotifyOutcome(result: NotifyResult): string {
     return `Reply ${result.replyId} on ${result.id}: "${result.reply}"${picked}. ${result.next}`;
   }
   if ('closed' in result) return `Closed ${result.id}. Nothing was sent.`;
-  if ('took' in result) return `Taken as ${result.took === 'answer' ? 'the answer' : 'a question'} (id ${result.id}).${result.next ? ` ${result.next}` : ''}`;
+  // Deprecated: a reply is already the answer, and --update reopens it for a question.
+  if ('took' in result) return `Nothing changed (id ${result.id}): --took is deprecated. For a question, run runpane notify --update.`;
   if ('unavailable' in result) return `Unavailable: ${result.unavailable} ${result.next}`;
   if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
   if ('answer' in result) return withNote(`Answer: ${result.answer}`, result.note);

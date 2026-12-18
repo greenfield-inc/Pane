@@ -237,6 +237,24 @@ Daemon setup also forwards Pane remote-host options:
 --print-only
 ```
 
+### Running a Command in a Tab
+
+Run a test suite, a build or a server where the person can watch it, and get its
+output and exit status back:
+
+```bash
+runpane run --wait -- pnpm test
+runpane run --wait --timeout 10m --json -- make build
+runpane run -- pnpm dev
+```
+
+The command gets its own terminal tab in this Pane (`--pane <pane-id>` picks
+another). Quote a command with pipes or `&&` as one string. With `--wait`,
+runpane exits with the command's own status; 124 means the wait passed
+`--timeout` and the command is still running, and 125 means Pane could not start
+the command or lost it. The finished tab keeps its output, how the command ended
+and a **Run again** button. Pane never runs the command again by itself.
+
 ### Watching the Workspace
 
 `runpane watch` waits for workspace transitions from the Pane daemon without
@@ -321,8 +339,7 @@ orchestrator relays a worker's question into its card with `runpane notify
 When the person types a reply on an approval, `runpane notify` returns
 `{reply, picks?, id, next}` (or, with no open call, Pane types a `reply:` line
 into the asking tab), and Pane records the reply as the answer. When it asks a
-question instead, `runpane notify --took <id|Q-n> question [--status <text>]`
-reopens the approval and shows that you are getting more context. Then
+question instead, find out, then
 `runpane notify --update <id|Q-n> --asked <text> --what-changed <text>` with
 any changed `--title`, `--context`, `--choices` (a reworded choice adds
 `"was"`, its old label), `--questions` or `--links` saves a new version and

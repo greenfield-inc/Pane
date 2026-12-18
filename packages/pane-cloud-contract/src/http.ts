@@ -47,17 +47,25 @@ type RouteBody<T> = T extends Route<infer B, z.ZodType, z.ZodType> ? z.input<B> 
 type RouteQuery<T> = T extends Route<z.ZodType, infer Q, z.ZodType> ? z.input<Q> : never;
 export type RouteResponse<T> = T extends Route<z.ZodType, z.ZodType, infer R> ? z.output<R> : never;
 
+const DEFAULT_TIMEOUT_MS = 30_000;
+
 export interface ClientConfig {
   baseUrl: string;
   /** Bearer token for routes that need a signed-in caller. */
   token?: string;
   fetch?: typeof fetch;
+  /** Default per-request timeout in milliseconds (defaults to 30 s). */
+  timeoutMs?: number;
 }
 
 interface CallInput<T> {
   params?: Record<string, string>;
   body?: RouteBody<T>;
   query?: RouteQuery<T>;
+  /** Override per-request timeout in milliseconds. */
+  timeoutMs?: number;
+  /** Optional caller abort signal combined with the request timeout. */
+  signal?: AbortSignal;
 }
 
 const QueryValues = z.record(z.string(), z.union([z.string(), z.number(), z.undefined()]));
@@ -86,7 +94,12 @@ export async function callRoute<T extends Route>(config: ClientConfig, target: T
     headers.set('content-type', 'application/json');
     body = JSON.stringify(input.body);
   }
-  const response = await (config.fetch ?? fetch)(url, { method: target.method, headers, body });
+  const timeoutMs = input.timeoutMs ?? config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutSignal = Number.isFinite(timeoutMs) ? AbortSignal.timeout(timeoutMs) : undefined;
+  const signal = input.signal && timeoutSignal
+    ? AbortSignal.any([input.signal, timeoutSignal])
+    : (input.signal ?? timeoutSignal);
+  const response = await (config.fetch ?? fetch)(url, { method: target.method, headers, body, signal });
   const text = await response.text();
   let json: z.output<ReturnType<typeof z.json>> | undefined;
   try {

@@ -8,6 +8,7 @@ import { app } from 'electron';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import {
+  FILE_VERSIONS_FEATURE,
   SESSION_MOVE_FEATURE,
   SESSION_MOVE_MANIFEST_VERSION,
   SESSION_MOVE_TARGET_CHANNELS,
@@ -47,6 +48,7 @@ import { movedApprovals, readTabFields, sessionMoveCheckSchema, sessionMoveFixSc
 import { resolvePeer, type MovePeer } from './peer';
 import { settleAfterFreeze, type FreezeOutcome, type FreezeWait } from './afterFreeze';
 import { listSessionFolder } from './sessionFolder';
+import { FileVersions } from '../../database/fileVersions';
 import { packageFile, sendFile, writeResultSchema, type ChunkSender, type WriteRequest } from './transfer';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
 
@@ -83,6 +85,8 @@ const targetStatusSchema = boundary.object({
   durable: boundary.optional(boundary.boolean),
 });
 const doctorSchema = boundary.object({ daemon: boundary.optional(boundary.object({ features: boundary.optional(boundary.array(boundary.string)) })) });
+/** What Pane on the target says it can do. */
+const featuresOf = async (peer: MovePeer): Promise<string[]> => (await peer.invoke('runpane:doctor', [{}], doctorSchema, CALL_TIMEOUT_MS)).daemon?.features ?? [];
 
 export const moveRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, target: boundary.nonEmptyString });
 export const statusRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, recheck: boundary.optional(boundary.boolean) });
@@ -198,7 +202,7 @@ export class MoveCoordinator {
   // ── The manifest ───────────────────────────────────────────────────────
 
   /** The manifest without package files (preflight), or with them (`pack`). */
-  private async manifest(record: OrchestrationSessionRecord, moveId: string, pack?: { outDir: string; tabs: MovedTab[]; snapshotRefs: SourceJob['snapshotRefs']; approvals: MovedApproval[] }): Promise<{ manifest: MoveManifest; sources: Map<string, string> }> {
+  private async manifest(record: OrchestrationSessionRecord, moveId: string, pack?: { outDir: string; tabs: MovedTab[]; snapshotRefs: SourceJob['snapshotRefs']; approvals: MovedApproval[]; keptText: boolean }): Promise<{ manifest: MoveManifest; sources: Map<string, string> }> {
     const sources = new Map<string, string>();
     const panes: MovePane[] = [];
     const agentVersions: Record<string, string | null> = {};
@@ -284,13 +288,21 @@ export class MoveCoordinator {
         }
         tabs.push(tab);
       }
+      const kept = pack?.keptText ? new FileVersions(() => databaseService.getDb()).forMove(paneId) : [];
+      const fileVersions = kept.length ? `file-versions/${paneId}.json` : undefined;
+      if (pack && fileVersions) {
+        const out = path.join(pack.outDir, 'file-versions', `${paneId}.json`);
+        await fs.promises.mkdir(path.dirname(out), { recursive: true });
+        await fs.promises.writeFile(out, JSON.stringify(kept));
+        sources.set(fileVersions, out);
+      }
       panes.push({
         id: paneId, name: owner ? record.name : pane?.name ?? paneId, role: owner ? 'owner' : 'member', repo, worktreePath,
         worktreeName: db?.worktree_name ?? path.basename(worktreePath), branch, head,
         baseBranch: db?.base_branch ?? null, baseCommit: db?.base_commit ?? null, snapshot, bundle,
         layout: databaseService.getSessionPanelLayout(paneId),
         record: { prompt: db?.initial_prompt ?? '', permissionMode: db?.permission_mode ?? 'ignore', noTool: db?.tool_type === 'none' },
-        tabs, ignored,
+        tabs, ignored, ...(fileVersions && { fileVersions }),
       });
     }
     const folderRoot = sessionFolder;
@@ -354,17 +366,18 @@ export class MoveCoordinator {
     if (record.archived || record.move) {
       throw new PaneError('ERR_MOVE_SESSION_STATE', `Session “${record.name}” is ${record.archived ? 'archived' : record.move?.state ?? 'busy'}, so it can't move.`, record.archived ? 'Restore it first.' : 'Wait for the current move to finish.');
     }
-    // T-51 (W11): a to-do's own Session stays with its to-do, whose number means a different to-do on another machine.
-    if (record.todoNumber !== undefined) {
-      return { target, ready: false, checks: [{ id: 'todo', level: 'block', title: `T-${record.todoNumber}'s Session stays on this machine`, detail: `It belongs to to-do T-${record.todoNumber}, which lives here; to-dos don't move between machines, and T-${record.todoNumber} on ${target} is a different to-do. Nothing was moved.` }], paneCount: 0, tabCount: 0, bytes: 0 };
-    }
     const peer = resolvePeer(target, this.services.configManager);
     const checks: SessionMoveCheck[] = [];
     // An older Pane on the target says so before anything else is asked of it.
     try {
-      const doctor = await peer.invoke('runpane:doctor', [{}], doctorSchema, CALL_TIMEOUT_MS);
-      if (!doctor.daemon?.features?.includes(SESSION_MOVE_FEATURE)) {
+      const features = await featuresOf(peer);
+      if (!features.includes(SESSION_MOVE_FEATURE)) {
         return { target, ready: false, checks: [{ id: 'version', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old to receive a whole Session. Update it there, then check again.` }], paneCount: 0, tabCount: 0, bytes: 0 };
+      }
+      const db = new FileVersions(() => databaseService.getDb());
+      const kept = [record.internalSessionId, ...this.memberPaneIds(record)].reduce((count, paneId) => count + db.countOpen(paneId), 0);
+      if (kept && !features.includes(FILE_VERSIONS_FEATURE)) {
+        checks.push({ id: 'file-versions', level: 'warning', title: `Unsaved or replaced text in ${kept} place${kept === 1 ? '' : 's'} stays here`, detail: `Pane on ${target} is too old to hold it. Update it there first, or open those files here and use or dismiss the text Pane kept.` });
       }
     } catch (error) {
       return { target, ready: false, checks: [{ id: 'reach', level: 'block', title: `Can't reach Pane on ${target}`, detail: error instanceof PaneError ? `${error.message} ${error.next ?? ''}`.trim() : reasonOf(error) }], paneCount: 0, tabCount: 0, bytes: 0 };
@@ -425,7 +438,6 @@ export class MoveCoordinator {
     const preflight = await this.check({ sessionId, target });
     if (!preflight.ready) {
       const block = preflight.checks.find(check => check.level === 'block');
-      if (block?.id === 'todo') throw new PaneError('ERR_MOVE_TODO_SESSION', `${block.title}: ${block.detail ?? 'it belongs to a to-do on this machine.'}`, `Work on it from this machine, or start a new to-do on ${target}.`);
       // Open approvals and waiting messages are this Session's, not the target's.
       const here = block?.id === 'approvals' || block?.id.startsWith('queue:');
       throw new PaneError('ERR_MOVE_NOT_READY', here ? `The Session can't move yet: ${block?.title}.` : `${target} isn't ready: ${block?.title ?? 'a check failed'}.`, here ? block?.detail ?? 'Check again.' : 'Fix what the dialog lists, then move again.');
@@ -516,6 +528,7 @@ export class MoveCoordinator {
 
   private touch(job: SourceJob, patch: Partial<SessionMoveProgress> = {}): void {
     Object.assign(job.progress, patch, { updatedAt: new Date().toISOString() });
+    if (['done', 'failed', 'cancelled'].includes(job.progress.phase)) this.services.orchestrationSessionManager?.holdTimersForMove(job.record.id, false);
   }
 
   private setStep(job: SourceJob, id: SessionMoveStepId, state: SessionMoveStep['state'], detail?: string): void {
@@ -528,6 +541,8 @@ export class MoveCoordinator {
   }
 
   private async run(job: SourceJob): Promise<void> {
+    // No snooze or later message fires from here on: it would restart a tab this move stops.
+    this.manager().holdTimersForMove(job.record.id, true);
     // Held before any tab stops, with any card its tabs post meanwhile: a stopping tab would otherwise end them (T-44).
     job.heldApprovals = this.services.notifyService?.holdMovingApprovals(job.progress.moveId, this.approvalsOf(job.record).carried.map(item => item.id), this.panelIdsOf(job.record)) ?? [];
     await this.stopTabs(job);
@@ -551,7 +566,9 @@ export class MoveCoordinator {
     job.carriedApprovals = taken.carried;
     if (notify && moving.length) await this.saveHandoff(job, taken.carried);
     job.approvalsStayed = taken.stayed.map(card => `“${card.title}” was answered while the move stopped the Session's tabs${card.answer ? ` (${card.answer})` : ''}. The answer stays on ${thisMachineName()}; its tab moved before it heard it, so tell the agent on ${job.progress.target}.`);
-    const { manifest, sources } = await this.manifest(record, job.progress.moveId, { outDir: job.outDir, tabs: job.tabs, snapshotRefs: job.snapshotRefs, approvals: taken.carried });
+    // An older target would drop this text, so it stays here, as the check said.
+    const keptText = (await featuresOf(job.peer)).includes(FILE_VERSIONS_FEATURE);
+    const { manifest, sources } = await this.manifest(record, job.progress.moveId, { outDir: job.outDir, tabs: job.tabs, snapshotRefs: job.snapshotRefs, approvals: taken.carried, keptText });
     this.setStep(job, 'pack', 'done', `${manifest.panes.filter(pane => pane.role === 'member').length} Panes, ${manifest.panes.reduce((sum, pane) => sum + pane.tabs.filter(tab => tab.conversation).length, 0)} conversations, the Session folder`);
     this.checkCancelled(job);
 

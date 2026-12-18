@@ -8,7 +8,7 @@ import { databaseService } from '../database';
 import { UsageRepository } from './usageRepository';
 import { ensureUsageRollup } from './usageRollup';
 import { scanJsonlFile } from './jsonlScanner';
-import type { UsageProvider } from '../../../../shared/types/usage';
+import { USAGE_PARSER_VERSION, type UsageProvider } from '../../../../shared/types/usage';
 
 // The manager imports the application database singleton before test setup.
 // Isolate that initialization as well as the injected in-memory repositories.
@@ -323,5 +323,58 @@ describe('usage polling', () => {
     expect(manager.getStatus().lastError).toBeNull();
     expect(manager.getStatus().lastScanFinishedMs).toBeGreaterThan(finished!);
     expect(repository.countEvents()).toBe(2);
+  });
+
+  it('reports each scan that read every file, and not one that failed or was stopped', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const entered = deferred();
+    const release = deferred();
+    let hold = false;
+    let fail = true;
+    manager = createManager(async (...args) => {
+      if (hold) { entered.resolve(); await release.promise; }
+      if (fail) throw new Error('unreadable');
+      return scanJsonlFile(...args);
+    });
+    const path = await transcript('.claude/projects/p/a.jsonl', 'claude');
+    const scanningWhenTold: boolean[] = [];
+    manager.onScanComplete(() => scanningWhenTold.push(manager.getStatus().scanning));
+
+    await manager.rescan();
+    expect(scanningWhenTold).toEqual([]);
+    fail = false;
+    await manager.rescan();
+    expect(scanningWhenTold).toEqual([false]);
+
+    await appendFile(path, usage('claude'));
+    hold = true;
+    const running = manager.rescan();
+    await entered.promise;
+    manager.stop();
+    release.resolve();
+    await running;
+    expect(scanningWhenTold).toHaveLength(1);
+  });
+
+  it('keeps a file\'s events when re-reading it for a new parser version fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let fail = false;
+    manager = createManager(async (...args) => {
+      if (fail) throw new Error('unreadable');
+      return scanJsonlFile(...args);
+    });
+    await transcript('.claude/projects/p/a.jsonl', 'claude');
+    await manager.rescan();
+    expect(repository.countEvents()).toBe(1);
+
+    db.prepare('UPDATE usage_files SET parser_version = 1').run();
+    fail = true;
+    await manager.rescan();
+    expect(repository.countEvents()).toBe(1);
+
+    fail = false;
+    await manager.rescan();
+    expect(repository.countEvents()).toBe(1);
+    expect(db.prepare('SELECT parser_version FROM usage_files').pluck().get()).toBe(USAGE_PARSER_VERSION);
   });
 });

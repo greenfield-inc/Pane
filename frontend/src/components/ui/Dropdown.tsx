@@ -126,7 +126,6 @@ export function Dropdown({
   style,
 }: DropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [, setActualPosition] = useState<'bottom-left' | 'bottom-right' | 'top-left' | 'top-right'>('bottom-right');
   const [activeIndex, setActiveIndex] = useState(-1);
   const menuId = useId();
   const portalContainer = usePortalContainer();
@@ -253,8 +252,9 @@ export function Dropdown({
     }
   };
 
-  // Fixed position for portal rendering
-  const [fixedStyle, setFixedStyle] = useState<CSSProperties>({});
+  // Keep the portal out of document flow even before measurement. Focusing a
+  // tall menu in normal flow can scroll its trigger to the wrong side on frame one.
+  const [fixedStyle, setFixedStyle] = useState<CSSProperties>({ position: 'fixed' });
 
   // Smart positioning for auto mode. Must run BEFORE paint: fixedStyle
   // persists across closes, so the first open after mount used to paint the
@@ -271,28 +271,24 @@ export function Dropdown({
       const el = contextMenu ? triggerRef.current : dropdownRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height}`;
+      const viewportHeight = window.innerHeight;
+      const viewportWidth = window.innerWidth;
+      const rectKey = `${rect.top},${rect.left},${rect.width},${rect.height},${viewportWidth},${viewportHeight}`;
       if (rectKey === lastRectKey) return;
       lastRectKey = rectKey;
 
-      const viewportHeight = window.innerHeight;
-      const viewportWidth = window.innerWidth;
-
-      // If there's less than 200px below the element, show it above
+      // Honor the preferred side when there's room. A trigger scrolled against
+      // either edge needs the same fallback, including a menu that opens up.
       const spaceBelow = viewportHeight - rect.bottom;
-      const shouldShowAbove = spaceBelow < 200;
-
-      if (position === 'auto') {
-        setActualPosition(shouldShowAbove ? 'top-right' : 'bottom-right');
-      } else {
-        setActualPosition(position);
-      }
+      const shouldShowAbove = position.startsWith('top')
+        ? rect.top >= 200 || rect.top > spaceBelow
+        : spaceBelow < 200 && rect.top > spaceBelow;
 
       // Calculate fixed position for portal
       const gap = 8;
       const edgePadding = 16; // breathing room from viewport edge
       const pos: CSSProperties = { position: 'fixed' };
-      if (shouldShowAbove || position === 'top-left' || position === 'top-right') {
+      if (shouldShowAbove) {
         pos.bottom = viewportHeight - rect.top + gap;
         pos.maxHeight = rect.top - gap - edgePadding;
       } else {
@@ -312,7 +308,7 @@ export function Dropdown({
       if (alignLeft) {
         pos.left = Math.max(8, Math.min(rect.left, viewportWidth - 8 - menuWidth));
       } else {
-        pos.right = Math.max(8, viewportWidth - rect.right);
+        pos.right = Math.max(8, Math.min(viewportWidth - rect.right, viewportWidth - 8 - menuWidth));
       }
       // When width="full", match the trigger's width instead of using CSS w-full
       // (portal renders to body, so w-full = viewport width, not trigger width)
@@ -331,6 +327,15 @@ export function Dropdown({
     });
     return () => cancelAnimationFrame(raf);
   }, [isOpen, position, width, contextMenu]);
+
+  // The first focus runs before the portal gets its height limit. A choice
+  // deep in the list can otherwise start outside the scrollable area.
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (isOpen && fixedStyle.maxHeight && focused instanceof HTMLElement && contentRef.current?.contains(focused)) {
+      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [isOpen, fixedStyle.maxHeight]);
 
   // Handle click outside
   useEffect(() => {
@@ -417,6 +422,7 @@ export function Dropdown({
           ref={contentRef}
           // Closed, it stays while its glass fades out, out of reach.
           data-state={menu.closing ? 'closed' : 'open'}
+          data-side={fixedStyle.bottom !== undefined ? 'top' : fixedStyle.top !== undefined ? 'bottom' : undefined}
           aria-hidden={menu.closing || undefined}
           inert={menu.closing}
           role={menu.closing ? undefined : formLabel ? 'dialog' : 'menu'}

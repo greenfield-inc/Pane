@@ -1,5 +1,6 @@
 import fs from 'fs';
 import { app, BrowserWindow, globalShortcut } from 'electron';
+import { raiseWindow } from '../../utils/windowActivation';
 import { AUTOPILOT_OWNER_PANE_PREFIX } from '../../../../shared/types/autopilot';
 import type { LinksOpenIn } from '../../../../shared/types/browser';
 import { randomUUID } from 'crypto';
@@ -36,7 +37,7 @@ import { type NotifyQueueEnvironment, NotifyQueue, type NotifyAgentActed, type M
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { canFloatOverOtherApps, NotifyWindows } from './notifyWindows';
-import { NotifyTray, taskbarDot } from './notifyTray';
+import { NotifyTray, taskbarDot, type PaneTrayApp } from './notifyTray';
 import { syncNotifyInstructions, syncWslNotifyInstructions } from './notifyInstructions';
 import { isPaneHomeSkillEnabled } from '../paneHomeSkill';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -128,6 +129,8 @@ export interface NotifyServiceDependencies {
   importOutcome?: JsonStoreImportOutcome;
   /** Why this item's Pane or tab can no longer take an answer. */
   askerPaneGone?: (item: NotifyItem) => string | undefined;
+  /** See NotifyQueueEnvironment. */
+  askerClosing?: NotifyQueueEnvironment['askerClosing'];
   /** Hears Panes and tabs closing, which can end their items. */
   onAskersChanged?: (listener: () => void) => () => void;
   /** Types into an asker's tab once an agent is at its prompt; outcomes as NotifyQueueEnvironment's. */
@@ -213,6 +216,7 @@ export class NotifyService {
       projectOf: deps.projectOf,
       store: deps.store,
       askerGone: (item) => this.askerGone(item),
+      askerClosing: deps.askerClosing,
       todosOff: () => !todosEnabled(deps.configManager.getConfig()),
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
       cardsOn: deps.cardsOn,
@@ -229,18 +233,10 @@ export class NotifyService {
     });
     this.windows = new NotifyWindows({
       rendererArguments: deps.rendererArguments,
-      position: () => this.settings().position,
       onRoundClosed: () => this.queue.setRoundOpen(false),
     });
     this.tray = new NotifyTray({
       openRound: (itemId) => this.openRound(itemId),
-      setShowOutsidePane: (show) => {
-        this.updateSettings({ showOutsidePane: show }).catch((error: Error) => {
-          // The menu flipped its checkbox; redraw it from the setting that is still saved.
-          console.error(`[Notify] Show outside Pane was not saved because Pane could not write its config (${error.message}). The setting is unchanged. Free disk space or fix the config folder's permissions, then try again in Settings → Approvals.`);
-          this.scheduleBroadcast();
-        });
-      },
       pause: () => this.queue.run({ type: 'pause', minutes: 60 }),
       resume: () => this.queue.run({ type: 'resume' }),
       openInbox: () => this.navigate('inbox'),
@@ -251,12 +247,7 @@ export class NotifyService {
       this.syncInUsePoll();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
-    let todosOn = todosEnabled(deps.configManager.getConfig());
     deps.configManager.on('config-updated', (config: AppConfig) => {
-      if (todosEnabled(config) !== todosOn) {
-        todosOn = todosEnabled(config);
-        this.queue.todosSwitched();
-      }
       const homeSkill = isPaneHomeSkillEnabled(config);
       const homeSkillChanged = homeSkill !== this.homeSkill;
       this.homeSkill = homeSkill;
@@ -350,7 +341,8 @@ export class NotifyService {
         at,
         // The Session it was filed in, even after the worker has moved or the Session closed.
         connected: { kind: 'session', id: entry.sessionId, name: session?.name ?? 'Closed Session', paneId: session?.paneId ?? '' },
-        links: card.links,
+        // Its files are over there: the same path here is another file.
+        links: machine ? card.links?.map(link => ('path' in link ? { ...link, machine } : link)) : card.links,
         context: card.context,
         choices: card.choices,
         questions: card.questions,
@@ -465,7 +457,7 @@ export class NotifyService {
 
   /** The `runpane:notify` daemon command. */
   ask(request: NotifyRequest, signal?: AbortSignal): Promise<NotifyResult> {
-    const { resume, relays, aboutSession, returnAfterMs, caller, took, tookAs, close, status, update, asked, whatChanged, todoRef, ...question } = request;
+    const { resume, relays, aboutSession, returnAfterMs, caller, took, tookAs, close, status: _status, update, asked, whatChanged, todoRef, ...question } = request;
     const source = this.describeSource(caller);
     if (!resume && took === undefined && update === undefined && close === undefined) {
       const todo = this.deps.todoOf?.(source.panelId, todoRef);
@@ -473,7 +465,7 @@ export class NotifyService {
     }
     // A reader saying how it took a reply, or updating the approval: not a new ask, so a worker may too.
     const reader = { paneId: source.paneId, panelId: source.panelId };
-    if (took !== undefined) return Promise.resolve(this.queue.took(reader, took, tookAs ?? 'answer', status));
+    if (took !== undefined) return Promise.resolve(this.queue.took(reader, took, tookAs ?? 'answer'));
     if (close !== undefined) return Promise.resolve(this.queue.withdrawByAsker(reader, close));
     if (update !== undefined) {
       return this.queue.update(reader, update, {
@@ -736,10 +728,6 @@ export class NotifyService {
     this.windows.resize(sender, size);
   }
 
-  focusWindow(sender: Electron.WebContents): void {
-    if (this.windows.isNotifyWindow(sender)) this.windows.focusStrip();
-  }
-
   /**
    * Windows and Linux quit when the last window closes. Hidden floating windows still count, so
    * once only they are left they close too, and Pane quits as it did before Notify.
@@ -763,6 +751,17 @@ export class NotifyService {
     this.windows.destroy();
   }
 
+  /** Puts Pane itself in the tray menu: agents running, Open Pane, Quit and stop agents. */
+  showAppInTray(app: PaneTrayApp): void {
+    this.tray.setApp(app);
+  }
+
+  /** Pane runs without its window, so the tray icon shows even while Approvals is off. */
+  setRunningInBackground(background: boolean): void {
+    this.tray.setBackground(background);
+  }
+
+  /** Answer all (the shortcut over another app, or the tray): the round. */
   private openRound(itemId?: string): void {
     if (!this.settings().enabled || !this.queue.hasWaiting()) return;
     this.queue.setRoundOpen(true);
@@ -866,10 +865,7 @@ export class NotifyService {
   private navigate(target: NotifyNavigateTarget): void {
     const window = this.deps.getMainWindow();
     if (!window || window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
-    if (process.platform === 'darwin') app.focus({ steal: true });
+    raiseWindow(window, { steal: true });
     window.webContents.send('notify:navigate', target);
   }
 
@@ -961,19 +957,12 @@ export class NotifyService {
     const unannounced = this.queue.takeUnannounced();
     if (this.deps.headless) return;
     const snapshot = this.queue.snapshot();
-    if (snapshot.stripSurface === 'window') {
-      this.windows.showStrip();
-      this.queue.noteStripShown();
-    } else {
-      this.windows.hideStrip();
-      if (snapshot.stripSurface === 'pane') this.queue.noteStripShown();
-    }
+    if (snapshot.stripSurface === 'pane') this.queue.noteStripShown();
     if (!this.windows.isRoundOpen()) this.queue.setRoundOpen(false);
     this.tray.update({
       settings: snapshot.settings,
       waiting: this.queue.waitingItems().filter(item => item.staleSince === undefined && !item.quiet),
       paused: snapshot.pausedUntil !== null,
-      showOutsideSupported: snapshot.showOutsideSupported,
     });
     this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && !item.quiet).length : 0);
     this.announce(unannounced);

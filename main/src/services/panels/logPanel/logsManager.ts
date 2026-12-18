@@ -7,7 +7,7 @@ import { addSessionLog, clearSessionLogs } from '../../session-logs';
 import { getShellPath } from '../../../utils/shellPath';
 import type { AnalyticsManager } from '../../analyticsManager';
 import type { PaneEventArgument } from '../../../core/eventSink';
-import { WSLContext, buildWSLENV } from '../../../utils/wslUtils';
+import { WSLContext, buildWSLENV, escapeForBash } from '../../../utils/wslUtils';
 import { databaseService } from '../../database';
 import { ProjectEnvService } from '../../projectEnvVars';
 import { teammatePaneCaller } from '../../../daemon/commandRegistry';
@@ -154,7 +154,7 @@ export class LogsManager {
     if (wslContext) {
       // Env vars set on the wsl.exe Windows process do not cross into the distro shell;
       // WSLENV tells WSL to copy the listed vars into the Linux env (see buildWSLENV docs)
-      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--', 'bash', '-c', `cd '${cwd}' && ${command}`], {
+      childProcess = this.spawnProcess('wsl.exe', ['-d', wslContext.distribution, '--', 'bash', '-c', `cd ${escapeForBash(cwd)} && ${command}`], {
         env: {
           ...process.env,
           ...projectEnv.env,
@@ -465,6 +465,11 @@ export class LogsManager {
     return this.activeProcesses.get(logsPanel.id);
   }
   
+  /** Run scripts still going, across every Pane. */
+  runningCount(): number {
+    return this.activeProcesses.size;
+  }
+
   async cleanup(): Promise<void> {
     for (const panelId of this.activeProcesses.keys()) {
       await this.stopScript(panelId);

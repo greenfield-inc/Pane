@@ -4,16 +4,28 @@ import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { COMPOSER_MENU_TEXT } from '@shared/composerMentions';
 import { workerLines } from '@shared/chatTabPresentation';
+import { paneApprovalLine } from '@shared/notifyTabLines';
 import type { ChatPanelState } from '@shared/types/chatTab';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
+import type { NotifyItem } from '@shared/types/notify';
 import type { ToolPanel } from '@shared/types/panels';
+import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { invokeChannel, useDaemon, useDaemonEvent, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
+import { EmptyState, Icon, Text } from '@/ui';
 
 import { useOwnsBack } from '../app/backOwner';
+import { AnswerCard } from '../approvals/AnswerCard';
+import { approvalMark } from '../approvals/heldRows';
+import { chatApprovals } from '../approvals/sessionApprovalRows';
+import { TapGuard, useTapGuard } from '../approvals/tapGuard';
+import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
+import { useNotifyShared } from '../notify/hooks';
+import { ChatFiles } from '../sessionFiles/ChatFiles';
+import { useSessionFiles } from '../sessionFiles/hooks';
 import { ChatTabScreen } from './ChatTabScreen';
 
 /** Brings a device tab forward in the phone's tab strip. */
@@ -33,17 +45,32 @@ function useSessionWorkers(sessionId: string | undefined) {
 
 /**
  * A chat tab in the phone's tab strip. The Session orchestrator's chat
- * lists its workers, each opening its Pane (D-18, D-19).
+ * lists its workers, each opening its Pane (D-18, D-19), and shows the Session's
+ * approvals where they were asked, each opening in full.
  */
-export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: readonly ToolPanel[] }) {
+export function ChatTabBody({ panel, panels, title }: {
+  panel: ToolPanel;
+  panels: readonly ToolPanel[];
+  /** The Pane's or Session's name. */
+  title: string;
+}) {
   // SAFETY: the panel type 'chat' carries ChatPanelState as its custom state.
   const state = panel.state.customState as ChatPanelState | undefined;
   const sessionId = state?.orchestrationSessionId;
   const readOnly = useReadOnlyHost();
   const workers = useSessionWorkers(sessionId);
+  const shared = useNotifyShared();
+  const todos = useSessionTodoScope(sessionId ?? '');
+  const approvals = sessionId ? chatApprovals(shared.data, sessionId, panel.id, todos) : [];
+  const settled = useTapGuard(approvals.map(approvalMark).join());
+  const records = shared.data?.items;
+  const paneLine = useCallback((text: string) => paneApprovalLine(text, panel.id, records ?? []) !== undefined, [panel.id, records]);
+  const renderApproval = useCallback((item: NotifyItem) => (sessionId ? <AnswerCard item={item} sessionId={sessionId} inChat /> : null), [sessionId]);
+  const { files } = useSessionFiles(sessionId);
+  const renderFiles = useCallback((added: readonly SessionFile[], more: number) => (sessionId ? <ChatFiles sessionId={sessionId} files={added} more={more} /> : null), [sessionId]);
   const diffId = panels.find(candidate => candidate.type === 'diff')?.id;
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
-  const { client } = useDaemon();
+  const { client, profile } = useDaemon();
   const theme = useTheme();
   const [file, setFile] = useState<{ path: string; size?: number }>();
   const close = useCallback(() => setFile(undefined), []);
@@ -73,10 +100,18 @@ export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: reado
     }
   }, [client, paneId, cwd]);
   // The chat stays mounted under the file, so its draft, images and reading place are kept.
-  return <View style={styles.fill}>
+  return <TapGuard value={settled}><View style={styles.fill}>
     <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
       <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
         session={!!sessionId}
+        placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
+        paneLine={paneLine}
+        approvals={approvals}
+        renderApproval={renderApproval}
+        files={files}
+        renderFiles={renderFiles}
+        offline={sessionId ? <OfflineNotice machine={profile.label} /> : undefined}
+        empty={sessionId ? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done. Approvals show up here too." /> : undefined}
         onOpenFile={readOnly ? undefined : openFile}
         onOpenWorker={openWorker}
         onOpenDevice={readOnly ? undefined : openDevice}
@@ -85,10 +120,29 @@ export function ChatTabBody({ panel, panels }: { panel: ToolPanel; panels: reado
     {file && <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background }]}>
       <FileViewer key={file.path} sessionId={paneId} path={file.path} size={file.size} back={{ label: 'Chat', onPress: close }} />
     </View>}
+  </View></TapGuard>;
+}
+
+/** One line of the box: a long name is cut, since a placeholder wraps. */
+function messagePlaceholder(name: string): string {
+  return `Message ${name.length > 24 ? `${name.slice(0, 23).trimEnd()}…` : name}`;
+}
+
+/** In the message box's place while the computer can't be reached; what was typed is still there after. */
+function OfflineNotice({ machine }: { machine: string }) {
+  const theme = useTheme();
+  return <View testID="chat-offline" style={[styles.offline, { borderRadius: theme.radius.card, backgroundColor: theme.colors.skeleton }]}>
+    <Icon ios="desktopcomputer" android="desktop_windows" size={18} color={theme.colors.textSecondary} />
+    <Text variant="subhead" tone="secondary" style={styles.offlineText}><Text variant="subhead" style={styles.bold}>{`${machine} is offline. `}</Text>You can write to this Session when it’s back online.</Text>
   </View>;
 }
 
-const styles = StyleSheet.create({ fill: { flex: 1, minHeight: 0 } });
+const styles = StyleSheet.create({
+  fill: { flex: 1, minHeight: 0 },
+  offline: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
+  offlineText: { flex: 1 },
+  bold: { fontWeight: '600' },
+});
 
 /** A path under the tab's folder, as one under its Pane's; undefined when it leaves the Pane. */
 function underPane(reference: string, cwd: string | undefined, pane: string | undefined): string | undefined {

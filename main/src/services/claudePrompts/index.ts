@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import path from 'path';
 import { getAppSubdirectory } from '../../utils/appDirectory';
 import type { ClaudePromptBridge } from './claudePromptBridge';
+import { claudeCheckBacks } from './claudeCheckBacks';
 import { mergeClaudeSettings, mergeClaudeSettingsFlag, type ClaudeSettings } from './claudeLaunchSettings';
 
 let bridge: ClaudePromptBridge | undefined;
@@ -34,7 +35,7 @@ export function withClaudePromptHooks(panelId: string, command: string, cwd: str
   const directory = getAppSubdirectory('claude-prompts');
   const file = path.join(directory, `${createHash('sha256').update(panelId).digest('hex').slice(0, 32)}.json`);
   // A command that already names the file has these hooks in it; adding them again would run them twice.
-  const own = command.includes(file) ? [] : [bridge?.hookSettings(panelId), CONVERSATION_HOOK];
+  const own = command.includes(file) ? [] : [bridge?.hookSettings(panelId), claudeCheckBacks.hookSettings(panelId), CONVERSATION_HOOK];
   const settings = [...own, extra].filter((value): value is ClaudeSettings => value !== undefined);
   if (settings.length === 0) return command;
   const merged = mergeClaudeSettingsFlag({ command, cwd, shellType, file, extra: settings.reduce(mergeClaudeSettings, {}) });

@@ -25,7 +25,7 @@ export function AutopilotNavRow() {
       aria-current={active ? 'page' : undefined}
       className={cn(
         // Same size and spacing as the rows around it (Loops above, Approvals below).
-        'mx-2 flex h-7 w-[calc(100%-1rem)] items-center gap-2 rounded-md border px-2 text-left text-[13px] transition-colors',
+        'mx-2 my-[var(--pane-sidebar-row-gap,0px)] flex h-[var(--pane-sidebar-row-height,1.75rem)] w-[calc(100%-1rem)] items-center gap-2 rounded-md border px-2 text-left text-[length:var(--pane-sidebar-row-text,13px)] transition-colors',
         active
           ? 'border-autopilot-border bg-autopilot-subtle text-text-primary'
           : 'border-transparent text-text-secondary hover:bg-surface-hover hover:text-text-primary',

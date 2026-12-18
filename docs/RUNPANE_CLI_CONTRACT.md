@@ -178,6 +178,7 @@ runpane watch --session <id|name> --follow --ready-settle 1m --blocked-settle 15
 runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pane-dir <path>]
 runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]
 runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
+runpane run --wait --timeout 10m --json -- pnpm test
 ```
 
 `runpane` with no arguments and `runpane setup` open an interactive wizard when stdin and stdout are TTYs. The remote-host wizard asks only for a name, then runs interactive Tailscale setup with automatic port selection; explicit install daemon flags remain available for SSH and manual URLs. In non-interactive shells or CI, both forms must print help, common commands, and agent discovery hints, then exit successfully instead of waiting for input.
@@ -242,6 +243,8 @@ For `panes create --wait-ready` (and `panels create`, `panes adopt --launch`), r
 
 `runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.
 
+`runpane run [--wait] -- <command>` runs a command in its own terminal tab in this Pane, where the person can watch it, with the same shell, folder, environment and WSL handling as other tabs. Everything after `--` becomes one line for that shell, joined with spaces. With `--wait` it prints the tab's text (stdout and stderr mixed, the last 200 lines unless `--limit` says otherwise, and it says when earlier lines are not in it: a tab keeps roughly 2,500) and exits with the command's own status, or 128 plus the number for a signal on macOS and Linux. Exit 124 means the wait passed `--timeout` and the command is still running; 125 means Pane could not start the command, or lost it because its tab was closed or paused or Pane quit. `--json` adds `outcome`: `exited`, `timeout`, `stopped`, `failed-to-start`, `unknown`, or `running` without `--wait`. The finished tab stays open with its output, how it ended and Run again. Only Run again starts the command a second time: showing the tab, resuming a Pane or Session, restarting Pane and recovering the terminal host never do, and `panels resume` refuses it. `panels list`, `panels screen` and `panels wait --for exit` return the same state in `command`, never the command line: a read-only viewer can read them, so the tab is also named after the program alone unless `--title` says otherwise. A wait is for one run, and answers `unknown` when Run again has started another since.
+
 `runpane panels input` sends exact input bytes to one terminal panel. Prefer `--input-file` for newlines, Ctrl-C, quotes, or shell-sensitive text.
 
 `runpane panes create --prompt` is an alias for `--initial-input`; request JSON and daemon payloads should use the canonical `initialInput` field.
@@ -292,9 +295,9 @@ The desktop app treats one consumer name specially: while a `runpane watch --as 
 
 `runpane report --state ready|blocked|failed|done` is how a worker hands back its result. It stores the latest report on the worker's panel (state, `--pr`, `--head`, up to 16,000 characters of `--summary` or `--summary-file`, and the `--question` a blocked worker needs answered, with its buttons as `--choices` or `--questions` in notify's JSON), journals an opt-in `agent.report` watch event (`REPORT <pane-name> pane <pane-id> panel <panel-id> ready pr#747 fc5dce9`; it skips the `--min-interval` batch), records it as Session activity, and shows it in `agents status`, `panels list`, and `sessions overview` (each panel's own report as `panes[].panels[].report`, with a JSON object summary as `data`, and the Pane's newest as `panes[].report`). Inside a Pane terminal the panel comes from `PANE_SESSION_ID` and `PANE_PANEL_ID`; elsewhere pass `--pane` and `--panel`. It prints how many watches were waiting for the report and received it (`Delivered to 1 waiting watcher.`, `liveWatchers` in JSON). Zero means nobody was waiting right now, not that the report is lost: it stays on the panel, and a named-cursor watch receives it when it next waits.
 
-`runpane notify` asks the person a question, or tells them something, in Pane, and prints their answer: `--ui options` with 1 to 9 `--choices` returns `{answer, note?}` (the chosen label), or with 2 to 4 `--questions` (`[{title, choices}]`) one pick each, as `{answer, answers}`, `--ui approve` returns `{approved, note?}`, `--ui ask` returns `{answer}`, and `--ui info` returns `{delivered: "screen"|"inbox"}` at once. Any ui takes up to 6 `--links` (`{label, path}`, `{label, url}` or `{label, approval}` for another approval), shown as chips on the card. When the person types a reply it returns `{reply, picks?, id, next}` (or, with no open call, types a `reply:` line into the asking tab), and Pane records the reply as the answer once it is delivered. If the reply asks something instead, `--took <id|Q-n> question [--status <text>]` reopens the approval and shows that the agent is getting more context (`--took <id|Q-n> answer` confirms it, and changes nothing), and `runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text>` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links` saves a new version and waits on it. `--took` prints `{took, id, next?}`. `runpane notify --close <id|Q-n>` withdraws a waiting card the calling tab asked and prints `{closed: true, id}`; nothing is sent to anyone. Only the reply's reader (the asker, the orchestrator that relayed it, or Autopilot) may run them. The call waits with no time limit. A question asked from a Pane tab outlives its call: if the call ends first (killed, timed out, the agent restarted), the card stays open and its answer is typed into the asking tab as `answer: Q-n → <answer> (by you)`. A `{waiting: true, id, next}` result means the wait can continue with `runpane notify --resume <id>`; `runpane mcp` asks for it only for clients whose tool calls time out. When Pane is not running or Notify is off it prints `{unavailable, next}` and exits 0, so the agent asks in its terminal. Invalid input fails before anything is shown, with a message naming the field. A Session orchestrator adds `--relays <item>` (an id from `runpane inbox`) to relay a worker's question: the same card gains the choices, context and links, the call waits on it as usual, and the answer also goes straight to the worker's tab. Autopilot's own item takes `--about-session <id|name>`, the Session it is about. It needs no `--yes`: asking the person is the point.
+`runpane notify` asks the person a question, or tells them something, in Pane, and prints their answer: `--ui options` with 1 to 9 `--choices` returns `{answer, note?}` (the chosen label), or with 2 to 4 `--questions` (`[{title, choices}]`) one answer each, as `{answer, answers}` (`answers` holds one per question, in order: the chosen label, the person's own typed words, or `<label> — "<words>"`), `--ui approve` returns `{approved, note?}`, `--ui ask` returns `{answer}`, and `--ui info` returns `{delivered: "screen"|"inbox"}` at once. Any ui takes up to 6 `--links` (`{label, path}`, `{label, url}` or `{label, approval}` for another approval), shown as chips on the card. When the person types a reply it returns `{reply, picks?, id, next}` (or, with no open call, types a `reply:` line into the asking tab), and Pane records the reply as the answer once it is delivered. The answered card takes no more replies: a misread reply is corrected in the agent's tab. If the reply asks something instead, `runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text>` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links` reopens the approval, saves a new version and waits on it. `--took` is deprecated: it is accepted and changes nothing. `runpane notify --close <id|Q-n>` withdraws a waiting card the calling tab asked and prints `{closed: true, id}`; nothing is sent to anyone. Only the reply's reader (the asker, the orchestrator that relayed it, or Autopilot) may run them. The call waits with no time limit. A question asked from a Pane tab outlives its call: if the call ends first (killed, timed out, the agent restarted), the card stays open and its answer is typed into the asking tab as `answer: Q-n → <answer> (by you)`. A `{waiting: true, id, next}` result means the wait can continue with `runpane notify --resume <id>`; `runpane mcp` asks for it only for clients whose tool calls time out. When Pane is not running or Notify is off it prints `{unavailable, next}` and exits 0, so the agent asks in its terminal. Invalid input fails before anything is shown, with a message naming the field. A Session orchestrator adds `--relays <item>` (an id from `runpane inbox`) to relay a worker's question: the same card gains the choices, context and links, the call waits on it as usual, and the answer also goes straight to the worker's tab. Autopilot's own item takes `--about-session <id|name>`, the Session it is about. It needs no `--yes`: asking the person is the point.
 
-`runpane notify` asks the person a question, or tells them something, in Pane, and prints their answer: `--ui options` with 1 to 9 `--choices` returns `{answer, note?}` (the chosen label), or with 2 to 4 `--questions` (`[{title, choices}]`) one pick each, as `{answer, answers}`, `--ui approve` returns `{approved, note?}`, `--ui ask` returns `{answer}`, and `--ui info` returns `{delivered: "screen"|"inbox"}` at once. Any ui takes up to 6 `--links` (`{label, path}`, `{label, url}` or `{label, approval}` for another approval), shown as chips on the card: `path` for local files, `url` only for http(s) pages (a `file://` URL or an absolute path given as url is taken as its path). A file the title, context or an option names but no link opens is attached, with a warning; a card naming a file (a path with an extension) that isn't there is refused, as is one whose links are full. Before a card waits, notify runs Pane's card check without posting and prints its warnings on stderr; `--check` prints that checked card as `{check, card, warnings}` and posts nothing. When the person types a reply it returns `{reply, picks?, id, next}` (or, with no open call, types a `reply:` line into the asking tab), and Pane records the reply as the answer once it is delivered. If the reply asks something instead, `--took <id|Q-n> question [--status <text>]` reopens the approval and shows that the agent is getting more context (`--took <id|Q-n> answer` confirms it, and changes nothing), and `runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text>` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links` saves a new version and waits on it. `--took` prints `{took, id, next?}`. Only the reply's reader (the asker, the orchestrator that relayed it, or Autopilot) may run them. The call waits with no time limit. A `{waiting: true, id, next}` result means the wait should continue with `runpane notify --resume <id>`; `runpane mcp` asks for it only for clients whose tool calls time out. When Pane is not running or Notify is off it prints `{unavailable, next}` and exits 0, so the agent asks in its terminal. Invalid input fails before anything is shown, with a message naming the field. A Session orchestrator adds `--relays <item>` (an id from `runpane inbox`) to relay a worker's question: the same card gains the choices, context and links, the call waits on it as usual, and the answer also goes straight to the worker's tab. Autopilot's own item takes `--about-session <id|name>`, the Session it is about. It needs no `--yes`: asking the person is the point.
+`runpane notify` asks the person a question, or tells them something, in Pane, and prints their answer: `--ui options` with 1 to 9 `--choices` returns `{answer, note?}` (the chosen label), or with 2 to 4 `--questions` (`[{title, choices}]`) one answer each, as `{answer, answers}` (`answers` holds one per question, in order: the chosen label, the person's own typed words, or `<label> — "<words>"`), `--ui approve` returns `{approved, note?}`, `--ui ask` returns `{answer}`, and `--ui info` returns `{delivered: "screen"|"inbox"}` at once. Any ui takes up to 6 `--links` (`{label, path}`, `{label, url}` or `{label, approval}` for another approval), shown as chips on the card: `path` for local files, `url` only for http(s) pages (a `file://` URL or an absolute path given as url is taken as its path). A file the title, context or an option names but no link opens is attached, with a warning; a card naming a file (a path with an extension) that isn't there is refused, as is one whose links are full. Before a card waits, notify runs Pane's card check without posting and prints its warnings on stderr; `--check` prints that checked card as `{check, card, warnings}` and posts nothing. When the person types a reply it returns `{reply, picks?, id, next}` (or, with no open call, types a `reply:` line into the asking tab), and Pane records the reply as the answer once it is delivered. The answered card takes no more replies: a misread reply is corrected in the agent's tab. If the reply asks something instead, `runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text>` with any changed `--title`, `--context`, `--choices`, `--questions` or `--links` reopens the approval, saves a new version and waits on it. `--took` is deprecated: it is accepted and changes nothing. Only the reply's reader (the asker, the orchestrator that relayed it, or Autopilot) may run them. The call waits with no time limit. A `{waiting: true, id, next}` result means the wait should continue with `runpane notify --resume <id>`; `runpane mcp` asks for it only for clients whose tool calls time out. When Pane is not running or Notify is off it prints `{unavailable, next}` and exits 0, so the agent asks in its terminal. Invalid input fails before anything is shown, with a message naming the field. A Session orchestrator adds `--relays <item>` (an id from `runpane inbox`) to relay a worker's question: the same card gains the choices, context and links, the call waits on it as usual, and the answer also goes straight to the worker's tab. Autopilot's own item takes `--about-session <id|name>`, the Session it is about. It needs no `--yes`: asking the person is the point.
 
 Work sent to an agent through `runpane panels create`, `panes create` (with a prompt), or `panels submit` records that the sender waits for a `runpane report`, unless the request says `--source user` (Pane's own UI does) or `--no-expect-report`; `--expect-report` asks for one anyway. Typing into a tab never does. If the agent then goes ready or its panel exits without a report, Pane journals one opt-in `agent.report.missing` entry (`MISSING REPORT <pane-name> pane <pane-id> panel <panel-id> ready|exited`) whose `lastOutput` is the agent's last transcript reply or last screen lines; it skips the `--min-interval` batch and reaches only watchers that list it in `--kinds`. While the agent's screen shows background work (Claude's `· 1 shell` footer or a running background subagent row, Codex's `background terminal running` line), Pane waits and looks again every 10 seconds instead. `agent.blocked` entries carry `screenLines`, the prompt the agent waits on, and are journalled once a panel has stayed blocked for 2 seconds.
 
@@ -329,6 +332,10 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 `runpane pr list`: List PR registrations and stopped watches.
 
 `runpane autopilot status|waiting|stack` read Autopilot (experimental): its switch, run and stack, and its queue: every approval or question waiting on the person on every machine it can reach, grouped by Session, plus `offline` and `cantSee` machines. `runpane autopilot stack push (--item <id>|--file <path>|--url <url>|--session <id|name>) [--title <text>] [--note <text>] [--tab <path-or-url>]... [--next]` puts one entry on its stack; relative paths resolve against the caller's directory, and a new entry never replaces the one on screen. `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text <text>) [--note <text>] --because <why>`, `runpane autopilot close <id> --reason <why>` and `runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> [--context <text>] [--choices <json>] [--suggestions <json>] [--links <json>]` act on an item, on the machine that holds it, recorded "by Autopilot" on every device; the person can Override an answer and reopen a close. Only Autopilot may run them (`AUTOPILOT_ONLY`), and they refuse a permission prompt with `AUTOPILOT_CANNOT_ANSWER`. An item someone else already answered is refused with who did.
+
+`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.
+
+`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
 
 ## Command reference
 
@@ -420,7 +427,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `messages show`: Show one agent-to-agent message and its replies.
 - `messages wait`: Wait for the reply to a message you sent, and print it.
 - `panels submit-composer`: Submit an agent composer using the panel-appropriate key sequence.
-- `panels wait`: Wait for a terminal panel to initialize, become ready/idle, or contain text.
+- `panels wait`: Wait for a terminal panel to initialize, become ready/idle, contain text, or exit.
+- `run`: Run a command in its own terminal tab that the person can watch, and with --wait get its output and exit status.
 - `panels resume`: Restart a stopped terminal panel in place, resuming its agent's conversation.
 - `panels pause`: Pause a terminal tab: stop its process and keep its agent's conversation until it is resumed.
 - `panels last-message`: Read an agent's last reply from its transcript, without scraping the screen.
@@ -478,6 +486,17 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `sessions pin`: Declaratively pin a named Session using the UI pin state; repeated requests keep the requested state.
 - `sessions pause`: Pause a Session: stop the terminal tabs of its chat and every Pane in it, keeping their conversations. Chat tabs keep running.
 - `sessions resume`: Resume a paused Session: restart its chat and the paused tabs of its Panes.
+- `sessions snooze`: Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.
+- `sessions wake`: Wake a snoozed Session now: it returns to the list and its wake-up message is sent.
+- `sessions send-later`: Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.
+- `groups list`: List the Session Groups, in tile order, with how many Sessions each has.
+- `groups show`: Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.
+- `groups create`: Make a Session Group: a tile above the Sessions list, on every computer.
+- `groups edit`: Change a Session Group's name, description, icon, colour or instructions.
+- `groups delete`: Delete a Session Group. Its Sessions stay, in no group.
+- `groups move`: Move a Session Group's tile: before another group, or to a position (1 is first).
+- `groups add`: Put Sessions in a Session Group, moving them out of any other group.
+- `groups remove`: Take Sessions out of their Session Group.
 - `pr watch`: Register durable GitHub PR monitoring for a Pane.
 - `pr unwatch`: Remove a Pane’s explicit PR registration.
 - `pr list`: List PR registrations and stopped watches.
@@ -606,7 +625,8 @@ runpane messages list [--panel <panel-id>] [--all] [--limit <count>] [--json] [-
 runpane messages show <message> [--json] [--pane-dir <path>]
 runpane messages wait <message> [--timeout <duration>] [--json] [--pane-dir <path>]
 runpane panels submit-composer --panel <panel-id> [--strategy auto|codex-ctrl-enter|enter|tab] --yes [--json] [--pane-dir <path>]
-runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]
+runpane panels wait --panel <panel-id> [--for initialized|ready|idle|text|exit] [--contains <text>] [--timeout-ms <ms>] [--interval-ms <ms>] [--json] [--pane-dir <path>]
+runpane run [--wait [--timeout <duration>]] [--pane <pane-id>] [--title <title>] [--limit <count>] [--focus] [--source user|agent] [--json] [--pane-dir <path>] -- <command>...
 runpane panels resume --panel <panel-id> [--wait-ready] [--ready-timeout-ms <ms>] --yes [--json] [--pane-dir <path>]
 runpane panels resume (--session <id|name>|--all-stopped) [--wait-ready] [--ready-timeout-ms <ms>] [--concurrency <count>] --yes [--json] [--pane-dir <path>]
 runpane panels pause --panel <panel-id> --yes [--json] [--pane-dir <path>]
@@ -641,7 +661,6 @@ runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [-
 runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]
 runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]
 runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--about-session <id|name>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]
-runpane notify --took <id|Q-n> <answer|question> [--status <text>] [--json] [--pane-dir <path>]
 runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]
 runpane notify --update <id|Q-n> [--asked <text>] --what-changed <text> [--title <text>] [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--links <json>] [--check] [--json] [--pane-dir <path>]
 runpane notify --resume <id> [--json] [--pane-dir <path>]
@@ -674,6 +693,17 @@ runpane sessions unpin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pin --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions pause --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions resume --session <id|name> [--json] [--pane-dir <path>]
+runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]
+runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]
+runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]
+runpane groups list [--json] [--pane-dir <path>]
+runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]
+runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
+runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
+runpane groups delete <group> [--json] [--pane-dir <path>]
+runpane groups move <group> (--before <group> | --position <n>) [--json] [--pane-dir <path>]
+runpane groups add <group> <session>... [--json] [--pane-dir <path>]
+runpane groups remove <session>... [--json] [--pane-dir <path>]
 runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pane-dir <path>]
 runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]
 runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
@@ -757,7 +787,8 @@ Brief tools:
 - `panels input`: Send input bytes to a terminal panel.
 - `panels submit`: Send text plus terminal Enter to a terminal panel.
 - `panels submit-composer`: Submit an agent composer with the key for its current state.
-- `panels wait`: Wait for terminal initialized, ready, idle, or text state with compact output.
+- `panels wait`: Wait for terminal initialized, ready, idle, text, or exit state with compact output.
+- `run`: Run a command in its own terminal tab the person can watch; with --wait, get its output and exit status.
 - `panels resume`: Restart a stopped terminal panel in place (same panel id), resuming its agent's conversation.
 - `watch`: Wait for workspace events from the durable daemon journal; follow uses conservative cadence and quiet expiry by default.
 - `notify`: Ask the person a question wherever they are and wait for the answer; prefer it to asking in the terminal.
@@ -776,7 +807,7 @@ When you need the person (a choice, an approval, a short answer), call the `noti
 
 To free disk or memory, run `runpane machine health` and delete only with `runpane machine cleanup` (a dry run until `--yes`), never `rm`. Put QA roots and test instances in the Pane's scratch folder (`$PANE_SCRATCH_DIR`).
 
-Loops: before `runpane loops create` or `loops update`, read its `--help`. A loop runs while the person is away, so it reaches them only through cards that wait, keeps a ledger so it never repeats itself, and keeps its prompt in a file.
+Loops: before `runpane loops create` or `loops update`, read its `--help`. A loop runs while the person is away, so it reaches them only through cards that wait, keeps a ledger so it never repeats itself, and keeps its prompt in a file. To put a Session loop's Session away, pause it with `runpane sessions pause`: its loops keep running and each run starts its agent again; archiving it pauses its loops.
 
 CLI: `npm i -g runpane` (or `npx --yes runpane@latest`), then `runpane doctor --json`. Full command reference: `runpane agent-context --json`.
 
@@ -832,7 +863,7 @@ These flags are consumed by local daemon-control commands:
 --ready-timeout-ms <milliseconds>
 --concurrency <count>
 --limit <count>
---for <initialized|ready|idle|text>
+--for <initialized|ready|idle|text|exit>
 --contains <text>
 --interval-ms <milliseconds>
 --text <text>
@@ -941,6 +972,13 @@ These flags are consumed by local daemon-control commands:
 --profile <ref>
 --variant <name>
 --expect-revision <n>
+--at <time>
+--description <text>
+--icon <letter|emoji|path>
+--color <#rrggbb>
+--instructions-file <path>
+--before <group>
+--position <n>
 --json
 --wait-ready
 --no-focus
@@ -990,6 +1028,7 @@ These flags are consumed by local daemon-control commands:
 --await-reply
 --for-person
 --new-conversation
+--instructions
 ```
 
 `runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.

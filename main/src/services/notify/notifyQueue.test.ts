@@ -17,7 +17,7 @@ const migration: NotifyQuestion = { ui: 'approve', title: 'Apply migration 0042 
 
 function makeQueue(overrides: Partial<NotifySettings> = {}, machine?: string) {
   // The floating strip is off by default; these tests are about it.
-  let settings: NotifySettings = { ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true, ...overrides };
+  let settings: NotifySettings = { ...DEFAULT_NOTIFY_SETTINGS, ...overrides };
   const queue = new NotifyQueue({ settings: () => settings, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine });
   return {
     queue,
@@ -66,6 +66,18 @@ describe('NotifyQueue', () => {
     expect(back.find(item => item.title === sessionStore.title)?.todo).toEqual({ number: 1, title: 'Invoice PDFs' });
   });
 
+  it('still shows a card To-dos raised on a linked computer with an older Pane, which still runs To-dos, and sends the answer there', async () => {
+    const env = { settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] };
+    const older = new NotifyQueue(env);
+    const here = new NotifyQueue({ ...env, todosOff: () => true });
+    void ask(older, { ui: 'options', title: 'Review it', choices: [{ label: 'Accept' }, { label: 'Ask for changes' }], todo: { number: 1, title: 'Invoice PDFs', kind: 'review' } }, { name: 'T-1', agent: 'Pane' });
+    here.setRemote('studio', { machine: 'mac-studio', online: true, state: older.sharedState() });
+    const [card] = here.snapshot().items;
+    expect(card).toMatchObject({ title: 'Review it', state: 'waiting', machineId: 'studio' });
+    expect(here.snapshot().queue).toEqual([card.id]);
+    expect(here.remoteTarget(card.id)).toMatchObject({ machineId: 'studio', online: true });
+  });
+
   it('withdraws the cards of paused tabs, leaving nothing in Notify and telling their agents', async () => {
     const { queue } = makeQueue();
     const paused = ask(queue, sessionStore, claude);
@@ -78,6 +90,21 @@ describe('NotifyQueue', () => {
     expect(paused.result).toMatchObject({ unavailable: 'Its tab was paused in Pane.' });
     expect(queue.hasOpenFor(['panel-1'])).toBe(false);
     expect(queue.snapshot().items.map(item => item.source.panelId)).toEqual(['panel-2']);
+  });
+
+  it("lets go of a put-away loop tab's call and keeps its card waiting for the answer", async () => {
+    const { queue } = makeQueue();
+    const call = ask(queue, sessionStore, claude);
+    const id = onlyId(queue);
+
+    queue.letGoForPanels(['panel-1']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.result).toMatchObject({ waiting: true, id });
+    expect(queue.snapshot().queue).toEqual([id]);
+
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(queue.snapshot().items.find(item => item.id === id)).toMatchObject({ state: 'answered', answerSummary: 'Keep Redis' });
   });
 
   it('a dismissed card passes the move check, then ends like any other when the move pauses its tab', async () => {
@@ -240,6 +267,7 @@ describe('NotifyQueue', () => {
 
   it('shows an update on screen when nothing else is up, and sends it to the inbox while a question shows', async () => {
     const { queue } = makeQueue({ updatesHideAfterSeconds: 6 });
+    queue.setPaneFocused(true);
     const checks: NotifyQuestion = { ui: 'info', title: 'PR #812 checks passed' };
 
     expect(await queue.ask({ question: checks, source: claude })).toEqual({ delivered: 'screen' });
@@ -254,6 +282,7 @@ describe('NotifyQueue', () => {
 
   it('pauses the countdown of an update while it is hovered', async () => {
     const { queue } = makeQueue({ updatesHideAfterSeconds: 6 });
+    queue.setPaneFocused(true);
     await queue.ask({ question: { ui: 'info', title: 'Deploy finished' }, source: claude });
     const id = queue.snapshot().items[0].id;
 
@@ -358,6 +387,15 @@ describe('NotifyQueue', () => {
     expect(state()).toBe('expired');
   });
 
+  it('takes a bare pick of an option an older agent marked needsText as the answer (D-653)', async () => {
+    const { queue } = makeQueue();
+    const answer = queue.ask({ question: { ui: 'options', title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Change something', needsText: true }] }, source: claude });
+    // A phone's button or Watch sends the pick alone.
+    queue.run({ type: 'answer', id: onlyId(queue), answer: { choice: 'Change something' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await answer).toEqual({ answer: 'Change something' });
+  });
+
   it('delivers an answer given between two resume calls to the next one', async () => {
     const { queue } = makeQueue();
     const first = queue.ask({ question: sessionStore, source: claude, returnAfterMs: 50_000 });
@@ -432,29 +470,24 @@ describe('NotifyQueue', () => {
     expect(queue.snapshot().items).toEqual([]);
   });
 
-  it('chooses where the strip shows from focus, Show outside Pane, Pause and the round', () => {
-    const { queue, setSettings } = makeQueue();
+  it('shows the strip only inside Pane, and not while paused or with the round open', () => {
+    const { queue } = makeQueue();
     ask(queue, sessionStore);
-    expect(queue.snapshot().stripSurface).toBe('window');
+    expect(queue.snapshot().stripSurface).toBeNull();
 
     queue.setPaneFocused(true);
     expect(queue.snapshot().stripSurface).toBe('pane');
-    queue.setPaneFocused(false);
-    setSettings({ showOutsidePane: false });
-    expect(queue.snapshot().stripSurface).toBeNull();
-
-    setSettings({ showOutsidePane: true });
     queue.run({ type: 'pause', minutes: 60 });
     expect(queue.snapshot()).toMatchObject({ stripSurface: null, pausedUntil: expect.any(Number) });
     vi.advanceTimersByTime(60 * 60_000);
-    expect(queue.snapshot().stripSurface).toBe('window');
+    expect(queue.snapshot().stripSurface).toBe('pane');
 
     queue.setRoundOpen(true);
     expect(queue.snapshot().stripSurface).toBeNull();
   });
 
-  it('off by default, hands each question over once for a system notification while Pane is in the background', () => {
-    const { queue } = makeQueue({ showOutsidePane: DEFAULT_NOTIFY_SETTINGS.showOutsidePane });
+  it('hands each question over once for a system notification while Pane is in the background', () => {
+    const { queue } = makeQueue();
     const titles = () => queue.takeUnannounced().map(item => item.title);
     ask(queue, sessionStore);
     expect(queue.snapshot().stripSurface).toBeNull();
@@ -482,11 +515,8 @@ describe('NotifyQueue', () => {
     expect(titles()).toEqual(['Which session store should the refactor use?']);
   });
 
-  it('hands over no notification for a floating card, or a health card', () => {
-    const { queue, setSettings } = makeQueue();
-    ask(queue, sessionStore);
-    expect(queue.takeUnannounced()).toEqual([]);
-    setSettings({ showOutsidePane: false });
+  it('hands over no notification for a health card', () => {
+    const { queue } = makeQueue();
     ask(queue, { ...migration, machineHealth: { kind: 'disk', level: 'critical', hostname: 'mac', rows: [], agentPrompt: '' } });
     expect(queue.takeUnannounced()).toEqual([]);
   });

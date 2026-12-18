@@ -36,8 +36,8 @@ function setup(options: { invoke?: (channel: string, args?: PaneCommandValue[]) 
     {
       configManager: {
         getConfig: () => config,
-        updateConfig: async (updates) => {
-          config = { ...config, ...updates };
+        updateConfigWith: async (update) => {
+          config = { ...config, ...update(config) };
           return config;
         },
       },

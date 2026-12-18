@@ -23,7 +23,10 @@ async function bootSettings(page: Page, options: Parameters<typeof installElectr
   await expect(page.locator('[data-testid="sidebar"]').first()).toBeVisible({ timeout: 10_000 });
 
   const collapse = page.getByRole('button', { name: 'Collapse sidebar' });
-  if (await collapse.isVisible().catch(() => false)) await collapse.click();
+  if (await collapse.isVisible().catch(() => false)) {
+    await collapse.click();
+    await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
+  }
 
   const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
   await expect(settingsButton).toBeVisible();
@@ -166,6 +169,85 @@ test.describe('Settings', () => {
       window as typeof window & { __paneTestElectronMock: SettingsMock }
     ).__paneTestElectronMock.getConfigUpdates());
     expect(updates.at(-1)).toEqual({ terminalFontFamily: 'Menlo' });
+  });
+
+  test('suggestions start on and can be turned off independently of Chat tabs', async ({ page }) => {
+    await bootSettings(page);
+    await page.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    const toggle = page.getByRole('switch', { name: 'Suggest next prompt' });
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    // SAFETY: installElectronApiMock defines the settings bridge before the page loads.
+    const updates = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getConfigUpdates());
+    expect(updates.at(-1)).toEqual({ chatPromptSuggestions: false });
+  });
+
+  test('saving just the Session workflow persists it without a second Apply or a discard warning', async ({ page }) => {
+    await bootSettings(page, { platform: 'win32' });
+    const settings = page.getByTestId('settings-page');
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    await settings.getByRole('button', { name: 'Edit behavior…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Session behavior' });
+    await dialog.getByLabel('Orchestration instructions').selectOption('minimal');
+    await dialog.getByRole('button', { name: 'Save behavior' }).click();
+    await expect(dialog).toBeHidden();
+    await settings.getByRole('button', { name: 'General', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toHaveCount(0);
+    await expect(settings.getByRole('heading', { name: 'General', exact: true })).toBeVisible();
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    await expect(settings.getByText('Minimal orchestration', { exact: true })).toBeVisible();
+    // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+    const config = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getConfig());
+    expect(config.defaultSessionInstructionMode).toBe('minimal');
+  });
+
+  test('editing behavior preserves a saved CLI workflow without offering Custom in the menu', async ({ page }) => {
+    await bootSettings(page, { initialConfig: { defaultSessionInstructionMode: 'custom' } });
+    const settings = page.getByTestId('settings-page');
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    await settings.getByRole('button', { name: 'Edit behavior…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Session behavior' });
+    const mode = dialog.getByLabel('Orchestration instructions');
+    await expect(mode).toHaveValue('custom');
+    await expect(mode.getByRole('option')).toHaveText(['Standard', 'Minimal']);
+    await dialog.getByLabel('Session behavior', { exact: true }).fill('Keep my workflow.');
+    await dialog.getByRole('button', { name: 'Save behavior' }).click();
+    await expect(dialog).toBeHidden();
+    const config = await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      return (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getConfig();
+    });
+    expect(config.defaultSessionInstructionMode).toBe('custom');
+    expect(config.defaultSessionProfile).toBe('Keep my workflow.');
+  });
+
+  test('a failed behavior save keeps the draft for retry and leaves pending command changes alone', async ({ page }) => {
+    await bootSettings(page, { initialConfig: {
+      defaultSessionResume: { mode: 'reported', initialTemplate: '{command}', resumeTemplate: '{command} --resume {sessionId}' },
+    } });
+    const settings = page.getByTestId('settings-page');
+    await settings.getByRole('button', { name: 'AI & Agents', exact: true }).click();
+    const resume = settings.getByLabel('Enable custom command resume');
+    await resume.uncheck();
+    await settings.getByRole('button', { name: 'Edit behavior…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Session behavior' });
+    const mode = dialog.getByLabel('Orchestration instructions');
+    await mode.selectOption('minimal');
+    await page.evaluate(() => {
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.failNextConfigUpdate('Save rejected');
+    });
+    const save = dialog.getByRole('button', { name: 'Save behavior' });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(mode).toHaveValue('minimal');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(resume).not.toBeChecked();
+    await expect(settings.getByRole('button', { name: 'Apply launch command' })).toBeEnabled();
+    await settings.getByRole('button', { name: 'General', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeVisible();
   });
 
   test('hides unsupported Cursor as a default Pane Chat agent on Windows', async ({ page }) => {
@@ -812,11 +894,86 @@ test.describe('Settings', () => {
 
       await mine.click();
       await expect(row.getByTestId('computer-mine')).toContainText('you turned it on, so its chats are kept here');
+      await expect(row.getByTestId('computer-mine')).toContainText('To let it change the profiles of Sessions here, link it with this computer directly, not through another device.');
       await row.getByRole('button', { name: 'Use Tailscale' }).click();
       await expect(row.getByTestId('computer-mine')).toContainText('Not on your Tailscale login');
       // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
       const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getInvokeCalls('computers:set-mine'));
       expect(calls.map((call) => call.args)).toEqual([[{ computerId: 'build-box', mine: true }], [{ computerId: 'build-box', mine: null }]]);
+    });
+
+    for (const scheme of ['light', 'dark'] as const) {
+      test(`a computer kept only because "This is my computer" is off shows as not linked, and Forget removes it here (${scheme})`, async ({ page }, testInfo) => {
+        await page.emulateMedia({ colorScheme: scheme });
+        const route = buildBox.routes.find((candidate) => candidate.kind === 'relay');
+        if (!route) throw new Error('Build Box has no relay route');
+        const off: RemoteComputer = { ...buildBox, mineOverride: false, routes: [{ ...route, token: '' }] };
+        const content = await openRemoteAccess(page, { computers: [off, travelLaptop] });
+        const row = content.getByTestId('machine-Build Box');
+        await expect(row).toContainText('Not linked');
+        await expect(row.getByRole('button', { name: 'Link Build Box' })).toBeVisible();
+        await expect(row.getByRole('button', { name: 'Switch to Build Box' })).toHaveCount(0);
+        await expect(row.getByLabel('Pane relay')).toHaveCount(0);
+        await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+        await expect(row).toContainText('Not linked. It stays here because you turned This is my computer off');
+        await expect(row.getByRole('switch', { name: 'This is my computer' })).not.toBeChecked();
+        await page.screenshot({ path: testInfo.outputPath(`computer-off-not-linked-${scheme}.png`) });
+        await row.getByRole('button', { name: 'Forget Build Box' }).click();
+        await expect(row).toContainText('Pane forgets Build Box on this computer.');
+      });
+    }
+
+    const currentLink = { id: 'current-link', label: 'Build Box', createdAt: '2026-01-01T00:00:00.000Z', tokenHash: 'hash', kind: 'computer' as const, computerId: 'bb' };
+    const earlierMark = { mineOverride: true, mineLink: { clientId: 'earlier-link', computerId: 'bb' } };
+    const setMineCalls = async (page: Page) => {
+      // SAFETY: installElectronApiMock defines this test-only bridge before the page loads.
+      const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: SettingsMock }).__paneTestElectronMock.getInvokeCalls('computers:set-mine'));
+      return calls.map((call) => call.args);
+    };
+    for (const [who, saved, says, scheme] of [
+      ['a computer Tailscale says is yours', { mine: 'tailscale' }, 'Signed in to Tailscale as you, so its chats are kept here. Your Tailscale login already lets it change the profiles of Sessions here, until you turn it off.', 'light'],
+      ['a computer linked again since you marked it', earlierMark, 'You said this computer is yours, so its chats are kept here. Confirm its current link to let it change the profiles of Sessions here over that link.', 'dark'],
+      ['a newly linked computer', {}, "Its chats aren't kept here. If it is yours, confirm it: its chats are then kept here, and it can change the profiles of Sessions here. Signed in to Tailscale as you, it can change them even unconfirmed, until you turn it off.", 'light'],
+    ] satisfies Array<[string, Partial<RemoteComputer>, string, 'light' | 'dark']>) {
+      test(`an unconfirmed link shows Not confirmed, never off, and one key press confirms it or turns it off: ${who} (T-220)`, async ({ page }, testInfo) => {
+        await page.emulateMedia({ colorScheme: scheme });
+        for (const mine of [true, false]) {
+          const content = await openRemoteAccess(page, { computers: [{ ...buildBox, ...saved }, travelLaptop], hostClients: [currentLink] });
+          const row = content.getByTestId('machine-Build Box');
+          await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+          const sentence = row.getByTestId('computer-mine');
+          const toggle = row.getByRole('switch', { name: 'This is my computer' });
+          await expect(sentence).toContainText('Not confirmed');
+          await expect(sentence).toContainText(says);
+          await expect(toggle).toHaveCount(0);
+          await page.screenshot({ path: testInfo.outputPath(`computer-not-confirmed-${scheme}.png`) });
+
+          const confirm = row.getByRole('button', { name: 'This is my computer' });
+          await confirm.focus();
+          if (!mine) {
+            await page.keyboard.press('Tab');
+            await expect(row.getByRole('button', { name: 'Turn off' })).toBeFocused();
+            await page.screenshot({ path: testInfo.outputPath(`computer-turn-off-focused-${scheme}.png`) });
+          }
+          await page.keyboard.press('Enter');
+          if (mine) await expect(toggle).toBeChecked();
+          else await expect(toggle).not.toBeChecked();
+          await expect(toggle).toBeFocused();
+          await expect(sentence).not.toContainText('Not confirmed');
+          await expect(sentence).toContainText(mine ? 'It can change the profiles of Sessions here.' : 'You turned This is my computer off');
+          await page.screenshot({ path: testInfo.outputPath(`computer-${mine ? 'on' : 'off'}-${scheme}.png`) });
+          // Saved in one step, never by way of the other answer.
+          expect(await setMineCalls(page)).toEqual([[{ computerId: 'build-box', mine }]]);
+        }
+      });
+    }
+
+    test('an unconfirmed link doesn\'t say the Tailscale login allows it while another computer is turned off (T-220)', async ({ page }) => {
+      const content = await openRemoteAccess(page, { computers: [{ ...buildBox, mine: 'tailscale' }, { ...travelLaptop, mineOverride: false }], hostClients: [currentLink] });
+      const row = content.getByTestId('machine-Build Box');
+      await row.getByRole('button', { name: 'Build Box routes and details' }).click();
+      await expect(row.getByTestId('computer-mine')).toContainText('Not confirmed');
+      await expect(row.getByTestId('computer-mine')).not.toContainText('Your Tailscale login');
     });
 
     test('with Tailscale signed out here, "This is my computer" says Pane can\'t tell, not that the computer is someone else\'s', async ({ page }) => {

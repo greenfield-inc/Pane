@@ -1,3 +1,4 @@
+import type { SessionInstructionMode } from './sessionProfile';
 import type { CustomCommandResume } from './customCommandResume';
 import type { PaneChatAgent } from './paneChat';
 import type { VoiceDictationLanguage, VoiceTranscriptionMode } from './voiceTranscription';
@@ -49,6 +50,7 @@ export interface SetupAgentPresets {
   defaultSessionCommand?: string;
   defaultSessionResume?: CustomCommandResume | null;
   defaultSessionProfile?: string;
+  defaultSessionInstructionMode?: SessionInstructionMode;
   defaultSessionPinned?: boolean;
   defaultPermissionMode?: 'approve' | 'ignore';
   defaultModel?: string;
@@ -129,6 +131,7 @@ export interface SetupPreferenceConfig {
   missionControlEnabled?: boolean;
   notesEnabled?: boolean;
   todosEnabled?: boolean;
+  autoContinueSessions?: boolean;
   sessionProfilesEnabled?: boolean;
   sessionCreationPreferences?: SetupSessionCreationPreferences;
 }

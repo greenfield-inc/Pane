@@ -110,6 +110,12 @@ export class ExpectedReportTracker {
     return expected ? { since: expected.since } : undefined;
   }
 
+  /** Every panel whose delivered work still owes a report, with when that work was sent. */
+  outstanding(): Array<{ panelId: string; since: string }> {
+    this.ensureLoaded();
+    return [...this.expectations].filter(([, expected]) => !expected.pending).map(([panelId, { since }]) => ({ panelId, since }));
+  }
+
   /** Activate reserved work immediately before its submit/launch write, never at startup readiness. */
   delivered(panelId: string): void {
     this.ensureLoaded();

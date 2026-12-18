@@ -23,7 +23,7 @@ describe('NotifyQueue with its store', () => {
 
   const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
     // The floating strip is off by default; these tests are about it.
-    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true }),
+    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }),
     showOutsideSupported: true,
     shortcutRegistered: () => true,
     instructionFiles: () => [],
@@ -74,6 +74,27 @@ describe('NotifyQueue with its store', () => {
     expect(item(after, 'run-card')).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'the asker stopped waiting' } });
     expect(after.snapshot().queue).toEqual([]);
     expect(store.readItem('run-card')?.state).toBe('expired');
+  });
+
+  it('with To-dos removed, keeps the cards To-dos raised as they were saved, through restarts and clean-ups, and shows none of them', () => {
+    const before = queueWith();
+    const todo = { number: 1, title: 'Invoice PDFs', kind: 'review' as const };
+    // To-dos raised this one itself, so no tab is behind it; the other's tab is gone.
+    void before.ask({ question: { ...ask('Review it'), todo }, source: { name: 'T-1', agent: 'Pane' }, id: 'review' });
+    void before.ask({ question: { ...ask('Which region?'), todo: { ...todo, kind: 'question' } }, source: worker, id: 'question' });
+    gone.set('w1', 'its tab closed');
+    const saved = [store.readItem('review'), store.readItem('question')];
+    expect(saved).toMatchObject([{ state: 'waiting' }, { state: 'waiting' }]);
+
+    for (let start = 0; start < 2; start += 1) {
+      const after = queueWith({ todosOff: () => true });
+      after.upgradeCleanup();
+      vi.advanceTimersByTime(8 * DAY);
+      after.sweep();
+      expect(after.snapshot()).toMatchObject({ queue: [], items: [] });
+      after.dispose();
+    }
+    expect([store.readItem('review'), store.readItem('question')]).toEqual(saved);
   });
 
   it('J6: an item outlives a restart, and its answer goes to the tab once', async () => {

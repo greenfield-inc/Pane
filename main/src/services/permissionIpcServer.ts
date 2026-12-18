@@ -124,22 +124,35 @@ export class PermissionIpcServer {
 
   stop(): Promise<void> {
     return new Promise((resolve) => {
-      // Close all client connections
+      // Destroy all client connections immediately so half-open peers cannot stall server.close().
       for (const client of this.clients.values()) {
-        client.end();
+        client.destroy();
       }
       this.clients.clear();
 
-      if (this.server) {
-        this.server.close(() => {
-          // Clean up socket file (skip on Windows: named pipes are not filesystem entries)
-          if (this.usesFilesystemSocket && fs.existsSync(this.socketPath)) {
+      let settled = false;
+      let graceTimer: NodeJS.Timeout | undefined;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (graceTimer !== undefined) clearTimeout(graceTimer);
+        // Clean up socket file (skip on Windows: named pipes are not filesystem entries)
+        if (this.usesFilesystemSocket && fs.existsSync(this.socketPath)) {
+          try {
             fs.unlinkSync(this.socketPath);
+          } catch {
+            // Already unlinked
           }
-          resolve();
-        });
-      } else {
+        }
         resolve();
+      };
+
+      if (this.server) {
+        graceTimer = setTimeout(finish, 2_000);
+        graceTimer.unref?.();
+        this.server.close(finish);
+      } else {
+        finish();
       }
     });
   }

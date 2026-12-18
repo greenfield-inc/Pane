@@ -66,6 +66,13 @@ describe("an approval's Explainer page", () => {
     expect(await shown('light')).toContain('<style>@media (max-width:0){p{color:#fff}p::after{content:"(prefers-color-scheme: dark)"}}</style><picture><source srcset="data:," media="(min-width:0)"></picture><p>(prefers-color-scheme: dark)</p>');
   });
 
+  it('settles a media attribute written with character references, as the browser reads it', async () => {
+    const file = path.join(dir, 'encoded.html');
+    fs.writeFileSync(file, '<picture><source srcset="data:," media="(prefers-color-scheme&#58;&#x20;dark) and (min-width&#58;10px)"></picture>');
+    const page = await summaryPage({ ...q80, summaryPage: file }, 'light');
+    expect(page.kind === 'page' && page.html).toContain('<source srcset="data:," media="(max-width:0) and (min-width:10px)">');
+  });
+
   it('shows a to-do question and its escalation in full, escaped, paragraph by paragraph, after the choices (T-147)', async () => {
     const page = await summaryPage({ ...q80, statusFile: undefined, summarySections: [
       { heading: 'The question', text: 'Ship 0.3.0 to everyone? <b>Options</b>: (a) accept.\n\n(b) ship both.' },

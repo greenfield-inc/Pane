@@ -27,6 +27,7 @@ import { PaneError, paneErrorText, toPaneDaemonError } from '../../../shared/pan
 
 const USAGE_CHANNELS = [
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
 ] as const;
@@ -97,6 +98,10 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:peek',
   'orchestration-sessions:open',
   'orchestration-sessions:update',
+  'orchestration-sessions:snooze',
+  'orchestration-sessions:wake',
+  'orchestration-sessions:send-later',
+  'orchestration-sessions:cancel-later',
   'orchestration-sessions:archive-preview',
   'orchestration-sessions:archive',
   'orchestration-sessions:reorder',
@@ -107,6 +112,7 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:detach',
   'orchestration-sessions:activity-list',
   'orchestration-sessions:overview',
+  'orchestration-sessions:files',
   'orchestration-sessions:snapshots',
 ] as const;
 
@@ -120,6 +126,7 @@ const FILE_CHANNELS = [
   'file:read-binary',
   'file:exists',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:getPath',
   'git:commit',
@@ -178,6 +185,7 @@ const PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const SCRIPT_CHANNELS = [
@@ -404,6 +412,8 @@ describe('daemon registry IPC bindings', () => {
       chatTabsEnabled: false,
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
       resumePausedOnOpen: false,
+      pinnedProfiles: [],
+      defaultSessionPinned: false,
     });
   });
 

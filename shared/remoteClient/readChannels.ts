@@ -7,10 +7,15 @@ export const REMOTE_READ_CHANNELS = new Set([
   'chat-tab:history',
   'chat-tab:receipt',
   'chat-tab:keys',
+  // A tab's sent and received messages (T-105), read with its chat; nothing on the host changes.
+  'agent-messages:for-panel',
   // The host's chat agent catalog; nothing on the host changes.
   'chat-tab:agents',
   // The host's Agent Farm profiles (T-63); nothing on the host changes.
   'chat-tab:profiles',
+  // Those profiles' pictures, for a phone's New Session: nothing on the host changes, and about 1 MB
+  // is too large to keep as a write's answer.
+  'profiles:photos',
   // The host's profile sync records (T-63 PR 6); reading them only records what changed there already.
   'profile-sync:state',
   // Lists the folder's past conversations for the picker; nothing on the host changes.
@@ -19,6 +24,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Autopilot's state and its documents; nothing on the host changes.
   'autopilot:snapshot',
   'autopilot:read-doc',
+  'autopilot:doc-preview',
   // An approval's Explainer page, read or written from its card; nothing on the host changes.
   'notify:summary-page',
   'runpane:update:progress',
@@ -29,8 +35,9 @@ export const REMOTE_READ_CHANNELS = new Set([
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
-  // A machine's usage report (Usage & Limits, the leaderboard); nothing on the host changes.
+  // A machine's usage (Usage & Limits, the leaderboard); nothing on the host changes.
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   // A device tab's screen, controls, log and frame rate: a remote tab reads them twice a second;
   // a frame is too large to keep as a write's answer, and nothing on the host changes.
   'devices:frame',
@@ -64,6 +71,11 @@ export const REMOTE_READ_CHANNELS = new Set([
   'orchestration-sessions:list',
   'orchestration-sessions:get',
   'orchestration-sessions:overview',
+  // Session Groups for the phone's tiles; nothing on the host changes.
+  'session-groups:list',
+  'session-groups:enabled',
+  // The files a Session's approvals, to-dos and status file record; nothing on the host changes.
+  'orchestration-sessions:files',
   'orchestration-sessions:runtimes',
   'orchestration-sessions:archive-preview',
   // Host snapshots: reads only, creates no tab and starts no agent.
@@ -130,11 +142,11 @@ export const REMOTE_READ_CHANNELS = new Set([
 
 
 /**
- * Writes the person makes live on a streamed browser page. Each is sent once, with no request id,
- * and never resent after a drop: a click or key that arrives minutes late could land on a page
- * that changed. The screen shows the stream as stopped and the person acts again.
+ * Writes sent once, with no request id, and never resent after a drop; the person acts again.
+ * A click or key on a streamed browser page could land minutes late on a page that changed. A
+ * command could run twice: a host that restarted has forgotten the request ids it already served.
  */
-export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver']);
+export const REMOTE_SEND_ONCE_CHANNELS = new Set(['browser:input', 'browser:driver', 'runpane:panels:run', 'runpane:panels:run-again']);
 
 /** Mutations the host de-duplicates by the operation ID they carry, so a retry cannot apply twice. */
 export const REMOTE_DEDUPLICATED_CHANNELS = new Set(['agent-chat:send', 'chat-tab:send']);

@@ -1,9 +1,11 @@
 /**
  * Cursor/scroll persistence for a Monaco editor tab: debounced saves while
- * the user moves, and a restore once the editor has laid out.
+ * the user moves, a restore once the editor has laid out, and text changes
+ * from elsewhere that leave both where they are.
  */
 import type * as monaco from 'monaco-editor';
 import type { EditorPanelState } from '../../../../../shared/types/panels';
+import { textEdits } from '../../../../../shared/utils/mergeText';
 import { debounce } from '../../../utils/debounce';
 
 export interface PositionTracker {
@@ -51,4 +53,21 @@ export function restoreEditorPosition(
     const scrollTop = state.scrollPosition;
     setTimeout(() => editor.setScrollTop(scrollTop), 100);
   }
+}
+
+/** Puts `text` in the editor by changing only what differs, so the cursor, selection and scroll stay put. */
+export function showInMonaco(editor: monaco.editor.IStandaloneCodeEditor | null, text: string): void {
+  const model = editor?.getModel();
+  if (!editor || !model) return;
+  const shown = model.getValue();
+  if (shown === text) return;
+  const edits = textEdits(shown, text).map(edit => {
+    const start = model.getPositionAt(edit.start);
+    const end = model.getPositionAt(edit.end);
+    return { range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column }, text: edit.text };
+  });
+  // Its own undo step, apart from what the person typed.
+  model.pushStackElement();
+  model.pushEditOperations(editor.getSelections(), edits, () => null);
+  model.pushStackElement();
 }

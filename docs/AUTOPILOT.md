@@ -114,7 +114,7 @@ default, Autopilot:
 | closes the ones that don't matter or that it judges stale; you can reopen them | "Closed by Autopilot: <reason>" |
 | may close an unclear one and re-ask it rewritten; the answer goes to the original asker | "Closed by Autopilot: rewritten as …" on the old one, "Rewritten by Autopilot from Q-n" on the new one |
 | answers only when the way forward is clear and the item relates to what it's working on with you, or when you tell it to handle approvals | "Answered by Autopilot · because <D-n, document or your words>", with **Override** |
-| reads a typed reply its asker can't (D-258): Pane records it as the answer on delivery; when it was a question, Autopilot reopens it with `runpane notify --took`, finds out and sends a new version with `runpane notify --update` ([Replies](PANE_NOTIFY.md#replies-and-new-versions)) | "Taken as your answer", or "Updated · ready again" after a question |
+| reads a typed reply its asker can't (D-258): Pane records it as the answer on delivery; when it was a question, Autopilot finds out and reopens it as a new version with `runpane notify --update` ([Replies](PANE_NOTIFY.md#replies-and-new-versions)) | "Taken as your answer", or "Updated · ready again" after a question |
 | never answers a permission prompt, or types raw keys into another tab | refused in code ([The guard](#the-guard-d-149)) |
 
 An answer is delivered at once, with no hold. Override sends your answer to the
@@ -143,7 +143,8 @@ owner too old for these commands is reported as needing an update.
 - **The question lives in the chat.** Each item Autopilot brings is a
   decision card in its chat: what it is, its Q-n, Session and who asked; the
   question and its one-line why; and the options, the recommended one first
-  and marked, each with its one-line detail. Choosing an option answers it.
+  and marked, each with its one-line detail. Pick an option or type, then press Send
+  ([Picking, typing and sending](PANE_NOTIFY.md#picking-typing-and-sending)).
   The same card shows on the phone. The card that is current shows in full;
   the others in a message are one line until you click them. If the current
   item isn't in any message in view, its card is docked above the composer.
@@ -178,16 +179,15 @@ The phone shows the same Autopilot as the computer it is on, over the
 host connection (`autopilot:*` channels, the `autopilot:changed` event). There
 are no tabs on the phone.
 
-- **Home** has an **Autopilot** bar under its four tiles, whichever tile is
-  selected, while Autopilot is on for that computer; the collapsed rail of a
-  wide window has Autopilot's mark. Before Start the bar carries **Start**,
-  which starts Autopilot and opens it, and reads "Autopilot · Walk these"
-  over Needs you; then it says Paused, or what it is walking, with how many
-  items are open on the stack. With **All** selected, every saved computer
-  with Autopilot on has its own bar, marked with that computer; tapping
-  another computer's bar switches to it and opens Autopilot there. A computer
-  with Autopilot off, paired Read only, or whose Pane predates Autopilot shows
-  no bar, as the desktop shows no sidebar row while the switch is off.
+- **Home's machine menu** has an **Autopilot** bar while Autopilot is on for
+  that computer; the collapsed rail of a wide window has Autopilot's mark.
+  Before Start the bar carries **Start**, which starts Autopilot and opens it;
+  then it says Paused, or what it is walking, with how many items are open on
+  the stack. With **All machines** listed, every saved computer with Autopilot
+  on has its own bar, marked with that computer; tapping another computer's
+  bar switches to it and opens Autopilot there. A computer with Autopilot off,
+  paired Read only, or whose Pane predates Autopilot shows no bar, as the
+  desktop shows no sidebar row while the switch is off.
 - **The Autopilot screen** is its chat tab, with the walk bar above it:
   Running or Paused, every Session with what waits in it (the current one
   violet), and **Pause** or **Go on**. Opening it never starts a turn: until
@@ -195,7 +195,7 @@ are no tabs on the phone.
   notices.
 - **Decision cards.** Each item Autopilot names in an `autopilot-items` block
   is a card in the chat (the same `shared/autopilotDecision.ts` model as the
-  desktop card). Tapping an option answers it at once, through Approvals'
+  desktop card). Tapping an option picks it and Send answers, through Approvals'
   path (`notify:remote-command`), so the computer sees it as soon as it lands;
   the card then shows the answer and its Undo window, and later
   "by you · <Session> recorded it". **More context and related docs** opens
@@ -203,18 +203,18 @@ are no tabs on the phone.
 - **The approval full screen**: "‹ Chat" and "n of N · Session" (n of N counts
   the items on the stack), the decision, then **More context** ("Why I'm
   asking", written by Autopilot, on its own items) and **Related docs**, which
-  open and close. The answer buttons are fixed at the bottom: two options are
-  buttons, more are picked above, an open question takes typed text.
-  Answering goes back to the chat where you were.
+  open and close. The decision carries its options and reply box, as in the
+  chat. Answering goes back to the chat where you were.
 - **A document** opens full screen with nothing to answer, and "‹ Back to Q-14
-  to answer" returns to the approval. HTML files are read through the phone's
+  to answer" returns to the approval. A github.com page opens in the GitHub app
+  instead (or the browser without it). HTML files are read through the phone's
   connection (`autopilot:read-doc` with `{ inline: true }`) and show as their
   page as the Explainer does: JavaScript off, nothing loaded from the network,
   anchors followed and web links opened in the phone's browser. Audio and
   video aren't sent to the phone: it says the file plays in Pane on the
   computer. A web address
   loads the way page tabs do. Only files on the stack, in the
-  run's folder, or linked from a waiting item open.
+  run's folder, or linked from an approval Pane still keeps (7 days after it ends) open.
 - Phone builds without chat tabs (runtimes before 1.4) never show Autopilot:
   its owner Pane is hidden and they don't know its channels. Every 1.4 build
   gets this over the air. "Try a demo" has a sample Autopilot.
@@ -229,10 +229,15 @@ is on, and the walk bar says how many Sessions it keeps moving.
   `[Pane · Sentinel check]` line (hidden in the chat).
 - It answers orchestrators' questions that a plan, a decision or a clear
   recommendation settles, citing the source; works approvals by the rules
-  above; nudges a Session that has been quiet 10 minutes with open work (at
+  above; nudges a Session that has been quiet 10 minutes with open work,
+  counted from when Pane told its orchestrator if
+  [Auto-continue](SESSIONS.md#auto-continue) is on (at
   most 2 per Session per hour, then it asks you); and sends everything else to
   you as its own approval, which pushes to your phone. It never answers
   permission prompts, merges, archives or creates Sessions.
+- Known limitation of Auto-continue: if Claude opens a permission menu in the
+  moment between Pane's check and its send, Pane's Enter can select the
+  highlighted answer.
 - Each call shows in the chat as it happens (an `autopilot-log` block) and goes
   in `docs/away-log.html`. Turning Sentinel off posts a **While you were
   away** card (`autopilot-away`) with **Tell a Session otherwise** and the log.
@@ -305,8 +310,8 @@ on; `--json` gives only the state).
 runpane sends the caller's Pane and tab (`PANE_SESSION_ID`, `PANE_PANEL_ID`)
 on every daemon request (`caller` on the request frame; older builds leave it
 out). Autopilot acts on approvals only through `runpane autopilot answer`,
-`close` and `rewrite`, which record it, and `runpane notify --took` and
-`--update` on a reply it reads; the machine that holds the item refuses
+`close` and `rewrite`, which record it, and `runpane notify --update` on a
+reply it reads; the machine that holds the item refuses
 them for a permission prompt (`AUTOPILOT_CANNOT_ANSWER`), Claude tool permissions
 and Bypass changes included. A guard on the command registry refuses every other
 answer route when the caller is Autopilot's tab or owner Pane, since those

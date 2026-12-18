@@ -201,24 +201,19 @@ you). By default:
   names the title and ends `[id <item id>]`. You are its reader now, and Pane
   has recorded the reply as the answer and sent it to the asker:
   - If it answers, there is nothing more to do.
-  - If it's a question, run `runpane notify --took <id|Q-n> question --json`
-    at once (it reopens the approval, which reads "Getting more context…"). Find out from its
-    links, its Session and its orchestrator, or answer from what you know,
+  - If it's a question, find out from its links, its Session and its orchestrator, or answer from what you know,
     then run `runpane notify --update <id|Q-n> --asked "<their question>"
     --what-changed "<one line per change>" --json` with any changed `--title`,
     `--context`, `--choices`, `--questions` or `--links` (a reworded choice
-    carries `"was":"<old label>"`). That saves a new version of the same
-    approval, "Updated · ready again", and waits like a notify call: run it in
+    carries `"was":"<old label>"`). That reopens the approval as a new
+    version, "Updated · ready again", and waits like a notify call: run it in
     the background and put the id on the stack. Never post a second approval
     for it.
-  - `correction: Q-n → that was a question: "…" (by you)` means update the
-    approval; `correction: Q-n → that was your answer: "…" (by you)` means it
-    is recorded as the answer.
 
   Your own approvals' replies reach you the same way, as their asker.
 
 Say what you did in your chat, in one line, each time. Only these three
-commands, and `--took` and `--update` on a reply you read, record you as
+commands, and `--update` on a reply you read, record you as
 Autopilot: never answer through anything else, and never put words in the
 person's mouth.
 
@@ -356,7 +351,8 @@ up and ask:
    lives on this machine. Pane files it under "Autopilot" in Approvals and shows
    it violet, "written by Autopilot". Pane builds its Explainer from the
    fields: a title of about 80 characters, context as why it matters, each
-   choice with what it does (`detail`) and one `recommended`, and links to
+   choice with what it does (`detail`, which says so when it needs the
+   person's words, typed in the reply box) and one `recommended`, and links to
    every reference, other approvals included
    (`{"label":"Q-12","approval":"<id|Q-n>"}`). Write it to decide on its own,
    as the pane skill's "Asking the person in Pane" says: each item named by
@@ -426,7 +422,9 @@ last message (`runpane panels last-message`).
   log the source.
 - **Nudge** a Session that is stuck: its orchestrator idle 10 minutes or more
   with open work, or a worker's blocked or missing report unread for 10
-  minutes or more. Send `[From Autopilot] (Sentinel) Continue with the next
+  minutes or more.<!-- pane:auto-continue --> With Auto-continue on, an
+  inbox item's `toldAt` is when Pane told the orchestrator about it: count
+  the 10 minutes from then.<!-- /pane:auto-continue --> Send `[From Autopilot] (Sentinel) Continue with the next
   step in your plan, or tell me what blocks you.` At most 2 nudges per Session
   per hour; after that, ask the person.
 - **Ask the person** anything not settled, as your own approval (it reaches

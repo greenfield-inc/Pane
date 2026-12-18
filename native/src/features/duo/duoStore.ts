@@ -1,0 +1,59 @@
+import { create } from 'zustand';
+
+import type { FilesSource } from '../sessionFiles/openFile';
+import { DUO_START, leave, openApproval, openFile, openRef, type DuoState } from './duoSteps';
+
+interface DuoStore extends DuoState {
+  /** The window is the unfolded iPhone Duo on its side, and `WideFrame` draws this layout. */
+  active: boolean;
+  setActive(active: boolean): void;
+  /** Moves to the state `step` makes of this one. */
+  go(step: (state: DuoState) => DuoState): void;
+}
+
+/** What is open beside the chat on the unfolded iPhone Duo on its side (`duoSteps.ts`). */
+export const useDuo = create<DuoStore>(set => ({
+  ...DUO_START,
+  active: false,
+  // Folding or turning the phone closes what was open beside the chat: other windows open it as a screen.
+  setActive: active => set(state => (state.active === active ? state : { ...DUO_START, active })),
+  go: step => set(state => step(state)),
+}));
+
+/** On the Duo's split layout, opens an approval beside what is showing and says so; elsewhere does nothing. */
+export function duoOpensApproval(notifyId: string): boolean {
+  const duo = useDuo.getState();
+  if (!duo.active) return false;
+  duo.go(state => openApproval(state, notifyId));
+  return true;
+}
+
+/** On the Duo's split layout, opens a file beside what is showing (an approval's beside or over the approval) and says so. */
+export function duoOpensFile(source: FilesSource, file: string): boolean {
+  const duo = useDuo.getState();
+  if (!duo.active) return false;
+  duo.go(state => ('notifyId' in source ? openRef(state, source.notifyId, file) : openFile(state, source, file)));
+  return true;
+}
+
+/** Going to another Session, list or screen closes what is open beside the chat. */
+export function duoLeave(): void {
+  const duo = useDuo.getState();
+  if (duo.active) duo.go(leave);
+}
+
+/** The Session in front, for its thumb buttons: Chat, Files and Approvals switch its view. */
+export interface SessionThumbs {
+  sessionId: string;
+  segment: 'chat' | 'files' | 'approvals' | null;
+  waiting: number;
+  /** How many files the computer lists for the Session; null when it doesn't list them for this phone. */
+  files: number | null;
+  select(segment: 'chat' | 'files' | 'approvals'): void;
+  /** Opens the Session's ••• menu. */
+  openMenu(): void;
+  /** Opens the list of its terminals and chats; null with only one of them. */
+  openTabs: (() => void) | null;
+}
+
+export const useSessionThumbs = create<{ shown: SessionThumbs | null }>(() => ({ shown: null }));

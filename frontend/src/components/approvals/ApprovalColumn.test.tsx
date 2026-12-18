@@ -55,7 +55,8 @@ describe('ApprovalColumn', () => {
     expect(visible).toContain('Question 1 of 2');
     expect(visible).toContain('Question 2 of 2');
     expect(visible).toContain('Recommended');
-    expect(visible).toContain('Pick an option ( J K move, ↩ sends), or reply in your own words');
+    expect(visible).toContain('1 – 9 picks · Send sends');
+    expect(visible).not.toContain('J K');
   });
 
   it('T-88: the card it moved on to says what was sent, with Undo while held, and how many are left', () => {
@@ -96,14 +97,10 @@ describe('ApprovalColumn', () => {
     expect(markup).toContain('aria-keyshortcuts="2"');
   });
 
-  it('T-88: the Recommended chip names ⇧↩ only when it would send', () => {
+  it('the Recommended chip names no key (D-653)', () => {
     const merge: NotifyItem = { ...q20, questions: undefined, choices: [{ label: 'Merge it', recommended: true }, { label: 'Wait' }] };
-    // ⇧↩ on macOS, Shift+Enter elsewhere.
-    expect(text(show(merge))).toContain(`Recommended · ${formatKeyDisplay('shift+Enter')} sends`);
-    // Question 1 has no recommendation, so ⇧↩ can't answer both.
-    expect(text(show(q20))).toContain('Recommended');
-    expect(text(show(q20))).not.toContain(`${formatKeyDisplay('shift+Enter')} sends`);
-    // A pick of the person's own hides it: tests/renderer/approval-keys.renderer.ts (a static render has no store state).
+    expect(text(show(merge))).toContain('Recommended');
+    expect(text(show(merge))).not.toContain(`${formatKeyDisplay('shift+Enter')} picks`);
   });
 
   it('opens with nothing picked, recommended or not, and Send off (D-385)', () => {
@@ -116,20 +113,20 @@ describe('ApprovalColumn', () => {
     expect(text(show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'reading' } }))).toContain('doozy-overhaul is reading your reply…');
   });
 
-  it('Taken as a question, with its fix, in amber', () => {
+  it('Taken as a question, in amber, with no fix (D-653)', () => {
     const markup = show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', reader: { kind: 'asker', name: 'doozy-overhaul' } } });
     expect(text(markup)).toContain('Taken as a question: doozy-overhaul is getting more context…');
-    expect(text(markup)).toContain('It was my answer');
+    expect(text(markup)).not.toContain('It was my answer');
     expect(markup).toContain('data-tone="warning"');
   });
 
-  it('Taken as your answer, with It was a question', () => {
+  it('Taken as your answer, with no fix (D-653)', () => {
     const visible = text(show({ ...q20, state: 'answered', answerSummary: 'Yes, turn it on · One train', reply: { id: 'r', text: 'only if undoable', picks: ['Yes, turn it on', 'One train'], at: 1, state: 'answer' } }));
     expect(visible).toContain('Taken as your answer: Yes, turn it on · One train, with your note “only if undoable”');
-    expect(visible).toContain('It was a question');
+    expect(visible).not.toContain('It was a question');
   });
 
-  it('Updated · ready again: your question, What changed, the marks, REMOVED and the earlier version', () => {
+  it('Updated · ready again: your question, What changed, NEW, REMOVED and the earlier version', () => {
     const v2: NotifyItem = {
       ...q20,
       version: 2,
@@ -148,9 +145,9 @@ describe('ApprovalColumn', () => {
     expect(visible).toContain('v2');
     expect(visible).toContain('You asked “Can the switch be turned off again?”');
     expect(visible).toContain('What changed · doozy-overhaul');
-    expect(markup).toContain('data-mark="reworded"');
+    expect(markup).not.toContain('data-mark="reworded"');
     expect(markup).toContain('data-mark="new"');
-    expect(visible).toContain('was: One UPDATE on dev QA only.');
+    expect(visible).not.toContain('was: One UPDATE on dev QA only.');
     expect(visible).toContain('Removed Gate each lower PR');
     expect(visible).toContain('Earlier version · v1, as first asked');
   });

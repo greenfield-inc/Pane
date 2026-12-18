@@ -45,7 +45,7 @@ const NOUN = { panel: 'tab', pane: 'Pane', session: 'Session' } as const;
 const resultSchema = boundary.object({ ok: boundary.boolean, message: boundary.optional(boundary.string), chatTabsNotPaused: boundary.optional(boundary.number) });
 
 /** Pauses or resumes on this computer's host. Throws what the host said when it fails. */
-async function setPaused(target: PauseTarget, paused: boolean): Promise<void> {
+export async function setPaused(target: PauseTarget, paused: boolean): Promise<void> {
   const channel = CHANNELS[target.kind];
   const result = decodeOptionalBoundary(
     await window.electronAPI.invoke(paused ? channel.pause : channel.resume, { [channel.key]: target.id }),

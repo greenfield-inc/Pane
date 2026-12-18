@@ -12,8 +12,10 @@ import { openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachin
 import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { BesideColumn, ScrollRest, useScrolledBy } from '@/features/layout/BesideColumn';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { Notice } from '@/features/panes/PaneKit';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { scaleBox, useTheme } from '@/theme';
 import { GroupedRow, Icon, SkeletonSwap, Text } from '@/ui';
@@ -58,15 +60,18 @@ export function HistoryScreen() {
     ? todayBuckets(answered, row => row.item.resolvedAt ?? row.item.createdAt, now)
     : staleQuestions.length > 0 ? [{ label: '', rows: staleQuestions }] : [];
   const [initialScroll] = useState(() => takeScroll(scrollKey(tab)));
+  // Where a group rests is where it is drawn plus how far the list has scrolled (`BesideColumn`).
+  const rest = useScrolledBy(initialScroll ?? 0);
   const machineOf = (key: string) => (all ? chipMachines.find(machine => machine.key === key) : undefined);
 
   return (
     <View style={styles.fill}>
+    <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
     <LegendList
       testID="history-list"
       // Back at its row when a fold's restart reopened this screen; the top otherwise.
       initialScrollOffset={initialScroll}
-      onScroll={event => noteScroll(scrollKey(tab), event.nativeEvent.contentOffset.y)}
+      onScroll={event => { rest.onOffset(event.nativeEvent.contentOffset.y); noteScroll(scrollKey(tab), event.nativeEvent.contentOffset.y); }}
       refreshing={refreshing}
       onRefresh={() => void refresh()}
       extraData={archiving}
@@ -80,6 +85,7 @@ export function HistoryScreen() {
         <View>
           {/* A machine that isn't connected leaves both lists: say why. */}
           <ConnectionBar notice={notice} onRetry={retry} />
+          <BesideColumn>
           <View style={[styles.segments, { backgroundColor: theme.colors.surfaceRaised }]} accessibilityRole="tablist">
             {([['done', 'Done today', answered.length], ['stale', 'Stale', staleQuestions.length]] as const).map(([id, name, count]) => {
               const label = historyTabLabel(name, count, loaded);
@@ -98,6 +104,7 @@ export function HistoryScreen() {
               );
             })}
           </View>
+          </BesideColumn>
         </View>
       )}
       ListEmptyComponent={(
@@ -110,7 +117,8 @@ export function HistoryScreen() {
         </SkeletonSwap>
       )}
       renderItem={({ item: group }) => (
-        <View>
+        // A group that rests beside the iPhone Duo's status column or its Back button keeps clear of them.
+        <BesideColumn>
           {group.label ? <Text variant="footnote" tone="muted" style={styles.groupLabel} accessibilityRole="header">{group.label.toUpperCase()}</Text> : <View style={styles.groupGap} />}
           <Card>
             {group.rows.map((row, index) => {
@@ -143,9 +151,10 @@ export function HistoryScreen() {
               );
             })}
           </Card>
-        </View>
+        </BesideColumn>
       )}
     />
+    </ScrollRest>
     <ArchiveUndoBar held={archiving.held} onUndo={archiving.undo} bottom={insets.bottom + 12} />
     </View>
   );
@@ -193,7 +202,7 @@ function HistoryRow({ id, title, detail, time, spoken, done, dimmed, machine, on
       </View>
     </Pressable>
   );
-  return onArchive ? <SwipeRow testIDPrefix="history" id={id} onArchive={onArchive}>{row}</SwipeRow> : row;
+  return onArchive ? <SwipeRow testIDPrefix="history" id={id} onArchive={onArchive}>{row}</SwipeRow> : <RowTouch>{row}</RowTouch>;
 }
 
 const styles = StyleSheet.create({

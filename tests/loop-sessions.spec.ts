@@ -4,9 +4,10 @@ import path from 'node:path';
 import type { NotifySnapshot } from '../shared/types/notify';
 import { dismissDialogs, isolatedPane, launchIsolated, runpane, type IsolatedPane } from './isolatedPane';
 
-// A Session loop's Session in a real, isolated Pane (#1446): it lives under Loops, a run restores
+// A Session loop's Session in a real, isolated Pane (#1446): it is listed with its clock, a run restores
 // it when it was archived and says so on a card that waits, and Undo archives it and pauses the
-// loop. The Session's chat runs the scripted ACP agent, so no real agent or account is touched.
+// loop. A loop's new Session runs its agent in a terminal tab, here a stand-in claude, so no real
+// agent or account is touched.
 
 const SHOTS = process.env.LOOP_SESSIONS_SHOTS_DIR;
 /** The scripted ACP agent the Session's chat runs instead of Claude. */
@@ -25,7 +26,7 @@ async function approvals(page: Page): Promise<NotifySnapshot> {
   return page.evaluate(() => window.electronAPI.notify.getSnapshot());
 }
 
-test('a Session loop lives under Loops, and archiving it anywhere pauses the loop, and Run now restores it with a card that undoes it', async ({ baseURL }) => {
+test('a Session loop is listed with its clock, and archiving it anywhere pauses the loop, and Run now restores it with a card that undoes it', async ({ baseURL }) => {
   test.setTimeout(180_000);
   const pane = isolatedPane('pane-loop-sessions');
   const bin = path.join(pane.root, 'fake-bin');
@@ -35,7 +36,7 @@ test('a Session loop lives under Loops, and archiving it anywhere pauses the loo
   pane.env.PATH = `${bin}${path.delimiter}${pane.env.PATH}`;
   const { app, page } = await launchIsolated(pane, baseURL, { PANE_CHAT_TEST_AGENT: AGENT });
   try {
-    await page.evaluate(async () => { await window.electronAPI.config.update({ notify: { enabled: true, showOutsidePane: false } }); });
+    await page.evaluate(async () => { await window.electronAPI.config.update({ notify: { enabled: true } }); });
     await dismissDialogs(page);
     // The bundled runpane reaches this Pane. Not `runpane doctor`: its exit code also needs the latest
     // release from api.github.com, which CI can't count on.
@@ -48,12 +49,12 @@ test('a Session loop lives under Loops, and archiving it anywhere pauses the loo
     const sessionId = loop.orchestrationSessionId;
     const row = page.getByTestId(`orchestration-session-${sessionId}`);
 
-    // Under Loops, out of the Sessions list. First-run dialogs can open a few seconds in.
+    // Under Loops, and in the Sessions list with a clock for its next run. First-run dialogs can open a few seconds in.
     await dismissDialogs(page);
     await page.getByTestId('loops-nav').click();
     await expect(page.getByTestId('loop-list-item')).toContainText('promises-watch');
     await expect(page.getByTestId('loop-detail').getByRole('button', { name: 'Open Session' })).toBeVisible();
-    await expect(row).toHaveCount(0);
+    await expect(row.getByTestId('session-clock')).toBeVisible();
 
     // Archived from outside the app (here, the CLI): the loop pauses, so no scheduled run brings it back.
     const archive = path.join(pane.root, 'archive.json');
@@ -79,13 +80,19 @@ test('a Session loop lives under Loops, and archiving it anywhere pauses the loo
     await expect(row.getByTestId('loop-mark')).toBeVisible();
     await shot(page, 'loop-session-waiting');
 
-    // With the loop resumed, archiving it from the sidebar first says what it does to the loop.
+    // A loop's new Session runs its agent in a terminal tab, even with chat tabs on.
+    const { session: created } = await json<{ session: { internalSessionId: string } }>(pane, ['sessions', 'get', '--session', sessionId]);
+    const { panels } = await json<{ panels: Array<{ type: string }> }>(pane, ['panels', 'list', '--pane', created.internalSessionId]);
+    expect(panels.map(panel => panel.type)).not.toContain('chat');
+
+    // With the loop resumed, archiving it from the sidebar first offers to keep the loop running.
     await runpane(pane, ['loops', 'resume', '--loop', loop.id, '--yes', '--json']);
     await expect.poll(enabled).toBe(true);
     await row.click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Archive Session' }).click();
     const dialog = page.getByRole('dialog', { name: 'Archive promises-watch?' });
-    await expect(dialog).toContainText('promises-watch runs here daily at 7:30 AM. Archiving the Session pauses the loop');
+    await expect(dialog).toContainText('promises-watch runs here daily at 7:30 AM.');
+    await expect(dialog.getByRole('button', { name: 'Keep the loop running' })).toBeVisible();
     await shot(page, 'loop-session-archive-warning');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
 

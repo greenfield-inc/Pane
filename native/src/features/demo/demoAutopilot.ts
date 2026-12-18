@@ -1,12 +1,14 @@
-import type { AgentChatMessage, AgentChatReceipt } from '@shared/types/agentChat';
+import type { AgentChatConfigOption, AgentChatMessage, AgentChatReceipt } from '@shared/types/agentChat';
 import type { AutopilotDocument, AutopilotSnapshot, AutopilotStackEntry } from '@shared/types/autopilot';
 import type { ChatTabSend, ChatTabView } from '@shared/types/chatTab';
 import type { NotifyItem } from '@shared/types/notify';
+import type { SessionFilePreview } from '@shared/types/sessionFiles';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
 import { isPdfFile } from '@shared/utils/documentFile';
 
 import { DEMO_BINARY_DOCS } from './demoBinaryDocs';
+import { DEMO_PICTURES, DEMO_TEXTS } from './demoSessionFiles';
 
 const MINUTE = 60_000;
 
@@ -89,6 +91,11 @@ export class DemoAutopilot {
   private entries: AutopilotStackEntry[] = [];
   private shownId: string | null = null;
   private readonly receipts = new Map<string, AgentChatReceipt>();
+  /** The sample agent's model and effort, so Model and options has something to show and change. */
+  private readonly controls: AgentChatConfigOption[] = [
+    { id: 'model', name: 'Model', category: 'model', currentValue: 'sonnet', options: [{ value: 'opus', name: 'Opus 5.5' }, { value: 'sonnet', name: 'Sonnet 5.5 (recommended)' }, { value: 'haiku', name: 'Haiku 5.5' }, { value: 'fable', name: 'Fable 5.2' }, { value: 'opus-1m', name: 'Opus 5.5 (1M context)' }, { value: 'sonnet-1m', name: 'Sonnet 5.5 (1M context)' }, { value: 'opus-5', name: 'Opus 5' }, { value: 'sonnet-5', name: 'Sonnet 5' }] },
+    { id: 'effort', name: 'Effort', category: 'effort', currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] },
+  ];
 
   constructor(
     private readonly session: DemoSessionRef,
@@ -109,10 +116,12 @@ export class DemoAutopilot {
       // The demo has no Sentinel calls to sum up.
       case 'autopilot:opened': return toJson(this.snapshot());
       case 'autopilot:read-doc': return toJson(this.readDoc(String(first), typeof second === 'object' && second !== null && 'bytes' in second && second.bytes === true));
+      case 'autopilot:doc-preview': return toJson(this.preview(String(first)));
       case 'chat-tab:get': return toJson(this.view());
       case 'chat-tab:history': return [];
       case 'chat-tab:send': return toJson(this.send(second as ChatTabSend));
       case 'chat-tab:receipt': return toJson(this.receipts.get(String(second)) ?? null);
+      case 'chat-tab:configure': return this.configure(String(second), String(args[2]));
       case 'chat-tab:cancel':
       case 'chat-tab:unqueue':
       case 'chat-tab:send-now':
@@ -185,6 +194,12 @@ export class DemoAutopilot {
     return toJson(this.snapshot());
   }
 
+  /** The demo draws no pages: a picture is its own preview, and everything else shows its icon. */
+  private preview(path: string): SessionFilePreview {
+    const dataUrl = DEMO_PICTURES[path.split('/').pop() ?? path];
+    return dataUrl ? { kind: 'image', dataUrl } : { kind: 'none' };
+  }
+
   private readDoc(path: string, bytes: boolean): AutopilotDocument {
     const name = path.split('/').pop() ?? path;
     const data = DEMO_BINARY_DOCS[name];
@@ -194,6 +209,8 @@ export class DemoAutopilot {
       if (isPdfFile(name)) return { kind: 'pdf', path, size, data };
       return bytes ? { kind: 'file', path, size, data } : { kind: 'file', path, size };
     }
+    if (DEMO_PICTURES[name]) return { kind: 'image', path, dataUrl: DEMO_PICTURES[name] };
+    if (DEMO_TEXTS[name]) return { kind: 'text', path, text: DEMO_TEXTS[name] };
     const html = DEMO_DOCS[name];
     return html ? { kind: 'html', url: `file://${path}`, path, html } : { kind: 'missing', path, message: `There is no file at ${path} in the demo.` };
   }
@@ -204,6 +221,15 @@ export class DemoAutopilot {
     const receipt: AgentChatReceipt = { operationId: request.operationId, generation: 1, fingerprint: request.operationId, state: 'completed' };
     this.receipts.set(request.operationId, receipt);
     return receipt;
+  }
+
+  private configure(id: string, value: string): null {
+    const control = this.controls.find(option => option.id === id);
+    if (control?.options.some(option => option.value === value)) {
+      control.currentValue = value;
+      this.emit('chat-tab:view', toJson(this.view()));
+    }
+    return null;
   }
 
   private say(text: string): void {
@@ -224,7 +250,7 @@ export class DemoAutopilot {
   private view(): ChatTabView {
     return {
       panelId: DEMO_AUTOPILOT_PANEL, agent: 'claude', generation: 1, status: 'idle', canAttachImages: false,
-      controls: [], commands: [], permissions: [], questions: [], queue: [],
+      controls: this.controls, commands: [], permissions: [], questions: [], queue: [],
       transcript: { panelId: DEMO_AUTOPILOT_PANEL, generation: 1, revision: this.revision, start: 0, messages: this.messages },
       messageCount: this.messages.length,
     };

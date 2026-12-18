@@ -54,6 +54,8 @@ const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
   'remote:update-intent',
   'session-log',
   'session-logs-cleared',
+  // Session Groups changed on this computer, so a desktop syncing with it copies them on.
+  'session-groups:changed',
   'script-closing',
   'script-session-changed',
   // A chat Session's host snapshot changed (T-116): the owner's other machines read it again.
@@ -484,18 +486,41 @@ function daemonError(
   return { type: 'response', id, ok: false, error: { message, code } };
 }
 
-async function probeUnixSocketPath(socketPath: string): Promise<'active' | 'stale'> {
+const DAEMON_PROBE_TIMEOUT_MS = 1_000;
+
+async function probeUnixSocketPath(
+  socketPath: string,
+  timeoutMs: number = DAEMON_PROBE_TIMEOUT_MS,
+): Promise<'active' | 'stale'> {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(socketPath);
+    let settled = false;
 
-    const settle = (result: 'active' | 'stale') => {
+    const cleanup = () => {
+      socket.setTimeout(0);
       socket.removeAllListeners();
+      socket.on('error', () => undefined);
       if (!socket.destroyed) {
         socket.destroy();
       }
+    };
+
+    const settle = (result: 'active' | 'stale') => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve(result);
     };
 
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('timeout', () => settle('active'));
     socket.once('connect', () => settle('active'));
     socket.once('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'ECONNREFUSED' || error.code === 'ENOENT' || error.code === 'ENOTSOCK') {
@@ -503,12 +528,10 @@ async function probeUnixSocketPath(socketPath: string): Promise<'active' | 'stal
         return;
       }
 
-      reject(error);
+      fail(error);
     });
   });
 }
-
-const DAEMON_PROBE_TIMEOUT_MS = 1_000;
 
 /**
  * Whether another Pane already serves this data directory's daemon endpoint.
@@ -517,15 +540,9 @@ const DAEMON_PROBE_TIMEOUT_MS = 1_000;
  */
 export async function isPaneDaemonListening(appDirectory: string): Promise<boolean> {
   const endpointPath = getPaneDaemonEndpoint(appDirectory).path;
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<'active'>((resolve) => {
-    timer = setTimeout(() => resolve('active'), DAEMON_PROBE_TIMEOUT_MS);
-  });
   try {
-    return await Promise.race([probeUnixSocketPath(endpointPath), timeout]) === 'active';
+    return await probeUnixSocketPath(endpointPath, DAEMON_PROBE_TIMEOUT_MS) === 'active';
   } catch {
     return true;
-  } finally {
-    clearTimeout(timer);
   }
 }

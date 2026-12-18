@@ -31,7 +31,7 @@ opened one tab, or when the Pane has one; with several, the call fails with
 | `browser_click` | `runpane browser click --ref e12` | Clicks an element (or `--x --y`) as real mouse input, once it is visible and enabled |
 | `browser_type` | `runpane browser type --ref e7 --text "hi" [--clear] [--submit]` | Types into a field |
 | `browser_fill` | `runpane browser fill --ref e7 --project bank --name PIN` | Fills a field with a Pane secret, such as a password ([Filling secrets](#filling-secrets)) |
-| `browser_press` | `runpane browser press --key Enter` | A key or chord (`Shift+Tab`, `Meta+A`) |
+| `browser_press` | `runpane browser press --key Enter` | A key or chord (`Shift+Tab`, `Meta+A`). Copy, cut and paste are refused: this computer's clipboard is the person's |
 | `browser_select` | `runpane browser select --ref e9 --values '["Canada"]'` | Chooses options in a select |
 | `browser_scroll` | `runpane browser scroll --dy 600` | Scrolls the page, or an element by ref |
 | `browser_navigate` | `runpane browser navigate --url <url>` | Loads a URL, or `--back`, `--forward`, `--reload` |
@@ -178,7 +178,12 @@ sign-ins; nothing is copied between computers.
 An agent's call never depends on what Pane's window is doing. The window can be minimized, covered,
 hidden, on a locked screen or a disconnected desktop session, showing another Pane or another
 computer, or closed: the call runs the same on Windows, macOS and Linux. The tab never comes
-forward and nothing takes focus.
+forward and nothing takes focus. Your typing stays where you are typing: when an agent's click
+(or the page focusing itself after it) would move keyboard focus into the page, Pane gives it back
+to your chat, terminal or reply box at once, with any keys you typed in between. If you went
+somewhere else in that moment, those keys are dropped rather than typed there. Only your own
+click in the page, or your keys moving into it, puts focus there, and an agent's calls never take
+it out of a page you are in.
 
 - **A page that is already live** is the one the call uses: the tab's own view in the window, in
   view or kept in the background.
@@ -195,8 +200,8 @@ forward and nothing takes focus.
   reloads once from its URL; a tab nobody looks at sleeps instead
   ([Background tabs](#background-tabs)). A hidden page hands no links to other apps.
 - **A page main loaded whose process crashes** is closed, and the agent's next call loads a new one.
-- **Closing Pane's window** on Windows and Linux quits Pane as it always did: the pages main
-  loaded close with the window. On macOS, where Pane keeps running without a window, they stay.
+- **Closing Pane's window** hides it on macOS. On Windows and Linux it quits Pane or hides the
+  window, as **Settings → General → When I quit Pane** says. While Pane runs, its pages stay.
 
 When the window closes or comes back, each live page moves between it and a hidden window and
 reloads once from its URL.
@@ -264,6 +269,27 @@ and file pickers open on that screen, and downloads save on this computer with a
 When this computer can't be reached, the last frame stays dimmed until it is back. A screen showing
 a computer on an older Pane keeps its own copy and says so.
 
+### Zoom
+
+The toolbar of a browser tab has zoom out, the page's zoom (click it for 100%) and zoom in, from
+100% to 800%. While the tab has focus, in its page or its toolbar, `⌘=`, `⌘-` and `⌘⇧0` (`Ctrl` on
+Windows and Linux) do the same, and a trackpad pinch over the page zooms about the pointer. Scroll
+to move around a zoomed page.
+
+Pane takes those keys before the page does, so on Windows and Linux a page never receives `Ctrl+=`,
+`Ctrl+-` or `Ctrl+Shift+0`. An editor or design tool that zooms with them has its own buttons, and a
+page that handles a pinch itself keeps it.
+
+The zoom enlarges what the page shows, as a pinch on a phone does, so it also enlarges a picture the
+page fits to the window's height. Each tab has its own; a new page starts at 100% and a reload keeps
+the zoom. `browser_click` lands on its ref at any zoom, and `browser_screenshot` shows the zoomed part
+unless it takes the full page.
+
+A streamed tab zooms on the computer that owns it, so every screen watching the page sees the zoom,
+and zooming from another screen takes over like any other input. With a phone in control the phone's
+layout sets the scale. When the owning computer runs a Pane from before zoom, the buttons are off and
+say so, and a pinch scrolls as before.
+
 ### Streaming to other screens
 
 The host serves each tab's page to other screens on its existing `/invoke` route (the device
@@ -282,11 +308,11 @@ tab's route), with no new port:
   window minimized) sends no frame or state reads until it shows again. Its last watch report
   says it is off screen, and the host keeps it, and the page size it set, for 15 seconds of
   silence, so a short switch to another app leaves the page as it was.
-- **Input** (`browser:input`). Mouse, wheel, touch, keys, text, navigation, dialog answers and
+- **Input** (`browser:input`). Mouse, wheel, touch, zoom, keys, text, navigation, dialog answers and
   files for the page's file picker, applied in order. It counts as yours: it takes over from an
   agent by the 750 ms rule and revokes its refs, and the page takes that screen's size. A click
   that opens a file picker sends it to that screen's own picker, never a dialog on the host.
-- **State** (`browser:view`). The address, title, loading, back and forward, who drives, the
+- **State** (`browser:view`). The address, title, loading, back and forward, the zoom, who drives, the
   agent's last click, the pointer shape, an open dialog or file picker, downloads and whether the
   tab is asleep. A read waits until something changes.
 
@@ -365,6 +391,9 @@ small pages and 100 MB for the GitHub page, 320 MB in all, with no CPU use and a
 
 These apply to every browser tab, whoever drives it.
 
+- **User agent.** Pages see Chrome's user agent for the engine Pane runs, with no `Pane/` or
+  `Electron/` token, so sites that admit only Chrome (WhatsApp Web) load. Pane's own window keeps
+  Electron's.
 - **Apps.** When a page opens an app link, such as a Zoom meeting (`zoommtg:`), the tab asks
   first: "This page wants to open zoom.us. Open · Cancel". Only **Open** hands it to the app.
   Links that reach local files or programs (`file:`, `search-ms:`, `ms-msdt:`) never open.

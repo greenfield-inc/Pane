@@ -1,0 +1,128 @@
+import type { NotifyAnswer, NotifyItem, NotifySubQuestion } from './types/notify';
+import { boundary, decodeOptionalBoundary } from './validation/boundaryDecoder';
+
+/**
+ * A person's unsent reply to an approval, and the answer it makes. The desktop, the browser and
+ * the phone share it, so a pick and the reply box's words send the same way on each.
+ */
+
+/** One approval's unsent reply. */
+export interface ApprovalDraft {
+  /** One label per question; '' where nothing is picked. */
+  picks: string[];
+  /** The reply box: a note, an answer of the person's own, or a question. */
+  text: string;
+  /** The phone's bookkeeping beside the reply box (what an open question's reply was typed for), by name. */
+  words?: Record<string, string>;
+  /** The card's version the picks were made on. */
+  version?: number;
+}
+
+/** One box of a card: `reply`, or the phone's bookkeeping beside it. */
+export type ReplyBoxName = string;
+
+/** A reply left this long is for an approval that ended some other way. */
+const KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+
+const storedSchema = boundary.object({
+  picks: boundary.array(boundary.string),
+  text: boundary.string,
+  words: boundary.optional(boundary.record(boundary.string)),
+  version: boundary.optional(boundary.number),
+  at: boundary.number,
+});
+
+/** A draft as a device stores it. */
+export function storedDraft(draft: ApprovalDraft, now = Date.now()): string {
+  return JSON.stringify({ ...draft, at: now });
+}
+
+/** A stored draft; null for none, one that can't be read, or one left for a month. */
+export function parseStoredDraft(value: string | null, now = Date.now()): ApprovalDraft | null {
+  if (!value) return null;
+  try {
+    const stored = decodeOptionalBoundary(JSON.parse(value), storedSchema);
+    if (!stored || now - stored.at > KEPT_MS) return null;
+    const draft: ApprovalDraft = { picks: stored.picks, text: stored.text };
+    if (stored.words) draft.words = stored.words;
+    if (stored.version !== undefined) draft.version = stored.version;
+    return draft;
+  } catch {
+    return null;
+  }
+}
+
+export function isEmptyDraft(draft: ApprovalDraft): boolean {
+  return !draft.text && !draft.picks.some(Boolean) && !Object.values(draft.words ?? {}).some(Boolean);
+}
+
+/** Nothing was picked or typed between `a` and `b`. */
+export function sameDraft(a: ApprovalDraft, b: ApprovalDraft): boolean {
+  return a.text === b.text && a.picks.join('\n') === b.picks.join('\n') && JSON.stringify(a.words ?? {}) === JSON.stringify(b.words ?? {});
+}
+
+/** What `box` holds. */
+export function boxText(draft: ApprovalDraft, box: ReplyBoxName): string {
+  return box === 'reply' ? draft.text : draft.words?.[box] ?? '';
+}
+
+export function withBoxText(draft: ApprovalDraft, box: ReplyBoxName, text: string): ApprovalDraft {
+  return box === 'reply' ? { ...draft, text } : { ...draft, words: { ...draft.words, [box]: text } };
+}
+
+/** Dictated words, after what the box holds. */
+export function withBoxWords(draft: ApprovalDraft, box: ReplyBoxName, words: string): ApprovalDraft {
+  const before = boxText(draft, box).trimEnd();
+  return withBoxText(draft, box, before ? `${before} ${words}` : words);
+}
+
+/** Picks `label` on question `at` of this version of the card; '' clears it. */
+export function withPick(item: NotifyItem, draft: ApprovalDraft, at: number, label: string): ApprovalDraft {
+  const picks = [...standingPicks(item, draft)];
+  while (picks.length <= at) picks.push('');
+  picks[at] = label;
+  return { ...draft, picks, version: item.version ?? 1 };
+}
+
+type Asked = Pick<NotifyItem, 'ui' | 'title' | 'choices' | 'questions'>;
+
+/** The questions an item asks: approve reads as Approve or Deny. */
+export function questionsOf(item: Asked): NotifySubQuestion[] {
+  if (item.questions?.length) return item.questions;
+  if (item.ui === 'options' && item.choices?.length) return [{ title: item.title, choices: item.choices }];
+  if (item.ui === 'approve') return [{ title: item.title, choices: [{ label: 'Approve' }, { label: 'Deny' }] }];
+  return [];
+}
+
+/** The picks that stand on this version: a new version clears them, and keeps what was typed (D-653). */
+export function standingPicks(item: NotifyItem, draft: ApprovalDraft): string[] {
+  return draft.version === undefined || draft.version === (item.version ?? 1) ? draft.picks : [];
+}
+
+/**
+ * One pick with the words as its note, or the words as the answer: what an Override sends, and a
+ * question that can't take a reply (a permission prompt, or one that takes only its options).
+ */
+export function notedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
+  const note = text.trim();
+  const [pick] = picks;
+  if (!pick) return note && item.ui !== 'approve' && !item.agentPrompt && !item.optionsOnly ? { text: note } : null;
+  if (item.ui === 'approve') return note ? { approved: pick === 'Approve', note } : { approved: pick === 'Approve' };
+  return note ? { choice: pick, note } : { choice: pick };
+}
+
+/** The answer picks and the reply box make, or null while a question is unanswered and nothing is typed. Anything typed is a reply its asker reads. */
+export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
+  if (item.agentPrompt || (item.optionsOnly && !item.questions?.length)) return notedAnswer(item, picks, text);
+  const questions = questionsOf(item);
+  const all = questions.map((_, at) => picks[at] ?? '');
+  const typed = item.optionsOnly ? '' : text.trim();
+  if (typed) return { picks: all, text: typed };
+  if (questions.length === 0 || !all.every(Boolean)) return null;
+  return { picks: all };
+}
+
+/** Whether Send has something to send now: picks and the reply box make an answer while the question waits. */
+export function canSendReply(item: NotifyItem, picks: readonly string[], text = ''): boolean {
+  return item.state === 'waiting' && pickedAnswer(item, picks, text) !== null;
+}

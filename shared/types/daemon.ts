@@ -127,6 +127,7 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'profile-sync:',
   'resource-monitor:',
   'runpane:',
+  'session-groups:',
   'session-import:',
   'sessions:',
   'ssh-hosts:',
@@ -184,6 +185,7 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'file:resolveAbsolutePath',
   'file:search',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:write-project',
 ] as const;

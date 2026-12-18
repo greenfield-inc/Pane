@@ -1,0 +1,239 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { boundary, decodeBoundary, type BoundarySchema, type InferSchema, type JsonObject, type JsonValue } from './boundaryDecoder';
+import type { ParsedArgs } from './commands';
+import { invokeDaemon } from './daemonClient';
+import { getPaneOrchestrationSessionId, getPanePanelId, getPaneSessionId } from './env';
+import { RunpaneError } from './errors';
+import { cliTimeZone } from './todoTimes';
+
+// The CLI's copy of shared/types/sessionGroups.ts and the Session timer result, which this package cannot import.
+// runpane-py's session_groups.py does the same, line for line.
+
+const iconSchema = boundary.union(
+  boundary.object({ kind: boundary.literal('letter'), letter: boundary.string }),
+  boundary.object({ kind: boundary.literal('emoji'), emoji: boundary.string }),
+  boundary.object({ kind: boundary.literal('image'), dataUrl: boundary.string }),
+);
+type GroupIcon = InferSchema<typeof iconSchema>;
+
+const groupSchema = boundary.object({
+  id: boundary.string,
+  name: boundary.string,
+  description: boundary.optional(boundary.string),
+  icon: iconSchema,
+  color: boundary.string,
+  instructions: boundary.optional(boundary.string),
+  position: boundary.number,
+});
+type SessionGroup = InferSchema<typeof groupSchema>;
+const groupsSchema = boundary.array(groupSchema);
+const deleteSchema = boundary.object({ group: groupSchema, sessionIds: boundary.array(boundary.string) });
+const groupChangeSchema = boundary.object({ group: boundary.nullable(groupSchema), sessionIds: boundary.array(boundary.string) });
+
+const sessionListSchema = boundary.object({
+  sessions: boundary.array(boundary.object({ id: boundary.string, name: boundary.string, groupId: boundary.optional(boundary.string), archived: boundary.optional(boundary.boolean) })),
+});
+type SessionRow = InferSchema<typeof sessionListSchema>['sessions'][number];
+
+const IMAGE_TYPES = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.svg', 'image/svg+xml']]);
+
+const timerResultSchema = boundary.object({
+  ok: boundary.literal(true),
+  sessionId: boundary.string,
+  sessionName: boundary.string,
+  at: boundary.optional(boundary.string),
+  reading: boundary.optional(boundary.string),
+  laterId: boundary.optional(boundary.string),
+  message: boundary.string,
+  nextCommand: boundary.string,
+});
+
+interface SessionTimerRequest {
+  sessionId?: string;
+  callerPanelId?: string;
+  callerPaneId?: string;
+  when?: string;
+  zone?: string;
+  message?: string;
+}
+
+/** `runpane sessions snooze|wake|send-later`: the host reads --until and --at in this machine's zone and says the exact time. */
+export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
+  const verb = parsed.command.split(' ')[1];
+  const sessionId = parsed.sessionId?.trim() || getPaneOrchestrationSessionId();
+  const caller = { callerPanelId: getPanePanelId(), callerPaneId: getPaneSessionId() };
+  const request: SessionTimerRequest = { sessionId, ...caller };
+  if (verb === 'snooze') {
+    if (!parsed.snoozeUntil?.trim()) throw new RunpaneError('ERR_RUNPANE_TIME_REQUIRED', 'runpane sessions snooze needs --until. Nothing was changed.', 'Pass --until "tomorrow", "in 4 hours" or "fri 2pm".');
+    request.when = parsed.snoozeUntil;
+    request.zone = cliTimeZone();
+    request.message = parsed.message;
+  } else if (verb === 'send-later') {
+    if (!parsed.groupFlags?.at?.trim()) throw new RunpaneError('ERR_RUNPANE_TIME_REQUIRED', 'runpane sessions send-later needs --at. Nothing was scheduled.', 'Pass --at "fri 2pm" and --message "<text>".');
+    if (!parsed.message?.trim()) throw new RunpaneError('ERR_RUNPANE_MESSAGE_REQUIRED', 'runpane sessions send-later needs --message. Nothing was scheduled.', 'Pass --message "<text>" with --at.');
+    request.when = parsed.groupFlags.at;
+    request.zone = cliTimeZone();
+    request.message = parsed.message;
+  }
+  const result = await invokeDaemon(`runpane:sessions:${verb}`, [request], timerResultSchema, { paneDir: parsed.paneDir });
+  if (parsed.json) {
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    console.log(result.message);
+    console.log(`Next: ${result.nextCommand}`);
+  }
+  return 0;
+}
+
+const responseSchema = boundary.object({ success: boundary.boolean, data: boundary.optional(boundary.json), error: boundary.optional(boundary.string), code: boundary.optional(boundary.string) });
+
+/** Calls a `{ success, data }` channel and decodes its data. */
+async function call<T>(parsed: ParsedArgs, channel: string, args: JsonValue[], schema: BoundarySchema<T>): Promise<T> {
+  const response = await invokeDaemon(channel, args, responseSchema, { paneDir: parsed.paneDir });
+  if (!response.success) {
+    const [message, next] = (response.error ?? 'Pane could not change the groups.').split('\nNext: ');
+    throw new RunpaneError(response.code ?? 'ERR_RUNPANE_GROUPS', message, next);
+  }
+  return decodeBoundary(response.data, schema);
+}
+
+async function sessions(parsed: ParsedArgs): Promise<SessionRow[]> {
+  const data = await call(parsed, 'orchestration-sessions:list', [{ summary: true }], sessionListSchema);
+  return data.sessions.filter(session => session.archived !== true);
+}
+
+function words(parsed: ParsedArgs, min: number, usage: string): string[] {
+  const list = parsed.groupArgs ?? [];
+  if (list.length < min) throw new RunpaneError('ERR_RUNPANE_GROUP_REQUIRED', `runpane ${parsed.command} needs ${usage}. Nothing was changed.`, `Run \`runpane ${parsed.command} --help\`.`);
+  return list;
+}
+
+/** --icon: an image file when the path exists, else an emoji, else one or two letters. */
+function readIcon(value: string | undefined): GroupIcon | undefined {
+  if (value === undefined) return undefined;
+  const text = value.trim();
+  const type = IMAGE_TYPES.get(path.extname(text).toLowerCase());
+  if (type && fs.existsSync(text)) return { kind: 'image', dataUrl: `data:${type};base64,${fs.readFileSync(text).toString('base64')}` };
+  if (type) throw new RunpaneError('ERR_RUNPANE_ICON_MISSING', `--icon ${text} looks like an image file, but there is none there. Nothing was changed.`, 'Pass the path of a PNG, JPG or SVG, an emoji, or a letter.');
+  if (/^\p{L}{1,2}$/u.test(text)) return { kind: 'letter', letter: text.toLocaleUpperCase() };
+  if (/\p{Extended_Pictographic}/u.test(text)) return { kind: 'emoji', emoji: text };
+  throw new RunpaneError('ERR_RUNPANE_ICON', `--icon "${text}" is not a letter, an emoji or an image file. Nothing was changed.`, 'Pass one or two letters, an emoji, or the path of a PNG, JPG or SVG.');
+}
+
+function readInstructions(file: string | undefined): string | undefined {
+  if (file === undefined) return undefined;
+  return fs.readFileSync(file === '-' ? 0 : file, 'utf8');
+}
+
+function groupInput(parsed: ParsedArgs): JsonObject {
+  const flags = parsed.groupFlags ?? {};
+  const input: JsonObject = {};
+  if (parsed.name !== undefined) input.name = parsed.name;
+  if (flags.description !== undefined) input.description = flags.description;
+  if (flags.color !== undefined) input.color = flags.color;
+  const icon = readIcon(flags.icon);
+  if (icon) input.icon = { ...icon };
+  const instructions = readInstructions(flags.instructionsFile);
+  if (instructions !== undefined) input.instructions = instructions;
+  return input;
+}
+
+function iconText(icon: GroupIcon): string {
+  return icon.kind === 'letter' ? icon.letter : icon.kind === 'emoji' ? icon.emoji : 'image';
+}
+
+interface GroupOutput {
+  group?: SessionGroup | null;
+  groups?: Array<SessionGroup & { sessionCount?: number }>;
+  sessions?: Array<{ id: string; name: string }>;
+  message?: string;
+}
+
+function printGroup(group: SessionGroup, members: SessionRow[] | undefined, instructions: boolean): void {
+  console.log(`${group.name}  (${group.id})`);
+  if (group.description) console.log(group.description);
+  console.log(`Icon: ${iconText(group.icon)} on ${group.color}`);
+  if (members) console.log(`Sessions (${members.length}): ${members.map(session => session.name).join(', ') || 'none'}`);
+  if (instructions) console.log(`\nInstructions:\n${group.instructions ?? '(none)'}`);
+  else if (group.instructions) console.log('Instructions: yes (show them with --instructions)');
+}
+
+function output(parsed: ParsedArgs, json: GroupOutput, text: () => void): number {
+  if (parsed.json) console.log(JSON.stringify({ ok: true, ...json }, null, 2));
+  else text();
+  return 0;
+}
+
+/** `runpane groups <verb>`. */
+export async function runGroups(parsed: ParsedArgs): Promise<number> {
+  const verb = parsed.command.split(' ')[1];
+  switch (verb) {
+    case 'list': {
+      const [groups, rows] = await Promise.all([call(parsed, 'session-groups:list', [], groupsSchema), sessions(parsed)]);
+      const listed = groups.map(group => ({ ...group, sessionCount: rows.filter(row => row.groupId === group.id).length }));
+      return output(parsed, { groups: listed }, () => {
+        if (listed.length === 0) console.log('No Session Groups yet. Make one with `runpane groups create --name <name>`.');
+        for (const group of listed) console.log(`${group.name}  ${group.sessionCount} Session${group.sessionCount === 1 ? '' : 's'}${group.description ? `  ${group.description}` : ''}`);
+      });
+    }
+    case 'show': {
+      const [name] = words(parsed, 1, '<group>');
+      const groups = await call(parsed, 'session-groups:list', [], groupsSchema);
+      const group = groups.find(item => item.id === name) ?? groups.find(item => item.name.toLocaleLowerCase() === name.toLocaleLowerCase());
+      if (!group) throw new RunpaneError('ERR_GROUP_NOT_FOUND', `No Session Group is named or has the id "${name}". Nothing was changed.`, 'Pick one from `runpane groups list`.');
+      const members = (await sessions(parsed)).filter(row => row.groupId === group.id);
+      return output(parsed, { group, sessions: members.map(({ id, name: sessionName }) => ({ id, name: sessionName })) }, () => printGroup(group, members, parsed.groupFlags?.instructions === true));
+    }
+    case 'create': {
+      const group = await call(parsed, 'session-groups:create', [groupInput(parsed)], groupSchema);
+      return output(parsed, { group, message: `Made Session Group ${group.name}.` }, () => console.log(`Made Session Group ${group.name} (${group.id}).`));
+    }
+    case 'edit': {
+      const [name] = words(parsed, 1, '<group>');
+      const group = await call(parsed, 'session-groups:update', [{ group: name }, groupInput(parsed)], groupSchema);
+      return output(parsed, { group, message: `Changed Session Group ${group.name}.` }, () => console.log(`Changed Session Group ${group.name}.`));
+    }
+    case 'delete': {
+      const [name] = words(parsed, 1, '<group>');
+      const result = await call(parsed, 'session-groups:delete', [{ group: name }], deleteSchema);
+      const message = `Deleted Session Group ${result.group.name}; ${result.sessionIds.length} Session${result.sessionIds.length === 1 ? '' : 's'} left it and stay, in no group.`;
+      return output(parsed, { group: result.group, message }, () => console.log(message));
+    }
+    case 'move': {
+      const [name] = words(parsed, 1, '<group>');
+      const { before, position } = parsed.groupFlags ?? {};
+      if ((before === undefined) === (position === undefined)) throw new RunpaneError('ERR_RUNPANE_GROUP_MOVE', 'runpane groups move needs --before <group> or --position <n>, not both. Nothing was changed.', 'Pass one of them, such as --position 1.');
+      const groups = await call(parsed, 'session-groups:list', [], groupsSchema);
+      const find = (selector: string) => groups.find(item => item.id === selector) ?? groups.find(item => item.name.toLocaleLowerCase() === selector.toLocaleLowerCase());
+      const moving = find(name);
+      if (!moving) throw new RunpaneError('ERR_GROUP_NOT_FOUND', `No Session Group is named or has the id "${name}". Nothing was changed.`, 'Pick one from `runpane groups list`.');
+      const rest = groups.filter(item => item.id !== moving.id);
+      let index: number;
+      if (before !== undefined) {
+        const target = find(before);
+        if (!target || target.id === moving.id) throw new RunpaneError('ERR_GROUP_NOT_FOUND', `--before "${before}" names no other Session Group. Nothing was changed.`, 'Pick one from `runpane groups list`.');
+        index = rest.findIndex(item => item.id === target.id);
+      } else {
+        const place = Number(position);
+        if (!Number.isInteger(place) || place < 1) throw new RunpaneError('ERR_RUNPANE_GROUP_MOVE', `--position ${position} is not a place; 1 is first. Nothing was changed.`, 'Pass a whole number from 1.');
+        index = Math.min(place - 1, rest.length);
+      }
+      rest.splice(index, 0, moving);
+      const ordered = await call(parsed, 'session-groups:reorder', [{ ids: rest.map(item => item.id) }], groupsSchema);
+      return output(parsed, { groups: ordered }, () => console.log(`Tiles: ${ordered.map(item => item.name).join(', ')}.`));
+    }
+    case 'add':
+    case 'remove': {
+      const list = words(parsed, verb === 'add' ? 2 : 1, verb === 'add' ? '<group> <session>...' : '<session>...');
+      const [group, ...sessionIds] = verb === 'add' ? list : [null, ...list];
+      const result = await call(parsed, 'session-groups:assign', [{ group, sessionIds }], groupChangeSchema);
+      const message = result.group
+        ? `Moved ${result.sessionIds.length} Session${result.sessionIds.length === 1 ? '' : 's'} into ${result.group.name}.`
+        : `Took ${result.sessionIds.length} Session${result.sessionIds.length === 1 ? '' : 's'} out of their group.`;
+      return output(parsed, { ...(result.group && { group: result.group }), message }, () => console.log(message));
+    }
+    default:
+      throw new RunpaneError('ERR_RUNPANE_UNKNOWN_COMMAND', `runpane ${parsed.command} is not a groups command.`, 'Run `runpane groups --help`.');
+  }
+}
