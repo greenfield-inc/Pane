@@ -11,15 +11,15 @@ export type QuestionStep =
   | { kind: 'go'; to: number; title: string; ready: boolean };
 
 /**
- * Send once every question has an answer. Until then: the next question, or from the last one the
- * first still open.
+ * Send once every question has an answer. Until then: Next, to the next question, or from the last
+ * one the first still open.
  */
 export function questionStep(questions: readonly { name: string; answered: boolean }[], at: number): QuestionStep {
   const answered = questions.filter(question => question.answered).length;
   if (questions.length === 1 || answered === questions.length) return { kind: 'send' };
   const here = questions[at]?.answered === true;
   const next = questions[at + 1];
-  if (next) return { kind: 'go', to: at + 1, title: `${here ? 'Next:' : 'Skip to'} ${next.name}`, ready: here };
+  if (next) return { kind: 'go', to: at + 1, title: 'Next', ready: here };
   return { kind: 'go', to: questions.findIndex(question => !question.answered), title: `${answered} of ${questions.length} answered`, ready: false };
 }
 

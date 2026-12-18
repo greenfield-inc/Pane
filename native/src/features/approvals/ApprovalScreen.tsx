@@ -26,7 +26,7 @@ import { ApprovalNav, ApprovalStrip, NavButton } from './ApprovalNav';
 import { ApprovalPage } from './ApprovalPage';
 import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
-import { approvalStops, keptInPlace, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { approvalStops, keptInPlace, onwardFrom, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
 import { sessionWaitingApprovals } from './sessionApprovals';
@@ -90,7 +90,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     if (inSession && router.canGoBack()) router.back();
     else router.dismissTo('/');
   };
-  const leaveTitle = inSession ? 'All done. Back to the Session' : 'All done. Back to Sessions';
+  // Short enough for the bar's right half at any text size; the button's label says "All done" too.
+  const leaveTitle = inSession ? 'Back to Session' : 'Back to Sessions';
 
   // While the item is loading or gone, the alert's Pane stands in. The asker of one opened already finished may be gone, so nothing mounts beside it.
   // Built at every width, so a fold keeps one tree and the page its state; on a phone's width the approval shows alone.
@@ -114,14 +115,16 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     const renderCard = (key: string) => {
       const found = cardOf(key);
       if (!found) return <PageSkeleton />;
-      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walkApprovals(stops, found.stop, before)} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+      // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
+      const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
+      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
     };
     content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {
     content = (
       <View style={styles.fill}>
         <View style={[styles.fill, styles.centered]}><Empty testID="approval-gone" icon={{ ios: 'checkmark', android: 'check' }} title="No longer waiting" message="This approval was dealt with, or is too old to show here." /></View>
-        <OnwardFooter walk={walk} onStep={step} onLeave={leave} leaveTitle={inSession ? 'Back to the Session' : 'Back to Sessions'} />
+        <OnwardFooter walk={walk} onStep={step} onLeave={leave} leaveTitle={leaveTitle} />
       </View>
     );
   } else if (shared.isError) {
