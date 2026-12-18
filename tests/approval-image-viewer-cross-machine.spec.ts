@@ -112,6 +112,17 @@ function connectionCode(a: IsolatedPane): string {
   return `pane-remote://${Buffer.from(JSON.stringify(decoded)).toString('base64url')}`;
 }
 
+/** Opens Approvals and the card: first-run dialogs can open late on a busy machine, so they are dismissed until Approvals takes the click. */
+async function openCard(page: Page, title: string): Promise<void> {
+  await expect(async () => {
+    await dismissDialogs(page);
+    // A second click would close Approvals again.
+    if (await page.getByTestId('approvals-nav').getAttribute('aria-pressed') !== 'true') await page.getByTestId('approvals-nav').click({ timeout: 3_000 });
+    await expect(page.getByText(title).first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 90_000 });
+  await page.getByText(title).first().click();
+}
+
 /** The viewer's place, as "index/total". */
 async function place(page: Page): Promise<string> {
   const viewer = page.getByTestId('approval-image-viewer');
@@ -151,9 +162,7 @@ test('another machine\'s approval: its pages run walled off, and every image ope
     try {
       await dismissDialogs(B.page);
       await B.page.evaluate(async (connection) => window.electronAPI.remoteDaemon.importConnectionCode(connection, { connect: true }), code);
-      await dismissDialogs(B.page);
-      await B.page.getByTestId('approvals-nav').click();
-      await B.page.getByText('Q-1: Check the new screens').first().click({ timeout: 60_000 });
+      await openCard(B.page, 'Q-1: Check the new screens');
       await B.page.getByRole('tab', { name: /Explainer/ }).click();
 
       // The page runs its own script, walled off: nothing of Pane's, no storage, no network.
@@ -233,8 +242,7 @@ test('another machine\'s approval: its pages run walled off, and every image ope
     }
 
     // On A, the machine that holds it, the linked page is walled off the same way.
-    await A.page.getByTestId('approvals-nav').click();
-    await A.page.getByText('Q-1: Check the new screens').first().click({ timeout: 60_000 });
+    await openCard(A.page, 'Q-1: Check the new screens');
     await A.page.getByRole('tab', { name: /^Plan/ }).click();
     await expect.poll(async () => inApprovalPage<string>(A.app, 'location.protocol + document.querySelector("h1")?.textContent').catch(() => ''), { timeout: 30_000 }).toBe('pane-page:The plan');
     await clickInApprovalPage(A.app, '#p');
