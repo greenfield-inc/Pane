@@ -1,5 +1,5 @@
-# The sample Session on a phone: its Approvals tab, an answer typed in the tab's composer, a
-# pick sent and undone, then sent; the ••• menu reaches the Overview. Needs no host.
+# The sample Session on a phone: its Approvals tab, a card opened by a tap, an answer typed in
+# the tab's composer, a pick sent and undone, then sent; the ••• menu reaches the Overview. Needs no host.
 appId: com.dcouple.pane.mobile
 name: Answer a Session's approvals in place
 ---
@@ -17,6 +17,19 @@ name: Answer a Session's approvals in place
     timeout: 20000
 - tapOn:
     id: session-segment-approvals
+- extendedWaitUntil:
+    visible:
+      id: answer-card-demo-ap-q5
+    timeout: 10000
+
+# A tap on the card's words, not only its link, opens the approval in full.
+- tapOn:
+    id: answer-context-demo-ap-q5
+- extendedWaitUntil:
+    visible:
+      id: notify-title
+    timeout: 10000
+- runFlow: subflows/go-back.yaml
 - extendedWaitUntil:
     visible:
       id: answer-card-demo-ap-q5
