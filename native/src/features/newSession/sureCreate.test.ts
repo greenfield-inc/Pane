@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
+import type { OrchestrationSessionCreateInput } from '@shared/types/orchestrationSession';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { RecentWrites, type InvokeAnswer } from '../../../../main/src/daemon/recentWrites';
@@ -26,6 +27,8 @@ function computer(sessions: Made[] = []) {
   };
   const refusal = { text: '' };
   const listError = { text: '' };
+  /** Its Pane takes a model and effort on create, which `runtimes` says by answering `chatChoices`. */
+  const choices = { taken: true };
   const send = async (_profile: unknown, channel: string, args: unknown[], unconfirmed: string, _timeoutMs?: number, requestId = '') => {
     sent.push(channel);
     const trip = trips.shift() ?? 'answered';
@@ -33,6 +36,7 @@ function computer(sessions: Made[] = []) {
     const run = async (): Promise<{ answer: InvokeAnswer; keep: boolean }> => {
       if (channel === 'orchestration-sessions:list' && listError.text) return { answer: { statusCode: 500, payload: new Error(listError.text) }, keep: true };
       if (channel === 'orchestration-sessions:list') return { answer: { statusCode: 200, payload: { sessions: [...sessions] } }, keep: true };
+      if (channel === 'orchestration-sessions:runtimes') return { answer: { statusCode: 200, payload: { distributions: [], chatTabs: true, ...(choices.taken && { chatChoices: {} }) } }, keep: false };
       if (refusal.text) return { answer: { statusCode: 500, payload: new Error(refusal.text) }, keep: true };
       // SAFETY: what createSurely sends as the create's input.
       return { answer: { statusCode: 200, payload: { session: add((args[0] as { name: string }).name), panel: { id: 'p' } } }, keep: true };
@@ -44,15 +48,15 @@ function computer(sessions: Made[] = []) {
     if (payload instanceof Error) throw payload;
     return payload as never;
   };
-  return { sessions, trips, sent, add, refusal, listError, send, restart: () => { memory = new RecentWrites(); } };
+  return { sessions, trips, sent, add, refusal, listError, choices, send, restart: () => { memory = new RecentWrites(); } };
 }
 
 /** Presses Create for one draft, as many times as called. `live`: the phone is on that computer. */
-function phone(mac: ReturnType<typeof computer>, whenConnected?: () => Promise<void>) {
+function phone(mac: ReturnType<typeof computer>, whenConnected?: () => Promise<void>, input: OrchestrationSessionCreateInput = { name: 'New chat' }) {
   const draft = {};
   const before = mac.sessions.map(session => session.id);
   return () => withAttempt(draft, 'mac', attempt => createSurely({
-    profile, name: 'Studio Mac', input: { name: 'New chat' }, attempt, before, send: mac.send, whenConnected, timeoutMs: 1000,
+    profile, name: 'Studio Mac', input, attempt, before, send: mac.send, whenConnected, timeoutMs: 1000,
   })).then(view => view.session.id);
 }
 
@@ -98,6 +102,21 @@ describe('trying again after the answer was lost', () => {
     await expect(press()).rejects.toThrow('The newest there is “New chat”: look at it first');
     expect(mac.sessions).toHaveLength(1);
     await expect(press()).resolves.toBe('s2');
+  });
+
+  it('sends a model only while the computer still takes one, so a try that reaches an older Pane never drops it', async () => {
+    const mac = computer();
+    // The check before the create is answered; the create itself never arrives.
+    mac.trips.push('answered', 'never arrives');
+    const press = phone(mac, undefined, { name: 'New chat', model: 'sonnet', effort: 'low' });
+    await expect(press()).rejects.toThrow('may already be there');
+    // Meanwhile the computer went back to a Pane that would drop them.
+    mac.choices.taken = false;
+    await expect(press()).rejects.toThrow('Nothing was sent');
+    expect(mac.sessions).toHaveLength(0);
+    expect(mac.sent.filter(channel => channel === 'orchestration-sessions:create')).toHaveLength(1);
+    mac.choices.taken = true;
+    await expect(press()).resolves.toBe('s1');
   });
 
   it('says why the computer refused it, and makes it once that is put right', async () => {

@@ -17,10 +17,8 @@ import { useControllerActions } from '@/features/controller/useControllerActions
 import { useFocusList } from '@/features/controller/useFocusList';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { badgeText } from '@/features/duo/ThumbRail';
-import { BesideClock, BesideColumn, ScrollRest, useFolded, useScrolledBy, useSidebarInset } from '@/features/layout/BesideColumn';
-import { ClockGlass } from '@/features/layout/ClockGlass';
+import { KeepsSidebar, useFolded, useSidebarInset } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripButton, useControlStrip } from '@/features/layout/ControlStrip';
-import { STRIP_CLEARANCE } from '@/features/layout/statusColumn';
 import { HomeRail } from '@/features/layout/HomeRail';
 import { OpenMark } from '@/features/layout/OpenMark';
 import { railRecents } from '@/features/layout/railRecent';
@@ -62,13 +60,12 @@ import { useOpenedOnPhone } from './useOpenedOnPhone';
 export function HomeScreen() {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  // On the iPhone Duo, New Session is in the sidebar (ControlStrip). Folded, Home runs the full width under the
-  // status column: the machine menu is under the clock, Search, New and Approvals float at the bottom of the column.
+  // On the iPhone Duo, New Session is in the sidebar (ControlStrip). Folded, Home keeps the sidebar, as Notes does:
+  // the machine menu is under the clock, Search, New and Approvals at the bottom of the column.
   const strip = useControlStrip();
   const folded = useFolded();
-  const besideClock = useSidebarInset();
+  const sidebar = useSidebarInset();
   const [searchOpen, setSearchOpen] = useState(false);
-  const rest = useScrolledBy();
   // In view: the phone's Home while nothing covers it, and the docked column always.
   const focused = use(ScreenFocus);
   const home = useHomeFeeds({ active: focused });
@@ -214,11 +211,12 @@ export function HomeScreen() {
   const bar = notice && (notice.pairAgain || presence !== 'unreachable') ? notice : null;
 
   return (
+    <KeepsSidebar>
+    {/* Folded, everything stops at the sidebar; the background runs on under it. */}
     <View testID="home" style={[styles.fill, { backgroundColor: theme.colors.background }]}>
-      <View style={[styles.fill, { paddingTop: insets.top }]}>
+      <View style={[styles.fill, { paddingTop: insets.top }, sidebar]}>
       {folded ? (
-        // Beside the clock: the title and the filters stop at the column.
-        <View style={besideClock}>
+        <>
           {searchOpen ? (
             <View style={styles.search}>
               <View style={styles.fill}><SearchField query={query} onQuery={setQuery} label="Search Sessions" testID="sessions-search" takesRequests /></View>
@@ -226,7 +224,7 @@ export function HomeScreen() {
             </View>
           ) : <FoldedTitle machines={listedMachines} all={all} current={currentName} presence={presence} />}
           {sessions.length > 0 ? <FilterChips filter={filter} working={working} needs machines={all ? listedMachines : []} onPick={setFilter} /> : null}
-        </View>
+        </>
       ) : <>
       <HomeBar
         machines={listedMachines}
@@ -240,7 +238,6 @@ export function HomeScreen() {
       <GroupTiles groups={groups} waiting={waitingByGroup(sessions)} />
       {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
       </>}
-      <BesideClock>
       <ConnectionBar notice={bar} onRetry={retry} />
       {offline.length > 0 && !bar && none !== 'unreachable' ? (
         <OfflineNote testID="home-offline" {...offlineWords(offline, now)} detail={offline.some(feed => feed.key === currentKey) ? notice?.message : undefined} retry={{ label: `Retry ${offline.map(feed => feed.name).join(' and ')}`, onPress: () => offline.forEach(feed => feed.retry()) }} />
@@ -250,10 +247,8 @@ export function HomeScreen() {
           <Notice testID={`home-read-error-${feed.name}`} danger message={`${feed.name}: ${feed.error ?? 'Couldn’t read its Sessions.'}`} action={{ title: 'Try again', onPress: feed.retry }} />
         </View>
       ))}
-      </BesideClock>
       <SkeletonSwap loading={loading} skeleton={<SessionRowsSkeleton />} style={styles.fill}>
         <FocusListContext value={focusList}>
-          <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
           <LegendList
             ref={listRef}
             // Each machine and filter keeps its own place. An emptied list is a new one too: after its
@@ -267,10 +262,7 @@ export function HomeScreen() {
             extraData={[now, openNow, chipMachines, steppedBack, groups.length]}
             {...scroll.start}
             maintainVisibleContentPosition={{ data: true, shouldRestorePosition: row => scroll.staysInPlace(row.key) }}
-            onScroll={event => {
-              scroll.onScroll(event.nativeEvent.contentOffset.y);
-              rest.onOffset(event.nativeEvent.contentOffset.y);
-            }}
+            onScroll={event => scroll.onScroll(event.nativeEvent.contentOffset.y)}
             onScrollBeginDrag={scroll.onScrollBeginDrag}
             onScrollToTop={scroll.onScrollToTop}
             onContentSizeChange={(_width, height) => scroll.onContentSizeChange(height)}
@@ -280,7 +272,7 @@ export function HomeScreen() {
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             style={styles.fill}
-            contentContainerStyle={[{ paddingBottom: folded ? STRIP_CLEARANCE : bottomBarHeight(insets.bottom) + 16 }, none ? styles.centered : undefined]}
+            contentContainerStyle={[{ paddingBottom: folded ? insets.bottom + 16 : bottomBarHeight(insets.bottom) + 16 }, none ? styles.centered : undefined]}
             ListFooterComponent={(
               <SnoozedSection
                 sessions={snoozed.map(row => row.session)}
@@ -302,8 +294,6 @@ export function HomeScreen() {
               const onCurrent = row.machineKey === currentKey && !row.stale;
               const { session } = row;
               return (
-                // Folded, a row beside the clock or the machine button keeps its time and badges clear of them.
-                <BesideColumn>
                 <OpenMark open={isOpen('/session/[sessionId]', session.id, row.machineKey)}>
                   <SessionRowView
                     row={row}
@@ -322,17 +312,14 @@ export function HomeScreen() {
                     onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
                   />
                 </OpenMark>
-                </BesideColumn>
               );
             }}
           />
-          </ScrollRest>
         </FocusListContext>
       </SkeletonSwap>
       {folded ? null : <HomeBottomBar query={query} onQuery={setQuery} waiting={waiting} canCreate={canCreate && !strip} searchable={sessions.length > 0 || loading} />}
       </View>
       <DragGhost />
-      <ClockGlass />
       <ControlStrip group={[
         folded && (sessions.length > 0 || loading) ? <StripButton key="search" testID="home-search" ios="magnifyingglass" android="search" label="Search Sessions" onPress={() => { setSearchOpen(true); useWideLayout.getState().requestSearch(); }} /> : null,
         canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : null,
@@ -341,6 +328,7 @@ export function HomeScreen() {
         {folded ? <StripButton testID="home-machines" ios="desktopcomputer" android="computer" label={`${all ? 'All machines' : currentName}. Machines and more`} onPress={() => router.push('/menu')} /> : null}
       </ControlStrip>
     </View>
+    </KeepsSidebar>
   );
 }
 

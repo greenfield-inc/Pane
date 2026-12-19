@@ -7,7 +7,7 @@ import { decisionModel } from '@shared/autopilotDecision';
 
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
-import { BesideColumn } from '@/features/layout/BesideColumn';
+import { useSidebarInset } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { FileDoc, UrlDoc } from '@/features/pages/StaticPage';
@@ -39,11 +39,12 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
   const back = notifyId ? docBackLabel(item && decisionModel(item)) : 'Chat';
   const footer = !notifyId ? 'Back to the chat' : back === 'Approval' ? 'Back to the approval' : `Back to ${back} to answer`;
   const name = path ? fileName(path) : label ?? url ?? '';
-  // On the folded iPhone Duo, Back sits under the status column (ControlStrip).
+  // On the folded iPhone Duo, Back sits under the status column (ControlStrip) and the page stops at it.
   const strip = useControlStrip();
+  const sidebar = useSidebarInset();
   return (
-    <View testID="autopilot-doc-screen" style={[styles.fill, { backgroundColor: colors.surface }]}>
-      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+    <View testID="autopilot-doc-screen" style={[styles.fill, { backgroundColor: colors.surface }, sidebar]}>
+      <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           {strip ? null : <Pressable testID="autopilot-doc-back" accessibilityRole="button" accessibilityLabel={`Back to ${back}`} hitSlop={6} onPress={backToItem} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
@@ -56,7 +57,7 @@ export function AutopilotDocScreen({ notifyId, path, url, label }: { notifyId?: 
             </Pressable>
           ) : null}
         </View>
-      </BesideColumn>
+      </View>
       <ControlStrip><StripBack testID="autopilot-doc-back" label={`Back to ${back}`} onPress={backToItem} /></ControlStrip>
       <ConnectionBar notice={notice} onRetry={retry} />
       <View style={styles.fill}>{path ? <FileDoc path={path} offline={!live} /> : url ? <UrlDoc url={url} offline={!live} /> : null}</View>

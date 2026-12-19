@@ -723,6 +723,22 @@ export class OrchestrationSessionManager extends EventEmitter {
       // How it starts is kept (D-510): a Session started through Agent Farm keeps its private CODEX_HOME.
       const started = this.chatLaunch(record);
       record.startedThrough = started && 'launch' in started && started.launch.kind === 'profile' && started.launch.fromSession ? 'agent-farm' : 'direct';
+      const choices = { ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }) };
+      if (Object.keys(choices).length) {
+        const launch = !terminal(record.agent) && started && 'launch' in started && agentConfig(record.agent)?.chat ? started.launch : undefined;
+        if (!launch) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can't set its model or effort. No Session was created.`,
+            'Turn on Chat tabs in Settings > AI & Agents, or create the Session without model and effort.');
+        }
+        // A profile can also come from the launch command, this computer's default one included; only Pane's plain profile takes a model.
+        const profile = record.agentProfile?.ref ?? (launch.kind === 'profile' ? launch.profile : undefined);
+        if (profile && !plainProfileAgent(profile)) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start the profile ${profile}, which brings its own model and effort. No Session was created.`,
+            'Create the Session without model and effort, or change the launch command in Session options.');
+        }
+        // Kept until the Session's chat is made, so a create cut short and repaired later still starts on them.
+        record.openingChoices = { agent: record.agent, ...choices };
+      }
       // T-110 (D-4): every Profiles-on Session gets one snapshot, before its lead first starts.
       if (this.profilesOn()) {
         try { record.agentFarmSnapshot = (await this.agentFarm().snapshot(sessionWorkspacePath(record.id))).path; }
@@ -2440,6 +2456,9 @@ export class OrchestrationSessionManager extends EventEmitter {
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
       const opening = switched ? switched.transcript && transcriptPrompt(switched.transcript, switched.reason) : this.firstPrompt(record);
       if (opening) state.initialInput = opening;
+      // The model and effort the Session was created with, for its first chat only.
+      const { agent: chosenFor, ...choices } = record.openingChoices ?? {};
+      if (!switched && chosenFor === record.agent && !Object.values(record.panelIds).some(id => panelManager.getPanel(id))) state.initialChoices = choices;
       if (switched) state.dividers = [switched.divider];
       const panel = await panelManager.createPanel({
         id: panelId, sessionId: record.internalSessionId, type: 'chat',
@@ -3032,6 +3051,10 @@ function validateCreateInput(input: OrchestrationSessionCreateInput): void {
   if (input.resume !== undefined) {
     if (!/^[A-Za-z0-9._:-]{1,200}$/.test(input.resume)) throw new Error('Session resume must be a native session id');
     if (input.customResume) throw new Error('A Session resumes either a native session id or a custom resume command, not both');
+  }
+  if ((input.model !== undefined || input.effort !== undefined) && input.agentProfile) {
+    throw new PaneError('ERR_SESSION_CHOICES', `The profile ${input.agentProfile} brings its own model and effort, so a Session can't set them too. No Session was created.`,
+      'Leave out model and effort, or pick one of the profile\'s variants (plugin/profile:variant).');
   }
   if (input.openingPrompt !== undefined) {
     if (input.resume !== undefined || input.customResume) {

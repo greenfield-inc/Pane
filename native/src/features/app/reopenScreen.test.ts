@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { closedAny, forgetScreen, rememberScreen, screenCount, screenUnderSheet, takeScreensToReopen, topScreen } from './reopenScreen';
+import { closedAny, forgetScreen, overlayOnTop, rememberScreen, screenCount, screenUnderSheet, takeScreensToReopen, topScreen } from './reopenScreen';
 
 // The root state the navigation container reports: Expo Router's root route holds the stack.
 const root = (...routes: { name: string; key?: string; params?: Record<string, string> }[]) => ({
@@ -138,5 +138,14 @@ describe('the screen a sheet is open over', () => {
     expect(screenUnderSheet(root({ ...home, key: 'h' }, { ...pane, key: 'p' }))).toBeNull();
     expect(screenUnderSheet(root({ ...home, key: 'h' }, { name: 'scan', key: 's' }))).toBeNull();
     expect(screenUnderSheet(undefined)).toBeNull();
+  });
+});
+
+describe('a sheet or modal on top of the stack', () => {
+  it('is New Session or a menu over a screen, and nothing over a plain screen', () => {
+    expect(overlayOnTop(root(home, pane, { name: 'new' }))).toBe(true);
+    expect(overlayOnTop(root(home, pane, { name: 'menu' }))).toBe(true);
+    expect(overlayOnTop(root(home, pane))).toBe(false);
+    expect(overlayOnTop(undefined)).toBe(false);
   });
 });

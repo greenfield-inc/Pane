@@ -32,7 +32,7 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { questionRowKey, withoutHeld } from './archiveHold';
 import { showTrashMenu, useCloseNow } from './CloseWithMessage';
-import { approvalStops, keptInPlace, onwardFrom, walkApprovals, type ApprovalStop } from './approvalWalk';
+import { approvalStops, keptInPlace, onwardFrom, orderKey, stopKey, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
 import { sessionWaitingApprovals } from './sessionApprovals';
@@ -183,9 +183,6 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   );
   return <Workspace workspace={workspace} bar={bar} body={body} />;
 }
-
-const stopKey = (stop: ApprovalStop) => `${stop.machineKey}/${stop.id}`;
-const orderKey = (stops: readonly ApprovalStop[]) => stops.map(stopKey).join('\n');
 
 function ApprovalBar({ children }: { children: ReactNode }) {
   const { colors } = useTheme();

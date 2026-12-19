@@ -46,6 +46,7 @@ vi.mock('../machines/useMachines', () => ({ useMachines: () => [] }));
 vi.mock('../notify/hooks', () => ({ useNotifyShared: () => ({ data: { items: [{ id: 'n1', title: 'Ship?', createdAt: 1, source: { name: 'lead', session: { id: 's1', name: 'Sale' } }, links: phone.files }] } }) }));
 vi.mock('../pages/FileCard', () => ({ FileCard: 'FileCard', useHandOver: () => ({ busy: false }) }));
 vi.mock('../pages/PdfDoc', () => ({}));
+vi.mock('../pages/PictureViewer', () => ({ PictureViewer: 'PictureViewer' }));
 vi.mock('../pages/useDoc', () => ({ useDocMachine: () => here, useDoc: (_source: unknown, enabled = true) => ({ data: enabled ? phone.doc : undefined, isPending: phone.doc === undefined }) }));
 vi.mock('../sessions/hooks', () => ({ useSessionView: () => ({ data: { panel: { id: 'chat-1', type: 'chat' } } }) }));
 vi.mock('../share/share', () => ({}));

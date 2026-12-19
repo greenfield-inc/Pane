@@ -1,11 +1,12 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { offlineAlert } from '@/features/allMachines/AllMachinesRows';
 import { useTodosRead } from '@/features/approvals/useSessionTodoScope';
+import { Empty } from '@/features/home/HomeNotes';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
 import { useHomeView } from '@/features/home/homeView';
@@ -18,7 +19,7 @@ import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { duoLeave, useDuo } from './duoStore';
-import { toggleSide } from './duoSteps';
+import { sideShown, toggleSide } from './duoSteps';
 import { DUO_SIDE } from './duoLayout';
 
 type Item = { kind: 'head'; key: string; title: string } | { kind: 'row'; key: string; row: SessionRow };
@@ -47,10 +48,18 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   // The search has the keyboard: what is open beside the sidebar stays where it is (`useAvoidsKeyboard`).
   const setSearching = useWideLayout(state => state.setSearching);
   useEffect(() => () => setSearching(false), [setSearching]);
+  // The sidebar sliding away (full screen, or something opening beside the chat) takes the keyboard with it.
+  const search = useRef<TextInput>(null);
+  const shown = useDuo(state => (peek ? state.peek : sideShown(state)));
+  useEffect(() => {
+    if (!shown) search.current?.blur();
+  }, [shown]);
   const foot = useAnimatedStyle(() => ({ transform: [{ translateY: -keyboard.value }] }));
   const currentKey = here.profile.id;
 
-  const items: Item[] = [
+  // A search that matches nothing says so, as Home's does.
+  const noMatches = rows.length === 0 && query.trim() !== '';
+  const items: Item[] = noMatches ? [] : [
     ...(rows.some(row => row.session.isPinned) ? [{ kind: 'head' as const, key: 'h-pinned', title: 'Pinned' }] : []),
     ...rows.filter(row => row.session.isPinned).map(row => ({ kind: 'row' as const, key: row.key, row })),
     { kind: 'head', key: 'h-sessions', title: 'Sessions' },
@@ -93,6 +102,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={styles.list}
+        ListEmptyComponent={noMatches ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." /> : null}
         renderItem={({ item }) => (item.kind === 'head'
           ? <Text variant="caption" tone="muted" accessibilityRole="header" style={styles.head}>{item.title.toUpperCase()}</Text>
           : <SideRow row={item.row} machine={chipMachines.find(machine => machine.key === item.row.machineKey)} selected={item.row.machineKey === currentKey && item.row.session.id === openId} onPress={() => openRow(item.row)} />)}
@@ -101,7 +111,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
         <Round testID="duo-settings" label="Settings" ios="gearshape" android="settings" bordered onPress={() => go(() => router.push('/settings'))} />
         <View style={[styles.search, { backgroundColor: colors.skeleton }]}>
           <Icon ios="magnifyingglass" android="search" size={17} color={colors.textMuted} />
-          <TextInput testID="duo-search" accessibilityLabel="Search Sessions" placeholder="Search" placeholderTextColor={colors.textMuted} value={query} onChangeText={setQuery}
+          <TextInput ref={search} testID="duo-search" accessibilityLabel="Search Sessions" placeholder="Search" placeholderTextColor={colors.textMuted} value={query} onChangeText={setQuery}
             onFocus={() => setSearching(true)} onBlur={() => setSearching(false)}
             returnKeyType="search" clearButtonMode="while-editing" style={[styles.searchInput, { color: colors.text }]} />
         </View>

@@ -181,6 +181,7 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
       style={{ backgroundColor: theme.colors.surface }}
       contentContainerStyle={styles.sheet}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets
     >
       <View style={[styles.sheetHeader, divider]}>

@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { canClose } from '@shared/approvalReceipts';
@@ -9,8 +9,11 @@ import { AnsweringProvider } from '@/features/approvals/Answering';
 import { ApprovalPage } from '@/features/approvals/ApprovalPage';
 import { useHeldVoice } from '@/features/approvals/ReplyVoice';
 import { showTrashMenu, useCloseNow } from '@/features/approvals/CloseWithMessage';
-import { walkApprovals } from '@/features/approvals/approvalWalk';
+import { useApprovalSort } from '@/features/approvals/approvalSortPreference';
+import { approvalStops, orderKey, walkApprovals, type ApprovalStop } from '@/features/approvals/approvalWalk';
 import { Empty } from '@/features/home/HomeNotes';
+import { useBoard } from '@/features/home/useBoard';
+import { useHomeFeeds } from '@/features/home/useHomeData';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useAvoidsKeyboard } from '@/features/layout/wideLayout';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -112,20 +115,31 @@ function DismissButton({ notifyId, onDismissed }: { notifyId: string; onDismisse
   );
 }
 
-/** The approval page itself (its questions, files, Explainer and activity), as the approval screen draws it. */
+/**
+ * The approval page itself (its questions, files, Explainer and activity), as the approval screen draws it.
+ * Once it is dealt with, Next approval walks this computer's waiting approvals in the Approvals list's order.
+ */
 function ApprovalBody({ notifyId }: { notifyId: string }) {
   const shared = useNotifyShared();
   const { profile } = useDaemon();
   const go = useDuo(state => state.go);
   const part = useDuo(state => state.part);
+  const { feeds } = useHomeFeeds({ active: true });
+  const { board } = useBoard(feeds);
+  const sort = useApprovalSort(state => state.sort);
   const item = shared.data?.items.find(candidate => candidate.id === notifyId);
+  const stops = approvalStops(board, 'waiting', sort).filter(stop => stop.machineKey === profile.id);
+  const stop = { id: notifyId, machineKey: profile.id };
+  // The order this approval last showed in, so one that is answered is followed by the one after it.
+  const [before, setBefore] = useState<readonly ApprovalStop[]>([]);
+  const walk = walkApprovals(stops, stop, before);
+  if (walk.position && orderKey(before) !== orderKey(stops)) setBefore(stops);
   // The approval beside the chat is on screen: its mic records, and the floating button comes back to it here.
   useHeldVoice(cardOf(profile.id, notifyId));
   let body: ReactNode;
   if (item && shared.data) {
-    const stop = { id: notifyId, machineKey: profile.id };
     body = (
-      <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walkApprovals([], stop, [])} beside={false}
+      <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walk} beside={false}
         rail={{ part, onPart: next => go(state => showPart(state, notifyId, next)) }}
         onStep={next => go(state => openApproval(state, next.id))} onLeave={() => go(back)} leaveTitle="Back to the chat" onRefresh={() => shared.refetch()} />
     );
@@ -154,7 +168,7 @@ function FileBody({ item }: { item: Exclude<DuoItem, { kind: 'approval' }> }) {
       {/* Beside its approval (a pair) the question is in sight already; otherwise it floats under the file. */}
       {approval && approval.state === 'waiting' && !pair ? (
         <View style={styles.float} pointerEvents="box-none">
-          <Pressable testID="duo-docked-answer" accessibilityRole="button" accessibilityLabel={`Answer: ${approval.title}`} onPress={() => go(state => openApproval(state, approval.id))}
+          <Pressable testID="duo-docked-answer" accessibilityRole="button" accessibilityLabel={`Answer: ${approval.title}`} onPress={() => go(state => showPart(state, approval.id, 'questions'))}
             style={({ pressed }) => [styles.dock, { backgroundColor: colors.card, shadowColor: colors.shadow, borderColor: colors.border, opacity: pressedOpacity(pressed) }]}>
             <Icon ios="tray" android="inbox" size={16} color={colors.warning} />
             <Text variant="callout" numberOfLines={1} style={styles.title}>{approval.title}</Text>
