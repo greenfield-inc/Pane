@@ -13,10 +13,12 @@ name: Look through a Session's files
     index: 0
 - extendedWaitUntil:
     visible:
-      id: session-segment-files
+      id: session-switch
     timeout: 20000
 - tapOn:
-    id: session-segment-files
+    id: session-switch
+- tapOn:
+    id: switch-files
 - extendedWaitUntil:
     visible:
       id: "session-file-.*cover-sheet.html"

@@ -11,7 +11,7 @@ import { DuoPanel } from './DuoPanel';
 import { DuoSidebar, Round } from './DuoSidebar';
 import { DUO_LEFT, DUO_MOTION, DUO_SIDE } from './duoLayout';
 import { sameItem, sideShown, toggleSide, type DuoItem } from './duoSteps';
-import { useDuo } from './duoStore';
+import { useDuo, useSessionThumbs } from './duoStore';
 import { ThumbRail } from './ThumbRail';
 
 /** The layout's one period; with Reduce Motion on, each change happens at once. */
@@ -22,7 +22,7 @@ export function duoTiming(reduced: boolean) {
 /**
  * Everything the unfolded Duo on its side draws over `WideFrame`'s sidebar and stack: what opens
  * beside the chat (sliding in from the right, growing to full screen and back), a file beside a
- * full-screen approval, the sidebar over the chat, the sidebar button while the sidebar is away, the
+ * full-screen approval, the sidebar over the chat, the sidebar button while the sidebar is away (over a Session the rail has it), the
  * swipe from the left edge that brings it back, and the thumb buttons. `width` is the frame's width
  * between the window's left edge and the status column (`inset` wide).
  */
@@ -30,6 +30,7 @@ export function DuoLayer({ width, left, inset }: { width: number; left: number; 
   const { colors } = useTheme();
   const duo = useDuo();
   const go = duo.go;
+  const railHasSide = useSessionThumbs(state => state.shown !== null);
   // The approval stays on the left of a pair; its file is beside it.
   const primary: DuoItem | null = duo.pair && duo.item?.kind === 'ref' ? { kind: 'approval', notifyId: duo.item.notifyId } : duo.item;
   const primaryLeft = !duo.item ? width : duo.full ? 0 : DUO_LEFT;
@@ -52,9 +53,12 @@ export function DuoLayer({ width, left, inset }: { width: number; left: number; 
       {away && !duo.peek ? (
         <>
           <GestureDetector gesture={edge}><View testID="duo-edge" style={[styles.edge, { left }]} /></GestureDetector>
-          <View style={[styles.sideButton, { left: left + 8 }]}>
-            <Round testID="duo-sidebar-show" label="Show the sidebar" ios="sidebar.left" android="left_panel_open" onPress={() => go(toggleSide)} />
-          </View>
+          {/* Over a Session the rail carries this button, so the chat runs to the top. */}
+          {railHasSide ? null : (
+            <View style={[styles.sideButton, { left: left + 8 }]}>
+              <Round testID="duo-sidebar-show" label="Show the sidebar" ios="sidebar.left" android="left_panel_open" onPress={() => go(toggleSide)} />
+            </View>
+          )}
         </>
       ) : null}
       <Peek shown={duo.peek} left={left} onClose={() => go(toggleSide)} />

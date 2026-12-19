@@ -6,23 +6,25 @@ import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
-import { itemApproval, showPart, sideShown, toggleFull, type DuoState } from './duoSteps';
-import { duoLeave, useDuo, useSessionThumbs } from './duoStore';
+import { itemApproval, showPart, sideShown, toggleSide, type DuoState } from './duoSteps';
+import { duoLeave, useDuo, useSessionThumbs, type SessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
 type Glyph = { ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeof Icon>[0]['android'] };
-interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; /** What VoiceOver adds for the badge. */ counts?: string; onPress: () => void }
+interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; /** An agent is at work there. */ dot?: boolean; /** What VoiceOver adds for the badge. */ counts?: string; onPress: () => void }
 
 /**
- * A Session's three views as thumb buttons, the same on the unfolded Duo's rail and the folded Duo's
- * strip: Chat, Files with how many there are (when the computer lists them for this phone), and
- * Approvals with how many wait.
+ * A Session's views as thumb buttons, the same on the unfolded Duo's rail and the folded Duo's
+ * strip: Chat, Page with a dot while an agent is using one, Approvals with how many wait, and Files
+ * (when the computer lists them for this phone).
  */
-export function sessionViews({ segment, files, waiting, select }: { segment: 'chat' | 'files' | 'approvals' | null; files: number | null; waiting: number; select(segment: 'chat' | 'files' | 'approvals'): void }): Thumb[] {
+export function sessionViews({ views, files, waiting, agentOnPage, select, pressPage }: Pick<SessionThumbs, 'views' | 'files' | 'waiting' | 'agentOnPage' | 'select' | 'pressPage'>): Thumb[] {
+  const on = (segment: SessionThumbs['views'][number]) => views.includes(segment);
   return [
-    { key: 'chat', label: 'Chat', ios: 'bubble.left', android: 'chat_bubble', on: segment === 'chat', onPress: () => select('chat') },
-    ...(files === null ? [] : [{ key: 'files', label: 'Files', ios: 'folder', android: 'folder', on: segment === 'files', badge: files, counts: files === 1 ? '1 file' : `${files} files`, onPress: () => select('files') } as Thumb]),
-    { key: 'approvals', label: 'Approvals', ios: 'tray', android: 'inbox', on: segment === 'approvals', badge: waiting, counts: `${waiting} waiting`, onPress: () => select('approvals') },
+    { key: 'chat', label: 'Chat', ios: 'bubble.left', android: 'chat_bubble', on: on('chat'), onPress: () => select('chat') },
+    ...(agentOnPage === null ? [] : [{ key: 'page', label: agentOnPage ? 'Page, an agent is using one' : 'Page', ios: 'globe', android: 'language', on: on('page'), dot: agentOnPage && !on('page'), onPress: pressPage } as Thumb]),
+    { key: 'approvals', label: 'Approvals', ios: 'tray', android: 'inbox', on: on('approvals'), badge: waiting, counts: `${waiting} waiting`, onPress: () => select('approvals') },
+    ...(files === null ? [] : [{ key: 'files', label: files === 1 ? 'Files, 1 file' : `Files, ${files} files`, ios: 'folder', android: 'folder', on: on('files'), onPress: () => select('files') } as Thumb]),
   ];
 }
 
@@ -38,9 +40,9 @@ export const badgeText = (count: number) => (count > 99 ? '99+' : String(count))
 
 /**
  * The thumb buttons on the right edge, over the status column's width and clear of its clock (HIG,
- * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's three views
- * (Chat, Files, Approvals) or an open approval's parts (Questions, Files, Explainer, Activity);
- * at the top, Full screen (which hides the sidebar and nothing else), the ••• menu, and the switcher
+ * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's views
+ * (Chat, Page, Approvals, Files) or an open approval's parts (Questions, Files, Explainer, Activity);
+ * at the top, the sidebar button, the ••• menu, and the switcher
  * between the Session's terminals and chats when it has more than one.
  */
 export function ThumbRail({ inset }: { inset: number }) {
@@ -64,17 +66,21 @@ export function ThumbRail({ inset }: { inset: number }) {
     }));
   } else if (session && !duo.full) {
     // A file open beside the chat keeps the views, marking the one it came from; picking one closes the file.
-    bottom = sessionViews({ ...session, select: segment => {
-      duoLeave();
-      session.select(segment);
-    } });
+    bottom = sessionViews({
+      ...session,
+      select: segment => {
+        duoLeave();
+        session.select(segment);
+      },
+      pressPage: () => {
+        duoLeave();
+        session.pressPage();
+      },
+    });
   }
   if (session && !duo.full) {
-    const full = !sideShown(duo);
     top = [
-      ...(duo.item ? [] : [full
-        ? { key: 'full', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) } as Thumb
-        : { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) } as Thumb]),
+      { key: 'side', label: sideShown(duo) ? 'Hide the sidebar' : 'Show the sidebar', ios: 'sidebar.left', android: sideShown(duo) ? 'left_panel_close' : 'left_panel_open', on: false, onPress: set(toggleSide) },
       { key: 'more', label: 'More', ios: 'ellipsis', android: 'more_horiz', on: false, onPress: session.openMenu },
       ...(session.openTabs ? [{ key: 'tabs', label: 'Switch tab', ios: 'square.on.square', android: 'tab', on: false, onPress: session.openTabs } as Thumb] : []),
     ];
@@ -105,6 +111,7 @@ function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style
           accessibilityState={{ selected: thumb.on }} onPress={thumb.onPress}
           style={({ pressed }) => [styles.thumb, thumb.on ? { backgroundColor: withAlpha(colors.accent, 0.15) } : null, { opacity: pressedOpacity(pressed), transform: [{ scale: pressed ? 0.92 : 1 }] }]}>
           <Icon ios={thumb.on ? filled(thumb.ios) : thumb.ios} android={thumb.android} size={22} color={thumb.on ? colors.accentText : colors.text} />
+          {thumb.dot ? <View style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}
           {thumb.badge ? (
             <View style={[styles.badge, { backgroundColor: colors.warning }]}><Text variant="footnote" maxScale={1} style={[styles.badgeText, { color: colors.onWarning }]}>{badgeText(thumb.badge)}</Text></View>
           ) : null}
@@ -134,5 +141,6 @@ const styles = StyleSheet.create({
   scrolled: { gap: THUMB_SPACING, alignItems: 'center', paddingVertical: 3 },
   thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', top: -3, right: -3, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+  dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4 },
   badgeText: { fontSize: 11, lineHeight: 13, fontWeight: '700' },
 });

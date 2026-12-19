@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { back, backTarget, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
+import { back, backTarget, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, setBeside, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
 
 const chain = (state: DuoState, ...steps: ((state: DuoState) => DuoState)[]) => steps.reduce((current, step) => step(current), state);
 const answer = (state: DuoState) => openApproval(state, 'a1');
@@ -94,5 +94,21 @@ describe('dismissing an approval', () => {
     const chatFile = (state: DuoState) => openFile(state, { kind: 'chat', sessionId: 's1' } as never, 'notes.md');
     const opened = chain(DUO_START, chatFile, back, answer, toggleFull);
     expect(dismissApproval(opened, 'a1').item).toBeNull();
+  });
+});
+
+describe('a page, Approvals or Files beside the Session’s chat', () => {
+  it('takes the sidebar’s room, and the sidebar button slides the list over the chat until it closes', () => {
+    const beside = setBeside(DUO_START, true);
+    expect(sideShown(beside)).toBe(false);
+    const peeking = toggleSide(beside);
+    expect(peeking.peek).toBe(true);
+    const closed = setBeside(peeking, false);
+    expect(sideShown(closed)).toBe(true);
+    expect(closed.peek).toBe(false);
+  });
+
+  it('leaves a sidebar the person hid hidden', () => {
+    expect(sideShown(setBeside(setBeside(toggleSide(DUO_START), true), false))).toBe(false);
   });
 });

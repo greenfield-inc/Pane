@@ -3,7 +3,6 @@ import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaneError } from '@shared/paneError';
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
@@ -18,9 +17,10 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
-import { BesideColumn, KeepsSidebar, useClearOfColumn, useSidebarInset } from '@/features/layout/BesideColumn';
-import { ClockGlass } from '@/features/layout/ClockGlass';
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { FloatTop, FLOAT_BOTTOM, FLOAT_SIDE, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
 import { useDuo } from '@/features/duo/duoStore';
+import { setBeside } from '@/features/duo/duoSteps';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -50,7 +50,9 @@ import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
 import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
 import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
 import { useSessionFiles, useSessionFilesLive } from '../sessionFiles/hooks';
-import { SessionTopBar } from '../sessions/SessionTopBar';
+import type { SessionSegment } from '../sessions/sessionHeader';
+import { pageToShow, sessionPages } from '../sessions/sessionPages';
+import { SessionTopBar, useSessionTop } from '../sessions/SessionTopBar';
 import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet';
 import { PlaceholderTab } from '../tabs/PlaceholderTab';
 import { ChatTabBody } from '../chatTab/ChatTabBody';
@@ -109,8 +111,8 @@ const PANEL_EVENTS = ['panel:created', 'panel:updated', 'panel:deleted', 'panel:
  * A pane's tabs, laid out like the web app on a phone: the host bar and tabs
  * on top, then the open tab. A terminal shows xterm with the composer box
  * below; other tabs get a view for their type. With a `session`, it shows
- * that Session's workspace pane, its agent chat first: on a phone under its own
- * header (`SessionTopBar`: Chat, Files, Approvals and a menu with the rest), and beside
+ * that Session's workspace pane, its agent chat first: on a phone with no bar over it, under floating
+ * controls (`SessionTopBar`: Chat, its pages, Approvals, Files and a menu with the rest), and beside
  * the docked Home in the strip, Files among its tabs, with its waiting approvals a tap away in the top
  * bar. The approval screen passes its own
  * `topBar` and its own tabs (`leading`), which open first; beside the docked
@@ -131,7 +133,6 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // This screen's own params: effects below run before the navigator is ready, and while another screen has focus.
   const navigation = useNavigation<{ setParams(params: { panelId?: string; beside?: string; focus?: string; mirrored?: string }): void }>();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { client, profile } = useDaemon();
   const readOnly = useReadOnlyHost();
   const [terminalPans, setTerminalPans] = useState(false);
@@ -204,8 +205,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   }, [finishedUnseen, paneId]);
 
   const strip = stripPanels(panelList.data ?? [], readOnly);
-  // A phone shows a Session as its chat, files and approvals; its other tabs open from the header's menu.
-  // So does the unfolded Duo on its side, whose thumb buttons pick between the three.
+  // A phone shows a Session as its chat, pages, approvals and files; its other tabs open from the ••• menu.
+  // So does the unfolded Duo on its side, where the last three open beside the chat.
   const duo = useDuo(state => state.active);
   const phoneSession = leading || (wide && !duo) ? undefined : session;
   const approvalsTab = phoneSession && sessionApprovalsPanel(phoneSession);
@@ -225,11 +226,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const split: SplitState = { left: panel?.id ?? null, right: right?.id ?? null, focus: right && focus === 'right' ? 'right' : 'left' };
   // Decide the split from the width this screen lands at, not the wider one it is laid out at while Home's column moves.
   const landing = use(LandingWidth);
-  // On the unfolded Duo the thumb buttons switch between the chat and its side views, so it shows one at a time.
-  const fitsTwo = !duo && splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
+  const fitsTwo = splitFits(landing === null ? contentWidth : Math.min(contentWidth, landing));
   // The side panel expanded to full screen draws one column, as a folded phone does. The choice is the
   // panel's, not a tab's: it holds through other tabs, approvals and screens until the person shrinks it.
-  const expanded = useSidePanel(state => state.expanded);
+  // The unfolded Duo has no button to shrink it, so there it never counts.
+  const expanded = useSidePanel(state => state.expanded) && !duo;
   const setExpanded = useSidePanel(state => state.setExpanded);
   const tabsView = sidePanelView({ fits: fitsTwo, beside: right !== undefined, expanded });
   const twoColumns = tabsView.split;
@@ -276,7 +277,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Home folds to its rail when that makes room for both columns.
   const makeRoom = useEffectEvent(() => {
     const layout = useWideLayout.getState();
-    if (!layout.wide || layout.collapsed || sidePanel.offered || contentWidth === 0) return;
+    if (duo || !layout.wide || layout.collapsed || sidePanel.offered || contentWidth === 0) return;
     if (splitFits(contentWidth + columnWidth(layout.window.width) - RAIL_WIDTH)) useWideLayout.setState({ collapsed: true });
   });
   // Also once the content's width is known: a reopened split can be set before the first layout.
@@ -284,6 +285,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (right || ownBeside) makeRoom();
   }, [right?.id, ownBeside?.id, widthKnown]);
+  // On the unfolded Duo what opens beside the chat takes the sidebar's room, and gives it back when it closes.
+  const besideChat = duo && focused && right !== undefined;
+  const goDuo = useDuo(state => state.go);
+  useEffect(() => {
+    if (!besideChat) return undefined;
+    goDuo(state => setBeside(state, true));
+    return () => goDuo(state => setBeside(state, false));
+  }, [besideChat, goDuo]);
   // Opening a Session shows the desktop's split, and follows it while open; rearranging here stays here.
   const mirror = splitFromLayout(hostLayout.data, new Set(panels.map(candidate => candidate.id)));
   const mirrorKey = mirror ? `${mirror.left}|${mirror.right}|${mirror.focus}` : null;
@@ -376,8 +385,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (panel && resumeOnOpen && pausedMarkOf(panel)) resume(panel);
   });
 
-  const selectPanel = (next: ToolPanel) => {
-    const picked = selectTab(split, next.id, columnOf(next));
+  const selectPanel = (next: ToolPanel, picked = selectTab(split, next.id, columnOf(next))) => {
     pickedSide.current = picked.focus;
     applySplit(picked);
     // The Overview, Files and Approvals are drawn here: the host has no tab to bring forward.
@@ -429,6 +437,42 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       navigation.setParams({ focus: split.focus === 'left' ? 'right' : 'left' });
     },
   }, focused);
+  // The Session's views on screen, for its switch; none while another of its tabs shows.
+  const viewOf = (tab: ToolPanel | null | undefined): SessionSegment | undefined => {
+    if (!tab) return undefined;
+    if (tab.id === phoneSession?.panel.id) return 'chat';
+    const view = tabView(tab);
+    return view === 'browser' ? 'page' : view === 'approvals' || view === 'files' ? view : undefined;
+  };
+  const views = (twoColumns ? [panel, right] : [focusedPanel]).flatMap(tab => viewOf(tab) ?? []);
+  const lastPage = useRef<string | undefined>(undefined);
+  const pageOpen = [right, panel].find(tab => tab && tabView(tab) === 'browser')?.id;
+  useEffect(() => {
+    if (pageOpen) lastPage.current = pageOpen;
+  }, [pageOpen]);
+  const showView = (view: SessionSegment) => {
+    if (!phoneSession) return;
+    const id = view === 'chat' ? phoneSession.panel.id : view === 'files' ? filesTab?.id : view === 'approvals' ? approvalsTab?.id : pageToShow(sessionPages(workspace), lastPage.current)?.id;
+    const next = panels.find(tab => tab.id === id);
+    // On the unfolded Duo, Chat closes what is beside it.
+    if (next) selectPanel(next, duo && view === 'chat' ? { left: next.id, right: null, focus: 'left' } : undefined);
+  };
+  // A page made here opens once the tab list holds it.
+  const createPage = useInvokeMutation<[{ sessionId: string; type: 'browser'; title: string }], ToolPanel>('panels:create', { invalidates: ['panels:list'] });
+  const [newPage, setNewPage] = useState<string | null>(null);
+  const newPagePanel = panels.find(tab => tab.id === newPage);
+  useEffect(() => {
+    if (!newPagePanel) return;
+    selectPanel(newPagePanel);
+    setNewPage(null);
+  }, [newPagePanel]);
+  const addPage = readOnly ? undefined : () => createPage.mutate([{ sessionId: paneId, type: 'browser', title: 'Browser' }], {
+    onSuccess: tab => setNewPage(tab.id),
+    onError: error => toastFailure('Couldn’t open a page', error),
+  });
+  // The page or other tab on screen; beside the chat it is the right one.
+  const openTab = workspace.find(tab => tab.id === (twoColumns ? right : focusedPanel)?.id && tab.id !== phoneSession?.panel.id);
+  const sessionTop = useSessionTop(views, openTab);
   const addTab = readOnly ? undefined : () => router.push({ pathname: '/pane/[paneId]/new-panel', params: session ? { paneId, sessionId: session.session.id } : { paneId } });
   const columnProps = {
     paneId,
@@ -460,12 +504,12 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       { id: 'dictation', title: 'Dictation options', ios: 'mic' as const, android: 'mic' as const, onPress: () => terminalActions.current?.dictationOptions() },
     ] : []),
   ];
-  // On the folded iPhone Duo a Pane keeps the sidebar for its controls; a Session runs under the column, its buttons float over it.
+  // On the folded iPhone Duo a Pane and a Session keep the sidebar for their controls.
   const sidebar = useSidebarInset();
 
   return (
     <ColumnActive value={focused}>
-    <KeepsSidebar keeps={!phoneSession}>
+    <KeepsSidebar>
     <ShareDestination value={session?.session.id ?? paneId}>
     <AnsweringProvider>
     <SessionApprovalMentions sessionId={session?.session.id}>
@@ -474,25 +518,22 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
       // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
-      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), phoneSession ? null : sidebar]}
+      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), sidebar]}
     >
       {/* A terminal drawn at another screen's size pans sideways, so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(terminalPans && terminalActive) }} />
       {topBar ?? (phoneSession ? (
         <SessionTopBar
           sessionId={phoneSession.session.id}
-          segment={focusedPanel?.id === phoneSession.panel.id ? 'chat' : filesTab && focusedPanel?.id === filesTab.id ? 'files' : focusedPanel?.id === approvalsTab?.id ? 'approvals' : null}
-          onSegment={segment => {
-            const picked = { chat: phoneSession.panel, files: filesTab, approvals: approvalsTab }[segment];
-            const next = panels.find(tab => tab.id === picked?.id);
-            if (next) selectPanel(next);
-          }}
+          views={views}
+          onSegment={showView}
           chatTab={phoneSession.panel}
           tabs={workspace.filter(tab => tab.id !== phoneSession.panel.id)}
-          openTab={workspace.find(tab => tab.id === focusedPanel?.id && tab.id !== phoneSession.panel.id)}
-          onOpenTab={selectPanel}
+          openTab={openTab}
+          onOpenTab={tab => selectPanel(tab)}
           onTabOptions={readOnly ? undefined : closePanel}
           onAdd={addTab}
+          onNewPage={addPage}
           onCopyReply={onCopyReply}
           onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
         />
@@ -516,7 +557,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
           selectedId={leadingTab?.id ?? focusedPanel?.id ?? null}
           leading={leading?.tab}
           onSelectLeading={() => navigation.setParams({ panelId: leading?.tab.id })}
-          onSelect={selectPanel}
+          onSelect={tab => selectPanel(tab)}
           onAdd={addTab}
           onClose={readOnly ? undefined : closePanel}
           sidePanel={sidePanel.offered ? { expanded: sidePanel.expanded, onToggle: toggleSidePanel } : undefined}
@@ -524,6 +565,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         </SkeletonSwap>
       </View>}
       <View style={styles.fill} onLayout={({ nativeEvent: { layout } }) => perfMark('approval', `body=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true })}>
+      <FloatTop value={phoneSession ? sessionTop.top : 0}>
+      <SwitchSpace value={phoneSession ? sessionTop.switchSpace : 0}>
       {/* One row whether or not the screen's own tab shares it, so its body keeps its state through a fold. */}
       <View style={styles.row}>
         {/* The left column keeps its place in the tree, so a tab opening beside it keeps its draft and keyboard. */}
@@ -544,7 +587,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             {...columnProps}
             panel={panel}
             actions={leftActions}
-            focused={twoColumns && split.focus === 'left'}
+            focused={twoColumns && split.focus === 'left' && !duo}
             controllerActive={focused && (!twoColumns || split.focus === 'left')}
             onFocus={twoColumns ? () => { if (split.focus !== 'left') navigation.setParams({ focus: 'left' }); } : undefined}
             empty={(
@@ -568,7 +611,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             {...columnProps}
             panel={right}
             actions={rightActions}
-            focused={twoColumns && split.focus === 'right'}
+            focused={twoColumns && split.focus === 'right' && !duo}
             controllerActive={focused && (!twoColumns || split.focus === 'right')}
             onFocus={twoColumns ? () => { if (split.focus !== 'right') navigation.setParams({ focus: 'right' }); } : undefined}
             beside={twoColumns}
@@ -585,10 +628,11 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
           </View>
         ) : null}
       </View>
+      </SwitchSpace>
+      </FloatTop>
       </View>
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
-      <BottomGap />
-      {phoneSession ? <ClockGlass /> : null}
+      <BottomGap low={phoneSession !== undefined} />
     </KeyboardAvoider>
     </SessionApprovalMentions>
     </AnsweringProvider>
@@ -637,6 +681,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
 }) {
   const theme = useTheme();
   const readOnly = useReadOnlyHost();
+  const duo = useDuo(state => state.active);
   const { profile } = useDaemon();
   const composer = useComposerDraft(panel ? draftKey(profile.id, paneId, panel.id) : null);
   // The tab a recording started in: its words go to that tab's box even when another tab is open by the time
@@ -661,16 +706,23 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   });
   const uploads = useUploads(paneId, composer.insert);
   const paused = panel ? pausedMarkOf(panel) : undefined;
+  const top = use(FloatTop);
+  const switchSpace = use(SwitchSpace);
+  const view = panel ? tabView(panel) : undefined;
+  // The chat and the two lists scroll under what floats at the top; every other tab starts below it.
+  const under = view === 'chat' || view === 'approvals' || view === 'files';
+  // Tabs with a bar or box of their own at the bottom make room for the switch in it; the rest stop above it.
+  const ownsBottom = under || (view === 'terminal' && !readOnly) || view === 'browser';
   return (
     <View
       testID={beside ? 'split-right-column' : 'split-left-column'}
       // The right side of a split stands apart by a strip of the page, not a line.
-      style={[styles.fill, beside && styles.beside]}
+      style={[styles.fill, beside && styles.beside, { paddingTop: under ? 0 : top, paddingBottom: switchSpace > 0 && !ownsBottom ? FLOAT_SIZE + 2 * FLOAT_BOTTOM : 0 }]}
       // A touch anywhere in a column (finger or mouse) makes it the focused side; it doesn't take the touch.
       onTouchStart={onFocus}
     >
       {/* The focused side of a split: a fixed 2 dp line in both columns, so focus moving never shifts the tabs. */}
-      {onFocus ? <View testID={focused ? 'split-focused-mark' : undefined} style={[styles.focusMark, { backgroundColor: focused ? theme.colors.accent : 'transparent' }]} /> : null}
+      {onFocus && !duo ? <View testID={focused ? 'split-focused-mark' : undefined} style={[styles.focusMark, { backgroundColor: focused ? theme.colors.accent : 'transparent' }]} /> : null}
       {/* Dictation's audio, here so a recording survives switching tabs; mounted on first use. */}
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <ColumnActive value={controllerActive}>
@@ -919,13 +971,12 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     onOpenShortcuts();
     setShowShortcuts(true);
   };
-  // In a Session on the folded Duo the terminal and its box stop at the status column; the background runs under it.
-  const clear = useClearOfColumn();
+  const switchSpace = use(SwitchSpace);
 
   return (
     <>
       <View
-        style={[styles.fill, { backgroundColor: theme.terminal.background, paddingRight: clear }]}
+        style={[styles.fill, { backgroundColor: theme.terminal.background }]}
         onLayout={({ nativeEvent: { layout } }) => {
           // A fold or a turn: this layout lands before the page refits, so the cover goes up first.
           if (terminalWidth.current > 0 && layout.width !== terminalWidth.current) terminal.coverRefit();
@@ -997,7 +1048,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       </View>
       {readOnly ? null : <>
       {/* The composer: a platform docked under the terminal. */}
-      <View style={[styles.inputArea, { marginRight: clear, backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+      <View style={[styles.inputArea, switchSpace > 0 && { paddingLeft: FLOAT_SIDE + switchSpace }, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}

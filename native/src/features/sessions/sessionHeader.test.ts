@@ -3,23 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { OrchestrationPaneOverview } from '@shared/types/orchestrationSession';
 import type { ToolPanel } from '@shared/types/panels';
 
-import { sessionHeaderState, sessionMenuRows, switcherTabs } from './sessionHeader';
-
-describe('the word under a Session’s name', () => {
-  const at = { live: true, paused: false, sessionId: 's1', chatStatus: undefined };
-  it('follows the host’s activity, its Panes included', () => {
-    expect(sessionHeaderState({ ...at, activity: [{ sessionId: 's1', state: 'working', workingPanes: 2 }] })).toBe('working');
-    expect(sessionHeaderState({ ...at, activity: [{ sessionId: 's2', state: 'working', workingPanes: 1 }], chatStatus: 'working' })).toBe('idle');
-  });
-  it('falls back to the chat’s status on an older host', () => {
-    expect(sessionHeaderState({ ...at, activity: undefined, chatStatus: 'working' })).toBe('working');
-  });
-  it('says offline and paused before anything else', () => {
-    const activity = [{ sessionId: 's1', state: 'working' as const, workingPanes: 1 }];
-    expect(sessionHeaderState({ ...at, live: false, paused: true, activity })).toBe('offline');
-    expect(sessionHeaderState({ ...at, paused: true, activity })).toBe('paused');
-  });
-});
+import { sessionMenuRows, switcherTabs } from './sessionHeader';
 
 describe('the ••• menu', () => {
   const panel = (id: string, type: ToolPanel['type']): ToolPanel => ({ id, sessionId: 'ws', type, title: id, state: { isActive: false }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } });
