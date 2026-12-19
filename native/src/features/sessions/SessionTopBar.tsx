@@ -22,6 +22,7 @@ import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
+import { sideShown } from '../duo/duoSteps';
 import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
 import { useFolded } from '../layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
@@ -39,6 +40,8 @@ import { sessionHeaderState, sessionMenuRows, switcherTabs, type SessionMenuRow,
 
 /** The bar is one height: its text stops growing here. */
 const MAX_TEXT_SCALE = 1.3;
+/** How far down the Duo's show-sidebar button reaches (`DuoLayer`). */
+const SIDE_BUTTON = 46;
 
 export interface SessionTopBarProps {
   sessionId: string;
@@ -77,7 +80,8 @@ interface BesideRows {
  * Everything else the Session holds (its Overview, its other tabs, its Panes, a new tab, Pause) is
  * in the menu, and a tab opened from there is named under the control. On the iPhone Duo, Back,
  * the ••• menu, a new tab and Home are in the sidebar (`ControlStrip`); unfolded on its side, the
- * ••• menu and the switcher are thumb buttons on the right edge (`ThumbRail`).
+ * ••• menu and the switcher are thumb buttons on the right edge (`ThumbRail`), and the name and state
+ * are left to the Session's row in the sidebar beside it, so the chat runs to the top.
  */
 export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback, beside }: SessionTopBarProps) {
   const theme = useTheme();
@@ -105,6 +109,8 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
   const wide = useWideLayout(layout => layout.wide);
   // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
   const duo = useDuo(state => state.active);
+  // With the sidebar away, its button floats over the top left corner: the Session starts under it.
+  const underButton = useDuo(state => state.active && !sideShown(state));
   // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, and
   // Back is "‹ Sessions" at the top left.
   const folded = useFolded();
@@ -126,8 +132,8 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
 
   return (
     <>
-      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }]}>
-        <View style={styles.row}>
+      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }, duo && !openTab && styles.bare, underButton && { paddingTop: insets.top + SIDE_BUTTON }]}>
+        {duo ? null : <View style={styles.row}>
           {folded ? (
             <Pressable
               testID="terminal-back"
@@ -141,7 +147,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
               <Text variant="callout" tone="accent" maxScale={MAX_TEXT_SCALE}>Sessions</Text>
             </Pressable>
           ) : (
-          <View style={[styles.side, openTabs && !duo && !strip ? styles.sidePair : null]}>
+          <View style={[styles.side, openTabs && !strip ? styles.sidePair : null]}>
             {showsBack && !strip ? (
               <Pressable
                 testID="terminal-back"
@@ -168,8 +174,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
               {machine?.readOnly ? <ReadOnlyChip /> : null}
             </View>
           </View>
-          {/* On the unfolded Duo on its side the ••• menu and the switcher are thumb buttons (ThumbRail). */}
-          {folded ? null : strip || duo ? <View style={styles.side} /> : (
+          {folded ? null : strip ? <View style={styles.side} /> : (
             <View style={[styles.side, openTabs ? styles.sidePair : null]}>
               {openTabs ? (
                 <Pressable testID="session-tabs" accessibilityRole="button" accessibilityLabel="Switch tab" onPress={openTabs} style={({ pressed }) => [styles.side, { opacity: pressed ? 0.6 : 1 }]}>
@@ -181,7 +186,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
               </Pressable>
             </View>
           )}
-        </View>
+        </View>}
         {duo || folded ? null : (
           <Segments<SessionSegment>
             testIDPrefix="session-segment"
@@ -416,6 +421,7 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
 
 const styles = StyleSheet.create({
   bar: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 8 },
+  bare: { borderBottomWidth: 0, paddingBottom: 0 },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 48, paddingHorizontal: 8 },
   side: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   /** Two buttons on the right; the left side matches, so the name stays centred. */

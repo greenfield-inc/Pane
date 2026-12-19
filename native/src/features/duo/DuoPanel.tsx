@@ -25,7 +25,7 @@ import { useTheme } from '@/theme';
 import { Icon, KeyboardAvoider, pressedOpacity, Text } from '@/ui';
 
 import { PillButton } from './DuoTabHead';
-import { back, backTarget, dismissApproval, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
+import { BACK, back, backTarget, dismissApproval, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
 
 /**
@@ -73,18 +73,12 @@ function useItemTitle(item: DuoItem): string {
   return viewed.files.find(file => fileKey(file) === item.file)?.label ?? '';
 }
 
-const BACK = {
-  close: { label: 'Close', ios: 'xmark', android: 'close' },
-  'close-file': { label: 'Close the file', ios: 'xmark', android: 'close' },
-  split: { label: 'Back to the split view', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen' },
-} as const;
-
 /** One button, one step back, and it says where it goes. */
 function BackButton({ target, onPress }: { target: BackTarget; onPress: () => void }) {
   const { colors } = useTheme();
   if (target === 'approval') {
     return (
-      <Pressable testID="duo-back" accessibilityRole="button" accessibilityLabel="Back to the approval" onPress={onPress} hitSlop={4} style={({ pressed }) => [styles.backText, { opacity: pressedOpacity(pressed) }]}>
+      <Pressable testID="duo-back" accessibilityRole="button" accessibilityLabel={BACK.approval.label} onPress={onPress} hitSlop={4} style={({ pressed }) => [styles.backText, { opacity: pressedOpacity(pressed) }]}>
         <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.accentText} />
         <Text variant="body" tone="accent">Approval</Text>
       </Pressable>

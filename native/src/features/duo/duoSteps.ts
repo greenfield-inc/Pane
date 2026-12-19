@@ -81,6 +81,13 @@ export function back(state: DuoState): DuoState {
 /** Where one step back goes, for the button's look and name. */
 export type BackTarget = 'close' | 'close-file' | 'split' | 'approval';
 
+export const BACK = {
+  close: { label: 'Close', ios: 'xmark', android: 'close' },
+  'close-file': { label: 'Close the file', ios: 'xmark', android: 'close' },
+  split: { label: 'Back to the split view', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen' },
+  approval: { label: 'Back to the approval', ios: 'chevron.left', android: 'arrow_back' },
+} as const;
+
 export function backTarget(state: DuoState): BackTarget {
   if (state.pair) return 'close-file';
   const last = state.history.at(-1);

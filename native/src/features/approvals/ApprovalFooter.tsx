@@ -68,13 +68,14 @@ export function PreviousQuestion({ disabled, onPress }: { disabled: boolean; onP
 }
 
 /** Under an approval that is dealt with: on to the next one, or out when none is left. */
-export function OnwardFooter({ walk, onStep, onLeave, leaveTitle }: { walk: ApprovalWalk; onStep: (stop: NonNullable<ApprovalWalk['next']>) => void; onLeave: () => void; leaveTitle: string }) {
+export function OnwardFooter({ walk, onStep, onLeave, leaveTitle, close }: { walk: ApprovalWalk; onStep: (stop: NonNullable<ApprovalWalk['next']>) => void; onLeave: () => void; leaveTitle: string; close?: ReactNode }) {
   const { onward } = walk;
   return (
     <ApprovalFooter>
       {onward
         ? <FooterButton testID="approval-next-approval" title="Next approval" detail={`${onward.left} left`} onPress={() => onStep(onward.stop)} />
         : <FooterButton testID="approval-done" title={leaveTitle} label={`All done. ${leaveTitle}`} onPress={onLeave} />}
+      {close}
     </ApprovalFooter>
   );
 }

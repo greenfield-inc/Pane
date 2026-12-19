@@ -9,7 +9,7 @@ import { nextNeedsYou, type NeedsYouItem } from '@shared/controller/needsYou';
 import { ScreenFocus } from '@/daemon';
 import { feedsAnswered, recentlyOpened } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, openWaitingRow } from '@/features/allMachines/AllMachinesRows';
-import { sessionKey } from '@/features/approvals/approvals';
+import { useTodosRead } from '@/features/approvals/useSessionTodoScope';
 import { autopilotEntries } from '@/features/autopilot/autopilot';
 import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { FocusListContext } from '@/features/controller/focusContext';
@@ -87,8 +87,8 @@ export function HomeScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const now = useClock();
 
-  const { archiving, board, held, waitingBySession, fresh } = useBoard(feeds);
-  const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden);
+  const { archiving, board, held, fresh } = useBoard(feeds);
+  const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden, { machineKey: here.profile.id, read: useTodosRead() });
   const listedMachines = feeds.flatMap(feed => chipMachines.find(machine => machine.key === feed.key) ?? []);
   // A machine's filter is gone once Home lists one machine, or the machine is signed out.
   const filter = picked === 'working' || (picked === 'needs' && folded) || (all && feeds.some(feed => feed.key === picked)) ? picked : 'all';
@@ -182,7 +182,7 @@ export function HomeScreen() {
         counts={answered.lists ? { ...tally, needs: answered.approvals ? tally.needs : undefined } : undefined}
         fresh={fresh.total}
         recent={railRecents(recentlyOpened(board.recent, openedOnPhone), {
-          waitingIn: row => waitingBySession.get(sessionKey(row.machineKey, row.session.id)) ?? 0,
+          waitingIn: row => sessions.find(session => session.key === row.key)?.waiting ?? 0,
           isOpen: row => row.type === 'pane' ? isOpen('/pane/[paneId]', row.pane.id, row.machineKey) : isOpen('/session/[sessionId]', row.session.id, row.machineKey),
         }).map(({ row, ...item }) => ({
           ...item,

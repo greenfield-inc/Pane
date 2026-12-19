@@ -28,13 +28,14 @@ import { openApprovalLink } from './approvalLinks';
 import { activityLines, approvalFrom, approvalParts, asksQuestions, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
+import { CornerClose } from './ApprovalNav';
 import { CLOSE_BOX } from './answerInPlace';
 import { CloseWithMessage, useClosing } from './CloseWithMessage';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
 import { FilesPart } from './FilesPart';
 import { approvalMark } from './heldRows';
-import { ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart, dictatesReply } from './QuestionsPart';
+import { ElsewhereLines, pageQuestions, QuestionsFooter, QuestionsPart } from './QuestionsPart';
 import { useReplyUploads } from './ReplyUploads';
 import { useLiveBox, useRecordingQuestion, useReplyOpening } from './ReplyVoice';
 import { SentPart } from './SentPart';
@@ -42,7 +43,6 @@ import { SummaryTab } from './SummaryTab';
 import { TapGuard, useTapGuard } from './tapGuard';
 import { useFocusedBoxInView } from './useFocusedBoxInView';
 import { useSendAnswer } from './useSendAnswer';
-import { VoiceReplyBar } from './VoiceReply';
 
 type Part = ApprovalPart;
 
@@ -81,7 +81,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
   const live = useLiveBox(reply.card);
-  const { setTarget } = useAnsweringState();
+  const { live: online, setTarget } = useAnsweringState();
   const typing = useAnswering([item]);
   // On Questions a recording always shows in the reply box, wherever it was started.
   const recorded = live ? { item, target: { itemId: item.id, at: recordingAt ?? 0, box: live }, done: () => setTarget(null) } : null;
@@ -128,13 +128,11 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
     if (opensAt !== undefined) setQuestionAt(opensAt);
     setTarget({ itemId: item.id, at: opensAt ?? 0, box });
   });
-  // A recording shows as the floating button here, until Questions brings its composer back around it.
-  const voiceBar = dictatesReply(item) && !live ? <VoiceReplyBar item={item} card={reply.card} /> : null;
 
   const head = (
     <>
       {/* Typing leaves the room to the question. */}
-      {answering ? null : <ApprovalHead item={shownItem} machine={profile.label} now={now} showsContext={part === 'questions'} />}
+      {answering ? null : <ApprovalHead item={shownItem} machine={profile.label} now={now} part={part} />}
       {item.asSent && part === 'activity' ? (
         <View style={styles.tidied}>
           <Text testID="approval-tidied" variant="rowDetail" tone="muted">Tidied by Pane</Text>
@@ -152,7 +150,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
       <View testID="approval-card" style={[styles.fill, { backgroundColor: colors.background }]}>
         {head}
         <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} /></View>
-        {voiceBar}
+        {rail ? null : <CornerClose floats />}
       </View>
     );
   }
@@ -174,13 +172,17 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
 
   // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
   const reading = steps && isWithAgent(item) && !names.some(question => question.answered);
+  // The unfolded Duo's is a thumb button.
+  const close = rail ? null : <CornerClose />;
   let footer: ReactNode = null;
   if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;
   else if (part === 'questions') {
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
-    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
-    else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
-  } else if (part === 'files') footer = voiceBar;
+    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} close={close} />;
+    else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} close={close} />;
+  }
+  // Offline, Questions has a note in place of its bar.
+  const floats = !rail && !answering && !closing && (footer === null || (part === 'questions' && steps && !online));
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>
@@ -191,7 +193,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
         testID="approval-card"
         onLayout={event => { const { layout } = event.nativeEvent; revealBox(event); perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true }); }}
         style={styles.fill}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, floats && styles.clearsClose]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} colors={[colors.accent]} progressBackgroundColor={colors.surfaceRaised} />}
@@ -200,6 +202,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
         <RowTouch>{body}</RowTouch>
         {command.isError ? <View style={styles.form}><Notice testID="notify-error" danger message={command.error.message} /></View> : null}
       </ScrollView>
+      {floats ? <CornerClose floats /> : null}
       </View>
       {/* Send becomes Next approval in the same place. */}
       <TapGuard value={settled}>{footer}</TapGuard>
@@ -207,8 +210,12 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
   );
 }
 
-/** Whose it is and when, what it needs, and why. The first line opens the Session or Pane it belongs to. */
-function ApprovalHead({ item, machine, now, showsContext }: { item: NotifyItem; machine: string; now: number; showsContext: boolean }) {
+/**
+ * Whose it is and when, what it needs, and why. The first line opens the Session or Pane it belongs to.
+ * What it needs takes one line, so the part below gets the room; a tap shows it and the why whole.
+ * The Explainer's page carries its own title.
+ */
+function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine: string; now: number; part: Part }) {
   const theme = useTheme();
   const slot = useMachines().find(candidate => candidate.current)?.slot ?? 0;
   const [whole, setWhole] = useState(false);
@@ -229,8 +236,12 @@ function ApprovalHead({ item, machine, now, showsContext }: { item: NotifyItem; 
         <Text variant="rowDetail" tone="muted" numberOfLines={1} style={styles.shrink}>{from}</Text>
         <Text variant="rowDetail" tone="muted" numberOfLines={1}>{`· ${where}`}</Text>
       </Pressable>
-      <Text testID="notify-title" variant="largeTitle" accessibilityRole="header" selectable style={styles.title}>{item.title}</Text>
-      {item.context && showsContext ? (
+      {part === 'explainer' ? null : (
+        <Pressable testID="approval-title" accessibilityRole="button" accessibilityLabel={item.title} accessibilityState={{ expanded: whole }} onPress={() => setWhole(!whole)}>
+          <Text testID="notify-title" variant="headline" accessibilityRole="header" numberOfLines={whole ? undefined : 1} style={styles.title}>{item.title}</Text>
+        </Pressable>
+      )}
+      {item.context && part === 'questions' ? (
         <Pressable testID="approval-context" accessibilityRole="button" accessibilityLabel={item.context} accessibilityState={{ expanded: whole }} onPress={() => setWhole(!whole)}>
           <Text variant="subhead" tone="secondary" numberOfLines={whole || item.agentPrompt ? undefined : 2}>{item.context}</Text>
         </Pressable>
@@ -243,10 +254,11 @@ const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
   content: { paddingBottom: 24 },
+  clearsClose: { paddingBottom: 76 },
   head: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 12 },
   origin: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  title: { letterSpacing: -0.4, lineHeight: 29, marginTop: 5, marginBottom: 4 },
+  title: { marginTop: 2, marginBottom: 2 },
   tidied: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingBottom: 12 },
   form: { paddingHorizontal: 16, paddingTop: 14, gap: 10 },
   page: { paddingTop: 12 },
