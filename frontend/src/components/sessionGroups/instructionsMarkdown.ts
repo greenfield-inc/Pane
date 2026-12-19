@@ -1,4 +1,4 @@
-import { getExtensionField, type JSONContent, type MarkdownParseHelpers, type MarkdownParseResult, type MarkdownToken } from '@tiptap/core';
+import { Extension, getExtensionField, type JSONContent, type MarkdownParseHelpers, type MarkdownParseResult, type MarkdownToken } from '@tiptap/core';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
@@ -17,11 +17,14 @@ const ADDRESS = '\uE001';
 const WEB_ADDRESS = /https?:\/\/[^\s<>]+/g;
 const PRIVATE = /[\uE000\uE001]/;
 
+/** `tight`: the block's next line follows with no blank line. A new paragraph made from one starts without it. */
+const TightBlocks = Extension.create({
+  name: 'tightBlocks',
+  addGlobalAttributes: () => [{ types: ['paragraph', 'heading'], attributes: { tight: { default: false, rendered: false, keepOnSplit: false } } }],
+});
+
 /** The kit's paragraph and heading, each changed only in how it reads or writes Markdown. */
 const Kit = StarterKit.extend({
-  addGlobalAttributes() {
-    return [{ types: ['paragraph', 'heading'], attributes: { tight: { default: false, rendered: false, keepOnSplit: false } } }];
-  },
   addExtensions() {
     return (this.parent?.() ?? []).map(extension => {
       if (extension.name === 'paragraph' || extension.name === 'heading') {
@@ -42,6 +45,7 @@ const Kit = StarterKit.extend({
 /** The nodes and marks both the editor and the Markdown reader use. Underline has no Markdown. */
 export const instructionExtensions = [
   Kit.configure({ underline: false, trailingNode: false, link: { openOnClick: false, defaultProtocol: 'https' } }),
+  TightBlocks,
   TaskList,
   TaskItem.configure({ nested: true }),
 ];
