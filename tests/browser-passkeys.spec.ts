@@ -101,11 +101,14 @@ test('a passkey prompt fails fast in a tab, a frame and a popup, and the tab say
       await expect.soft(line).toHaveCount(0);
     }
 
-    for (const kind of ['get', 'create', 'phone']) await ask(home, kind);
-    await page.waitForTimeout(3_000);
+    for (const kind of ['create', 'phone', 'get']) {
+      await goTo(home);
+      await ask(home, kind);
+      await page.waitForTimeout(2_500);
+      expect.soft(await result(home, kind), kind).toMatch(FAILED);
+      await expect.soft(line).toHaveCount(1);
+    }
     await shot('tab');
-    for (const kind of ['get', 'create', 'phone']) expect.soft(await result(home, kind), kind).toMatch(FAILED);
-    await expect.soft(line).toHaveCount(1);
     await expect.soft(line).toContainText("Pane's browser can't reach 1Password or iCloud Keychain passkeys. Sign in with a password, or open this page in Chrome.");
     expect.soft(await inPage(home, 'PublicKeyCredential.getClientCapabilities().then(({ hybridTransport, passkeyPlatformAuthenticator, conditionalGet }) => ({ hybridTransport, passkeyPlatformAuthenticator, conditionalGet }))'))
       .toEqual({ hybridTransport: false, passkeyPlatformAuthenticator: false, conditionalGet: true });

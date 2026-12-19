@@ -56,13 +56,15 @@ export const SignInLine: React.FC<{ signIn: StoppedSignIn; onOpen: () => void }>
   <>
     <LogIn className="h-3.5 w-3.5 flex-shrink-0 text-text-tertiary" />
     {/* The whole sentence is the message, so a narrow tab wraps it rather than cutting it. */}
-    <span className="min-w-0 flex-1">
-      {signIn.passkey
-        ? "This site asked for a passkey. Pane's browser can't reach 1Password or iCloud Keychain passkeys. Sign in with a password, or open this page in Chrome."
-        : `${signIn.site} won't sign in here.`}
-    </span>
-    <button type="button" className={ACTION} onClick={onOpen}>
-      <span className="inline-flex items-center gap-1">Open this page in your browser <ExternalLink className="h-3 w-3" aria-hidden /></span>
-    </button>
+    <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-1.5">
+      <span className={signIn.passkey ? 'min-w-0 flex-[1_1_20rem]' : 'min-w-0 flex-1'}>
+        {signIn.passkey
+          ? "This site asked for a passkey. Pane's browser can't reach 1Password or iCloud Keychain passkeys. Sign in with a password, or open this page in Chrome."
+          : `${signIn.site} won't sign in here.`}
+      </span>
+      <button type="button" className={ACTION} onClick={onOpen}>
+        <span className="inline-flex items-center gap-1">Open this page in your browser <ExternalLink className="h-3 w-3" aria-hidden /></span>
+      </button>
+    </div>
   </>
 );
