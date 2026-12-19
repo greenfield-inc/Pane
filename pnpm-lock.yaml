@@ -62,8 +62,8 @@ importers:
         specifier: ^0.60.0
         version: 0.60.0
       '@greenfieldco/agent-farm':
-        specifier: 0.3.3
-        version: 0.3.3
+        specifier: 0.3.5
+        version: 0.3.5
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
@@ -362,8 +362,8 @@ importers:
         specifier: ^0.60.0
         version: 0.60.0
       '@greenfieldco/agent-farm':
-        specifier: 0.3.3
-        version: 0.3.3
+        specifier: 0.3.5
+        version: 0.3.5
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
@@ -1881,8 +1881,8 @@ packages:
   '@git-diff-view/shiki@0.0.40':
     resolution: {integrity: sha512-cJH+VBPhwCJdy60CD3OC9FVCypMOhE00j0tG0Bt5AOAjuNukXsG/HkeK4cm84H6qqMoHKDrFqwmgvgljtRhrSw==}
 
-  '@greenfieldco/agent-farm@0.3.3':
-    resolution: {integrity: sha512-E3R0gGYw3gJ3r7C2nZYah+IX17wNnwHLHUL3MoQwFKKBXhKad2zAKyy3MYNJBeVzWD38pYHw/gMTcRO/dAKRdg==}
+  '@greenfieldco/agent-farm@0.3.5':
+    resolution: {integrity: sha512-ipPUH5+lmWjsOHOEmmvIAEqTaJBjeOWoHkSwmdwtK4SPzcZ77KaN/8ByQpzbMfkxkW2NBMKIFHbgsnH9JDzmGw==}
     engines: {node: '>=22.15.0', pnpm: '>=11 <12'}
     hasBin: true
 
@@ -11834,7 +11834,7 @@ snapshots:
       '@types/hast': 3.0.4
       shiki: 3.23.0
 
-  '@greenfieldco/agent-farm@0.3.3':
+  '@greenfieldco/agent-farm@0.3.5':
     dependencies:
       '@clack/prompts': 1.9.0
       smol-toml: 1.8.0

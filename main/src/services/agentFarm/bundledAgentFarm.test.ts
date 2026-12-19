@@ -25,7 +25,7 @@ import {
 } from './bundledAgentFarm';
 import { parseProfileListJson, profileListEntries } from './agentFarmProfiles';
 import { AgentFarmProfiles } from '../chatTabs/agentFarm';
-import { snapshotLocation } from './sessionSnapshot';
+import { receiptFilesHash, snapshotLocation, snapshotPluginHashes } from './sessionSnapshot';
 import { writeProfileSync } from './profileSyncFile';
 import { pendingRecoveries } from './agentFarmRecovery';
 import { configuredAgent } from '../../../../shared/agents';
@@ -742,15 +742,15 @@ describe('paneAgentFarmProcess', () => {
 
 describe('the pinned package', () => {
   // T-83 P1: Agent Farm 0.3.0 carries greenfield 0.1.0 (three profiles; every helper is a linked agent).
-  it('is 0.3.3 in both package.json files, and resolves and answers --version with this Node', () => {
+  it('is 0.3.5 in both package.json files, and resolves and answers --version with this Node', () => {
     const pin = (file: string) => JSON.parse(readFileSync(path.join(__dirname, file), 'utf8')).dependencies['@greenfieldco/agent-farm'];
-    expect([pin('../../../../package.json'), pin('../../../package.json')]).toEqual(['0.3.3', '0.3.3']);
+    expect([pin('../../../../package.json'), pin('../../../package.json')]).toEqual(['0.3.5', '0.3.5']);
     const bundle = bundledAgentFarm();
-    expect(bundle?.version).toBe('0.3.3');
+    expect(bundle?.version).toBe('0.3.5');
     if (!bundle) return;
     const process = bundledAgentFarmProcess(bundle, ['--version'], tempDir());
     // --version takes no config root; run the entry alone.
-    expect(execFileSync(process.executable, [bundle.entry, '--version'], { env: process.env, encoding: 'utf8' }).trim()).toBe('0.3.3');
+    expect(execFileSync(process.executable, [bundle.entry, '--version'], { env: process.env, encoding: 'utf8' }).trim()).toBe('0.3.5');
   });
 
   // electron-builder strips `scripts` from every package.json it packs, which changes a bundled
@@ -836,9 +836,13 @@ describe('a profile edited in place', () => {
     expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', broken, session, env)).toBe(reason);
     expect(await panePluginProblem(paneDir, 'demo')).toBe(`${reason}: ${path.join(installed, 'skills', 'work-map')}`);
 
-    write(installed, 'agents/chief.md', chief('alpha'));
+    write(installed, 'skills/work-map/SKILL.md', '---\nname: work-map\ndescription: Map.\n---\nMap.\n');
     expect(await panePluginProblem(paneDir, 'demo')).toBeUndefined();
     const fixed = await take();
     expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', fixed, session, env)).toBeUndefined();
+    // The "changed" dot: lit on the old snapshot, off on the new one, which holds the added skill too.
+    const now = await receiptFilesHash(agentFarmConfigRoot(paneDir), 'demo');
+    expect((await snapshotPluginHashes(broken)).demo).not.toBe(now);
+    expect((await snapshotPluginHashes(fixed)).demo).toBe(now);
   }, 60_000);
 });
