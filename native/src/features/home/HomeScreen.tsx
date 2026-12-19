@@ -28,10 +28,10 @@ import { Notice } from '@/features/panes/PaneKit';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { markNextFrame } from '@/features/perf/perfMarks';
 import { useLiveMarks, useValueMark } from '@/features/perf/usePerfMarks';
-import { useAssignGroup, useGroupView, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
+import { useAssignGroup, useChosenGroup, useSessionGroups, useSnooze } from '@/features/sessionGroups/hooks';
 import { DragGhost } from '@/features/sessionGroups/DragToGroup';
 import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
-import { listedRows, snoozedRows, waitingByGroup } from '@/features/sessionGroups/sessionGroups';
+import { groupCounts, listedRows, snoozedRows } from '@/features/sessionGroups/sessionGroups';
 import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
 import { useTheme } from '@/theme';
 import { Button, Icon, SkeletonSwap, toastFailure } from '@/ui';
@@ -94,8 +94,8 @@ export function HomeScreen() {
   const filter = picked === 'working' || (picked === 'needs' && folded) || (all && feeds.some(feed => feed.key === picked)) ? picked : 'all';
   // Session Groups: the chosen tile filters the list; snoozed Sessions wait under it in Snoozed.
   const { groups, hostHasGroups } = useSessionGroups();
-  const pickedGroup = useGroupView(state => state.chosen);
-  const group = groups.some(item => item.id === pickedGroup) ? pickedGroup : null;
+  const chosenGroup = useChosenGroup();
+  const group = chosenGroup?.id ?? null;
   const assignGroup = useAssignGroup();
   const { wake } = useSnooze();
   const [snoozedOpen, setSnoozedOpen] = useState(true);
@@ -205,6 +205,7 @@ export function HomeScreen() {
     );
   }
 
+  const groupTiles = <GroupTiles groups={groups} counts={groupCounts(sessions)} />;
   const offline = feeds.filter(feed => feed.offlineSince !== undefined);
   const problems = feeds.filter(feed => feed.error || sessionsMissed(feed));
   // The bar speaks for a connection that is coming back or needs pairing again; the note for one that is gone.
@@ -222,7 +223,8 @@ export function HomeScreen() {
               <View style={styles.fill}><SearchField query={query} onQuery={setQuery} label="Search Sessions" testID="sessions-search" takesRequests /></View>
               <Button testID="sessions-search-cancel" title="Cancel" variant="plain" onPress={() => { setQuery(''); setSearchOpen(false); }} />
             </View>
-          ) : <FoldedTitle machines={listedMachines} all={all} current={currentName} presence={presence} />}
+          ) : <FoldedTitle machines={listedMachines} all={all} current={currentName} presence={presence} group={chosenGroup} />}
+          {groupTiles}
           {sessions.length > 0 ? <FilterChips filter={filter} working={working} needs machines={all ? listedMachines : []} onPick={setFilter} /> : null}
         </>
       ) : <>
@@ -234,8 +236,8 @@ export function HomeScreen() {
         // With nothing open beside Home there is nothing to widen.
         onCollapse={openNow ? () => setCollapsed(true) : undefined}
       />
-      <HomeTitle />
-      <GroupTiles groups={groups} waiting={waitingByGroup(sessions)} />
+      <HomeTitle group={chosenGroup} />
+      {groupTiles}
       {sessions.length > 0 ? <FilterChips filter={filter} working={working} machines={all ? listedMachines : []} onPick={setFilter} /> : null}
       </>}
       <ConnectionBar notice={bar} onRetry={retry} />
@@ -322,7 +324,7 @@ export function HomeScreen() {
       <DragGhost />
       <ControlStrip group={[
         folded && (sessions.length > 0 || loading) ? <StripButton key="search" testID="home-search" ios="magnifyingglass" android="search" label="Search Sessions" onPress={() => { setSearchOpen(true); useWideLayout.getState().requestSearch(); }} /> : null,
-        canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session' } })} /> : null,
+        canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session', groupId: chosenGroup?.id } })} /> : null,
         folded ? <StripButton key="approvals" testID="home-approvals" ios="tray" android="inbox" label={waiting > 0 ? `Approvals, ${waiting} waiting` : 'Approvals, nothing waiting'} badge={waiting > 0 ? badgeText(waiting) : undefined} onPress={() => open({ pathname: '/approvals', params: {} })} /> : null,
       ]}>
         {folded ? <StripButton testID="home-machines" ios="desktopcomputer" android="computer" label={`${all ? 'All machines' : currentName}. Machines and more`} onPress={() => router.push('/menu')} /> : null}

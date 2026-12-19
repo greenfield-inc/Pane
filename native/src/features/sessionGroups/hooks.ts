@@ -36,7 +36,7 @@ export const useGroupView = create<{
  * without the switch counts as off. `hostHasGroups` says whether its Pane has groups at all: they came in
  * the same release as Snooze, so an older Pane, which answers with no such channel, can't snooze either.
  */
-export function useSessionGroups(): { groups: SessionGroup[]; hostHasGroups: boolean } {
+export function useSessionGroups(): { groups: SessionGroup[]; hostHasGroups: boolean; loading: boolean } {
   const queryClient = useQueryClient();
   const queryKey = useDaemonQueryKey(SESSION_GROUP_CHANNELS.list);
   const enabledKey = useDaemonQueryKey(SESSION_GROUP_CHANNELS.enabled);
@@ -46,7 +46,14 @@ export function useSessionGroups(): { groups: SessionGroup[]; hostHasGroups: boo
     void queryClient.invalidateQueries({ queryKey });
     void queryClient.invalidateQueries({ queryKey: enabledKey });
   });
-  return { groups: enabled.data === true ? groups.data ?? [] : [], hostHasGroups: groups.isSuccess };
+  return { groups: enabled.data === true ? groups.data ?? [] : [], hostHasGroups: groups.isSuccess, loading: groups.isPending || enabled.isPending };
+}
+
+/** The group Home shows, or undefined for All: also once that group is gone, or on a computer without it. */
+export function useChosenGroup(): SessionGroup | undefined {
+  const { groups } = useSessionGroups();
+  const chosen = useGroupView(state => state.chosen);
+  return groups.find(group => group.id === chosen);
 }
 
 /** Moves a Session into a group, or out of all with null, at once on the list. */

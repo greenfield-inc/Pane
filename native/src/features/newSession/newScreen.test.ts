@@ -16,7 +16,7 @@ import type { PickerSheetProps } from './PickerSheet';
 type Call = { channel: string; args: unknown[]; /** Sent so it can be found again (`useRepeatableCommand`), under this request id. */ repeatable?: string; answer: (value: unknown) => void };
 /** The phone around New: what it read, what it sent, and where it went. */
 const phone = vi.hoisted(() => ({
-  reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session',
+  reads: {} as Record<string, unknown>, calls: [] as Call[], went: [] as string[], kind: 'session', groupId: undefined as string | undefined,
   composer: undefined as unknown, inputs: {} as Record<string, TextInputProps>, rows: {} as Record<string, ListRowProps>,
   machine: {} as Partial<Machine>, notice: null as ConnectionNotice | null, retries: 0,
   /** The text size, who redraws for it, and how often and where New drew its machine mark and its message box. */
@@ -48,7 +48,7 @@ vi.mock('expo-haptics', () => ({ notificationAsync: () => undefined, selectionAs
 vi.mock('expo-file-system', () => ({}));
 vi.mock('expo-router', () => ({
   router: { back: () => void phone.went.push('back'), push: () => void phone.went.push('push'), replace: () => void phone.went.push('replace') },
-  Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind }), useNavigation: () => ({ isFocused: () => true }),
+  Stack: { Screen: () => null }, useLocalSearchParams: () => ({ kind: phone.kind, groupId: phone.groupId }), useNavigation: () => ({ isFocused: () => true }),
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => phone.insets }));
 vi.mock('@legendapp/list/react-native', () => ({
@@ -146,7 +146,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   client = new QueryClient();
   Object.assign(phone, {
-    calls: [], said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
+    calls: [], groupId: undefined, said: [], list: {}, others: [], went: [], sheets: {}, inputs: {}, rows: {}, machine: {}, notice: null, retries: 0, fontScale: 1, ends: 0, composer: undefined,
     reads: {
       'sessions:get-all-with-projects': projects(1), 'projects:list-branches': [{ name: 'main', isCurrent: true, hasWorktree: false, isRemote: false }],
       'orchestration-sessions:list': { sessions: [] }, 'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:runtimes': { distributions: [], chatTabs: true }, 'remote:pwa-affordances': {},
@@ -171,6 +171,16 @@ it('leaves the window\'s sides to the frame around it, which keeps clear of the 
   phone.insets = {};
   expect(phone.screen).toMatchObject({ paddingTop: 50 });
   expect([phone.screen.paddingLeft, phone.screen.paddingRight]).toEqual([undefined, undefined]);
+});
+
+it('starts a Session in the group New was opened from', async () => {
+  phone.groupId = 'shop';
+  open('session');
+  composer().onText('Fix the cart');
+  await settle();
+  finger('new-session-create', tap);
+  await settle();
+  expect(sent('orchestration-sessions:create')[0].args[0]).toMatchObject({ groupId: 'shop' });
 });
 
 describe('New, on Pane', () => {

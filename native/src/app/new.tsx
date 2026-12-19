@@ -36,6 +36,8 @@ type NewParams = {
   host?: string;
   /** The Session New was opened from, on the machine the phone is on. */
   sessionId?: string;
+  /** The Session Group New was opened from; synced groups have one id on every machine. */
+  groupId?: string;
 };
 
 /**
@@ -146,7 +148,7 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
         </View>
       ) : null}
       {!shared ? <View style={[styles.fill, styles.none]}><Notice testID="new-no-machine" message="This phone can only watch your computers, so it can’t create anything on them." /></View> : kind === 'session' ? (
-        <NewSession {...shared} duo={duo} newKey={newKey} busy={creating} dictating={dictating} onDictating={setDictating} page={page} setPage={setPage}
+        <NewSession {...shared} groupId={params.groupId} duo={duo} newKey={newKey} busy={creating} dictating={dictating} onDictating={setDictating} page={page} setPage={setPage}
           onCreated={sessionId => created({ sessionId })} onFailed={failed}
           // With something written, New stays under a Session on this machine, so going back finds it; from another machine, the next New has it.
           onOpenRecent={sessionId => open({ sessionId }, !started)} />

@@ -46,7 +46,8 @@ export function DragToGroup({ name, enabled, onDrop, onHold, children }: {
   };
   const start = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    useGroupView.setState({ dragging: name, over: undefined });
+    // The tiles on screen say where they are now.
+    useGroupView.setState({ dragging: name, over: undefined, tiles: [] });
   };
   const move = (atX: number, atY: number) => {
     const over = tileAt(useGroupView.getState().tiles, atX, atY);

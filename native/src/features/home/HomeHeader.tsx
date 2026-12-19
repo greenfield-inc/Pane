@@ -1,13 +1,15 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, type TextStyle } from 'react-native';
 
 import type { ConnectionPresence } from '@shared/remoteClient';
+import type { SessionGroup } from '@shared/types/sessionGroups';
 
 import { Focusable } from '@/features/controller/Focusable';
 import { DemoBadge } from '@/features/demo/DemoBadge';
 import { ReadOnlyChip } from '@/features/hosts/ReadOnlyChip';
+import { useOpenFromHome } from '@/features/layout/wideLayout';
 import type { Machine } from '@/features/machines/machines';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, Text } from '@/ui';
@@ -64,16 +66,32 @@ export function HomeBar({ machines, all, current, presence, onCollapse }: {
   );
 }
 
-export function HomeTitle() {
+export function HomeTitle({ group }: { group?: SessionGroup }) {
+  if (group) return <GroupTitle group={group} style={styles.title} />;
   return <Text variant="largeTitle" accessibilityRole="header" maxScale={MAX_TEXT_SCALE} style={styles.title}>Sessions</Text>;
 }
 
+/** The chosen Session Group's name in place of Sessions; a tap opens its page. */
+function GroupTitle({ group, style }: { group: SessionGroup; style: TextStyle }) {
+  const { colors } = useTheme();
+  const open = useOpenFromHome();
+  const openPage = () => open({ pathname: '/group/[groupId]', params: { groupId: group.id } });
+  return (
+    <Focusable onActivate={openPage}>
+      <Pressable testID="home-group-title" accessibilityRole="button" accessibilityLabel={group.name} accessibilityHint="Opens the group’s page" onPress={openPage} style={({ pressed }) => [styles.groupTitle, { opacity: pressed ? 0.6 : 1 }]}>
+        <Text variant="largeTitle" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={[style, styles.shrink, styles.groupName]}>{group.name}</Text>
+        <Icon ios="chevron.right" android="chevron_right" size={17} color={colors.textSecondary} />
+      </Pressable>
+    </Focusable>
+  );
+}
+
 /** The folded iPhone Duo's one-line title: the machine menu is under the status column. */
-export function FoldedTitle({ machines, all, current, presence }: { machines: readonly Machine[]; all: boolean; current: string; presence: ConnectionPresence }) {
+export function FoldedTitle({ machines, all, current, presence, group }: { machines: readonly Machine[]; all: boolean; current: string; presence: ConnectionPresence; group?: SessionGroup }) {
   const readOnly = !all && machines[0]?.readOnly;
   return (
     <View testID={`connection-status-${presence}`} style={styles.bar}>
-      <Text variant="largeTitle" accessibilityRole="header" maxScale={MAX_TEXT_SCALE} style={styles.oneLine}>Sessions</Text>
+      {group ? <GroupTitle group={group} style={styles.oneLine} /> : <Text variant="largeTitle" accessibilityRole="header" maxScale={MAX_TEXT_SCALE} style={styles.oneLine}>Sessions</Text>}
       <Text variant="callout" tone="secondary" maxScale={MAX_TEXT_SCALE} numberOfLines={1} style={styles.shrink}>{all ? 'All machines' : current}</Text>
       {readOnly ? <ReadOnlyChip /> : null}
       <DemoBadge />
@@ -148,6 +166,8 @@ const styles = StyleSheet.create({
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   oneLine: { paddingLeft: 8 },
   title: { fontSize: 34, lineHeight: 41, letterSpacing: -0.6, paddingHorizontal: 16, paddingBottom: 8 },
+  groupTitle: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0, paddingRight: 16 },
+  groupName: { paddingRight: 8 },
   // Here, not on the chips: Legend List leaves its content's bottom padding out until a chip changes.
   filters: { paddingBottom: 8 },
   chips: { gap: 8, paddingHorizontal: 16 },

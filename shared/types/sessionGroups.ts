@@ -106,6 +106,25 @@ export const SESSION_GROUP_COLORS = [
   { name: 'Red', light: '#bf4f48', dark: '#d3827b' },
 ] as const;
 
+/** The colours groups were made with before the quieter set, each as the one it is now. */
+const FORMER_COLORS = new Map([
+  ['#2f7d4f', 'Green'],
+  ['#6b4fd8', 'Purple'],
+  ['#c2410c', 'Orange'],
+  ['#2563eb', 'Blue'],
+  ['#b4235f', 'Pink'],
+  ['#0f766e', 'Green'],
+  ['#a16207', 'Yellow'],
+  ['#475569', 'Gray'],
+]);
+
+/** A group's colour as this theme shows it; one set with `--color` shows as it is. */
+export function shownGroupColor(color: string, light: boolean): string {
+  const stored = color.toLowerCase();
+  const known = SESSION_GROUP_COLORS.find(item => item.light === stored || item.name === FORMER_COLORS.get(stored));
+  return known ? known[light ? 'light' : 'dark'] : color;
+}
+
 /** The order new groups take colours in, so the first few are easy to tell apart. */
 const NEXT_COLORS = ['Blue', 'Green', 'Brown', 'Orange', 'Purple', 'Pink', 'Yellow', 'Red', 'Gray'];
 

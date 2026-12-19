@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Focusable } from '@/features/controller/Focusable';
 import { InColumn, useOpenFromHome } from '@/features/layout/wideLayout';
+import { useChosenGroup } from '@/features/sessionGroups/hooks';
 import { useTheme } from '@/theme';
 import { Icon, Text, useGlass, useKeyboardHeight } from '@/ui';
 
@@ -49,7 +50,8 @@ export function HomeBottomBar({ query, onQuery, waiting, canCreate, searchable }
   // replaces Reanimated's own, so the inset is listed too (a rotation changes it).
   const lift = useAnimatedStyle(() => ({ transform: [{ translateY: follows ? -Math.max(0, keyboardHeight.value - insets.bottom) : 0 }] }), [returns, insets.bottom, follows]);
   const openApprovals = () => open({ pathname: '/approvals', params: {} });
-  const newSession = () => router.push({ pathname: '/new', params: { kind: 'session' } });
+  const groupId = useChosenGroup()?.id;
+  const newSession = () => router.push({ pathname: '/new', params: { kind: 'session', groupId } });
   const ink = waiting > 0 ? colors.warning : colors.textSecondary;
   return (
     <Animated.View testID="home-bottom-bar" style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 12) }, lift]}>

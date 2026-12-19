@@ -20,12 +20,15 @@ export function snoozedRows<T extends Listed>(rows: readonly T[], groupId: strin
     .sort((first, second) => Date.parse(first.session.snooze?.until ?? '') - Date.parse(second.session.snooze?.until ?? ''));
 }
 
-/** How many Sessions in each group wait on you, for the tiles' badges. */
-export function waitingByGroup(rows: ReadonlyArray<Listed & { waiting: number }>): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const { groupId } = row.session;
-    if (groupId && row.waiting > 0 && !row.session.snooze) counts.set(groupId, (counts.get(groupId) ?? 0) + 1);
+export interface GroupCounts { sessions: number; waiting: number }
+
+/** How many Sessions each group has, and how many approvals from them wait on you (a snoozed Session's don't). */
+export function groupCounts(rows: ReadonlyArray<Listed & { waiting: number }>): Map<string, GroupCounts> {
+  const counts = new Map<string, GroupCounts>();
+  for (const { session, waiting } of rows) {
+    if (!session.groupId) continue;
+    const count = counts.get(session.groupId) ?? { sessions: 0, waiting: 0 };
+    counts.set(session.groupId, { sessions: count.sessions + 1, waiting: count.waiting + (session.snooze ? 0 : waiting) });
   }
   return counts;
 }
