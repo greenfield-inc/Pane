@@ -83,7 +83,7 @@ function CloseButton() {
   const label = useBackLabel();
   return (
     <Focusable onActivate={goBack}>
-      <Pressable testID="approval-close" accessibilityRole="button" accessibilityLabel={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={goBack}
+      <Pressable testID="approval-leave" accessibilityRole="button" accessibilityLabel={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={goBack}
         style={({ pressed }) => [styles.close, { backgroundColor: colors.card, borderColor: colors.border, opacity: pressedOpacity(pressed) }]}>
         <Icon ios="xmark" android="close" size={18} color={colors.text} />
       </Pressable>

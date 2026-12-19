@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { TodosSnapshot } from '@shared/types/todos';
 
 import { buildAllMachinesList, type MachineFeed } from '@/features/allMachines/allMachinesList';
 import { activityNow } from '@/features/allMachines/machineSnapshotRead';
@@ -67,10 +68,25 @@ describe('homeSessions', () => {
     expect(homeSessions([studio, mini]).rows.map(row => row.session.name)).toEqual(['Composer', 'Pane Development', 'Docs', 'Spanner migration']);
   });
 
-  it('counts what waits in each Session, its Panes included, and everything that waits in total', () => {
+  it('counts the approvals on each Session\'s Approvals tab, and everything that waits in total', () => {
     const rows = named([studio, mini]);
-    expect([rows['Pane Development'].waiting, rows.Composer.waiting, rows.Docs.waiting, rows['Spanner migration'].waiting]).toEqual([2, 1, 0, 1]);
+    // One of Composer's Panes asks outside the Session: the row says so, but its Approvals tab has nothing to count.
+    expect(rows.Composer).toMatchObject({ waiting: 0, question: 'From a Pane outside any Session field' });
+    expect([rows['Pane Development'].waiting, rows.Docs.waiting, rows['Spanner migration'].waiting]).toEqual([2, 0, 1]);
     expect(homeSessions([studio, mini]).waiting).toBe(5);
+  });
+
+  it('counts no Pane waiting in its terminal, and the approvals of the to-dos a Session requested', () => {
+    const box: MachineFeed = { key: 'box', name: 'Box', snapshot: {
+      projects: [{ id: 1, name: 'web', sessions: [{ id: 'p1', name: 'fix-tests' }] }],
+      statuses: { agentStatus: { t1: 'blocked' }, agentStatusSession: { t1: 'p1' }, agentType: {}, unseen: {} },
+      notify: notify([{ id: 'q1', title: 'Ship it?', at: NOW, session: 'a' }, { id: 'q2', title: 'From its to-do', at: NOW - 1, session: 'hidden' }]),
+      sessions: [session('a', 'Ship', { panes: ['p1'] })],
+    } };
+    const read = { rows: [{ todo: { number: 1, parentNumber: null, state: 'in_progress', sessionId: 'hidden', requester: { kind: 'orchestrator', sessionId: 'a' } } }] } as unknown as TodosSnapshot;
+    const waiting = (machineKey: string) => homeSessions([box], undefined, { machineKey, read }).rows[0].waiting;
+    expect(waiting('box')).toBe(2);
+    expect(waiting('another')).toBe(1);
   });
 
   it('leaves out an approval held for Undo, and takes its question off the row', () => {
@@ -176,7 +192,7 @@ describe('filterSessions', () => {
   });
 
   it('keeps the Sessions that wait on you for Needs you', () => {
-    const waiting = rows.filter(row => row.waiting > 0).map(row => row.session.name);
+    const waiting = rows.filter(row => row.waiting > 0 || row.question).map(row => row.session.name);
     expect(waiting.length).toBeGreaterThan(0);
     expect(waiting.length).toBeLessThan(rows.length);
     expect(names('needs', '')).toEqual(waiting);
