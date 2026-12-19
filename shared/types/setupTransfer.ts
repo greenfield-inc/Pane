@@ -132,7 +132,6 @@ export interface SetupPreferenceConfig {
   notesEnabled?: boolean;
   todosEnabled?: boolean;
   autoContinueSessions?: boolean;
-  sessionProfilesEnabled?: boolean;
   sessionCreationPreferences?: SetupSessionCreationPreferences;
 }
 

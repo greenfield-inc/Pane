@@ -35,8 +35,8 @@ terminal agent tab in it (see
 
 ### Sessions run through Agent Farm
 
-With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; off
-by default), a new chat Session runs its agent through Pane's own Agent Farm (see
+With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; on
+unless you turned it off), a new chat Session runs its agent through Pane's own Agent Farm (see
 [CHAT_TABS.md](CHAT_TABS.md#a-sessions-agent-farm-profile)). The record saves which
 profile in `agentProfile`, `{ ref, hash }`: the ref is `pane/claude` or
 `pane/codex` when the Session has no profile (the agent on its own, which adds

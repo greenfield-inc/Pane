@@ -757,8 +757,10 @@ CONFIGURATION.md, *ACP sessions*.
 ### Profiles switch
 
 Settings › Advanced › Experimental › *Profiles* (`sessionProfilesEnabled` in
-`<PANE_DIR>/config.json`, off by default, T-63) decides which `agent-farm` runs
-and who decides telemetry. Main reads it only through
+`<PANE_DIR>/config.json`, T-63) decides which `agent-farm` runs and who decides
+telemetry. The first start turns it on once for every install, new or existing
+(D-718), and saves `profilesTurnedOnOnce` in the same write, so turning it off
+after that sticks. Setup files don't carry it. Main reads it only through
 `main/src/services/agentFarm/profilesFeature.ts` (`profilesEnabled`,
 `profilesOn`), and the renderer through `isProfilesEnabled` in
 `frontend/src/stores/configStore.ts`; later Profiles work gates itself with the

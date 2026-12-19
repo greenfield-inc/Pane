@@ -77,20 +77,27 @@ describe('ConfigManager appearance persistence', () => {
     expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'dark', todosEnabled: true });
   });
 
-  it('keeps Profiles off for a fresh install, an older config, and one the removed Profiles engine turned on (T-63)', async () => {
-    const fresh = new ConfigManager();
-    await fresh.initialize();
-    expect(fresh.getConfig().sessionProfilesEnabled).toBe(false);
-    expect(profilesEnabled(fresh.getConfig())).toBe(false);
+  it.each([
+    ['a fresh install', undefined],
+    ['a config without the key, where the removed Profiles engine was on', { theme: 'folio', profilesEnabled: true }],
+    ['a config with Profiles off', { theme: 'folio', sessionProfilesEnabled: false, chatTabsEnabled: false }],
+  ])('turns Profiles on once for %s, and a later off sticks (D-718)', async (_name, saved) => {
+    if (saved) await fs.writeFile(configPath, JSON.stringify(saved));
+    const first = new ConfigManager();
+    await first.initialize();
+    expect(profilesEnabled(first.getConfig())).toBe(true);
+    expect(first.getConfig().chatTabsEnabled).toBe(!saved);
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ sessionProfilesEnabled: true, profilesTurnedOnOnce: true });
 
-    // #1687 left the old engine's switch saved; it must not turn the new Profiles on.
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', profilesEnabled: true }));
-    const existing = new ConfigManager();
-    await existing.initialize();
-    expect(profilesEnabled(existing.getConfig())).toBe(false);
+    await first.updateConfig({ sessionProfilesEnabled: false });
+    const restarted = new ConfigManager();
+    await restarted.initialize();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
 
-    await existing.updateConfig({ sessionProfilesEnabled: true });
-    expect(profilesEnabled(existing.getConfig())).toBe(true);
+    // An old copy of the file put back while Pane runs doesn't turn it on again.
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionProfilesEnabled: false }));
+    await restarted.reloadFromDisk();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
   });
 
   it('keeps Profiles off when config.json says on but cannot be read at launch (T-63 flag-off audit)', async () => {

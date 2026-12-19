@@ -141,6 +141,12 @@ function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 
   return loaded.sessionCreationPreferences === undefined ? 'seen' : 'pending';
 }
 
+/**
+ * Profiles goes on once for every install, whatever its config.json said (D-718). The marker is
+ * saved in the same write, so turning Profiles off afterwards sticks.
+ */
+const PROFILES_TURNED_ON = { sessionProfilesEnabled: true, profilesTurnedOnOnce: true } satisfies Partial<AppConfig>;
+
 export class ConfigManager extends EventEmitter {
   private lastLoggedShortcutDiagnostics = '';
   private config: AppConfig;
@@ -191,6 +197,7 @@ export class ConfigManager extends EventEmitter {
       notesEnabled: false,
       sessionGroupsEnabled: false,
       todosEnabled: false,
+      // Startup turns it on (PROFILES_TURNED_ON); off here, so a config.json Pane can't read leaves it off.
       sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
@@ -288,6 +295,7 @@ export class ConfigManager extends EventEmitter {
       const disk = await this.readConfigFile();
       if (disk.kind === 'missing') {
         // Config file doesn't exist — create with defaults
+        if (persistMigration) this.config = { ...this.config, ...PROFILES_TURNED_ON };
         if (await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
         return unchanged;
       }
@@ -298,7 +306,7 @@ export class ConfigManager extends EventEmitter {
         return unchanged;
       }
       if (this.hasReadConfigFile && disk.text === this.lastConfigJson) return unchanged;
-      const loaded = this.tryLoadConfigText(disk.text);
+      const loaded = this.tryLoadConfigText(disk.text, persistMigration);
       if (!loaded) {
         this.configUnreadSinceLaunch = true;
         return unchanged;
@@ -310,9 +318,9 @@ export class ConfigManager extends EventEmitter {
   }
 
   /** loadConfigText, logging instead of throwing when the file cannot be decoded. */
-  private tryLoadConfigText(data: string) {
+  private tryLoadConfigText(data: string, startup = false) {
     try {
-      return this.loadConfigText(data);
+      return this.loadConfigText(data, startup);
     } catch (error) {
       this.logInvalidConfig(error instanceof Error ? error.message : 'could not be decoded');
       return null;
@@ -320,7 +328,7 @@ export class ConfigManager extends EventEmitter {
   }
 
   /** Normalizes config.json's text onto the in-memory config. Throws when a field cannot be decoded. */
-  private loadConfigText(data: string) {
+  private loadConfigText(data: string, startup: boolean) {
     const lastRead = this.hasReadConfigFile ? this.config : null;
     // SAFETY: initialize immediately normalizes boundary-sensitive fields before assigning the parsed config.
     const loadedConfig = JSON.parse(data) as AppConfig;
@@ -395,6 +403,11 @@ export class ConfigManager extends EventEmitter {
     };
 
     let shouldPersistMigration = normalizedAppearance.migrated;
+    // While Pane runs, a file that lost the marker (an old copy put back) doesn't turn Profiles on again.
+    if ((startup ? loadedConfig : this.config).profilesTurnedOnOnce !== true) {
+      Object.assign(this.config, PROFILES_TURNED_ON);
+      shouldPersistMigration = true;
+    }
     if (loadedConfig.agentContext?.registerMcp === undefined) {
       this.config.agentContext = { ...this.config.agentContext, registerMcp: true };
       shouldPersistMigration = true;
