@@ -19,7 +19,7 @@ import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { duoExit, useDuo } from './duoStore';
-import { sideShown, toggleSide } from './duoSteps';
+import { sideShown, stay, toggleSide } from './duoSteps';
 import { DUO_SIDE } from './duoLayout';
 
 type Item = { kind: 'head'; key: string; title: string } | { kind: 'row'; key: string; row: SessionRow };
@@ -69,11 +69,19 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
     duoExit();
     then();
   };
-  const openRow = (row: SessionRow) => go(() => {
-    if (row.stale) sayOffline(row.machineKey, 'Session');
-    else if (row.machineKey === currentKey) actions.openSession(row.session.id);
-    else router.push({ pathname: '/open', params: { host: row.machineKey, sessionId: row.session.id } });
-  });
+  const openRow = (row: SessionRow) => {
+    // The Session you are in (a tap only closes a sheet over it), or an offline one: a tab open beside its chat stays.
+    if (row.stale || (row.machineKey === currentKey && row.session.id === openId)) {
+      useDuo.getState().go(stay);
+      if (row.stale) sayOffline(row.machineKey, 'Session');
+      else actions.openSession(row.session.id);
+      return;
+    }
+    go(() => {
+      if (row.machineKey === currentKey) actions.openSession(row.session.id);
+      else router.push({ pathname: '/open', params: { host: row.machineKey, sessionId: row.session.id } });
+    });
+  };
 
   return (
     <View testID="duo-sidebar" style={[styles.side, { backgroundColor: colors.background }]}>
