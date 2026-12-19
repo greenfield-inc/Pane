@@ -253,7 +253,7 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
       <Icon ios={ios} android={android} size={20} color={fill ? symbolOn(fill) : tint ?? colors.text} />
       {dot ? <View style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}
       {badge ? (
-        <View style={[styles.badge, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
+        <View style={[styles.badge, grouped ? styles.groupedBadge : null, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
           <Text maxScale={1.2} numberOfLines={1} style={[styles.badgeText, { color: colors.text }]}>{badge}</Text>
         </View>
       ) : null}
@@ -345,6 +345,8 @@ const styles = StyleSheet.create({
   button: { width: STRIP_BUTTON, height: STRIP_BUTTON, alignItems: 'center', justifyContent: 'center' },
   round: { borderRadius: STRIP_BUTTON / 2, ...SHADOW },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+  // The capsule's glass cuts off what reaches past its edge.
+  groupedBadge: { right: 2 },
   pulse: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2, borderWidth: 3 },
   dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4 },
   badgeText: { fontSize: 11, lineHeight: 14, fontWeight: '700' },

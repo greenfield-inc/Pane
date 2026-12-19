@@ -118,6 +118,7 @@ const { default: NewRoute } = await import('@/app/new');
 const { HintedField } = await import('./NewParts');
 const { newSessionDraft, shownProblem, useNewDrafts } = await import('./newDrafts');
 const { useDuo } = await import('@/features/duo/duoStore');
+const { useMachinePrefs } = await import('@/features/machines/machinePrefs');
 
 const tap = { x: 100, y: 40 };
 const drafts = () => useNewDrafts.getState();
@@ -181,6 +182,18 @@ it('starts a Session in the group New was opened from', async () => {
   finger('new-session-create', tap);
   await settle();
   expect(sent('orchestration-sessions:create')[0].args[0]).toMatchObject({ groupId: 'shop' });
+});
+
+it.each([
+  { from: 'a group', groupId: 'shop', on: 'MacBook' },
+  { from: 'anywhere else', groupId: undefined, on: 'Mini' },
+])('from $from, starts on $on when the last Session was made on another computer', async ({ groupId, on }) => {
+  Object.assign(phone, { groupId, others: [{ key: 'mini', name: 'Mini', profile: { id: 'mini', label: 'Mini' }, state: 'solid', current: false, readOnly: false }] });
+  useMachinePrefs.setState({ lastNew: 'mini' });
+  open('session');
+  await settle();
+  useMachinePrefs.setState({ lastNew: null });
+  expect(['MacBook', 'Mini'].filter(name => phone.said.includes(name))).toEqual([on]);
 });
 
 describe('New, on Pane', () => {

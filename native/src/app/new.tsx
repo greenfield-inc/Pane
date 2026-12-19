@@ -36,7 +36,7 @@ type NewParams = {
   host?: string;
   /** The Session New was opened from, on the machine the phone is on. */
   sessionId?: string;
-  /** The Session Group New was opened from; synced groups have one id on every machine. */
+  /** The Session Group New was opened from, on the machine the phone is on. */
   groupId?: string;
 };
 
@@ -54,7 +54,7 @@ function NewScreen({ page, setPage }: { page: NewPage; setPage: (page: NewPage) 
   const params = useLocalSearchParams<NewParams>();
   const machines = useMachines();
   const { lastNew, newKind, setLastNew, setNewKind } = useMachinePrefs();
-  const here = params.projectId !== undefined || params.sessionId !== undefined;
+  const here = params.projectId !== undefined || params.sessionId !== undefined || params.groupId !== undefined;
   const [newKey] = useState(newId);
   const { session, machineKey, mayLeave, setMachineKey, entered, left } = useNewDrafts();
   const [pickedKey, setPickedKey] = useState(() => startMachine(machines, { named: params.host, last: machineKey ?? lastNew, here }));
