@@ -28,6 +28,7 @@ vi.mock('@/features/panes/PaneKit', () => ({ Notice: 'Notice' }));
 vi.mock('@/features/perf/perfMarks', () => ({ perfMark: () => undefined }));
 vi.mock('./ActivityPart', () => ({}));
 vi.mock('./ApprovalActions', () => ({ ApprovalActions: 'ApprovalActions' }));
+vi.mock('./ApprovalNav', () => ({ CornerClose: () => null }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useAnsweringState: () => ({ setTarget: () => undefined }), useRetitled: () => undefined }));

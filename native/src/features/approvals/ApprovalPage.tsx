@@ -28,6 +28,7 @@ import { openApprovalLink } from './approvalLinks';
 import { activityLines, approvalFrom, approvalParts, asksQuestions, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
+import { CornerClose } from './ApprovalNav';
 import { CLOSE_BOX } from './answerInPlace';
 import { CloseWithMessage, useClosing } from './CloseWithMessage';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
@@ -80,7 +81,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
   const answer = useSendAnswer(item, reply);
   const uploads = useReplyUploads(reply.card, item.source.paneId);
   const live = useLiveBox(reply.card);
-  const { setTarget } = useAnsweringState();
+  const { live: online, setTarget } = useAnsweringState();
   const typing = useAnswering([item]);
   // On Questions a recording always shows in the reply box, wherever it was started.
   const recorded = live ? { item, target: { itemId: item.id, at: recordingAt ?? 0, box: live }, done: () => setTarget(null) } : null;
@@ -149,6 +150,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
       <View testID="approval-card" style={[styles.fill, { backgroundColor: colors.background }]}>
         {head}
         <View style={[styles.fill, styles.page]}><SummaryTab notifyId={explainer} /></View>
+        {rail ? null : <CornerClose floats />}
       </View>
     );
   }
@@ -170,13 +172,17 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
 
   // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
   const reading = steps && isWithAgent(item) && !names.some(question => question.answered);
+  // The unfolded Duo's is a thumb button.
+  const close = rail ? null : <CornerClose />;
   let footer: ReactNode = null;
   if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;
   else if (part === 'questions') {
     if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
-    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} />;
-    else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} />;
+    else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} close={close} />;
+    else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} close={close} />;
   }
+  // Offline, Questions has a note in place of its bar.
+  const floats = !rail && !answering && !closing && (footer === null || (part === 'questions' && steps && !online));
 
   return (
     <View style={[styles.fill, { backgroundColor: colors.background }]}>
@@ -187,7 +193,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
         testID="approval-card"
         onLayout={event => { const { layout } = event.nativeEvent; revealBox(event); perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true }); }}
         style={styles.fill}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, floats && styles.clearsClose]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} colors={[colors.accent]} progressBackgroundColor={colors.surfaceRaised} />}
@@ -196,6 +202,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
         <RowTouch>{body}</RowTouch>
         {command.isError ? <View style={styles.form}><Notice testID="notify-error" danger message={command.error.message} /></View> : null}
       </ScrollView>
+      {floats ? <CornerClose floats /> : null}
       </View>
       {/* Send becomes Next approval in the same place. */}
       <TapGuard value={settled}>{footer}</TapGuard>
@@ -247,6 +254,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1 },
   content: { paddingBottom: 24 },
+  clearsClose: { paddingBottom: 76 },
   head: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 12 },
   origin: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },

@@ -11,6 +11,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 import type { IconProps } from '@/ui/Icon';
 
 import { backLabel } from './approvalWalk';
+import { useFooterBar } from './ReplyVoice';
 
 /** The bar is one height: its text stops growing here. */
 const MAX_TEXT_SCALE = 1.3;
@@ -52,11 +53,42 @@ export function ApprovalNav({ testID, children }: { testID: string; children?: R
   );
 }
 
-/** The iPhone Duo's sidebar for Approvals and one approval: Back under the status column. Render it as a child of the screen's root view. */
-export function ApprovalStrip({ testID }: { testID: string }) {
+/** The iPhone Duo's sidebar for Approvals and one approval: Back under the status column, or at the bottom with `low`. Render it as a child of the screen's root view. */
+export function ApprovalStrip({ testID, low = false }: { testID: string; low?: boolean }) {
   const showsBack = useShowsBack();
   const label = useBackLabel();
-  return <ControlStrip>{showsBack ? <StripBack testID={testID} label={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={goBack} /> : null}</ControlStrip>;
+  const back = showsBack ? <StripBack testID={testID} label={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={goBack} /> : null;
+  return <ControlStrip more={low ? back : null}>{low ? null : back}</ControlStrip>;
+}
+
+/**
+ * The bar's Back again, in the bottom right corner, where a thumb reaches: last in an approval's
+ * bottom bar, or floating (`floats`) in the same spot where it has none. The iPhone Duo has its own (`ApprovalStrip`).
+ */
+export function CornerClose({ floats = false }: { floats?: boolean }) {
+  const showsBack = useShowsBack();
+  const strip = useControlStrip();
+  if (!showsBack || strip) return null;
+  return floats ? <FloatingClose /> : <CloseButton />;
+}
+
+function FloatingClose() {
+  // A recording's floating button rises above it, as above a bottom bar.
+  useFooterBar();
+  return <View style={styles.corner}><CloseButton /></View>;
+}
+
+function CloseButton() {
+  const { colors } = useTheme();
+  const label = useBackLabel();
+  return (
+    <Focusable onActivate={goBack}>
+      <Pressable testID="approval-close" accessibilityRole="button" accessibilityLabel={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={goBack}
+        style={({ pressed }) => [styles.close, { backgroundColor: colors.card, borderColor: colors.border, opacity: pressedOpacity(pressed) }]}>
+        <Icon ios="xmark" android="close" size={18} color={colors.text} />
+      </Pressable>
+    </Focusable>
+  );
 }
 
 export function NavButton({ label, disabled = false, onPress, testID, ...icon }: Pick<IconProps, 'ios' | 'android'> & { label: string; disabled?: boolean; onPress: () => void; testID: string }) {
@@ -74,5 +106,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   bar: { flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 8, gap: 4 },
   back: { flexDirection: 'row', alignItems: 'center', gap: 1, minHeight: 44, paddingLeft: 4, paddingRight: 8 },
+  // The bottom bar's own padding, so the button stays put from part to part.
+  corner: { position: 'absolute', right: 16, bottom: 10 },
+  close: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth * 2 },
   button: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

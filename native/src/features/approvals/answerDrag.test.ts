@@ -47,6 +47,7 @@ vi.mock('./ActivityPart', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useRetitled: () => undefined, useWanted: () => null, useAnsweringState: () => ({ live: true, target: null, setTarget: () => undefined, wanted: null, bringIntoView: () => undefined }) }));
 vi.mock('./ApprovalActions', () => ({ ApprovalActions: () => null }));
+vi.mock('./ApprovalNav', () => ({ CornerClose: () => null }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./FilesPart', () => ({}));
 vi.mock('./ReplyBox', async () => {
