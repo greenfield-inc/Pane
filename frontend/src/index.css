@@ -1941,3 +1941,42 @@ html.window-hidden .skeleton-fade-out {
 [data-expand-kept] {
   z-index: calc(var(--z-expanded) + 1) !important;
 }
+
+/* A Session Group's tile: one quiet gray in every theme, so only the icon has a colour. */
+.group-tile { --group-tile-shade: 4.5%; background-color: color-mix(in srgb, var(--color-text-primary) var(--group-tile-shade), transparent); }
+.group-tile[data-bare] { --group-tile-shade: 0%; }
+.group-tile:hover,
+.group-tile-column:hover .group-tile { --group-tile-shade: 8%; }
+.group-tile.group-tile[data-chosen] { --group-tile-shade: 10%; }
+.dark .group-tile.group-tile[data-chosen] { --group-tile-shade: 12%; }
+
+/* A group's instructions: Markdown written in place. */
+.group-instructions { outline: none; font-size: 15.5px; line-height: 26px; color: var(--color-text-primary); }
+.group-instructions > * + * { margin-top: 10px; }
+.group-instructions :is(h1, h2, h3, h4, h5, h6) { position: relative; font-weight: 600; letter-spacing: -0.01em; line-height: 1.35; }
+.group-instructions h1 { font-size: 24px; }
+.group-instructions h2 { font-size: 20px; }
+.group-instructions :is(h3, h4, h5, h6) { font-size: 17px; }
+.group-instructions > * + :is(h1, h2, h3, h4, h5, h6) { margin-top: 24px; }
+/* The line you're on shows its Markdown mark, in the margin so nothing moves. */
+.group-instructions :is(h1, h2, h3, h4, h5, h6).has-focus::before { position: absolute; right: calc(100% + 10px); font-weight: 400; color: var(--color-text-muted); content: '#'; }
+.group-instructions h2.has-focus::before { content: '##'; }
+.group-instructions h3.has-focus::before { content: '###'; }
+.group-instructions h4.has-focus::before { content: '####'; }
+.group-instructions h5.has-focus::before { content: '#####'; }
+.group-instructions h6.has-focus::before { content: '######'; }
+.group-instructions strong { font-weight: 600; }
+.group-instructions :is(ul, ol) { padding-left: 24px; }
+.group-instructions ul { list-style: disc; }
+.group-instructions ol { list-style: decimal; }
+.group-instructions li + li { margin-top: 3px; }
+.group-instructions li::marker { color: var(--color-text-tertiary); }
+.group-instructions ul[data-type="taskList"] { padding-left: 2px; list-style: none; }
+.group-instructions ul[data-type="taskList"] li { display: flex; gap: 9px; }
+.group-instructions ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.group-instructions blockquote { padding-left: 14px; border-left: 3px solid var(--color-border-primary); color: var(--color-text-secondary); }
+.group-instructions :not(pre) > code { padding: 2px 5px; border-radius: 5px; background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent); font-size: 0.87em; }
+.group-instructions pre { padding: 12px 14px; overflow-x: auto; border-radius: 8px; background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent); font-size: 13.5px; line-height: 21px; }
+.group-instructions a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--color-text-tertiary); }
+.group-instructions hr { margin-block: 20px; border-color: var(--color-border-primary); }
+.group-instructions p.is-editor-empty:first-child::before { float: left; height: 0; color: var(--color-text-muted); pointer-events: none; content: attr(data-placeholder); }
