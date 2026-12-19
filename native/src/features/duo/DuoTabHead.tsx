@@ -8,20 +8,22 @@ type Glyph = { ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeo
 /**
  * The head of a tab open on the right of the one on the left, in the Duo panel's look (`DuoPanel`): X closes the right
  * side, then the tab's name, and a pill with Swap sides and Full screen (or Back to the split view).
- * `inset` leaves room at the left for the sidebar button, when the right side fills the window.
+ * `inset` leaves room at the left for the sidebar button, when the right side fills the window;
+ * `top` is the window's top inset, which the bar beside it keeps clear of too.
  */
-export function DuoTabHead({ title, icon, expanded, inset, onClose, onSwap, onToggleFull }: {
+export function DuoTabHead({ title, icon, expanded, inset, top, onClose, onSwap, onToggleFull }: {
   title: string;
   icon: Glyph;
   expanded: boolean;
   inset: number;
+  top: number;
   onClose: () => void;
   onSwap: () => void;
   onToggleFull: () => void;
 }) {
   const { colors } = useTheme();
   return (
-    <View testID="duo-tab-head" style={[styles.head, { paddingLeft: 12 + inset }]}>
+    <View testID="duo-tab-head" style={[styles.head, { paddingLeft: 12 + inset, marginTop: 8 + top }]}>
       <Pressable testID="duo-tab-close" accessibilityRole="button" accessibilityLabel="Close the right side" onPress={onClose} hitSlop={4}
         style={({ pressed }) => [styles.x, { backgroundColor: colors.card, borderColor: colors.border, shadowColor: colors.shadow, opacity: pressedOpacity(pressed) }]}>
         <Icon ios="xmark" android="close" size={17} color={colors.text} />

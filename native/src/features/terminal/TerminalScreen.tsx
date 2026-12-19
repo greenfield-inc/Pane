@@ -647,6 +647,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
                 expanded={!twoColumns}
                 // Filling the window, the right side leaves room for the sidebar button at the top left.
                 inset={twoColumns ? 0 : DUO_SIDEBAR_BUTTON}
+                top={insets.top}
                 onClose={closeRight}
                 onSwap={swapSides}
                 onToggleFull={toggleSidePanel}
@@ -753,8 +754,9 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
       onTouchStart={onFocus}
     >
       {/* The focused side of a split: a fixed 2 dp line in both columns, so focus moving never shifts the tabs. */}
-      {onFocus ? <View testID={focused ? 'split-focused-mark' : undefined} style={[styles.focusMark, { backgroundColor: focused ? theme.colors.accent : 'transparent' }]} /> : null}
+      {/* The right side's own head on the Duo sits above it, level with the left side's bar. */}
       {head}
+      {onFocus ? <View testID={focused ? 'split-focused-mark' : undefined} style={[styles.focusMark, { backgroundColor: focused ? theme.colors.accent : 'transparent' }]} /> : null}
       {/* Dictation's audio, here so a recording survives switching tabs; mounted on first use. */}
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
       <ColumnActive value={controllerActive}>
