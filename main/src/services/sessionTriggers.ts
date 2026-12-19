@@ -195,7 +195,7 @@ export class SessionTriggerRunner {
     }
     // The run may have been replaced, paused or deleted while this one was going out.
     const advance = (change: (current: SessionTrigger) => SessionTrigger) => this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current);
-    const soon = result.state === 'starting' || (result.state === 'sent' && compacting) || (result.state === 'busy' && (waiting.compactedAt !== undefined || this.started.has(run)));
+    const soon = result.state !== 'busy' || waiting.compactedAt !== undefined || this.started.has(run);
     this.retryAfter.set(session.id, this.now() + (soon ? SOON_RETRY_MS : BUSY_RETRY_MS));
     if (result.state === 'starting') return;
     if (result.state === 'busy') {

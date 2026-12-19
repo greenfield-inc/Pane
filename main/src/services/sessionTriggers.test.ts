@@ -131,7 +131,7 @@ describe('SessionTriggerRunner', () => {
     await pass(5_000);
     expect(sent).toEqual([expected, 'Write the brief.']);
     expect(session.triggers[0].runs).toMatchObject([{ status: 'ok', detail: 'Compacted, then sent' }]);
-    await pass(30_000);
+    await pass(5_000);
     expect(sent).toEqual([expected, 'Write the brief.', 'Other.']);
   });
 

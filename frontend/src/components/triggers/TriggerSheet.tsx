@@ -161,7 +161,7 @@ function TriggerForm({ session, trigger, onDone, onClose }: { session: Orchestra
                 <p className="text-sm font-medium text-text-primary">Compact the conversation first</p>
                 <p className="mt-0.5 text-xs text-text-secondary">Sends /compact and waits for it before the prompt, so each run starts from a summary instead of the whole history.</p>
               </div>
-              <Toggle checked={compact} onChange={setCompact} aria-label="Compact the conversation first" />
+              <Toggle checked={compact} onChange={setCompact} className="flex-shrink-0" aria-label="Compact the conversation first" />
             </div>
             {compact && agentCompactsWithMessage(session.agent) && (
               <Textarea
