@@ -10,7 +10,7 @@ import {
   sessionGroupInputSchema,
   sessionGroupSchema,
   type SessionGroup,
-  type SessionGroupIcon,
+  type SessionGroupIconInput,
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
 import { sessionGroupStore } from '../services/sessionGroups';
@@ -100,12 +100,12 @@ function nativeImageModule(): typeof import('electron').nativeImage | undefined 
   }
 }
 
-function normalizeIcon(icon: SessionGroupIcon): SessionGroupIcon {
+function normalizeIcon(icon: SessionGroupIconInput): SessionGroupIconInput {
   if (icon.kind !== 'image' || icon.dataUrl.startsWith('data:image/svg+xml')) return icon;
   const nativeImage = nativeImageModule();
   // The daemon in plain Node has no image decoder: the desktop crops before it sends, and a picture from runpane must already be small.
   if (!nativeImage) {
-    if (icon.dataUrl.length > SESSION_GROUP_IMAGE_MAX_BYTES * 1.4) throw new PaneError('ERR_GROUP_ICON_TOO_LARGE', 'That image is too large for a group icon, and this Pane cannot shrink it.', 'Choose it in Pane (Edit group › Icon › Image), which crops and shrinks it, or pass a PNG under 400 KB.');
+    if (icon.dataUrl.length > SESSION_GROUP_IMAGE_MAX_BYTES * 1.4) throw new PaneError('ERR_GROUP_ICON_TOO_LARGE', 'That image is too large for a group icon, and this Pane cannot shrink it.', 'Choose it in Pane (open the group, click its icon, then Upload), which crops and shrinks it, or pass a PNG under 400 KB.');
     return icon;
   }
   const image = nativeImage.createFromDataURL(icon.dataUrl);

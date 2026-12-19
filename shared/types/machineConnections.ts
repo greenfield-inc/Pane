@@ -169,6 +169,8 @@ export type MachineCommand =
   | { type: 'submit-to-agent'; panelId: string; input: string }
   /** The Move dialog's calls on the machine the Session lives on (`SESSION_MOVE_CHANNELS`). */
   | { type: 'move-session'; channel: string; request: JsonObject }
+  /** Moves a Session into a Session Group (out of any other), or out of all with null. */
+  | { type: 'group-session'; sessionId: string; groupId: string | null }
   /** One call of the chunked file copy (`uploadToHost`) to that machine: a file attached to a reply to one of its approvals. */
   | { type: 'upload'; channel: MachineUploadChannel; args: JsonValue[] }
   /** Machine health on that machine, through its own engine and protections. */

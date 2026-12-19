@@ -6,10 +6,16 @@ import { PaneError } from '../../../shared/paneError';
 import {
   byPosition,
   findSessionGroup,
+  isSessionGroupGlyph,
   mergeSessionGroups,
   sessionGroupSchema,
-  SESSION_GROUP_COLORS,
+  SESSION_GROUP_GLYPHS,
+  nextSessionGroupColor,
+  sessionGroupGlyph,
+  sessionGroupLetter,
   type SessionGroup,
+  type SessionGroupGlyph,
+  type SessionGroupIconInput,
   type SessionGroupInput,
 } from '../../../shared/types/sessionGroups';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -53,15 +59,17 @@ export class SessionGroupStore extends EventEmitter {
     if (!name) throw new PaneError('ERR_GROUP_NAME_REQUIRED', 'A Session Group needs a name.', 'Give it a name, such as --name "Storefront".');
     this.refuseTakenName(name);
     const live = this.list();
+    const updatedAt = this.now();
     const group: SessionGroup = {
       id: randomUUID(),
       name,
-      icon: input.icon ?? { kind: 'letter', letter: [...name][0].toLocaleUpperCase() },
-      color: input.color ?? SESSION_GROUP_COLORS[live.length % SESSION_GROUP_COLORS.length],
+      ...iconFields(input.icon ?? { kind: 'letter', letter: sessionGroupLetter(name) }, name, updatedAt, undefined),
+      color: input.color ?? nextSessionGroupColor(live.length),
       position: live.reduce((highest, item) => Math.max(highest, item.position), -1) + 1,
-      updatedAt: this.now(),
+      updatedAt,
       ...(input.description?.trim() && { description: input.description.trim() }),
-      ...(input.instructions?.trim() && { instructions: input.instructions.trim() }),
+      // Kept exactly as written: Pane never reformats what someone wrote for their agents.
+      ...(input.instructions?.trim() && { instructions: input.instructions }),
     };
     this.save([...this.all(), group]);
     return group;
@@ -72,17 +80,25 @@ export class SessionGroupStore extends EventEmitter {
     const name = input.name?.trim() ?? current.name;
     if (!name) throw new PaneError('ERR_GROUP_NAME_REQUIRED', 'A Session Group needs a name.', 'Give it a name.');
     if (name !== current.name) this.refuseTakenName(name, current.id);
+    const updatedAt = Math.max(this.now(), current.updatedAt + 1);
     const next: SessionGroup = {
       ...current,
       name,
-      icon: input.icon ?? current.icon,
       color: input.color ?? current.color,
-      updatedAt: Math.max(this.now(), current.updatedAt + 1),
+      updatedAt,
     };
+    if (input.icon) Object.assign(next, iconFields(input.icon, name, updatedAt, current.glyph));
+    // A group showing its name's first letter, here or on an older Pane behind its icon, follows a rename.
+    else if (current.icon.kind === 'letter' && current.icon.letter === sessionGroupLetter(current.name) && sessionGroupLetter(name) !== current.icon.letter) {
+      const letter = sessionGroupLetter(name);
+      next.icon = { kind: 'letter', letter };
+      const glyph = sessionGroupGlyph(current);
+      if (glyph) next.glyph = { name: glyph, letter, at: updatedAt };
+    }
     const description = input.description === undefined ? current.description : input.description.trim();
-    const instructions = input.instructions === undefined ? current.instructions : input.instructions.trim();
+    const instructions = input.instructions === undefined ? current.instructions : input.instructions;
     if (description) next.description = description; else delete next.description;
-    if (instructions) next.instructions = instructions; else delete next.instructions;
+    if (instructions?.trim()) next.instructions = instructions; else delete next.instructions;
     this.save(this.all().map(group => (group.id === current.id ? next : group)));
     return next;
   }
@@ -153,6 +169,16 @@ export class SessionGroupStore extends EventEmitter {
     this.groups = sorted;
     this.emit('changed');
   }
+}
+
+/** An icon as sent, as a group stores it: a picked icon keeps the name's first letter for older Panes. */
+function iconFields(icon: SessionGroupIconInput, name: string, at: number, replaced: SessionGroupGlyph | undefined): Pick<SessionGroup, 'icon' | 'glyph'> {
+  const letter = sessionGroupLetter(name);
+  if (icon.kind === 'glyph' && !isSessionGroupGlyph(icon.glyph)) {
+    throw new PaneError('ERR_GROUP_ICON_UNKNOWN', `Pane has no icon named "${icon.glyph}". Nothing was changed.`, `Pick one of: ${SESSION_GROUP_GLYPHS.join(', ')}.`);
+  }
+  if (icon.kind === 'glyph') return { icon: { kind: 'letter', letter }, glyph: { name: icon.glyph, letter, at } };
+  return { icon, ...(replaced && { glyph: { name: null, letter, at } }) };
 }
 
 let store: { directory: string; store: SessionGroupStore } | null = null;
