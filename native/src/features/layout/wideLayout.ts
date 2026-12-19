@@ -1,11 +1,11 @@
-import { router, type Href } from 'expo-router';
+import { router, useNavigationContainerRef, type Href } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { createContext, use } from 'react';
 import { Dimensions } from 'react-native';
 import { create } from 'zustand';
 
 import { secureStore } from '@/auth/secureStore';
-import { screenCount, screenUnderSheet, topScreen, type NavigationState, type ScreenToReopen } from '@/features/app/reopenScreen';
+import { overlayOnTop, screenCount, screenUnderSheet, topScreen, type NavigationState, type ScreenToReopen } from '@/features/app/reopenScreen';
 
 import { isWide, type Orientation, type WindowSize } from './windowRule';
 
@@ -168,15 +168,19 @@ export const LandingWidth = createContext<number | null>(null);
 
 /**
  * How Home opens a Pane, a Session or a question. In the column it replaces what is open beside it,
- * so Back leaves it for "Nothing open"; tapping what is already open does nothing. On a phone it
- * opens over Home, as always.
+ * so Back leaves it for "Nothing open"; tapping what is already open closes a sheet over it (New
+ * Session), or else does nothing. On a phone it opens over Home, as always.
  */
 export function useOpenFromHome(): (href: ScreenToReopen) => void {
   const inColumn = use(InColumn);
+  const navigation = useNavigationContainerRef();
   return href => {
     if (!inColumn) return router.push(href as Href);
     const open = useWideLayout.getState().open;
-    if (sameScreen(open, href)) return;
+    if (sameScreen(open, href)) {
+      if (overlayOnTop(navigation.getRootState())) router.back();
+      return;
+    }
     // Something was open: the new screen slides in over it (ScreenMotion).
     if (open) useWideLayout.setState({ switching: Date.now() });
     // Both in one frame: the stack never draws its root in between.
