@@ -1,0 +1,175 @@
+import { expect, test, type Page } from '@playwright/test';
+import { gotoApp, installElectronApiMock } from './electronApiMock';
+import { notifyFixture } from './fixtures/notifySnapshot';
+import type { SessionGroup, SessionGroupInput } from '../shared/types/sessionGroups';
+import type { JsonValue } from '../shared/validation/boundaryDecoder';
+
+const session = (id: string, name: string, groupId?: string) => ({
+  id, name, agent: 'claude', internalSessionId: `${id}-internal`, panelIds: { claude: `${id}-c`, codex: `${id}-x`, cursor: `${id}-u` },
+  goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [], activity: [], revision: 1, associations: [],
+  createdAt: '2026-12-16T08:00:00Z', updatedAt: '2026-12-16T09:00:00Z', ...(groupId && { groupId }),
+});
+const lists = (sessions: JsonValue[]) => ({
+  'sessions:get-all-with-projects': { success: true, data: [] },
+  'orchestration-sessions:list': { success: true, data: { sessions } },
+  'panels:agent-statuses': { success: true, data: [] },
+  'permission:getPending': { success: true, data: [] },
+  'notify:remote-snapshot': null,
+});
+const group = (id: string, name: string, position: number, rest: Partial<SessionGroup>): SessionGroup => ({
+  id, name, position, icon: { kind: 'letter', letter: name[0] }, color: '#3c7aa8', updatedAt: 1, ...rest,
+});
+const glyph = (name: string, letter: string) => ({ name, letter, at: 1 });
+
+const GROUPS = [
+  group('platform', 'Platform', 0, { glyph: glyph('layers', 'P') }),
+  group('support', 'Support', 1, { glyph: glyph('life-buoy', 'S'), color: '#4b8467', instructions: '# Support\n\n| Queue | Owner |\n|---|---|\n| Email | Mia |\n' }),
+];
+
+/** Two machines in All machines, with the host's groups kept in the page as main keeps them. */
+async function openGroups(page: Page) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const queue = notifyFixture();
+  await installElectronApiMock(page, {
+    platform: 'darwin',
+    initialPreferences: { sidebar_all_machines_layout: JSON.stringify({ open: ['section:sessions'], sessions: null, projects: null, panes: {}, seeded: [] }) },
+    workspaceAccess: { machineName: 'studio' },
+    machineConnections: {
+      machines: [
+        { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+        { id: 'travel', label: 'travel', kind: 'remote', status: 'online', offlineSince: null },
+      ],
+      reads: { local: lists([session('s1', 'Checkout latency fix'), session('s2', 'Support inbox triage', 'support')]), travel: lists([session('t1', 'Warehouse price sync', 'platform')]) },
+    },
+    initialConfig: { appearanceMode: 'system', sessionProfilesEnabled: true, sessionGroupsEnabled: true },
+    notifySnapshot: { ...queue, items: [{ ...queue.items[0], source: { name: 'Support inbox triage', agent: 'Claude', session: { id: 's2', name: 'Support inbox triage', paneId: 's2-internal' } } }] },
+  });
+  await page.addInitScript((initial: SessionGroup[]) => {
+    let groups = initial;
+    const change = (id: string, input: SessionGroupInput): SessionGroup => {
+      const before = groups.find(item => item.id === id) ?? { id, name: '', icon: { kind: 'letter', letter: '' }, color: '#3c7aa8', position: groups.length, updatedAt: 1 } satisfies SessionGroup;
+      const { icon, ...rest } = input;
+      const name = input.name ?? before.name;
+      const letter = name.slice(0, 1).toUpperCase();
+      const picked = icon?.kind === 'glyph' ? { icon: { kind: 'letter' as const, letter }, glyph: { name: icon.glyph, letter, at: 1 } } : icon ? { icon, glyph: undefined } : {};
+      const after = { ...before, ...rest, ...picked };
+      groups = [...groups.filter(item => item.id !== id), after].sort((a, b) => a.position - b.position);
+      return after;
+    };
+    const ok = <T,>(data: T) => Promise.resolve({ success: true, data: structuredClone(data) });
+    Object.assign(window.electronAPI, {
+      sessionGroups: {
+        list: () => ok(groups),
+        create: (input: SessionGroupInput) => ok(change('new', input)),
+        update: (id: string, input: SessionGroupInput) => ok(change(id, input)),
+        delete: (id: string) => { groups = groups.filter(item => item.id !== id); return ok(null); },
+        reorder: (ids: string[]) => { groups = ids.map((id, position) => ({ ...groups.find(item => item.id === id)!, position })); return ok(groups); },
+        assign: () => ok(null),
+      },
+    });
+  }, GROUPS);
+  await gotoApp(page);
+  await page.evaluate(() => window.electronAPI.remoteDaemon.upsertConnectionProfile({
+    id: 'travel', label: 'travel', baseUrl: 'https://travel.tail1234.ts.net:8443', token: '', transport: 'http+sse', tailnetMachine: 'travel', tailnetDomain: 'tail1234.ts.net',
+  }));
+  await page.getByRole('button', { name: 'Agents run on studio. Switch machine' }).click();
+  await page.getByRole('menuitemradio', { name: /All machines/ }).click();
+  await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
+}
+
+const savedGroup = (page: Page, id: string) => page.evaluate(async wanted => {
+  const answer = await window.electronAPI.sessionGroups!.list();
+  return (answer.data ?? []).find((item: SessionGroup) => item.id === wanted);
+}, id);
+
+test('New makes a group with an icon and opens its page, where instructions are written as Markdown', async ({ page }) => {
+  await openGroups(page);
+  await page.getByTestId('session-group-new').click();
+  const dialog = page.getByRole('dialog', { name: 'New group' });
+  const name = dialog.getByRole('textbox', { name: 'Group name' });
+  const create = dialog.getByRole('button', { name: 'Create group' });
+  await expect(name).toBeFocused();
+  await expect(create).toBeDisabled();
+
+  await name.fill('support');
+  await expect(dialog.getByRole('alert')).toHaveText('You already have a group named Support.');
+  await expect(create).toBeDisabled();
+  await name.fill('Storefront');
+
+  await dialog.getByRole('button', { name: 'Choose an icon' }).click();
+  const picker = page.getByTestId('session-group-icon-picker');
+  await picker.getByRole('radio', { name: 'Orange' }).click();
+  await picker.getByRole('textbox', { name: 'Filter icons' }).fill('store');
+  await picker.getByRole('button', { name: 'store', exact: true }).click();
+  // Esc closes the picker alone.
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await name.press('Enter');
+
+  const groupPage = page.getByTestId('session-group-page');
+  await expect(dialog).toHaveCount(0);
+  await expect(groupPage.getByRole('textbox', { name: 'Group name' })).toHaveValue('Storefront');
+  await expect(groupPage.getByText('No Sessions yet')).toBeVisible();
+  await expect(page.getByText('No Sessions in Storefront yet. Drag one onto it, or start one with New.')).toBeVisible();
+
+  const editor = groupPage.getByTestId('group-instructions');
+  await expect(editor).toBeFocused();
+  await page.keyboard.type('## Ground rules\n- Keep tax_rules.json and p95 < 300 ms\n**Never** deploy on Fridays');
+  await expect(groupPage.getByText('Saved', { exact: true })).toBeVisible();
+  expect(await savedGroup(page, 'new')).toMatchObject({
+    name: 'Storefront', color: '#c2702b', icon: { kind: 'letter', letter: 'S' }, glyph: { name: 'store' },
+    instructions: '## Ground rules\n\n- Keep tax_rules.json and p95 < 300 ms\n- **Never** deploy on Fridays',
+  });
+
+  // A table can't be kept by the rich editor, so pasting one goes on as plain text, unchanged.
+  await editor.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', '\n\n| a | b |\n|---|---|\n');
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(groupPage.getByTestId('group-instructions-plain')).toHaveValue(/Fridays\n\n\| a \| b \|\n\|---\|---\|\n$/);
+});
+
+test('a tile filters every machine\'s Sessions, then opens the page, which renames and deletes the group', async ({ page }) => {
+  await openGroups(page);
+  const rows = page.getByTestId('all-machines-session-row');
+  const support = page.getByTestId('session-group-tile-support').getByRole('tab');
+  await expect(rows).toHaveCount(3);
+  await expect(support).toHaveAccessibleName('Support, 1 waiting on you');
+  await page.getByTestId('session-group-tile-platform').getByRole('tab').click();
+  await expect(rows).toHaveText([/Warehouse price sync/]);
+  await support.click();
+  await expect(rows).toHaveText([/Support inbox triage/]);
+  const groupPage = page.getByTestId('session-group-page');
+  await expect(groupPage).toHaveCount(0);
+
+  await support.click();
+  await expect(groupPage.getByText('1 waiting on you')).toBeVisible();
+  // Its table opens as plain text, and opening it saves nothing.
+  await expect(groupPage.getByTestId('group-instructions-plain')).toHaveValue(GROUPS[1].instructions!);
+  const name = groupPage.getByRole('textbox', { name: 'Group name' });
+  await name.fill('Platform');
+  await expect(groupPage.getByRole('alert')).toHaveText('You already have a group named Platform.');
+  await name.fill('Help desk');
+  await name.press('Enter');
+  await expect(page.getByTestId('session-group-tile-support').getByRole('tab')).toHaveAccessibleName(/^Help desk/);
+  expect(await savedGroup(page, 'support')).toMatchObject({ name: 'Help desk', instructions: GROUPS[1].instructions });
+
+  await groupPage.getByRole('button', { name: 'Group actions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete group…' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Delete Help desk?' });
+  await expect(confirm).toContainText('Its 1 Session stays, in no group. Its instructions are deleted on every computer.');
+  await confirm.getByRole('button', { name: 'Delete group' }).click();
+  await expect(groupPage).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true');
+  await expect(rows).toHaveCount(3);
+});
+
+test('a Session from another machine dropped on a tile joins the group there', async ({ page }) => {
+  await openGroups(page);
+  await page.getByTestId('all-machines-session-row').filter({ hasText: 'Warehouse price sync' }).dragTo(page.getByTestId('session-group-tile-support'));
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: installElectronApiMock defines this test-only object before the app loads.
+    return (window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => JsonValue[] } }).__paneTestElectronMock.getMachineRuns();
+  })).toContainEqual({ machineId: 'travel', command: { type: 'group-session', sessionId: 't1', groupId: 'support' } });
+});

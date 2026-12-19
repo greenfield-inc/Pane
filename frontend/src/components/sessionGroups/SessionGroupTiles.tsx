@@ -71,7 +71,7 @@ export function SessionGroupTiles() {
 
   return (
     <div data-testid="session-group-tiles">
-      <div className="flex">
+      <div className="-mx-1 flex">
         <div ref={rowRef} role="tablist" aria-label="Session Groups"
           className={cn('flex min-w-0 overflow-x-auto pt-1 [scrollbar-width:none]', more && '[mask-image:linear-gradient(to_right,black_calc(100%-32px),transparent)]')}>
           <Tile label="All" selected={chosen === null} onClick={() => choose(null)} {...dropOn(ALL)}>
@@ -107,7 +107,7 @@ export function SessionGroupTiles() {
 
 const TILE_COLUMN = 'group-tile-column group/tile relative flex w-[57px] shrink-0 flex-col items-center gap-1 pb-1';
 const TILE = 'group-tile relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive';
-const TILE_LABEL = 'max-w-full truncate px-0.5 text-center text-[11px]';
+const TILE_LABEL = 'max-w-full truncate text-center text-[11px]';
 
 interface TileProps {
   label: string;

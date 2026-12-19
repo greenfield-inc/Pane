@@ -123,7 +123,11 @@ function GroupPage({ group }: { group: SessionGroup }) {
   return (
     <div ref={pageRef} tabIndex={-1} role="region" aria-label={`${group.name} group`} data-testid="session-group-page"
       className="absolute inset-0 z-20 overflow-y-auto bg-bg-primary focus:outline-none"
-      onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing && !menuOpen && !deleting) close(); }}>
+      onKeyDown={event => {
+        // A menu or dialog the page opened is drawn elsewhere in the document, and takes its own Esc.
+        const onPage = event.target instanceof Node && event.currentTarget.contains(event.target);
+        if (event.key === 'Escape' && onPage && !event.defaultPrevented && !event.nativeEvent.isComposing) close();
+      }}>
       <header className="sticky top-0 z-10 flex h-14 items-center justify-end gap-1.5 px-4">
         <span role="status" className="mr-1 text-[13px] text-text-tertiary">{status === 'saving' ? 'Saving…' : status === 'saved' && !error ? 'Saved' : ''}</span>
         <button type="button" onClick={startSession} className={`${HEADER_BUTTON} needs-full-access`}><Plus className="h-4 w-4" aria-hidden="true" />New Session</button>

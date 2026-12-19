@@ -67,7 +67,7 @@ export function NewGroupDialog({ onClose }: { onClose: () => void }) {
               className="w-full bg-transparent text-[22px] font-semibold leading-tight tracking-[-0.01em] text-text-primary placeholder:text-text-muted focus:outline-none" />
             {problem
               ? <p role="alert" className="mt-1 flex h-5 items-center gap-1.5 truncate text-[14px] text-status-error" title={problem}><CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />{problem}</p>
-              : <input value={description} onChange={event => setDescription(event.target.value)} aria-label="What it's for (optional)" placeholder="What it's for (optional)"
+              : <input value={description} onChange={event => setDescription(event.target.value)} aria-label="What it’s for (optional)" placeholder="What it’s for (optional)"
                 className="mt-1 h-5 w-full bg-transparent text-[14px] text-text-secondary placeholder:text-text-muted focus:outline-none" />}
           </div>
         </div>

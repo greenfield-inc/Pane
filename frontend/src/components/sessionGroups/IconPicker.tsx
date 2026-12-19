@@ -109,7 +109,7 @@ export function IconPicker({ group, anchor, side, onChange, onClose }: {
         ))}
       </div>
       {tab !== 'Upload' && (
-        <label className="mt-2 flex h-[34px] items-center gap-2 rounded-md bg-surface-hover px-2.5 text-text-tertiary focus-within:ring-2 focus-within:ring-interactive">
+        <label className="mt-2 flex h-[34px] items-center gap-2 rounded-md bg-surface-hover px-2.5 text-text-tertiary">
           <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <input key={tab} autoFocus value={filter} onChange={event => setFilter(event.target.value)}
             aria-label={tab === 'Icons' ? 'Filter icons' : 'Filter emoji'} placeholder={tab === 'Icons' ? 'Filter icons' : 'Filter emoji'}
