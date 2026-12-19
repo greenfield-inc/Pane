@@ -7,6 +7,7 @@ import { agentLabel } from '@shared/agents';
 import { plainProfileAgent, profileDisplayName } from '@shared/agentProfiles';
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
+import { opensInChat } from '@shared/newSession/firstMessageDelivery';
 import { createBlockedReason, recentSessions, sessionCreateInput } from '@shared/newSession/newSession';
 import { filterSessionChoices } from '@shared/newSession/sessionChoices';
 import { nextOrchestrationSessionName, type OrchestrationSessionListResult, type OrchestrationSessionRecord, type SessionRuntimes } from '@shared/types/orchestrationSession';
@@ -103,7 +104,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
   const blocked = createBlockedReason({ machineUnavailable: block?.message, readingImages: draft.readingImages, hasImages, hasText, to, launch, target });
   const defaultName = nextOrchestrationSessionName(sessions.data?.sessions ?? []);
   const model: ModelChoice = to
-    ? modelChoice({ to, profiles: profiles.data?.profiles ?? [], runtimes: machineRead(runtimes), wsl: !!wslDistribution, machineName: machine.name, remembered: newChoices })
+    ? modelChoice({ to, profiles: profiles.data?.profiles ?? [], runtimes: machineRead(runtimes), inChat: opensInChat(target), machineName: machine.name, remembered: newChoices })
     : { kind: 'none', input: {} };
 
   const create = useMutation({

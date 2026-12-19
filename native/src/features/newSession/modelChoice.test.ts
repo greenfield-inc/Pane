@@ -27,7 +27,7 @@ const withChoices: MachineRead<SessionRuntimes> = { data: { distributions: [], c
 const older: MachineRead<SessionRuntimes> = { data: { distributions: [], chatTabs: true } };
 
 const pick = (to: SessionChoice, change: Partial<Parameters<typeof modelChoice>[0]> = {}) =>
-  modelChoice({ to, profiles, runtimes: withChoices, wsl: false, machineName: 'Mac mini', remembered: {}, ...change });
+  modelChoice({ to, profiles, runtimes: withChoices, inChat: true, machineName: 'Mac mini', remembered: {}, ...change });
 
 describe('the model New Session starts with', () => {
   it('offers the computer\'s list for Claude, starting on the default, and sends nothing until one is picked', () => {
@@ -43,7 +43,11 @@ describe('the model New Session starts with', () => {
 
   it('starts on the model and effort last picked for that agent on this phone, and sends them', () => {
     const made = pick(claude, { remembered: { models: { claude: { model: 'sonnet', effort: 'low' } } } });
-    expect(made).toMatchObject({ kind: 'agent', label: 'Sonnet 5.5 · Low', input: { model: 'sonnet', effort: 'low' } });
+    expect(made).toMatchObject({ kind: 'agent', label: 'Sonnet 5.5 · Low', input: { model: 'sonnet', effort: 'low' } });    // Default clears a remembered effort: the agent picks its own for the model.
+    const cleared = pick(claude, { remembered: { models: { claude: { model: 'sonnet', effort: '' } } } });
+    expect(cleared).toMatchObject({ label: 'Sonnet 5.5', input: { model: 'sonnet' } });
+    expect(cleared.kind === 'agent' && cleared.controls?.effort?.options[0]).toEqual({ value: '', name: 'Default' });
+    expect(cleared.kind === 'agent' && cleared.controls?.effort?.currentValue).toBe('');
   });
 
   it('leaves out a remembered choice this computer doesn\'t offer', () => {
@@ -65,10 +69,8 @@ describe('the model New Session starts with', () => {
   });
 
   it('sends no model to a Session that starts in a terminal', () => {
-    for (const made of [
-      pick(claude, { wsl: true, remembered: { models: { claude: { model: 'sonnet' } } } }),
-      pick(claude, { runtimes: { data: { distributions: [], chatTabs: false, chatChoices: {} } } }),
-    ]) {
+    // WSL, chat tabs off, or a launch command such as `claude --model sonnet`: opensInChat says no.
+    for (const made of [pick(claude, { inChat: false, remembered: { models: { claude: { model: 'sonnet', effort: 'low' } } } })]) {
       expect(made).toMatchObject({ input: {}, note: expect.stringContaining('starts in a terminal') });
       expect(made).not.toHaveProperty('controls');
     }

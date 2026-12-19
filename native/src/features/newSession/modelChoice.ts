@@ -29,12 +29,12 @@ export type ModelChoice =
   | { kind: 'fixed'; label: string; input: ChoiceInput }
   | { kind: 'none'; input: ChoiceInput };
 
-export function modelChoice({ to, profiles, runtimes, wsl, machineName, remembered }: {
+export function modelChoice({ to, profiles, runtimes, inChat, machineName, remembered }: {
   to: SessionChoice;
   profiles: readonly AgentFarmProfileEntry[];
   runtimes: MachineRead<SessionRuntimes>;
-  /** The Session runs in WSL, in a terminal. */
-  wsl: boolean;
+  /** The Session opens in a chat (`opensInChat`): not in WSL, with chat tabs on, and on the agent's own launch. */
+  inChat: boolean;
   machineName: string;
   remembered: RememberedChoices;
 }): ModelChoice {
@@ -60,7 +60,7 @@ export function modelChoice({ to, profiles, runtimes, wsl, machineName, remember
   if (runtimes === 'loading') return unpicked(`Reading ${machineName}’s models…`);
   const read = typeof runtimes === 'object' ? runtimes.data : undefined;
   if (!read?.chatChoices) return unpicked(`Update Pane on ${machineName} to pick the model here. ${stays}`);
-  if (wsl || read.chatTabs === false) return unpicked(`This Session starts in a terminal on ${machineName}, where Pane can’t set its model. ${stays}`);
+  if (!inChat) return unpicked(`This Session starts in a terminal on ${machineName} (its launch command, WSL, or chat tabs off), where Pane can’t set its model. ${stays}`);
   const offered = read.chatChoices[to.agent];
   if (!offered?.model && !offered?.effort) return unpicked(`Pane lists ${agent}’s models once a ${agent} chat has run on ${machineName}. ${stays}`);
   const wanted = remembered.models?.[to.agent] ?? {};
@@ -69,7 +69,8 @@ export function modelChoice({ to, profiles, runtimes, wsl, machineName, remember
   const controls: ComposerControls = {
     // Unpicked, the agent's own default is checked, never the model the computer's last chat used.
     ...(offered.model && { model: { ...offered.model, currentValue: model ?? defaultValue(offered.model, defaultModel) } }),
-    ...(offered.effort && { effort: { ...offered.effort, currentValue: effort ?? '' } }),
+    // "Default" sends no effort: the agent's own, for a model that offers different ones.
+    ...(offered.effort && { effort: { ...offered.effort, currentValue: effort ?? '', options: [{ value: '', name: 'Default' }, ...offered.effort.options] } }),
     more: [],
   };
   const labels = triggerLabels({ model: model ? controls.model : undefined, effort: effort ? controls.effort : undefined, more: [] });
