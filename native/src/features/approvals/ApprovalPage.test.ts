@@ -35,7 +35,6 @@ vi.mock('./FilesPart', () => ({}));
 vi.mock('./QuestionsPart', () => ({ dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
 vi.mock('./ReplyVoice', () => ({ useFooterBar: () => undefined, usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, ''), useWordsFirst: () => (_card: string, then: (words: string) => void) => then(''), useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useRecordingQuestion: () => null, useReplyOpening: () => undefined }));
-vi.mock('./VoiceReply', () => ({ VoiceReplyBar: () => null }));
 vi.mock('./SummaryTab', () => ({}));
 vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton: () => null, useClosing: () => false, showTrashMenu: () => undefined }));
 vi.mock('./useFocusedBoxInView', () => ({ useFocusedBoxInView: () => ({}) }));
