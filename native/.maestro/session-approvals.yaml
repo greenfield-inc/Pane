@@ -29,7 +29,9 @@ name: Answer a Session's approvals in place
     visible:
       id: notify-title
     timeout: 10000
-- runFlow: subflows/go-back.yaml
+# The button in the lower right corner closes it.
+- tapOn:
+    id: approval-leave
 - extendedWaitUntil:
     visible:
       id: answer-card-demo-ap-q5
