@@ -474,11 +474,17 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   const footerRef = useRef<HTMLDivElement>(null);
   const phone = useDockSize(findRootRef, footerRef);
 
+  const isPending = (request: ChatTabSend) => viewer.snapshot().pendingDelivery?.operationId === request.operationId;
   /** True when the host took the message. */
-  const settle = (receipt: AgentChatReceipt): boolean => {
+  const settle = (request: ChatTabSend, receipt: AgentChatReceipt): boolean => {
+    // Settled when its message arrived: a late answer must not touch what was written since.
+    if (!isPending(request)) return true;
     viewer.setPendingDelivery(undefined);
     viewer.setError(receipt.state === 'failed' ? receipt.error : undefined);
     if (receipt.state === 'failed') { void returnSentAttachments(viewer); return false; }
+    return delivered();
+  };
+  const delivered = (): boolean => {
     composerMenu.clearPicks();
     const rest = clearSentMessage(viewer);
     // The box the chat has now: it may have been left, and shown again, since the send.
@@ -487,19 +493,25 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     noteSendConfirmed(panelId);
     return true;
   };
+  useEffect(() => {
+    viewer.onDelivered = delivered;
+    return () => { viewer.onDelivered = undefined; };
+  });
   const deliver = (request: ChatTabSend, retry: boolean): Promise<boolean> => viewer.confirmDelivery(request, async () => {
     try {
       if (retry) await keptDrafts?.beforeSend(viewer);
       const receipt = retry ? await client.send(panelId, request) : await client.receipt(panelId, request.operationId);
       if (!receipt) { viewer.setError('Pane has no record of that message yet. Retry sends it once, with the same ID.'); return false; }
-      return settle(receipt);
+      return settle(request, receipt);
     } catch (error) {
+      if (!isPending(request)) return true;
       const reason = ipcErrorMessage(error, 'The message may not have been sent.');
       // Pane refused it (too large, the chat stopped): with no record of it, nothing was sent, so the
       // composer is free again with the message still in it. Unreachable, it may have gone through.
       const known = await client.receipt(panelId, request.operationId).then(receipt => ({ receipt }), () => undefined);
+      if (!isPending(request)) return true;
       if (known && !known.receipt) { viewer.setPendingDelivery(undefined); viewer.setError(reason); void returnSentAttachments(viewer); return false; }
-      if (known?.receipt) return settle(known.receipt);
+      if (known?.receipt) return settle(request, known.receipt);
       viewer.setError(`${reason} Check delivery before sending again.`);
       return false;
     }
