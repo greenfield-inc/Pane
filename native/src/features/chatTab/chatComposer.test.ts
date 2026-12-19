@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ChatTabView } from '@shared/types/chatTab';
 
-import { CHAT_IMAGE_MAX_BYTES, chatImageProblem, chatSendRequest, messageOnItsWay, stillQueued } from './chatComposer';
+import { CHAT_IMAGE_MAX_BYTES, chatImageProblem, chatSendRequest, isLateCorrection, messageOnItsWay, stillQueued } from './chatComposer';
 
 describe('chatImageProblem', () => {
   it('accepts the image types desktop accepts, up to 5 MiB', () => {
@@ -61,4 +61,13 @@ describe('messageOnItsWay', () => {
     expect(messageOnItsWay({ ...state, confirmingDelivery: true }, { working: false })).toBe(request);
     expect(messageOnItsWay({ ...state, confirmingDelivery: false }, { working: false })).toBeUndefined();
   });
+});
+
+it('tells a correction iOS applies after a send from the next message being typed', () => {
+  const after = (sinceMs: number, sent = 'Teh') => ({ sent, sinceMs });
+  expect(isLateCorrection('The', after(120))).toBe(true);
+  expect(isLateCorrection('I', after(120, 'so do i'))).toBe(true);
+  expect(isLateCorrection('N', after(120))).toBe(false);
+  expect(isLateCorrection('', after(120))).toBe(false);
+  expect(isLateCorrection('The', after(900))).toBe(false);
 });

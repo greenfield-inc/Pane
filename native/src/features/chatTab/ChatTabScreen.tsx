@@ -48,7 +48,7 @@ import { awayFromLatest } from './chatScroll';
 import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments, returnedImages, sendingMessage } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
 import { MessageTextSheet } from './MessageTextSheet';
-import { messageOnItsWay, sendingPrompt, stillQueued } from './chatComposer';
+import { isLateCorrection, messageOnItsWay, sendingPrompt, stillQueued } from './chatComposer';
 import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
@@ -118,6 +118,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const [busy, setBusy] = useState(false);
   /** The message just sent, shown as sending until the conversation or its queue holds it. */
   const [leaving, setLeaving] = useState<ChatTabSend>();
+  /** The send that emptied the box, until the box changes again. */
+  const emptiedBy = useRef<{ text: string; at: number }>(undefined);
   const [settings, setSettings] = useState(false);
   /** Why the last change in the system settings sheet failed: the chat's banner is behind the sheet. */
   const [configureError, setConfigureError] = useState<string>();
@@ -235,6 +237,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     // The same tap the terminal's Send gives.
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setLeaving(request);
+    emptiedBy.current = { text, at: Date.now() };
     viewer.setError(undefined);
     // The message just sent is what the person looks at next.
     if (snapshot.hasNewer) void viewer.jumpToLatest();
@@ -301,6 +304,13 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const draftChanged = (text: string) => {
     const previous = snapshot.draft;
     if (text === previous) return;
+    const emptied = emptiedBy.current;
+    emptiedBy.current = undefined;
+    if (emptied && isLateCorrection(text, { sent: emptied.text, sinceMs: Date.now() - emptied.at })) {
+      // Once the input has taken the change, so that this one replaces it.
+      setTimeout(() => runtime.thread.composer.setText(viewer.snapshot().draft), 0);
+      return;
+    }
     setCaret(undefined);
     setMenu(state => menuAfterEdit(state, previous, text));
     setMarked({ text, marks: moveMarks(marksOf(previous), previous, text) });

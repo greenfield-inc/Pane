@@ -63,3 +63,15 @@ export function messageOnItsWay(
 export function sendingPrompt({ operationId, text, images }: ChatTabSend): ChatTabQueuedPrompt {
   return { operationId, text, queuedAt: '', ...(images ? { imageCount: images.length } : null) };
 }
+
+/** How long after a send iOS may still put its correction in the emptied box. */
+const CORRECTION_MS = 500;
+
+/**
+ * Whether `text`, the first change to a box a send just emptied, is iOS applying the correction it was
+ * offering for the last word, not typing: a whole word at once, or that word again.
+ */
+export function isLateCorrection(text: string, { sent, sinceMs }: { sent: string; sinceMs: number }): boolean {
+  const word = text.trim();
+  return sinceMs < CORRECTION_MS && word !== '' && (word.length > 1 || sent.split(/\s/).at(-1)?.toLowerCase() === word.toLowerCase());
+}
