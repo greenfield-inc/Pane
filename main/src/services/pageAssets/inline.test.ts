@@ -6,7 +6,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { cachedPageCount, clearPageAssetCache, inlinePageAssets, pageRoot, type InlineOptions } from './inline';
 import { descriptorStat, readServed } from './safeRead';
-import { nativeImageResizer, type ImageResizer, type NativeImageModule } from './resize';
+import { isThumbnailOf, nativeImageResizer, type ImageResizer, type NativeImageModule } from './resize';
 import { assetWarnings, cardPageWarnings, pageAssetWarnings } from './warnings';
 import { cssReferences } from './css';
 import { decodeReferences, htmlParts, srcsetCandidates } from './html';
@@ -406,6 +406,37 @@ describe('admission', () => {
     const native: NativeImageModule = { createFromBuffer: () => image(3200), createThumbnailFromPath: () => new Promise(() => undefined) };
     const resize = nativeImageResizer({ native, thumbnails: true, thumbnailTimeoutMs: 50 });
     expect(await resize(pngHeader(3200, 3200), 'image/png', 1600)).toEqual({ bytes: Buffer.alloc(1600), type: 'image/png' });
+  });
+
+  it.each([
+    ['a wide picture', [3200, 1800], [1024, 1024], 'decoded'],
+    ['a square picture', [2000, 2000], [1024, 1024], 'decoded'],
+    ['a wide picture', [3200, 1800], [1600, 900], 'thumbnail'],
+  ] as const)('given %s of %j and a thumbnail of %j, sends the %s one', async (_name, [width, height], [madeWidth, madeHeight], sent) => {
+    const image = (size: { width: number; height: number }, png: Buffer) => ({
+      isEmpty: () => false,
+      getSize: () => size,
+      resize: () => image({ width: 1600, height: 900 }, Buffer.from('decoded')),
+      toPNG: () => png,
+      toJPEG: () => Buffer.alloc(1_000),
+    });
+    const thumbnail = pngHeader(madeWidth, madeHeight);
+    // As on macOS, the thumbnail says it has the size that was asked for, whatever its pixels are.
+    const native: NativeImageModule = { createFromBuffer: () => image({ width, height }, Buffer.alloc(0)), createThumbnailFromPath: async (_file, box) => image(box, thumbnail) };
+    const resized = await nativeImageResizer({ native, thumbnails: true })(pngHeader(width, height), 'image/png', 1600);
+    expect(resized?.bytes).toEqual(sent === 'thumbnail' ? thumbnail : Buffer.from('decoded'));
+  });
+
+  it('knows a thumbnail of a picture by its shape, as the picture is shown', () => {
+    expect(isThumbnailOf(pngHeader(1366, 768), pngHeader(3200, 1800))).toBe(true);
+    expect(isThumbnailOf(pngHeader(512, 512), pngHeader(3200, 1800))).toBe(false);
+    // A JPEG stored 3200 × 1800 that its EXIF tag turns on its side.
+    const turned = Buffer.from('ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc000110807080c8003012200021101031101', 'hex');
+    turned.writeUInt16BE(1800, turned.indexOf('ffc0', 0, 'hex') + 5);
+    turned.writeUInt16BE(3200, turned.indexOf('ffc0', 0, 'hex') + 7);
+    expect(imageSize(turned)).toEqual({ width: 3200, height: 1800 });
+    expect(isThumbnailOf(pngHeader(768, 1366), turned)).toBe(true);
+    expect(isThumbnailOf(pngHeader(1366, 768), turned)).toBe(false);
   });
 
   it('reads at most its tags, keeping only those that can name a file', () => {
