@@ -16,6 +16,7 @@ import { WebView } from '@/ui/WebView';
 import { isDemoProfile } from '../demo/demoHost';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { AddressAsker, type AddressFailure } from './addressAsker';
+import { GoogleSignInLine } from './GoogleSignInLine';
 import { browserPage, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress, type BrowserPage } from './browserPage';
 import { StateScreen } from '../tabs/StateScreen';
 import { usePorts } from './usePorts';
@@ -42,6 +43,8 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
   const [inputError, setInputError] = useState<string | null>(null);
   const [nav, setNav] = useState({ back: false, forward: false });
   const [progress, setProgress] = useState(1);
+  // The address the page view is on now, which leaves the tab's address as the person follows links.
+  const [at, setAt] = useState<{ src: string; url: string } | null>(null);
   // The load that last finished, so the opening screen covers only a page's first load.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // The page view failed to load: an unreachable phone address, or a page that refused.
@@ -188,6 +191,7 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
           <Text variant="footnote" tone="danger">{inputError}</Text>
         </Pressable>
       ) : null}
+      {!offline && page.kind === 'web' && at?.src === page.src ? <GoogleSignInLine url={at.url} /> : null}
       <View style={styles.fill}>
         {offline ? (
           <StateScreen
@@ -208,7 +212,10 @@ export function OwnCopyBrowserTab({ panel, onViewLive }: { panel: ToolPanel; onV
               allowsBackForwardNavigationGestures
               allowsInlineMediaPlayback
               setSupportMultipleWindows={false}
-              onNavigationStateChange={state => setNav({ back: state.canGoBack, forward: state.canGoForward })}
+              onNavigationStateChange={state => {
+                setNav({ back: state.canGoBack, forward: state.canGoForward });
+                setAt({ src: page.src, url: state.url });
+              }}
               onLoadProgress={event => setProgress(event.nativeEvent.progress)}
               onLoadStart={() => setProgress(0)}
               onLoadEnd={() => {
