@@ -169,6 +169,11 @@ export function exitSession(state: DuoState): DuoState {
   return closeTabBeside(leave(state));
 }
 
+/** A sidebar tap that opens nothing (the Session you are in, or one whose computer is offline): the sidebar slides back and the split stays. */
+export function stay(state: DuoState): DuoState {
+  return { ...state, peek: false, move: null };
+}
+
 /** Another view (Chat, Files, Approvals on the rail) or another screen: nothing stays open beside the chat. A tab beside stays (`exitSession` ends it). */
 export function leave(state: DuoState): DuoState {
   return state.item ? closeAll(state) : { ...state, peek: false, move: null };
