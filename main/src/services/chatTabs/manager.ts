@@ -1819,9 +1819,9 @@ function problemFrom(error: PaneError, state: Pick<ChatPanelState, 'agent' | 'or
   const { agent } = state;
   if (isAuthRequired(error)) return signedOut(agent, name);
   // T-110 (D-3): only a Session's own tab can reload its profile, which takes a new snapshot.
-  if (error.code === 'CHAT_PROFILE_SNAPSHOT_UNREADABLE') {
+  if (error.code === 'CHAT_PROFILE_SNAPSHOT_UNREADABLE' || error.code === 'CHAT_PROFILE_SNAPSHOT_FAILED') {
     return state.orchestrationSessionId
-      ? { code: 'failed', message: error.message, next: 'Press Reload profile to take a new snapshot of the plugins installed now; the conversation is kept.', action: 'reload-profile' }
+      ? { code: 'failed', message: error.message, next: 'Reload profile and restart takes a new snapshot of the installed profile and keeps the conversation. Restart starts from the same snapshot again.', action: 'reload-profile' }
       : { code: 'failed', message: error.message, next: 'Reload the Session\'s profile from its lead, then start this agent again from the lead\'s new link line.' };
   }
   const install = agentConfig(agent)?.install.url;

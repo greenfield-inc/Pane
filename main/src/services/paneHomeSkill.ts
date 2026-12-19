@@ -509,6 +509,25 @@ opened with \`browser_close\`. Touching the page or pressing Take over makes the
 person the driver: your calls wait until they stop touching it, or press Hand to. \`runpane docs read --doc
 docs/BROWSER_AGENTS.md\` has the rest.
 
+## Change your own profile
+
+Your instructions and skills are files in the installed copy of your Agent Farm
+plugin: \`agent-farm/plugins/<plugin>/\` in Pane's data folder (\`$PANE_DIR\`, else
+\`~/.pane\`). \`runpane sessions get --session "$PANE_ORCHESTRATION_SESSION_ID" --json\`
+gives your \`<plugin>/<profile>\` as \`effectiveProfile.ref\`. Never edit
+\`.agent-farm/snapshots/\`: a changed snapshot no longer starts.
+
+1. Edit \`agents/<you>.md\`, or add \`skills/<name>/SKILL.md\` and list it under \`skills:\` there.
+2. Run \`runpane sessions reload-profile --session "$PANE_ORCHESTRATION_SESSION_ID" --json\`.
+   It checks the files first, then restarts you on them after this reply, in the same conversation.
+3. If it refuses, you keep running as you were: read the reason, fix the file and run it again.
+
+Ask the person first before you change connections, subagents, the model or the
+harness; a file another agent also uses; a plugin other than your own; or
+\`greenfield\` (Pane stops updating it once edited). Don't run \`agent-farm plugin
+validate\` or \`plugin install\` on the installed folder: reload does the checks.
+A worker in a Session asks its orchestrator instead.
+
 ## Restyle Pane
 
 Only when the person asks to change how Pane itself looks: call \`theme_read\`
