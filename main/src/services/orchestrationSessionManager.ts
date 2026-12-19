@@ -24,7 +24,7 @@ import { dividerProfiles, launchProfileRef, plainProfileAgent, plainProfileRef, 
 import { profilesEnabled } from './agentFarm/profilesFeature';
 import type { AgentFarmProfileList, SessionAgentProfile } from '../../../shared/types/agentFarmProfiles';
 import type { SessionAdoption } from './chatTabs/switchToChat';
-import type { ChatConversationExport, ChatDivider, ChatPanelState, ChatTabInitialChoices, ChatTabLaunch, ChatTabRelaunch } from '../../../shared/types/chatTab';
+import type { ChatConversationExport, ChatDivider, ChatPanelState, ChatTabLaunch, ChatTabRelaunch } from '../../../shared/types/chatTab';
 import type { NotifySession } from '../../../shared/types/notify';
 
 /** What a Session needs from the host's chat tabs. */
@@ -724,10 +724,20 @@ export class OrchestrationSessionManager extends EventEmitter {
       const started = this.chatLaunch(record);
       record.startedThrough = started && 'launch' in started && started.launch.kind === 'profile' && started.launch.fromSession ? 'agent-farm' : 'direct';
       const choices = { ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }) };
-      const opensInChat = !terminal(record.agent) && !!started && 'launch' in started && !!agentConfig(record.agent)?.chat;
-      if (Object.keys(choices).length && !opensInChat) {
-        throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can't set its model or effort. No Session was created.`,
-          'Turn on Chat tabs in Settings > AI & Agents, or create the Session without model and effort.');
+      if (Object.keys(choices).length) {
+        const launch = !terminal(record.agent) && started && 'launch' in started && agentConfig(record.agent)?.chat ? started.launch : undefined;
+        if (!launch) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can't set its model or effort. No Session was created.`,
+            'Turn on Chat tabs in Settings > AI & Agents, or create the Session without model and effort.');
+        }
+        // A profile can also come from the launch command, this computer's default one included; only Pane's plain profile takes a model.
+        const profile = record.agentProfile?.ref ?? (launch.kind === 'profile' ? launch.profile : undefined);
+        if (profile && !plainProfileAgent(profile)) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start the profile ${profile}, which brings its own model and effort. No Session was created.`,
+            'Create the Session without model and effort, or change the launch command in Session options.');
+        }
+        // Kept until the Session's chat is made, so a create cut short and repaired later still starts on them.
+        record.openingChoices = { agent: record.agent, ...choices };
       }
       // T-110 (D-4): every Profiles-on Session gets one snapshot, before its lead first starts.
       if (this.profilesOn()) {
@@ -765,7 +775,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         // Persist the durable record before creating/publishing its hidden
         // terminal owner so a process exit can be repaired during startup.
         this.createInternalSession(record);
-        const panel = await this.ensurePanelForAgent(record, terminal(record.agent), undefined, choices);
+        const panel = await this.ensurePanelForAgent(record, terminal(record.agent));
         const view = await this.viewFromRecord(record, panel);
         this.emitChanged(record, 'created');
         return view;
@@ -2425,8 +2435,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /** `switched`: a Switch profile opens this tab: its conversation starts with the divider and is given the transcript. */
-  /** `choices`: the model and effort a new Session's chat sets before its first message. */
-  private async ensurePanelForAgent(record: OrchestrationSessionRecord, terminal = false, switched?: { divider: ChatDivider; transcript?: string; reason: string }, choices?: ChatTabInitialChoices): Promise<ToolPanel> {
+  private async ensurePanelForAgent(record: OrchestrationSessionRecord, terminal = false, switched?: { divider: ChatDivider; transcript?: string; reason: string }): Promise<ToolPanel> {
     if (!Object.values(record.panelIds).some(id => this.agentStarted(id))) {
       prepareSessionWorkspace(record.id, record.profile, record);
       // A profile written while Profiles was on doesn't follow the agent once it is off.
@@ -2447,7 +2456,9 @@ export class OrchestrationSessionManager extends EventEmitter {
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
       const opening = switched ? switched.transcript && transcriptPrompt(switched.transcript, switched.reason) : this.firstPrompt(record);
       if (opening) state.initialInput = opening;
-      if (choices && Object.keys(choices).length) state.initialChoices = choices;
+      // The model and effort the Session was created with, for its first chat only.
+      const { agent: chosenFor, ...choices } = record.openingChoices ?? {};
+      if (!switched && chosenFor === record.agent && !Object.values(record.panelIds).some(id => panelManager.getPanel(id))) state.initialChoices = choices;
       if (switched) state.dividers = [switched.divider];
       const panel = await panelManager.createPanel({
         id: panelId, sessionId: record.internalSessionId, type: 'chat',

@@ -233,6 +233,8 @@ export interface OrchestrationSessionRecord {
    * so a tab created or repaired before launch still sends it. Dropped once sent.
    */
   openingPrompt?: string;
+  /** The model and effort a Session was created with, set by its first chat before its opening prompt (`OrchestrationSessionCreateInput.model`). */
+  openingChoices?: { agent: PaneChatAgent; model?: string; effort?: string };
   /** Snapshot of the behavior profile, independent of app defaults. */
   profile?: string;
   instructionMode?: SessionInstructionMode;

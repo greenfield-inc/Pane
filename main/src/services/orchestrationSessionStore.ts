@@ -144,6 +144,7 @@ const sessionSchema = boundary.object({
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   resume: boundary.optional(boundary.nonEmptyString),
   openingPrompt: boundary.optional(boundary.nonEmptyString),
+  openingChoices: boundary.optional(boundary.object({ agent: paneChatAgentSchema, model: boundary.optional(boundary.string), effort: boundary.optional(boundary.string) })),
   profile: boundary.optional(boundary.string),
   instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
   agentProfile: boundary.optional(sessionAgentProfileSchema),
