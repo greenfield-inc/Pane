@@ -539,7 +539,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(typed).toContainEqual(['orch', 'reopened: Q-21 → doozy-overhaul took "what is latency like in eu-west?" as a question and is updating the card (by doozy-overhaul)']);
     // The orchestrator acks the answer its relay returned: the reopened card stays.
-    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
+    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', { keepReopened: true });
     expect(item(queue, 'in-1')?.state).toBe('waiting');
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west' } });
     await vi.advanceTimersByTimeAsync(1);
@@ -558,7 +558,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     queue.run({ type: 'answer', id: 'in-1', answer: { picks: [], text: 'eu-west then' } });
     await vi.advanceTimersByTimeAsync(1);
     expect(item(queue, 'in-1')?.reply?.state).toBe('reading');
-    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', true);
+    queue.endWorkerQuestion('in-1', 'its orchestrator dealt with it', { keepReopened: true });
     expect(item(queue, 'in-1')?.state).toBe('waiting');
   });
 
