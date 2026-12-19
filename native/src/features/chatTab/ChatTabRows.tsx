@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, View, type TextStyle, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { referenceSegments } from '@shared/composerMentions';
@@ -15,7 +15,7 @@ import type { SessionFile } from '@shared/types/sessionFiles';
 import { monoFontFamily, useTheme } from '@/theme';
 import { Icon, pressedOpacity, SelectableText, Skeleton, Text } from '@/ui';
 
-import { useLinkRenderer } from '../links/LinkMenu';
+import { MessageLongPress, SidewaysScroll, useLinkRenderer } from '../links/LinkMenu';
 
 import { CHAT_LINE_HEIGHT, MARKDOWN_LINES } from './chatLine';
 import { fingerMoved } from './fingerMoved';
@@ -64,7 +64,10 @@ function Markdown({ text, copy = text, actions }: { text: string; copy?: string;
     h4: { ...MARKDOWN_LINES.h4, marginVertical: 0 }, h5: { ...MARKDOWN_LINES.h5, marginVertical: 0 }, h6: { ...MARKDOWN_LINES.h6, marginVertical: 0 },
   } });
   // Not one element to a screen reader: its links are reached on their own.
-  return <Pressable testID="chat-reply" accessible={false} cancelable={menu.cancelable} onLongPress={menu.onLongPress} style={styles.reply}>{content}</Pressable>;
+  // A table or code block takes the long press itself, inside the part that scrolls sideways.
+  return <Pressable testID="chat-reply" accessible={false} cancelable={menu.cancelable} onLongPress={menu.onLongPress} style={styles.reply}>
+    <MessageLongPress value={menu.onLongPress}>{content}</MessageLongPress>
+  </Pressable>;
 }
 
 const renderCodeBlock = (code: string, key: string, containerStyle?: ViewStyle, textStyle?: TextStyle) => <CodeBlock key={key} code={code} containerStyle={containerStyle} textStyle={textStyle} />;
@@ -73,10 +76,10 @@ const renderCodeBlock = (code: string, key: string, containerStyle?: ViewStyle, 
 function CodeBlock({ code, containerStyle, textStyle }: { code: string; containerStyle?: ViewStyle; textStyle?: TextStyle }) {
   const theme = useTheme();
   return <View testID="chat-code-block" style={[styles.codeBlock, { borderRadius: containerStyle?.borderRadius }]}>
-    <ScrollView horizontal contentContainerStyle={[containerStyle, styles.codeContent]}>
+    <SidewaysScroll contentContainerStyle={[containerStyle, styles.codeContent]}>
       {/* The library's own wrapper: a Text straight inside a horizontal ScrollView can't be measured. */}
       <View><SelectableText selectable style={textStyle}>{code}</SelectableText></View>
-    </ScrollView>
+    </SidewaysScroll>
     <View style={[styles.codeCopy, { backgroundColor: theme.chat.muted }]}>
       <CopyAction testID="chat-copy-code" label="Copy code" text={code} />
     </View>

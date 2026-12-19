@@ -20,7 +20,7 @@ vi.mock('react-native-marked', () => ({ useMarkdown: (_text: string, options: { 
 vi.mock('expo-clipboard', () => ({ setStringAsync: () => Promise.resolve() }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ scheme: 'dark', uiScale: 1, colors: {}, chat: {} }) }));
 vi.mock('@/ui', () => ({ Icon: 'Icon', pressedOpacity: 0.6, Skeleton: 'Skeleton', Text: 'Text' }));
-vi.mock('../links/LinkMenu', () => ({ useLinkRenderer: () => undefined }));
+vi.mock('../links/LinkMenu', () => ({ MessageLongPress: 'MessageLongPress', SidewaysScroll: 'SidewaysScroll', useLinkRenderer: () => undefined }));
 vi.mock('./fingerMoved', () => ({ fingerMoved: () => ({ moved: () => false, touch: {} }) }));
 vi.mock('./messageMenu', () => ({ messageMenu: () => ({}) }));
 

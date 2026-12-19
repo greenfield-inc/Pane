@@ -46,7 +46,8 @@ export function ProblemBanner({ problem, agent, busy, readOnly, onRestart, onSig
 
 function Plan({ text }: { text: string }) {
   const theme = useTheme();
-  const renderer = useLinkRenderer();
+  // The box is capped at 220 pt and doesn't scroll down, so its tables keep columns that wrap the fewest lines.
+  const renderer = useLinkRenderer(undefined, { windowTables: true });
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: { text: { color: theme.chat.foreground, fontSize: 14 * theme.uiScale, lineHeight: 20 * theme.uiScale } } });
   return <View style={[styles.detail, { borderColor: theme.chat.border, backgroundColor: theme.chat.background }]}>{content}</View>;
 }
