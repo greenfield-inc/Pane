@@ -91,7 +91,7 @@ import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
 import { tabSwitchRefused } from './tabSwitchFailure';
 import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
-import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, selectTab, sidePanelFocus, sidePanelView, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
+import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
@@ -386,8 +386,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
 
   const selectPanel = (next: ToolPanel) => {
-    // On the Duo a row picks the left side's tab; the right one changes only from its split icon.
-    const picked = selectTab(split, next.id, duo ? 'left' : columnOf(next));
+    // On the Duo a row picks the left side's tab (the one on the right swaps over); the right one changes only from its split icon.
+    const picked = duo ? pickLeft(split, next.id) : selectTab(split, next.id, columnOf(next));
     pickedSide.current = picked.focus;
     applySplit(picked);
     // On the Duo, picking the left side's tab while the right one fills the window goes back to the split.
@@ -400,12 +400,17 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     });
     if (resumeOnOpen && next.id !== focusedPanel?.id && pausedMarkOf(next)) resume(next);
   };
+  // A tab opened on the right. On the Duo it takes the place of an approval or a file open over the split.
+  const openOnRight = (tab: ToolPanel) => {
+    applySplit(openBeside(split, tab.id));
+    if (duo) useDuo.getState().go(openTabBeside);
+  };
   // Where two columns could fit, a tab's menu opens it beside the left one, or shows it alone again.
   const besideAction = (tab: ToolPanel): TabMenuAction | undefined => {
     if (!wide || leading) return undefined;
     if (tab.id === split.right) return { label: 'Show alone', onPress: () => applySplit({ left: tab.id, right: null, focus: 'left' }) };
     if (tab.id === split.left && !split.right) return undefined;
-    return { label: 'Open beside', onPress: () => applySplit(openBeside(split, tab.id)) };
+    return { label: 'Open beside', onPress: () => openOnRight(tab) };
   };
   // On the Duo the sidebar goes away while a tab shows beside the left one (`openTabBeside`), and each
   // Pane's split is kept while the app runs, so coming back to a Session reopens it.
@@ -440,7 +445,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const besideRows = duoSplitOn ? {
     left: split.left,
     right: split.right,
-    onOpen: (tab: ToolPanel) => applySplit(openBeside(split, tab.id)),
+    onOpen: openOnRight,
     onClose: closeRight,
   } : undefined;
   // The left side's bar stops at its column, and the right side runs up beside it.
@@ -513,6 +518,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   ];
   // On the folded iPhone Duo a Pane keeps the sidebar for its controls; a Session runs under the column, its buttons float over it.
   const sidebar = useSidebarInset();
+  // One column out of sight (an approval over the right side, or the right one filling the window) stays mounted: it owns its box's dictation.
+  const columns = splitColumns({ right: right !== undefined, twoColumns, shownSide: right && focusedPanel === right ? 'right' : 'left' });
   // The bar describes the left side on the Duo, where Chat, Files and Approvals change it.
   const barPanel = duo ? panel : focusedPanel;
   const bar = topBar ?? (phoneSession ? (
@@ -603,12 +610,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
             controllerActive={false}
             empty={null}
           />
-        ) : null) : twoColumns || focusedPanel === panel ? (
+        ) : null) : (
           <TabColumn
             key="left"
             {...columnProps}
             panel={panel}
             actions={leftActions}
+            hidden={columns.left === 'hidden'}
             // On the Duo the left side keeps the width it has beside an approval.
             style={duo && twoColumns ? styles.duoLeft : undefined}
             focused={twoColumns && split.focus === 'left'}
@@ -628,13 +636,14 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
               </View>
             )}
           />
-        ) : null}
-        {right && (twoColumns || focusedPanel === right) ? (
+        )}
+        {right && columns.right ? (
           <TabColumn
             key="right"
             {...columnProps}
             panel={right}
             actions={rightActions}
+            hidden={columns.right === 'hidden'}
             focused={twoColumns && split.focus === 'right'}
             controllerActive={focused && (!twoColumns || split.focus === 'right')}
             onFocus={twoColumns ? () => { if (split.focus !== 'right') navigation.setParams({ focus: 'right' }); } : undefined}
@@ -692,7 +701,7 @@ export interface OwnTab {
  * One column of a Pane's tabs: the open tab's body, with a terminal's composer box under it.
  * The column owns its box, so each side of a split keeps its own draft and dictation.
  */
-function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, style, head, shortcuts, shortcutsLoading, onOpenShortcuts, onTerminalPans }: {
+function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resuming, onResume, focused, controllerActive, onFocus, beside = false, hidden = false, style, head, shortcuts, shortcutsLoading, onOpenShortcuts, onTerminalPans }: {
   paneId: string;
   panel: ToolPanel | null;
   title: string;
@@ -710,6 +719,8 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   onFocus?: () => void;
   /** The right column of a split. */
   beside?: boolean;
+  /** Out of sight for now: the tab isn't drawn, and a recording into its box carries on until it shows again. */
+  hidden?: boolean;
   style?: StyleProp<ViewStyle>;
   /** Drawn above the tab: the right side's own head on the Duo. */
   head?: ReactNode;
@@ -749,7 +760,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
     <View
       testID={beside ? 'split-right-column' : 'split-left-column'}
       // The right side of a split stands apart by a strip of the page, not a line.
-      style={[styles.fill, beside && styles.beside, style]}
+      style={hidden ? styles.hidden : [styles.fill, beside && styles.beside, style]}
       // A touch anywhere in a column (finger or mouse) makes it the focused side; it doesn't take the touch.
       onTouchStart={onFocus}
     >
@@ -759,7 +770,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
       {onFocus ? <View testID={focused ? 'split-focused-mark' : undefined} style={[styles.focusMark, { backgroundColor: focused ? theme.colors.accent : 'transparent' }]} /> : null}
       {/* Dictation's audio, here so a recording survives switching tabs; mounted on first use. */}
       {voice.audio ? <VoiceAudio {...voice.audio} /> : null}
-      <ColumnActive value={controllerActive}>
+      {hidden ? null : <ColumnActive value={controllerActive}>
       <SkeletonSwap loading={loading && !panel} skeleton={!readOnly ? (
         // Reserve the composer while the Pane loads, so the terminal doesn't jump up when it arrives.
         <View style={styles.fill}>
@@ -788,7 +799,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
         />
       ) : empty}
       </SkeletonSwap>
-      </ColumnActive>
+      </ColumnActive>}
     </View>
   );
 }

@@ -164,7 +164,12 @@ export function closeTabBeside(state: DuoState): DuoState {
   return { ...state, tabBeside: false, peek: false, ...(restores ? { sideHidden: false, autoHidden: false } : {}) };
 }
 
-/** Leaving for another Session, list or screen: nothing stays open beside the chat. */
+/** Leaving the Session's screen (another Session, Approvals, Settings): nothing stays open, and a sidebar the split hid comes back. */
+export function exitSession(state: DuoState): DuoState {
+  return closeTabBeside(leave(state));
+}
+
+/** Another view (Chat, Files, Approvals on the rail) or another screen: nothing stays open beside the chat. A tab beside stays (`exitSession` ends it). */
 export function leave(state: DuoState): DuoState {
   return state.item ? closeAll(state) : { ...state, peek: false, move: null };
 }
