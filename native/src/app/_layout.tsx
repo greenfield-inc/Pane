@@ -35,6 +35,7 @@ import { HoldMenuRouter } from '@/features/widgets/HoldMenuRouter';
 import { WidgetSnapshotSync } from '@/features/widgets/widgetSync';
 import { useTheme } from '@/theme';
 import { ActionMenuHost, ToastHost, useGlass } from '@/ui';
+import { tapOutsideDismisses } from '@/ui/tapOutside';
 import { ColumnActive } from '@/features/controller/focusContext';
 
 void SplashScreen.preventAutoHideAsync();
@@ -84,7 +85,7 @@ export default function RootLayout() {
   };
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch}>
+    <GestureHandlerRootView style={{ flex: 1 }} onStartShouldSetResponderCapture={hideRingOnTouch} {...tapOutsideDismisses}>
       {/* Light icons over the launch's dark (the cover, Launch D) in any theme; then the theme's own
           base decides, not the system's: Folio stays light with the phone in dark. */}
       <StatusBar style={launchDark || theme.scheme === 'dark' ? 'light' : 'dark'} />

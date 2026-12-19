@@ -3,7 +3,7 @@ import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { NOTIFY_SUMMARY_CSP } from '../../../../shared/types/notify';
 import { attachDebugger } from '../debuggerLifetime';
 import { isTurned } from '../pageAssets/imageSize';
-import { systemThumbnail, withTimeout } from '../pageAssets/resize';
+import { isThumbnailOf, systemThumbnail, withTimeout } from '../pageAssets/resize';
 
 /** A preview's pixels: the phone's Files grid tile (171 × 128 points) at 3x. */
 const PREVIEW_WIDTH = 513;
@@ -140,7 +140,7 @@ export async function shrinkImage(bytes: Buffer, type: string, size: { width: nu
   const [width, height] = isTurned(bytes) ? [size.height, size.width] : [size.width, size.height];
   const fit = Math.max(PREVIEW_WIDTH / width, PREVIEW_HEIGHT / height);
   const thumbnail = await systemThumbnail((file, box) => nativeImage.createThumbnailFromPath(file, box), bytes, type, { width: Math.ceil(width * fit), height: Math.ceil(height * fit) });
-  if (!thumbnail || thumbnail.isEmpty()) return undefined;
+  if (!thumbnail || thumbnail.isEmpty() || !isThumbnailOf(thumbnail.toJPEG(JPEG_QUALITY), bytes)) return undefined;
   const given = thumbnail.getSize();
   const scale = Math.max(PREVIEW_WIDTH / given.width, PREVIEW_HEIGHT / given.height);
   const cover = { width: Math.ceil(given.width * scale), height: Math.ceil(given.height * scale) };

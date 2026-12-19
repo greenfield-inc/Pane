@@ -74,6 +74,11 @@ export function gridColumns(width: number): number {
   return Math.max(2, Math.floor(width / 230));
 }
 
+/** Whether a path or address names a picture the phone draws. */
+export function isPicture(target: string): boolean {
+  return /\.(?:png|jpe?g|gif|webp)$/iu.test(target);
+}
+
 function hostOf(url: string): string | undefined {
   return /^https?:\/\/(?:www\.)?([^/?#]+)/iu.exec(url)?.[1];
 }
@@ -81,7 +86,7 @@ function hostOf(url: string): string | undefined {
 /** What a file is, in a word or two. */
 export function fileWords(file: Pick<SessionFile, 'kind' | 'path' | 'url' | 'label'>): string {
   if (file.kind === 'pr') return 'Pull request';
-  if (file.kind === 'mockup') return /\.(?:png|jpe?g|gif|webp)$/iu.test(file.path ?? file.url ?? '') && !/mock/iu.test(file.label) ? 'Screenshot' : 'Mock-up';
+  if (file.kind === 'mockup') return isPicture(file.path ?? file.url ?? '') && !/mock/iu.test(file.label) ? 'Screenshot' : 'Mock-up';
   if (file.url) return hostOf(file.url) ?? 'Page';
   if (file.kind === 'page') return 'Page';
   if (/\.(?:md|markdown)$/iu.test(file.path ?? '')) return 'Markdown';

@@ -31,8 +31,6 @@ import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo } from '../duo/duoStore';
-import { useClearOfColumn } from '../layout/BesideColumn';
-import { STRIP_CLEARANCE } from '../layout/statusColumn';
 
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
@@ -131,12 +129,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const [caret, setCaret] = useState<number>();
   // On the unfolded Duo on its side the composer floats over the chat with no band behind it (round 3):
   // the conversation runs to the screen's bottom and keeps its last message clear of the box.
-  // On the folded Duo it floats as well, stopping at the status column, and the last message clears the column's buttons.
-  // A screen that already keeps the column (a Pane, Autopilot) has nothing more to clear.
-  const clear = useClearOfColumn();
-  const folded = clear > 0;
-  const besideColumn = folded ? { paddingRight: clear } : null;
-  const floats = useDuo(state => state.active) || folded;
+  const floats = useDuo(state => state.active);
   const [dockHeight, setDockHeight] = useState(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
@@ -463,7 +456,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
             : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
-            contentContainerStyle={[styles.rows, floats ? { paddingBottom: Math.max(dockHeight, folded ? STRIP_CLEARANCE : 0) + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            contentContainerStyle={[styles.rows, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
@@ -478,7 +471,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           {away && body === 'messages' ? <View pointerEvents="box-none" style={[styles.latest, { bottom: floats ? dockHeight : 0 }]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
-      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null, besideColumn]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => setDockHeight(event.nativeEvent.layout.height) : undefined}>
+      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => setDockHeight(event.nativeEvent.layout.height) : undefined}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, 'check')} />

@@ -198,6 +198,8 @@ export function ApprovalsScreen() {
       <LegendList
         key={tab}
         testID="approvals-list"
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         data={ONE_BLOCK}
         keyExtractor={key => key}
         estimatedItemSize={400}

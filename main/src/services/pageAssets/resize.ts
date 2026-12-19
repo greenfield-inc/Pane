@@ -2,6 +2,7 @@ import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { imageSize, isTurned } from './imageSize';
 
 /**
  * How long the system thumbnailer may take before the image is decoded here instead: short, so
@@ -50,6 +51,18 @@ export async function systemThumbnail<Image>(create: (file: string, size: { widt
   }
 }
 
+/**
+ * Whether an encoded thumbnail is of `original`. When macOS can't make one it answers, with no error, a generic file
+ * icon of 1024 × 1024. Only the encoding tells: on macOS a thumbnail's getSize() is the box that was asked for.
+ */
+export function isThumbnailOf(thumbnail: Buffer, original: Buffer): boolean {
+  const given = imageSize(thumbnail);
+  const stored = imageSize(original);
+  if (!given || !stored || (given.width === 1024 && given.height === 1024)) return false;
+  const [width, height] = isTurned(original) ? [stored.height, stored.width] : [stored.width, stored.height];
+  return Math.abs((given.width * height) / (given.height * width) - 1) < 0.02;
+}
+
 /** Tests: a stand-in nativeImage, whether the system thumbnailer is used, and how long it may take. */
 interface ResizerOptions {
   native?: NativeImageModule;
@@ -93,7 +106,10 @@ export function nativeImageResizer(options: ResizerOptions = {}): ImageResizer {
       // A thumbnailer that never answers doesn't hold the pass: past the timeout the image is decoded here.
       const thumbnail = await systemThumbnail((file, size) => createThumbnailFromPath(file, size), bytes, type, { width, height: width * 4 }, timeoutMs).catch(() => undefined);
       const size = !thumbnail || thumbnail.isEmpty() ? undefined : thumbnail.getSize();
-      if (thumbnail && size && size.width <= width && size.width >= width / 2) return smallerEncoding(thumbnail);
+      if (thumbnail && size && size.width <= width && size.width >= width / 2) {
+        const smaller = smallerEncoding(thumbnail);
+        if (isThumbnailOf(smaller.bytes, bytes)) return smaller;
+      }
     }
     try {
       const image = native.createFromBuffer(bytes);
