@@ -8,6 +8,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '@/theme';
 import { ToastHost } from '@/ui/FeedbackHost';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
+import { tapOutsideDismisses } from '@/ui/tapOutside';
 
 import { dragOffset, dragScrimOpacity, shouldDismiss } from './sheetDrag';
 
@@ -74,7 +75,7 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
       supportedOrientations={['portrait', 'landscape']}
     >
       {/* A Modal is its own window on Android: gestures inside it need their own root. */}
-      <GestureHandlerRootView style={styles.fill}>
+      <GestureHandlerRootView style={styles.fill} {...tapOutsideDismisses}>
         <KeyboardAvoidingView behavior="padding" style={styles.stage}>
           {/* Behind the whole sheet, so the strip a drag uncovers stays dimmed. */}
           <Animated.View style={[StyleSheet.absoluteFill, scrimStyle]}>

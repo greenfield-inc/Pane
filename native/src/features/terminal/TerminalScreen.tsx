@@ -18,8 +18,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
-import { BesideColumn, KeepsSidebar, useClearOfColumn, useSidebarInset } from '@/features/layout/BesideColumn';
-import { ClockGlass } from '@/features/layout/ClockGlass';
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { useDuo } from '@/features/duo/duoStore';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
@@ -460,12 +459,12 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       { id: 'dictation', title: 'Dictation options', ios: 'mic' as const, android: 'mic' as const, onPress: () => terminalActions.current?.dictationOptions() },
     ] : []),
   ];
-  // On the folded iPhone Duo a Pane keeps the sidebar for its controls; a Session runs under the column, its buttons float over it.
+  // On the folded iPhone Duo a Pane and a Session keep the sidebar for their controls.
   const sidebar = useSidebarInset();
 
   return (
     <ColumnActive value={focused}>
-    <KeepsSidebar keeps={!phoneSession}>
+    <KeepsSidebar>
     <ShareDestination value={session?.session.id ?? paneId}>
     <AnsweringProvider>
     <SessionApprovalMentions sessionId={session?.session.id}>
@@ -474,7 +473,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       onLayout={({ nativeEvent: { layout } }) => setContentWidth(layout.width)}
       enabled={avoidsKeyboard}
       // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
-      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), phoneSession ? null : sidebar]}
+      style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), sidebar]}
     >
       {/* A terminal drawn at another screen's size pans sideways, so swipe-back there starts from the left edge only. */}
       <Stack.Screen options={{ fullScreenGestureEnabled: !(terminalPans && terminalActive) }} />
@@ -588,7 +587,6 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       </View>
       {/* The box sits on the bottom safe area (HIG: controls stay out of it), or a hair above the keyboard. */}
       <BottomGap />
-      {phoneSession ? <ClockGlass /> : null}
     </KeyboardAvoider>
     </SessionApprovalMentions>
     </AnsweringProvider>
@@ -919,13 +917,11 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     onOpenShortcuts();
     setShowShortcuts(true);
   };
-  // In a Session on the folded Duo the terminal and its box stop at the status column; the background runs under it.
-  const clear = useClearOfColumn();
 
   return (
     <>
       <View
-        style={[styles.fill, { backgroundColor: theme.terminal.background, paddingRight: clear }]}
+        style={[styles.fill, { backgroundColor: theme.terminal.background }]}
         onLayout={({ nativeEvent: { layout } }) => {
           // A fold or a turn: this layout lands before the page refits, so the cover goes up first.
           if (terminalWidth.current > 0 && layout.width !== terminalWidth.current) terminal.coverRefit();
@@ -997,7 +993,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       </View>
       {readOnly ? null : <>
       {/* The composer: a platform docked under the terminal. */}
-      <View style={[styles.inputArea, { marginRight: clear, backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+      <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}

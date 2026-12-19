@@ -98,13 +98,9 @@ vi.mock('@/features/layout/ControlStrip', async () => {
 vi.mock('@/features/layout/BesideColumn', () => ({
   useSidebarInset: () => (phone.folded ? { paddingRight: 84 } : null),
   useFolded: () => phone.folded,
-  useScrolledBy: () => ({ scrolledBy: { current: 0 }, epoch: 0, onOffset: () => undefined }),
   KeepsSidebar: ({ children }: { children: ReactNode }) => children,
-  ScrollRest: ({ children }: { children: ReactNode }) => children,
   BesideColumn: ({ children }: { children: ReactNode }) => children,
-  BesideClock: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock('@/features/layout/ClockGlass', () => ({ ClockGlass: () => null }));
 vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));
 vi.mock('@/features/approvals/AnswerComposer', () => ({ AnswerComposer: () => null }));
 // The Approvals tab's guard against a tap landing on a row that just moved, and its frame for Undo.

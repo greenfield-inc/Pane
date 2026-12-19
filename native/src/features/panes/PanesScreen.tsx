@@ -13,6 +13,7 @@ import { FocusListContext } from '@/features/controller/focusContext';
 import { useFocusList } from '@/features/controller/useFocusList';
 import { ActivityRow, BoardHeader, BoardSkeleton, Card, GroupRow } from '@/features/home/BoardRows';
 import { SearchField } from '@/features/home/SearchField';
+import { useSidebarInset } from '@/features/layout/BesideColumn';
 import { pinnedPanes, PINNED_PREVIEW } from '@/features/home/statusBoard';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
@@ -217,6 +218,7 @@ export function PanesScreen() {
     </View>
   );
 
+  const inset = useSidebarInset();
   const listRef = useRef<LegendListRef>(null);
   const focusList = useFocusList(listRef);
   const [initialScroll] = useState(() => takeScroll(SCROLL_KEY));
@@ -254,7 +256,7 @@ export function PanesScreen() {
   );
 
   return (
-    <View style={[styles.fill, { backgroundColor: theme.colors.grouped }]}>
+    <View style={[styles.fill, { backgroundColor: theme.colors.grouped }, inset]}>
       <Stack.Screen
         options={{
           headerRight: canCreate ? () => (
