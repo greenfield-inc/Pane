@@ -463,7 +463,7 @@ export function BrowserStreamView({ client, panelId, stream, hostName, phone = f
       </div>
       {signIn && signIn.url !== signInDismissed && (
         <div role="status" className="absolute inset-x-0 top-0 flex items-center gap-1.5 border-b border-border-primary bg-bg-primary px-2 py-1 text-xs text-text-secondary" onPointerDown={event => event.stopPropagation()} data-testid="browser-stream-sign-in">
-          <SignInLine site={signIn.site} onOpen={() => { setSignInDismissed(signIn.url); openOutside(signIn.url); }} />
+          <SignInLine signIn={signIn} onOpen={() => { setSignInDismissed(signIn.url); openOutside(signIn.url); }} />
         </div>
       )}
       {stop && stop !== 'older' && (

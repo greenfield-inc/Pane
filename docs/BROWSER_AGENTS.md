@@ -407,7 +407,11 @@ These apply to every browser tab, whoever drives it.
   came in a popup or straight away, or Google's sign-in page when it came partway through one.
   A sign-in popup that reaches a refusal closes, and its opener's tab says so. The line shows once
   per page: dismissed or used, it stays away until the page loads again.
-  When a site's passkey prompt doesn't appear in a tab, use **Open in your browser**.
+- **Passkeys.** Pane's browser can't reach passkeys in 1Password, iCloud Keychain or a phone. A
+  page's passkey prompt fails after about a second, as if you had closed it, so the site offers its
+  other ways to sign in, and the tab says so with **Open this page in your browser**. A site that
+  accepts only a USB security key for your account still gets it, if the key needs no PIN; adding
+  a new key or passkey needs your own browser.
 - **Sign-in popups.** A popup a page opens to sign in (`window.open` with a size, as
   "Sign in with GitHub" does) opens as a window on the computer that runs the tab. When nobody
   would see that window (another screen watches the tab, or the host has no window), it opens

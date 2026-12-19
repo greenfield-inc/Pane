@@ -1,4 +1,4 @@
-import type { BrowserLoginUse } from './browser';
+import type { BrowserLoginUse, StoppedSignIn } from './browser';
 import type { DeviceDriver } from './devices';
 import type { BrowserPageSize } from './panels';
 import type { ZoomStep } from '../utils/zoomSteps';
@@ -84,7 +84,7 @@ export interface BrowserTabView {
   page?: string;
   /** The host's name, for "on studio-mac". */
   host: string;
-  /** The tab stopped a sign-in that refuses to run inside apps: the screen offers `url` in its own browser. */
-  signIn?: { site: string; url: string };
+  /** The sign-in the tab stopped: the screen offers its `url` in its own browser. */
+  signIn?: StoppedSignIn;
   stopped?: BrowserStop;
 }
