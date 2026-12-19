@@ -10,7 +10,8 @@ import { GROUP_EMOJI, GROUP_GLYPHS, shownGroupColor } from './groupIcons';
 const TABS = ['Icons', 'Emoji', 'Upload'] as const;
 const COLUMNS = 9;
 const CELL = 'flex h-[34px] w-full items-center justify-center rounded-md hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive';
-const EMOJI = /^\p{Extended_Pictographic}/u;
+/** One whole emoji: its skin tone, and any others joined to it (👩🏽‍💻). */
+const EMOJI = /^\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*)*/u;
 
 /** Picks a group's icon and colour. Each choice applies at once and the picker stays open. */
 export function IconPicker({ group, anchor, side, onChange, onClose }: {
@@ -68,7 +69,7 @@ export function IconPicker({ group, anchor, side, onChange, onClose }: {
   const color = shownGroupColor(group.color, light);
   const glyphs = SESSION_GROUP_GLYPHS.filter(name => name.replace(/-/g, ' ').includes(query));
   // An emoji typed or pasted into the filter is offered itself.
-  const typed = EMOJI.test(filter.trim()) ? [...new Intl.Segmenter().segment(filter.trim())][0].segment : null;
+  const typed = EMOJI.exec(filter.trim())?.[0];
   const emoji = typed ? [[typed, typed] as const] : GROUP_EMOJI.filter(([, words]) => words.includes(query));
 
   const chooseFile = (file: File | undefined) => {
