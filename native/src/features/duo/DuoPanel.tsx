@@ -58,6 +58,39 @@ export function DuoPanel({ item, front }: { item: DuoItem; front: boolean }) {
   );
 }
 
+/**
+ * The head of a tab open on the right of the one on the left, in the same look: X closes the right
+ * side, then the tab's name, and a pill with Swap sides and Full screen (or Back to the split view).
+ * `inset` leaves room at the left for the sidebar button, when the right side fills the window.
+ */
+export function DuoTabHead({ title, icon, expanded, inset, onClose, onSwap, onToggleFull }: {
+  title: string;
+  icon: { ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeof Icon>[0]['android'] };
+  expanded: boolean;
+  inset: number;
+  onClose: () => void;
+  onSwap: () => void;
+  onToggleFull: () => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View testID="duo-tab-head" style={[styles.head, styles.tabHead, { paddingLeft: 12 + inset }]}>
+      <Pressable testID="duo-tab-close" accessibilityRole="button" accessibilityLabel="Close the right side" onPress={onClose} hitSlop={4}
+        style={({ pressed }) => [styles.x, { backgroundColor: colors.card, borderColor: colors.border, shadowColor: colors.shadow, opacity: pressedOpacity(pressed) }]}>
+        <Icon ios="xmark" android="close" size={17} color={colors.text} />
+      </Pressable>
+      <Icon {...icon} size={16} color={colors.textSecondary} />
+      <Text testID="duo-tab-title" variant="headline" numberOfLines={1} accessibilityRole="header" style={styles.title}>{title}</Text>
+      <View style={[styles.pill, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <PillButton testID="duo-tab-swap" label="Swap sides" ios="arrow.left.arrow.right" android="swap_horiz" onPress={onSwap} />
+        {expanded
+          ? <PillButton testID="duo-tab-full" label="Back to the split view" ios="arrow.down.right.and.arrow.up.left" android="close_fullscreen" onPress={onToggleFull} />
+          : <PillButton testID="duo-tab-full" label="Full screen" ios="arrow.up.left.and.arrow.down.right" android="open_in_full" onPress={onToggleFull} />}
+      </View>
+    </View>
+  );
+}
+
 /** The viewer's own screen, with Share, Open on the computer and Ask about it. */
 function openInViewer(item: Exclude<DuoItem, { kind: 'approval' }>) {
   const source = item.kind === 'ref' ? { notifyId: item.notifyId } : item.source;
@@ -190,6 +223,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1, minWidth: 0, minHeight: 0 },
   head: { height: 44, marginTop: 14, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12 },
   title: { flex: 1, minWidth: 0 },
+  tabHead: { marginTop: 8, marginBottom: 6 },
   x: { width: 40, height: 40, borderRadius: 20, marginRight: 4, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth * 2, shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
   backText: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingRight: 8 },
   pill: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 2, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth * 2 },

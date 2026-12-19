@@ -36,6 +36,19 @@ export function duoOpensFile(source: FilesSource, file: string): boolean {
   return true;
 }
 
+/** Each Pane's split on the Duo while the app runs: coming back to a Session reopens it. */
+const keptSplits = new Map<string, { left: string; right: string }>();
+
+/** Keeps a Pane's split (its left and right tabs), or forgets it with null. */
+export function keepDuoSplit(paneId: string, split: { left: string; right: string } | null): void {
+  if (split) keptSplits.set(paneId, split);
+  else keptSplits.delete(paneId);
+}
+
+export function keptDuoSplit(paneId: string): { left: string; right: string } | undefined {
+  return keptSplits.get(paneId);
+}
+
 /** Going to another Session, list or screen closes what is open beside the chat. */
 export function duoLeave(): void {
   const duo = useDuo.getState();
