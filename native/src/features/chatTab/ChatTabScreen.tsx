@@ -45,7 +45,7 @@ import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from '.
 import { chatBody } from './chatBody';
 import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
-import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments, returnedImages, sendingMessage } from './chatThread';
+import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments, sendingMessage } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
 import { MessageTextSheet } from './MessageTextSheet';
 import { isLateCorrection, messageOnItsWay, sendingPrompt, stillQueued } from './chatComposer';
@@ -267,7 +267,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   }, [runtime, viewer, pending, unconfirmed]);
   // Its photos go back with it, and leave once the computer turns out to have them.
   useEffect(() => {
-    const images = returned ? returnedImages(returned) : [];
+    const images = returned ? chatDrafts.returnedPhotos(viewer) : [];
     const { composer } = runtime.thread;
     for (const image of images) void composer.addAttachment(image).catch(() => undefined);
     return () => {
@@ -276,7 +276,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         if (at >= 0) void composer.getAttachmentByIndex(at).remove();
       }
     };
-  }, [runtime, returned]);
+  }, [runtime, viewer, returned]);
   const box = useRef<TextInput>(null);
   const [focusBox, setFocusBox] = useState(false);
   const inView = use(ColumnActive);
@@ -500,7 +500,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           model={labels.model} effort={labels.effort}
           riskyMode={riskyMode} canConfigure={!!view?.controls.length} settings
           marks={marksOf(snapshot.draft)} caret={caret}
-          onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))}
+          onDraft={draftChanged} onCaret={caretMoved} onAttach={() => void attach()} onRemoveImage={id => chatDrafts.photoRemoved(viewer, id)} onSettings={() => setSettings(true)} onStop={() => void act(() => chat.cancel(panelId))}
           onSubmit={() => runtime.thread.composer.send()}
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>

@@ -1,4 +1,4 @@
-import { AttachmentPrimitive, ComposerPrimitive, useAuiState } from '@assistant-ui/react-native';
+import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react-native';
 import { useState, type ReactNode, type RefObject } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextInput } from 'react-native';
 
@@ -18,15 +18,17 @@ import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
 
 /** One attached image in the composer, in assistant-ui's attachment scope. */
-function ChatAttachment() {
+function ChatAttachment({ onRemove }: { onRemove: (id: string) => void }) {
   const theme = useTheme();
+  const aui = useAui();
+  const id = useAuiState(state => state.attachment.id);
   const preview = useAuiState(state => attachmentPreview(state.attachment));
   const number = useAuiState(state => state.composer.attachments.findIndex(attachment => attachment.id === state.attachment.id)) + 1;
   return <AttachmentPrimitive.Root style={styles.thumb}>
     <Image accessibilityLabel={`Attached image ${number}`} source={preview ? { uri: preview } : undefined} style={[styles.thumbImage, { backgroundColor: theme.chat.muted }]} />
-    <AttachmentPrimitive.Remove testID="chat-image-remove" accessibilityLabel={`Remove image ${number}`} style={styles.thumbRemove}>
+    <Pressable testID="chat-image-remove" accessibilityRole="button" accessibilityLabel={`Remove image ${number}`} style={styles.thumbRemove} onPress={() => { onRemove(id); void aui.attachment.remove(); }}>
       <View style={[styles.thumbBadge, { backgroundColor: theme.chat.primary }]}><Icon ios="xmark" android="close" size={10} color={theme.chat.onPrimary} /></View>
-    </AttachmentPrimitive.Remove>
+    </Pressable>
   </AttachmentPrimitive.Root>;
 }
 
@@ -77,6 +79,8 @@ export interface ChatTabComposerProps {
   onDraft: (text: string) => void;
   onCaret: (start: number, end: number) => void;
   onAttach: () => void;
+  /** The person took an attached image out of the box. */
+  onRemoveImage: (id: string) => void;
   onSettings: () => void;
   onStop: () => void;
   /** Sends the draft: Return on a hardware keyboard, when the person's setting allows it. */
@@ -96,7 +100,7 @@ export interface ChatTabComposerProps {
  * Its last button is the one thing Return would do: Send, Stop while the agent works on an empty
  * box, or Queue once there is something to queue. During a dictation it sends the words with the box.
  */
-export function ChatTabComposer({ box, agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
+export function ChatTabComposer({ box, agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onRemoveImage, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
   const theme = useTheme();
   const empty = useAuiState(state => state.composer.isEmpty);
   const attached = useAuiState(state => state.composer.attachments.length > 0);
@@ -126,7 +130,7 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
     : marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined;
   return <ComposerPrimitive.Root style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>
-      <ComposerPrimitive.Attachments>{() => <ChatAttachment />}</ComposerPrimitive.Attachments>
+      <ComposerPrimitive.Attachments>{() => <ChatAttachment onRemove={onRemoveImage} />}</ComposerPrimitive.Attachments>
     </ScrollView>}
     {/* The library hands every prop to its TextInput, `ref` too, though its type leaves that out. */}
     <ComposerPrimitive.Input {...{ ref: box }} {...autocorrect} {...keyboard.inputProps} autoCapitalize="sentences" testID="chat-input"

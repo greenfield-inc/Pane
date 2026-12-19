@@ -4,6 +4,8 @@ import type { ChatTabClient, ChatTabSend } from '@shared/types/chatTab';
 
 import { hostIdHash } from '@/auth/hostIdHash';
 
+import { returnedImages } from './chatThread';
+
 /** The longest a change waits to be saved while typing goes on. */
 const SAVE_MS = 200;
 /** A pasted novel is written less often. */
@@ -51,6 +53,8 @@ interface KeptChat {
   unsent?: SavedSend;
   /** The send whose text and photos went back into the box, unconfirmed or refused. */
   returned?: ChatTabSend;
+  /** The returned photos the person took out of the box, by attachment ID. */
+  removed: Set<string>;
 }
 
 /** A returned message goes above what was typed after it left. */
@@ -99,7 +103,7 @@ export class ChatDrafts {
   }
 
   private restore(viewer: ChatTabViewer, host: string, panelId: string): void {
-    const chat: KeptChat = { host, panelId, save: 0, slot: 1, text: '' };
+    const chat: KeptChat = { host, panelId, save: 0, slot: 1, text: '', removed: new Set() };
     this.chats.set(viewer, chat);
     const slots = [0, 1] as const;
     for (const slot of slots) {
@@ -184,7 +188,7 @@ export class ChatDrafts {
     this.save(viewer);
   }
 
-  /** Puts an unconfirmed or refused send's text back in the box, once. Its photos follow from `returned`. */
+  /** Puts an unconfirmed or refused send's text back in the box, once. Its photos follow from `returnedPhotos`. */
   giveBack(viewer: ChatTabViewer, request: ChatTabSend): void {
     const chat = this.chats.get(viewer);
     if (!chat || chat.returned === request) return;
@@ -192,8 +196,17 @@ export class ChatDrafts {
     viewer.setDraft(withReturned(request.text, viewer.snapshot().draft));
   }
 
-  /** The send whose photos belong in the box beside its text. */
+  /** The send whose text and photos went back in the box. */
   returned(viewer: ChatTabViewer): ChatTabSend | undefined { return this.chats.get(viewer)?.returned; }
+
+  /** The returned photos that belong in the box: those the person has not removed. */
+  returnedPhotos(viewer: ChatTabViewer): ReturnType<typeof returnedImages> {
+    const chat = this.chats.get(viewer);
+    return chat?.returned ? returnedImages(chat.returned).filter(({ id }) => !chat.removed.has(id)) : [];
+  }
+
+  /** The person removed a photo from the box: a returned one stays out when the chat is opened again. */
+  photoRemoved(viewer: ChatTabViewer, id: string): void { this.chats.get(viewer)?.removed.add(id); }
 
   /** The computer has the message: a copy given back leaves the box, and anything typed since stays. */
   private arrived(viewer: ChatTabViewer, request: ChatTabSend): void {
