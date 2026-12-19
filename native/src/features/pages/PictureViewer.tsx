@@ -10,7 +10,7 @@ import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 import { useDaemon } from '@/daemon';
 import { useMachineQuery } from '@/daemon/machines';
 import { ZoomableImage } from '@/features/files/ZoomableImage';
-import { viewerColors } from '@/theme';
+import { viewerColors, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import type { PagePicture } from './pagePictures';
@@ -106,11 +106,14 @@ function Picture({ picture, source, onZoomed, onClose }: { picture: PagePicture;
   );
 }
 
+/** Dark behind the white controls, which can sit over a light picture. */
+const BACKING = withAlpha(viewerColors.background, 0.65);
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: viewerColors.background },
   bar: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 10 },
-  close: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: viewerColors.fill },
-  count: { height: 30, borderRadius: 15, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: viewerColors.fill },
-  note: { position: 'absolute', alignSelf: 'center', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4, backgroundColor: viewerColors.fill },
+  close: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: BACKING },
+  count: { height: 30, borderRadius: 15, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: BACKING },
+  note: { position: 'absolute', alignSelf: 'center', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4, backgroundColor: BACKING },
   text: { color: viewerColors.text },
 });
