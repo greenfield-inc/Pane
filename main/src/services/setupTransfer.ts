@@ -456,7 +456,7 @@ const sectionSchemas = {
     defaultSessionProfile: stringField,
     defaultSessionInstructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
     defaultSessionPinned: booleanField,
-    defaultPermissionMode: boundary.optional(boundary.enumeration('approve', 'ignore')),
+    defaultPermissionMode: boundary.optional(boundary.enumeration('approve', 'ignore', 'auto')),
     defaultModel: stringField,
   }),
   customCommands: boundary.array(boundary.object({

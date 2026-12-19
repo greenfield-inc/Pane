@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, '\'').replace(/\s+/g, ' ');
 
-function render(config: AppConfig): string {
+function markup(config: AppConfig): string {
   const persistence: SettingsPersistence = {
     config,
     isLoading: false,
@@ -21,8 +21,10 @@ function render(config: AppConfig): string {
     preferencesLoading: false,
     savePreference: () => Promise.resolve(true),
   };
-  return text(renderToStaticMarkup(<AIAgentsSettings persistence={persistence} onDirtyChange={() => undefined} />));
+  return renderToStaticMarkup(<AIAgentsSettings persistence={persistence} onDirtyChange={() => undefined} />);
 }
+
+const render = (config: AppConfig): string => text(markup(config));
 
 describe('Save Agent Farm telemetry on this computer', () => {
   // Profiles off (T-63): AI & Agents is as on main, with no telemetry switch.
@@ -42,5 +44,20 @@ describe('Save Agent Farm telemetry on this computer', () => {
     expect(page).toContain('Off by default');
     expect(page).toMatch(/AGENT_FARM_TELEMETRY.*overrides this switch/);
     expect(page).toMatch(/remove it .*to let this switch decide/);
+  });
+});
+
+describe('Claude permission mode', () => {
+  const selected = (config: AppConfig) => {
+    const html = markup(config);
+    const group = /role="radiogroup" aria-label="Claude permission mode"[^]*?<\/div>/.exec(html)?.[0] ?? '';
+    return /aria-checked="true"[^>]*>([^<]+)</.exec(group)?.[1];
+  };
+
+  it('offers Skip prompts and Auto mode, with Skip prompts the default', () => {
+    expect(render({})).toContain('Claude permission mode');
+    expect(selected({})).toBe('Skip prompts');
+    expect(selected({ defaultPermissionMode: 'ignore' })).toBe('Skip prompts');
+    expect(selected({ defaultPermissionMode: 'auto' })).toBe('Auto mode');
   });
 });

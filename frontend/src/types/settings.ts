@@ -86,6 +86,7 @@ export type SettingsSettingId =
   | 'agent-context'
   | 'session-defaults'
   | 'snooze-morning'
+  | 'claude-permission-mode'
   | 'claude-executable'
   | 'session-import'
   | 'commit-footer'
