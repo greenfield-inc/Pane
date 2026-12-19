@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { back, backTarget, closeTabBeside, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, openTabBeside, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
+import { back, backTarget, closeTabBeside, dismissApproval, DUO_START, exitSession, isSplit, leave, openApproval, openFile, openRef, openTabBeside, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
 
 const chain = (state: DuoState, ...steps: ((state: DuoState) => DuoState)[]) => steps.reduce((current, step) => step(current), state);
 const answer = (state: DuoState) => openApproval(state, 'a1');
@@ -132,6 +132,26 @@ describe('a tab open beside the left one', () => {
     expect(afterApproval.tabBeside).toBe(true);
     expect(sideShown(afterApproval)).toBe(false);
     expect(sideShown(closeTabBeside(afterApproval))).toBe(true);
+  });
+
+  it('takes the place of a file open over the right side', () => {
+    const open = chain(DUO_START, openTabBeside, state => openFile(state, { sessionId: 's1' }, 'f1'), openTabBeside);
+    expect(open.item).toBeNull();
+    expect(open.tabBeside).toBe(true);
+    expect(sideShown(open)).toBe(false);
+  });
+
+  it('leaving the Session for another screen brings back the sidebar it hid', () => {
+    const away = chain(DUO_START, openTabBeside, toggleSide, exitSession);
+    expect(away.tabBeside).toBe(false);
+    expect(away.peek).toBe(false);
+    expect(sideShown(away)).toBe(true);
+  });
+
+  it('a view picked on the rail inside the Session keeps the split', () => {
+    const picked = chain(DUO_START, openTabBeside, leave);
+    expect(picked.tabBeside).toBe(true);
+    expect(sideShown(picked)).toBe(false);
   });
 
   it('takes the place of an approval open beside the chat', () => {
