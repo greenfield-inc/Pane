@@ -8,17 +8,18 @@ import { Icon, Text } from '@/ui';
 
 import { sessionClock } from './sessionGroups';
 
-/** The clock beside a Session's time: when its next message goes out, or its agent checks back. */
-export function SessionClock({ session, now }: { session: Pick<OrchestrationSessionRecord, 'id' | 'later' | 'checkBack'>; now: number }) {
+/** The clock beside a Session's time: when its next message goes out or its agent checks back; a bolt for a trigger. */
+export function SessionClock({ session, now }: { session: Pick<OrchestrationSessionRecord, 'id' | 'later' | 'triggers' | 'checkBack'>; now: number }) {
   const theme = useTheme();
   const mark = sessionClock(session, now);
   if (!mark) return null;
-  const when = sessionWhenShort(mark.at, now);
-  const what = mark.kind === 'later' ? `Sends a message ${when}` : `Claude checks back ${when}`;
+  const when = mark.failed ? 'Didn’t run' : sessionWhenShort(mark.at, now);
+  const what = mark.failed ? 'Trigger didn’t run' : mark.kind === 'later' ? `Sends a message ${when}` : mark.kind === 'trigger' ? `Trigger runs ${when}` : `Claude checks back ${when}`;
+  const trigger = mark.kind === 'trigger';
   return (
     <View testID={`session-clock-${session.id}`} accessible accessibilityLabel={mark.text ? `${what}: ${mark.text}` : what} style={styles.clock}>
-      <Icon ios="alarm" android="alarm" size={11} color={theme.colors.textMuted} />
-      <Text variant="rowDetail" tone="muted" maxScale={1.5} numberOfLines={1}>{when}</Text>
+      <Icon ios={trigger ? 'bolt' : 'alarm'} android={trigger ? 'bolt' : 'alarm'} size={11} color={mark.failed ? theme.colors.warning : theme.colors.textMuted} />
+      <Text variant="rowDetail" tone={mark.failed ? 'warning' : 'muted'} maxScale={1.5} numberOfLines={1}>{when}</Text>
     </View>
   );
 }

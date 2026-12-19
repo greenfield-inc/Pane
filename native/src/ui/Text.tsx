@@ -5,13 +5,14 @@ import { typography } from '@/theme/tokens';
 
 import { SelectableText, useInsideSelectableText } from './SelectableText';
 
-type TextTone = 'primary' | 'secondary' | 'muted' | 'accent' | 'danger' | 'onAccent';
+type TextTone = 'primary' | 'secondary' | 'muted' | 'accent' | 'warning' | 'danger' | 'onAccent';
 
 const toneColor: Record<TextTone, keyof ThemeColors> = {
   primary: 'text',
   secondary: 'textSecondary',
   muted: 'textMuted',
   accent: 'accentText',
+  warning: 'warning',
   danger: 'danger',
   onAccent: 'onAccent',
 };

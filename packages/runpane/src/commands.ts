@@ -277,7 +277,7 @@ export interface ParsedArgs {
   snoozeUntil?: string;
   /** `runpane groups <verb>`: the words after the verb (the group, then Sessions). */
   groupArgs?: string[];
-  /** sessions send-later and groups' own options, as typed. */
+  /** sessions send-later's, triggers' and groups' own options, as typed. */
   groupFlags?: {
     at?: string;
     description?: string;
@@ -286,6 +286,9 @@ export interface ParsedArgs {
     instructionsFile?: string;
     before?: string;
     position?: string;
+    compactMessage?: string;
+    trigger?: string;
+    compact?: boolean;
     instructions?: boolean;
   };
   /** todos snooze `--remind-me`: a reminder card for the person instead of waking the agents. */
@@ -360,9 +363,10 @@ const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolea
 /** Autopilot's commands that take a waiting item's id as their first word. */
 const AUTOPILOT_ITEM_COMMANDS = new Set(['autopilot answer', 'autopilot close', 'autopilot rewrite']);
 /** sessions send-later's and groups' value options, and where each is kept. */
-const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position'>([
+const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger'>([
   ['--at', 'at'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
   ['--instructions-file', 'instructionsFile'], ['--before', 'before'], ['--position', 'position'],
+  ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'],
 ]);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
@@ -411,6 +415,9 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--person-said', ['todos done']],
   ['--until', ['todos snooze', 'sessions snooze']],
   ['--at', ['sessions send-later']],
+  ['--compact', ['sessions add-trigger']],
+  ['--compact-message', ['sessions add-trigger']],
+  ['--trigger', ['sessions remove-trigger']],
   ['--description', ['groups create', 'groups edit']],
   ['--icon', ['groups create', 'groups edit']],
   ['--color', ['groups create', 'groups edit']],
@@ -1190,6 +1197,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--note-only') {
     parsed.handoffNoteOnly = true;
+    return;
+  }
+  if (flag === '--compact') {
+    (parsed.groupFlags ??= {}).compact = true;
     return;
   }
   if (flag === '--paused') {

@@ -1200,6 +1200,8 @@
         "sessions snooze",
         "sessions wake",
         "sessions send-later",
+        "sessions add-trigger",
+        "sessions remove-trigger",
         "groups",
         "groups list",
         "groups show",
@@ -1773,6 +1775,12 @@
           "$ref": "#/$defs/helpLines"
         },
         "sessions send-later": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions add-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions remove-trigger": {
           "$ref": "#/$defs/helpLines"
         },
         "groups": {

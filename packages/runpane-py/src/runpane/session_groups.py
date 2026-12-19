@@ -1,4 +1,4 @@
-"""`runpane sessions snooze|wake|send-later` and `runpane groups ...`, like the npm CLI's sessionGroups.ts, line for line."""
+"""`runpane sessions snooze|wake|send-later|add-trigger|remove-trigger` and `runpane groups ...`, like the npm CLI's sessionGroups.ts, line for line."""
 from __future__ import annotations
 
 import base64
@@ -42,6 +42,15 @@ def run_session_timer(parsed: Any) -> int:
         if not (parsed.message or "").strip():
             raise RunpaneError("ERR_RUNPANE_MESSAGE_REQUIRED", "runpane sessions send-later needs --message. Nothing was scheduled.", 'Pass --message "<text>" with --at.')
         request.update({"when": parsed.group_flags["at"], "zone": cli_time_zone(), "message": parsed.message})
+    elif verb == "add-trigger":
+        for flag, value in (("--name", parsed.name), ("--cron", parsed.cron), ("--message", parsed.message)):
+            if not (value or "").strip():
+                raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", f"runpane sessions add-trigger needs {flag}. Nothing was added.", 'Pass --name <name>, --cron "0 9 * * 1-5" and --message "<text>".')
+        request.update({"name": parsed.name, "cron": parsed.cron, "message": parsed.message, "compact": parsed.group_flags.get("compact"), "compactMessage": parsed.group_flags.get("compactMessage")})
+    elif verb == "remove-trigger":
+        if not (parsed.group_flags.get("trigger") or "").strip():
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions remove-trigger needs --trigger. Nothing was deleted.", "Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.")
+        request["trigger"] = parsed.group_flags["trigger"]
     request = {key: value for key, value in request.items() if value is not None}
     result = invoke_daemon(f"runpane:sessions:{verb}", [request], parsed.pane_dir)
     if parsed.json:
