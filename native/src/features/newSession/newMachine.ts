@@ -14,8 +14,8 @@ export function creatable(machines: readonly Machine[]): Machine[] {
 
 /**
  * Where New starts: the machine a link names, else the one it last created on, else the machine the
- * phone is on. A repository's own + and a Session's New Pane name something on the machine the phone
- * is on (`here`), so they start there.
+ * phone is on. A repository's own +, a Session's New Pane and a Session Group's New Session name
+ * something on the machine the phone is on (`here`), so they start there.
  */
 export function startMachine(machines: readonly Machine[], { named, last, here }: { named?: string; last: string | null; here: boolean }): string | undefined {
   const usable = creatable(machines);
