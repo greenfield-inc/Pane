@@ -23,16 +23,16 @@ export function failPasskeysFast(onFailed: () => void): void {
   });
   /** A passkey request that would open a prompt. Autofill's (`conditional`) is meant to wait, without one. */
   const prompts = (options?: { publicKey?: object; mediation?: string }) => Boolean(options?.publicKey) && options?.mediation !== 'conditional';
-  /** Every credential the site accepts is on a USB security key, which works without a prompt of ours. */
-  const usbOnly = (options?: CredentialRequestOptions) => {
+  /** Every credential the site accepts is on a USB security key (many have NFC too), which works without a prompt of ours. */
+  const onUsbKey = (options?: CredentialRequestOptions) => {
     const allowed = [...options?.publicKey?.allowCredentials ?? []];
-    return allowed.length > 0 && allowed.every(({ transports }) => transports?.length === 1 && transports[0] === 'usb');
+    return allowed.length > 0 && allowed.every(({ transports }) => transports?.includes('usb') && !transports.includes('internal') && !transports.includes('hybrid'));
   };
 
   const container = CredentialsContainer.prototype;
   const { get, create } = container;
   container.get = function (options) {
-    return prompts(options) && !usbOnly(options) ? fail(options?.signal) : get.call(this, options);
+    return prompts(options) && !onUsbKey(options) ? fail(options?.signal) : get.call(this, options);
   };
   container.create = function (options) {
     return prompts(options) ? fail(options?.signal) : create.call(this, options);

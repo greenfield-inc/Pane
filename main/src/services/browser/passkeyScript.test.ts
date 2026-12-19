@@ -38,7 +38,8 @@ describe('failPasskeysFast', () => {
 
   it.each([
     ['autofill, which waits without a prompt', { ...passkey, mediation: 'conditional' }],
-    ['a USB security key only', usb(['usb'])],
+    ['a USB security key', usb(['usb'])],
+    ['a USB security key that also has NFC', usb(['nfc', 'usb'])],
     ['a password', { password: true }],
   ])('leaves %s to the browser', async (_what, options) => {
     const { native, onFailed, credentials } = page();
@@ -48,7 +49,7 @@ describe('failPasskeysFast', () => {
     expect(onFailed).not.toHaveBeenCalled();
   });
 
-  it.each([[['usb', 'hybrid']], [undefined], [[]]])('fails when a credential may be elsewhere (%s)', async (transports) => {
+  it.each([[['usb', 'hybrid']], [['usb', 'internal']], [['nfc']], [undefined], [[]]])('fails when a credential may be elsewhere (%s)', async (transports) => {
     const { native, credentials } = page();
     const failed = expect(credentials.get(usb(transports))).rejects.toMatchObject({ name: 'NotAllowedError' });
     await vi.advanceTimersByTimeAsync(1_100);
