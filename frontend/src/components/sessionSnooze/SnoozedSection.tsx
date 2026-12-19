@@ -4,17 +4,20 @@ import type { OrchestrationSessionSummary } from '../../../../shared/types/orche
 import { sessionWhenExact, sessionWhenShort } from '../../../../shared/utils/sessionWhen';
 import { shownHostId, useConfigStore } from '../../stores/configStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
+import { cn } from '../../utils/cn';
 import { SessionName } from '../SessionName';
 import { Tooltip } from '../ui/Tooltip';
 
 interface SnoozedSectionProps {
   sessions: OrchestrationSessionSummary[];
+  /** Profiles on: the Session rows start at their mark, with no chevron column. */
+  profiles: boolean;
   onOpen: (sessionId: string) => void;
   onContextMenu: (event: ReactMouseEvent<HTMLElement>, session: OrchestrationSessionSummary) => void;
 }
 
 /** SNOOZED n at the bottom of the chosen group: each Session with when it wakes, folded until opened. */
-export function SnoozedSection({ sessions, onOpen, onContextMenu }: SnoozedSectionProps) {
+export function SnoozedSection({ sessions, profiles, onOpen, onContextMenu }: SnoozedSectionProps) {
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -47,7 +50,7 @@ export function SnoozedSection({ sessions, onOpen, onContextMenu }: SnoozedSecti
         aria-expanded={expanded}
         aria-controls="orchestration-snoozed-list"
         onClick={() => setExpanded(value => !value)}
-        className="flex h-8 w-full items-center gap-1.5 pl-3 pr-3 text-left text-[10px] font-semibold uppercase leading-4 tracking-wider text-text-tertiary transition-colors hover:text-text-primary focus:outline-none focus-visible:text-text-primary"
+        className="flex h-8 w-full items-center gap-1.5 pl-4 pr-3 text-left text-[10px] font-semibold uppercase leading-4 tracking-wider text-text-tertiary transition-colors hover:text-text-primary focus:outline-none focus-visible:text-text-primary"
       >
         {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         <span>Snoozed</span>
@@ -68,11 +71,13 @@ export function SnoozedSection({ sessions, onOpen, onContextMenu }: SnoozedSecti
                 aria-label={`Open Session ${session.name}, snoozed until ${sessionWhenExact(until, now)}`}
                 onClick={() => onOpen(session.id)}
                 onContextMenu={event => onContextMenu(event, session)}
-                className="flex min-w-0 flex-1 items-center gap-2 rounded py-1 pl-1 pr-2 text-left focus:outline-none"
+                className={cn('flex min-w-0 flex-1 items-center gap-2 rounded py-1 pr-2 text-left focus:outline-none', profiles ? 'pl-2' : 'pl-1')}
               >
-                {/* Lines up with the Session rows above: the chevron column, then the row's mark. */}
-                <span className="w-4 flex-shrink-0" aria-hidden="true" />
-                <Moon className="h-3 w-3 flex-shrink-0 text-text-tertiary" aria-hidden="true" />
+                {/* Lines up with the Session rows above: the mark in a 16px box, or after the chevron column. */}
+                {!profiles && <span className="w-4 flex-shrink-0" aria-hidden="true" />}
+                <span className={cn('flex flex-shrink-0 justify-center', profiles && 'w-4')}>
+                  <Moon className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
+                </span>
                 <SessionName name={session.name} session={session} />
                 <span className="ml-auto flex flex-shrink-0 items-center gap-1 text-[12px] tabular-nums text-text-tertiary">
                   {hasMessage && (
