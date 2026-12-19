@@ -92,10 +92,14 @@ test('a passkey prompt fails fast in a tab, a frame and a popup, and the tab say
     await expect(page.locator(`[data-browser-page="${tab}"] webview`)).toBeVisible();
 
     // Requests Pane leaves alone wait, and bring no line.
-    for (const kind of ['conditional', 'usb']) await ask(home, kind);
-    await page.waitForTimeout(2_500);
-    for (const kind of ['conditional', 'usb']) expect.soft(await result(home, kind), kind).toBe('waiting');
-    await expect.soft(line).toHaveCount(0);
+    // Each on a fresh page: Chromium runs one native request at a time.
+    for (const kind of ['usb', 'conditional']) {
+      await goTo(home);
+      await ask(home, kind);
+      await page.waitForTimeout(2_500);
+      expect.soft(await result(home, kind), kind).toBe('waiting');
+      await expect.soft(line).toHaveCount(0);
+    }
 
     for (const kind of ['get', 'create', 'phone']) await ask(home, kind);
     await page.waitForTimeout(3_000);
@@ -107,7 +111,10 @@ test('a passkey prompt fails fast in a tab, a frame and a popup, and the tab say
       .toEqual({ hybridTransport: false, passkeyPlatformAuthenticator: false, conditionalGet: true });
 
     // The button opens the page in the default browser, which this run only writes down.
-    await evaluateInMain(app, ({ shell }) => { shell.openExternal = async (url) => { globalThis.__opened = url; }; });
+    await evaluateInMain(app, ({ ipcMain }) => {
+      ipcMain.removeHandler('openExternal');
+      ipcMain.handle('openExternal', (_event, url: string) => { globalThis.__opened = url; return { success: true }; });
+    });
     if (await line.count()) await line.getByRole('button', { name: 'Open this page in your browser' }).click();
     await expect.soft.poll(() => evaluateInMain(app, () => globalThis.__opened)).toBe(home);
     await expect.soft(line).toHaveCount(0);
