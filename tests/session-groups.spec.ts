@@ -288,16 +288,19 @@ test('coming back to a group before its save answers shows and keeps the newest 
 
 test('a save that fails after the page closes keeps the words, and the page says so', async ({ page }) => {
   const { editor, typeAtEnd, leave, comeBack, saved } = await openPlatform(page, 0);
-  await page.evaluate(() => {
+  // Every save fails until `answerAgain`, since closing the page also tries again.
+  const answerAgain = await page.evaluateHandle(() => {
     const groups = window.electronAPI.sessionGroups!;
     const { update } = groups;
-    groups.update = async () => { groups.update = update; return { success: false, error: 'The other computer did not answer.' }; };
+    groups.update = async () => ({ success: false, error: 'The other computer did not answer.' });
+    return () => { groups.update = update; };
   });
   await typeAtEnd(' three');
   await leave();
   await comeBack();
   await expect(page.getByRole('alert')).toHaveText('The other computer did not answer.');
   await expect(editor).toHaveText('One two three');
+  await answerAgain.evaluate(restore => restore());
   await typeAtEnd(' four');
   await expect.poll(saved).toBe('One two three four');
   await expect(page.getByRole('alert')).toHaveCount(0);
