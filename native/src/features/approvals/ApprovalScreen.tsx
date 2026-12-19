@@ -178,7 +178,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       </ApprovalNav>
       <ConnectionBar notice={notice} onRetry={retry} />
     </ApprovalBar>
-    <ApprovalStrip testID="approval-back" />
+    <ApprovalStrip testID="approval-back" low />
     </>
   );
   return <Workspace workspace={workspace} bar={bar} body={body} />;

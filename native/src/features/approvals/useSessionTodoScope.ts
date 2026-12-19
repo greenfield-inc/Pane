@@ -16,9 +16,14 @@ export const TODOS_SNAPSHOT = 'todos:snapshot';
  * the last list read is not used in its place.
  */
 export function useSessionTodoScope(sessionId: string): TodoApprovalScope {
+  return sessionTodoScope(useTodosRead(), sessionId);
+}
+
+/** The to-dos `useSessionTodoScope` reads a Session's from; undefined where the computer refuses them. */
+export function useTodosRead(): TodosSnapshot | undefined {
   const queryClient = useQueryClient();
   const { profile } = useDaemon();
   const todos = useInvokeQuery<TodosSnapshot>(TODOS_SNAPSHOT, [], { retry: false });
   useDaemonEvent('todos:changed', () => void queryClient.invalidateQueries({ queryKey: [profile.id, TODOS_SNAPSHOT] }));
-  return sessionTodoScope(todos.isError ? undefined : todos.data, sessionId);
+  return todos.isError ? undefined : todos.data;
 }
