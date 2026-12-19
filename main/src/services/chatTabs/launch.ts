@@ -326,11 +326,12 @@ export function sessionChatLaunch(input: SessionChatInput): { launch: ChatTabLau
   const { agent } = input;
   if (!agentConfig(agent)?.chat) return { terminalReason: `Chat tabs don't run ${agentLabel(agent)} yet.` };
   if (input.runtime === 'wsl') return { terminalReason: 'Chat tabs don\'t run in WSL.' };
-  if (!input.inChat && (input.resume || input.promoted)) return { terminalReason: 'This Session continues a terminal conversation.' };
+  const continued = !!input.resume || !!input.promoted;
+  if (continued && !input.inChat) return { terminalReason: 'This Session continues a terminal conversation.' };
   if (input.customResume && !isStandardCustomResume(input.customResume)) return { terminalReason: 'Its launch settings use a custom resume command, which only a terminal can run.' };
   const command = input.launchCommand?.trim();
-  // Switch to chat took the command's --model as the chat's own setting.
-  const converted = input.inChat ? chatLaunchForTerminal(command, agent) : undefined;
+  // The terminal it continues became this chat through Switch to chat, which took the command's --model as the chat's own setting.
+  const converted = continued ? chatLaunchForTerminal(command, agent) : undefined;
   const launch = converted ? 'launch' in converted && converted.launch : chatLaunchFromCommand(command, agent);
   return launch ? { launch } : { terminalReason: `A chat can't run its launch command the same way: ${command}.` };
 }

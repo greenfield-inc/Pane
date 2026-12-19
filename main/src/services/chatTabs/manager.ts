@@ -518,6 +518,14 @@ export class ChatTabManager {
     this.relaunchWhenFree(panelId);
   }
 
+  /**
+   * Saves the Session's own folder on its lead's chat. A chat that came from a terminal (Switch to chat)
+   * has none, and without it a profile's instructions, MCP servers and transcripts have nowhere to go.
+   */
+  setSessionFolder(panelId: string, folder: string): void {
+    this.update(panelId, current => ({ ...current, sessionFolder: folder }));
+  }
+
   /** The agent is in a reply (or a message is about to start one): a switch to another agent waits for it to end. */
   replying(panelId: string): boolean {
     const tab = this.tabs.get(panelId);
@@ -535,19 +543,17 @@ export class ChatTabManager {
    * for a new conversation to read. `transcript` is absent when nothing was said yet. Throws when only
    * part of the conversation is at hand (it hasn't been loaded since Pane started) or there is no
    * Session folder to save it in, so a switch never hands over less than the whole (review F-3).
-   * `sessionFolder`: the Session's own; a chat that came from a terminal (Switch to chat) saved none.
    */
-  exportConversation(panelId: string, sessionFolder?: string): ChatConversationExport {
+  exportConversation(panelId: string): ChatConversationExport {
     const state = this.required(panelId);
-    const folder = sessionFolder ?? state.sessionFolder;
     const messages = this.wholeConversation(panelId);
     if (!messages) {
       throw new PaneError('CHAT_TRANSCRIPT_UNAVAILABLE', 'its conversation hasn\'t been loaded since Pane started, so Pane can\'t save all of it', 'Open the Session\'s tab (press Restart if it is stopped) so its conversation loads, then switch again.');
     }
     const markdown = transcriptMarkdown(messages, this.name(state.agent));
     if (!markdown) return {};
-    if (!folder) throw new PaneError('CHAT_TRANSCRIPT_NOT_SAVED', 'the tab has no Session folder to save its conversation in', 'Start a new Session with the profile instead.');
-    return { transcript: writeTranscriptFile(folder, state.acpSessionId ?? `conversation-${Date.now()}`, markdown) };
+    if (!state.sessionFolder) throw new PaneError('CHAT_TRANSCRIPT_NOT_SAVED', 'the tab has no Session folder to save its conversation in', 'Start a new Session with the profile instead.');
+    return { transcript: writeTranscriptFile(state.sessionFolder, state.acpSessionId ?? `conversation-${Date.now()}`, markdown) };
   }
 
   /** The whole conversation; undefined when only part of it is at hand (a restart still replaying it, or not loaded since Pane started). */

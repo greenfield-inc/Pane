@@ -16,6 +16,9 @@ import type { AgentState } from '../../../shared/types/agentStatus';
 import { databaseService } from './database';
 import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
+import { AgentFarmProfiles } from './chatTabs/agentFarm';
+import { ChatTabManager } from './chatTabs/manager';
+import type { ResolvedLaunch } from './chatTabs/launch';
 import { setPaneRuntime, type PaneRuntime } from '../core/runtime';
 import type {
   OrchestrationLink,
@@ -597,7 +600,7 @@ describe('OrchestrationSessionManager', () => {
       const chatTabs = () => {
         const port = {
           ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' as const,
-          relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
+          setSessionFolder: vi.fn(), relaunch: vi.fn(), exportConversation: vi.fn((): ChatConversationExport => ({ transcript: '/sessions/s/transcripts/old.md' })), stop: vi.fn(async () => undefined), replying: vi.fn(() => false),
         };
         return port;
       };
@@ -642,7 +645,7 @@ describe('OrchestrationSessionManager', () => {
         expect(switched).toMatchObject({ effect: 'new-conversation', session: { agent: 'codex', launchCommand: '', agentProfile: { ref: 'greenfield/product-researcher' } } });
         // No Codex tab existed to say it left a conversation, so the switch itself drops the message.
         expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage).toBeUndefined();
-        expect(port.exportConversation).toHaveBeenCalledWith(created.panel.id, created.cwd);
+        expect(port.exportConversation).toHaveBeenCalledWith(created.panel.id);
         const codexPanel = panelManager.getPanel(switched.session.panelIds.codex);
         expect(codexPanel?.type).toBe('chat');
         expect(codexPanel?.state.customState).toMatchObject({
@@ -1081,7 +1084,7 @@ describe('OrchestrationSessionManager', () => {
         };
         const beginInChat = async (fixture: ReturnType<typeof createFixture>, launchCommand?: string) => {
           const created = await begin(fixture, launchCommand);
-          const chat = await panelManager.createPanel({ sessionId: created.internalSession.id, type: 'chat', title: created.panel.title, initialState: { customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: created.cwd, status: 'idle' } }, activate: false });
+          const chat = await panelManager.createPanel({ sessionId: created.internalSession.id, type: 'chat', title: created.panel.title, initialState: { customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: created.cwd, status: 'idle', orchestrationSessionId: created.session.id } }, activate: false });
           await fixture.manager.adoptAgentPanel(created.panel.id, chat.id);
           return { id: created.session.id, chat, folder: created.cwd };
         };
@@ -1096,12 +1099,53 @@ describe('OrchestrationSessionManager', () => {
           expect(port.relaunch).toHaveBeenLastCalledWith(chat.id, { launch: expect.objectContaining({ kind: 'profile', profile: 'greenfield/orchestrator' }), divider: 'Reloaded Greenfield orchestrator · conversation kept' });
         }));
 
+        // Switch to chat leaves the chat without its Session folder; the real chat tabs and profile resolver need it.
+        it('puts the profile\'s instructions in the Session folder on a switch and a reload, and keeps the MCP servers', { timeout: 30_000 }, async () => withChatTabs(async fixture => {
+          const { id, chat, folder } = await beginInChat(fixture);
+          const testing = path.join(__dirname, 'chatTabs', 'testing');
+          const spool = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-profile-folder-'));
+          temporaryDirectories.push(spool);
+          const profiles = new AgentFarmProfiles({
+            profilesOn: () => true, executable: () => undefined, adapter: async () => '/adapter.js', checkCli: async () => undefined,
+            bundled: async (args, _cwd, env) => ({ executable: process.execPath, args: [path.join(testing, 'fakeAgentFarm.mjs'), ...args], env }),
+            sessionProfile: async (target, profile, instructions) => writeSessionProfile(target, profile, instructions),
+            grantPaneMcp: () => ({ PANE_MCP_URL: 'http://127.0.0.1:1/mcp', PANE_MCP_TOKEN: 'token' }),
+          });
+          const launches: ResolvedLaunch[] = [];
+          const manager = new ChatTabManager({
+            store: { panel: panelId => panelManager.getPanel(panelId), state: panelId => decodeChatPanelState(panelManager.getPanel(panelId)?.state.customState), commit: (panelId, state) => panelManager.commitChatTab(panelId, state) },
+            spoolDirectory: spool, send: () => undefined, profilesOn: () => true,
+            launcher: { resolve: async (panel, state) => {
+              const launch = await profiles.resolve(panel, state, { PATH: process.env.PATH ?? '', SCRIPTED_AGENT_STORE: path.join(spool, 'agent') });
+              launches.push(launch);
+              return launch;
+            } },
+          });
+          fixture.manager.attachChatTabs(manager);
+          const restarted = async () => { await expect.poll(() => manager.relaunchPending(chat.id) || manager.view(chat.id).status !== 'idle', { timeout: 10_000 }).toBe(false); };
+          const instructions = () => fs.readFileSync(path.join(folder, 'AGENTS.md'), 'utf8');
+          try {
+            await switchTo(fixture, id, 'greenfield/orchestrator', 'kept');
+            await restarted();
+            expect(instructions()).toContain('Profile greenfield/orchestrator');
+            writeSessionProfile(folder, 'pane/claude', 'An older profile');
+            expect(instructions()).not.toContain('Profile greenfield/orchestrator');
+            await fixture.manager.reloadProfile({ sessionId: id });
+            await restarted();
+            expect(instructions()).toContain('Profile greenfield/orchestrator');
+            expect(launches).toHaveLength(2);
+            for (const launch of launches) expect(launch).toMatchObject({ meta: { claudeCode: { options: { strictMcpConfig: false } } }, mcpServers: [{ name: 'pane' }] });
+          } finally { await manager.stopAll(); }
+        }));
+
         it('switches its chat lead to another agent in a new chat tab', async () => withChatTabs(async fixture => {
           const port = chatTabs();
           fixture.manager.attachChatTabs(port);
           const { id, chat, folder } = await beginInChat(fixture);
           const { session } = await switchTo(fixture, id, 'greenfield/product-researcher', 'new-conversation');
-          expect(port.exportConversation).toHaveBeenCalledWith(chat.id, folder);
+          // Saved before the export, which writes the transcript there.
+          expect(port.setSessionFolder).toHaveBeenCalledWith(chat.id, folder);
+          expect(port.setSessionFolder.mock.invocationCallOrder[0]).toBeLessThan(port.exportConversation.mock.invocationCallOrder[0]);
           expect(panelManager.getPanel(session.panelIds.codex)).toMatchObject({ type: 'chat', state: { customState: { launch: { kind: 'profile', profile: 'greenfield/product-researcher' } } } });
         }));
 

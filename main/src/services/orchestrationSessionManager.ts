@@ -33,13 +33,15 @@ export interface SessionChatTabs {
   ensure(panelId: string): Promise<void>;
   isRunning(panelId: string): boolean;
   agentState(panelId: string): AgentState;
+  /** Saves the Session's folder on its chat, which a chat that came from a terminal lacks. */
+  setSessionFolder(panelId: string, folder: string): void;
   /** Reload or Switch profile: restart on a new launch once the agent's reply ends (T-63). */
   relaunch(panelId: string, request: ChatTabRelaunch): void;
   /**
    * Saves the whole conversation in the Session folder for a new conversation to read: `transcript` is
    * the file, absent when the conversation has nothing in it. Throws when it can't be saved whole.
    */
-  exportConversation(panelId: string, sessionFolder: string): ChatConversationExport;
+  exportConversation(panelId: string): ChatConversationExport;
   stop(panelId: string, reason: { message: string; next: string }): Promise<void>;
   /** The agent is in a reply. */
   replying(panelId: string): boolean;
@@ -988,13 +990,14 @@ export class OrchestrationSessionManager extends EventEmitter {
       const own = this.chatLaunch(current, true);
       if (own && 'launch' in own && own.launch.kind === 'profile' && own.launch.fromSession !== true) next.launchCommand = '';
       const launch = this.profileChatLaunch(next, outcome);
+      for (const panel of new Set([fromPanel, toPanel])) if (panel) this.chatTabs().setSessionFolder(panel.id, sessionWorkspacePath(current.id));
       const reason = agentChanging
         ? `${configuredAgent(target.agent).title} can't continue a ${configuredAgent(current.agent).title} conversation, so Pane started a new one when this Session switched to ${name}.`
         : `${configuredAgent(target.agent).title} keeps each profile's conversations apart, so Pane started a new one when this Session switched to ${name}.`;
       // The outgoing conversation is saved before anything changes; a failure, or history not at hand, refuses the switch (review F-3).
       let transcript: string | undefined;
       if (effect === 'new-conversation') {
-        try { transcript = this.chatTabs().exportConversation(fromPanel.id, sessionWorkspacePath(current.id)).transcript; }
+        try { transcript = this.chatTabs().exportConversation(fromPanel.id).transcript; }
         catch (error) {
           throw new PaneError('SESSION_PROFILE_TRANSCRIPT', `${current.name}'s conversation could not be saved for ${name} (${reasonOf(error).replace(/\.$/, '')}). ${outcome}`, error instanceof PaneError && error.next ? error.next : 'Try the switch again.');
         }
@@ -1145,6 +1148,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.trimActivity(next);
       this.store.write(replaceSession(data, next));
       const applied = this.chatTabs().replying(panel.id) ? 'after-turn' as const : 'now' as const;
+      this.chatTabs().setSessionFolder(panel.id, sessionWorkspacePath(current.id));
       this.chatTabs().relaunch(panel.id, { launch, divider });
       this.pluginHashes.set(profilePlugin(profile.ref), checked.hash);
       if (snapshot) this.snapshotChanged.delete(next.id);
