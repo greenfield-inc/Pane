@@ -11,7 +11,7 @@ import { nextLoopRun, previewLoopSchedule } from './loops/loopSchedule';
 const AWAY_MS = 2 * 60_000;
 /** How soon a busy agent is tried again. */
 const BUSY_RETRY_MS = 30_000;
-/** How soon an agent that is starting or compacting is tried again. */
+/** The gap after anything went out, and how soon an agent that is starting or compacting is tried again. */
 const SOON_RETRY_MS = 5_000;
 
 export interface SessionWithTriggers {
