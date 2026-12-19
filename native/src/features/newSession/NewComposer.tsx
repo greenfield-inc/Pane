@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -36,23 +36,24 @@ export interface NewComposerProps {
   onReceive: (content: ReceivedContent) => void;
   pinned: boolean;
   onPinned: (pinned: boolean) => void;
-  /** The model a plain agent runs; nothing for a profile, which brings its own. */
+  /** The model the Session starts on, and its effort; nothing for an agent that brings no model of its own. */
   model?: string;
-  onModel: () => void;
+  /** Tapping the model opens a list of models (drawn with a chevron); otherwise it explains. */
+  opensModel?: boolean;
+  /** Absent: the model is only shown. */
+  onModel?: () => void;
   /** The create is on its way: everything holds. */
   busy: boolean;
   /** It can't be created yet; the line above the box says why. */
   blocked: boolean;
   onSubmit: () => void;
-  /** Picks drawn in the box's second row, after +: the computer and the agent on the Duo on its side, as Claude shows its model. */
-  chips?: ReactNode;
 }
 
 /**
  * New Session's message box, in the chat composer's shape (ChatTabComposer.tsx draws that one, which
  * belongs to a running chat). An empty message is fine: the Session then waits for its first one.
  */
-export function NewComposer({ text, onText, onDictated, onDictating, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, onModel, busy, blocked, onSubmit, chips }: NewComposerProps) {
+export function NewComposer({ text, onText, onDictated, onDictating, images, onRemoveImage, readingImages, onAttach, onReceive, pinned, onPinned, model, opensModel = false, onModel, busy, blocked, onSubmit }: NewComposerProps) {
   const theme = useTheme();
   const { chat, colors } = theme;
   const autocorrect = useAutocorrectInputProps();
@@ -122,7 +123,6 @@ export function NewComposer({ text, onText, onDictated, onDictating, images, onR
               </Pressable>
             </Focusable>
           )}
-          {chips && !recording ? <View style={styles.chips}>{chips}</View> : null}
           {pinned && !recording ? (
             <View testID="new-pinned" accessible accessibilityLabel="Starts pinned" style={styles.pinned}>
               <Icon ios="pin" android="keep" size={13} color={chat.mutedForeground} />
@@ -131,8 +131,10 @@ export function NewComposer({ text, onText, onDictated, onDictating, images, onR
           ) : null}
           <View style={styles.spacer} />
           {model && !recording ? (
-            <Pressable testID="new-model" accessibilityRole="button" accessibilityLabel={`Model: ${model}`} onPress={onModel} style={styles.model}>
-              <Text variant="subhead" maxScale={1.4} numberOfLines={1} style={{ color: chat.mutedForeground }}>{model}</Text>
+            <Pressable testID="new-model" accessibilityRole={onModel ? 'button' : 'text'} accessibilityLabel={`Model: ${model}`} disabled={!onModel} onPress={onModel}
+              style={({ pressed }) => [styles.model, { opacity: onModel ? pressedOpacity(pressed) : 1 }]}>
+              <Text variant="subhead" maxScale={1.4} numberOfLines={1} style={[styles.modelText, { color: chat.mutedForeground }]}>{model}</Text>
+              {opensModel ? <Icon ios="chevron.down" android="expand_more" size={12} color={chat.mutedForeground} /> : null}
             </Pressable>
           ) : null}
           {recording
@@ -159,10 +161,10 @@ const styles = StyleSheet.create({
   input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
-  chips: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },
   pinned: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4 },
-  model: { flexShrink: 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  model: { flexShrink: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8 },
+  modelText: { flexShrink: 1 },
   target: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   send: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   thumbs: { gap: 8, paddingHorizontal: 4, paddingTop: 4 },

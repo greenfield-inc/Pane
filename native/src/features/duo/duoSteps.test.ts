@@ -51,6 +51,15 @@ describe('the Duo split (round 6 state diagram)', () => {
     expect(back(files).part).toBe('questions');
   });
 
+  it('Next approval in full screen, then back to the split view, shows the next one', () => {
+    const next = chain(DUO_START, answer, toggleFull, state => openApproval(state, 'a2'));
+    expect(next).toMatchObject({ full: true, item: { kind: 'approval', notifyId: 'a2' } });
+    expect(backTarget(next)).toBe('split');
+    const split = back(next);
+    expect(split).toMatchObject({ full: false, item: { kind: 'approval', notifyId: 'a2' } });
+    expect(back(split).item).toBeNull();
+  });
+
   it('full screen from a file is a step of its own, and ⤡ returns to the same file', () => {
     const full = chain(DUO_START, answer, file('f4'), toggleFull);
     expect(backTarget(full)).toBe('split');

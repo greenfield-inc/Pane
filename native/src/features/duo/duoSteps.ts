@@ -91,7 +91,8 @@ export function backTarget(state: DuoState): BackTarget {
 
 /**
  * Opens an approval: from the chat or a list it opens beside them; with one of its files showing,
- * it goes back to it; with another item open beside the chat, it takes that one's place.
+ * it goes back to it; with another item open beside the chat, it takes that one's place, in the steps
+ * before too (Next approval in full screen, then back to the split view, shows the new one).
  */
 export function openApproval(state: DuoState, notifyId: string): DuoState {
   const item: DuoItem = { kind: 'approval', notifyId };
@@ -99,7 +100,10 @@ export function openApproval(state: DuoState, notifyId: string): DuoState {
   const last = state.history.at(-1);
   if (state.item.kind === 'ref' && last?.item && sameItem(last.item, item)) return back(state);
   if (sameItem(state.item, item)) return { ...state, peek: false, move: null };
-  return { ...state, item, pair: false, peek: false, move: 'swap', part: 'questions' };
+  // The steps that showed the one it replaces (its split view, under full screen) show this one now.
+  const replaced = state.item;
+  const history = state.history.map(step => (sameItem(step.item, replaced) ? { ...step, item } : step));
+  return { ...state, item, history, pair: false, peek: false, move: 'swap', part: 'questions' };
 }
 
 /** A thumb button for one of an approval's parts: back to the approval (from one of its files) on that part. */

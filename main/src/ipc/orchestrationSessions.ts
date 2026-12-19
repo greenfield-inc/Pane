@@ -68,6 +68,8 @@ const createSchema = boundary.object({
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   agentProfile: orchestrationAgentProfileSchema,
+  model: boundary.optional(boundary.nonEmptyString),
+  effort: boundary.optional(boundary.nonEmptyString),
   openingPrompt: boundary.optional(orchestrationTextSchema),
   profile: boundary.optional(orchestrationTextSchema),
   instructionMode: boundary.optional(boundary.enumeration(...SESSION_INSTRUCTION_MODES)),
@@ -145,6 +147,8 @@ export function registerOrchestrationSessionHandlers(
     distributions: process.platform === 'win32' ? await listWSLDistributions().catch(() => []) : [],
     promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
     chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
+    // Its presence says Session create takes a model and effort (a phone ships before this computer's Pane).
+    chatChoices: services.configManager.getConfig().chatTabsEnabled === true ? getChatTabManager().agentChoices() : {},
   })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {
