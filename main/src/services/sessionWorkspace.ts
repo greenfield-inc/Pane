@@ -430,6 +430,7 @@ function sessionInstructions(
         : `While workers run, keep one background wait armed. Handle each event once and re-arm the same named cursor. Never poll.\nrunpane watch --session ${sessionId} --as orchestrator --until-event --json --kinds agent.report,agent.report.missing,agent.blocked,agent.ready,panel.exited,panel.stopped,panel.paused,pane.gone`,
       AUTOPILOT_RELAY_RULE,
       AGENT_REPLY_RULE,
+      `To change your own profile (its instructions or skills), follow "Change your own profile" in the pane skill.`,
       `For saved intent and decisions use runpane sessions get --session ${sessionId} --json. Before delegating or resuming, reconcile runpane sessions overview --session ${sessionId} --json and runpane inbox with live work. Avoid duplicate dispatch.`,
       ...(record.instructionMode === 'minimal' ? [
         '## Minimal workflow',

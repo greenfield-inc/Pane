@@ -1,4 +1,5 @@
 import { validateCustomCommandResume, customResumeAgentType, isAgentFarmLaunchCommand, isStandardCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
+import path from 'path';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
@@ -16,7 +17,7 @@ import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
-import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
+import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
 import { retiredProfileError } from './agentFarm/retiredProfiles';
 import { installedPluginHash, profilePlugin } from './agentFarm/agentFarmProfiles';
@@ -62,6 +63,8 @@ export interface SessionAgentFarm {
    * (T-171, D4-A): undefined when it would start, else what Agent Farm said.
    */
   explain(ref: string, snapshot: string | undefined, cwd: string): Promise<string | undefined>;
+  /** Why `agent-farm plugin validate` refuses an installed plugin as its files are now, or undefined when it passes. */
+  pluginProblem(plugin: string): Promise<string | undefined>;
 }
 
 /** What a Session needs from the host's terminals, for a terminal lead's Switch and Reload (T-171 PR B). */
@@ -941,7 +944,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     const before = this.switchChecks(await this.get(selector), target, ref, request, outcome);
     const snapshot = before.effect === 'current' ? undefined : await this.newSnapshot(selector, outcome);
     // D4-A: a terminal lead's new launch must resolve before anything stops.
-    if (snapshot && before.fromPanel.type === 'terminal') await this.checkTerminalLaunch(await this.get(selector), ref, snapshot.path, outcome);
+    if (snapshot && before.fromPanel.type === 'terminal') {
+      await this.checkLaunch(await this.get(selector), ref, snapshot.path, outcome, `Check the profile with agent-farm run ${ref} --explain in a Pane terminal, or pick another profile.`);
+    }
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
@@ -1075,17 +1080,21 @@ export class OrchestrationSessionManager extends EventEmitter {
     const before = await this.get(selector);
     refuseChanged(before);
     const mode = this.reloadMode(before, outcome);
+    const launchRef = mode === 'terminal' ? this.effectiveProfile(before)?.ref : mode === 'lead' ? before.agentProfile?.ref : undefined;
+    if (mode === 'terminal' && !launchRef) throw new PaneError('SESSION_PROFILE_NONE', `${before.name} has no profile to reload. ${outcome}`, 'Use Switch profile to give it one.');
+    const fix = launchRef ? `Fix its files in ${path.join(agentFarmConfigRoot(getAppDirectory()), 'plugins', profilePlugin(launchRef))}, then reload the profile again.` : '';
     let checked: { ref: string; hash: string } | undefined;
-    if (mode !== 'snapshot' && before.agentProfile) {
-      await this.bringProfileCurrent(before.agentProfile.ref);
-      checked = await this.reloadableProfile(before, before.agentProfile.ref, outcome);
+    if (launchRef) {
+      if (before.agentProfile) await this.bringProfileCurrent(before.agentProfile.ref);
+      // Before reloadableProfile, so a broken file is named instead of its profile reading as gone.
+      const problem = await this.agentFarm().pluginProblem(profilePlugin(launchRef));
+      if (problem) throw this.unstartable(before, launchRef, problem, outcome, fix);
+      if (before.agentProfile) checked = await this.reloadableProfile(before, before.agentProfile.ref, outcome);
     }
     // T-110 (D-2): the lead, and tabs opened from now on, move to a new snapshot of what is installed.
     const snapshot = await this.newSnapshot(selector, outcome);
-    // D4-A: a terminal lead's profile must resolve from the new snapshot before the lead stops.
-    const terminalRef = mode === 'terminal' ? this.effectiveProfile(before)?.ref : undefined;
-    if (mode === 'terminal' && !terminalRef) throw new PaneError('SESSION_PROFILE_NONE', `${before.name} has no profile to reload. ${outcome}`, 'Use Switch profile to give it one.');
-    if (terminalRef && snapshot) await this.checkTerminalLaunch(before, terminalRef, snapshot.path, outcome);
+    // D4-A: the lead's profile must resolve from the new snapshot before the lead stops.
+    if (launchRef && snapshot) await this.checkLaunch(before, launchRef, snapshot.path, outcome, fix);
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
@@ -1095,7 +1104,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (mode === 'terminal') {
         const panel = panelManager.getPanel(current.panelIds[current.agent]);
         const ref = this.effectiveProfile(current)?.ref;
-        if (!panel || !ref || ref !== terminalRef || (checked && checked.ref !== current.agentProfile?.ref)) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed profile while it was reloading. ${outcome}`, 'Reload profile again.');
+        if (!panel || !ref || ref !== launchRef || (checked && checked.ref !== current.agentProfile?.ref)) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed profile while it was reloading. ${outcome}`, 'Reload profile again.');
         const name = profileDisplayName(ref);
         return this.relaunchTerminalLead(data, current, panel, {
           ref, profile: checked ? { ref, hash: checked.hash } : undefined, snapshot, resumeFlag: 'reload', source,
@@ -1231,11 +1240,14 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /** `agent-farm run <ref> --snapshot <folder> --explain` from the Session's folder; refused with what Agent Farm said (D4-A). */
-  private async checkTerminalLaunch(record: OrchestrationSessionRecord, ref: string, snapshot: string, outcome: string): Promise<void> {
+  private async checkLaunch(record: OrchestrationSessionRecord, ref: string, snapshot: string, outcome: string, next: string): Promise<void> {
     const folder = sessionWorkspacePath(record.id);
     const refused = await this.agentFarm().explain(ref, snapshotLocation(folder, snapshot), sessionRuntimePath(folder, record));
-    if (refused === undefined) return;
-    throw new PaneError('SESSION_PROFILE_UNSTARTABLE', `Agent Farm can't start ${ref} for ${record.name}: ${refused.replace(/^error:\s*/i, '').replace(/\.$/, '')}. ${outcome}`, `Check the profile with agent-farm run ${ref} --explain in a Pane terminal, or pick another profile.`);
+    if (refused !== undefined) throw this.unstartable(record, ref, refused, outcome, next);
+  }
+
+  private unstartable(record: OrchestrationSessionRecord, ref: string, reason: string, outcome: string, next: string): PaneError {
+    return new PaneError('SESSION_PROFILE_UNSTARTABLE', `Agent Farm can't start ${ref} for ${record.name}: ${reason.replace(/\.$/, '')}. ${outcome}`, next);
   }
 
   /**
@@ -2526,6 +2538,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       // One cache for the life of the host: a plugin is reread only when its files change on disk (review F-4).
       receiptHash: plugin => (this.receiptHashCache ??= new ReceiptHashes(agentFarmConfigRoot(getAppDirectory()))).hash(plugin),
       explain: (ref, snapshot, cwd) => explainPaneAgentFarmLaunch(getAppDirectory(), ref, snapshot, cwd),
+      pluginProblem: plugin => panePluginProblem(getAppDirectory(), plugin),
     };
   }
 

@@ -12,7 +12,7 @@ export function ChatProblem({ problem, agent, busy, restart = true, onRestart, o
   onRestart: () => void;
   onSignIn: () => void;
   onInstall: (url: string) => void;
-  /** A Session's own tab: Reload profile takes a new snapshot when Agent Farm refused its old one (T-110). */
+  /** A Session's own tab: Reload profile takes a new snapshot when the agent can't start from its old one (T-110). */
   onReloadProfile?: () => void;
 }) {
   // The host's next step names this card's Restart or Retry; without them it points at the owner's Start.
@@ -25,9 +25,9 @@ export function ChatProblem({ problem, agent, busy, restart = true, onRestart, o
     <p className="chat-problem-next">{next}</p>
     <div className="chat-problem-actions">
       {problem.action === 'sign-in' && <button type="button" className="chat-button chat-button-primary" disabled={busy} onClick={onSignIn}>Sign in in Terminal</button>}
-      {problem.action === 'reload-profile' && onReloadProfile && <button type="button" className="chat-button chat-button-primary" disabled={busy} onClick={onReloadProfile}>Reload profile</button>}
+      {problem.action === 'reload-profile' && onReloadProfile && <button type="button" className="chat-button chat-button-primary" disabled={busy} onClick={onReloadProfile}>Reload profile and restart</button>}
       {problem.action === 'install' && problem.url && <button type="button" className="chat-button chat-button-primary" disabled={busy} onClick={() => onInstall(problem.url!)}>Install {agent}</button>}
-      {restart && problem.code !== 'unsupported-host' && <button type="button" className={`chat-button ${problem.action === 'restart' ? 'chat-button-primary' : 'chat-button-outline'}`} disabled={busy} onClick={onRestart}>{problem.action === 'restart' ? 'Restart' : 'Retry'}</button>}
+      {restart && problem.code !== 'unsupported-host' && <button type="button" className={`chat-button ${problem.action === 'restart' ? 'chat-button-primary' : 'chat-button-outline'}`} disabled={busy} onClick={onRestart}>{problem.action === 'restart' || problem.action === 'reload-profile' ? 'Restart' : 'Retry'}</button>}
     </div>
   </section>;
 }

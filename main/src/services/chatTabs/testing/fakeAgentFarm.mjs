@@ -9,6 +9,7 @@ if (args[0] !== 'run' || !args.includes('--print-acp')) { process.stderr.write('
 const profile = args[1];
 const launchArgs = Object.fromEntries(args.flatMap((arg, index) => arg === '--arg' ? [args[index + 1].split('=')] : []));
 if (profile === 'old/agent-farm') { process.stderr.write("error: Unknown option '--print-acp'\n"); process.exit(1); }
+if (profile === 'no/cli') { process.stderr.write('error: Missing native harness: claude; install it, or put it on PATH, before starting an ACP session.\n'); process.exit(1); }
 if (profile === 'missing/profile') { process.stderr.write('Unknown profile: missing/profile\n'); process.exit(1); }
 // Agent Farm 0.3.0's "not found": a name greenfield 0.1.0 dropped, or a plugin it no longer ships.
 const [plugin, name] = profile.split(':')[0].split('/');

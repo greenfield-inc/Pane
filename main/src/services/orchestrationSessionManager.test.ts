@@ -335,6 +335,7 @@ describe('OrchestrationSessionManager', () => {
       harness: vi.fn(async (ref: string) => (ref === 'greenfield/orchestrator:codex' ? 'codex' : ref === 'greenfield/orchestrator:fast' ? 'claude' : undefined)),
       // T-171 (D4-A): `agent-farm run <ref> --snapshot <folder> --explain`; what it printed when it refused.
       explain: vi.fn(async (_ref: string, _snapshot: string | undefined, _cwd: string): Promise<string | undefined> => undefined),
+      pluginProblem: vi.fn(async (_plugin: string): Promise<string | undefined> => undefined),
     });
     const withChatTabs = async (run: (fixture: ReturnType<typeof createFixture>, port: ReturnType<typeof agentFarm>) => Promise<void>, installed?: string[], profiles = true) => {
       const fixture = createFixture();
@@ -713,6 +714,26 @@ describe('OrchestrationSessionManager', () => {
         expect(reloaded.agentProfile).toEqual({ ref: 'greenfield/orchestrator', hash: 'hash-greenfield-2' });
         expect(reloaded.agentProfileChanged).toBeUndefined();
         expect(port.relaunch).toHaveBeenCalledWith(created.panel.id, { launch: expect.objectContaining({ profile: 'greenfield/orchestrator' }), divider: 'Reloaded Greenfield orchestrator · conversation kept' });
+      }));
+
+      it.each([
+        ['the plugin is broken', 'pluginProblem', 0],
+        ['the new snapshot can\'t start it', 'explain', 1],
+      ] as const)('refuses a Reload and leaves the chat lead running when %s', async (_why, check, snapshotsTaken) => withChatTabs(async (fixture, farm) => {
+        const port = chatTabs();
+        fixture.manager.attachChatTabs(port);
+        const { session } = await fixture.manager.create({ name: 'Edits itself', agentProfile: 'greenfield/orchestrator' });
+        const before = fixture.store.read().sessions.find(item => item.id === session.id);
+        farm.snapshot.mockClear();
+        farm[check].mockResolvedValueOnce('Missing skill greenfield/work-map required by greenfield/orchestrator');
+        await expect(fixture.manager.reloadProfileByCommand({ sessionId: session.id }, 'agent')).rejects.toMatchObject({
+          code: 'SESSION_PROFILE_UNSTARTABLE',
+          message: 'Agent Farm can\'t start greenfield/orchestrator for Edits itself: Missing skill greenfield/work-map required by greenfield/orchestrator. Nothing was reloaded.',
+          next: expect.stringContaining(path.join('agent-farm', 'plugins', 'greenfield')),
+        });
+        expect(farm.snapshot).toHaveBeenCalledTimes(snapshotsTaken);
+        expect(fixture.store.read().sessions.find(item => item.id === session.id)).toEqual(before);
+        expect(port.relaunch).not.toHaveBeenCalled();
       }));
 
       // T-110: the dot compares every plugin in the Session's snapshot with the installed one; Reload takes a new snapshot.

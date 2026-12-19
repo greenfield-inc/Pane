@@ -704,7 +704,8 @@ When a pane finishes something a human will read, have it run the
    status file in their worktree's \`.pane/prompts/\` folder (git-ignored once a
    brief arrives there with \`--as-file-pointer\`); an
    untracked file elsewhere in the worktree keeps its Pane from archiving.
-5. Keep the Session's own agent, profile, and tool configuration as they are.
+5. Keep the Session's own agent, profile, and tool configuration as they are,
+   except as the \`pane\` skill's "Change your own profile" allows.
 
 Never edit project implementation files from the Session. A Session can stay
 discussion-only, coordinate one Pane, or coordinate several. Tabs share their
