@@ -81,6 +81,27 @@ export function selectTab(state: SplitState, id: string, column?: Column): Split
   return side === 'right' ? { ...state, right: id, focus: 'right' } : { ...state, left: id, focus: 'left' };
 }
 
+/**
+ * On the Duo a row or the rail picks the left side's tab. The tab already on the right swaps over,
+ * and the left one takes its place there.
+ */
+export function pickLeft(state: SplitState, id: string): SplitState {
+  if (id === state.right && state.left) return { left: id, right: state.left, focus: 'left' };
+  return selectTab(state, id, 'left');
+}
+
+/** A column draws its tab, or stays mounted out of sight: its box's recording carries on until it shows again. */
+export type ColumnPart = 'shown' | 'hidden';
+
+/**
+ * What each column of a screen draws: both in a split, else the side on screen (`shownSide`). The
+ * other is hidden rather than removed, since a column owns its box's dictation. No right tab, no right column.
+ */
+export function splitColumns({ right, twoColumns, shownSide }: { right: boolean; twoColumns: boolean; shownSide: Column }): { left: ColumnPart; right: ColumnPart | null } {
+  const part = (side: Column): ColumnPart => (twoColumns || shownSide === side ? 'shown' : 'hidden');
+  return { left: part('left'), right: right ? part('right') : null };
+}
+
 /** Opens a tab in the right column; focus stays where it is. The left tab opened beside itself swaps places with the right one. */
 export function openBeside(state: SplitState, id: string): SplitState {
   if (id === state.right) return state;

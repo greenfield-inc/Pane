@@ -17,7 +17,7 @@ import { usePaneActions } from '@/features/panes/usePaneActions';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
-import { duoLeave, useDuo } from './duoStore';
+import { duoExit, useDuo } from './duoStore';
 import { sideShown, toggleSide } from './duoSteps';
 import { DUO_SIDE } from './duoLayout';
 
@@ -65,7 +65,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
     ...rows.filter(row => !row.session.isPinned).map(row => ({ kind: 'row' as const, key: row.key, row })),
   ];
   const go = (then: () => void) => {
-    duoLeave();
+    duoExit();
     then();
   };
   const openRow = (row: SessionRow) => go(() => {

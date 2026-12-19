@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 import type { FilesSource } from '../sessionFiles/openFile';
-import { DUO_START, leave, openApproval, openFile, openRef, type DuoState } from './duoSteps';
+import { DUO_START, exitSession, leave, openApproval, openFile, openRef, type DuoState } from './duoSteps';
 
 interface DuoStore extends DuoState {
   /** The window is the unfolded iPhone Duo on its side, and `WideFrame` draws this layout. */
@@ -36,10 +36,29 @@ export function duoOpensFile(source: FilesSource, file: string): boolean {
   return true;
 }
 
-/** Going to another Session, list or screen closes what is open beside the chat. */
+/** Each Pane's split on the Duo while the app runs: coming back to a Session reopens it. */
+const keptSplits = new Map<string, { left: string; right: string }>();
+
+/** Keeps a Pane's split (its left and right tabs), or forgets it with null. */
+export function keepDuoSplit(paneId: string, split: { left: string; right: string } | null): void {
+  if (split) keptSplits.set(paneId, split);
+  else keptSplits.delete(paneId);
+}
+
+export function keptDuoSplit(paneId: string): { left: string; right: string } | undefined {
+  return keptSplits.get(paneId);
+}
+
+/** Picking another of the Session's views closes what is open beside the chat. */
 export function duoLeave(): void {
   const duo = useDuo.getState();
   if (duo.active) duo.go(leave);
+}
+
+/** Going to another Session or screen from the sidebar also ends the split, and brings back the sidebar it hid. */
+export function duoExit(): void {
+  const duo = useDuo.getState();
+  if (duo.active) duo.go(exitSession);
 }
 
 /** The Session in front, for its thumb buttons: Chat, Files and Approvals switch its view. */

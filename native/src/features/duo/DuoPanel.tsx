@@ -24,6 +24,7 @@ import { PageSkeleton } from '@/features/pages/StaticPage';
 import { useTheme } from '@/theme';
 import { Icon, KeyboardAvoider, pressedOpacity, Text } from '@/ui';
 
+import { PillButton } from './DuoTabHead';
 import { back, backTarget, dismissApproval, openApproval, showPart, toggleFull, type BackTarget, type DuoItem } from './duoSteps';
 import { useDuo } from './duoStore';
 
@@ -94,15 +95,6 @@ function BackButton({ target, onPress }: { target: BackTarget; onPress: () => vo
     <Pressable testID="duo-back" accessibilityRole="button" accessibilityLabel={glyph.label} onPress={onPress} hitSlop={4}
       style={({ pressed }) => [styles.x, { backgroundColor: colors.card, borderColor: colors.border, shadowColor: colors.shadow, opacity: pressedOpacity(pressed) }]}>
       <Icon ios={glyph.ios} android={glyph.android} size={17} color={colors.text} />
-    </Pressable>
-  );
-}
-
-function PillButton({ testID, label, ios, android, onPress }: { testID: string; label: string; ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeof Icon>[0]['android']; onPress: () => void }) {
-  const { colors } = useTheme();
-  return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [styles.pillButton, { opacity: pressedOpacity(pressed) }]}>
-      <Icon ios={ios} android={android} size={18} color={colors.textSecondary} />
     </Pressable>
   );
 }
@@ -193,7 +185,6 @@ const styles = StyleSheet.create({
   x: { width: 40, height: 40, borderRadius: 20, marginRight: 4, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth * 2, shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
   backText: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingRight: 8 },
   pill: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 2, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth * 2 },
-  pillButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   float: { position: 'absolute', left: 0, right: 0, bottom: 16, alignItems: 'center', paddingHorizontal: 18 },
   dock: { width: '100%', maxWidth: 620, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 6, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth * 2, shadowOpacity: 0.18, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
   answer: { height: 44, borderRadius: 22, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
