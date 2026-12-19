@@ -135,7 +135,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   });
   const back = session?.name ? `Back from ${session.name}` : 'Back';
   const page = theme.chat.background;
-  const bottom = restingGap(insets.bottom, true, Platform.OS) + FLOAT_BOTTOM;
+  const bottom = restingGap(insets, true, Platform.OS) + FLOAT_BOTTOM;
 
   return (
     <>

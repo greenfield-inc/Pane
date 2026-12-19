@@ -123,5 +123,5 @@ function IosBottomGap({ low = false }: { low?: boolean }) {
       hide.remove();
     };
   }, []);
-  return <View style={{ height: keyboardVisible ? KEYBOARD_GAP : restingGap(insets.bottom, low, Platform.OS) }} />;
+  return <View style={{ height: keyboardVisible ? KEYBOARD_GAP : restingGap(insets, low, Platform.OS) }} />;
 }

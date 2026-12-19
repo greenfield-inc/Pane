@@ -259,7 +259,7 @@ of the own copy, in the tab's right-click menu and the page's right-click menu o
 **Watch live**, behind the agent's icon in the page's bar, and **View live** in the tab's long-press menu. While you are the driver, the copy shows "You're driving" with **Hand
 to** the agent. Links and redirects you follow in your own copy stay in it: only an address you
 enter moves the host's page. Host files and dev servers stream only
-when you choose **Watch live** on the phone.
+when you choose **Watch live** on the phone. A link in an approval opens the copy.
 
 The stream works over whichever route the screen reaches this computer (relay, Tailscale or the
 same network). On a desktop you drive it with the mouse, wheel and keyboard: the pointer changes

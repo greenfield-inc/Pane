@@ -1,4 +1,4 @@
-import { hasStatusColumn, type ColumnInsets } from '../layout/statusColumn';
+import { hasStatusColumn, STRIP_BOTTOM, type ColumnInsets } from '../layout/statusColumn';
 import type { WindowSize } from '../layout/windowRule';
 
 /** The sidebar's width (round 4). */
@@ -15,7 +15,8 @@ export const DUO_MOTION = { duration: 340, bezier: [0.32, 0.72, 0, 1] } as const
 /** Thumb buttons: 48 pt glass circles in a capsule 56 pt wide, centred in the status column's width. */
 export const THUMB = 48;
 export const THUMB_CAPSULE = 56;
-export const THUMB_BOTTOM = 24;
+/** Level with the folded strip's last button. */
+export const THUMB_BOTTOM = STRIP_BOTTOM;
 
 /**
  * Whether the window is the unfolded iPhone Duo on its side: a wide window with the Duo's status
