@@ -6,7 +6,7 @@ import { installElectronApiMock, type ElectronApiMockOptions } from './electronA
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
-import type { OrchestrationPanePr, OrchestrationSessionOverview } from '../shared/types/orchestrationSession';
+import type { OrchestrationPanePr, OrchestrationSessionOverview, SessionSnooze } from '../shared/types/orchestrationSession';
 import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
@@ -78,6 +78,7 @@ export type UiSessionFixture = {
   /** The host's order of the last reply and the last view (unread Sessions, T-117). */
   readState?: { clock: number; viewed: number; replied: number };
   isPinned: boolean;
+  snooze?: SessionSnooze;
 };
 
 export type SessionFixtureOptions = {
