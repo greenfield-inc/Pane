@@ -4,8 +4,7 @@ import { sessionIsUnread } from '@shared/sessionUnread';
 
 import { buildAllMachinesList, type AllMachinesList, type MachineFeed } from '@/features/allMachines/allMachinesList';
 import { sessionKey } from '@/features/approvals/approvals';
-import { withoutHeld } from '@/features/approvals/archiveHold';
-import { sessionTodoScope, sessionWaitingApprovals } from '@/features/approvals/sessionApprovals';
+import { countsFor, sessionTodoScope } from '@/features/approvals/sessionApprovals';
 import { paneDisplayStatus } from '@/features/panes/agentStatus';
 import { describePermission } from '@/features/panes/permissions';
 
@@ -83,8 +82,9 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
     const { session, machineKey } = row;
     const stale = offline.has(machineKey);
     const paused = Boolean(session.paused);
-    const { activity, statuses, notify } = snapshots.get(machineKey) ?? {};
+    const { activity, statuses } = snapshots.get(machineKey) ?? {};
     const asked = bySession.get(sessionKey(machineKey, session.id)) ?? [];
+    const scope = sessionTodoScope(todos?.machineKey === machineKey ? todos.read : undefined, session.id);
     const newest = asked.reduce<{ text: string; at: number } | undefined>((last, next) => (last && last.at >= next.at ? last : next), undefined);
     const message = latestMessage(session);
     // A turn that was cut off counts as a reply but leaves the older message in place.
@@ -104,7 +104,7 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
             || session.associations.some(association => !association.machine && workingPanes.has(`${machineKey}:${association.paneId}`)))
       ),
       paused,
-      waiting: sessionWaitingApprovals(withoutHeld(notify, held, machineKey), session.id, sessionTodoScope(todos?.machineKey === machineKey ? todos.read : undefined, session.id)).length,
+      waiting: list.waiting.filter(entry => entry.type === 'question' && entry.waiting && entry.machineKey === machineKey && countsFor(entry.item, session.id, scope)).length,
       ...(newest?.text ? { question: newest.text } : {}),
       ...(message ? { message: message.text } : {}),
       ...(repliedAt === undefined ? {} : { repliedAt }),
