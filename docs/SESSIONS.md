@@ -319,9 +319,10 @@ device with full access can already run commands on the computer
 - When a profile's plugin changes after a Session took it, the row shows an amber
   dot and Reload profile is marked. For a Session with a snapshot, the dot means
   that some plugin in the snapshot differs from the installed copy (a worker may
-  run any plugin), not only the profile's own. Only the files the plugin's Agent
-  Farm receipt lists count, as a snapshot copies only those: a cache, `.venv` or
-  `.DS_Store` beside them never marks a Session, and an edit in place does. Pane
+  run any plugin), not only the profile's own. Only the files a
+  snapshot copies count: an edit in place, or a file added to the plugin's
+  profiles, agents, skills, instructions or references, marks a Session; a cache,
+  `.venv` or `.DS_Store` never does. Pane
   re-checks the plugins every 10 seconds, whether or not anything lists Sessions.
   The dot shows only where Reload can act on it: on a Session with a snapshot, or
   on a chat lead's profile. A Session from before profiles refuses Reload and says
