@@ -86,8 +86,8 @@ export function computedTrigger(trigger: SessionTrigger, now: number): SessionTr
 
 /**
  * Takes in the scheduled times that passed since `countedTo`. The latest becomes the waiting run when it is
- * less than half an interval late; the others, and a run it replaces, are recorded as skipped. Null when
- * nothing came due.
+ * less than half an interval late; the others, and any run still waiting from before them, are recorded as
+ * skipped. Null when nothing came due.
  */
 export function takeDue(trigger: SessionTrigger, now: number, machine: string): SessionTrigger | null {
   if (!trigger.enabled) return null;
@@ -98,8 +98,7 @@ export function takeDue(trigger: SessionTrigger, now: number, machine: string): 
   const following = nextLoopRun(trigger.cron, latest) ?? Infinity;
   const runs = now - latest < (following - latest) / 2;
   const away = `${machine} was asleep or Pane was closed until ${clock(now)}`;
-  let next: SessionTrigger = { ...trigger, countedTo: new Date(latest).toISOString() };
-  if (runs && next.waiting) next = { ...finished(next, 'skipped', 'Its agent was still busy when the next run came due'), waiting: next.waiting };
+  let next = finished({ ...trigger, countedTo: new Date(latest).toISOString() }, 'skipped', runs ? 'Its agent was still busy when the next run came due' : away);
   for (const slot of runs ? slots.slice(0, -1) : slots) next = withRun(next, { at: new Date(slot).toISOString(), status: 'skipped', detail: away });
   if (!runs) return next;
   return {
@@ -108,7 +107,7 @@ export function takeDue(trigger: SessionTrigger, now: number, machine: string): 
       at: new Date(latest).toISOString(),
       ...(now - latest > AWAY_MS && { late: 'away' as const }),
       // A conversation already compacted for the run this one replaces isn't compacted twice.
-      ...(next.waiting?.compactedAt && { compactedAt: next.waiting.compactedAt }),
+      ...(trigger.waiting?.compactedAt && { compactedAt: trigger.waiting.compactedAt }),
     },
   };
 }
@@ -140,6 +139,8 @@ export class SessionTriggerRunner {
   /** Runs whose agent Pane already started once; down again means it can't run. */
   private readonly started = new Set<string>();
   private pauseAt: number | null = null;
+  /** After a pass that failed, such as a save on a full disk: nothing is due before this. */
+  private notBefore = 0;
   private readonly now: () => number;
 
   constructor(private readonly host: TriggerHost) {
@@ -147,6 +148,12 @@ export class SessionTriggerRunner {
   }
 
   async pass(): Promise<void> {
+    this.notBefore = this.now() + BUSY_RETRY_MS;
+    await this.runDue();
+    this.notBefore = 0;
+  }
+
+  private async runDue(): Promise<void> {
     const { machine } = this.host;
     for (const session of this.host.triggers()) {
       for (const trigger of session.triggers) {
@@ -173,7 +180,7 @@ export class SessionTriggerRunner {
         if (trigger.enabled) soonest = Math.min(soonest, nextLoopRun(trigger.cron, Date.parse(trigger.countedTo)) ?? Infinity);
       }
     }
-    return soonest;
+    return Math.max(soonest, this.notBefore);
   }
 
   private async run(session: SessionWithTriggers, trigger: SessionTrigger): Promise<void> {

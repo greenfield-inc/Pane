@@ -40,7 +40,6 @@ export function createTriggerHost(
       if (sessions.isMoving(sessionId)) return { state: 'busy' };
       const chats = getChatTabManager();
       const chat = panel.type === 'chat';
-      if (chat && chats.view(panel.id, 0, false).status === 'starting') return { state: 'busy' };
       if (await tabs.isPanelDown(panel.id)) {
         const mark = chat ? chatPausedMarkOf(panel) : pausedMarkOf(panel);
         const problem = () => chat ? chats.view(panel.id, 0, false).problem?.message : undefined;

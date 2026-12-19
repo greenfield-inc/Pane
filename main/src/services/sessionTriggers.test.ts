@@ -41,6 +41,12 @@ describe('takeDue', () => {
     expect(next?.runs).toEqual([{ at: iso(at(14, 7, 30)), status: 'skipped', detail: 'Its agent was still busy when the next run came due' }]);
   });
 
+  it('drops a run that was still waiting before a long sleep, even when the newest time is too late to run', () => {
+    const next = takeDue(trigger({ waiting: { at: iso(at(14, 7, 30)), late: 'busy' } }), at(17, 20), MACHINE);
+    expect(next?.waiting).toBeUndefined();
+    expect(next?.runs.map(run => [run.at, run.status])).toEqual([17, 16, 15, 14].map(day => [iso(at(day, 7, 30)), 'skipped']));
+  });
+
   it('keeps ten runs', () => {
     const next = takeDue(trigger({ cron: '0 * * * *' }), at(16, 8), MACHINE);
     expect(next?.runs).toHaveLength(10);
@@ -139,6 +145,20 @@ describe('SessionTriggerRunner', () => {
     const { sent, pass } = setup([trigger({ compact: true })], [], 'cursor');
     await pass();
     expect(sent).toEqual(['Write the brief.']);
+  });
+
+  it('waits before trying again when a run cannot be saved', async () => {
+    const now = at(15, 7, 30);
+    const runner = new SessionTriggerRunner({
+      machine: MACHINE, now: () => now,
+      triggers: () => [{ id: 's1', name: 'Docs', agent: 'claude', triggers: [trigger()] }],
+      advance: async () => { throw new Error('ENOSPC'); },
+      send: async () => ({ state: 'sent' }),
+      runEnded: () => undefined,
+      pauseAgain: async () => false,
+    });
+    await expect(runner.pass()).rejects.toThrow('ENOSPC');
+    expect(runner.soonest()).toBe(now + 30_000);
   });
 
   it('records a failure with its reason, and fails an agent that stops again after Pane started it', async () => {
