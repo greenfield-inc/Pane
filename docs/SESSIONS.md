@@ -1179,18 +1179,32 @@ and the Sessions in it; turning it back on shows them again. While it is off,
 group's instructions. Snooze, Send a message later and the clock don't depend
 on it.
 
-A Session Group gathers Sessions under one tile above **New** in the sidebar:
-a name, an icon (a letter, an emoji or a picture, which Pane crops square and
-shrinks to 256 px), a description and instructions in Markdown. Click **+**
-beside the tiles to make one. Drag a Session onto a tile to move it there
-(onto **All** to take it out); a Session is in at most one group. Choosing a
-tile shows only its Sessions, in this window, and **New** then starts a
-Session in that group. Drag tiles to reorder them; the order is kept.
+A Session Group gathers Sessions under one tile above **New** in the sidebar.
+Click **New** at the end of the tiles, type a name and press Return; an icon
+and what the group is for are optional. The icon is one of Pane's own in one
+of nine colors, an emoji, or a picture (cropped square and shrunk to 256 px;
+an SVG stays as it is, up to 400 KB).
+With none, the tile shows the name's first letter. Two groups can't share a
+name.
 
-A tile's ••• menu has **Edit group…**, **Show details** (a side panel with its
-counts, description and instructions), **Change icon…**, **New Session here**
-and **Delete group…**. Deleting a group leaves its Sessions in place, in no
-group.
+Click a tile to show only its Sessions, in this window; **New** then starts a
+Session in that group. An amber dot means something in the group waits on you.
+Drag a Session onto a tile to move it there (onto **All** to take it out); a
+Session is in at most one group. Drag tiles to reorder them. In All machines
+the tiles gather the Sessions of every machine.
+
+Click the chosen tile again, or any tile's •••, for the group's page: its
+icon, name, description and instructions, each changed in place and saved as
+you go. The page's ••• has **Change icon**, **Rename** and **Delete group…**,
+which leaves the group's Sessions in place, in no group.
+
+Instructions are Markdown, and Pane keeps the file exactly as written. The
+page shows it formatted when it can write the same file back; a file with
+anything else in it (HTML, comments, tables) opens as plain text.
+
+A Pane older than these icons shows a group's first letter in their place, and
+its own edits keep the icon when they sync. Connected to an updated computer,
+an older Pane's window clears the icon of a group it edits.
 
 Each Session's agent reads its group's instructions when it starts: Pane
 writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
@@ -1199,7 +1213,7 @@ phone, which shows the tiles above Home's list: tap one to filter, hold a
 Session and drag it onto a tile to move it.
 
 ```bash
-runpane groups create --name Storefront --icon ./storefront.png --instructions-file ./storefront.md
+runpane groups create --name Storefront --icon store --instructions-file ./storefront.md
 runpane groups add Storefront "Checkout latency fix" "Warehouse price sync"
 runpane groups list
 runpane groups show Storefront --instructions

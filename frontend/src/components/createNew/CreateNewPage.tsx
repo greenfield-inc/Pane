@@ -9,14 +9,14 @@ import { nextOrchestrationSessionName, type SessionRuntimes } from '../../../../
 import type { ProjectEnvironment } from '../../../../shared/types/panels';
 import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../../shared/types/sessionProfile';
 import { DEFAULT_PANE_CHAT_AGENT, newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
+import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
 import { useMachineStates } from '../../hooks/useMachineStates';
 import { useConfigStore } from '../../stores/configStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
+import { chosenGroupIdNow } from '../../stores/sessionGroupsStore';
 import { useSessionStore } from '../../stores/sessionStore';
 import { useErrorStore } from '../../stores/errorStore';
-import { coverWorkspace } from '../../stores/hotkeyStore';
-import { leaveApprovalsFor } from '../approvals/approvalsNavigation';
 import type { AppConfig } from '../../../../shared/types/config';
 import type { CreateSessionRequest } from '../../../../shared/types/session';
 import { visibleAgentPresets } from '../../utils/agentPresets';
@@ -42,7 +42,6 @@ import { modelDisplayName, sessionChoices, type SessionChoice } from '../../../.
 import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
-import { useMainAreaHost } from './mainAreaHostStore';
 import { profileDisplayName } from '../../../../shared/profileAvatar';
 import { defaultLaunch } from '../CreateOrchestrationSessionDialog';
 import { chosenTo, createBlockedReason, launchAgent, recentSessions, sessionCreateInput, sessionLaunch } from '../../../../shared/newSession/newSession';
@@ -179,46 +178,13 @@ const CONTROL_SELECT = 'h-8 min-w-0 max-w-[16rem] rounded-md border border-borde
 /** The cards for Pane creation and More options. */
 const SOFT_SURFACE = 'rounded-[20px] bg-surface-primary shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.07)] ring-1 ring-border-secondary';
 
-/** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
-const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|autopilot|loops|approvals|mission-control)$)/;
-
 /**
  * The New Session page (T-63, behind the Profiles switch). To → message → send, with Run on below.
  * More options holds the optional name, the choice between a Session and a Pane, and launch settings.
  * With no name, Pane names the Session from its first message.
  */
 export function CreateNewPage(props: NewDialogProps) {
-  const host = useMainAreaHost(state => state.host);
-  // What the page covers can't take focus or clicks meanwhile: a chat that loads underneath would
-  // otherwise take focus from To, as the dialog's focus trap used to prevent. Each covered view is
-  // also its own stacking context, so nothing in it (a Session's approval column is z-30) paints over
-  // the page (QA #1809, build 17). A view that mounts underneath later (leaving Approvals swaps the
-  // main view) is covered too.
-  useEffect(() => {
-    const parent = host?.parentElement;
-    if (!host || !parent) return;
-    const covered = new Map<HTMLElement, string>();
-    const cover = () => {
-      for (const element of parent.children) {
-        if (element === host || !(element instanceof HTMLElement) || element.hasAttribute('inert')) continue;
-        covered.set(element, element.style.isolation);
-        element.setAttribute('inert', '');
-        element.style.isolation = 'isolate';
-      }
-    };
-    cover();
-    const observer = new MutationObserver(cover);
-    observer.observe(parent, { childList: true });
-    return () => {
-      observer.disconnect();
-      covered.forEach((isolation, element) => {
-        element.removeAttribute('inert');
-        element.style.isolation = isolation;
-      });
-    };
-  }, [host]);
-  // Inert stops clicks, not shortcuts: the covered Pane's tab and terminal commands wait too (#1809 F-7).
-  useEffect(() => coverWorkspace(), []);
+  const host = useCoveredMainArea();
   // The main area's host is there from the first commit; until then there's nowhere to draw.
   return host ? createPortal(<CreateNewPageContent {...props} />, host) : null;
 }
@@ -255,9 +221,6 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     if (mode === 'session' && screen === 'main') toRef.current?.focus();
     else pageRef.current?.focus({ preventScroll: true });
   }, [mode, screen, sidebarMaximized]);
-  // The Sidebar hands a new onClose each render; the subscription below keeps the latest.
-  const closeRef = useRef(onClose);
-  useEffect(() => { closeRef.current = onClose; }, [onClose]);
   // A create runs past the page: it may finish after you left, or after New was opened again (#1809 F-1).
   const mounted = useRef(true);
   useEffect(() => {
@@ -265,69 +228,16 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     return () => { mounted.current = false; };
   }, []);
   const creating = useRef(false);
-  // Read by the window's Esc, which outlives a render.
-  const escapeBlocked = useRef(false);
-  useEffect(() => { escapeBlocked.current = busy || branchDropdownOpen || runOnOpen; }, [busy, branchDropdownOpen, runOnOpen]);
-
-  // The page covers whatever the main area showed; going anywhere else from the sidebar leaves it.
-  useEffect(() => {
-    const where = () => {
-      const navigation = useNavigationStore.getState();
-      return [navigation.activeView, navigation.activeProjectId, useSessionStore.getState().activeSessionId, useOrchestrationSessionStore.getState().selectedSessionId].join('|');
-    };
-    let opened = where();
-    // New leaves Approvals, as going anywhere else does, rather than opening beside its queue (T-63
-    // build 17, item 1). The page stays while the view and Pane Approvals was opened from come back.
-    let leavingApprovals = useNavigationStore.getState().activeView === 'notify';
-    let live = true;
-    if (leavingApprovals) {
-      void leaveApprovalsFor({ restorePlace: false }).catch(() => undefined).finally(() => {
-        leavingApprovals = false;
-        if (!live) return;
-        opened = where();
-        // The view that came back may have taken focus as it mounted, before it was covered.
-        if (!document.activeElement?.closest('[data-testid="create-new-page"]')) (toRef.current ?? pageRef.current)?.focus({ preventScroll: true });
-      });
-    }
+  useLeaveMainAreaPage({
+    onClose,
+    escapeBlocked: busy || branchDropdownOpen || runOnOpen,
     // A create selects the Session it made; the page stays until that create has finished with it.
-    const leaveOnMove = () => {
-      if (creating.current || leavingApprovals) { opened = where(); return; }
-      if (where() !== opened) closeRef.current();
-    };
-    const unsubscribe = [useNavigationStore.subscribe(leaveOnMove), useSessionStore.subscribe(leaveOnMove), useOrchestrationSessionStore.subscribe(leaveOnMove)];
-    return () => {
-      live = false;
-      unsubscribe.forEach(stop => stop());
-    };
-  }, []);
-  // A sidebar row for what's already shown changes nothing above, so its click leaves the page too
-  // (QA #1809: the selected Session's own row). Rows that only expand, and New and Search, don't.
-  // Home and the compact rail's destinations carry data-sidebar-destination (#1809 F-4).
-  useEffect(() => {
-    const leaveOnRow = (event: MouseEvent) => {
-      const row = event.target instanceof Element ? event.target.closest('[data-focus-region="sidebar"] :is([data-sidebar-key], [data-sidebar-destination])') : null;
-      if (row && (row.hasAttribute('data-sidebar-destination') || SIDEBAR_DESTINATION.test(row.getAttribute('data-sidebar-key') ?? ''))) closeRef.current();
-    };
-    document.addEventListener('click', leaveOnRow);
-    return () => document.removeEventListener('click', leaveOnRow);
-  }, []);
-  // Esc with focus in the sidebar (or nowhere) leaves the page too, unless a field, menu or dialog
-  // takes it. It's read before the sidebar's own Esc, which would move focus into the covered main
-  // area; the page's own Esc is handled on the page (#1809 F-5).
-  useEffect(() => {
-    const leaveOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || escapeBlocked.current) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target && target !== document.body && !target.closest('[data-focus-region="sidebar"]')) return;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      closeRef.current();
-    };
-    window.addEventListener('keydown', leaveOnEscape, true);
-    return () => window.removeEventListener('keydown', leaveOnEscape, true);
-  }, []);
+    staysOpen: () => creating.current,
+    // The view that came back may have taken focus as it mounted, before it was covered.
+    onApprovalsLeft: () => {
+      if (!document.activeElement?.closest('[data-testid="create-new-page"]')) (toRef.current ?? pageRef.current)?.focus({ preventScroll: true });
+    },
+  });
 
   // Run on: the machine you created on last, while it can take a create; else this computer.
   const states = useMachineStates();
@@ -490,7 +400,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     try {
       if (onOtherMachine) {
         const sessionName = typedName || nextOrchestrationSessionName(await readSessionNames(machine));
-        const sessionId = await createSessionOn(machine, { ...input, name: sessionName, nameFromFirstMessage: !typedName });
+        const sessionId = await createSessionOn(machine, { ...input, name: sessionName, nameFromFirstMessage: !typedName, groupId: chosenGroupIdNow() ?? undefined });
         rememberNewMachine(machine.id);
         rememberTo(to.key);
         await rememberOnMachine(machine.id, { kind: 'session', id: sessionId, name: sessionName }).catch(() => undefined);

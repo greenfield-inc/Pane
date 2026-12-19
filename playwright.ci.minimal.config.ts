@@ -94,6 +94,7 @@ const BROWSER_SPECS = [
   'session-board.spec.ts',
   'session-import-card.spec.ts',
   'session-logs.spec.ts',
+  'session-groups.spec.ts',
   'session-move-dialog.spec.ts',
   'settings.spec.ts',
   'shortcut-sheet.spec.ts',

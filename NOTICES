@@ -7966,6 +7966,146 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: @tiptap/core
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-blockquote
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-bold
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-bubble-menu
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-bullet-list
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-code
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-code-block
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-document
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-dropcursor
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-floating-menu
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-gapcursor
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-hard-break
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-heading
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-horizontal-rule
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-italic
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-link
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-list
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-list-item
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-list-keymap
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-ordered-list
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-paragraph
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-strike
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-text
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extension-underline
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/extensions
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/markdown
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/pm
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/react
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+Package: @tiptap/starter-kit
+Version: 3.35.2
+Homepage: https://tiptap.dev
+
+MIT License
+
+Copyright (c) 2025, Tiptap GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: @upsetjs/venn.js
 Version: 2.0.0
 Author: Ben Frederickson
@@ -13203,6 +13343,35 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: fast-equals
+Version: 5.4.8
+Author: Tony Quetano
+Homepage: https://github.com/planttheidea/fast-equals#readme
+
+MIT License
+
+Copyright (c) 2025 Tony Quetano
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: fast-json-stable-stringify
 Version: 2.1.0
 Author: James Halliday
@@ -15341,6 +15510,33 @@ THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
+Package: linkifyjs
+Version: 4.4.0
+Author: Nick Frasser (https://nfrasser.com)
+Homepage: https://linkify.js.org
+
+Copyright (c) 2024 Nick Frasser
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
 Package: lodash
 Version: 4.18.1
 Author: John-David Dalton <john.david.dalton@gmail.com>
@@ -15666,6 +15862,11 @@ SOFTWARE.
 
 Package: marked
 Version: 16.4.2
+Author: Christopher Jeffrey
+Homepage: https://marked.js.org
+
+Package: marked
+Version: 17.0.6
 Author: Christopher Jeffrey
 Homepage: https://marked.js.org
 
@@ -16808,6 +17009,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: orderedmap
+Version: 2.1.1
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://github.com/marijnh/orderedmap#readme
+
+Package: w3c-keyname
+Version: 2.2.8
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Homepage: https://github.com/marijnh/w3c-keyname#readme
+
+Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -17986,6 +18219,124 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: prosemirror-changeset
+Version: 2.4.7
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-changeset.git
+
+Copyright (C) 2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: prosemirror-commands
+Version: 1.7.2
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-commands.git
+
+Package: prosemirror-dropcursor
+Version: 1.8.4
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-dropcursor.git
+
+Package: prosemirror-gapcursor
+Version: 1.4.1
+Repository: git://github.com/prosemirror/prosemirror-gapcursor.git
+
+Package: prosemirror-history
+Version: 1.5.3
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-history.git
+
+Package: prosemirror-inputrules
+Version: 1.7.0
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-inputrules.git
+
+Package: prosemirror-keymap
+Version: 1.2.3
+Repository: git://github.com/prosemirror/prosemirror-keymap.git
+
+Package: prosemirror-model
+Version: 1.25.13
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-model.git
+
+Package: prosemirror-schema-list
+Version: 1.6.1
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-schema-list.git
+
+Package: prosemirror-state
+Version: 1.4.4
+Repository: git://github.com/prosemirror/prosemirror-state.git
+
+Package: prosemirror-transform
+Version: 1.12.8
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-transform.git
+
+Package: prosemirror-view
+Version: 1.44.3
+Repository: git+https://code.haverbeke.berlin/prosemirror/prosemirror-view.git
+
+Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+
+Package: prosemirror-tables
+Version: 1.8.5
+Repository: https://github.com/ProseMirror/prosemirror-tables.git
+
+Copyright (C) 2015-2016 by Marijn Haverbeke <marijnh@gmail.com> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -19244,6 +19595,33 @@ SOFTWARE.
 end of terms and conditions
 
 The licenses of externally maintained libraries from which parts of the Software is derived are listed [here](https://github.com/rolldown/rolldown/blob/main/THIRD-PARTY-LICENSE).
+
+--------------------------------------------------------------------------------
+
+Package: rope-sequence
+Version: 1.3.4
+Author: Marijn Haverbeke <marijn@haverbeke.berlin>
+Repository: git+https://github.com/marijnh/rope-sequence.git
+
+Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -33217,7 +33595,7 @@ SOFTWARE.
 ================================================================================
 
 Package: Pane
-Version: 2.4.282
+Version: 2.4.288
 Author: Dcouple Inc
 License: AGPL-3.0
 

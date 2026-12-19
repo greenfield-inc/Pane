@@ -49,6 +49,9 @@ import { followMachineMirror } from '../../stores/machineMirrorStore';
 import { confirmMachineArchive } from '../archiveConfirm';
 import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
+import { EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
+import { useChosenGroupId, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { startMachineSessionDrag } from '../../utils/sessionDrag';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
 import { cn } from '../../utils/cn';
 import { moveMarkLabel } from '../../utils/sessionMoveView';
@@ -419,7 +422,14 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
     : { className: 'pointer-events-none' };
   const look = rowLook(profiles, active, machine, row.outage);
   return (
-    <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
+    <div
+      className="relative"
+      data-row-key={row.key}
+      {...reorder?.drag}
+      // Also carries the Session itself, for a drop on a Session Group's tile.
+      onDragStart={reorder && (event => { reorder.drag.onDragStart(event); startMachineSessionDrag(event.dataTransfer, machine.id, session.id); })}
+      onKeyDown={reorder?.onKeyDown}
+    >
       <DropLine edge={reorder?.indicator ?? null} />
       <div
         data-testid="all-machines-session-row"
@@ -600,9 +610,12 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   const isActiveSession = (row: AllMachinesSession) => engaging
     ? row.machine.id === engaging.machineId && row.session.id === engaging.sessionId
     : row.machine.id === activeMachineId && activeView === 'pane-chat' && row.session.id === selectedSessionId;
+  const chosenGroupId = useChosenGroupId();
+  const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
+  const inGroup = chosenGroupId ? tree.sessions.filter(row => row.session.groupId === chosenGroupId) : tree.sessions;
   // A machine away for 15 minutes folds its Sessions into one line, but for the one on screen and any with a question waiting.
   // Its Panes fold the same way under each project (D-22).
-  const { listed, away } = foldAwayRows(tree.sessions, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
+  const { listed, away } = foldAwayRows(inGroup, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
   const folded = new Set(away.map((group) => group.machine.id));
   const renderSession = (row: AllMachinesSession, reorder?: RowReorder) => (
     <SessionRow
@@ -675,6 +688,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
         </div>
       ) : (
         <>
+          {chosenGroupName && inGroup.length === 0 && <EmptyGroupNote name={chosenGroupName} />}
           {/* Pinned Sessions have their own section above Sessions, so their rows need no pin (D-641). */}
           {pinnedRows.length > 0 && (
             <>

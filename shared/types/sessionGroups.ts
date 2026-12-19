@@ -12,12 +12,44 @@ export type SessionGroupIcon =
   /** A square PNG (at most 256 px) or an SVG, as a data URL. */
   | { kind: 'image'; dataUrl: string };
 
+/**
+ * The icons a group can pick, in the picker's order, as lucide names. A client that doesn't know a
+ * name shows the group's letter, so names can be added; never rename one.
+ */
+export const SESSION_GROUP_GLYPHS = [
+  'store', 'shopping-bag', 'shopping-cart', 'credit-card', 'tag', 'gift', 'package', 'truck', 'warehouse',
+  'building-2', 'layers', 'blocks', 'boxes', 'cpu', 'server', 'database', 'cloud', 'code',
+  'terminal', 'git-branch', 'bug', 'wrench', 'hammer', 'settings-2', 'shield', 'lock', 'key',
+  'globe', 'map', 'compass', 'rocket', 'plane', 'flag', 'target', 'trophy', 'star',
+  'heart', 'sparkles', 'zap', 'flame', 'sun', 'moon', 'leaf', 'sprout', 'mountain',
+  'coffee', 'music', 'camera', 'palette', 'pen-tool', 'book', 'bookmark', 'file-text', 'folder',
+  'inbox', 'mail', 'message-circle', 'life-buoy', 'phone', 'bell', 'calendar', 'clock', 'chart-column',
+] as const;
+export type SessionGroupGlyphName = typeof SESSION_GROUP_GLYPHS[number];
+export const isSessionGroupGlyph = (name: string): name is SessionGroupGlyphName => SESSION_GROUP_GLYPHS.some(glyph => glyph === name);
+
+/**
+ * A picked icon, kept beside `icon` rather than as a kind of it: a Pane from before it refuses a
+ * whole group list that holds an icon kind it doesn't know, and drops a field it doesn't know. So
+ * `icon` holds the letter that Pane shows, and this says which icon stands for that letter here.
+ */
+export interface SessionGroupGlyph {
+  /** The icon's name; null after the icon was taken off again. */
+  name: string | null;
+  /** The letter in `icon` it stands for. An older Pane that picks another icon changes `icon`, which ends this one. */
+  letter: string;
+  /** Epoch ms it was picked. Synced on its own, so an older Pane's edit to the group, which loses this field, doesn't lose the icon. */
+  at: number;
+}
+
 export interface SessionGroup {
   id: string;
   name: string;
   description?: string;
   icon: SessionGroupIcon;
-  /** The tile's colour, as #rrggbb. */
+  /** The picked icon, when there is one; read it with `sessionGroupGlyph`. */
+  glyph?: SessionGroupGlyph;
+  /** The icon's or letter's colour, as #rrggbb. */
   color: string;
   /** Markdown each Session's agent in the group reads when it starts. */
   instructions?: string;
@@ -29,10 +61,13 @@ export interface SessionGroup {
   deleted?: true;
 }
 
+/** An icon as a client sends it: the host stores a picked icon (`glyph`) beside the letter. */
+export type SessionGroupIconInput = SessionGroupIcon | { kind: 'glyph'; glyph: string };
+
 export interface SessionGroupInput {
   name?: string;
   description?: string;
-  icon?: SessionGroupIcon;
+  icon?: SessionGroupIconInput;
   color?: string;
   instructions?: string;
 }
@@ -58,25 +93,56 @@ export const SESSION_GROUP_CHANNELS = {
 /** The event a host raises when its groups change. */
 export const SESSION_GROUPS_CHANGED_EVENT = 'session-groups:changed';
 
-/** Letter-on-colour tile colours, picked in turn for a new group. */
-export const SESSION_GROUP_COLORS = ['#2f7d4f', '#6b4fd8', '#c2410c', '#2563eb', '#b4235f', '#0f766e', '#a16207', '#475569'] as const;
+/** The colours an icon or letter can have, in the picker's order. A group stores `light`; a dark theme shows `dark`. */
+export const SESSION_GROUP_COLORS = [
+  { name: 'Gray', light: '#73726e', dark: '#a5a5a1' },
+  { name: 'Brown', light: '#96674f', dark: '#bd9079' },
+  { name: 'Orange', light: '#c2702b', dark: '#d2935e' },
+  { name: 'Yellow', light: '#a87f1f', dark: '#c9a863' },
+  { name: 'Green', light: '#4b8467', dark: '#74ab90' },
+  { name: 'Blue', light: '#3c7aa8', dark: '#74a5cc' },
+  { name: 'Purple', light: '#8562a6', dark: '#ab91c9' },
+  { name: 'Pink', light: '#b05385', dark: '#cb8aad' },
+  { name: 'Red', light: '#bf4f48', dark: '#d3827b' },
+] as const;
+
+/** The order new groups take colours in, so the first few are easy to tell apart. */
+const NEXT_COLORS = ['Blue', 'Green', 'Brown', 'Orange', 'Purple', 'Pink', 'Yellow', 'Red', 'Gray'];
+
+/** The colour a new group gets when there are already `count`. */
+export function nextSessionGroupColor(count: number): string {
+  const name = NEXT_COLORS[count % NEXT_COLORS.length];
+  return (SESSION_GROUP_COLORS.find(color => color.name === name) ?? SESSION_GROUP_COLORS[0]).light;
+}
+
+/** The letter a group shows until it has an icon. */
+export function sessionGroupLetter(name: string): string {
+  return ([...name.trim()][0] ?? '').toLocaleUpperCase();
+}
+
+/** The icon to draw instead of the group's letter, if one was picked and still stands for that letter. */
+export function sessionGroupGlyph(group: Pick<SessionGroup, 'icon' | 'glyph'>): string | null {
+  const { icon, glyph } = group;
+  return glyph && icon.kind === 'letter' && icon.letter === glyph.letter ? glyph.name : null;
+}
 
 /** An image icon's largest size once read: a 256 px PNG fits well inside. */
 export const SESSION_GROUP_IMAGE_MAX_BYTES = 400 * 1024;
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
 
-function iconSchema(maxImageBytes: number): BoundarySchema<SessionGroupIcon> {
-  return boundary.union(
+const iconSchemas = (maxImageBytes: number) => [
     boundary.object({ kind: boundary.literal('letter'), letter: boundary.refine(boundary.string, value => [...value].length >= 1 && [...value].length <= 2, 'expected one or two letters') }),
     boundary.object({ kind: boundary.literal('emoji'), emoji: boundary.refine(boundary.string, value => value.length >= 1 && value.length <= 16, 'expected an emoji') }),
     boundary.object({ kind: boundary.literal('image'), dataUrl: boundary.refine(boundary.string, value => IMAGE_DATA_URL.test(value) && value.length <= maxImageBytes * 1.4, `expected a PNG, JPG or SVG data URL under ${Math.round(maxImageBytes / 1024)} KB`) }),
-  );
-}
+] as const;
 
 /** A stored icon: an image is already 256 px. */
-export const sessionGroupIconSchema = iconSchema(SESSION_GROUP_IMAGE_MAX_BYTES);
+const sessionGroupIconSchema: BoundarySchema<SessionGroupIcon> = boundary.union(...iconSchemas(SESSION_GROUP_IMAGE_MAX_BYTES));
 /** An icon as sent: the host crops and shrinks an image of up to 8 MB. */
-const sessionGroupIconInputSchema = iconSchema(8 * 1024 * 1024);
+const sessionGroupIconInputSchema: BoundarySchema<SessionGroupIconInput> = boundary.union(
+  ...iconSchemas(8 * 1024 * 1024),
+  boundary.object({ kind: boundary.literal('glyph'), glyph: boundary.nonEmptyString }),
+);
 
 const colorSchema = boundary.refine(boundary.string, value => /^#[0-9a-fA-F]{6}$/.test(value), 'expected a #rrggbb colour');
 
@@ -85,6 +151,7 @@ export const sessionGroupSchema: BoundarySchema<SessionGroup> = boundary.object(
   name: boundary.nonEmptyString,
   description: boundary.optional(boundary.string),
   icon: sessionGroupIconSchema,
+  glyph: boundary.optional(boundary.object({ name: boundary.nullable(boundary.nonEmptyString), letter: boundary.string, at: boundary.number })),
   color: colorSchema,
   instructions: boundary.optional(boundary.string),
   position: boundary.number,
@@ -100,20 +167,33 @@ export const sessionGroupInputSchema: BoundarySchema<SessionGroupInput> = bounda
   instructions: boundary.optional(boundary.string),
 });
 
-/** Merges groups from several computers: per id, the newest change wins (equal times: the deleted one, then the larger JSON). */
+/**
+ * Merges groups from several computers: per id, the newest change wins (equal times: the deleted one,
+ * then the larger JSON). The picked icon is merged by its own time, so a group changed on an older
+ * Pane, which drops the icon, gets it back from any computer that has it.
+ */
 export function mergeSessionGroups(...lists: ReadonlyArray<readonly SessionGroup[]>): SessionGroup[] {
   const byId = new Map<string, SessionGroup>();
   for (const group of lists.flat()) {
     const current = byId.get(group.id);
-    if (!current || newer(group, current)) byId.set(group.id, group);
+    if (!current) { byId.set(group.id, group); continue; }
+    const glyph = newerGlyph(group.glyph, current.glyph);
+    byId.set(group.id, { ...(newer(group, current) ? group : current), ...(glyph && { glyph }) });
   }
   return [...byId.values()].sort(byPosition);
+}
+
+function newerGlyph(first: SessionGroupGlyph | undefined, second: SessionGroupGlyph | undefined): SessionGroupGlyph | undefined {
+  if (!first || !second) return first ?? second;
+  if (first.at !== second.at) return first.at > second.at ? first : second;
+  return JSON.stringify(first) > JSON.stringify(second) ? first : second;
 }
 
 function newer(candidate: SessionGroup, current: SessionGroup): boolean {
   if (candidate.updatedAt !== current.updatedAt) return candidate.updatedAt > current.updatedAt;
   if (Boolean(candidate.deleted) !== Boolean(current.deleted)) return Boolean(candidate.deleted);
-  return JSON.stringify(candidate) > JSON.stringify(current);
+  const withoutGlyph = (group: SessionGroup) => JSON.stringify({ ...group, glyph: undefined });
+  return withoutGlyph(candidate) > withoutGlyph(current);
 }
 
 export function byPosition(first: SessionGroup, second: SessionGroup): number {

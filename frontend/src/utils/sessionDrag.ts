@@ -67,3 +67,22 @@ export function useDraggedSessionId(): string | null {
 
   return sessionId;
 }
+
+/**
+ * A Session row of All machines being dragged, with the machine it is on. Its own type: tiling
+ * takes only Sessions of the machine the window shows.
+ */
+const MACHINE_SESSION_DRAG_MIME = 'application/x-pane-machine-session';
+
+export function startMachineSessionDrag(dataTransfer: DataTransfer, machineId: string, sessionId: string): void {
+  dataTransfer.setData(MACHINE_SESSION_DRAG_MIME, `${machineId}\n${sessionId}`);
+}
+
+export function carriesMachineSession(dataTransfer: DataTransfer): boolean {
+  return dataTransfer.types.includes(MACHINE_SESSION_DRAG_MIME);
+}
+
+export function readDraggedMachineSession(dataTransfer: DataTransfer): { machineId: string; sessionId: string } | null {
+  const [machineId, sessionId] = dataTransfer.getData(MACHINE_SESSION_DRAG_MIME).split('\n');
+  return machineId && sessionId ? { machineId, sessionId } : null;
+}
