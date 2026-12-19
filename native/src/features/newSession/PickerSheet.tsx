@@ -97,6 +97,7 @@ export function PickerSheet({ testID, title, visible, onClose, options, selected
             keyExtractor={row => row.key}
             estimatedItemSize={ROW}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             // A list in a sheet needs a set height.
             style={[styles.list, { height: Math.min(full + (scrollsBelow ? belowHeight : 0), height * 0.5) }]}
             onLayout={showField}

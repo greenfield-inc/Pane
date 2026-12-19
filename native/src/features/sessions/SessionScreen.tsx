@@ -36,13 +36,13 @@ export function SessionScreen() {
   // The unfolded Duo on its side lays a Session out as a phone does (its thumb buttons are the tabs).
   const duo = useDuo(state => state.active);
   const wide = useWideLayout(state => state.wide) && !duo;
+  // On the folded iPhone Duo it keeps the sidebar, as the opened Session does.
+  const sidebar = useSidebarInset();
   const avoidsKeyboard = useAvoidsKeyboard();
   const files = useSessionFiles(sessionId);
   // As in the opened Session: Files is picked only where there is a list, else the chat shows.
   const picked = wide ? 'chat' : panelId === sessionApprovalsTabId(sessionId) ? 'approvals' : panelId === sessionFilesTabId(sessionId) && !files.hidden ? 'files' : 'chat';
   const { top, switchSpace } = useSessionTop([picked]);
-  // On the folded iPhone Duo it keeps the sidebar, as the opened Session does.
-  const sidebar = useSidebarInset();
   /** The screen before the Session is read: its controls, over Files or Approvals when picked, else `chat`. */
   const early = (testID: string, chat: ReactNode) => (
     <KeepsSidebar>

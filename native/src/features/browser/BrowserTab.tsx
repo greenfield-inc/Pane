@@ -336,6 +336,8 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
       <GestureDetector gesture={Gesture.Race(pan, longPress, tap)}>
         <View
           testID="browser-stream"
+          // Its taps go to the page, which says whether the keyboard stays: they are not taps outside the text box.
+          onStartShouldSetResponder={() => true}
           accessibilityLabel={view?.title || 'Page'}
           style={[styles.fill, styles.stage, { backgroundColor: colors.surfaceRaised }]}
           onLayout={(event: LayoutChangeEvent) => setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}

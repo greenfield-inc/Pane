@@ -104,7 +104,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             refreshing={refreshing}
             onRefresh={refresh}
             keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive"
+            keyboardDismissMode="on-drag"
             style={styles.fill}
             contentContainerStyle={[styles.content, { paddingTop: floatTop }, switchSpace > 0 && { paddingBottom: styles.content.paddingBottom + FLOAT_SIZE }]}
             renderItem={({ item: row }) => <ApprovalsRow row={row} sessionId={sessionId} />}
