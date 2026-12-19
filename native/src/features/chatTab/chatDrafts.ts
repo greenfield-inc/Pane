@@ -23,6 +23,8 @@ interface SavedSend {
   text: string;
   /** How many photos it carried. They are not saved. */
   photos: number;
+  /** The draft's text was typed since this left the box. Without it, the draft holds this text too. */
+  apart?: boolean;
 }
 
 interface SavedDraft {
@@ -47,6 +49,17 @@ interface KeptChat {
   timer?: ReturnType<typeof setTimeout>;
   /** The computer has no record of this restored send: sending the same text again uses its ID, so it can't arrive twice. */
   unsent?: SavedSend;
+  /** The send whose text and photos went back into the box, unconfirmed or refused. */
+  returned?: ChatTabSend;
+}
+
+/** A returned message goes above what was typed after it left. */
+const withReturned = (sent: string, since: string) => sent && since.trim() ? `${sent}\n${since}` : sent || since;
+
+/** The box without a returned message that arrived after all. One the person has changed since stays. */
+function withoutReturned(sent: string, draft: string): string {
+  if (draft.trim() === sent.trim()) return '';
+  return sent && draft.startsWith(`${sent}\n`) ? draft.slice(sent.length + 1) : draft;
 }
 
 function parseSaved(value: string | null, panelId: string): SavedDraft | undefined {
@@ -93,12 +106,14 @@ export class ChatDrafts {
       const saved = parseSaved(this.files.read(host, this.fileName(chat, slot)), panelId);
       if (!saved || saved.save <= chat.save) continue;
       Object.assign(chat, { save: saved.save, slot, text: saved.text, sending: saved.sending?.operationId });
-      viewer.setDraft(saved.text || (saved.sending?.text ?? ''));
       const request = saved.sending && { operationId: saved.sending.operationId, text: saved.sending.text };
-      if (request && saved.sending) this.restored.set(request, saved.sending);
+      if (request && saved.sending) this.restored.set(request, { ...saved.sending, apart: undefined });
+      viewer.setDraft(request && saved.sending?.apart ? withReturned(request.text, saved.text) : saved.text);
       viewer.setPendingDelivery(request);
+      chat.returned = request;
     }
     viewer.onDraftChange = () => this.changed(viewer, chat);
+    viewer.onDelivered = request => this.arrived(viewer, request);
   }
 
   private fileName(chat: KeptChat, slot: 0 | 1): string {
@@ -120,8 +135,8 @@ export class ChatDrafts {
     clearTimeout(chat.timer);
     chat.timer = undefined;
     const { draft, pendingDelivery } = viewer.snapshot();
-    const sending = pendingDelivery
-      ? this.restored.get(pendingDelivery) ?? { operationId: pendingDelivery.operationId, text: pendingDelivery.text, photos: pendingDelivery.images?.length ?? 0 }
+    const sending: SavedSend | undefined = pendingDelivery
+      ? { operationId: pendingDelivery.operationId, text: pendingDelivery.text, photos: this.lostPhotos(pendingDelivery) || (pendingDelivery.images?.length ?? 0), ...(chat.returned === pendingDelivery ? null : { apart: true }) }
       : draft && chat.unsent?.text === draft ? chat.unsent : undefined;
     if (draft === chat.text && sending?.operationId === chat.sending) return;
     if (!draft && !sending) {
@@ -155,12 +170,39 @@ export class ChatDrafts {
   }
 
   /**
-   * On the phone before it leaves, so a quit from here on asks about it instead of sending it again.
-   * A restored send is now on its way like any other: an older "no record" no longer frees its text.
+   * `request`, the viewer's pending send, is about to leave. Saved first, so a quit from here on asks
+   * about it instead of sending it again. A new one leaves the box empty; a retried one stays where it
+   * was given back, and an older "no record" no longer frees its text.
    */
   leaving(viewer: ChatTabViewer, request: ChatTabSend): void {
+    const chat = this.chats.get(viewer);
     this.restored.delete(request);
+    if (chat && chat.returned !== request) {
+      chat.returned = undefined;
+      viewer.setDraft('');
+    }
     this.save(viewer);
+  }
+
+  /** Puts an unconfirmed or refused send's text back in the box, once. Its photos follow from `returned`. */
+  giveBack(viewer: ChatTabViewer, request: ChatTabSend): void {
+    const chat = this.chats.get(viewer);
+    if (!chat || chat.returned === request) return;
+    chat.returned = request;
+    viewer.setDraft(withReturned(request.text, viewer.snapshot().draft));
+  }
+
+  /** The send whose photos belong in the box beside its text. */
+  returned(viewer: ChatTabViewer): ChatTabSend | undefined { return this.chats.get(viewer)?.returned; }
+
+  /** The computer has the message: a copy given back leaves the box, and anything typed since stays. */
+  private arrived(viewer: ChatTabViewer, request: ChatTabSend): void {
+    const chat = this.chats.get(viewer);
+    if (!chat) return;
+    const inBox = chat.returned === request;
+    chat.unsent = undefined;
+    chat.returned = undefined;
+    viewer.setDraft(inBox ? withoutReturned(request.text, viewer.snapshot().draft) : viewer.snapshot().draft);
   }
 
   /** The photos a restored send has lost: it can be checked, but not sent again as it was. */
@@ -184,9 +226,9 @@ export class ChatDrafts {
   }
 
   /**
-   * Applies the computer's answer about a send; true once it has the message. That empties the box,
-   * unless its text was changed since. Undefined when another answer settled the send first: the box
-   * has moved on, so a late one changes nothing.
+   * Applies the computer's answer about a send; true once it has the message. A refused one goes back
+   * in the box. Undefined when the send was settled first: the box has moved on, so a late answer
+   * changes nothing.
    */
   settle(viewer: ChatTabViewer, request: ChatTabSend, receipt: AgentChatReceipt | undefined): boolean | undefined {
     if (viewer.snapshot().pendingDelivery !== request) return undefined;
@@ -203,20 +245,36 @@ export class ChatDrafts {
       viewer.setError(undefined);
       return false;
     }
-    if (chat) chat.unsent = undefined;
-    const delivered = receipt.state !== 'failed';
-    if (delivered && viewer.snapshot().draft.trim() === request.text.trim()) viewer.setDraft('');
+    if (receipt.state === 'failed') {
+      this.notSent(viewer, request, receipt.error);
+      return false;
+    }
+    this.arrived(viewer, request);
     viewer.setPendingDelivery(undefined);
-    viewer.setError(delivered ? undefined : receipt.error);
-    return delivered;
+    viewer.setError(undefined);
+    return true;
   }
 
-  /** Asks the computer about a send the app quit in the middle of. Without an answer it stays unconfirmed, text and all. */
-  async checkRestoredSend(viewer: ChatTabViewer, client: ChatTabClient): Promise<void> {
+  /** The message was refused or never left: it is the person's again, to edit or send. */
+  notSent(viewer: ChatTabViewer, request: ChatTabSend, reason?: string): void {
+    const chat = this.chats.get(viewer);
+    if (chat) chat.unsent = undefined;
+    this.giveBack(viewer, request);
+    viewer.setPendingDelivery(undefined);
+    viewer.setError(reason);
+  }
+
+  /**
+   * Asks the computer, once connected, about a send still waiting for its answer: one from before the
+   * app quit, or one whose connection went away. Without an answer it stays as it is.
+   */
+  async checkPendingSend(viewer: ChatTabViewer, client: ChatTabClient): Promise<void> {
     const request = viewer.snapshot().pendingDelivery;
-    if (!request || !this.restored.has(request)) return;
+    if (!request) return;
     try {
       const receipt = await client.receipt(viewer.panelId, request.operationId);
+      // Still being sent: no record yet is no news.
+      if (!receipt && viewer.snapshot().confirmingDelivery) return;
       this.settle(viewer, request, receipt);
     } catch {
       // Asked again on the next connection; Check delivery asks at once.

@@ -206,6 +206,24 @@ describe('chat tab viewer delivery', () => {
     expect(seen).not.toContain(false);
   });
 
+  it.each(['user:op', 'steer:op', 'queue'])('settles an unconfirmed send when %s shows it arrived, never on its text alone', async where => {
+    const { client, state, view, get } = host(1);
+    const viewer = new ChatTabViewer(client, 'p');
+    const delivered = vi.fn();
+    viewer.onDelivered = delivered;
+    viewer.setPendingDelivery(request);
+    viewer.setError('Delivery unknown');
+    const says = (id: string) => state.messages.push({ id, role: 'user', parts: [{ type: 'text', text: request.text }] });
+    says('user:another');
+    await viewer.refresh();
+    expect(viewer.snapshot()).toMatchObject({ pendingDelivery: request, error: 'Delivery unknown' });
+    if (where === 'queue') get.mockResolvedValueOnce({ ...view(), queue: [{ operationId: 'op', text: request.text, queuedAt: '' }] });
+    else says(where);
+    await viewer.refresh();
+    expect(viewer.snapshot()).toMatchObject({ pendingDelivery: undefined, error: undefined });
+    expect(delivered).toHaveBeenCalledExactlyOnceWith(request);
+  });
+
   it('lets an older attempt that ends late leave a newer send alone', async () => {
     vi.useFakeTimers();
     const viewer = new ChatTabViewer(host(1).client, 'p');

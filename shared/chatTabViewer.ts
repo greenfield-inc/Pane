@@ -1,5 +1,5 @@
 import { STREAM_FRAME_MS } from './constants/streamCadence';
-import { replayedId } from './chatTabPresentation';
+import { replayedId, steeredMessageId } from './chatTabPresentation';
 import { switchMark } from './switchMarks';
 import type { AgentChatMessage } from './types/agentChat';
 import { applyChatTabEvent, type ChatTabClient, type ChatTabEvent, type ChatTabSend, type ChatTabTranscript, type ChatTabView } from './types/chatTab';
@@ -81,6 +81,11 @@ export class ChatTabViewer {
   private keepOnClose = true;
   /** Told when the draft or its pending send changed, for a surface that saves drafts (the desktop). */
   onDraftChange?: () => void;
+  /**
+   * An unconfirmed send turned out to have arrived: its message or queue entry shows. It is settled
+   * here, warning included, once a surface sets this; the surface takes the text back out of its box.
+   */
+  onDelivered?: (request: ChatTabSend) => void;
 
   constructor(private chatClient: ChatTabClient, readonly panelId: string) {}
 
@@ -116,7 +121,16 @@ export class ChatTabViewer {
     clearTimeout(this.frame);
     this.frame = undefined;
     this.notifiedAt = performance.now();
+    this.settleArrived();
     this.listeners.forEach(listener => listener());
+  }
+
+  /** While the send's own answer is still expected, that answer settles it. Matched by ID: two messages can have one text. */
+  private settleArrived(): void {
+    const { pendingDelivery: request, confirmingDelivery } = this.state;
+    if (!request || confirmingDelivery || !this.onDelivered || !sendShows(this.state, request.operationId)) return;
+    this.state = { ...this.state, pendingDelivery: undefined, error: undefined };
+    this.onDelivered(request);
   }
 
   /**
@@ -501,6 +515,12 @@ export class ChatTabViewer {
 /** Whether a row shown from an earlier run can be this one. Only the agent's own ids last; a row past the shown ones says nothing. */
 function sameRow(shown: AgentChatMessage | undefined, read: AgentChatMessage): boolean {
   return !shown || shown.id === read.id || (shown.role === read.role && (read.role === 'user' || !(replayedId(shown.id) || replayedId(read.id))));
+}
+
+/** Whether the conversation or its queue holds the message sent with `operationId`. */
+export function sendShows({ view, transcript }: Pick<ChatTabViewerState, 'view' | 'transcript'>, operationId: string): boolean {
+  return !!view?.queue.some(item => item.operationId === operationId)
+    || !!transcript?.messages.some(message => message.id === `user:${operationId}` || message.id === steeredMessageId(operationId));
 }
 
 function withoutSuggestion(view?: ChatTabView): ChatTabView | undefined {
