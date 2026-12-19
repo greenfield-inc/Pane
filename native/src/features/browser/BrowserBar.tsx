@@ -129,7 +129,7 @@ export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
                     style={({ pressed }) => [styles.action, { backgroundColor: index === 0 ? withAlpha(colors.accent, 0.12) : colors.skeleton, opacity: pressedOpacity(pressed) }]}
                   >
                     {action.icon ? <Icon {...action.icon} size={16} color={index === 0 ? colors.accentText : colors.text} /> : null}
-                    <Text variant="subhead" tone={index === 0 ? 'accent' : 'primary'} numberOfLines={1} style={[styles.semibold, styles.shrink]}>{action.title}</Text>
+                    <Text variant="subhead" tone={index === 0 ? 'accent' : 'primary'} style={[styles.semibold, styles.shrink, styles.centered]}>{action.title}</Text>
                   </Pressable>
                 ))}
               </View>
@@ -161,6 +161,7 @@ const styles = StyleSheet.create({
   liveDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 3 },
   semibold: { fontWeight: '600' },
   shrink: { flexShrink: 1 },
+  centered: { textAlign: 'center' },
   tool: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   dot: { position: 'absolute', top: 5, right: 5, width: 10, height: 10, borderRadius: 5, borderWidth: 1.5 },
   mark: { alignItems: 'center', justifyContent: 'center' },
@@ -168,5 +169,5 @@ const styles = StyleSheet.create({
   about: { flexDirection: 'row', gap: 10 },
   words: { flex: 1, minWidth: 0, gap: 2 },
   actions: { flexDirection: 'row', gap: 8 },
-  action: { flex: 1, minWidth: 0, minHeight: 44, borderRadius: 22, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  action: { flex: 1, minWidth: 0, minHeight: 44, borderRadius: 22, paddingHorizontal: 12, paddingVertical: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
 });
