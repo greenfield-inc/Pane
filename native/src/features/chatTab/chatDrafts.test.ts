@@ -42,7 +42,7 @@ function killedMidSend(files: ReturnType<typeof phone>, request: ChatTabSend) {
   const drafts = files.launch();
   const viewer = drafts.viewer('mac', 'chat', computer().client);
   viewer.setDraft(request.text);
-  void viewer.confirmDelivery(request, () => { drafts.save(viewer); return new Promise(() => undefined); });
+  void viewer.confirmDelivery(request, () => { drafts.leaving(viewer, request); return new Promise(() => undefined); });
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -138,7 +138,7 @@ it('empties the box when the computer already has the interrupted message, and s
   const after = files.launch();
   const viewer = after.viewer('mac', 'chat', host.client);
   expect(viewer.snapshot()).toMatchObject({ draft: 'ship it', pendingDelivery: { operationId: 'op-1', text: 'ship it' } });
-  await after.checkRestoredSend(viewer, host.client);
+  await after.checkPendingSend(viewer, host.client);
   expect(viewer.snapshot()).toMatchObject({ draft: '', pendingDelivery: undefined, error: undefined });
   expect(files.disk.size).toBe(0);
   expect(host.send).not.toHaveBeenCalled();
@@ -150,7 +150,7 @@ it('gives an undelivered message back to the person, and sending the same text a
   const host = computer();
   const after = files.launch();
   const viewer = after.viewer('mac', 'chat', host.client);
-  await after.checkRestoredSend(viewer, host.client);
+  await after.checkPendingSend(viewer, host.client);
   expect(viewer.snapshot()).toMatchObject({ draft: 'ship it', pendingDelivery: undefined });
   expect(after.notice(viewer)).toContain('still in the box');
   await viewer.refresh();
@@ -175,13 +175,13 @@ it('keeps the text unconfirmed while the computer can’t be reached, through an
   const away = computer(async () => { throw new Error('offline'); });
   const after = files.launch();
   const viewer = after.viewer('mac', 'chat', away.client);
-  await after.checkRestoredSend(viewer, away.client);
+  await after.checkPendingSend(viewer, away.client);
   expect(viewer.snapshot()).toMatchObject({ draft: 'ship it', pendingDelivery: { operationId: 'op-1' } });
 
   const back = computer(async () => answer('completed'));
   const later = files.launch();
   const reopened = later.viewer('mac', 'chat', back.client);
-  await later.checkRestoredSend(reopened, back.client);
+  await later.checkPendingSend(reopened, back.client);
   expect(reopened.snapshot().draft).toBe('');
 });
 
@@ -194,21 +194,18 @@ it('never offers to resend an interrupted message without its photos', async () 
   const viewer = after.viewer('mac', 'chat', host.client);
   const pending = viewer.snapshot().pendingDelivery!;
   expect(after.lostPhotos(pending)).toBe(1);
-  await after.checkRestoredSend(viewer, host.client);
+  await after.checkPendingSend(viewer, host.client);
   expect(viewer.snapshot()).toMatchObject({ draft: 'look', pendingDelivery: undefined });
   expect(after.notice(viewer)).toContain('photos were not kept');
 });
 
-it('keeps the text of a send the computer refused, and leaves a send of this run alone', async () => {
+it('keeps the text of a send the computer refused', async () => {
   const files = phone();
   const host = computer(async () => answer('accepted'));
   const drafts = files.launch();
   const viewer = drafts.viewer('mac', 'chat', host.client);
   const request = { operationId: 'op-1', text: 'ship it' };
-  viewer.setDraft('ship it');
   viewer.setPendingDelivery(request);
-  await drafts.checkRestoredSend(viewer, host.client);
-  expect(viewer.snapshot().pendingDelivery).toBe(request);
   expect(drafts.settle(viewer, request, undefined)).toBe(false);
   expect(viewer.snapshot().pendingDelivery).toBe(request);
   expect(drafts.settle(viewer, request, answer('failed', 'Removed from the queue before it was sent.'))).toBe(false);
@@ -237,14 +234,76 @@ it('leaves newer text alone when an older delivery check answers late', async ()
   expect(files.launch().viewer('mac', 'chat', client).snapshot().draft).toBe('brand new words');
 });
 
-it('keeps text changed while its send was on the way', () => {
-  const drafts = phone().launch();
-  const viewer = drafts.viewer('mac', 'chat', computer().client);
-  const request = { operationId: 'op-1', text: 'ship it' };
+/** A send of this run that has left the box, its answer still out. */
+function sending(drafts: ChatDrafts, client: ChatTabClient, request: ChatTabSend) {
+  const viewer = drafts.viewer('mac', 'chat', client);
+  viewer.setDraft(request.text);
   viewer.setPendingDelivery(request);
-  viewer.setDraft('ship it, then rest');
+  drafts.leaving(viewer, request);
+  return viewer;
+}
+
+it('empties the box as a message leaves, and keeps what is typed meanwhile, even the same words', () => {
+  const drafts = phone().launch();
+  const request = { operationId: 'op-1', text: 'yes' };
+  const viewer = sending(drafts, computer().client, request);
+  expect(viewer.snapshot().draft).toBe('');
+  viewer.setDraft('yes');
   expect(drafts.settle(viewer, request, answer('accepted'))).toBe(true);
-  expect(viewer.snapshot()).toMatchObject({ draft: 'ship it, then rest', pendingDelivery: undefined });
+  expect(viewer.snapshot()).toMatchObject({ draft: 'yes', pendingDelivery: undefined });
+});
+
+it('gives an unconfirmed message back above newer typing, once, and takes it out again if it arrived', () => {
+  const drafts = phone().launch();
+  const request = { operationId: 'op-1', text: 'ship it' };
+  const viewer = sending(drafts, computer().client, request);
+  viewer.setDraft('then rest');
+  drafts.giveBack(viewer, request);
+  drafts.giveBack(viewer, request);
+  expect(viewer.snapshot().draft).toBe('ship it\nthen rest');
+  expect(drafts.settle(viewer, request, answer('accepted'))).toBe(true);
+  expect(viewer.snapshot()).toMatchObject({ draft: 'then rest', pendingDelivery: undefined });
+  expect(drafts.returned(viewer)).toBeUndefined();
+});
+
+it('leaves a given-back message alone once the person has edited it', () => {
+  const drafts = phone().launch();
+  const request = { operationId: 'op-1', text: 'ship it' };
+  const viewer = sending(drafts, computer().client, request);
+  drafts.giveBack(viewer, request);
+  viewer.setDraft('ship items');
+  drafts.settle(viewer, request, answer('accepted'));
+  expect(viewer.snapshot().draft).toBe('ship items');
+});
+
+it('brings back a killed send and what was typed after it, each once', () => {
+  const files = phone();
+  const viewer = sending(files.launch(), computer().client, { operationId: 'op-1', text: 'ship it' });
+  viewer.setDraft('then rest');
+  vi.advanceTimersByTime(200);
+  for (let launch = 0; launch < 2; launch++) {
+    const back = files.launch().viewer('mac', 'chat', computer().client);
+    expect(back.snapshot()).toMatchObject({ draft: 'ship it\nthen rest', pendingDelivery: { operationId: 'op-1', text: 'ship it' } });
+    // Typed into after it came back: saved whole from then on.
+    back.setDraft('ship it\nthen rest');
+    vi.advanceTimersByTime(200);
+  }
+});
+
+it('asks about a send of this run on a reconnect, without sending it again', async () => {
+  const drafts = phone().launch();
+  const request = { operationId: 'op-1', text: 'ship it' };
+  let receipt: AgentChatReceipt | undefined;
+  const host = computer(async () => receipt);
+  const viewer = sending(drafts, host.client, request);
+  drafts.giveBack(viewer, request);
+  viewer.setError('Delivery unknown');
+  await drafts.checkPendingSend(viewer, host.client);
+  expect(viewer.snapshot()).toMatchObject({ draft: 'ship it', pendingDelivery: request, error: expect.stringContaining('no record') });
+  receipt = answer('accepted');
+  await drafts.checkPendingSend(viewer, host.client);
+  expect(viewer.snapshot()).toMatchObject({ draft: '', pendingDelivery: undefined, error: undefined });
+  expect(host.send).not.toHaveBeenCalled();
 });
 
 it('brings back a first message New couldn’t send, after text already in the box', () => {

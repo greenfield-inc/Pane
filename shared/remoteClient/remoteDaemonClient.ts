@@ -584,10 +584,14 @@ export class RemoteDaemonClient {
       );
     }
     if (requestId !== undefined) {
+      // Well short of the five minutes (the last wait is up to 30 s): the person changed computers, or the connection closed.
+      const stopped = Date.now() - started < REQUEST_RETRY_BUDGET_MS - 30_000;
       throw new RemoteUnconfirmedResultError(
-        'Delivery unknown: Pane resent this action for up to five minutes, but the host never confirmed it. ' +
+        (stopped
+          ? `Delivery unknown: the connection to ${this.profile.label} ended before it confirmed this action. `
+          : 'Delivery unknown: Pane resent this action for up to five minutes, but the host never confirmed it. ') +
         'Check the current state before trying again.' +
-        (lastError ? ` (${lastError.message})` : ''),
+        (lastError && lastError.name !== 'AbortError' ? ` (${lastError.message})` : ''),
       );
     }
     if (!retryableRead) {

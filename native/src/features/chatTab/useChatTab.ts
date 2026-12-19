@@ -41,11 +41,12 @@ export function useChatTab(panelId: string) {
     return () => subscription.remove();
   }, [viewer]);
   const connected = connection.status === 'connected';
-  // A send the app quit in the middle of: ask the computer whether it arrived.
-  useEffect(() => { if (connected) void chatDrafts.checkRestoredSend(viewer, chat); }, [connected, viewer, chat]);
+  // A send whose answer never came: ask the computer whether it arrived.
+  useEffect(() => { if (connected) void chatDrafts.checkPendingSend(viewer, chat); }, [connected, viewer, chat]);
   // Beside the viewer's error, which every read of the chat clears.
   const unsentNotice = useSyncExternalStore(viewer.subscribe, () => chatDrafts.notice(viewer));
-  return { chat, viewer, snapshot, unsentNotice, connected, whenConnected: () => client.whenConnected(CONNECTION_GRACE_MS) };
+  const returned = useSyncExternalStore(viewer.subscribe, () => chatDrafts.returned(viewer));
+  return { chat, viewer, snapshot, unsentNotice, returned, connected, whenConnected: () => client.whenConnected(CONNECTION_GRACE_MS) };
 }
 
 /** How long the phone reuses the host's agent catalog; the new-tab sheet reads it again on every open. */

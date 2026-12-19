@@ -235,8 +235,8 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
       </Stack.Protected>
       <Stack.Screen name="scan" options={{ presentation: 'fullScreenModal', headerShown: false }} />
       <Stack.Screen name="pair" options={{ presentation: 'modal', title: 'Connect to host' }} />
-      {/* Notification taps and pane links; works signed in or out. */}
-      <Stack.Screen name="open" options={{ presentation: 'transparentModal', animation: 'fade', headerShown: false }} />
+      {/* Notification taps, pane links and another computer's rows; works signed in or out. No animation: iOS would dim Home and hold the next screen back until it ended. */}
+      <Stack.Screen name="open" options={{ presentation: 'transparentModal', animation: 'none', headerShown: false }} />
     </Stack>
   );
 }
