@@ -61,6 +61,13 @@ function RichEditor({ value, parsed, autoFocus, onChange, onPlain }: Instruction
         void openLink(link.href, undefined);
         return true;
       },
+      // The editor starts the next list item itself, so a mark typed there by habit is not a list inside it.
+      handleTextInput: (view, from, _to, text) => {
+        const { $from } = view.state.selection;
+        if (text !== ' ' || $from.node(-1)?.type.name !== 'listItem' || !/^([-*+]|\d+\.)$/.test($from.parent.textContent)) return false;
+        view.dispatch(view.state.tr.delete($from.start(), from));
+        return true;
+      },
       // Copied text is Markdown, here and in other apps, so pasting it keeps its formatting.
       clipboardTextSerializer: slice => slice.content.childCount === 1 && slice.content.firstChild?.type.spec.code
         ? slice.content.firstChild.textContent

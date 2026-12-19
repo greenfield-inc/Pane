@@ -114,7 +114,7 @@ test('New makes a group with an icon and opens its page, where instructions are 
 
   const editor = groupPage.getByTestId('group-instructions');
   await expect(editor).toBeFocused();
-  await page.keyboard.type('## Ground rules\n- Keep tax_rules.json and p95 < 300 ms\n**Never** deploy on Fridays');
+  await page.keyboard.type('## Ground rules\n- Keep tax_rules.json and p95 < 300 ms\n- **Never** deploy on Fridays');
   await expect(groupPage.getByText('Saved', { exact: true })).toBeVisible();
   expect(await savedGroup(page, 'new')).toMatchObject({
     name: 'Storefront', color: '#c2702b', icon: { kind: 'letter', letter: 'S' }, glyph: { name: 'store' },
