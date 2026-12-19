@@ -7,10 +7,13 @@
 # the release files. Fails when a template names a file the listing lacks.
 set -euo pipefail
 
+# shellcheck source=lib/scripts-common/all.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/scripts-common/all.sh"
+
 version="$1"
 sums="$2"
 out="$3"
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(path_repo_root)"
 
 status=0
 for template in "$root"/packaging/homebrew/Casks/*.rb "$root"/packaging/winget/*.yaml; do

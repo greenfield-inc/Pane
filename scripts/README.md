@@ -346,3 +346,20 @@ Sets the root, npm `runpane`, and PyPI `runpane` package versions to one value.
 node scripts/sync-runpane-package-versions.js 1.2.3
 pnpm check:runpane-package-versions
 ```
+
+## lib/scripts-common/
+
+A vendored copy of the Bash modules from
+[scripts-common](https://github.com/awalsh128/scripts-common) (console
+messages, `cmd_require`, temporary files removed on exit, repo paths). Bash
+scripts here load it with one line, relative to the script's own file:
+
+```bash
+# shellcheck source=lib/scripts-common/all.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/scripts-common/all.sh"
+```
+
+Don't edit the folder by hand. `VERSION` records the installed commit; move it
+to another release with `scripts/lib/scripts-common/update.sh --ref <tag>`, then
+review and commit the diff. `.shellcheckrc` resolves `source=` paths from each
+script's folder, so `shellcheck -x scripts/*.sh` follows them.

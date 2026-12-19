@@ -2,10 +2,12 @@
 
 set -euo pipefail
 
-root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-script="${root_dir}/scripts/publish-github-release.sh"
-temp_dir="$(mktemp -d)"
-trap 'rm -rf "${temp_dir}"' EXIT
+# shellcheck source=lib/scripts-common/all.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/scripts-common/all.sh"
+
+script="$(path_script_dir)/publish-github-release.sh"
+declare temp_dir
+tempdir_make temp_dir
 
 mkdir -p "${temp_dir}/bin"
 cat >"${temp_dir}/bin/gh" <<'EOF'
@@ -103,8 +105,8 @@ ${downloads}"
 # Every link names a file on this tag, so it resolves to that exact asset.
 jq -r '.body' "${temp_dir}/empty-draft/update.json" | grep -o 'file=[^&]*&v=[^&]*' | while IFS= read -r link; do
   file="${link#file=}"; file="${file%%&*}"
-  jq -e --arg f "${file}" 'index($f) != null' <<<"${assets}" >/dev/null || { echo "link to missing asset ${file}" >&2; exit 1; }
-  [[ "${link}" == *"&v=v9.9.9" ]] || { echo "link not pinned to v9.9.9: ${link}" >&2; exit 1; }
+  jq -e --arg f "${file}" 'index($f) != null' <<<"${assets}" >/dev/null || console_die "link to missing asset ${file}"
+  [[ "${link}" == *"&v=v9.9.9" ]] || console_die "link not pinned to v9.9.9: ${link}"
 done
 
 run_case \
@@ -130,8 +132,7 @@ run_case \
   '{"name":"v9.9.9","body":"must not be used"}'
 
 if grep -Fq 'releases/generate-notes' "${temp_dir}/manual-body/gh.log"; then
-  echo 'manual release body was unexpectedly replaced' >&2
-  exit 1
+  console_die 'manual release body was unexpectedly replaced'
 fi
 expect_body "${temp_dir}/manual-body/update.json" "## Installer notes
 
@@ -145,18 +146,15 @@ run_case \
   '{"name":"v9.9.9","body":"must not be used"}'
 
 if grep -Fq 'releases/generate-notes' "${temp_dir}/published-empty/gh.log"; then
-  echo 'a published release was unexpectedly regenerated' >&2
-  exit 1
+  console_die 'a published release was unexpectedly regenerated'
 fi
 jq -e '((has("body") | not) and .draft == false and .make_latest == true)' "${temp_dir}/published-empty/update.json" >/dev/null
 
 if GH_LOOKUP_FAIL=true run_case missing-release '{}' '{}'; then
-  echo 'missing release was unexpectedly published' >&2
-  exit 1
+  console_die 'missing release was unexpectedly published'
 fi
 if [[ -e "${temp_dir}/missing-release/update.json" ]]; then
-  echo 'failed lookup must not mutate a release' >&2
-  exit 1
+  console_die 'failed lookup must not mutate a release'
 fi
 
 echo 'publish GitHub release tests passed'

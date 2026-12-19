@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=../lib/scripts-common/all.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/scripts-common/all.sh"
+
 PROJECT_ID="${PROJECT_ID:-pane-pwa-preview}"
 PROJECT_NAME="${PROJECT_NAME:-Pane PWA Preview}"
 BILLING_ACCOUNT_ID="${BILLING_ACCOUNT_ID:-019B6D-4631BC-4B75C5}"
@@ -32,20 +35,12 @@ run_gcloud() {
   gcloud "$@" --project="$PROJECT_ID"
 }
 
-require_command() {
-  if ! command -v "$1" >/dev/null 2>&1; then
-    echo "Missing required command: $1" >&2
-    exit 1
-  fi
-}
-
-require_command gcloud
+cmd_require gcloud
 
 if ! run_gcloud projects describe "$PROJECT_ID" >/dev/null 2>&1; then
   ORG_ID="${ORG_ID:-$(run_gcloud organizations list --filter="displayName=${ORG_DOMAIN}" --format='value(ID)' --limit=1)}"
   if [[ -z "$ORG_ID" ]]; then
-    echo "Could not resolve GCP organization for ${ORG_DOMAIN}. Set ORG_ID and retry." >&2
-    exit 1
+    console_die "Could not resolve GCP organization for ${ORG_DOMAIN}. Set ORG_ID and retry."
   fi
 
   run_gcloud projects create "$PROJECT_ID" \

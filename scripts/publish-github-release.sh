@@ -6,6 +6,9 @@
 # downloads are counted like the website's. The link lands on the same file.
 set -euo pipefail
 
+# shellcheck source=lib/scripts-common/all.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/scripts-common/all.sh"
+
 repo="${1:?usage: publish-github-release.sh OWNER/REPO TAG}"
 tag="${2:?usage: publish-github-release.sh OWNER/REPO TAG}"
 
@@ -16,8 +19,8 @@ release="$(gh release view "${tag}" --repo "${repo}" \
 release_id="$(jq -er '.id' <<<"${release}")"
 release_is_draft="$(jq -r '.draft == true' <<<"${release}")"
 
-work_dir="$(mktemp -d)"
-trap 'rm -rf "${work_dir}"' EXIT
+declare work_dir
+tempdir_make work_dir
 update_file="${work_dir}/release-update.json"
 
 # Installers only, in reading order. The names match runpane.com's

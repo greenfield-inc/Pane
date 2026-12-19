@@ -9,6 +9,7 @@ on:
       - 'direct/Cargo.lock'
       - 'scripts/test-packaged-native-architecture.js'
       - 'scripts/test-packaged-headless-remote-setup.sh'
+      - 'scripts/lib/scripts-common/**'
       - 'main/package.json'
       - 'package.json'
       - 'pnpm-lock.yaml'

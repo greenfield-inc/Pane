@@ -1,25 +1,21 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # Script to build Flatpak package from AppImage
 # This should be run after the AppImage is built
 
 set -e
 
+# shellcheck source=lib/scripts-common/all.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/scripts-common/all.sh"
+
 echo "Building Flatpak package for Pane..."
 
-# Check if flatpak-builder is installed
-if ! command -v flatpak-builder &> /dev/null; then
-    echo "Error: flatpak-builder is not installed"
-    echo "Please install it with: sudo apt install flatpak-builder"
-    exit 1
-fi
+cmd_require flatpak-builder "Install it with: sudo apt install flatpak-builder"
 
 # Check if AppImage exists
 APPIMAGE=$(ls dist-electron/Pane-*-linux-x86_64.AppImage 2>/dev/null | head -n1)
 if [ -z "$APPIMAGE" ]; then
-    echo "Error: No AppImage found in dist-electron/"
-    echo "Please build the x64 AppImage first on an x64 Linux host: pnpm run build:linux:x64"
-    exit 1
+    console_die "No AppImage found in dist-electron/. Build the x64 AppImage first on an x64 Linux host: pnpm run build:linux:x64"
 fi
 
 echo "Found AppImage: $APPIMAGE"

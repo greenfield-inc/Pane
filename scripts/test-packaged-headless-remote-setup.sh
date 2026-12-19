@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# shellcheck source=lib/scripts-common/all.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/scripts-common/all.sh"
+
+
 appimage="${1:-}"
 if [[ -z "$appimage" || ! -f "$appimage" ]]; then
-  echo "Usage: $0 <Pane.AppImage>" >&2
-  exit 2
+  DIE_STATUS=2 console_die "Usage: $0 <Pane.AppImage>"
 fi
 appimage_dir="$(cd "$(dirname "$appimage")" && pwd)"
 appimage="$appimage_dir/$(basename "$appimage")"
 
-pane_dir="$(mktemp -d)"
-output_file="$(mktemp)"
-extract_dir="$(mktemp -d)"
-trap 'rm -rf "$pane_dir" "$output_file" "$extract_dir"' EXIT
+declare pane_dir output_file extract_dir
+tempdir_make pane_dir
+tempdir_make_file output_file
+tempdir_make extract_dir
 
 (
   cd "$extract_dir"
@@ -27,7 +30,7 @@ trap 'rm -rf "$pane_dir" "$output_file" "$extract_dir"' EXIT
 case "$(uname -m)" in
   x86_64) expected_arch=x64 ;;
   aarch64|arm64) expected_arch=arm64 ;;
-  *) echo 'Unsupported native runner architecture' >&2; exit 2 ;;
+  *) DIE_STATUS=2 console_die 'Unsupported native runner architecture' ;;
 esac
 env ELECTRON_RUN_AS_NODE=1 PANE_DIR="$pane_dir" PANE_EXPECTED_ARCH="$expected_arch" \
   "$extract_dir/squashfs-root/pane" -e '
@@ -66,19 +69,16 @@ cat "$output_file"
 echo "--- end output ---"
 
 if [[ $exit_code -eq 124 || $exit_code -eq 137 ]]; then
-  echo "Packaged Pane remote setup did not exit within ${timeout_seconds}s." >&2
-  echo "Setup is a print-and-exit path, so this means it blocked or threw without exiting." >&2
-  exit 1
+  console_error "Packaged Pane remote setup did not exit within ${timeout_seconds}s."
+  console_die "Setup is a print-and-exit path, so this means it blocked or threw without exiting."
 fi
 
 if [[ $exit_code -ne 0 ]]; then
-  echo "Packaged Pane remote setup exited with code $exit_code." >&2
-  exit "$exit_code"
+  DIE_STATUS="$exit_code" console_die "Packaged Pane remote setup exited with code $exit_code."
 fi
 
 if grep -Eq 'Missing X server|platform failed to initialize' "$output_file"; then
-  echo "Packaged Pane attempted to initialize a display during remote setup." >&2
-  exit 1
+  console_die "Packaged Pane attempted to initialize a display during remote setup."
 fi
 
 grep -q 'Pane remote daemon setup' "$output_file"
