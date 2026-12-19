@@ -8,13 +8,13 @@ import type { ChatAgentEnv, ChatProfileResolver } from './launch';
 import type { ResolvedLaunch } from './manager';
 import { hostCommand, type HostCommand } from '../agentChat/hostCommand';
 import { agentConfig } from '../../../../shared/agents';
-import type { AgentFarmProcess } from '../agentFarm/bundledAgentFarm';
+import { agentFarmFailure, type AgentFarmProcess } from '../agentFarm/bundledAgentFarm';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
 import { retiredProfileFailure } from '../agentFarm/retiredProfiles';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { grantPaneMcp, paneMcpChatServer } from '../paneMcpEndpoint';
 import { PANE_MCP_PLUGIN_DENY_SETTINGS } from '../paneMcpNames';
-import { snapshotRefused } from '../agentFarm/sessionSnapshot';
+import { snapshotRefused, snapshotTakenAt } from '../agentFarm/sessionSnapshot';
 
 const execFileAsync = promisify(execFile);
 
@@ -200,14 +200,19 @@ export class AgentFarmProfiles implements ChatProfileResolver {
     } catch (error) {
       if (error instanceof PaneError) throw error;
       const output = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim();
-      const stderr = output?.split('\n').at(-1);
+      const stderr = agentFarmFailure(output);
       // T-110 (D-3): Agent Farm never falls back to the installed plugins for a snapshot it can't read.
-      if (snapshotRefused(output)) throw new PaneError('CHAT_PROFILE_SNAPSHOT_UNREADABLE', `Agent Farm can't start ${profile} from its snapshot: ${(stderr ?? '').replace(/^error:\s*/i, '').replace(/\s*Agent Farm will not fall back[\s\S]*$/, '')}`, 'Reload the Session\'s profile to take a new snapshot of the plugins installed now.');
+      if (snapshotRefused(output)) throw new PaneError('CHAT_PROFILE_SNAPSHOT_UNREADABLE', `Agent Farm can't start ${profile} from its snapshot: ${(stderr ?? '').replace(/\s*Agent Farm will not fall back[\s\S]*$/, '')}`, 'Reload the Session\'s profile to take a new snapshot of the plugins installed now.');
       // Agent Farm before package 2 has no --print-acp.
       const outdated = !!stderr && /unknown option.*--print-acp/i.test(stderr);
       // A name Agent Farm 0.3.0 retired says so, and which profiles replace it (D-510).
       const retired = retiredProfileFailure(profile, stderr ?? '');
       if (retired) throw retired;
+      // A restart replays the same snapshot, so the way on is a new one; the tab says who can take it.
+      if (profilesOn && snapshot && !outdated) {
+        const taken = await snapshotTakenAt(snapshot);
+        throw new PaneError('CHAT_PROFILE_SNAPSHOT_FAILED', `Agent Farm could not prepare ${profile} from this Session's snapshot${taken ? ` (taken ${taken})` : ''}: ${(stderr || reasonOf(error)).replace(/\.$/, '')}.`, 'Reload the Session\'s profile to take a new snapshot of the installed profile.');
+      }
       throw new PaneError('CHAT_PROFILE_FAILED', `Agent Farm could not prepare ${profile}: ${stderr || reasonOf(error)}.`, outdated ? 'Update Agent Farm to a version with run --print-acp, then try again.' : 'Check the profile name and its launch arguments, then try again.');
     }
     let decoded;

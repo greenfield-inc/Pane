@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,9 +12,11 @@ import {
   agentFarmTelemetrySync,
   bundledAgentFarmProcess,
   createPaneSessionSnapshot,
+  explainPaneAgentFarmLaunch,
   installBundledAgentFarm,
   paneAgentFarmHarness,
   listPaneAgentFarmProfiles,
+  panePluginProblem,
   paneAgentFarmProcess,
   reinstallBundledPlugin,
   writeAgentFarmTelemetry,
@@ -22,6 +24,8 @@ import {
   type BundledAgentFarm,
 } from './bundledAgentFarm';
 import { parseProfileListJson, profileListEntries } from './agentFarmProfiles';
+import { AgentFarmProfiles } from '../chatTabs/agentFarm';
+import { snapshotLocation } from './sessionSnapshot';
 import { writeProfileSync } from './profileSyncFile';
 import { pendingRecoveries } from './agentFarmRecovery';
 import { configuredAgent } from '../../../../shared/agents';
@@ -796,4 +800,46 @@ describe('createPaneSessionSnapshot', () => {
       .rejects.toMatchObject({ code: 'AGENT_FARM_SNAPSHOT_FAILED', message: expect.stringContaining('Error: disk full'), next: expect.stringContaining('Restart Pane') });
     await expect(createPaneSessionSnapshot(paneDir, path.join(paneDir, 's'), async () => '', null)).rejects.toMatchObject({ code: 'AGENT_FARM_SNAPSHOT_FAILED', next: expect.stringContaining('Reinstall Pane') });
   });
+});
+
+// What stopped the Chief of Staff (18 Dec 2026), with the real Agent Farm: its file asks for a skill its snapshot lacks.
+describe('a profile edited in place', () => {
+  it('names why its snapshot can\'t start, and starts from a new one once the file is fixed', async () => {
+    const paneDir = tempDir();
+    const session = realpathSync(tempDir());
+    const source = path.join(tempDir(), 'demo');
+    const write = (root: string, file: string, content: string) => { mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); writeFileSync(path.join(root, file), content); };
+    const chief = (skills: string) => `---\nharness: claude\nmodel: claude-opus-5-5\nskills: [${skills}]\n---\nYou are chief.\n`;
+    write(source, 'plugin.yaml', 'name: demo\nversion: 0.1.0\ncli_major: 0\n');
+    write(source, 'profiles/chief.yaml', 'agent: chief\n');
+    write(source, 'agents/chief.md', chief('alpha'));
+    write(source, 'skills/alpha/SKILL.md', '---\nname: alpha\ndescription: Alpha.\n---\nAlpha.\n');
+    // The shell running the tests can itself be an Agent Farm launch, whose parent isn't installed here.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('AGENT_FARM_')));
+    const install = paneAgentFarmProcess(paneDir, ['plugin', 'install', source], { env })!;
+    await promisify(execFile)(install.executable, install.args, { env: install.env });
+    const installed = path.join(agentFarmConfigRoot(paneDir), 'plugins', 'demo');
+    const take = async () => snapshotLocation(session, (await createPaneSessionSnapshot(paneDir, session)).path);
+    const reason = 'Missing skill demo/work-map required by demo/chief';
+
+    write(installed, 'agents/chief.md', chief('alpha, work-map'));
+    const broken = await take();
+    const profiles = new AgentFarmProfiles({
+      profilesOn: () => true, executable: () => undefined, sessionProfile: async () => undefined, adapter: async () => __filename, checkCli: async () => undefined,
+      bundled: async (args, _cwd, launchEnv) => paneAgentFarmProcess(paneDir, args, { env: launchEnv, profiles: true }),
+    });
+    const start = (snapshot: string) => profiles.print('demo/chief', {}, 'claude', session, env, undefined, snapshot);
+    await expect(start(broken)).rejects.toMatchObject({
+      code: 'CHAT_PROFILE_SNAPSHOT_FAILED',
+      message: expect.stringMatching(new RegExp(`^Agent Farm could not prepare demo/chief from this Session's snapshot \\(taken \\d+ \\w+ \\d\\d:\\d\\d\\): ${reason}\\.$`)),
+    });
+    expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', broken, session, env)).toBe(reason);
+    expect(await panePluginProblem(paneDir, 'demo')).toContain(reason);
+
+    write(installed, 'agents/chief.md', chief('alpha'));
+    expect(await panePluginProblem(paneDir, 'demo')).toBeUndefined();
+    const fixed = await take();
+    expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', fixed, session, env)).toBeUndefined();
+    expect((await start(fixed)).harness).toBe('claude');
+  }, 60_000);
 });

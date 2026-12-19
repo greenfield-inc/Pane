@@ -278,6 +278,13 @@ device with full access can already run commands on the computer
   `agentProfile`, `lead-tab` for what its lead tab starts, or `agent` for the agent
   on its own), and `launchCommandIgnored` (`{ref, next}`) when an older record's
   launch command names a profile nothing starts.
+- Before a Reload stops a chat or terminal lead, Pane runs `agent-farm plugin
+  validate` on a copy of the profile's plugin, then `agent-farm run <profile>
+  --snapshot <new snapshot> --explain`. When either fails, nothing changes, the
+  agent keeps running on its old snapshot, and the Reload is refused with Agent
+  Farm's reason and the folder to fix (`SESSION_PROFILE_UNSTARTABLE`). An agent
+  that edits its own profile reads that and tries again (the `pane` skill's
+  "Change your own profile").
 - If the agent can't load the conversation after a Reload or Switch, Pane starts
   a new one given the transcript, and the divider says so. It never drops the
   history silently. The transcript for that case is kept in Pane's own chat-tabs
@@ -322,8 +329,11 @@ device with full access can already run commands on the computer
 - When Agent Farm refuses the Session's snapshot because it was deleted, a file
   in it changed, or a newer Agent Farm wrote it, it never falls back to the
   installed plugins. The lead's chat stops (`CHAT_PROFILE_SNAPSHOT_UNREADABLE`)
-  with **Reload profile**, which takes a new snapshot and keeps the conversation.
-  Another tab says to reload from the lead.
+  with **Reload profile and restart**, which takes a new snapshot and keeps the
+  conversation. Another tab says to reload from the lead. A lead whose profile
+  doesn't start from its snapshot for any other reason, such as a skill the
+  snapshot lacks, stops the same way (`CHAT_PROFILE_SNAPSHOT_FAILED`), with when
+  the snapshot was taken; **Restart** there replays the same snapshot.
 - When this computer's Agent Farm no longer lists a Session's profile (greenfield
   0.1.0 removed most of them), neither as a profile nor as an agent a profile
   links to (a Session started from a launch link's command runs one), or its

@@ -56,6 +56,14 @@ export function snapshotRefused(output: string | undefined): boolean {
   return !!output && /Snapshot .+ will not fall back to the installed plugins/is.test(output);
 }
 
+/** When a snapshot folder was taken, as `18 Dec 12:10` in this computer's time; undefined when it doesn't say. */
+export async function snapshotTakenAt(folder: string): Promise<string | undefined> {
+  try {
+    const { created_at } = decodeBoundary(JSON.parse(await fs.readFile(path.join(folder, 'snapshot.json'), 'utf8')), boundary.object({ created_at: boundary.string }));
+    return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(created_at)).replace(',', '');
+  } catch { return undefined; }
+}
+
 const checksumsSchema = boundary.record(boundary.string);
 
 /** Files a file browser drops into folders, which Agent Farm neither copies into a snapshot nor checks. */
