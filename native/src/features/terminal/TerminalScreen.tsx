@@ -324,6 +324,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     followMirror();
   }, [mirrorKey, phoneSession !== undefined]);
+  // The Duo unfolds through an upright window, which takes the desktop's split as a tablet does: on its side it lets that split go.
+  const dropMirrored = useEffectEvent(() => {
+    if (right && mirrored?.startsWith(`${split.left}|${right.id}|`)) applySplit(closeBeside(split), { mirrored: '' });
+  });
+  useEffect(() => {
+    if (duo && !leading) dropMirrored();
+  }, [duo]);
   const followed = follow ? panels.find(candidate => candidate.id === follow.panelId) : undefined;
   useEffect(() => {
     if (!followed || !follow) return;
