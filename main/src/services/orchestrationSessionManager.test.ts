@@ -3409,10 +3409,10 @@ describe('OrchestrationSessionManager', () => {
     await restarted.advanceTrigger(named.session.id, trigger.id, ({ waiting, ...rest }) => ({ ...rest, runs: waiting ? [run] : [] }));
     expect((await restarted.get(selector)).triggers).toEqual([expect.objectContaining({ name: 'Weekly notes', enabled: true, runs: [run], nextRunAt: expect.any(String) })]);
 
-    await restarted.archive(selector);
+    await restarted.update(selector, { archived: true });
     expect(restarted.triggers()).toEqual([]);
     await expect(restarted.runTrigger(selector, trigger.id)).rejects.toMatchObject({ code: 'ERR_SESSION_ARCHIVED' });
-    await restarted.restore(selector);
+    await restarted.update(selector, { archived: false });
     expect((await restarted.get(selector)).triggers).toEqual([expect.objectContaining({ enabled: false, runs: [run] })]);
 
     await restarted.deleteTrigger(selector, trigger.id, 'user');

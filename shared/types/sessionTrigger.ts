@@ -3,18 +3,20 @@
  * stored on the Session record, so they move with it, and run on the timer Send later and Snooze use.
  */
 
+import { agentConfig } from '../agents';
+
 /** Runs kept per trigger, newest first. */
 export const TRIGGER_KEPT_RUNS = 10;
 export const TRIGGER_NAME_MAX_LENGTH = 80;
 
 /** Agents whose `/compact` Pane can send before a run. */
 export function agentCompacts(agent: string): boolean {
-  return agent === 'claude' || agent === 'codex';
+  return agentConfig(agent)?.compact !== undefined;
 }
 
 /** Agents whose `/compact` takes words that say how to compact. Codex's takes none. */
 export function agentCompactsWithMessage(agent: string): boolean {
-  return agent === 'claude';
+  return agentConfig(agent)?.compact === 'message';
 }
 
 /** What a person (or `sessions add-trigger`) saves. */

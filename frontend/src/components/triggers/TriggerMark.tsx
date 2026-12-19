@@ -50,7 +50,7 @@ function TriggerCard({ session, triggers }: { session: OrchestrationSessionSumma
   }, []);
   const open = (trigger: SessionTrigger, editing: boolean) => useTriggerSheet.getState().open({ sessionId: session.id, triggerId: trigger.id, editing });
   return (
-    <div className="flex max-h-[70vh] w-[280px] flex-col gap-3 overflow-y-auto py-1 text-left" data-testid="session-trigger-card" onClick={event => event.stopPropagation()}>
+    <div className="flex max-h-[70vh] w-[280px] flex-col gap-3 overflow-y-auto py-1 text-left" data-testid="session-trigger-card" role="presentation" onClick={event => event.stopPropagation()}>
       {triggers.map((trigger, position) => {
         const failed = triggerFailed(trigger);
         const compacts = compactText(trigger, session);

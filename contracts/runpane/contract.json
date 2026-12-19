@@ -146,6 +146,7 @@
         "transcriptDirs": [
           ".claude/projects"
         ],
+        "compact": "message",
         "tempDirs": [
           "{tmp}/claude-{uid}"
         ],
@@ -239,6 +240,7 @@
           ".codex/sessions",
           ".codex/archived_sessions"
         ],
+        "compact": "plain",
         "signIn": [
           "login"
         ],

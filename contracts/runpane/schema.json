@@ -656,6 +656,13 @@
             }
           }
         },
+        "compact": {
+          "description": "The agent has a /compact that summarizes the conversation, which a Session's trigger can send first. message: it takes words after it that say what to keep; plain: it takes none. Absent when it has no /compact.",
+          "enum": [
+            "message",
+            "plain"
+          ]
+        },
         "tempDirs": {
           "description": "Folders that hold the CLI's per-session temp files, named after each session's working directory. {tmp} is /tmp on macOS and Linux and the OS temp folder on Windows; {uid} is the user id. Machine health attributes these folders to Panes and offers to clear those of finished work.",
           "type": "array",

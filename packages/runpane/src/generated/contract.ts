@@ -166,6 +166,7 @@ const CONTRACT_SECTION_9 = {
       "transcriptDirs": [
         ".claude/projects"
       ],
+      "compact": "message",
       "tempDirs": [
         "{tmp}/claude-{uid}"
       ],
@@ -259,6 +260,7 @@ const CONTRACT_SECTION_9 = {
         ".codex/sessions",
         ".codex/archived_sessions"
       ],
+      "compact": "plain",
       "signIn": [
         "login"
       ],

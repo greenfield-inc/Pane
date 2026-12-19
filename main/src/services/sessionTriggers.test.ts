@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PaneError } from '../../../shared/paneError';
 import type { SessionTrigger, SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import { SessionTriggerRunner, computedTrigger, pausedTrigger, savedTrigger, takeDue, type SessionWithTriggers, type TriggerSend } from './sessionTriggers';
 
@@ -49,7 +50,7 @@ describe('takeDue', () => {
 describe('savedTrigger', () => {
   const input: SessionTriggerInput = { name: ' Brief ', prompt: 'Go.', cron: '0 9 * * 1-5', compact: true, compactMessage: 'Keep the\ndecisions.', enabled: true };
   const session = { name: 'Docs', agent: 'claude' as const, triggers: [trigger()] };
-  const code = (save: () => void) => { try { save(); return 'saved'; } catch (error) { return (error as { code?: string }).code; } };
+  const code = (save: () => void) => { try { save(); return 'saved'; } catch (error) { return error instanceof PaneError ? error.code : error; } };
 
   it('keeps the compaction message on one line, and only for an agent that reads it', () => {
     expect(savedTrigger('t2', input, undefined, session, at(15, 8))).toMatchObject({ name: 'Brief', compact: true, compactMessage: 'Keep the decisions.', countedTo: iso(at(15, 8)) });
