@@ -466,7 +466,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
 }
 
 /** Whether the chat's agent failed or exited right after it was given this message. */
-async function chatRefused(panelId: string, operationId: string): Promise<boolean> {
+export async function chatRefused(panelId: string, operationId: string): Promise<boolean> {
   for (let waited = 0; waited < CHAT_START_MS; waited += CHAT_POLL_MS) {
     const state = getChatTabManager().receipt(panelId, operationId)?.state;
     if (state !== 'accepted') return state === 'failed';

@@ -75,6 +75,7 @@ import type {
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
+import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
@@ -358,6 +359,10 @@ interface ElectronAPI {
     wake?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     sendLater?: (selector: OrchestrationSessionSelector, request: { at: number; message: string; replaces?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     cancelLater?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    /** Triggers: add (no id) or save one, delete it, run it now; absent on an older host. */
+    saveTrigger?: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    deleteTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    runTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
   };
 
   /** Session Groups; absent on an older host. */

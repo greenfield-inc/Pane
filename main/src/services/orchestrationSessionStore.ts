@@ -24,6 +24,7 @@ import {
   type OrchestrationSessionRecord,
   type OrchestrationSessionStoreData,
 } from '../../../shared/types/orchestrationSession';
+import type { SessionTrigger } from '../../../shared/types/sessionTrigger';
 import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
 
@@ -106,6 +107,23 @@ const activitySchema: BoundarySchema<OrchestrationActivity> = boundary.object({
 
 const snoozeSchema = boundary.object({ until: timestampSchema, message: boundary.optional(boundary.string), at: timestampSchema });
 const laterSchema = boundary.object({ id: boundary.nonEmptyString, at: timestampSchema, message: boundary.nonEmptyString, due: boundary.optional(boundary.literal(true)) });
+const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
+  id: boundary.nonEmptyString,
+  name: boundary.nonEmptyString,
+  prompt: boundary.nonEmptyString,
+  cron: boundary.nonEmptyString,
+  compact: boundary.optional(boundary.literal(true)),
+  compactMessage: boundary.optional(boundary.string),
+  enabled: boundary.boolean,
+  countedTo: timestampSchema,
+  waiting: boundary.optional(boundary.object({
+    at: timestampSchema,
+    manual: boundary.optional(boundary.literal(true)),
+    late: boundary.optional(boundary.enumeration('busy', 'away')),
+    compactedAt: boundary.optional(timestampSchema),
+  })),
+  runs: boundary.array(boundary.object({ at: timestampSchema, status: boundary.enumeration('ok', 'waited', 'skipped', 'failed'), detail: boundary.string })),
+});
 
 /** A Session's Agent Farm snapshot, relative to its folder (T-110). */
 const SNAPSHOT_PATH = boundary.refine(boundary.nonEmptyString, value => /^\.agent-farm\/snapshots\/[^/\\.][^/\\]*$/.test(value), 'expected .agent-farm/snapshots/<digest>');
@@ -128,6 +146,7 @@ const sessionSchema = boundary.object({
   isPinned: boundary.optional(boundary.boolean),
   snooze: boundary.optional(snoozeSchema),
   later: boundary.optional(boundary.array(laterSchema)),
+  triggers: boundary.optional(boundary.array(triggerSchema)),
   groupId: boundary.optional(boundary.nonEmptyString),
   agentRepliedAt: boundary.optional(boundary.string),
   latestMessage: boundary.optional(boundary.object({ text: boundary.string, at: boundary.string })),
@@ -464,9 +483,10 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
   if (fields.instructionMode !== undefined && !decodes(fields.instructionMode, boundary.enumeration(...SESSION_INSTRUCTION_MODES), `${label} instruction mode`, problems)) delete fields.instructionMode;
   // A Session whose profile can't be read starts its agent directly, as before T-63, rather than being dropped.
   if (fields.agentProfile !== undefined && !decodes(fields.agentProfile, sessionAgentProfileSchema, `${label} agent profile`, problems)) delete fields.agentProfile;
-  // A snooze, a later message or a group that can't be read is dropped: the Session shows in the list as before.
+  // A snooze, a later message, a trigger or a group that can't be read is dropped: the Session shows in the list as before.
   if (fields.snooze !== undefined && !decodes(fields.snooze, snoozeSchema, `${label} snooze`, problems)) delete fields.snooze;
   if (fields.later !== undefined) fields.later = keepValidEntries(fields.later, laterSchema, `${label} later messages`, problems);
+  if (fields.triggers !== undefined) fields.triggers = keepValidEntries(fields.triggers, triggerSchema, `${label} triggers`, problems);
   if (fields.groupId !== undefined && !decodes(fields.groupId, boundary.nonEmptyString, `${label} group`, problems)) delete fields.groupId;
   // A snapshot path that can't be read is dropped: the Session runs as one from before T-110 until its next Reload.
   if (fields.agentFarmSnapshot !== undefined && !decodes(fields.agentFarmSnapshot, SNAPSHOT_PATH, `${label} Agent Farm snapshot`, problems)) delete fields.agentFarmSnapshot;

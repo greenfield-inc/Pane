@@ -1,4 +1,5 @@
 import type { SessionLaterMessage } from '../../../shared/types/orchestrationSession';
+import type { SessionTriggerRunner } from './sessionTriggers';
 
 /** The longest the timer sleeps, so a computer that slept through a time catches up soon after it wakes. */
 const MAX_SLEEP_MS = 60_000;
@@ -19,8 +20,8 @@ export interface SessionTimerHost {
 }
 
 /**
- * Snooze and Send a message later, on the host that runs the Session (docs/SESSIONS.md). One timer
- * sleeps until the soonest snooze or message comes due, capped at a minute, and is re-armed whenever a
+ * Snooze, Send a message later and triggers, on the host that runs the Session (docs/SESSIONS.md). One timer
+ * sleeps until the soonest snooze, message or trigger comes due, capped at a minute, and is re-armed whenever a
  * Session changes. A message the agent can't take yet (busy, or down and not starting) is kept, marked
  * due, and tried again every 30 seconds; a Session that went away drops it.
  */
@@ -32,7 +33,7 @@ export class SessionTimers {
   private readonly retryAfter = new Map<string, number>();
   private readonly now: () => number;
 
-  constructor(private readonly host: SessionTimerHost) {
+  constructor(private readonly host: SessionTimerHost, private readonly triggers?: SessionTriggerRunner) {
     this.now = host.now ?? Date.now;
   }
 
@@ -94,6 +95,7 @@ export class SessionTimers {
         await this.host.settleLater(session.id, item.id, 'sent');
       }
     }
+    await this.triggers?.pass().catch((error: Error) => this.host.log?.('[Triggers] A pass failed:', error));
   }
 
   private arm(): void {
@@ -101,7 +103,7 @@ export class SessionTimers {
     this.timer = null;
     if (!this.stopListening) return;
     const now = this.now();
-    let soonest = Infinity;
+    let soonest = this.triggers?.soonest() ?? Infinity;
     for (const session of this.host.timers()) {
       if (session.snoozeUntil !== undefined) soonest = Math.min(soonest, session.snoozeUntil);
       for (const item of session.later) soonest = Math.min(soonest, Math.max(Date.parse(item.at), this.retryAfter.get(item.id) ?? 0));
