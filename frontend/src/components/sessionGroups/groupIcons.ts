@@ -1,7 +1,7 @@
 import { Store, ShoppingBag, ShoppingCart, CreditCard, Tag, Gift, Package, Truck, Warehouse, Building2, Layers, Blocks, Boxes, Cpu, Server, Database, Cloud, Code, Terminal, GitBranch, Bug, Wrench, Hammer, Settings2, Shield, Lock, Key, Globe, Map as MapIcon, Compass, Rocket, Plane, Flag, Target, Trophy, Star, Heart, Sparkles, Zap, Flame, Sun, Moon, Leaf, Sprout, Mountain, Coffee, Music, Camera, Palette, PenTool, Book, Bookmark, FileText, Folder, Inbox, Mail, MessageCircle, LifeBuoy, Phone, Bell, Calendar, Clock, ChartColumn, type LucideIcon } from 'lucide-react';
 import { SESSION_GROUP_COLORS, type SessionGroupGlyphName } from '../../../../shared/types/sessionGroups';
 
-export const GROUP_GLYPHS: Record<SessionGroupGlyphName, LucideIcon> = {
+export const GROUP_GLYPHS = {
   store: Store,
   'shopping-bag': ShoppingBag,
   'shopping-cart': ShoppingCart,
@@ -65,7 +65,7 @@ export const GROUP_GLYPHS: Record<SessionGroupGlyphName, LucideIcon> = {
   calendar: Calendar,
   clock: Clock,
   'chart-column': ChartColumn,
-};
+} satisfies Record<SessionGroupGlyphName, LucideIcon>;
 
 /** The picker's emoji, nine to a row, with the words its filter matches. */
 export const GROUP_EMOJI: ReadonlyArray<readonly [emoji: string, words: string]> = [
@@ -135,14 +135,20 @@ export const GROUP_EMOJI: ReadonlyArray<readonly [emoji: string, words: string]>
 ];
 
 /** The colours groups were made with before the quieter set, each as the one it is now. */
-const FORMER_COLORS: Record<string, string> = {
-  '#2f7d4f': 'Green', '#6b4fd8': 'Purple', '#c2410c': 'Orange', '#2563eb': 'Blue',
-  '#b4235f': 'Pink', '#0f766e': 'Green', '#a16207': 'Yellow', '#475569': 'Gray',
-};
+const FORMER_COLORS = new Map([
+  ['#2f7d4f', 'Green'],
+  ['#6b4fd8', 'Purple'],
+  ['#c2410c', 'Orange'],
+  ['#2563eb', 'Blue'],
+  ['#b4235f', 'Pink'],
+  ['#0f766e', 'Green'],
+  ['#a16207', 'Yellow'],
+  ['#475569', 'Gray'],
+]);
 
 /** A group's colour as this theme shows it; one set with `--color` shows as it is. */
 export function shownGroupColor(color: string, light: boolean): string {
   const stored = color.toLowerCase();
-  const known = SESSION_GROUP_COLORS.find(item => item.light === stored || item.name === FORMER_COLORS[stored]);
+  const known = SESSION_GROUP_COLORS.find(item => item.light === stored || item.name === FORMER_COLORS.get(stored));
   return known ? known[light ? 'light' : 'dark'] : color;
 }

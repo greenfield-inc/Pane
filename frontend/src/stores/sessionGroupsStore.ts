@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import { findSessionGroup, type SessionGroup, type SessionGroupInput } from '../../../shared/types/sessionGroups';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { isSessionGroupsEnabled, useConfigStore } from './configStore';
 
@@ -131,6 +131,12 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     unwrap(await groupsApi.assign(sessionIds, groupId), 'Pane could not move the Session.');
   },
 }));
+
+/** Why a name can't be used: another group has it, ignoring case. */
+export function groupNameTaken(groups: readonly SessionGroup[], name: string, exceptId?: string): string | null {
+  const taken = name.trim() && findSessionGroup(groups.filter(group => group.id !== exceptId), name);
+  return taken && taken.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase() ? `You already have a group named ${taken.name}.` : null;
+}
 
 /** The window's chosen group while Session Groups is on (D-673); with it off, every list is All. */
 export function useChosenGroupId(): string | null {

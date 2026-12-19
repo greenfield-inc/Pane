@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { MoreHorizontal, Pencil, Plus, SmilePlus, Trash2 } from 'lucide-react';
 import type { SessionGroup, SessionGroupInput } from '../../../../shared/types/sessionGroups';
 import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
-import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { isImeComposing } from '../../utils/ime';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { requestOpenNewSession } from '../../utils/openNewSession';
 import { Button } from '../ui/Button';
@@ -11,7 +12,6 @@ import { Dropdown } from '../ui/Dropdown';
 import { Modal } from '../ui/Modal';
 import { GroupIcon } from './GroupIcon';
 import { IconPicker } from './IconPicker';
-import { groupNameTaken } from './NewGroupDialog';
 import { useGroupCounts } from './useGroupCounts';
 
 // The editor is loaded only when a group's page opens.
@@ -126,7 +126,7 @@ function GroupPage({ group }: { group: SessionGroup }) {
       onKeyDown={event => {
         // A menu or dialog the page opened is drawn elsewhere in the document, and takes its own Esc.
         const onPage = event.target instanceof Node && event.currentTarget.contains(event.target);
-        if (event.key === 'Escape' && onPage && !event.defaultPrevented && !event.nativeEvent.isComposing) close();
+        if (event.key === 'Escape' && onPage && !event.defaultPrevented && !isImeComposing(event)) close();
       }}>
       <header className="sticky top-0 z-10 flex h-14 items-center justify-end gap-1.5 px-4">
         <span role="status" className="mr-1 text-[13px] text-text-tertiary">{status === 'saving' ? 'Saving…' : status === 'saved' && !error ? 'Saved' : ''}</span>

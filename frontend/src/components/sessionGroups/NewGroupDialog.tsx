@@ -1,18 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { CircleAlert, SmilePlus } from 'lucide-react';
-import { findSessionGroup, nextSessionGroupColor, sessionGroupLetter, type SessionGroup, type SessionGroupIconInput } from '../../../../shared/types/sessionGroups';
-import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { nextSessionGroupColor, sessionGroupLetter, type SessionGroup, type SessionGroupIconInput } from '../../../../shared/types/sessionGroups';
+import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Button } from '../ui/Button';
 import { Modal, ModalHeader } from '../ui/Modal';
 import { GroupIcon } from './GroupIcon';
 import { IconPicker } from './IconPicker';
-
-/** Why a name can't be used: another group has it, ignoring case. */
-export function groupNameTaken(groups: readonly SessionGroup[], name: string, exceptId?: string): string | null {
-  const taken = name.trim() && findSessionGroup(groups.filter(group => group.id !== exceptId), name);
-  return taken && taken.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase() ? `You already have a group named ${taken.name}.` : null;
-}
 
 /** A group as it will look with this icon, before it is saved. */
 function previewOf(name: string, icon: SessionGroupIconInput | undefined, color: string): Pick<SessionGroup, 'icon' | 'glyph' | 'color'> {

@@ -34,7 +34,7 @@ const price = (cents: number) => \`$\${cents / 100}\`;
 The shop is \`shop-web\`, described at https://docs.example.com/shop_web and in the [API notes](https://example.com/api?x=1&y=2).
 `;
 
-const opensRich: Record<string, string> = {
+const opensRich = {
   'a whole file with tight headings, lists, code and links': STOREFRONT,
   'nothing': '',
   'a file ending in blank lines': 'One line.\n\n\n',
@@ -44,7 +44,7 @@ const opensRich: Record<string, string> = {
   'an escape that matters': 'Write \\*\\*not bold\\*\\* here',
 };
 
-const opensPlain: Record<string, string> = {
+const opensPlain = {
   'HTML': '<details>\n<summary>Rules</summary>\n\nBe kind.\n\n</details>',
   'inline HTML': 'Press <kbd>Enter</kbd> to send.',
   'a comment': '# Rules\n\n<!-- generated: do not edit -->\n\n- One',

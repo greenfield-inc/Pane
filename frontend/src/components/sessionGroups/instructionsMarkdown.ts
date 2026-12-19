@@ -55,25 +55,27 @@ const manager = new MarkdownManager({ extensions: instructionExtensions });
 /** The document with each web address that links to itself as plain text: Markdown reads both the same, and the plain one stays as typed. */
 function withPlainAddresses(node: JSONContent): JSONContent {
   const marks = node.marks?.filter(mark => mark.type !== 'link' || mark.attrs?.href !== node.text);
-  const content = node.content?.map(withPlainAddresses).reduce<JSONContent[]>((joined, child) => {
-    const last = joined.at(-1);
+  const content: JSONContent[] = [];
+  for (const child of (node.content ?? []).map(withPlainAddresses)) {
+    const last = content.at(-1);
     const sameText = last?.type === 'text' && child.type === 'text' && JSON.stringify(last.marks) === JSON.stringify(child.marks);
-    return sameText ? [...joined.slice(0, -1), { ...last, text: `${last.text}${child.text}` }] : [...joined, child];
-  }, []);
-  return { ...node, marks: marks?.length ? marks : undefined, content };
+    if (sameText) content.splice(-1, 1, { ...last, text: `${last.text}${child.text}` });
+    else content.push(child);
+  }
+  return { ...node, marks: marks?.length ? marks : undefined, content: node.content && content };
 }
 
 const compared = (markdown: string) => JSON.stringify(withPlainAddresses(manager.parse(markdown)));
 
 const ESCAPE = /\\([\\`*_[\]~])|&(lt|gt|amp);/g;
-const ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&' };
+const unescaped = (mark: string | undefined, entity: string) => mark ?? (entity === 'lt' ? '<' : entity === 'gt' ? '>' : '&');
 
 /** Drops the escapes that change nothing, so `snake_case` and `a < b` reach the agent as typed. */
 function withoutNeedlessEscapes(markdown: string): string {
   const wanted = compared(markdown);
   const lines = markdown.split('\n');
   const unescape = (line: string, only?: string) => line.replace(ESCAPE, (escape, mark: string | undefined, entity: string) => {
-    const plain = mark ?? ENTITIES[entity];
+    const plain = unescaped(mark, entity);
     return only === undefined || only === plain ? plain : escape;
   });
   const keepIfSame = (from: number, tried: string[]) => {
@@ -87,7 +89,7 @@ function withoutNeedlessEscapes(markdown: string): string {
     const tried = current.map(line => unescape(line));
     if (tried.every((line, index) => line === current[index]) || keepIfSame(from, tried)) return;
     if (to - from === 1) {
-      for (const kind of new Set(Array.from(current[0].matchAll(ESCAPE), ([, mark, entity]) => mark ?? ENTITIES[entity]))) keepIfSame(from, [unescape(lines[from], kind)]);
+      for (const kind of new Set(Array.from(current[0].matchAll(ESCAPE), ([, mark, entity]) => unescaped(mark, entity)))) keepIfSame(from, [unescape(lines[from], kind)]);
       return;
     }
     const middle = Math.ceil((from + to) / 2);
