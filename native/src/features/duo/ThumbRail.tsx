@@ -41,7 +41,7 @@ export const badgeText = (count: number) => (count > 99 ? '99+' : String(count))
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's three views
  * (Chat, Files, Approvals) or an open approval's parts (Questions, Files, Explainer, Activity) and,
  * lowest, the panel's own one step back, which closes it;
- * at the top, Full screen (which hides the sidebar and nothing else), the ••• menu, and the switcher
+ * at the top, Full screen (which hides the sidebar and nothing else; not while a tab shows beside the left one), the ••• menu, and the switcher
  * between the Session's terminals and chats when it has more than one.
  */
 export function ThumbRail({ inset }: { inset: number }) {
@@ -76,7 +76,8 @@ export function ThumbRail({ inset }: { inset: number }) {
   if (session && !duo.full) {
     const full = !sideShown(duo);
     top = [
-      ...(duo.item ? [] : [full
+      // Beside an item or a tab, full screen is the right side's own (⤢ at its top right).
+      ...(duo.item || duo.tabBeside ? [] : [full
         ? { key: 'full', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) } as Thumb
         : { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) } as Thumb]),
       { key: 'more', label: 'More', ios: 'ellipsis', android: 'more_horiz', on: false, onPress: session.openMenu },
