@@ -553,8 +553,12 @@ A link that leaves the page (`http`, `https`, `mailto`) opens as
 Settings › Links says. The web app, whose own policy allows no inline
 scripts, shows the page with scripts off in a sandboxed frame; there too a
 `#` link scrolls within the page (it used to blank it), and links that leave
-open in a new browser tab. The phone shows pages as before (see
-[Other screens and your phone](#other-screens-and-your-phone)).
+open in a new browser tab. The phone also shows pages with scripts off. A tap
+on a picture there (except an icon, an SVG or a picture that links to the web)
+opens it over the whole screen, in place of any lightbox of the page's own:
+pinch to zoom, swipe between that page's pictures, and a tap, a swipe down or ✕
+closes it with the page where it was. Pane adds the tap itself, as an image map
+over each picture (`native/src/features/pages/pagePictures.ts`).
 
 A click on a plain picture in a page (not inside a link, button or control,
 at least 48 px), or on a linked image file, opens Pane's **image viewer** over

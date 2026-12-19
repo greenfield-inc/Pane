@@ -9,7 +9,7 @@ import { descriptorStat, readServed } from './safeRead';
 import { nativeImageResizer, type ImageResizer, type NativeImageModule } from './resize';
 import { assetWarnings, cardPageWarnings, pageAssetWarnings } from './warnings';
 import { cssReferences } from './css';
-import { decodeReferences, htmlParts, srcsetCandidates } from './html';
+import { decodeReferences, htmlParts, srcsetCandidates } from '../../../../shared/utils/html';
 import { imageSize } from './imageSize';
 
 // Every root here is passed explicitly (`scopes`): nothing walks up looking for .git, so the suite

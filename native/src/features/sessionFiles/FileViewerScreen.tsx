@@ -1,7 +1,7 @@
 import * as Linking from 'expo-linking';
 import { router, Stack, useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { createContext, use, useEffect, useState, type ReactNode } from 'react';
+import { createContext, use, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
 import { BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -45,7 +45,7 @@ import { tabView } from '../terminal/panels';
 import { FileFlow } from './FileFlow';
 import { FactsText } from './FileTiles';
 import { useFileMachine, useSessionFiles } from './hooks';
-import { approvalFile, askAbout, distinctFiles, fileFacts, fileIcon, fileKey, isFarLocalPage, type FileFacts } from './sessionFiles';
+import { approvalFile, askAbout, distinctFiles, fileFacts, fileIcon, fileKey, isFarLocalPage, isPicture, type FileFacts } from './sessionFiles';
 import { dotWindow, filesWithOpen, openOnLabel, type OpenFile } from './viewerRules';
 
 /** Text on the bars stops growing here. */
@@ -79,6 +79,8 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
   const viewed = useViewedFiles(sessionId, notifyId);
   const [open, setOpen] = useState<OpenFile>({ key: file, index: 0 });
   const [full, setFull] = useState(false);
+  /** A picture file open in the full-screen viewer. */
+  const picture = useState(false);
   const focused = useIsFocused();
   const wide = useWideLayout(state => state.wide);
   const now = useClock();
@@ -105,8 +107,8 @@ export function FileViewerScreen({ sessionId, notifyId, file }: { sessionId?: st
   let body: ReactNode = null;
   if (shown) {
     body = (
-      <FileFlow files={files} at={at} full={full} onAt={show} onFull={() => setFull(true)}>
-        {(candidate, { open: isOpen, near, onZoomed }) => <FilePage file={candidate} open={isOpen} near={near} offline={!live} onZoomed={full ? onZoomed : undefined} />}
+      <FileFlow files={files} at={at} full={full} onAt={show} onFull={() => (shown.path && isPicture(shown.path) ? picture[1](true) : setFull(true))}>
+        {(candidate, { open: isOpen, near, onZoomed }) => <FilePage file={candidate} viewer={isOpen ? picture : undefined} open={isOpen} near={near} offline={!live} onZoomed={full ? onZoomed : undefined} />}
       </FileFlow>
     );
   } else {
@@ -227,7 +229,7 @@ function Place({ at, files, onAt }: { at: number; files: readonly SessionFile[];
 }
 
 /** A file itself, in the app's theme. Web pages load only while open, so a swipe past one visits nothing. */
-export function FilePage({ file, open, near, offline, onZoomed }: { file: SessionFile; open: boolean; near: boolean; offline: boolean; onZoomed?: (zoomed: boolean) => void }) {
+export function FilePage({ file, open, near, offline, onZoomed, viewer }: { file: SessionFile; open: boolean; near: boolean; offline: boolean } & Pick<ComponentProps<typeof FileDoc>, 'onZoomed' | 'viewer'>) {
   const { colors } = useTheme();
   const machine = useFileMachine(file);
   const { profile } = useDaemon();
@@ -235,7 +237,7 @@ export function FilePage({ file, open, near, offline, onZoomed }: { file: Sessio
     return <Plain><StateScreen testID="viewer-elsewhere" icon={{ ios: 'desktopcomputer', android: 'desktop_windows' }} title={`It is on ${file.machine}`} message={machine ? `This page runs on ${file.machine}. Connect this phone to ${file.machine} to see it.` : `This phone isn’t paired with ${file.machine}. Pair it to see the file here, or open it in Pane there.`} /></Plain>;
   }
   if (file.path ? !near : !open) return <Plain><View style={styles.waiting}><Icon {...fileIcon(file)} size={40} color={colors.textMuted} /></View></Plain>;
-  if (file.path) return <Plain><FileDoc {...docSource(file, machine, profile)} offline={offline} onZoomed={onZoomed} /></Plain>;
+  if (file.path) return <Plain><FileDoc {...docSource(file, machine, profile)} offline={offline} onZoomed={onZoomed} viewer={viewer} /></Plain>;
   return <Plain><UrlDoc url={file.url ?? ''} offline={offline} /></Plain>;
 }
 

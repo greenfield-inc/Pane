@@ -1,4 +1,4 @@
-import { Image, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -6,6 +6,8 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '@/theme';
 
 const MAX_ZOOM = 6;
+/** How far down a drag goes before letting go counts as a swipe down. */
+const SWIPE_DOWN = 70;
 
 interface ZoomableImageProps {
   uri: string;
@@ -16,6 +18,11 @@ interface ZoomableImageProps {
    * zoomed picture. On iPhone the picture is a scroll view, which hands the drag to the pager at its edge by itself.
    */
   onZoomed?: (zoomed: boolean) => void;
+  /** Behind the picture, when it isn't the theme's own. */
+  backdrop?: string;
+  onTap?: () => void;
+  /** A fitted picture dragged down and let go. With `onZoomed` only. */
+  onSwipeDown?: () => void;
 }
 
 /** A picture to pinch: two fingers zoom it. A double tap fits it again, except on iPhone in a pager. */
@@ -23,7 +30,7 @@ export function ZoomableImage(props: ZoomableImageProps) {
   return props.onZoomed && Platform.OS === 'ios' ? <ScrolledImage {...props} /> : <PinchedImage {...props} />;
 }
 
-function ScrolledImage({ uri, label, testID }: ZoomableImageProps) {
+function ScrolledImage({ uri, label, testID, backdrop, onTap, onSwipeDown }: ZoomableImageProps) {
   const { colors } = useTheme();
   return (
     <ScrollView
@@ -34,15 +41,18 @@ function ScrolledImage({ uri, label, testID }: ZoomableImageProps) {
       showsHorizontalScrollIndicator={false}
       showsVerticalScrollIndicator={false}
       contentInsetAdjustmentBehavior="never"
-      style={[styles.fill, { backgroundColor: colors.surfaceRaised }]}
+      onScrollEndDrag={({ nativeEvent: { contentOffset, zoomScale } }) => { if (zoomScale <= 1 && contentOffset.y < -SWIPE_DOWN) onSwipeDown?.(); }}
+      style={[styles.fill, { backgroundColor: backdrop ?? colors.surfaceRaised }]}
       contentContainerStyle={styles.whole}
     >
-      <Image source={{ uri }} resizeMode="contain" style={styles.whole} accessible accessibilityLabel={label} />
+      <Pressable disabled={!onTap} onPress={onTap} accessible accessibilityLabel={label} style={styles.whole}>
+        <Image source={{ uri }} resizeMode="contain" style={styles.sharp} />
+      </Pressable>
     </ScrollView>
   );
 }
 
-function PinchedImage({ uri, label, testID, onZoomed }: ZoomableImageProps) {
+function PinchedImage({ uri, label, testID, backdrop, onZoomed, onTap, onSwipeDown }: ZoomableImageProps) {
   const { colors } = useTheme();
   const scale = useSharedValue(1);
   const startScale = useSharedValue(1);
@@ -85,10 +95,23 @@ function PinchedImage({ uri, label, testID, onZoomed }: ZoomableImageProps) {
       y.value = withTiming(0);
       if (onZoomed) scheduleOnRN(onZoomed, false);
     });
+  const tap = Gesture.Tap().enabled(onTap !== undefined).onEnd(() => { if (onTap) scheduleOnRN(onTap); });
+  // Zoomed, `drag` takes the finger first.
+  const down = Gesture.Pan()
+    .enabled(onSwipeDown !== undefined)
+    .maxPointers(1)
+    .activeOffsetY(20)
+    .failOffsetY(-20)
+    .failOffsetX([-20, 20])
+    .onUpdate(event => { y.value = Math.max(0, event.translationY); })
+    .onEnd(event => {
+      if (onSwipeDown && event.translationY > SWIPE_DOWN) scheduleOnRN(onSwipeDown);
+      else y.value = withTiming(0);
+    });
   const zoomed = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }] }));
   return (
-    <GestureDetector gesture={Gesture.Race(fit, Gesture.Simultaneous(pinch, pan))}>
-      <View testID={testID} collapsable={false} style={[styles.content, { backgroundColor: colors.surfaceRaised }]}>
+    <GestureDetector gesture={Gesture.Race(Gesture.Exclusive(fit, tap), Gesture.Simultaneous(pinch, pan), down)}>
+      <View testID={testID} collapsable={false} style={[styles.content, { backgroundColor: backdrop ?? colors.surfaceRaised }]}>
         <Animated.View style={[styles.whole, zoomed]}>
           <Image source={{ uri }} resizeMode="contain" style={styles.whole} accessibilityLabel={label} />
         </Animated.View>
@@ -100,5 +123,7 @@ function PinchedImage({ uri, label, testID, onZoomed }: ZoomableImageProps) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   whole: { width: '100%', height: '100%' },
+  // iOS decodes a picture at the size it is laid out, so one laid out larger stays sharp when zoomed.
+  sharp: { position: 'absolute', left: '-100%', top: '-100%', width: '300%', height: '300%', transform: [{ scale: 1 / 3 }] },
   content: { flex: 1, overflow: 'hidden' },
 });
