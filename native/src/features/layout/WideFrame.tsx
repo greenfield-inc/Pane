@@ -1,6 +1,6 @@
 import { useNavigationContainerRef } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Platform, StyleSheet, View, type ViewProps } from 'react-native';
+import { Platform, StyleSheet, View, type ViewProps, type ViewStyle } from 'react-native';
 import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -25,18 +25,19 @@ import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from
 import { columnRange, columnStops, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
 
 /**
- * The open screen's box. `resting` is where it stands between flights, and it goes last on purpose:
- * Reanimated adds its own copy of an animated style's settled values after the style it is given, and
- * that copy can be an old one. Reanimated stops its copying timer when its count of animated views
- * reaches zero, and each gesture view that goes (the column's handle, as Home becomes its rail) counts
- * twice; when the timer starts again, with the next screen, values older than two seconds are dropped
- * uncopied. The screen then stood at Home's old wide edge. During a flight Reanimated's values, which
- * it puts over any React render, still win.
+ * A box that slides on the UI thread and rests where React says. `resting` is where it stands between
+ * flights, and it goes last on purpose: Reanimated adds its own copy of an animated style's settled
+ * values after the style it is given, and that copy can be an old one. Reanimated stops its copying
+ * timer when its count of animated views reaches zero, and each gesture view that goes (the column's
+ * handle, as Home becomes its rail; an approval closing beside the Duo's chat) counts twice; when the
+ * timer starts again, values older than two seconds are dropped uncopied. The open screen then stood
+ * at Home's old wide edge, and the Duo's sidebar stayed slid away. During a flight Reanimated's values,
+ * which it puts over any React render, still win.
  */
-function StackBox({ resting, style, ...props }: ViewProps & { resting: number }) {
-  return <View {...props} style={[style, { left: resting }]} />;
+function RestingBox({ resting, style, ...props }: ViewProps & { resting: ViewStyle }) {
+  return <View {...props} style={[style, resting]} />;
 }
-const AnimatedStackBox = Animated.createAnimatedComponent(StackBox);
+const AnimatedRestingBox = Animated.createAnimatedComponent(RestingBox);
 
 /**
  * The signed-in app's frame. In a wide window Home is docked in a column to the left of the stack;
@@ -155,9 +156,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
     ? { left: left + (flying.value ? basisLeft.value : edge.value), opacity: fade.value, transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }] }
     : { left: 0, opacity: 1, transform: [{ translateX: 0 }] }));
 
-  // On the folded iPhone Duo the right inset is the status column alone: screens run the full width,
-  // as before the sides were padded for a phone on its side, and what rests beside the column keeps
-  // clear of it itself (`BesideColumn`).
+  // On the folded iPhone Duo the right inset is the status column alone: each screen leaves it clear
+  // itself (`useSidebarInset`), so its own background runs on under it.
   const beside = columnWidth(insets, wide);
   const sides = beside > 0 ? null : { paddingLeft: insets.left, paddingRight: insets.right };
   const frameWidth = beside > 0 ? width : width - insets.left - insets.right;
@@ -173,25 +173,25 @@ export function WideFrame({ children }: { children: ReactNode }) {
         <StripHost enabled={stripInPadding}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>
-            <Animated.View style={[{ width: duo ? DUO_SIDE : target, flex: 1 }, contentStyle]}>
+            <AnimatedRestingBox resting={{ transform: [{ translateX: duo ? rest - DUO_SIDE : Math.min(0, rest - target) }] }} style={[{ width: duo ? DUO_SIDE : target, flex: 1 }, contentStyle]}>
               <InColumn value>
                 <ScreenFocus value>
                   {/* Docked Home stops at the open screen, so its buttons stay in its bar; with nothing open the window's strip is free, and Home's buttons go there. */}
                   {duo ? <DuoSidebar /> : <ReachesColumn value={stripInPadding && nothingOpen}><HomeScreen /></ReachesColumn>}
                 </ScreenFocus>
               </InColumn>
-            </Animated.View>
+            </AnimatedRestingBox>
           </View>
         ) : null}
-        <AnimatedStackBox
+        <AnimatedRestingBox
           key="stack"
-          resting={wide ? left + rest : 0}
+          resting={{ left: wide ? left + rest : 0 }}
           style={wide
             ? [styles.stack, { width: duo && duoBeside ? DUO_LEFT : Math.max(0, frameWidth - basis), borderTopLeftRadius: corner, borderBottomLeftRadius: corner, backgroundColor: theme.colors.grouped, shadowColor: theme.colors.shadow }, ...(duo && theme.scheme === 'dark' && corner > 0 ? [styles.duoDark, { borderColor: withAlpha(theme.colors.text, 0.06) }] : []), stackStyle]
             : [styles.fill, stackStyle]}
         >
           <LandingWidth value={wide ? (duo && duoBeside ? DUO_LEFT : Math.max(0, frameWidth - target)) : null}>{children}</LandingWidth>
-        </AnimatedStackBox>
+        </AnimatedRestingBox>
         {duo ? <DuoLayer key="duo" width={frameWidth} left={left} inset={insets.right} /> : null}
         {wide && !rail && !duo ? (
           <ColumnHandle

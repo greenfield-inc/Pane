@@ -202,7 +202,9 @@ export function demoProfiles(): AgentFarmProfileList {
   const profile = (ref: string, harness: string, title: string, description: string) => ({ ref, plugin: ref.split('/')[0], version: '1.0.0', harness, hidden: false, title, description });
   return {
     profiles: [
-      profile('studio/planner', first, 'Planner', 'Turns an idea into a plan and splits up the work.'),
+      // Two variants, so New Session's model chip has a profile's variants to offer.
+      { ...profile('studio/planner', first, 'Planner', 'Turns an idea into a plan and splits up the work.'), defaultVariant: first,
+        variants: [first, second].map(agent => ({ name: agent, model: agentConfig(agent)?.chat?.profileModel ?? agent, effort: 'high' })) },
       profile('studio/reviewer', second, 'Reviewer', 'Reads a change and lists what to fix.'),
     ],
   };

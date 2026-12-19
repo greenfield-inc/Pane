@@ -8,8 +8,8 @@ import { pausedMarkOf, type ToolPanel } from '@shared/types/panels';
 import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSession';
 
 import { useDaemon, useInvokeQuery, useReadOnlyHost } from '@/daemon';
-import { useTheme } from '@/theme';
-import { Icon, ListRow, Segments, Text } from '@/ui';
+import { useTheme, withAlpha } from '@/theme';
+import { Icon, ListRow, pressedOpacity, Segments, Text } from '@/ui';
 
 import { goBack, goHome } from '../app/goBack';
 import { useUnheldNotify } from '../approvals/ArchiveUndo';
@@ -23,7 +23,7 @@ import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
 import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
-import { BesideClock, useSidebarInset } from '../layout/BesideColumn';
+import { useFolded } from '../layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
 import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
@@ -58,6 +58,16 @@ export interface SessionTopBarProps {
   /** Absent unless the chat shows. */
   onCopyReply?: () => void;
   onClearScrollback?: () => void;
+  /** On the Duo: the tabs on each side, and a split icon on each row that opens it on the right. */
+  beside?: BesideRows;
+}
+
+/** The split on the Duo, for the switcher's and the menu's rows. */
+interface BesideRows {
+  left: string | null;
+  right: string | null;
+  onOpen: (panel: ToolPanel) => void;
+  onClose: () => void;
 }
 
 /**
@@ -69,7 +79,7 @@ export interface SessionTopBarProps {
  * the ••• menu, a new tab and Home are in the sidebar (`ControlStrip`); unfolded on its side, the
  * ••• menu and the switcher are thumb buttons on the right edge (`ThumbRail`).
  */
-export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: SessionTopBarProps) {
+export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, openTab, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback, beside }: SessionTopBarProps) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -95,10 +105,9 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
   const wide = useWideLayout(layout => layout.wide);
   // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
   const duo = useDuo(state => state.active);
-  // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, the
-  // Session runs under the column, and Back is "‹ Sessions" at the top left.
-  const besideClock = useSidebarInset();
-  const folded = besideClock !== null;
+  // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, and
+  // Back is "‹ Sessions" at the top left.
+  const folded = useFolded();
   const fileCount = files.hidden ? null : files.files.length;
   const focused = useIsFocused();
   useEffect(() => {
@@ -117,7 +126,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
 
   return (
     <>
-      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }, besideClock]}>
+      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }]}>
         <View style={styles.row}>
           {folded ? (
             <Pressable
@@ -200,6 +209,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
         onAdd={onAdd}
         onCopyReply={onCopyReply}
         onClearScrollback={onClearScrollback}
+        beside={beside}
       />
       <TabSwitcher
         visible={switcherOpen}
@@ -208,6 +218,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
         current={segment === 'chat' ? chatTab?.id : openTab?.id}
         chatId={chatTab?.id}
         onPick={panel => (panel.id === chatTab?.id ? onSegment('chat') : onOpenTab?.(panel))}
+        beside={beside}
       />
       {/* The iPhone Duo's sidebar: Back under the status column; at the bottom the ••• button, which opens the same menu, then a new tab and Home as one group. */}
       <ControlStrip
@@ -223,7 +234,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
       >
         {showsBack && !folded ? <StripBack testID="terminal-back" label={name ? `Back from ${name}` : 'Back'} onPress={goBack} /> : null}
       </ControlStrip>
-      <BesideClock><ConnectionBar notice={notice} onRetry={retry} /></BesideClock>
+      <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
 }
@@ -233,14 +244,32 @@ const tabIcon = (panel: ToolPanel) => {
   return { ios, android };
 };
 
+/**
+ * A row's split icon on the Duo: it opens the tab on the right, or, on the tab already there, shows
+ * as on and closes the right side. The tab on the left has none. `then` runs it after the sheet closes.
+ */
+function SplitButton({ panel, title, beside, then }: { panel: ToolPanel; title: string; beside: BesideRows | undefined; then: (action: () => void) => void }) {
+  const { colors } = useTheme();
+  if (!beside || panel.id === beside.left) return null;
+  const on = panel.id === beside.right;
+  return (
+    <Pressable testID={`split-beside-${panel.id}`} accessibilityRole="button" accessibilityLabel={on ? `Close ${title} on the right` : `Open ${title} on the right`}
+      accessibilityState={{ selected: on }} hitSlop={8} onPress={() => then(() => (on ? beside.onClose() : beside.onOpen(panel)))}
+      style={({ pressed }) => [styles.split, { borderColor: on ? colors.accent : colors.border, backgroundColor: on ? withAlpha(colors.accent, 0.12) : colors.card, opacity: pressedOpacity(pressed) }]}>
+      <Icon ios="rectangle.split.2x1" android="vertical_split" size={16} color={on ? colors.accentText : colors.textSecondary} />
+    </Pressable>
+  );
+}
+
 /** The Session's terminals and chats, the current one marked; a tap switches to it. */
-function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
+function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick, beside }: {
   visible: boolean;
   onClose: () => void;
   tabs: readonly ToolPanel[];
   current: string | undefined;
   chatId: string | undefined;
   onPick: (panel: ToolPanel) => void;
+  beside?: BesideRows;
 }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -255,7 +284,7 @@ function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
         data={tabs}
         keyExtractor={panel => panel.id}
         estimatedItemSize={MENU_ROW}
-        extraData={current}
+        extraData={`${current}|${beside?.left}|${beside?.right}`}
         style={{ height: Math.min(full, height * 0.7) }}
         renderItem={({ item: panel }) => {
           const chat = panel.id === chatId;
@@ -270,6 +299,10 @@ function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
                 afterClose(() => onPick(panel));
                 onClose();
               }}
+              trailing={<SplitButton panel={panel} title={chat ? 'Chat' : panel.title} beside={beside} then={action => {
+                afterClose(action);
+                onClose();
+              }} />}
             />
           );
         }}
@@ -293,7 +326,7 @@ const ACTIONS = {
 const MENU_ROW = 58;
 const MENU_LABEL = 34;
 
-function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: Pick<SessionTopBarProps, 'sessionId' | 'onOpenTab' | 'onTabOptions' | 'onAdd' | 'onCopyReply' | 'onClearScrollback'> & {
+function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback, beside }: Pick<SessionTopBarProps, 'sessionId' | 'onOpenTab' | 'onTabOptions' | 'onAdd' | 'onCopyReply' | 'onClearScrollback' | 'beside'> & {
   visible: boolean;
   onClose: () => void;
   tabs: readonly ToolPanel[];
@@ -335,11 +368,16 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
             onLongPress={options}
             accessibilityActions={options ? [{ name: 'options', label: 'Tab options' }] : undefined}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'options') options?.(); }}
-            trailing={options ? (
-              <Pressable testID={`session-menu-options-${panel.id}`} accessibilityLabel={`Options for ${panel.title}`} hitSlop={12} onPress={options}>
-                <Icon ios="ellipsis.circle" android="more_vert" size={20} color={colors.textMuted} />
-              </Pressable>
-            ) : undefined}
+            trailing={(
+              <View style={styles.trailing}>
+                <SplitButton panel={panel} title={panel.title} beside={beside} then={choose} />
+                {options ? (
+                  <Pressable testID={`session-menu-options-${panel.id}`} accessibilityLabel={`Options for ${panel.title}`} hitSlop={12} onPress={options}>
+                    <Icon ios="ellipsis.circle" android="more_vert" size={20} color={colors.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
           />
         );
       }
@@ -367,7 +405,7 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
         keyExtractor={row => row.key}
         getItemType={row => row.kind}
         estimatedItemSize={MENU_ROW}
-        extraData={openTab?.id}
+        extraData={`${openTab?.id}|${beside?.left}|${beside?.right}`}
         // A list in a sheet needs a set height.
         style={{ height: Math.min(full, height * 0.7) }}
         renderItem={({ item }) => renderRow(item)}
@@ -391,4 +429,6 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   openTab: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 24, marginTop: 8, paddingHorizontal: 16 },
   menuLabel: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
+  trailing: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  split: { width: 34, height: 34, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth * 2, alignItems: 'center', justifyContent: 'center' },
 });

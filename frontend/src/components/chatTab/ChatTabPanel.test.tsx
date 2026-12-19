@@ -202,3 +202,19 @@ it('announces a late suggestion politely when the empty composer already has foc
   await act(() => viewer.refresh());
   expect(live().textContent).toBe('');
 });
+
+it('takes a message whose answer was lost out of the box once it shows in the queue', async () => {
+  const { client, view, viewer, box, send } = await mount('ship it');
+  let late!: (error: Error) => void;
+  send.mockImplementationOnce(() => new Promise((_, reject) => { late = reject; }));
+  client.receipt = async () => { throw new Error('offline'); };
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.click());
+  const { operationId } = send.mock.calls[0][1];
+  await act(async () => late(new Error('connection lost')));
+  expect(viewer.snapshot()).toMatchObject({ draft: 'ship it', pendingDelivery: { operationId }, error: expect.stringContaining('connection lost') });
+
+  view.queue = [{ operationId, text: 'ship it', queuedAt: '' }];
+  await act(() => viewer.refresh());
+  expect(viewer.snapshot()).toMatchObject({ draft: '', pendingDelivery: undefined, error: undefined });
+  expect(box.value).toBe('');
+});

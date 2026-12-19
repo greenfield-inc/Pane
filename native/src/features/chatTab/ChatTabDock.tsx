@@ -144,17 +144,17 @@ export function QuestionCard({ question, disabled, onAnswer }: { question: ChatT
 }
 
 /** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
-export function QueueList({ queue, onRemove, label }: { queue: ChatTabQueuedPrompt[]; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
+export function QueueList({ queue, sending, onRemove, label }: { queue: ChatTabQueuedPrompt[]; /** The operation ID of one the computer doesn't have yet. */ sending?: string; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
   const theme = useTheme();
   return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
     <View style={styles.queuedText}>
       <View style={styles.queuedWhen}>
         <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
-        <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{index === 0 ? 'Sends next' : 'Queued'}</Text>
+        <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{item.operationId === sending ? 'Sending' : index === 0 ? 'Sends next' : 'Queued'}</Text>
       </View>
       <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
     </View>
-    <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" onPress={() => onRemove(item.operationId)} style={styles.icon}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
+    <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={item.operationId === sending} onPress={() => onRemove(item.operationId)} style={[styles.icon, item.operationId === sending ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
   </View>)}</View>;
 }
 

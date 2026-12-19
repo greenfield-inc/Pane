@@ -85,8 +85,8 @@ export default function OpenScreen() {
       </View>
     );
   }
-  // Only a frame or two: the screen it opens draws its own skeleton.
-  return <View testID="open-loading" accessibilityLabel="Opening" style={[styles.fill, { backgroundColor: theme.colors.background }]} />;
+  // Only a frame or two, with the screen under it showing through: the one it opens draws its own skeleton.
+  return <View testID="open-loading" accessibilityLabel="Opening" style={styles.fill} />;
 }
 
 const SESSIONS_WAIT_MS = 1_500;

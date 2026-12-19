@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { back, backTarget, dismissApproval, DUO_START, isSplit, openApproval, openFile, openRef, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
+import { back, backTarget, closeTabBeside, dismissApproval, DUO_START, exitSession, isSplit, leave, openApproval, openFile, openRef, openTabBeside, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
 
 const chain = (state: DuoState, ...steps: ((state: DuoState) => DuoState)[]) => steps.reduce((current, step) => step(current), state);
 const answer = (state: DuoState) => openApproval(state, 'a1');
@@ -51,6 +51,15 @@ describe('the Duo split (round 6 state diagram)', () => {
     expect(back(files).part).toBe('questions');
   });
 
+  it('Next approval in full screen, then back to the split view, shows the next one', () => {
+    const next = chain(DUO_START, answer, toggleFull, state => openApproval(state, 'a2'));
+    expect(next).toMatchObject({ full: true, item: { kind: 'approval', notifyId: 'a2' } });
+    expect(backTarget(next)).toBe('split');
+    const split = back(next);
+    expect(split).toMatchObject({ full: false, item: { kind: 'approval', notifyId: 'a2' } });
+    expect(back(split).item).toBeNull();
+  });
+
   it('full screen from a file is a step of its own, and ⤡ returns to the same file', () => {
     const full = chain(DUO_START, answer, file('f4'), toggleFull);
     expect(backTarget(full)).toBe('split');
@@ -94,5 +103,62 @@ describe('dismissing an approval', () => {
     const chatFile = (state: DuoState) => openFile(state, { kind: 'chat', sessionId: 's1' } as never, 'notes.md');
     const opened = chain(DUO_START, chatFile, back, answer, toggleFull);
     expect(dismissApproval(opened, 'a1').item).toBeNull();
+  });
+});
+
+describe('a tab open beside the left one', () => {
+  it('hides the sidebar while it is open and brings it back when it closes', () => {
+    const open = openTabBeside(DUO_START);
+    expect(open.tabBeside).toBe(true);
+    expect(sideShown(open)).toBe(false);
+    expect(sideShown(closeTabBeside(open))).toBe(true);
+  });
+
+  it('leaves a sidebar the person hid hidden when it closes', () => {
+    const closed = chain(DUO_START, toggleSide, openTabBeside, closeTabBeside);
+    expect(sideShown(closed)).toBe(false);
+  });
+
+  it('slides the sidebar over the left side instead of back into its place', () => {
+    const peek = chain(DUO_START, openTabBeside, toggleSide);
+    expect(peek.peek).toBe(true);
+    expect(peek.sideHidden).toBe(true);
+    expect(toggleSide(peek).peek).toBe(false);
+  });
+
+  it('keeps the sidebar away when an approval over the right side closes', () => {
+    const afterApproval = chain(DUO_START, openTabBeside, answer, back);
+    expect(afterApproval.item).toBeNull();
+    expect(afterApproval.tabBeside).toBe(true);
+    expect(sideShown(afterApproval)).toBe(false);
+    expect(sideShown(closeTabBeside(afterApproval))).toBe(true);
+  });
+
+  it('takes the place of a file open over the right side', () => {
+    const open = chain(DUO_START, openTabBeside, state => openFile(state, { sessionId: 's1' }, 'f1'), openTabBeside);
+    expect(open.item).toBeNull();
+    expect(open.tabBeside).toBe(true);
+    expect(sideShown(open)).toBe(false);
+  });
+
+  it('leaving the Session for another screen brings back the sidebar it hid', () => {
+    const away = chain(DUO_START, openTabBeside, toggleSide, exitSession);
+    expect(away.tabBeside).toBe(false);
+    expect(away.peek).toBe(false);
+    expect(sideShown(away)).toBe(true);
+  });
+
+  it('a view picked on the rail inside the Session keeps the split', () => {
+    const picked = chain(DUO_START, openTabBeside, leave);
+    expect(picked.tabBeside).toBe(true);
+    expect(sideShown(picked)).toBe(false);
+  });
+
+  it('takes the place of an approval open beside the chat', () => {
+    const open = chain(DUO_START, answer, openTabBeside);
+    expect(open.item).toBeNull();
+    expect(open.tabBeside).toBe(true);
+    expect(sideShown(open)).toBe(false);
+    expect(sideShown(closeTabBeside(open))).toBe(true);
   });
 });

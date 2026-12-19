@@ -20,6 +20,7 @@ import { SentMessages } from './sentMessages';
 import { agentContent, contentTexts, promptContent, type PromptBody } from './skillDispatch';
 import { RISKY_AGENT_MODES, agentConfig, agentLabel } from '../../../../shared/agents';
 import { arrangeComposerControls, isRiskyMode, paneFullAccessOn } from '../../../../shared/chatComposerControls';
+import type { SessionAgentChoices } from '../../../../shared/types/orchestrationSession';
 import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfiles';
 import { chatPausedViewSchema, type ChatPausedView } from '../../../../shared/types/chatTabDecoders';
 import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
@@ -328,6 +329,24 @@ export class ChatTabManager {
   /** Tabs of `agent` that run it or are starting it: removing its files would break them. */
   inUse(agent: string): number {
     return [...this.tabs.entries()].filter(([panelId, tab]) => (tab.runtime?.isAlive() || tab.starting) && this.options.store.state(panelId)?.agent === agent).length;
+  }
+
+  /**
+   * The model and effort each agent offers, as its newest tab this run showed them, for a new Session's
+   * picker. An agent with no tab has none: what it offers is known only once it runs.
+   */
+  agentChoices(): Partial<Record<string, SessionAgentChoices>> {
+    const newest = new Map<string, { at: number; choices: SessionAgentChoices }>();
+    for (const [panelId, tab] of this.tabs) {
+      const controls = tab.runtime?.isAlive() ? tab.runtime.controls() : tab.shown?.controls;
+      const agent = controls?.length ? this.options.store.state(panelId)?.agent : undefined;
+      if (!agent || !controls) continue;
+      const at = tab.activeAt ?? 0;
+      if ((newest.get(agent)?.at ?? -1) >= at) continue;
+      const { model, effort } = arrangeComposerControls(controls);
+      if (model || effort) newest.set(agent, { at, choices: { ...(model && { model }), ...(effort && { effort }) } });
+    }
+    return Object.fromEntries([...newest].map(([agent, { choices }]) => [agent, choices]));
   }
 
   /** The installed versions running tabs of `agent` launched from: their folders must stay. */
@@ -1279,11 +1298,11 @@ export class ChatTabManager {
   private async applyInitialChoices(panelId: string, runtime: ChatTabRuntime): Promise<void> {
     const { initialChoices, agent } = this.required(panelId);
     if (!initialChoices) return;
-    const arranged = arrangeComposerControls(runtime.controls());
     for (const role of ['mode', 'model', 'effort'] as const) {
       const wanted = initialChoices[role];
       if (wanted === undefined) continue;
-      const control = arranged[role];
+      // Read again for each: a model offers its own efforts.
+      const control = arrangeComposerControls(runtime.controls())[role];
       const choice = control?.options.find(option => option.value === wanted) ?? control?.options.find(option => option.name.toLowerCase() === wanted.toLowerCase());
       if (!control || !choice) {
         throw new PaneError('CHAT_SETTING_UNAVAILABLE', `${this.name(agent)} offers no ${role} "${wanted}", so the tab stopped before its first message was sent.`,
