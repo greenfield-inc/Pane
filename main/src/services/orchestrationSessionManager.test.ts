@@ -318,6 +318,24 @@ describe('OrchestrationSessionManager', () => {
     }
   });
 
+  it('starts a new Session\'s chat on the model and effort it was created with, and refuses them where no chat would set them', async () => {
+    const fixture = createFixture();
+    fixture.manager.attachChatTabs({ ensure: vi.fn(async () => undefined), isRunning: () => false, agentState: () => 'unknown' });
+    Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: true });
+    try {
+      const created = await fixture.manager.create({ name: 'Sonnet low', agent: 'claude', model: 'sonnet', effort: 'low', openingPrompt: 'Pane sent this once, to start. Plan the work.' });
+      expect(created.panel.state.customState).toMatchObject({ initialChoices: { model: 'sonnet', effort: 'low' }, initialInput: 'Pane sent this once, to start. Plan the work.' });
+      await expect(fixture.manager.create({ name: 'With a profile', agentProfile: 'greenfield/orchestrator', model: 'sonnet' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
+      // A phone too old to show chats gets a terminal, which has no model setting.
+      await expect(fixture.manager.create({ name: 'Old phone', agent: 'claude', effort: 'low' }, undefined, { terminal: () => true })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
+      Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
+      await expect(fixture.manager.create({ name: 'Chat tabs off', agent: 'claude', model: 'sonnet' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
+      expect((await fixture.manager.list()).sessions.map(session => session.name)).not.toContain('Chat tabs off');
+    } finally {
+      Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
+    }
+  });
+
   describe('through Agent Farm (T-63)', () => {
     let snapshots = 0;
     const agentFarm = (installed: string[] = ['pane', 'greenfield']) => ({
