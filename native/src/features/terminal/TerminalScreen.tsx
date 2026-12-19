@@ -511,39 +511,39 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       { id: 'dictation', title: 'Dictation options', ios: 'mic' as const, android: 'mic' as const, onPress: () => terminalActions.current?.dictationOptions() },
     ] : []),
   ];
+  // On the folded iPhone Duo a Pane keeps the sidebar for its controls; a Session runs under the column, its buttons float over it.
+  const sidebar = useSidebarInset();
   // The bar describes the left side on the Duo, where Chat, Files and Approvals change it.
   const barPanel = duo ? panel : focusedPanel;
   const bar = topBar ?? (phoneSession ? (
-        <SessionTopBar
-          sessionId={phoneSession.session.id}
-          segment={barPanel?.id === phoneSession.panel.id ? 'chat' : filesTab && barPanel?.id === filesTab.id ? 'files' : barPanel?.id === approvalsTab?.id ? 'approvals' : null}
-          onSegment={segment => {
-            const picked = { chat: phoneSession.panel, files: filesTab, approvals: approvalsTab }[segment];
-            const next = panels.find(tab => tab.id === picked?.id);
-            if (next) selectPanel(next);
-          }}
-          chatTab={phoneSession.panel}
-          tabs={workspace.filter(tab => tab.id !== phoneSession.panel.id)}
-          openTab={workspace.find(tab => tab.id === barPanel?.id && tab.id !== phoneSession.panel.id)}
-          onOpenTab={selectPanel}
-          beside={besideRows}
-          onTabOptions={readOnly ? undefined : closePanel}
-          onAdd={addTab}
-          onCopyReply={onCopyReply}
-          onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
-        />
-      ) : (
-        <TerminalTopBar
-          paneName={title}
-          onCopyReply={onCopyReply}
-          onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
-          menu={menu}
-          onNewTab={openNewTab}
-          trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
-        />
-      ));
-  // On the folded iPhone Duo a Pane keeps the sidebar for its controls; a Session runs under the column, its buttons float over it.
-  const sidebar = useSidebarInset();
+      <SessionTopBar
+        sessionId={phoneSession.session.id}
+        segment={barPanel?.id === phoneSession.panel.id ? 'chat' : filesTab && barPanel?.id === filesTab.id ? 'files' : barPanel?.id === approvalsTab?.id ? 'approvals' : null}
+        onSegment={segment => {
+          const picked = { chat: phoneSession.panel, files: filesTab, approvals: approvalsTab }[segment];
+          const next = panels.find(tab => tab.id === picked?.id);
+          if (next) selectPanel(next);
+        }}
+        chatTab={phoneSession.panel}
+        tabs={workspace.filter(tab => tab.id !== phoneSession.panel.id)}
+        openTab={workspace.find(tab => tab.id === barPanel?.id && tab.id !== phoneSession.panel.id)}
+        onOpenTab={selectPanel}
+        beside={besideRows}
+        onTabOptions={readOnly ? undefined : closePanel}
+        onAdd={addTab}
+        onCopyReply={onCopyReply}
+        onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+      />
+    ) : (
+      <TerminalTopBar
+        paneName={title}
+        onCopyReply={onCopyReply}
+        onClearScrollback={terminalActive && !readOnly ? () => terminalActions.current?.clearScrollback() : undefined}
+        menu={menu}
+        onNewTab={openNewTab}
+        trailing={session ? barWidth => <SessionApprovalsPill sessionId={session.session.id} barWidth={barWidth} /> : undefined}
+      />
+    ));
 
   return (
     <ColumnActive value={focused}>
