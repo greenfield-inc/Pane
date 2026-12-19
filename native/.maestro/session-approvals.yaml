@@ -1,5 +1,5 @@
 # The sample Session on a phone: its Approvals tab, a card opened by a tap, an answer typed in
-# the tab's composer, a pick sent and undone, then sent; the ••• menu reaches the Overview. Needs no host.
+# the tab's composer, a pick sent and undone, then sent; More reaches the Overview. Needs no host.
 appId: com.dcouple.pane.mobile
 name: Answer a Session's approvals in place
 ---
@@ -13,10 +13,12 @@ name: Answer a Session's approvals in place
     index: 0
 - extendedWaitUntil:
     visible:
-      id: session-segment-approvals
+      id: session-switch
     timeout: 20000
 - tapOn:
-    id: session-segment-approvals
+    id: session-switch
+- tapOn:
+    id: switch-approvals
 - extendedWaitUntil:
     visible:
       id: answer-card-demo-ap-q5
@@ -88,7 +90,9 @@ name: Answer a Session's approvals in place
       id: answered-row-demo-ap-q5
     timeout: 15000
 
-# Everything else the Session holds is in the ••• menu.
+# Everything else the Session holds is under More.
+- tapOn:
+    id: session-switch
 - tapOn:
     id: terminal-more
 - tapOn: Overview
@@ -97,7 +101,9 @@ name: Answer a Session's approvals in place
       id: session-open-tab
     timeout: 10000
 - tapOn:
-    id: session-segment-chat
+    id: session-switch
+- tapOn:
+    id: switch-chat
 - extendedWaitUntil:
     visible:
       id: terminal-screen

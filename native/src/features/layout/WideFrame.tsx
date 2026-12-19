@@ -22,7 +22,7 @@ import { StripHost } from './ControlStrip';
 import { ColumnHandle } from './ColumnHandle';
 import { columnWidth, hasStatusColumn } from './statusColumn';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
-import { columnRange, columnStops, homeColumnWidth, orientationOf, RAIL_WIDTH } from './windowRule';
+import { columnRange, columnStops, homeColumnWidth, isWide, orientationOf, RAIL_WIDTH, type WindowSize } from './windowRule';
 
 /**
  * A box that slides on the UI thread and rests where React says. `resting` is where it stands between
@@ -85,6 +85,11 @@ export function WideFrame({ children }: { children: ReactNode }) {
   // whenever something opens beside the chat, and the thumb buttons over the status column.
   const duo = isDuoLandscape(insets, laidOut, wide);
   useEffect(() => useDuo.getState().setActive(duo), [duo]);
+  // Both at once: a Session that saw a wide window before the Duo's layout would take the desktop's split as a tablet does.
+  const measured = (window: WindowSize) => {
+    useDuo.getState().setActive(isDuoLandscape(insets, window, isWide(window)));
+    setWindow(window);
+  };
   const duoSide = useDuo(state => sideShown(state));
   const duoBeside = useDuo(state => state.item !== null);
   const target = duo ? (duoSide ? DUO_SIDE : 0) : wide ? (rail ? RAIL_WIDTH : column) : 0;
@@ -169,7 +174,7 @@ export function WideFrame({ children }: { children: ReactNode }) {
   return (
     <StatusColumnWidth value={beside}>
     <ArchiveHoldProvider>
-      <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => setWindow({ width: layout.width, height: layout.height })}>
+      <View style={[styles.row, sides, pageStyle(theme.colors, true)]} onLayout={({ nativeEvent: { layout } }) => measured({ width: layout.width, height: layout.height })}>
         <StripHost enabled={stripInPadding}>
         {wide ? (
           <View key="home" testID="home-column" style={[styles.column, { width: columnBox }]}>

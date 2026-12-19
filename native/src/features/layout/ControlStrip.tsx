@@ -5,7 +5,7 @@ import { Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'reac
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 
 import { NativeMenu } from '../../../modules/pane-menu';
-import { symbolOn, useTheme } from '@/theme';
+import { symbolOn, useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
@@ -203,7 +203,7 @@ function Group({ children, slots }: { children: readonly ReactNode[]; slots: rea
  * One of the strip's buttons: a glass circle the size of the system's Back button, with a symbol. In
  * the bottom group it is a plain symbol on the group's capsule.
  */
-export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, pulse, held, menu, menuTestID }: {
+export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, on = false, dot = false, pulse, held, menu, menuTestID }: {
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   /** What VoiceOver reads: the strip shows symbols only. */
@@ -222,6 +222,10 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   fill?: string;
   /** A short count or state at the button's corner. VoiceOver reads it from `label`. */
   badge?: string;
+  /** The view on screen, among the group's views. */
+  on?: boolean;
+  /** Something is at work there. VoiceOver reads it from `label`. */
+  dot?: boolean;
   /** A ring in the fill's colour that breathes while the feature is at work (`calm`) or beats while it waits for the person (`urgent`). Still with Reduce Motion on. */
   pulse?: 'calm' | 'urgent';
   /**
@@ -241,12 +245,13 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   const more = held && held.length > 0 ? held : undefined;
   const rows = menu && menu.length > 0 ? menu : more;
   // A button of its own is the system's glass (a flat fill where there is none); a filled one is its colour.
-  const looks = [styles.button, grouped ? null : [styles.round, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null]];
+  const looks = [styles.button, grouped ? null : [styles.round, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null], on ? [styles.round, { backgroundColor: withAlpha(colors.accent, 0.15), shadowOpacity: 0 }] : null];
   const face = (
     <>
       {grouped || fill ? null : <Glass interactive pointerEvents="none" style={styles.backdrop} />}
       {pulse && !grouped ? <Pulse key={pulse} color={fill ?? tint ?? colors.text} urgent={pulse === 'urgent'} /> : null}
       <Icon ios={ios} android={android} size={20} color={fill ? symbolOn(fill) : tint ?? colors.text} />
+      {dot ? <View style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}
       {badge ? (
         <View style={[styles.badge, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
           <Text maxScale={1.2} numberOfLines={1} style={[styles.badgeText, { color: colors.text }]}>{badge}</Text>
@@ -292,7 +297,7 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
       accessibilityRole={checked === undefined ? 'button' : 'switch'}
       accessibilityLabel={label}
       accessibilityHint={hint}
-      accessibilityState={checked === undefined ? { disabled } : { checked, disabled }}
+      accessibilityState={checked === undefined ? { disabled, selected: on } : { checked, disabled }}
       // What holding the button offers is, for VoiceOver, Switch Control and Voice Control, the button's
       // own actions: they are read as "actions available" and picked without a hold.
       accessibilityActions={more?.map(item => ({ name: item.id, label: item.title }))}
@@ -341,5 +346,6 @@ const styles = StyleSheet.create({
   round: { borderRadius: STRIP_BUTTON / 2, ...SHADOW },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   pulse: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2, borderWidth: 3 },
+  dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4 },
   badgeText: { fontSize: 11, lineHeight: 14, fontWeight: '700' },
 });

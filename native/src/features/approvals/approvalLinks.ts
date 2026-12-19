@@ -12,7 +12,8 @@ import { approvalLinkTarget, tabLinkOpen } from './approvals';
 /**
  * A card's link to a Pane tab (#1975): with the Pane's tabs `beside` the approval it opens there,
  * else on its Pane's screen. A browser tab shows the computer's live page (where the agent stopped,
- * such as a sign-in), as View live does, not the phone's own copy.
+ * such as a sign-in), as View live does, not the phone's own copy; a local page or file opens as the
+ * copy, with Watch live in its agent's card.
  */
 export function openTabLink(item: NotifyItem, link: NotifyTabLink, beside: boolean): void {
   const open = tabLinkOpen(item, link);

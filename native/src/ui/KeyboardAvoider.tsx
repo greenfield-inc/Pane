@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 
-import { bottomGap, KEYBOARD_GAP, liftHeight } from './keyboardLift';
+import { bottomGap, KEYBOARD_GAP, liftHeight, restingGap } from './keyboardLift';
 
 interface KeyboardAvoiderProps {
   /** False while another part of the window owns the keyboard (the docked Home's search). */
@@ -33,7 +33,7 @@ interface KeyboardAvoiderProps {
  */
 export const KeyboardAvoider = Platform.OS === 'android' ? AndroidKeyboardAvoider : IosKeyboardAvoider;
 
-/** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. Goes last in a `KeyboardAvoider`. */
+/** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. `low` sits the row lower on an iPhone (`restingGap`). Goes last in a `KeyboardAvoider`. */
 export const BottomGap = Platform.OS === 'android' ? AndroidBottomGap : IosBottomGap;
 
 /** The keyboard's own curve and length on iOS. */
@@ -105,14 +105,14 @@ function AndroidKeyboardAvoider({ enabled = true, style, children, ...view }: Ke
   return <Animated.View {...view} style={[style, lift]}>{children}</Animated.View>;
 }
 
-function AndroidBottomGap() {
+function AndroidBottomGap(_props: { low?: boolean }) {
   const insets = useSafeAreaInsets();
   const height = useKeyboardHeight();
   const gap = useAnimatedStyle(() => ({ height: bottomGap(height.value, insets.bottom) }));
   return <Animated.View style={gap} />;
 }
 
-function IosBottomGap() {
+function IosBottomGap({ low = false }: { low?: boolean }) {
   const insets = useSafeAreaInsets();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   useEffect(() => {
@@ -123,5 +123,5 @@ function IosBottomGap() {
       hide.remove();
     };
   }, []);
-  return <View style={{ height: keyboardVisible ? KEYBOARD_GAP : insets.bottom }} />;
+  return <View style={{ height: keyboardVisible ? KEYBOARD_GAP : restingGap(insets, low, Platform.OS) }} />;
 }

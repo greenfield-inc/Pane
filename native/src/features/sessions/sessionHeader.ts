@@ -1,31 +1,10 @@
-import type { AgentDisplayStatus } from '@shared/types/agentStatus';
-import type { OrchestrationPaneOverview, SessionActivity } from '@shared/types/orchestrationSession';
+import type { OrchestrationPaneOverview } from '@shared/types/orchestrationSession';
 import type { ToolPanel } from '@shared/types/panels';
 
 import { tabView } from '../terminal/panels';
 
-/** The parts of a Session the phone's control shows. Another tab, opened from the ••• menu, is none of them. */
-export type SessionSegment = 'chat' | 'files' | 'approvals';
-
-/** What the Session does now, in the word under its name. */
-export type SessionHeaderState = 'offline' | 'paused' | 'working' | 'idle';
-
-/**
- * A Session's agent and Panes as the host reports them (`activity`); an older host sends only its
- * chat's status. What a computer that can't be reached is doing now isn't known.
- */
-export function sessionHeaderState({ live, paused, activity, chatStatus, sessionId }: {
-  live: boolean;
-  paused: boolean;
-  activity: readonly SessionActivity[] | undefined;
-  chatStatus: AgentDisplayStatus | undefined;
-  sessionId: string;
-}): SessionHeaderState {
-  if (!live) return 'offline';
-  if (paused) return 'paused';
-  const working = activity ? activity.some(entry => entry.sessionId === sessionId && entry.state === 'working') : chatStatus === 'working';
-  return working ? 'working' : 'idle';
-}
+/** The parts of a Session the phone's switch shows. Another tab, opened from the ••• menu, is none of them. */
+export type SessionSegment = 'chat' | 'page' | 'approvals' | 'files';
 
 /** One row of the ••• menu. */
 export type SessionMenuRow =

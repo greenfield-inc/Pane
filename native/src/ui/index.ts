@@ -7,6 +7,7 @@ export { type MenuAction } from './toast';
 export { ActionMenuHost, showActionMenu, toastFailure, ToastCard, ToastHost } from './FeedbackHost';
 export { GroupedRow } from './GroupedRow';
 export { Icon } from './Icon';
+export { restingGap } from './keyboardLift';
 export { BottomGap, KeyboardAvoider, useKeyboardHeight } from './KeyboardAvoider';
 export { LatestButton } from './LatestButton';
 export { ListRow } from './ListRow';

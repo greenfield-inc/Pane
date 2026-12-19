@@ -31,6 +31,7 @@ import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo } from '../duo/duoStore';
+import { FloatTop, FLOAT_SIZE, SwitchSpace } from '../layout/floating';
 
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
@@ -130,6 +131,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   // On the unfolded Duo on its side the composer floats over the chat with no band behind it (round 3):
   // the conversation runs to the screen's bottom and keeps its last message clear of the box.
   const floats = useDuo(state => state.active);
+  const floatTop = use(FloatTop);
+  const switchSpace = use(SwitchSpace);
   const [dockHeight, setDockHeight] = useState(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
@@ -432,8 +435,11 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const footer = snapshot.hasNewer
     ? <DockButton testID="chat-newer" title="Newer messages" disabled={!live} busy={snapshot.loadingNewer} onPress={() => void viewer.loadNewer()} style={styles.newer} />
     : view?.notice ? <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{view.notice}</Text> : null;
+  // A banner stands clear of the floating ‹ and the conversation starts under it; without one, messages scroll under ‹.
+  const banner = !!view?.problem || (!!error && body !== 'failed');
+  const listTop = styles.rows.paddingTop + (banner ? 0 : floatTop);
   return <AssistantRuntimeProvider runtime={runtime}>
-    <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background }]}>
+    <ThreadPrimitive.Root testID="chat-tab" style={[styles.fill, { backgroundColor: theme.chat.background, paddingTop: banner ? floatTop : 0 }]}>
       {view?.problem && <View style={styles.pad}><ProblemBanner problem={view.problem} agent={agent} busy={busy || !live} readOnly={readOnly}
         onRestart={() => void act(() => chat.restart(panelId))} onSignIn={() => void act(() => chat.signIn(panelId))} /></View>}
       {error && body !== 'failed' && <View accessibilityLiveRegion="polite" testID="chat-error" style={[styles.error, { backgroundColor: theme.chat.dangerSoft, borderColor: theme.chat.danger }]}>
@@ -441,12 +447,12 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
       </View>}
       <View style={styles.fill}>
         <SkeletonSwap loading={body === 'loading' && !showFirst} style={styles.fill} skeleton={
-          <View testID="chat-skeleton" accessible accessibilityLabel={starting ? `Starting ${agent}` : 'Loading conversation'} style={[styles.fill, styles.rows, styles.bones]}>
+          <View testID="chat-skeleton" accessible accessibilityLabel={starting ? `Starting ${agent}` : 'Loading conversation'} style={[styles.fill, styles.rows, styles.bones, { paddingTop: listTop }]}>
             <ChatRowsSkeleton />
             {/* The host is launching the agent and replaying its history: a real state, which can take seconds. */}
             {starting && <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Starting {agent}…</Text>}
           </View>}>
-          {showFirst ? <View testID="chat-first-message" style={[styles.fill, styles.rows, styles.bones]}>
+          {showFirst ? <View testID="chat-first-message" style={[styles.fill, styles.rows, styles.bones, { paddingTop: listTop }]}>
             <ChatRowView row={{ key: 'first', kind: 'user', message: { id: 'first', role: 'user', parts: [{ type: 'text', text: first }] } }} actions={rowActions} />
             {body === 'problem' ? null : <Text variant="footnote" accessibilityLiveRegion="polite" style={{ color: theme.chat.mutedForeground }}>{starting || !view ? `Starting ${agent}…` : `Handing ${agent} your message…`}</Text>}
           </View>
@@ -456,7 +462,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
             : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
-            contentContainerStyle={[styles.rows, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
@@ -485,6 +491,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         {/* A recording keeps the box it was started in, and its keys. */}
+        <View style={switchSpace > 0 ? { paddingLeft: switchSpace, minHeight: FLOAT_SIZE } : null}>
         {voice.phase === 'idle' && !live && offline ? offline : <>
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
@@ -498,6 +505,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>
         </>}
+        </View>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
@@ -531,6 +539,6 @@ const styles = StyleSheet.create({
   newer: { alignSelf: 'center', marginTop: 8 },
   error: { marginHorizontal: 12, marginTop: 8, padding: 10, borderWidth: 1, borderRadius: 8 },
   dock: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 6, gap: 8 },
-  floating: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingBottom: 10 },
+  floating: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   inline: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
 });

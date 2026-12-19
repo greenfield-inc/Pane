@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { use, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { RowTouch } from '@/features/panes/RowTouch';
+import { FloatTop, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
 import { useTheme } from '@/theme';
 import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
@@ -30,6 +31,8 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const shared = useNotifyShared();
   // One dismissed and held for Undo has left its list.
   const unheld = useUnheldNotify(shared.data);
+  const floatTop = use(FloatTop);
+  const switchSpace = use(SwitchSpace);
   const todos = useSessionTodoScope(sessionId);
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
@@ -85,7 +88,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     <TapGuard value={settled}>
     <View testID="session-approvals" style={styles.fill}>
       <View style={styles.fill}>
-      <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={styles.content}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
+      <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={[styles.content, { paddingTop: floatTop }]}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
         {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
           <EmptyState
             testID="session-approvals-empty"
@@ -103,7 +106,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             style={styles.fill}
-            contentContainerStyle={styles.content}
+            contentContainerStyle={[styles.content, { paddingTop: floatTop }, switchSpace > 0 && { paddingBottom: styles.content.paddingBottom + FLOAT_SIZE }]}
           >
             {rows.map(row => (
               <View key={row.key} onLayout={event => { places.current.set(row.key, event.nativeEvent.layout); }}>
@@ -114,7 +117,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
         )}
       </SkeletonSwap>
       </View>
-      {answering ? <View style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
+      {answering ? <View style={[styles.dock, switchSpace > 0 && { paddingLeft: styles.dock.paddingHorizontal + switchSpace }]}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
     </View>
     </TapGuard>
   );

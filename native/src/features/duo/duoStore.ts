@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import type { SessionSegment } from '../sessions/sessionHeader';
 import type { FilesSource } from '../sessionFiles/openFile';
 import { DUO_START, exitSession, leave, openApproval, openFile, openRef, type DuoState } from './duoSteps';
 
@@ -61,14 +62,19 @@ export function duoExit(): void {
   if (duo.active) duo.go(exitSession);
 }
 
-/** The Session in front, for its thumb buttons: Chat, Files and Approvals switch its view. */
+/** The Session in front, for its thumb buttons: Chat, its pages, Approvals and Files switch its view. */
 export interface SessionThumbs {
   sessionId: string;
-  segment: 'chat' | 'files' | 'approvals' | null;
+  /** The views on screen: the chat, and what shows beside it. */
+  views: readonly SessionSegment[];
   waiting: number;
   /** How many files the computer lists for the Session; null when it doesn't list them for this phone. */
   files: number | null;
-  select(segment: 'chat' | 'files' | 'approvals'): void;
+  /** An agent is using one of its pages. Null where this phone gets no pages (Read only). */
+  agentOnPage: boolean | null;
+  select(segment: SessionSegment): void;
+  /** Shows the last page, or the list of them when one is on screen already. */
+  pressPage(): void;
   /** Opens the Session's ••• menu. */
   openMenu(): void;
   /** Opens the list of its terminals and chats; null with only one of them. */

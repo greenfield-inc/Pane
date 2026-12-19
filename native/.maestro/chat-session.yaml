@@ -37,7 +37,9 @@ name: Session chat
 - assertVisible: "Select text"
 - tapOn: "Copy"
 - assertVisible: "Copied"
-# The Session's Panes open from its ••• menu.
+# The Session's Panes open from More.
+- tapOn:
+    id: session-switch
 - tapOn:
     id: terminal-more
 - extendedWaitUntil:

@@ -1,5 +1,20 @@
+import { FLOAT_BOTTOM } from '@/features/layout/floating';
+import { hasStatusColumn, STRIP_BOTTOM, type ColumnInsets } from '@/features/layout/statusColumn';
+
 /** The space a text box keeps above the keyboard. */
 export const KEYBOARD_GAP = 8;
+
+/** The most a screen whose bottom controls sit low (a Session on a phone) leaves under them on an iPhone. */
+const LOW_GAP = 12;
+
+/**
+ * The gap under a screen's last row with the keyboard away. Android keeps its whole inset: its
+ * three-button bar takes the taps there. On the iPhone Duo a low row ends level with the buttons beside it.
+ */
+export function restingGap(insets: ColumnInsets & { bottom: number }, low: boolean, os: string): number {
+  if (!low || os !== 'ios') return insets.bottom;
+  return hasStatusColumn(insets) ? STRIP_BOTTOM - FLOAT_BOTTOM : Math.min(insets.bottom, LOW_GAP);
+}
 
 /**
  * The gap under a screen's text box for a keyboard `keyboardHeight` tall: the bottom safe area with
