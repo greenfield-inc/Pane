@@ -231,3 +231,74 @@ for (const saveMs of [900, 1200]) {
     await expect.poll(async () => (await savedGroup(page, 'platform'))?.instructions).toBe(`Start.${words}`);
   });
 }
+
+test('editing a web address saves the address it shows', async ({ page }) => {
+  const samples = [
+    // From this, the caret moved left this far from the paragraph's end, and these keys, to this.
+    { from: 'Docs: https://docs.exmple.com/start for all.', left: 23, keys: 'a', to: 'Docs: https://docs.example.com/start for all.' },
+    { from: 'See https://e.com', left: 0, keys: '/guide now', to: 'See https://e.com/guide now' },
+    { from: 'Use https://e.com/v1 here', left: 5, keys: 'Backspace 2', to: 'Use https://e.com/v2 here' },
+    { from: '[https://e.com/a](https://e.com/b) x', left: 0, keys: 'y', to: '[https://e.com/a](https://e.com/b) xy' },
+  ];
+  await openGroups(page, samples.map(({ from }, index) => group(`g${index}`, `${index} sample`, index, { instructions: from })));
+  for (const [index, { left, keys, to }] of samples.entries()) {
+    const tile = page.getByTestId(`session-group-tile-g${index}`).getByRole('tab');
+    await tile.click();
+    if (index === 0) await tile.click();
+    await expect(page.getByRole('textbox', { name: 'Group name' })).toHaveValue(`${index} sample`);
+    await page.getByTestId('group-instructions').click();
+    await page.keyboard.press('End');
+    for (let step = 0; step < left; step += 1) await page.keyboard.press('ArrowLeft');
+    if (keys.startsWith('Backspace ')) await page.keyboard.press('Backspace');
+    await page.keyboard.type(keys.replace('Backspace ', ''));
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    expect((await savedGroup(page, `g${index}`))?.instructions).toBe(to);
+  }
+});
+
+/** Opens Platform's page. `typeAtEnd` adds words to its instructions; `leave` goes to the other group. */
+async function openPlatform(page: Page, saveMs: number) {
+  await openGroups(page, [group('platform', 'Platform', 0, { instructions: 'One two' }), group('support', 'Support', 1)], saveMs);
+  const tile = (id: string) => page.getByTestId(`session-group-tile-${id}`).getByRole('tab');
+  const opened = (name: string) => expect(page.getByRole('textbox', { name: 'Group name' })).toHaveValue(name);
+  const editor = page.getByTestId('group-instructions');
+  await tile('platform').click();
+  await tile('platform').click();
+  await opened('Platform');
+  return {
+    editor,
+    typeAtEnd: async (words: string) => { await editor.click(); await page.keyboard.press('End'); await page.keyboard.type(words); },
+    leave: async () => { await tile('support').click(); await opened('Support'); },
+    comeBack: async () => { await tile('platform').click(); await opened('Platform'); },
+    saved: async () => (await savedGroup(page, 'platform'))?.instructions,
+  };
+}
+
+test('coming back to a group before its save answers shows and keeps the newest words', async ({ page }) => {
+  const { editor, typeAtEnd, leave, comeBack, saved } = await openPlatform(page, 3000);
+  await typeAtEnd(' three');
+  await leave();
+  await comeBack();
+  // At once, while the save is still on its way.
+  await typeAtEnd(' four');
+  await expect.poll(saved).toBe('One two three four');
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(editor).toHaveText('One two three four');
+});
+
+test('a save that fails after the page closes keeps the words, and the page says so', async ({ page }) => {
+  const { editor, typeAtEnd, leave, comeBack, saved } = await openPlatform(page, 0);
+  await page.evaluate(() => {
+    const groups = window.electronAPI.sessionGroups!;
+    const { update } = groups;
+    groups.update = async () => { groups.update = update; return { success: false, error: 'The other computer did not answer.' }; };
+  });
+  await typeAtEnd(' three');
+  await leave();
+  await comeBack();
+  await expect(page.getByRole('alert')).toHaveText('The other computer did not answer.');
+  await expect(editor).toHaveText('One two three');
+  await typeAtEnd(' four');
+  await expect.poll(saved).toBe('One two three four');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

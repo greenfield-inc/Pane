@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MoreHorizontal, Pencil, Plus, SmilePlus, Trash2 } from 'lucide-react';
-import type { SessionGroup, SessionGroupInput } from '../../../../shared/types/sessionGroups';
+import type { SessionGroup } from '../../../../shared/types/sessionGroups';
 import { useCoveredMainArea, useLeaveMainAreaPage } from '../../hooks/useMainAreaPage';
 import { groupNameTaken, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
 import { isImeComposing } from '../../utils/ime';
@@ -10,14 +10,13 @@ import { requestOpenNewSession } from '../../utils/openNewSession';
 import { Button } from '../ui/Button';
 import { Dropdown } from '../ui/Dropdown';
 import { Modal } from '../ui/Modal';
+import { useAutosave } from './groupEdits';
 import { GroupIcon } from './GroupIcon';
 import { IconPicker } from './IconPicker';
 import { useGroupCounts } from './useGroupCounts';
 
 // The editor is loaded only when a group's page opens.
 const InstructionsEditor = lazy(() => import('./InstructionsEditor'));
-
-const SAVE_DELAY_MS = 600;
 
 /** The open group's page, over the main area. */
 export function SessionGroupPage() {
@@ -28,54 +27,6 @@ export function SessionGroupPage() {
 function CoveringPage({ group }: { group: SessionGroup }) {
   const host = useCoveredMainArea();
   return host && createPortal(<GroupPage group={group} />, host);
-}
-
-/** Saves edits a moment after the last one, and at once when the page closes. `draft` is what isn't saved yet. */
-function useAutosave(groupId: string) {
-  const [draft, setDraft] = useState<SessionGroupInput>({});
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [error, setError] = useState<string | null>(null);
-  const pending = useRef<SessionGroupInput>({});
-  const sending = useRef(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  const flush = useCallback(() => {
-    clearTimeout(timer.current);
-    const sent = pending.current;
-    if (Object.keys(sent).length === 0) return;
-    pending.current = {};
-    sending.current = true;
-    setStatus('saving');
-    useSessionGroupsStore.getState().update(groupId, sent).then(() => {
-      sending.current = false;
-      setError(null);
-      setStatus('saved');
-      // Anything typed since is still unsaved.
-      setDraft({ ...pending.current });
-    }, cause => {
-      sending.current = false;
-      // Kept, so the next edit or closing the page tries it again.
-      pending.current = { ...sent, ...pending.current };
-      setStatus('idle');
-      setError(ipcErrorMessage(cause, 'The change was not saved.'));
-    });
-  }, [groupId]);
-
-  const save = useCallback((change: SessionGroupInput) => {
-    pending.current = { ...pending.current, ...change };
-    setDraft({ ...pending.current });
-    clearTimeout(timer.current);
-    // One save at a time: the answer to an earlier one must not pass for the answer to this.
-    const whenSent = () => { if (sending.current) timer.current = setTimeout(whenSent, 50); else flush(); };
-    timer.current = setTimeout(whenSent, SAVE_DELAY_MS);
-  }, [flush]);
-
-  useEffect(() => {
-    window.addEventListener('beforeunload', flush);
-    return () => { window.removeEventListener('beforeunload', flush); flush(); };
-  }, [flush]);
-
-  return { draft, status, error, save };
 }
 
 const plural = (count: number) => `${count} Session${count === 1 ? '' : 's'}`;
@@ -99,9 +50,9 @@ function GroupPage({ group }: { group: SessionGroup }) {
 
   // The instructions last typed here. When the saved ones differ with nothing typed since, they were
   // changed elsewhere (another computer, runpane) and the editor opens them afresh.
-  const typed = useRef(group.instructions ?? '');
-  const [opened, setOpened] = useState({ value: group.instructions ?? '', version: 0 });
   const saved = group.instructions ?? '';
+  const typed = useRef(draft.instructions ?? saved);
+  const [opened, setOpened] = useState({ value: typed.current, version: 0 });
   const unsaved = draft.instructions !== undefined;
   useEffect(() => {
     if (unsaved || saved === typed.current) return;

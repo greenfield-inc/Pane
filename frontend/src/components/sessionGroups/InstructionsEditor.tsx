@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Extension } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import { Focus, Placeholder } from '@tiptap/extensions';
@@ -10,6 +12,29 @@ import { instructionExtensions, parseInstructions, serializeInstructions } from 
 
 const PLACEHOLDER = 'Write what every agent here should know, or paste Markdown';
 const HINTS = [['#', 'Heading'], ['-', 'List'], ['**', 'Bold'], ['`', 'Code']];
+
+/** A web address that links to itself goes on doing so as it is edited, so it is saved as the address it shows. */
+const FollowingAddresses = Extension.create({
+  name: 'followingAddresses',
+  addProseMirrorPlugins: () => [new Plugin({
+    appendTransaction: (transactions, before, after) => {
+      const link = after.schema.marks.link;
+      const { tr } = after;
+      const mapped = (position: number, side: 1 | -1) => transactions.reduce((at, transaction) => transaction.mapping.map(at, side), position);
+      before.doc.descendants((node, position) => {
+        if (!node.text || link.isInSet(node.marks)?.attrs.href !== node.text) return;
+        const from = mapped(position, 1);
+        const to = Math.max(from, mapped(position + node.nodeSize, 1));
+        const text = after.doc.textBetween(from, to, '\n', '\n');
+        if (text === node.text) return;
+        tr.removeMark(from, to, link);
+        const address = /^https?:\/\/\S+/i.exec(text)?.[0];
+        if (address) tr.addMark(from, from + address.length, link.create({ href: address }));
+      });
+      return tr.docChanged ? tr : null;
+    },
+  })],
+});
 
 interface InstructionsEditorProps {
   /** The Markdown as saved. */
@@ -50,7 +75,7 @@ function RichEditor({ value, parsed, autoFocus, onChange, onPlain }: Instruction
   useEffect(() => { latest.current = { onChange, onPlain }; });
   const editorRef = useRef<Editor | null>(null);
   const editor = useEditor({
-    extensions: [...instructionExtensions, Placeholder.configure({ placeholder: PLACEHOLDER }), Focus.configure({ className: 'has-focus', mode: 'deepest' })],
+    extensions: [...instructionExtensions, FollowingAddresses, Placeholder.configure({ placeholder: PLACEHOLDER }), Focus.configure({ className: 'has-focus', mode: 'deepest' })],
     content: parsed.document,
     autofocus: autoFocus ? 'end' : false,
     editorProps: {
