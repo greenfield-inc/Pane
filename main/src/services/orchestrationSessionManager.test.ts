@@ -642,7 +642,7 @@ describe('OrchestrationSessionManager', () => {
         expect(switched).toMatchObject({ effect: 'new-conversation', session: { agent: 'codex', launchCommand: '', agentProfile: { ref: 'greenfield/product-researcher' } } });
         // No Codex tab existed to say it left a conversation, so the switch itself drops the message.
         expect(fixture.store.read().sessions.find(session => session.id === created.session.id)?.latestMessage).toBeUndefined();
-        expect(port.exportConversation).toHaveBeenCalledWith(created.panel.id);
+        expect(port.exportConversation).toHaveBeenCalledWith(created.panel.id, created.cwd);
         const codexPanel = panelManager.getPanel(switched.session.panelIds.codex);
         expect(codexPanel?.type).toBe('chat');
         expect(codexPanel?.state.customState).toMatchObject({
@@ -1066,6 +1066,64 @@ describe('OrchestrationSessionManager', () => {
         await expect(switchTo(fixture, terminal.session.id, 'greenfield/orchestrator', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_TERMINAL' });
         await expect(switchTo(fixture, terminal.session.id, 'team/missing', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNKNOWN', message: expect.stringContaining('The Session was not switched.') });
       }));
+
+      // What decides is the tab the lead runs in now, not that its conversation began in a terminal.
+      describe.each(['resumed', 'promoted'] as const)('a Session that continues a %s terminal conversation', origin => {
+        const begin = async (fixture: ReturnType<typeof createFixture>, launchCommand = 'claude') => {
+          const created = await fixture.manager.create({ name: 'Continues', agent: 'claude', launchCommand, resume: '5d0c7a1e-2b9f-4e3a-8c61-0f7d2e4b9a35' });
+          expect(created.panel.type).toBe('terminal');
+          if (origin === 'promoted') {
+            const data = fixture.store.read();
+            fixture.store.write({ ...data, sessions: data.sessions.map(session => session.id === created.session.id
+              ? { ...session, resume: undefined, promotedFrom: { paneId: 'its-old-pane', panelId: created.panel.id } } : session) });
+          }
+          return created;
+        };
+        const beginInChat = async (fixture: ReturnType<typeof createFixture>, launchCommand?: string) => {
+          const created = await begin(fixture, launchCommand);
+          const chat = await panelManager.createPanel({ sessionId: created.internalSession.id, type: 'chat', title: created.panel.title, initialState: { customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: created.cwd, status: 'idle' } }, activate: false });
+          await fixture.manager.adoptAgentPanel(created.panel.id, chat.id);
+          return { id: created.session.id, chat, folder: created.cwd };
+        };
+
+        it.each(['claude', 'claude --model opus'])('switches and reloads its chat lead, keeping the conversation (%s)', async launchCommand => withChatTabs(async fixture => {
+          const port = chatTabs();
+          fixture.manager.attachChatTabs(port);
+          const { id, chat } = await beginInChat(fixture, launchCommand);
+          expect(await switchTo(fixture, id, 'greenfield/orchestrator', 'kept')).toMatchObject({ effect: 'kept', session: { agentProfile: { ref: 'greenfield/orchestrator' } } });
+          expect(port.relaunch).toHaveBeenLastCalledWith(chat.id, { launch: expect.objectContaining({ kind: 'profile', profile: 'greenfield/orchestrator' }), divider: 'Switched to Greenfield orchestrator · conversation kept' });
+          await fixture.manager.reloadProfile({ sessionId: id });
+          expect(port.relaunch).toHaveBeenLastCalledWith(chat.id, { launch: expect.objectContaining({ kind: 'profile', profile: 'greenfield/orchestrator' }), divider: 'Reloaded Greenfield orchestrator · conversation kept' });
+        }));
+
+        it('switches its chat lead to another agent in a new chat tab', async () => withChatTabs(async fixture => {
+          const port = chatTabs();
+          fixture.manager.attachChatTabs(port);
+          const { id, chat, folder } = await beginInChat(fixture);
+          const { session } = await switchTo(fixture, id, 'greenfield/product-researcher', 'new-conversation');
+          expect(port.exportConversation).toHaveBeenCalledWith(chat.id, folder);
+          expect(panelManager.getPanel(session.panelIds.codex)).toMatchObject({ type: 'chat', state: { customState: { launch: { kind: 'profile', profile: 'greenfield/product-researcher' } } } });
+        }));
+
+        it('names Chat tabs as the way on only when they are off', async () => withChatTabs(async fixture => {
+          fixture.manager.attachChatTabs(chatTabs());
+          const wrapped = await beginInChat(fixture, 'claude --verbose');
+          const refusal = switchTo(fixture, wrapped.id, 'greenfield/orchestrator', 'kept');
+          await expect(refusal).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNSUPPORTED', message: expect.stringContaining('claude --verbose'), next: expect.not.stringContaining('Chat tabs') });
+          Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false });
+          await expect(switchTo(fixture, wrapped.id, 'greenfield/orchestrator', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_UNSUPPORTED', next: expect.stringContaining('Turn on Chat tabs') });
+        }));
+
+        it('still refuses to switch its terminal lead, and reloads only the snapshot', async () => withChatTabs(async fixture => {
+          const port = chatTabs();
+          fixture.manager.attachChatTabs(port);
+          const { session } = await begin(fixture);
+          await expect(switchTo(fixture, session.id, 'greenfield/orchestrator', 'kept')).rejects.toMatchObject({ code: 'SESSION_PROFILE_TERMINAL' });
+          expect((await fixture.manager.reloadProfileByCommand({ sessionId: session.id }, 'user')).applied).toBe('snapshot-only');
+          expect((await fixture.manager.overview({ sessionId: session.id })).terminalReason).toBe('This Session continues a terminal conversation.');
+          expect(port.relaunch).not.toHaveBeenCalled();
+        }));
+      });
 
       // T-171 PR B: a terminal lead restarts on the new profile at the end of its turn, in the same conversation.
       describe('a terminal lead (T-171 PR B)', () => {

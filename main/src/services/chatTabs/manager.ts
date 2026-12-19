@@ -535,17 +535,19 @@ export class ChatTabManager {
    * for a new conversation to read. `transcript` is absent when nothing was said yet. Throws when only
    * part of the conversation is at hand (it hasn't been loaded since Pane started) or there is no
    * Session folder to save it in, so a switch never hands over less than the whole (review F-3).
+   * `sessionFolder`: the Session's own; a chat that came from a terminal (Switch to chat) saved none.
    */
-  exportConversation(panelId: string): ChatConversationExport {
+  exportConversation(panelId: string, sessionFolder?: string): ChatConversationExport {
     const state = this.required(panelId);
+    const folder = sessionFolder ?? state.sessionFolder;
     const messages = this.wholeConversation(panelId);
     if (!messages) {
       throw new PaneError('CHAT_TRANSCRIPT_UNAVAILABLE', 'its conversation hasn\'t been loaded since Pane started, so Pane can\'t save all of it', 'Open the Session\'s tab (press Restart if it is stopped) so its conversation loads, then switch again.');
     }
     const markdown = transcriptMarkdown(messages, this.name(state.agent));
     if (!markdown) return {};
-    if (!state.sessionFolder) throw new PaneError('CHAT_TRANSCRIPT_NOT_SAVED', 'the tab has no Session folder to save its conversation in', 'Start a new Session with the profile instead.');
-    return { transcript: writeTranscriptFile(state.sessionFolder, state.acpSessionId ?? `conversation-${Date.now()}`, markdown) };
+    if (!folder) throw new PaneError('CHAT_TRANSCRIPT_NOT_SAVED', 'the tab has no Session folder to save its conversation in', 'Start a new Session with the profile instead.');
+    return { transcript: writeTranscriptFile(folder, state.acpSessionId ?? `conversation-${Date.now()}`, markdown) };
   }
 
   /** The whole conversation; undefined when only part of it is at hand (a restart still replaying it, or not loaded since Pane started). */
