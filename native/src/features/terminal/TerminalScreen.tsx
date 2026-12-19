@@ -415,15 +415,16 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // On the Duo the sidebar goes away while a tab shows beside the left one (`openTabBeside`), and each
   // Pane's split is kept while the app runs, so coming back to a Session reopens it.
   const duoSplitOn = duo && !leading;
-  const tabBeside = useDuo(state => state.tabBeside);
-  const goDuo = useDuo(state => state.go);
   const hasRight = right !== undefined;
+  // It follows the route, this screen coming back into view and unfolding, not the flag itself: leaving
+  // the Session from the sidebar clears the flag a moment before this screen loses focus.
   useEffect(() => {
     // A kept split about to reopen (`restoreKept`) leaves the sidebar where it is.
     const restoring = beside === undefined && keptDuoSplit(paneId) !== undefined;
-    if (!duoSplitOn || !focused || panelList.isPending || restoring || hasRight === tabBeside) return;
-    goDuo(hasRight ? openTabBeside : closeTabBeside);
-  }, [duoSplitOn, focused, panelList.isPending, hasRight, tabBeside, goDuo, beside, paneId]);
+    const duoState = useDuo.getState();
+    if (!duoSplitOn || !focused || panelList.isPending || restoring || hasRight === duoState.tabBeside) return;
+    duoState.go(hasRight ? openTabBeside : closeTabBeside);
+  }, [duoSplitOn, focused, panelList.isPending, hasRight, beside, paneId]);
   useEffect(() => {
     if (!duoSplitOn || beside === undefined || panelList.isPending) return;
     keepDuoSplit(paneId, panel && right ? { left: panel.id, right: right.id } : null);
