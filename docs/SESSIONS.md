@@ -1182,7 +1182,8 @@ on it.
 A Session Group gathers Sessions under one tile above **New** in the sidebar.
 Click **New** at the end of the tiles, type a name and press Return; an icon
 and what the group is for are optional. The icon is one of Pane's own in one
-of nine colors, an emoji, or a picture (cropped square and shrunk to 256 px).
+of nine colors, an emoji, or a picture (cropped square and shrunk to 256 px;
+an SVG stays as it is, up to 400 KB).
 With none, the tile shows the name's first letter. Two groups can't share a
 name.
 
@@ -1201,8 +1202,9 @@ Instructions are Markdown, and Pane keeps the file exactly as written. The
 page shows it formatted when it can write the same file back; a file with
 anything else in it (HTML, comments, tables) opens as plain text.
 
-A Pane older than these icons shows a group's first letter in their place and
-keeps the icon for the Panes that know it.
+A Pane older than these icons shows a group's first letter in their place, and
+its own edits keep the icon when they sync. Connected to an updated computer,
+an older Pane's window clears the icon of a group it edits.
 
 Each Session's agent reads its group's instructions when it starts: Pane
 writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
