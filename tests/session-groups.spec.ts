@@ -27,7 +27,7 @@ const GROUPS = [
 ];
 
 /** Two machines in All machines, with the host's groups kept in the page as main keeps them. */
-async function openGroups(page: Page) {
+async function openGroups(page: Page, groups = GROUPS, saveMs = 0) {
   await page.setViewportSize({ width: 1440, height: 900 });
   const queue = notifyFixture();
   await installElectronApiMock(page, {
@@ -44,7 +44,7 @@ async function openGroups(page: Page) {
     initialConfig: { appearanceMode: 'system', sessionProfilesEnabled: true, sessionGroupsEnabled: true },
     notifySnapshot: { ...queue, items: [{ ...queue.items[0], source: { name: 'Support inbox triage', agent: 'Claude', session: { id: 's2', name: 'Support inbox triage', paneId: 's2-internal' } } }] },
   });
-  await page.addInitScript((initial: SessionGroup[]) => {
+  await page.addInitScript(({ initial, delay }: { initial: SessionGroup[]; delay: number }) => {
     let groups = initial;
     const change = (id: string, input: SessionGroupInput): SessionGroup => {
       const before = groups.find(item => item.id === id) ?? { id, name: '', icon: { kind: 'letter', letter: '' }, color: '#3c7aa8', position: groups.length, updatedAt: 1 } satisfies SessionGroup;
@@ -61,13 +61,17 @@ async function openGroups(page: Page) {
       sessionGroups: {
         list: () => ok(groups),
         create: (input: SessionGroupInput) => ok(change('new', input)),
-        update: (id: string, input: SessionGroupInput) => ok(change(id, input)),
+        update: async (id: string, input: SessionGroupInput) => {
+          const saved = change(id, input);
+          await new Promise(resolve => { setTimeout(resolve, delay); });
+          return ok(saved);
+        },
         delete: (id: string) => { groups = groups.filter(item => item.id !== id); return ok(null); },
         reorder: (ids: string[]) => { groups = ids.map((id, position) => ({ ...groups.find(item => item.id === id)!, position })); return ok(groups); },
         assign: () => ok(null),
       },
     });
-  }, GROUPS);
+  }, { initial: groups, delay: saveMs });
   await gotoApp(page);
   await page.evaluate(() => window.electronAPI.remoteDaemon.upsertConnectionProfile({
     id: 'travel', label: 'travel', baseUrl: 'https://travel.tail1234.ts.net:8443', token: '', transport: 'http+sse', tailnetMachine: 'travel', tailnetDomain: 'tail1234.ts.net',
@@ -101,6 +105,9 @@ test('New makes a group with an icon and opens its page, where instructions are 
   await picker.getByRole('radio', { name: 'Orange' }).click();
   await picker.getByRole('textbox', { name: 'Filter icons' }).fill('store');
   await picker.getByRole('button', { name: 'store', exact: true }).click();
+  await picker.getByRole('tab', { name: 'Upload' }).click();
+  await picker.locator('input[type="file"]').setInputFiles({ name: 'huge.svg', mimeType: 'image/svg+xml', buffer: Buffer.alloc(450 * 1024, ' ') });
+  await expect(picker.getByRole('alert')).toHaveText('That SVG is over 400 KB. Choose a smaller one, or a PNG or JPG of it.');
   // Esc closes the picker alone.
   await page.keyboard.press('Escape');
   await expect(picker).toHaveCount(0);
@@ -173,3 +180,54 @@ test('a Session from another machine dropped on a tile joins the group there', a
     return (window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => JsonValue[] } }).__paneTestElectronMock.getMachineRuns();
   })).toContainEqual({ machineId: 'travel', command: { type: 'group-session', sessionId: 't1', groupId: 'support' } });
 });
+
+test('typing in a paragraph changes nothing else in the file', async ({ page }) => {
+  const samples = [
+    'See [`deploy.md`](https://docs.example.com/deploy) first.',
+    '**`store`**: the shop',
+    'A hard-wrapped line of\ntext',
+    '- **`store`**: the shop\n  that wraps  \n  twice',
+    '- [x] See [`deploy.md`](https://docs.example.com/deploy)\n  first',
+    '9. Nine\n10. Ten\n    wraps here',
+    '## The `shop` and [*its* map](https://docs.example.com/map)\n- One',
+    '> Ask *before*\n> you spend',
+    'Ends in **~~`code`~~**',
+  ];
+  await openGroups(page, samples.map((instructions, index) => group(`g${index}`, `${index} sample`, index, { instructions })));
+  for (const [index, markdown] of samples.entries()) {
+    const tile = page.getByTestId(`session-group-tile-g${index}`).getByRole('tab');
+    await tile.click();
+    if (index === 0) await tile.click();
+    const editor = page.getByTestId('group-instructions');
+    await expect(page.getByRole('textbox', { name: 'Group name' })).toHaveValue(`${index} sample`);
+    // The first block's start: the rest of it, and every other block, must stay.
+    await editor.locator('p, h2').first().click({ position: { x: 1, y: 8 } });
+    await page.keyboard.press('Home');
+    await page.keyboard.type('Zq ');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+    const saved = (await savedGroup(page, `g${index}`))!.instructions!;
+    expect(saved).toContain('Zq ');
+    expect(saved.replace('Zq ', '')).toBe(markdown);
+  }
+});
+
+for (const saveMs of [900, 1200]) {
+  test(`typing goes on through saves that take ${saveMs} ms`, async ({ page }) => {
+    await openGroups(page, [group('platform', 'Platform', 0, { instructions: 'Start.' })], saveMs);
+    const tile = page.getByTestId('session-group-tile-platform').getByRole('tab');
+    await tile.click();
+    await tile.click();
+    const editor = page.getByTestId('group-instructions');
+    await editor.click();
+    await page.keyboard.press('End');
+    const words = ' one two three four five six seven eight';
+    // Each second word is typed while a save is on its way; then a pause until that save answers.
+    for (const [index, word] of words.split(/(?= )/).entries()) {
+      await page.keyboard.type(word);
+      await page.waitForTimeout(index % 2 ? saveMs + 100 : 680);
+    }
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveText(`Start.${words}`);
+    await expect.poll(async () => (await savedGroup(page, 'platform'))?.instructions).toBe(`Start.${words}`);
+  });
+}

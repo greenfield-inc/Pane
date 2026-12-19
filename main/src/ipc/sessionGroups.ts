@@ -101,7 +101,12 @@ function nativeImageModule(): typeof import('electron').nativeImage | undefined 
 }
 
 function normalizeIcon(icon: SessionGroupIconInput): SessionGroupIconInput {
-  if (icon.kind !== 'image' || icon.dataUrl.startsWith('data:image/svg+xml')) return icon;
+  if (icon.kind !== 'image') return icon;
+  if (icon.dataUrl.startsWith('data:image/svg+xml')) {
+    // Stored larger than this, the group would not be read back after a restart.
+    if (icon.dataUrl.length > SESSION_GROUP_IMAGE_MAX_BYTES * 1.4) throw new PaneError('ERR_GROUP_ICON_TOO_LARGE', 'That SVG is too large for a group icon. Nothing was changed.', 'Use an SVG under 400 KB, or a PNG or JPG of it.');
+    return icon;
+  }
   const nativeImage = nativeImageModule();
   // The daemon in plain Node has no image decoder: the desktop crops before it sends, and a picture from runpane must already be small.
   if (!nativeImage) {

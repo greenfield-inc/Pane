@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ImageUp, Search } from 'lucide-react';
-import { SESSION_GROUP_COLORS, SESSION_GROUP_GLYPHS, sessionGroupGlyph, type SessionGroup, type SessionGroupIconInput } from '../../../../shared/types/sessionGroups';
+import { SESSION_GROUP_COLORS, SESSION_GROUP_GLYPHS, SESSION_GROUP_IMAGE_MAX_BYTES, sessionGroupGlyph, type SessionGroup, type SessionGroupIconInput } from '../../../../shared/types/sessionGroups';
 import { usePortalContainer } from '../../contexts/PortalContainerContext';
 import { isLightTheme, useTheme } from '../../contexts/ThemeContext';
 import { cn } from '../../utils/cn';
@@ -75,6 +75,8 @@ export function IconPicker({ group, anchor, side, onChange, onClose }: {
   const chooseFile = (file: File | undefined) => {
     if (!file) return;
     if (!/^image\/(png|jpeg|svg\+xml)$/.test(file.type)) { setError('Choose a PNG, JPG or SVG.'); return; }
+    // Pane stores an SVG as it is, and refuses a larger one.
+    if (file.type === 'image/svg+xml' && file.size > SESSION_GROUP_IMAGE_MAX_BYTES) { setError('That SVG is over 400 KB. Choose a smaller one, or a PNG or JPG of it.'); return; }
     squareIcon(file)
       .then(dataUrl => { setError(null); onChange({ icon: { kind: 'image', dataUrl } }); })
       .catch(() => setError('Pane could not read that image. Choose a PNG, JPG or SVG.'));

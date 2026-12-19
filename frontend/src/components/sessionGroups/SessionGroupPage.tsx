@@ -36,6 +36,7 @@ function useAutosave(groupId: string) {
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<SessionGroupInput>({});
+  const sending = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const flush = useCallback(() => {
@@ -43,13 +44,16 @@ function useAutosave(groupId: string) {
     const sent = pending.current;
     if (Object.keys(sent).length === 0) return;
     pending.current = {};
+    sending.current = true;
     setStatus('saving');
     useSessionGroupsStore.getState().update(groupId, sent).then(() => {
+      sending.current = false;
       setError(null);
       setStatus('saved');
       // Anything typed since is still unsaved.
       setDraft({ ...pending.current });
     }, cause => {
+      sending.current = false;
       // Kept, so the next edit or closing the page tries it again.
       pending.current = { ...sent, ...pending.current };
       setStatus('idle');
@@ -61,7 +65,9 @@ function useAutosave(groupId: string) {
     pending.current = { ...pending.current, ...change };
     setDraft({ ...pending.current });
     clearTimeout(timer.current);
-    timer.current = setTimeout(flush, SAVE_DELAY_MS);
+    // One save at a time: the answer to an earlier one must not pass for the answer to this.
+    const whenSent = () => { if (sending.current) timer.current = setTimeout(whenSent, 50); else flush(); };
+    timer.current = setTimeout(whenSent, SAVE_DELAY_MS);
   }, [flush]);
 
   useEffect(() => {

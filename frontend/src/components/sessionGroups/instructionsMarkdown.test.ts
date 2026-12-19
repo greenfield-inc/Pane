@@ -41,6 +41,8 @@ const opensRich = {
   'line breaks inside a paragraph': 'one\ntwo  \nthree',
   'names in angle brackets and underscores': 'Deploy <service> with deploy_prod_now; keep 2 * 3 * 4 and [x] as is.',
   'a footnote, as its own text': 'Rates[^1]\n\n[^1]: From 2026.',
+  'a link and bold on code': 'See [`deploy.md`](https://docs.example.com/deploy) first.\n\n- **`store`**: the shop\n\nThen:\n\n- [ ] ~~`old`~~ and *`new`*',
+  'wrapped lines': 'A hard-wrapped line of\ntext, *and\nmore*.\n\n- An item that\n  wraps  \n  twice\n  - and one\n    inside\n\n10. Ten\n    wraps\n\n- [x] Done\n  long ago',
   'an escape that matters': 'Write \\*\\*not bold\\*\\* here',
 };
 
@@ -51,6 +53,8 @@ const opensPlain = {
   'a table': '| Service | Owner |\n|---|---|\n| shop | Mia |',
   'front matter': '---\nname: shop\n---\n\n# Shop',
   'other list marks': '* one\n* two',
+  'a wrapped list line that is not lined up': '- one\ntwo',
+  'a link the editor refuses': '[run](javascript:alert)',
   'a spaced list': '- one\n\n- two',
   'an image': 'See ![the map](map.png).',
   'a reference link': '[notes][1]\n\n[1]: https://example.com',
@@ -84,6 +88,11 @@ describe('instructions in the rich editor', () => {
     const { document } = parseInstructions('Rules:\n- One')!;
     document.content![1] = { type: 'paragraph', content: [{ type: 'text', text: 'One' }] };
     expect(serializeInstructions(document)).toBe('Rules:\n\nOne');
+  });
+
+  it('puts bold on half of some code on all of it', () => {
+    const code = { type: 'code' };
+    expect(serializeInstructions({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'pnpm ', marks: [code] }, { type: 'text', text: 'test', marks: [{ type: 'bold' }, code] }] }] })).toBe('**`pnpm test`**');
   });
 
   it('opens again what it saved, whatever was typed', () => {
