@@ -22,8 +22,10 @@ import { WebView } from '@/ui/WebView';
 
 import { FileCard } from './FileCard';
 import { isPdfSentAsText, tooBigMessage } from './fileDoc';
+import { tappedPicture, withPictureTaps } from './pagePictures';
 import { pageLoad } from './pages';
 import { PdfDoc } from './PdfDoc';
+import { PictureViewer, type PictureSource } from './PictureViewer';
 import { useDoc, useDocMachine, type DocSource } from './useDoc';
 
 // An array: Android passes this prop to native as it is, and a bare string aborts the app. One
@@ -33,31 +35,39 @@ const NO_DATA_DETECTORS: DataDetectorTypes[] = ['none'];
 /**
  * An html page drawn as it is, with scripts off: the WebView turns JavaScript off and injects
  * nothing. It loads only the page and its own anchors; a tapped web link opens in the phone's
- * browser, and every other navigation is refused. The Explainer and linked files use it.
+ * browser, a tapped picture in the full-screen viewer over the page, and every other navigation is
+ * refused. The Explainer and linked files use it.
  */
-export function StaticPage({ html, testID }: { html: string; testID: string }) {
+export function StaticPage({ html, testID, source }: { html: string; testID: string; source?: PictureSource }) {
   const { colors } = useTheme();
+  const page = withPictureTaps(html);
+  const [picture, setPicture] = useState<number | null>(null);
   return (
-    <WebView
-      testID={testID}
-      source={{ html }}
-      // Every URL reaches onShouldStartLoadWithRequest, which decides for all of them. A narrower
-      // list would hand the URLs it doesn't match to the phone to open (react-native-webview).
-      originWhitelist={['*']}
-      onShouldStartLoadWithRequest={request => {
-        const action = pageLoad(request.url, request.isTopFrame ?? true);
-        if (action === 'open') void Linking.openURL(request.url);
-        return action === 'load';
-      }}
-      javaScriptEnabled={false}
-      javaScriptCanOpenWindowsAutomatically={false}
-      setSupportMultipleWindows={false}
-      allowFileAccess={false}
-      allowsLinkPreview={false}
-      dataDetectorTypes={NO_DATA_DETECTORS}
-      cacheEnabled={false}
-      style={[styles.fill, { backgroundColor: colors.surface }]}
-    />
+    <>
+      <WebView
+        testID={testID}
+        source={{ html: page.html }}
+        // Every URL reaches onShouldStartLoadWithRequest, which decides for all of them. A narrower
+        // list would hand the URLs it doesn't match to the phone to open (react-native-webview).
+        originWhitelist={['*']}
+        onShouldStartLoadWithRequest={request => {
+          const tapped = tappedPicture(request.url);
+          if (tapped !== undefined && page.pictures[tapped]) setPicture(tapped);
+          const action = pageLoad(request.url, request.isTopFrame ?? true);
+          if (action === 'open') void Linking.openURL(request.url);
+          return action === 'load';
+        }}
+        javaScriptEnabled={false}
+        javaScriptCanOpenWindowsAutomatically={false}
+        setSupportMultipleWindows={false}
+        allowFileAccess={false}
+        allowsLinkPreview={false}
+        dataDetectorTypes={NO_DATA_DETECTORS}
+        cacheEnabled={false}
+        style={[styles.fill, { backgroundColor: colors.surface }]}
+      />
+      <PictureViewer pictures={page.pictures} open={picture} source={source} onClose={() => setPicture(null)} />
+    </>
   );
 }
 
@@ -82,12 +92,16 @@ export function PageSkeleton({ testID, label }: { testID: string; label: string 
  * policy (nothing from the network, no form posts), a PDF in its viewer, audio or video as where
  * it plays, Markdown rendered, other text as text, a picture to pinch, and any other file as a card to save or share it from.
  */
-export function FileDoc({ onZoomed, offline = false, ...source }: DocSource & {
+export function FileDoc({ onZoomed, offline = false, viewer, ...source }: DocSource & {
   /** The phone's computer can't be reached: a file not read yet says so in place of loading. */
   offline?: boolean;
   /** Android: a zoomed picture takes one-finger drags, so a pager around it must hold still. */
   onZoomed?: (zoomed: boolean) => void;
+  /** Whether a picture file is open in the full-screen viewer, for a screen that opens it itself. */
+  viewer?: [open: boolean, setOpen: (open: boolean) => void];
 }) {
+  const own = useState(false);
+  const [viewing, setViewing] = viewer ?? own;
   const { path } = source;
   const { colors } = useTheme();
   const machine = useDocMachine(source);
@@ -109,12 +123,19 @@ export function FileDoc({ onZoomed, offline = false, ...source }: DocSource & {
   }
   else if (read?.kind === 'file') content = <FileCard source={source} size={read.size} />;
   else if (read && isPdfSentAsText(read)) content = <StateScreen testID="autopilot-doc-update" icon={{ ios: 'arrow.down.circle', android: 'system_update' }} title="Update Pane on the computer" message={`${machine.label}’s Pane is too old to send this PDF to the phone. Update it, or open the PDF in Pane there.`} />;
-  else if (read?.kind === 'image') content = <ZoomableImage testID="autopilot-doc-image" uri={read.dataUrl} label={name} onZoomed={onZoomed} />;
+  else if (read?.kind === 'image') {
+    content = (
+      <>
+        <ZoomableImage testID="autopilot-doc-image" uri={read.dataUrl} label={name} onZoomed={onZoomed} onTap={() => setViewing(true)} />
+        <PictureViewer pictures={[{ src: read.dataUrl, label: name }]} open={viewing ? 0 : null} onClose={() => setViewing(false)} />
+      </>
+    );
+  }
   else if (read?.kind === 'html') {
     content = read.html === undefined
       // A computer from before the phone could read pages inline sends only its file URL.
       ? <StateScreen testID="autopilot-doc-update" icon={{ ios: 'arrow.down.circle', android: 'system_update' }} title="Update Pane on the computer" message={`${machine.label}’s Pane is too old to send this page to the phone. Update it, or open the page in Pane there.`} />
-      : <StaticPage testID="autopilot-doc-page" html={withSummaryPolicy(read.html)} />;
+      : <StaticPage testID="autopilot-doc-page" html={withSummaryPolicy(read.html)} source={source.approval ? { approval: source.approval, page: { kind: 'link', path }, machine: source.machine } : undefined} />;
   }
   else if (read?.kind === 'text') {
     content = /\.(?:md|markdown)$/iu.test(path) ? <MarkdownView linked content={read.text} /> : (

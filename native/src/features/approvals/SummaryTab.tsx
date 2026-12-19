@@ -22,7 +22,7 @@ export function SummaryTab({ notifyId }: { notifyId: string }) {
   let content: ReactNode = null;
   if (page.isError) content = <ErrorState title="Couldn’t open the Explainer" error={page.error} onRetry={() => void page.refetch()} testID="approval-summary-error" />;
   else if (page.data?.kind === 'missing') content = <StateScreen testID="approval-summary-missing" icon={{ ios: 'doc.questionmark', android: 'draft' }} title="No Explainer to show" message={page.data.message} />;
-  else if (page.data) content = <StaticPage testID="approval-summary-page" html={page.data.html} />;
+  else if (page.data) content = <StaticPage testID="approval-summary-page" html={page.data.html} source={{ approval: notifyId, page: { kind: 'summary' } }} />;
   return <SkeletonSwap loading={page.isPending} skeleton={<PageSkeleton testID="approval-summary-skeleton" label="Loading the Explainer" />} style={styles.fill}>{content}</SkeletonSwap>;
 }
 
