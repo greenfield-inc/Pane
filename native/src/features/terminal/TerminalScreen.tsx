@@ -19,7 +19,7 @@ import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@
 import { useTheme } from '@/theme';
 import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
-import { DuoTabHead } from '@/features/duo/DuoPanel';
+import { DuoTabHead } from '@/features/duo/DuoTabHead';
 import { DUO_LEFT } from '@/features/duo/duoLayout';
 import { closeTabBeside, openTabBeside } from '@/features/duo/duoSteps';
 import { keepDuoSplit, keptDuoSplit, useDuo } from '@/features/duo/duoStore';

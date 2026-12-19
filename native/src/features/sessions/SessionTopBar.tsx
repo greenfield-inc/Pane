@@ -63,7 +63,7 @@ export interface SessionTopBarProps {
 }
 
 /** The split on the Duo, for the switcher's and the menu's rows. */
-export interface BesideRows {
+interface BesideRows {
   left: string | null;
   right: string | null;
   onOpen: (panel: ToolPanel) => void;
