@@ -22,6 +22,7 @@ import { ConnectionBar } from '../hosts/ConnectionStatus';
 import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
+import { sideShown } from '../duo/duoSteps';
 import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
 import { useFolded } from '../layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
@@ -39,6 +40,8 @@ import { sessionHeaderState, sessionMenuRows, switcherTabs, type SessionMenuRow,
 
 /** The bar is one height: its text stops growing here. */
 const MAX_TEXT_SCALE = 1.3;
+/** How far down the Duo's show-sidebar button reaches (`DuoLayer`). */
+const SIDE_BUTTON = 46;
 
 export interface SessionTopBarProps {
   sessionId: string;
@@ -96,6 +99,8 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
   const wide = useWideLayout(layout => layout.wide);
   // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
   const duo = useDuo(state => state.active);
+  // With the sidebar away, its button floats over the top left corner: the Session starts under it.
+  const underButton = useDuo(state => state.active && !sideShown(state));
   // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, and
   // Back is "‹ Sessions" at the top left.
   const folded = useFolded();
@@ -117,7 +122,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
 
   return (
     <>
-      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }, duo && !openTab && styles.bare]}>
+      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }, duo && !openTab && styles.bare, underButton && { paddingTop: insets.top + SIDE_BUTTON }]}>
         {duo ? null : <View style={styles.row}>
           {folded ? (
             <Pressable
