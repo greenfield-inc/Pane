@@ -8,11 +8,13 @@ const frame = vi.hoisted(() => ({
   edge: undefined as undefined | { value: number },
   /** The flight under way: the test moves it and lands it, as the UI thread would. */
   flight: undefined as undefined | { to: number; done: (finished: boolean) => void },
+  insets: { left: 20, right: 0, top: 0, bottom: 0 },
+  duo: { item: null, sideHidden: false },
 }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
 vi.mock('react-native', () => ({ View: 'View', Platform: { OS: 'ios' }, StyleSheet: { create: <T>(styles: T) => styles } }));
-vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ left: 20, right: 0, top: 0, bottom: 0 }) }));
+vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => frame.insets }));
 vi.mock('react-native-reanimated', () => ({
   default: { View: 'AnimatedView', createAnimatedComponent: <T>(component: T) => component },
   ReduceMotion: { Never: 'never' },
@@ -26,7 +28,7 @@ vi.mock('react-native-reanimated', () => ({
   },
   useAnimatedStyle: (style: () => object) => ({ animated: style }),
   withSpring: (to: number, _motion: unknown, done: (finished: boolean) => void) => { frame.flight = { to, done }; return frame.edge?.value; },
-  withTiming: (to: number) => to,
+  withTiming: (to: number, _timing: unknown, done?: (finished: boolean) => void) => { if (!done) return to; frame.flight = { to, done }; return frame.edge?.value; },
 }));
 vi.mock('react-native-worklets', () => ({ scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) }));
 vi.mock('expo-router', () => ({ useNavigationContainerRef: () => ({ getRootState: () => ({}), addListener: () => () => undefined }) }));
@@ -40,7 +42,7 @@ vi.mock('./ColumnHandle', () => ({ ColumnHandle: 'ColumnHandle' }));
 vi.mock('@/features/duo/DuoLayer', () => ({ DuoLayer: 'DuoLayer', duoTiming: () => ({}) }));
 vi.mock('@/features/duo/DuoSidebar', () => ({ DuoSidebar: 'DuoSidebar' }));
 vi.mock('@/features/duo/duoStore', () => ({
-  useDuo: Object.assign((select: (state: object) => unknown) => select({ item: null, sideHidden: false }), { getState: () => ({ setActive: () => undefined }) }),
+  useDuo: Object.assign((select: (state: object) => unknown) => select(frame.duo), { getState: () => ({ setActive: () => undefined }) }),
 }));
 vi.mock('./ControlStrip', () => ({ StripHost: ({ children }: { children: unknown }) => children }));
 vi.mock('./wideLayout', () => ({
@@ -60,7 +62,7 @@ function find(node: ReactNode, key: string): Element | undefined {
   return node.key === key ? node : find(node.props.children as ReactNode, key);
 }
 
-type Box = ReactElement<{ resting: number; style: unknown[] }>;
+type Box = ReactElement<{ resting: object; style: unknown[] }>;
 type Placed = { left?: number; transform?: { translateX: number }[] };
 const flat = (style: unknown): object[] => (Array.isArray(style) ? style.flatMap(flat) : [style as object]);
 
@@ -84,7 +86,12 @@ function stack(drawn: ReactNode) {
 
 const LEFT = 20;
 
-beforeEach(() => { frame.edge = undefined; Object.assign(frame.state, { wide: true, rail: false }); });
+beforeEach(() => {
+  frame.edge = undefined;
+  Object.assign(frame.state, { wide: true, rail: false });
+  frame.insets = { left: 20, right: 0, top: 0, bottom: 0 };
+  frame.duo = { item: null, sideHidden: false };
+});
 
 it('opens a screen at the rail’s edge after Home shrank to it, whatever old place Reanimated kept', () => {
   const box = miniReact.create();
@@ -122,4 +129,35 @@ it('fills the window from its left edge once folded', () => {
   frame.state.wide = false;
   expect(render().resting({ left: LEFT + 300 })).toBe(0);
   expect(render().moving).toBe(0);
+});
+
+it('brings the Duo’s sidebar back after an approval beside the chat closes, whatever old place Reanimated kept', () => {
+  // The unfolded Duo on its side: a status column on the right and no other inset.
+  frame.insets = { left: 0, right: 40, top: 0, bottom: 0 };
+  const box = miniReact.create();
+  /** The sidebar's slide as drawn: React's resting place, after a copy of settled values Reanimated may add. */
+  const sidebar = (copy: Placed = {}) => {
+    const drawn = miniReact.render(box, () => WideFrame({ children: createElement('Screen') }));
+    // SAFETY: the column holds one box, the sidebar's.
+    const content = find(drawn, 'home')!.props.children as Box;
+    const own = flat(content.props.style).filter(part => !('animated' in part));
+    const view = (content.type as (props: object) => ReactElement<{ style: unknown }>)({ ...content.props, style: [...own, copy] });
+    return (Object.assign({}, ...flat(view.props.style)) as Placed).transform?.[0]?.translateX;
+  };
+  const land = () => {
+    sidebar();
+    const { to, done } = frame.flight!;
+    frame.edge!.value = to;
+    done(true);
+  };
+  expect(sidebar()).toBe(0);
+  // An approval opens beside the chat: the sidebar slides away (296 pt) and Reanimated keeps that place.
+  frame.duo = { item: { kind: 'approval' } as never, sideHidden: true };
+  land();
+  const away = { transform: [{ translateX: -296 }] };
+  expect(sidebar(away)).toBe(-296);
+  // Answered and closed: once it has slid back, an old copy of the slid-away place doesn't hide it.
+  frame.duo = { item: null, sideHidden: false };
+  land();
+  expect(sidebar(away)).toBe(0);
 });
