@@ -35,7 +35,7 @@ const Shown = vi.hoisted(() => async () => {
 });
 
 vi.mock('react-native', async () => ({
-  Platform: { OS: 'ios' }, View: await Shown(), Pressable: (await import('@/testing/touch')).Pressable,
+  Platform: { OS: 'ios' }, View: await Shown(), ScrollView: await Shown(), Modal: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null), Pressable: (await import('@/testing/touch')).Pressable,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800 }),
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
@@ -60,8 +60,7 @@ vi.mock('@/ui', async () => {
     ErrorState: ({ title }: { title: string }) => view(title), EmptyState: ({ testID }: { testID: string }) => view(testID),
     KeyboardAvoider: ({ testID, children }: { testID: string; children: ReactNode }) => view(testID, children),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
-    // The header's Chat and Approvals are the app's own control.
-    Segments: (await import('@/ui/Segments')).Segments,
+    Glass: () => null, restingGap: () => 0,
   };
 });
 vi.mock('@/ui/Text', () => ({ Text: () => null }));
@@ -75,15 +74,11 @@ vi.mock('@/features/home/BoardRows', async () => {
   const View = await Shown();
   return { CardSkeleton: ({ testID }: { testID: string }) => react.createElement(View, { testID }) };
 });
-vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: () => null }));
 vi.mock('@/features/hosts/ConnectionStatus', () => ({ ConnectionBar: () => null }));
 vi.mock('@/features/hosts/ReadOnlyChip', () => ({ ReadOnlyChip: () => null }));
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: false }) }));
-vi.mock('@/features/machines/useMachines', () => ({ useMachines: () => [] }));
-vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({}) }));
 vi.mock('@/features/panes/usePaneActions', () => ({ usePaneActions: () => ({}) }));
-vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: () => null, useAfterSheetCloses: () => () => undefined }));
-vi.mock('@/features/controller/Focusable', () => ({ Focusable: ({ children }: { children: ReactNode }) => children }));
+vi.mock('@/features/composer/ComposerSheet', () => ({ ComposerSheet: () => null, useAfterSheetCloses: () => ({ afterClose: (action: () => void) => action(), onDismiss: () => undefined }) }));
 vi.mock('@/features/app/goBack', () => ({ goBack: () => undefined, goHome: () => undefined }));
 vi.mock('@/features/layout/ControlStrip', async () => {
   const react = await import('react');
@@ -104,14 +99,13 @@ vi.mock('@/features/layout/BesideColumn', () => ({
   BesideColumn: ({ children }: { children: ReactNode }) => children,
   BesideClock: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock('@/features/layout/ClockGlass', () => ({ ClockGlass: () => null }));
 vi.mock('@/features/approvals/AnswerCard', () => ({ AnswerCard: () => null }));
 vi.mock('@/features/approvals/AnswerComposer', () => ({ AnswerComposer: () => null }));
 // The Approvals tab's guard against a tap landing on a row that just moved, and its frame for Undo.
 vi.mock('@/features/approvals/tapGuard', async () => ({ TapGuard: (await import('react')).createContext(() => 0), useTapGuard: () => () => 0 }));
 vi.mock('@/features/approvals/SessionApprovalsPill', () => ({ openSessionApproval: () => undefined }));
 vi.mock('@/features/approvals/useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));
-vi.mock('@/features/chatTab/ChatTabRows', () => ({ CHAT_LIST: {}, ChatRowsSkeleton: () => null }));
+vi.mock('@/features/chatTab/ChatTabRows', () => ({ CHAT_LIST: { top: 0 }, ChatRowsSkeleton: () => null }));
 vi.mock('@/features/terminal/PanelTabs', () => ({ TAB_TYPES: {} }));
 vi.mock('@/features/terminal/TerminalSkeletons', () => ({ PanelTabsSkeleton: () => null }));
 vi.mock('@/features/terminal/TerminalTopBar', () => ({ TerminalTopBar: () => null }));
@@ -149,7 +143,7 @@ const drawn = (testID: string) => phone.shown.has(testID);
 /** React draws what a press changed one step after it. */
 const settle = () => vi.advanceTimersByTimeAsync(1_000);
 const openSession = async () => { drawTouchable(createElement(Phone)); await settle(); };
-const press = async (segment: string) => { tap(`session-segment-${segment}`); await settle(); };
+const press = async (view: string) => { tap('session-switch'); await settle(); tap(`switch-${view}`); await settle(); };
 const answer = async (read: Partial<Pick<typeof phone, 'session' | 'approvals'>>) => { Object.assign(phone, read); phone.redraw(); await settle(); };
 
 beforeEach(() => {
@@ -160,10 +154,10 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('the folded iPhone Duo', () => {
-  it('puts Chat, Files and Approvals in the sidebar under the status column, not above the Session', async () => {
+  it('puts the views in the sidebar under the status column, with no switch button', async () => {
     phone.folded = true;
     await openSession();
-    expect(() => tap('session-segment-chat')).toThrow("isn't drawn");
+    expect(() => tap('session-switch')).toThrow("isn't drawn");
     tap('session-thumb-files');
     await settle();
     expect(drawn('session-files')).toBe(true);
@@ -172,7 +166,7 @@ describe('the folded iPhone Duo', () => {
     expect(drawn('session-files')).toBe(false);
   });
 
-  it('keeps the control above the Session on every other phone', async () => {
+  it('leaves the sidebar out on every other phone, where the switch button opens the views', async () => {
     await openSession();
     expect(() => tap('session-thumb-chat')).toThrow("isn't drawn");
     await press('files');
@@ -180,7 +174,7 @@ describe('the folded iPhone Duo', () => {
   });
 });
 
-describe('a press on a Session’s header before the Session is read', () => {
+describe('a pick in a Session’s switch before the Session is read', () => {
   it('shows Approvals at once, loading, and the Session then opens on it', async () => {
     await openSession();
     expect(drawn('session-chat-skeleton')).toBe(true);

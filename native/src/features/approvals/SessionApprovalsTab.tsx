@@ -1,13 +1,12 @@
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
-import { useEffect, useRef, useState } from 'react';
+import { use, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { RowTouch } from '@/features/panes/RowTouch';
-import { BesideColumn, ScrollRest, useFolded, useScrolledBy, useSidebarInset } from '@/features/layout/BesideColumn';
-import { STRIP_CLEARANCE } from '@/features/layout/statusColumn';
+import { FloatTop, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
 import { useTheme } from '@/theme';
 import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
@@ -33,10 +32,8 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const shared = useNotifyShared();
   // One dismissed and held for Undo has left its list.
   const unheld = useUnheldNotify(shared.data);
-  // On the folded Duo the list runs under the status column: rows beside it step aside, the last clears its buttons.
-  const folded = useFolded();
-  const besideColumn = useSidebarInset();
-  const rest = useScrolledBy();
+  const floatTop = use(FloatTop);
+  const switchSpace = use(SwitchSpace);
   const todos = useSessionTodoScope(sessionId);
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
@@ -84,7 +81,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     <TapGuard value={settled}>
     <View testID="session-approvals" style={styles.fill}>
       <View style={styles.fill}>
-      <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={styles.content}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
+      <SkeletonSwap loading={empty && shared.isPending} skeleton={<View style={[styles.content, { paddingTop: floatTop }]}><CardSkeleton testID="session-approvals-skeleton" label="Loading approvals" /></View>} style={styles.fill}>
         {shared.isError && !shared.data ? <ErrorState title="Couldn’t read Approvals" error={shared.error} onRetry={() => void shared.refetch()} /> : empty ? (
           <EmptyState
             testID="session-approvals-empty"
@@ -93,7 +90,6 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             message={readOnly ? `This phone only watches ${profile.label}, so its questions stay there.` : 'Questions from this Session show up here, and you can answer them in place.'}
           />
         ) : (
-          <ScrollRest scrolledBy={rest.scrolledBy} epoch={rest.epoch}>
           <LegendList
             ref={list}
             testID="session-approvals-list"
@@ -110,15 +106,13 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
             style={styles.fill}
-            contentContainerStyle={[styles.content, folded ? { paddingBottom: STRIP_CLEARANCE } : null]}
-            onScroll={event => rest.onOffset(event.nativeEvent.contentOffset.y)}
-            renderItem={({ item: row }) => <BesideColumn><ApprovalsRow row={row} sessionId={sessionId} /></BesideColumn>}
+            contentContainerStyle={[styles.content, { paddingTop: floatTop }, switchSpace > 0 && { paddingBottom: styles.content.paddingBottom + FLOAT_SIZE }]}
+            renderItem={({ item: row }) => <ApprovalsRow row={row} sessionId={sessionId} />}
           />
-          </ScrollRest>
         )}
       </SkeletonSwap>
       </View>
-      {answering ? <View style={[styles.dock, besideColumn]}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
+      {answering ? <View style={[styles.dock, switchSpace > 0 && { paddingLeft: styles.dock.paddingHorizontal + switchSpace }]}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
     </View>
     </TapGuard>
   );

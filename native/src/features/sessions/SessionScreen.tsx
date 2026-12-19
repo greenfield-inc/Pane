@@ -2,7 +2,8 @@ import { useLocalSearchParams, useNavigation } from 'expo-router';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { ClockGlass } from '@/features/layout/ClockGlass';
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { FloatTop, SwitchSpace } from '@/features/layout/floating';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
 import { BottomGap, ErrorState, KeyboardAvoider, SkeletonSwap } from '@/ui';
@@ -19,11 +20,11 @@ import { TerminalTopBar } from '../terminal/TerminalTopBar';
 import { useDuo } from '../duo/duoStore';
 import { useAvoidsKeyboard, useWideLayout } from '../layout/wideLayout';
 import { useSessionView } from './hooks';
-import { SessionTopBar } from './SessionTopBar';
+import { SessionTopBar, useSessionTop } from './SessionTopBar';
 
 /**
  * Opens a Session: its workspace pane with the agent chat as the first tab. Until the Session is read,
- * which a computer that doesn't answer can hold up for long, a phone's header already switches: the
+ * which a computer that doesn't answer can hold up for long, a phone's switch already works: the
  * route keeps what was picked, Files and Approvals show by themselves, and the Session then opens on that tab.
  */
 export function SessionScreen() {
@@ -39,21 +40,28 @@ export function SessionScreen() {
   const files = useSessionFiles(sessionId);
   // As in the opened Session: Files is picked only where there is a list, else the chat shows.
   const picked = wide ? 'chat' : panelId === sessionApprovalsTabId(sessionId) ? 'approvals' : panelId === sessionFilesTabId(sessionId) && !files.hidden ? 'files' : 'chat';
-  /** The screen before the Session is read: its header, over Files or Approvals when picked, else `chat`. */
+  const { top, switchSpace } = useSessionTop([picked]);
+  // On the folded iPhone Duo it keeps the sidebar, as the opened Session does.
+  const sidebar = useSidebarInset();
+  /** The screen before the Session is read: its controls, over Files or Approvals when picked, else `chat`. */
   const early = (testID: string, chat: ReactNode) => (
-    <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: picked !== 'chat' ? theme.chat.background : theme.colors.surface }]}>
+    <KeepsSidebar>
+    <FloatTop value={wide ? 0 : top}>
+    <SwitchSpace value={wide ? 0 : switchSpace}>
+    <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: picked !== 'chat' ? theme.chat.background : theme.colors.surface }, sidebar]}>
       {wide ? <TerminalTopBar paneName="" /> : (
         <SessionTopBar
           sessionId={sessionId}
-          segment={picked}
+          views={[picked]}
           // No tab named opens the chat.
-          onSegment={segment => navigation.setParams({ panelId: { chat: undefined, files: sessionFilesTabId(sessionId), approvals: sessionApprovalsTabId(sessionId) }[segment] })}
+          onSegment={segment => navigation.setParams({ panelId: segment === 'files' ? sessionFilesTabId(sessionId) : segment === 'approvals' ? sessionApprovalsTabId(sessionId) : undefined })}
         />
       )}
-      {picked === 'chat' ? chat : <>{picked === 'files' ? <SessionFilesTab sessionId={sessionId} /> : <SessionApprovalsTab sessionId={sessionId} />}<BottomGap /></>}
-      {/* On the folded iPhone Duo a Session runs under the status column, as the opened one does. */}
-      <ClockGlass />
+      {picked === 'chat' ? chat : <>{picked === 'files' ? <SessionFilesTab sessionId={sessionId} /> : <SessionApprovalsTab sessionId={sessionId} />}<BottomGap low /></>}
     </KeyboardAvoider>
+    </SwitchSpace>
+    </FloatTop>
+    </KeepsSidebar>
   );
   useJourneyMark('session', 'data', view.data !== undefined);
 
@@ -67,7 +75,7 @@ export function SessionScreen() {
         <>
           {wide ? <PanelTabsSkeleton /> : null}
           {/* A Session opens on its agent chat. */}
-          <View testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, styles.rows, { backgroundColor: theme.chat.background }]}>
+          <View testID="session-chat-skeleton" accessible accessibilityLabel="Loading the Session" style={[styles.fill, styles.rows, { backgroundColor: theme.chat.background, paddingTop: CHAT_LIST.top + (wide ? 0 : top) }]}>
             <ChatRowsSkeleton />
           </View>
         </>
@@ -75,7 +83,7 @@ export function SessionScreen() {
       style={styles.fill}
     >
       {view.data ? <TerminalScreen paneId={view.data.internalSession.id} session={view.data} /> : early('session-error-screen', (
-        <View style={[styles.fill, { backgroundColor: theme.terminal.background }]}>
+        <View style={[styles.fill, { backgroundColor: theme.terminal.background, paddingTop: wide ? 0 : top }]}>
           <ErrorState title="Couldn’t open the Session" error={view.error} onRetry={() => void view.refetch()} />
         </View>
       ))}

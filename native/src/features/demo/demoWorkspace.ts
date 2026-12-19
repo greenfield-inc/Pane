@@ -199,7 +199,7 @@ export class DemoWorkspace {
       case 'sessions:get-diff-manifest': return toJson(demoChanges());
       case 'sessions:get-file-diff': return toJson(demoFileDiff(String((args[2] as { path: string }).path)));
       case 'sessions:get-logs': return toJson(demoLogs(this.startedAt));
-      case 'panels:create': return toJson(this.createPanel(first as { sessionId: string; title: string }));
+      case 'panels:create': return toJson(this.createPanel(first as { sessionId: string; type: string; title: string }));
       case 'panels:delete': return this.deletePanel(first);
       case 'panels:checkInitialized': return true;
       case 'panels:initialize': return true;
@@ -410,9 +410,9 @@ export class DemoWorkspace {
     return this.panes.find(pane => pane.panels.includes(panel));
   }
 
-  private createPanel(request: { sessionId: string; title: string }): ToolPanel {
+  private createPanel(request: { sessionId: string; type: string; title: string }): ToolPanel {
     const pane = this.pane(request.sessionId);
-    const panel: DemoPanel = { id: `${pane.id}-tab-${Date.now()}`, title: request.title || 'Terminal', state: 'idle', buffer: '\x1b[90m$\x1b[0m ', pending: [], typed: '' };
+    const panel: DemoPanel = { id: `${pane.id}-tab-${Date.now()}`, title: request.title || 'Terminal', state: 'idle', buffer: '\x1b[90m$\x1b[0m ', pending: [], typed: '', ...(request.type === 'browser' ? { tool: { type: 'browser' as const, title: request.title } } : {}) };
     pane.panels.push(panel);
     this.emit('panel:created', toJson(this.panelsOf(pane).at(-1) ?? null));
     return this.panelsOf(pane).at(-1) as ToolPanel;

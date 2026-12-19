@@ -1,6 +1,14 @@
 /** The space a text box keeps above the keyboard. */
 export const KEYBOARD_GAP = 8;
 
+/** The most a screen whose bottom controls sit low (a Session on a phone) leaves under them on an iPhone. */
+const LOW_GAP = 12;
+
+/** The gap under a screen's last row with the keyboard away. Android keeps its whole inset: its three-button bar takes the taps there. */
+export function restingGap(safeBottom: number, low: boolean, os: string): number {
+  return low && os === 'ios' ? Math.min(safeBottom, LOW_GAP) : safeBottom;
+}
+
 /**
  * The gap under a screen's text box for a keyboard `keyboardHeight` tall: the bottom safe area with
  * the keyboard away, a hair above it once it is up, and every step between while it moves. The

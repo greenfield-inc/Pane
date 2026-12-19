@@ -90,7 +90,7 @@ vi.mock('@/features/terminal/PanelTabs', async () => {
 });
 vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFilesLive: () => undefined, useSessionFiles: (id: string | undefined) => { phone.filesOf = id; return { files: [], hidden: true }; } }));
 vi.mock('@/features/sessionFiles/SessionFilesTab', () => ({ SessionFilesTab: () => null }));
-vi.mock('@/features/sessions/SessionTopBar', () => ({ SessionTopBar: () => null }));
+vi.mock('@/features/sessions/SessionTopBar', () => ({ useSessionTop: () => ({ top: 0, switchSpace: 0 }), SessionTopBar: () => null }));
 // Each place that keeps a Pane as seen: the Ready mark, this phone's own record and its alerts (and the computer's, above).
 vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({ data: { unseen: { p1: true }, agentStatus: {} } }), useMarkPaneSeen: () => (id: string) => void phone.seen.push(`ready ${id}`) }));
 vi.mock('@/features/home/useOpenedOnPhone', () => ({ useOpenedOnPhone: () => (_host: string, id: string) => void phone.seen.push(`opened ${id}`) }));

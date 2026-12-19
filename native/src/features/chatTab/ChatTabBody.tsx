@@ -1,5 +1,5 @@
 import { router, useIsFocused } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { use, useCallback, useEffect, useState } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 
 import { COMPOSER_MENU_TEXT } from '@shared/composerMentions';
@@ -23,6 +23,7 @@ import { TapGuard, useTapGuard } from '../approvals/tapGuard';
 import { useSessionTodoScope } from '../approvals/useSessionTodoScope';
 import { decodeFolder, parentOf, posixPath } from '../files/files';
 import { FileViewer } from '../files/FileViewer';
+import { FloatTop } from '../layout/floating';
 import { useNotifyShared } from '../notify/hooks';
 import { ChatFiles } from '../sessionFiles/ChatFiles';
 import { useSessionFiles } from '../sessionFiles/hooks';
@@ -72,6 +73,7 @@ export function ChatTabBody({ panel, panels, title }: {
   const viewDiff = useCallback(() => router.setParams({ panelId: diffId }), [diffId]);
   const { client, profile } = useDaemon();
   const theme = useTheme();
+  const floatTop = use(FloatTop);
   const [file, setFile] = useState<{ path: string; size?: number }>();
   const close = useCallback(() => setFile(undefined), []);
   // Only on the screen in front: a file left open on a screen underneath never takes that screen's Back.
@@ -117,7 +119,7 @@ export function ChatTabBody({ panel, panels, title }: {
         onOpenDevice={readOnly ? undefined : openDevice}
         onViewDiff={diffId ? viewDiff : undefined} />
     </View>
-    {file && <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background }]}>
+    {file && <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background, paddingTop: floatTop }]}>
       <FileViewer key={file.path} sessionId={paneId} path={file.path} size={file.size} back={{ label: 'Chat', onPress: close }} />
     </View>}
   </View></TapGuard>;

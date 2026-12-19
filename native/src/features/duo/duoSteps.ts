@@ -28,6 +28,8 @@ export interface DuoState extends DuoStep {
   sideHidden: boolean;
   /** Opening something hid the sidebar: closing it brings the sidebar back. */
   autoHidden: boolean;
+  /** The Session in front shows a page, its approvals or its files beside its chat: the two take the sidebar's room. */
+  beside: boolean;
   /** The sidebar slides over the chat while something is open beside it. */
   peek: boolean;
   /** Which way the last change went, for its motion: forward, back, or one item swapped for another. */
@@ -36,7 +38,7 @@ export interface DuoState extends DuoStep {
   part: ApprovalPart;
 }
 
-export const DUO_START: DuoState = { item: null, full: false, pair: false, history: [], sideHidden: false, autoHidden: false, peek: false, move: null, part: 'questions' };
+export const DUO_START: DuoState = { item: null, full: false, pair: false, history: [], sideHidden: false, autoHidden: false, beside: false, peek: false, move: null, part: 'questions' };
 
 const snapshot = ({ item, full, pair }: DuoState): DuoStep => ({ item, full, pair });
 
@@ -139,9 +141,14 @@ export function toggleFull(state: DuoState): DuoState {
   return toggleSide(state);
 }
 
+/** The Session's right side opened or closed: closing it brings the sidebar back where it was. */
+export function setBeside(state: DuoState, beside: boolean): DuoState {
+  return state.beside === beside ? state : { ...state, beside, peek: false };
+}
+
 /** The sidebar button: with something open beside the chat it slides the list over the chat. */
 export function toggleSide(state: DuoState): DuoState {
-  if (isSplit(state)) return { ...state, peek: !state.peek, move: null };
+  if (isSplit(state) || (state.beside && !state.item)) return { ...state, peek: !state.peek, move: null };
   return { ...state, sideHidden: !state.sideHidden, autoHidden: false, move: null };
 }
 
@@ -157,7 +164,7 @@ export function isSplit(state: DuoStep): boolean {
 
 /** Whether the sidebar shows in its place on the left. */
 export function sideShown(state: DuoState): boolean {
-  return !state.sideHidden && state.item === null;
+  return !state.sideHidden && !state.beside && state.item === null;
 }
 
 /** The approval an open item belongs to, for the thumb buttons: its parts. */
