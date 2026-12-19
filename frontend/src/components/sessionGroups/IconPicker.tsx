@@ -66,7 +66,7 @@ export function IconPicker({ group, anchor, side, onChange, onClose }: {
   const query = filter.trim().toLowerCase();
   const chosenGlyph = sessionGroupGlyph(group);
   const color = shownGroupColor(group.color, light);
-  const glyphs = SESSION_GROUP_GLYPHS.filter(name => name.replaceAll('-', ' ').includes(query));
+  const glyphs = SESSION_GROUP_GLYPHS.filter(name => name.replace(/-/g, ' ').includes(query));
   // An emoji typed or pasted into the filter is offered itself.
   const typed = EMOJI.test(filter.trim()) ? [...new Intl.Segmenter().segment(filter.trim())][0].segment : null;
   const emoji = typed ? [[typed, typed] as const] : GROUP_EMOJI.filter(([, words]) => words.includes(query));
@@ -133,7 +133,7 @@ export function IconPicker({ group, anchor, side, onChange, onClose }: {
           </div>
           {grid(glyphs.map(name => {
             const Glyph = GROUP_GLYPHS[name];
-            return { key: name, label: name.replaceAll('-', ' '), chosen: name === chosenGlyph, icon: { kind: 'glyph', glyph: name }, mark: <Glyph size={19} style={{ color }} aria-hidden="true" /> };
+            return { key: name, label: name.replace(/-/g, ' '), chosen: name === chosenGlyph, icon: { kind: 'glyph', glyph: name }, mark: <Glyph size={19} style={{ color }} aria-hidden="true" /> };
           }))}
         </>
       )}

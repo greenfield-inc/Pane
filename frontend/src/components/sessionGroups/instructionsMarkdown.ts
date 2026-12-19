@@ -117,7 +117,7 @@ export function serializeInstructions(document: JSONContent): string {
     text: node.marks?.some(mark => mark.type === 'code') ? node.text : node.text?.replace(WEB_ADDRESS, address => `${ADDRESS}${addresses.push(address) - 1}${ADDRESS}`),
   });
   const written = manager.serialize(holdAddresses({ type: 'doc', content }))
-    .replaceAll(`${TIGHT}\n\n`, '\n')
+    .split(`${TIGHT}\n\n`).join('\n')
     .replace(new RegExp(`${ADDRESS}(\\d+)${ADDRESS}`, 'g'), (_held, index) => addresses[Number(index)]);
   return withoutNeedlessEscapes(written);
 }
