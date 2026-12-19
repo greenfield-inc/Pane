@@ -106,7 +106,7 @@ class LinkMenuRenderer extends Renderer {
   /** Draws text as `SelectableText`: neither a message with its own long-press menu nor a file preview. */
   private readonly select: boolean;
 
-  constructor(private readonly onLongPress: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks, private readonly message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>, private readonly linked?: LinkedLook, selectable = true) {
+  constructor(private readonly onLongPress: (url: string) => void, private readonly renderCode?: CodeBlockRenderer, private readonly mentions?: MentionLinks, private readonly message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>, private readonly linked?: LinkedLook, selectable = true, private readonly windowTables = false) {
     super({ selectable: !message });
     this.select = selectable && !message;
   }
@@ -194,6 +194,7 @@ class LinkMenuRenderer extends Renderer {
 
   /** The library's table, in a `SidewaysScroll` so a message's long press doesn't stop it scrolling. */
   override table(header: ReactNode[][], rows: ReactNode[][][], tableStyle?: ViewStyle, rowStyle?: ViewStyle, cellStyle?: ViewStyle): ReactNode {
+    if (this.windowTables) return super.table(header, rows, tableStyle, rowStyle, cellStyle);
     return <MarkdownTable key={this.getKey()} header={header} rows={rows} tableStyle={tableStyle} rowStyle={rowStyle} cellStyle={cellStyle} />;
   }
 
@@ -223,8 +224,10 @@ class LinkMenuRenderer extends Renderer {
  * `linked`: the document came from an agent, so no picture loads from the network and only http(s) links open.
  * Otherwise its text is selectable in part (`SelectableText`); with `selectable: false` it is React Native's own,
  * copied a whole block at a time.
+ * `windowTables`: the library's own tables, each column a share of the window. For a box of capped height, where
+ * columns sized to the box would wrap cells onto more lines and push rows out of sight.
  */
-export function useLinkRenderer(renderCode?: CodeBlockRenderer, { message, linked = false, selectable = true }: { message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>; linked?: boolean; selectable?: boolean } = {}): Renderer {
+export function useLinkRenderer(renderCode?: CodeBlockRenderer, { message, linked = false, selectable = true, windowTables = false }: { message?: Pick<TextProps, 'accessibilityActions' | 'onAccessibilityAction'>; linked?: boolean; selectable?: boolean; windowTables?: boolean } = {}): Renderer {
   const pane = use(LinkPane);
   const mentions = use(ApprovalMentions);
   const theme = useTheme();
@@ -247,5 +250,5 @@ export function useLinkRenderer(renderCode?: CodeBlockRenderer, { message, linke
     showActionMenu({ title: url, actions: linkActions(url, paneId).map(action => ({ label: LINK_ACTION_LABELS[action], icon: LINK_ACTION_ICONS[action], onPress: () => run(action, url) })) });
   };
   return new LinkMenuRenderer(showMenu, renderCode, mentions ? { ...mentions, style: { color: theme.colors.accentText, textDecorationLine: 'underline' } } : undefined, message,
-    linked ? { text: { color: theme.colors.text, fontSize: 16 * theme.uiScale, fontStyle: 'normal' }, link: { color: theme.colors.accentText } } : undefined, selectable);
+    linked ? { text: { color: theme.colors.text, fontSize: 16 * theme.uiScale, fontStyle: 'normal' }, link: { color: theme.colors.accentText } } : undefined, selectable, windowTables);
 }
