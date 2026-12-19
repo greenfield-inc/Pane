@@ -63,11 +63,12 @@ export class ChunkedUploadStore {
     assertUploadId(input.uploadId);
     if (!Number.isSafeInteger(input.size) || input.size < 0) throw invalid('Invalid upload size: the file size must be a whole number of bytes.');
     await fs.mkdir(this.dir, { recursive: true });
+    const md5 = input.md5.toLowerCase();
     await this.sweep();
     return this.exclusive(input.uploadId, async () => {
       const existing = await this.readRecord(input.uploadId);
       if (existing) {
-        if (existing.size !== input.size || existing.md5 !== input.md5 || existing.sessionId !== input.sessionId) {
+        if (existing.size !== input.size || existing.md5 !== md5 || existing.sessionId !== input.sessionId) {
           throw invalid('Upload ID already used for a different file, so this upload was not resumed.');
         }
         await this.touch(input.uploadId);
@@ -83,7 +84,7 @@ export class ChunkedUploadStore {
         fileName: input.fileName,
         mimeType: input.mimeType,
         size: input.size,
-        md5: input.md5.toLowerCase(),
+        md5,
       };
       if (input.keepName) record.keepName = true;
       await fs.writeFile(this.partPath(input.uploadId), Buffer.alloc(0));
@@ -153,8 +154,10 @@ export class ChunkedUploadStore {
     const cutoff = this.now() - ABANDONED_UPLOAD_MS;
     await Promise.all(names.filter(name => name.endsWith('.json')).map(async name => {
       const uploadId = name.slice(0, -'.json'.length);
-      const stat = await fs.stat(path.join(this.dir, name)).catch(() => null);
-      if (stat && stat.mtimeMs < cutoff) await this.remove(uploadId);
+      await this.exclusive(uploadId, async () => {
+        const stat = await fs.stat(path.join(this.dir, name)).catch(() => null);
+        if (stat && stat.mtimeMs < cutoff) await this.remove(uploadId);
+      });
     }));
   }
 
