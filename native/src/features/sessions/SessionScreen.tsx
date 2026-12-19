@@ -2,7 +2,7 @@ import { useLocalSearchParams, useNavigation } from 'expo-router';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { ClockGlass } from '@/features/layout/ClockGlass';
+import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
 import { BottomGap, ErrorState, KeyboardAvoider, SkeletonSwap } from '@/ui';
@@ -35,13 +35,16 @@ export function SessionScreen() {
   // The unfolded Duo on its side lays a Session out as a phone does (its thumb buttons are the tabs).
   const duo = useDuo(state => state.active);
   const wide = useWideLayout(state => state.wide) && !duo;
+  // On the folded iPhone Duo it keeps the sidebar, as the opened Session does.
+  const sidebar = useSidebarInset();
   const avoidsKeyboard = useAvoidsKeyboard();
   const files = useSessionFiles(sessionId);
   // As in the opened Session: Files is picked only where there is a list, else the chat shows.
   const picked = wide ? 'chat' : panelId === sessionApprovalsTabId(sessionId) ? 'approvals' : panelId === sessionFilesTabId(sessionId) && !files.hidden ? 'files' : 'chat';
   /** The screen before the Session is read: its header, over Files or Approvals when picked, else `chat`. */
   const early = (testID: string, chat: ReactNode) => (
-    <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: picked !== 'chat' ? theme.chat.background : theme.colors.surface }]}>
+    <KeepsSidebar>
+    <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: picked !== 'chat' ? theme.chat.background : theme.colors.surface }, sidebar]}>
       {wide ? <TerminalTopBar paneName="" /> : (
         <SessionTopBar
           sessionId={sessionId}
@@ -51,9 +54,8 @@ export function SessionScreen() {
         />
       )}
       {picked === 'chat' ? chat : <>{picked === 'files' ? <SessionFilesTab sessionId={sessionId} /> : <SessionApprovalsTab sessionId={sessionId} />}<BottomGap /></>}
-      {/* On the folded iPhone Duo a Session runs under the status column, as the opened one does. */}
-      <ClockGlass />
     </KeyboardAvoider>
+    </KeepsSidebar>
   );
   useJourneyMark('session', 'data', view.data !== undefined);
 

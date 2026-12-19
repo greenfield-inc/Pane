@@ -14,7 +14,7 @@ import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { opensInGitHubApp } from '@/features/links/links';
 import { openOutside } from '@/features/links/openOutside';
-import { BesideColumn } from '@/features/layout/BesideColumn';
+import { useSidebarInset } from '@/features/layout/BesideColumn';
 import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useTheme } from '@/theme';
@@ -65,9 +65,8 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
   if (notify.isError) body = <ErrorState title="Couldn’t read the question" error={notify.error} onRetry={() => void notify.refetch()} />;
   else if (notify.data) {
     body = (
-      <ScrollView testID="autopilot-item-scroll" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {/* The card rests beside the iPhone Duo's Back button, so it steps aside; what follows runs the full width. */}
-        <BesideColumn><DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} /></BesideColumn>
+      <ScrollView testID="autopilot-item-scroll" style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        <DecisionCard notifyId={notifyId} item={item} variant="full" answer={answer} />
         {item && model ? (
           <>
             <ConnectedRow link={connectedLink(item, profile.label)} />
@@ -81,11 +80,12 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
     );
   }
 
-  // On the folded iPhone Duo, Back sits under the status column (ControlStrip).
+  // On the folded iPhone Duo, Back sits under the status column (ControlStrip) and the page stops at it.
   const strip = useControlStrip();
+  const sidebar = useSidebarInset();
   return (
-    <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }]}>
-      <BesideColumn style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
+    <KeyboardAvoider testID="autopilot-item-screen" enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: colors.surface }, sidebar]}>
+      <View style={{ paddingTop: insets.top, borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }}>
         <View style={styles.bar}>
           {strip ? null : <Pressable testID="autopilot-item-back" accessibilityRole="button" accessibilityLabel="Back to the chat" hitSlop={6} onPress={backToChat} style={styles.back}>
             <Icon ios="chevron.left" android="arrow_back" size={18} color={colors.text} />
@@ -95,7 +95,7 @@ export function AutopilotItemScreen({ notifyId }: { notifyId: string }) {
             {[position, model?.session ?? (model?.byAutopilot ? 'Autopilot' : undefined)].filter(Boolean).join(' · ')}
           </Text>
         </View>
-      </BesideColumn>
+      </View>
       <ControlStrip><StripBack testID="autopilot-item-back" label="Back to the chat" onPress={backToChat} /></ControlStrip>
       <PresenceBar />
       <View style={styles.fill}>
