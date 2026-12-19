@@ -108,7 +108,7 @@ function CopyAction({ label, text, testID }: { label: string; text: string; test
  * The person's message. A tap shows when it was sent for a moment (D-202); a long press opens Copy
  * and Select text (`messageMenu`), when it has any.
  */
-function UserBubble({ children, at, text, actions }: { children: ReactNode; at?: string; text: string; actions: ChatRowActions }) {
+function UserBubble({ children, at, text, sending, actions }: { children: ReactNode; at?: string; text: string; sending?: boolean; actions: ChatRowActions }) {
   const theme = useTheme();
   const menu = text ? messageMenu(text, actions.onSelectText) : undefined;
   const [shown, setShown] = useState(false);
@@ -118,8 +118,8 @@ function UserBubble({ children, at, text, actions }: { children: ReactNode; at?:
     const timer = setTimeout(() => setShown(false), 3000);
     return () => clearTimeout(timer);
   }, [shown]);
-  return <Pressable testID="chat-user-message" accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu} onPress={at ? () => { if (!finger.moved()) setShown(!shown); } : undefined} {...finger.touch} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...menu?.accessibility} style={styles.userRow}>
-    <View style={[styles.user, { backgroundColor: theme.colors.skeleton }]}>{children}</View>
+  return <Pressable testID={sending ? 'chat-sending-message' : 'chat-user-message'} accessibilityValue={sending ? { text: 'Sending' } : undefined} accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu} onPress={at ? () => { if (!finger.moved()) setShown(!shown); } : undefined} {...finger.touch} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...menu?.accessibility} style={styles.userRow}>
+    <View style={[styles.user, { backgroundColor: theme.colors.skeleton, opacity: sending ? 0.6 : 1 }]}>{children}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}
   </Pressable>;
 }
@@ -218,7 +218,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
   const theme = useTheme();
   switch (row.kind) {
     case 'user': {
-      return <UserBubble at={row.at} text={userMarkdown({ id: row.key, user: row.message, items: [], running: false })} actions={actions}>{row.message.parts.map((part, index) => {
+      return <UserBubble at={row.at} sending={row.sending} text={userMarkdown({ id: row.key, user: row.message, items: [], running: false })} actions={actions}>{row.message.parts.map((part, index) => {
           if (part.type === 'text') return <UserText key={index} text={part.text} actions={actions} />;
           const picture = part.type === 'content' ? imageOf(part.content) : undefined;
           return picture ? <Image key={index} accessibilityLabel="Attached image" source={{ uri: `data:${picture.mimeType};base64,${picture.data}` }} style={styles.image} /> : null;
