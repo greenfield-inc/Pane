@@ -1009,6 +1009,20 @@ describe('RemoteDaemonClient against a host that runs each request id once', () 
     await sent;
   });
 
+  it('does not claim five minutes of resending when the person changes computers during a send', async () => {
+    const { host, client } = await connectToDeduplicatingHost();
+    let taken = 0;
+    // The host takes it; its answer is still out.
+    host.onInvoke(() => { taken += 1; return new Promise<Response>(() => undefined); });
+    const sent = client.invoke('chat-tab:send', ['panel-1', {}]).catch((error: Error) => error.message);
+    await flush();
+    client.disconnect();
+    await vi.advanceTimersByTimeAsync(50);
+    const message = await sent;
+    expect(message).toMatch(/^Delivery unknown: the connection to .+ ended before it confirmed this action\. Check the current state before trying again\.$/);
+    expect(taken).toBe(1);
+  });
+
   it('still refuses a write made while restoring, which restore steps rely on', async () => {
     const { client, host, drop } = await connectToDeduplicatingHost();
     let restoring: Promise<unknown> | null = null;

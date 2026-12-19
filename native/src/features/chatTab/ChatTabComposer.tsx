@@ -1,4 +1,4 @@
-import { AttachmentPrimitive, ComposerPrimitive, useAuiState } from '@assistant-ui/react-native';
+import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react-native';
 import { useState, type ReactNode, type RefObject } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextInput } from 'react-native';
 
@@ -18,15 +18,17 @@ import type { useVoiceDictation } from '../voice/useVoiceDictation';
 import { attachmentPreview } from './chatThread';
 
 /** One attached image in the composer, in assistant-ui's attachment scope. */
-function ChatAttachment({ locked }: { locked: boolean }) {
+function ChatAttachment({ onRemove }: { onRemove: (id: string) => void }) {
   const theme = useTheme();
+  const aui = useAui();
+  const id = useAuiState(state => state.attachment.id);
   const preview = useAuiState(state => attachmentPreview(state.attachment));
   const number = useAuiState(state => state.composer.attachments.findIndex(attachment => attachment.id === state.attachment.id)) + 1;
   return <AttachmentPrimitive.Root style={styles.thumb}>
     <Image accessibilityLabel={`Attached image ${number}`} source={preview ? { uri: preview } : undefined} style={[styles.thumbImage, { backgroundColor: theme.chat.muted }]} />
-    <AttachmentPrimitive.Remove testID="chat-image-remove" accessibilityLabel={`Remove image ${number}`} disabled={locked} style={styles.thumbRemove}>
+    <Pressable testID="chat-image-remove" accessibilityRole="button" accessibilityLabel={`Remove image ${number}`} style={styles.thumbRemove} onPress={() => { onRemove(id); void aui.attachment.remove(); }}>
       <View style={[styles.thumbBadge, { backgroundColor: theme.chat.primary }]}><Icon ios="xmark" android="close" size={10} color={theme.chat.onPrimary} /></View>
-    </AttachmentPrimitive.Remove>
+    </Pressable>
   </AttachmentPrimitive.Root>;
 }
 
@@ -55,7 +57,7 @@ export interface ChatTabComposerProps {
   placeholder: string;
   /** No connection, no agent yet, or the agent stopped: nothing can be sent. */
   disabled: boolean;
-  /** A send awaits its receipt: the draft is frozen until it is checked or retried. */
+  /** A send awaits its receipt: the next message can be written, not sent. */
   pending: boolean;
   /** The agent stopped: the mic is not drawn, since nothing dictated here could be sent. */
   stopped?: boolean;
@@ -77,6 +79,8 @@ export interface ChatTabComposerProps {
   onDraft: (text: string) => void;
   onCaret: (start: number, end: number) => void;
   onAttach: () => void;
+  /** The person took an attached image out of the box. */
+  onRemoveImage: (id: string) => void;
   onSettings: () => void;
   onStop: () => void;
   /** Sends the draft: Return on a hardware keyboard, when the person's setting allows it. */
@@ -96,7 +100,7 @@ export interface ChatTabComposerProps {
  * Its last button is the one thing Return would do: Send, Stop while the agent works on an empty
  * box, or Queue once there is something to queue. During a dictation it sends the words with the box.
  */
-export function ChatTabComposer({ box, agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
+export function ChatTabComposer({ box, agent, placeholder, disabled, pending, stopped = false, working, canStop, canAttach, model, effort, riskyMode, canConfigure, settings = true, marks, caret, onDraft, onCaret, onAttach, onRemoveImage, onSettings, onStop, onSubmit, voice, onSetupVoice, onVoiceOptions }: ChatTabComposerProps) {
   const theme = useTheme();
   const empty = useAuiState(state => state.composer.isEmpty);
   const attached = useAuiState(state => state.composer.attachments.length > 0);
@@ -126,7 +130,7 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
     : marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined;
   return <ComposerPrimitive.Root style={[styles.composer, { backgroundColor: theme.chat.card, borderColor: theme.chat.border }]}>
     {attached && <ScrollView horizontal testID="chat-images" keyboardShouldPersistTaps="handled" contentContainerStyle={styles.thumbs}>
-      <ComposerPrimitive.Attachments>{() => <ChatAttachment locked={pending} />}</ComposerPrimitive.Attachments>
+      <ComposerPrimitive.Attachments>{() => <ChatAttachment onRemove={onRemoveImage} />}</ComposerPrimitive.Attachments>
     </ScrollView>}
     {/* The library hands every prop to its TextInput, `ref` too, though its type leaves that out. */}
     <ComposerPrimitive.Input {...{ ref: box }} {...autocorrect} {...keyboard.inputProps} autoCapitalize="sentences" testID="chat-input"
@@ -134,14 +138,14 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
       onChange={event => { if (!previewing) onDraft(event.nativeEvent.text); }}
       onSelectionChange={event => { if (!previewing) onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end); }}
       selection={caret === undefined || previewing ? undefined : { start: caret, end: caret }}
-      editable={!pending && !previewing} multiline style={[scaleType(styles.input, theme.uiScale), { minHeight: oneLine, color: previewing ? theme.chat.mutedForeground : theme.chat.foreground },
+      editable={!previewing} multiline style={[scaleType(styles.input, theme.uiScale), { minHeight: oneLine, color: previewing ? theme.chat.mutedForeground : theme.chat.foreground },
         // iOS keeps a multiline box's last height when a send clears it: an empty box is one line again.
         text === '' && !previewing ? { height: oneLine } : null]}
       {...shown} />
     <View style={styles.actions}>
       {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View>
-        : canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled || pending} onPress={onAttach} android_ripple={ripple}
-        style={({ pressed }) => [styles.target, { opacity: disabled || pending ? 0.5 : pressedOpacity(pressed) }]}>
+        : canAttach && <ComposerPrimitive.AddAttachment testID="chat-attach" accessibilityLabel="Attach image" disabled={disabled} onPress={onAttach} android_ripple={ripple}
+        style={({ pressed }) => [styles.target, { opacity: disabled ? 0.5 : pressedOpacity(pressed) }]}>
         <View style={[styles.round, { backgroundColor: theme.chat.muted }]}><Icon ios="plus" android="add" size={18} color={theme.chat.foreground} /></View>
       </ComposerPrimitive.AddAttachment>}
       {/* The settings give way to a recording's keys. */}
@@ -158,7 +162,7 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
       <View style={styles.spacer} />
       {/* A recording already running keeps its keys. */}
       {recording ? <DictationKeys testID="chat-dictation" onCancel={voice.cancel} onKeep={() => voice.finish()} />
-        : showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled || pending} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
+        : showsChatMic(stopped, voice.phase) && <DictationMic testID="chat-mic" variant="chat" voice={voice} blocked={disabled} onSetup={onSetupVoice} onOptions={onVoiceOptions} timer="none" />}
       {/* A sideways drag on the last button never sends or stops. The mic and the text stay outside it. */}
       <RowTouch>
         {voiceBusy ? <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={sendingWords ? 'Sending once your words are ready' : working ? 'Queue message' : 'Send message'} accessibilityState={{ busy: sendingWords }} disabled={disabled || pending || sendingWords}
