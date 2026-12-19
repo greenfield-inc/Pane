@@ -34,6 +34,11 @@ export function approvalStops(board: Pick<AllMachinesList, 'waiting' | 'answered
   return rows.flatMap(row => (row.type === 'question' ? [{ id: row.item.id, machineKey: row.machineKey }] : []));
 }
 
+/** One stop's key, the same on every machine. */
+export const stopKey = (stop: ApprovalStop) => `${stop.machineKey}/${stop.id}`;
+/** A list of stops as one key, to tell when its order changed. */
+export const orderKey = (stops: readonly ApprovalStop[]) => stops.map(stopKey).join('\n');
+
 export interface ApprovalWalk {
   /** "1 of 5"; null for an approval that has left the list. */
   position: string | null;

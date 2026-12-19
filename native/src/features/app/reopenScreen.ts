@@ -40,6 +40,11 @@ export function isOverlayRoute(name: string): boolean {
   return SHEETS.has(name);
 }
 
+/** Whether a sheet or modal route (New Session, a menu) is on top of the stack. */
+export function overlayOnTop(root: NavigationState | undefined): boolean {
+  return SHEETS.has(stackRoutes(root).at(-1)?.name ?? '');
+}
+
 /** The key of the screen a sheet is open over (it steps back behind the sheet), or null with no sheet on top. */
 export function screenUnderSheet(root: NavigationState | undefined): string | null {
   const routes = stackRoutes(root);
