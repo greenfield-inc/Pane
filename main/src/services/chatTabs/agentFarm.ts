@@ -209,7 +209,8 @@ export class AgentFarmProfiles implements ChatProfileResolver {
       const retired = retiredProfileFailure(profile, stderr ?? '');
       if (retired) throw retired;
       // A restart replays the same snapshot, so the way on is a new one; the tab says who can take it.
-      if (profilesOn && snapshot && !outdated) {
+      // A missing agent CLI or adapter is this computer's, so a new snapshot wouldn't help.
+      if (profilesOn && snapshot && !outdated && !/^(Missing native harness|ACP adapter not found)/i.test(stderr ?? '')) {
         const taken = await snapshotTakenAt(snapshot);
         throw new PaneError('CHAT_PROFILE_SNAPSHOT_FAILED', `Agent Farm could not prepare ${profile} from this Session's snapshot${taken ? ` (taken ${taken})` : ''}: ${(stderr || reasonOf(error)).replace(/\.$/, '')}.`, 'Reload the Session\'s profile to take a new snapshot of the installed profile.');
       }

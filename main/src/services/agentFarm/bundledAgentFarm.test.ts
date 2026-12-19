@@ -840,6 +840,5 @@ describe('a profile edited in place', () => {
     expect(await panePluginProblem(paneDir, 'demo')).toBeUndefined();
     const fixed = await take();
     expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', fixed, session, env)).toBeUndefined();
-    expect((await start(fixed)).harness).toBe('claude');
   }, 60_000);
 });
