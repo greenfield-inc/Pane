@@ -23,7 +23,7 @@ import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
 import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
-import { BesideClock, useSidebarInset } from '../layout/BesideColumn';
+import { useFolded } from '../layout/BesideColumn';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
 import { useShowsBack, useWideLayout } from '../layout/wideLayout';
 import { useMachines } from '../machines/useMachines';
@@ -95,10 +95,9 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
   const wide = useWideLayout(layout => layout.wide);
   // On the unfolded Duo on its side, Chat, Files and Approvals are thumb buttons on the right edge.
   const duo = useDuo(state => state.active);
-  // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, the
-  // Session runs under the column, and Back is "‹ Sessions" at the top left.
-  const besideClock = useSidebarInset();
-  const folded = besideClock !== null;
+  // On the folded Duo they are the buttons at the bottom of the status column instead of the control above, and
+  // Back is "‹ Sessions" at the top left.
+  const folded = useFolded();
   const fileCount = files.hidden ? null : files.files.length;
   const focused = useIsFocused();
   useEffect(() => {
@@ -117,7 +116,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
 
   return (
     <>
-      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }, besideClock]}>
+      <View style={[styles.bar, { paddingTop: insets.top, borderBottomColor: colors.border }]}>
         <View style={styles.row}>
           {folded ? (
             <Pressable
@@ -223,7 +222,7 @@ export function SessionTopBar({ sessionId, segment, onSegment, chatTab, tabs, op
       >
         {showsBack && !folded ? <StripBack testID="terminal-back" label={name ? `Back from ${name}` : 'Back'} onPress={goBack} /> : null}
       </ControlStrip>
-      <BesideClock><ConnectionBar notice={notice} onRetry={retry} /></BesideClock>
+      <ConnectionBar notice={notice} onRetry={retry} />
     </>
   );
 }

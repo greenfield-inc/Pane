@@ -155,9 +155,8 @@ export function WideFrame({ children }: { children: ReactNode }) {
     ? { left: left + (flying.value ? basisLeft.value : edge.value), opacity: fade.value, transform: [{ translateX: flying.value ? edge.value - basisLeft.value : 0 }] }
     : { left: 0, opacity: 1, transform: [{ translateX: 0 }] }));
 
-  // On the folded iPhone Duo the right inset is the status column alone: screens run the full width,
-  // as before the sides were padded for a phone on its side, and what rests beside the column keeps
-  // clear of it itself (`BesideColumn`).
+  // On the folded iPhone Duo the right inset is the status column alone: each screen leaves it clear
+  // itself (`useSidebarInset`), so its own background runs on under it.
   const beside = columnWidth(insets, wide);
   const sides = beside > 0 ? null : { paddingLeft: insets.left, paddingRight: insets.right };
   const frameWidth = beside > 0 ? width : width - insets.left - insets.right;
