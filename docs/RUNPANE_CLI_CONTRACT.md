@@ -337,7 +337,7 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 
 `runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>]` sends a Session's agent a message on a schedule, after `/compact` when asked; `sessions remove-trigger --trigger <id|name>` deletes it, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.
 
-`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
+`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
 
 ## Command reference
 
@@ -704,8 +704,8 @@ runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> -
 runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]
 runpane groups list [--json] [--pane-dir <path>]
 runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]
-runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
-runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
+runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|name|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
+runpane groups edit <group> [--name <name>] [--description <text>] [--icon <letter|emoji|name|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
 runpane groups delete <group> [--json] [--pane-dir <path>]
 runpane groups move <group> (--before <group> | --position <n>) [--json] [--pane-dir <path>]
 runpane groups add <group> <session>... [--json] [--pane-dir <path>]
@@ -980,7 +980,7 @@ These flags are consumed by local daemon-control commands:
 --expect-revision <n>
 --at <time>
 --description <text>
---icon <letter|emoji|path>
+--icon <letter|emoji|name|path>
 --color <#rrggbb>
 --instructions-file <path>
 --before <group>

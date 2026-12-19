@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { mergeSessionGroups } from '../../../shared/types/sessionGroups';
+import { mergeSessionGroups, sessionGroupGlyph, type SessionGroup } from '../../../shared/types/sessionGroups';
 import { SessionGroupStore } from './sessionGroups';
 
 describe('SessionGroupStore', () => {
@@ -51,5 +51,54 @@ describe('SessionGroupStore', () => {
     there.apply(merged);
     expect(there.list()).toEqual([]);
     expect(here.apply(merged)).toBe(false);
+  });
+
+  describe('with a picked icon', () => {
+    // What a Pane from before picked icons keeps of a group: its decoder drops the field it doesn't know.
+    const asOlderPane = (groups: SessionGroup[]) => groups.map(({ glyph: _dropped, ...rest }) => rest);
+
+    it('stores it beside the letter an older Pane shows, and both follow a rename', () => {
+      const { groups, file } = store();
+      const group = groups.create({ name: 'Storefront', icon: { kind: 'glyph', glyph: 'store' } });
+      expect(group.icon).toEqual({ kind: 'letter', letter: 'S' });
+      expect(sessionGroupGlyph(group)).toBe('store');
+      const renamed = groups.update(group.id, { name: 'Web shop' });
+      expect(renamed.icon).toEqual({ kind: 'letter', letter: 'W' });
+      expect(sessionGroupGlyph(new SessionGroupStore(file).get(group.id))).toBe('store');
+      expect(sessionGroupGlyph(groups.update(group.id, { icon: { kind: 'letter', letter: 'W' } }))).toBeNull();
+    });
+
+    it('keeps it when a group is edited on an older Pane, and drops it when that Pane picks another icon', () => {
+      let now = 1_000;
+      const here = store(() => now).groups;
+      const group = here.create({ name: 'Storefront', icon: { kind: 'glyph', glyph: 'store' } });
+      const [older] = asOlderPane(here.all());
+      now = 2_000;
+      here.apply([{ ...older, description: 'The shop', updatedAt: now }]);
+      expect(here.get(group.id)).toMatchObject({ description: 'The shop', glyph: { name: 'store' } });
+      here.apply([{ ...older, icon: { kind: 'emoji', emoji: '🛒' }, updatedAt: 3_000 }]);
+      expect(sessionGroupGlyph(here.get(group.id))).toBeNull();
+      expect(here.get(group.id).icon).toEqual({ kind: 'emoji', emoji: '🛒' });
+    });
+
+    it('merges to one answer whichever computers meet first, an older Pane among them', () => {
+      let now = 1_000;
+      const first = store(() => now).groups;
+      const group = first.create({ name: 'Storefront', icon: { kind: 'glyph', glyph: 'store' } });
+      const before = first.all();
+      now = 2_000;
+      first.update(group.id, { icon: { kind: 'glyph', glyph: 'rocket' } });
+      const relayed = asOlderPane(first.all());
+      const orders = [[before, relayed, first.all()], [first.all(), before, relayed], [relayed, first.all(), before]];
+      for (const order of orders) expect(sessionGroupGlyph(mergeSessionGroups(...order)[0])).toBe('rocket');
+    });
+  });
+
+  it('keeps instructions exactly as written', () => {
+    const { groups, file } = store();
+    const instructions = '\n# Rules\n\n- one  \n<!-- keep -->\n\n';
+    const group = groups.create({ name: 'Support', instructions });
+    groups.update(group.id, { description: 'Customers' });
+    expect(new SessionGroupStore(file).get(group.id).instructions).toBe(instructions);
   });
 });

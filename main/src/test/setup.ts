@@ -55,6 +55,8 @@ export const app = {
   getName: vi.fn(() => 'Pane'),
   getVersion: vi.fn(() => '0.1.0'),
   on: vi.fn(),
+  /** Tests have no running app, so what waits for it never runs. */
+  whenReady: () => new Promise<void>(() => undefined),
   focus: vi.fn(),
   setBadgeCount: vi.fn(),
 };

@@ -10,7 +10,8 @@ import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useLoopsStore } from '../stores/loopsStore';
 import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
-import { useChosenGroupId } from '../stores/sessionGroupsStore';
+import { useChosenGroupId, useSessionGroupsStore } from '../stores/sessionGroupsStore';
+import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
 import { SessionClock } from './sessionSnooze/SessionClock';
 import { TriggerMark } from './triggers/TriggerMark';
 import { useTriggerSheet } from './triggers/triggerView';
@@ -142,6 +143,7 @@ export function OrchestrationSessionNav({
   const loopsBySessionTarget = useLoopsStore(state => state.loopsBySessionTarget);
   // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
   const chosenGroupId = useChosenGroupId();
+  const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
   const activeSessions = useMemo(() => visibleOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const snoozedSessions = useMemo(() => snoozedOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const pinnedSessions = useMemo(
@@ -813,6 +815,7 @@ export function OrchestrationSessionNav({
         {availability === 'ready' && activeSessions.length === 0 && !chosenGroupId && (
           <p className="px-4 py-1 text-[11px] text-text-muted">Create a Session to keep intent and discussion together.</p>
         )}
+        {availability === 'ready' && activeSessions.length === 0 && chosenGroupName && <EmptyGroupNote name={chosenGroupName} />}
         {activeSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>
       </div>}

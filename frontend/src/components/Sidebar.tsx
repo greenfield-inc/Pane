@@ -58,6 +58,7 @@ const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { AutopilotRailButton } from './autopilot/AutopilotNavRow';
 import { SessionGroupTiles } from './sessionGroups/SessionGroupTiles';
+import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSshHostsRefresh, useSshHostsStore } from '../stores/sshHostsStore';
 import { navigateToLoops, useLoopsStore } from '../stores/loopsStore';
@@ -439,9 +440,14 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
 
   // Home's Get Started "New" opens this same dialog.
   useEffect(() => onOpenNewDialogRequest(() => { if (!isReadOnlyHost()) setShowNewDialog(true); }), []);
+  // New and a group's page each cover the main area, so opening one closes the other.
+  const groupPageOpen = useSessionGroupsStore(state => state.pageGroupId !== null);
+  useEffect(() => { if (showNewDialog) useSessionGroupsStore.getState().openPage(null); }, [showNewDialog]);
+  useEffect(() => { if (groupPageOpen) setShowNewDialog(false); }, [groupPageOpen]);
   useEffect(() => onOpenNewSessionRequest(() => {
     if (isReadOnlyHost()) return;
-    if (!isProfilesEnabled(useConfigStore.getState().config)) return;
+    // Profiles off, the Sessions list's own dialog answers; All machines has no such list.
+    if (!isProfilesEnabled(useConfigStore.getState().config) && !isAllMachinesOn(useAllMachinesStore.getState())) return;
     setNewDialogMode('session');
     setShowNewDialog(true);
   }), []);
@@ -1083,7 +1089,7 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
         </button>
 
         {/* Session Groups: tiles under Search; New below them starts a Session in the chosen group. */}
-        {!allMachines && sessionGroupsOn && <div className="mx-2 mt-1.5 flex-shrink-0"><SessionGroupTiles /></div>}
+        {sessionGroupsOn && <div className="mx-2 mt-1.5 flex-shrink-0"><SessionGroupTiles /></div>}
 
         <button
           type="button"

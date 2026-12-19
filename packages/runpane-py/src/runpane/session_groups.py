@@ -86,7 +86,7 @@ def _is_emoji(text: str) -> bool:
 
 
 def _read_icon(value: Optional[str]) -> Optional[Dict[str, str]]:
-    """--icon: an image file when the path exists, else an emoji, else one or two letters."""
+    """--icon: an image file when the path exists, else an emoji, one or two letters, or an icon's name, which Pane checks."""
     if value is None:
         return None
     text = value.strip()
@@ -95,12 +95,14 @@ def _read_icon(value: Optional[str]) -> Optional[Dict[str, str]]:
         with open(text, "rb") as handle:
             return {"kind": "image", "dataUrl": f"data:{kind};base64,{base64.b64encode(handle.read()).decode('ascii')}"}
     if kind:
-        raise RunpaneError("ERR_RUNPANE_ICON_MISSING", f"--icon {text} looks like an image file, but there is none there. Nothing was changed.", "Pass the path of a PNG, JPG or SVG, an emoji, or a letter.")
+        raise RunpaneError("ERR_RUNPANE_ICON_MISSING", f"--icon {text} looks like an image file, but there is none there. Nothing was changed.", "Pass the path of a PNG, JPG or SVG, an emoji, a letter, or an icon name such as rocket.")
     if LETTERS.match(text):
         return {"kind": "letter", "letter": text.upper()}
     if _is_emoji(text):
         return {"kind": "emoji", "emoji": text}
-    raise RunpaneError("ERR_RUNPANE_ICON", f'--icon "{text}" is not a letter, an emoji or an image file. Nothing was changed.', "Pass one or two letters, an emoji, or the path of a PNG, JPG or SVG.")
+    if re.fullmatch(r"[a-z][a-z0-9-]{2,}", text):
+        return {"kind": "glyph", "glyph": text}
+    raise RunpaneError("ERR_RUNPANE_ICON", f'--icon "{text}" is not a letter, an emoji, an icon name or an image file. Nothing was changed.', "Pass one or two letters, an emoji, an icon name such as rocket, or the path of a PNG, JPG or SVG.")
 
 
 def _group_input(parsed: Any) -> Dict[str, Any]:
@@ -124,7 +126,10 @@ def _group_input(parsed: Any) -> Dict[str, Any]:
     return result
 
 
-def _icon_text(icon: Dict[str, str]) -> str:
+def _icon_text(group: Dict[str, Any]) -> str:
+    icon, glyph = group["icon"], group.get("glyph") or {}
+    if glyph.get("name") and icon.get("letter") == glyph.get("letter"):
+        return glyph["name"]
     return icon.get("letter") or icon.get("emoji") or "image"
 
 
@@ -162,7 +167,7 @@ def run_groups(parsed: Any) -> int:
         lines = [f"{group['name']}  ({group['id']})"]
         if group.get("description"):
             lines.append(group["description"])
-        lines.append(f"Icon: {_icon_text(group['icon'])} on {group['color']}")
+        lines.append(f"Icon: {_icon_text(group)} in {group['color']}")
         lines.append(f"Sessions ({len(members)}): {', '.join(row['name'] for row in members) or 'none'}")
         if parsed.group_flags.get("instructions"):
             lines.append(f"\nInstructions:\n{group.get('instructions') or '(none)'}")

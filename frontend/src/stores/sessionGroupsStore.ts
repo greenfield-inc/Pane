@@ -1,23 +1,24 @@
 import { create } from 'zustand';
-import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import { findSessionGroup, type SessionGroup, type SessionGroupInput } from '../../../shared/types/sessionGroups';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { isSessionGroupsEnabled, useConfigStore } from './configStore';
 
 const CHOSEN_KEY = 'pane.sessionGroups.chosen';
-
-/** What the details sidebar and the edit page show; both draw in the main area. */
-type SessionGroupPage = { kind: 'details'; groupId: string } | { kind: 'edit'; groupId: string | null };
 
 interface SessionGroupsState {
   groups: SessionGroup[];
   loaded: boolean;
   /** This window's chosen group; null is All. Kept per window (sessionStorage), so two windows can show two groups. */
   chosenGroupId: string | null;
-  page: SessionGroupPage | null;
+  /** The group whose page covers the main area. */
+  pageGroupId: string | null;
+  /** The New group dialog is open. */
+  creating: boolean;
   error: string | null;
   load: () => Promise<void>;
   choose: (groupId: string | null) => void;
-  openPage: (page: SessionGroupPage | null) => void;
+  openPage: (groupId: string | null) => void;
+  setCreating: (creating: boolean) => void;
   create: (input: SessionGroupInput) => Promise<SessionGroup>;
   update: (groupId: string, input: SessionGroupInput) => Promise<SessionGroup>;
   remove: (groupId: string) => Promise<void>;
@@ -57,7 +58,8 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
   groups: [],
   loaded: false,
   chosenGroupId: readStorage(sessionStore, CHOSEN_KEY),
-  page: null,
+  pageGroupId: null,
+  creating: false,
   error: null,
 
   load: async () => {
@@ -69,9 +71,8 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
       const chosen = get().chosenGroupId;
       const keep = chosen === null || groups.some(group => group.id === chosen);
       if (!keep) writeStorage(sessionStore, CHOSEN_KEY, null);
-      const page = get().page;
-      const pageGone = page !== null && page.groupId !== null && !groups.some(group => group.id === page.groupId);
-      set({ groups, loaded: true, error: null, chosenGroupId: keep ? chosen : null, page: pageGone ? null : page });
+      const page = get().pageGroupId;
+      set({ groups, loaded: true, error: null, chosenGroupId: keep ? chosen : null, pageGroupId: groups.some(group => group.id === page) ? page : null });
     } catch (error) {
       set({ error: ipcErrorMessage(error, 'Pane could not read the Session Groups.') });
     }
@@ -79,10 +80,12 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
 
   choose: groupId => {
     writeStorage(sessionStore, CHOSEN_KEY, groupId);
-    set(state => ({ chosenGroupId: groupId, page: state.page?.kind === 'details' && groupId ? { kind: 'details', groupId } : state.page }));
+    // An open page follows the tile you choose; All has none.
+    set(state => ({ chosenGroupId: groupId, pageGroupId: state.pageGroupId && groupId }));
   },
 
-  openPage: page => set({ page }),
+  openPage: pageGroupId => set({ pageGroupId }),
+  setCreating: creating => set({ creating }),
 
   create: async input => {
     const groupsApi = api();
@@ -105,7 +108,7 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     if (!groupsApi) return;
     unwrap(await groupsApi.delete(groupId), 'Pane could not delete the group.');
     if (get().chosenGroupId === groupId) get().choose(null);
-    set(state => ({ groups: state.groups.filter(item => item.id !== groupId), page: state.page?.groupId === groupId ? null : state.page }));
+    set(state => ({ groups: state.groups.filter(item => item.id !== groupId), pageGroupId: state.pageGroupId === groupId ? null : state.pageGroupId }));
   },
 
   reorder: async ids => {
@@ -128,6 +131,12 @@ export const useSessionGroupsStore = create<SessionGroupsState>((set, get) => ({
     unwrap(await groupsApi.assign(sessionIds, groupId), 'Pane could not move the Session.');
   },
 }));
+
+/** Why a name can't be used: another group has it, ignoring case. */
+export function groupNameTaken(groups: readonly SessionGroup[], name: string, exceptId?: string): string | null {
+  const taken = name.trim() && findSessionGroup(groups.filter(group => group.id !== exceptId), name);
+  return taken && taken.name.toLocaleLowerCase() === name.trim().toLocaleLowerCase() ? `You already have a group named ${taken.name}.` : null;
+}
 
 /** The window's chosen group while Session Groups is on (D-673); with it off, every list is All. */
 export function useChosenGroupId(): string | null {

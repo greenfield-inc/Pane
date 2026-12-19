@@ -7,11 +7,12 @@ const distDirectory = path.join(repoRoot, 'main', 'dist', 'main', 'src');
 /**
  * A sandboxed preload may require only `electron`: anything else fails at runtime. `exposes` says
  * whether the bundle must expose an API to the page (Pane's window does; an approval page's
- * preload exposes nothing to the page, D-680).
+ * and a browser tab's preloads expose nothing to the page, D-680).
  */
 const bundles = [
   { file: 'preload.js', exposes: true },
   { file: 'approvalPagePreload.js', exposes: false },
+  { file: 'browserPagePreload.js', exposes: false },
 ];
 
 for (const { file, exposes } of bundles) {

@@ -1,4 +1,4 @@
-import { SessionGroupPages } from './components/sessionGroups/SessionGroupPages';
+import { SessionGroupPage } from './components/sessionGroups/SessionGroupPage';
 import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
 import { TriggerSheet } from './components/triggers/TriggerSheet';
 import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
@@ -1160,7 +1160,7 @@ function App() {
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
         <LoopDrawer />
-        {isSessionGroupsEnabled(appConfig) && <SessionGroupPages />}
+        {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
         <SnoozeBox />
         <TriggerSheet />
         <RestartToUpdateToast />

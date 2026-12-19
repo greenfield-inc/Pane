@@ -8,6 +8,7 @@ import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { ConfigManager } from '../services/configManager';
 import type { AppConfig } from '../../../shared/types/config';
 import { SESSION_GROUPS_CHANGED_EVENT } from '../../../shared/types/sessionGroups';
+import { SessionGroupStore } from '../services/sessionGroups';
 import { registerSessionGroupHandlers } from './sessionGroups';
 
 describe('the Session Groups switch on the host (D-673)', () => {
@@ -45,5 +46,20 @@ describe('the Session Groups switch on the host (D-673)', () => {
     update({ theme: 'dark' });
     expect(events).toEqual([SESSION_GROUPS_CHANGED_EVENT, SESSION_GROUPS_CHANGED_EVENT]);
     expect(await registry.invoke('session-groups:list', [])).toMatchObject({ success: true, data: [{ name: 'Platform' }] });
+  });
+
+  it('refuses an SVG too large to be read back after a restart, and keeps the group as it was', async () => {
+    const registry = new PaneCommandRegistry();
+    const configManager = Object.assign(new EventEmitter(), { getConfig: () => ({}) });
+    setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => new ConfigManager(), getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
+    // SAFETY: as above.
+    registerSessionGroupHandlers({ handle: () => undefined } as never, { configManager } as never, registry);
+    const svg = (bytes: number) => ({ kind: 'image', dataUrl: `data:image/svg+xml;base64,${Buffer.alloc(bytes, ' ').toString('base64')}` });
+    await registry.invoke('session-groups:create', [{ name: 'Storefront', instructions: 'Ship small.' }]);
+
+    expect(await registry.invoke('session-groups:update', [{ group: 'Storefront' }, { icon: svg(450 * 1024) }])).toMatchObject({ success: false, code: 'ERR_GROUP_ICON_TOO_LARGE' });
+    expect(await registry.invoke('session-groups:update', [{ group: 'Storefront' }, { icon: svg(400 * 1024) }])).toMatchObject({ success: true });
+    // What a restart reads.
+    expect(new SessionGroupStore(path.join(root, 'session-groups.json')).list()).toMatchObject([{ name: 'Storefront', icon: { kind: 'image' }, instructions: 'Ship small.' }]);
   });
 });

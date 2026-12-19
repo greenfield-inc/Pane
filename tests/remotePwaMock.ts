@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import type { OrchestrationSessionRecord } from '../shared/types/orchestrationSession';
 import { PANE_CHAT_AGENT_LABELS } from '../shared/types/paneChat';
 import { boundary, decodeBoundary, type JsonValue } from '../shared/validation/boundaryDecoder';
+import type { StoppedSignIn } from '../shared/types/browser';
 import type { ListeningPortsSnapshot } from '../shared/types/listeningPorts';
 
 // Test harness for the Remote Pane PWA — the browser-served surface at
@@ -36,7 +37,7 @@ export interface RemotePwaMockOptions {
   /** Each Session's activity the host reports; null for a host too old to have it. */
   sessionActivity?: RemotePwaMockHost['sessionActivity'];
   /** The host streams its browser tabs (S2); without it the host is older and the PWA loads its own copy. */
-  browserStream?: { driver?: { by: 'agent'; agent: string } | { by: 'person' }; signIn?: { site: string; url: string } };
+  browserStream?: { driver?: { by: 'agent'; agent: string } | { by: 'person' }; signIn?: StoppedSignIn };
 }
 
 /**
@@ -458,7 +459,7 @@ export async function emitRemoteHostEvent(page: Page, channel: string, ...args: 
 }
 
 /** Sets the sign-in the host's tab stopped (browser:view signIn), or clears it as the page's next load does. */
-export function setRemoteBrowserSignIn(page: Page, signIn: { site: string; url: string } | undefined): void {
+export function setRemoteBrowserSignIn(page: Page, signIn: StoppedSignIn | undefined): void {
   const stream = pageHosts.get(page)?.browserStream;
   if (!stream) throw new Error('The mock host does not stream its browser tab.');
   stream.signIn = signIn;

@@ -16,12 +16,15 @@ const iconSchema = boundary.union(
   boundary.object({ kind: boundary.literal('image'), dataUrl: boundary.string }),
 );
 type GroupIcon = InferSchema<typeof iconSchema>;
+/** A picked icon: `icon` then holds the letter it stands for, which older Panes show. */
+const glyphSchema = boundary.object({ name: boundary.nullable(boundary.string), letter: boundary.string, at: boundary.number });
 
 const groupSchema = boundary.object({
   id: boundary.string,
   name: boundary.string,
   description: boundary.optional(boundary.string),
   icon: iconSchema,
+  glyph: boundary.optional(glyphSchema),
   color: boundary.string,
   instructions: boundary.optional(boundary.string),
   position: boundary.number,
@@ -127,16 +130,17 @@ function words(parsed: ParsedArgs, min: number, usage: string): string[] {
   return list;
 }
 
-/** --icon: an image file when the path exists, else an emoji, else one or two letters. */
-function readIcon(value: string | undefined): GroupIcon | undefined {
+/** --icon: an image file when the path exists, else an emoji, one or two letters, or an icon's name, which Pane checks. */
+function readIcon(value: string | undefined): GroupIcon | { kind: 'glyph'; glyph: string } | undefined {
   if (value === undefined) return undefined;
   const text = value.trim();
   const type = IMAGE_TYPES.get(path.extname(text).toLowerCase());
   if (type && fs.existsSync(text)) return { kind: 'image', dataUrl: `data:${type};base64,${fs.readFileSync(text).toString('base64')}` };
-  if (type) throw new RunpaneError('ERR_RUNPANE_ICON_MISSING', `--icon ${text} looks like an image file, but there is none there. Nothing was changed.`, 'Pass the path of a PNG, JPG or SVG, an emoji, or a letter.');
+  if (type) throw new RunpaneError('ERR_RUNPANE_ICON_MISSING', `--icon ${text} looks like an image file, but there is none there. Nothing was changed.`, 'Pass the path of a PNG, JPG or SVG, an emoji, a letter, or an icon name such as rocket.');
   if (/^\p{L}{1,2}$/u.test(text)) return { kind: 'letter', letter: text.toLocaleUpperCase() };
   if (/\p{Extended_Pictographic}/u.test(text)) return { kind: 'emoji', emoji: text };
-  throw new RunpaneError('ERR_RUNPANE_ICON', `--icon "${text}" is not a letter, an emoji or an image file. Nothing was changed.`, 'Pass one or two letters, an emoji, or the path of a PNG, JPG or SVG.');
+  if (/^[a-z][a-z0-9-]{2,}$/.test(text)) return { kind: 'glyph', glyph: text };
+  throw new RunpaneError('ERR_RUNPANE_ICON', `--icon "${text}" is not a letter, an emoji, an icon name or an image file. Nothing was changed.`, 'Pass one or two letters, an emoji, an icon name such as rocket, or the path of a PNG, JPG or SVG.');
 }
 
 function readInstructions(file: string | undefined): string | undefined {
@@ -157,7 +161,8 @@ function groupInput(parsed: ParsedArgs): JsonObject {
   return input;
 }
 
-function iconText(icon: GroupIcon): string {
+function iconText({ icon, glyph }: SessionGroup): string {
+  if (glyph?.name && icon.kind === 'letter' && icon.letter === glyph.letter) return glyph.name;
   return icon.kind === 'letter' ? icon.letter : icon.kind === 'emoji' ? icon.emoji : 'image';
 }
 
@@ -171,7 +176,7 @@ interface GroupOutput {
 function printGroup(group: SessionGroup, members: SessionRow[] | undefined, instructions: boolean): void {
   console.log(`${group.name}  (${group.id})`);
   if (group.description) console.log(group.description);
-  console.log(`Icon: ${iconText(group.icon)} on ${group.color}`);
+  console.log(`Icon: ${iconText(group)} in ${group.color}`);
   if (members) console.log(`Sessions (${members.length}): ${members.map(session => session.name).join(', ') || 'none'}`);
   if (instructions) console.log(`\nInstructions:\n${group.instructions ?? '(none)'}`);
   else if (group.instructions) console.log('Instructions: yes (show them with --instructions)');
