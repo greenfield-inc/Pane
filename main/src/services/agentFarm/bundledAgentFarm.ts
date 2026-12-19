@@ -176,7 +176,7 @@ export async function paneAgentFarmHarness(paneDir: string, ref: string, env: No
 export function agentFarmFailure(stderr: string | undefined): string | undefined {
   const lines = (stderr ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const line = lines.filter(item => /^error:/i.test(item)).at(-1) ?? lines.at(-1);
-  return line?.replace(/^error:\s*/i, '').replace(/: (?:[a-z]:)?[^:]*[\\/]\.agent-farm[\\/]snapshots[\\/][^:]*$/i, '');
+  return line?.replace(/^error:\s*/i, '').replace(/: (?:[a-z]:)?[^:]*[\\/]\.agent-farm[\\/]snapshots[\\/][^:]*$/i, '').replace(/:$/, '');
 }
 
 /** agentFarmFailure of a failed run, or why it couldn't be run at all. */
@@ -514,7 +514,11 @@ async function rejectedBy(bundle: BundledAgentFarm, configRoot: string, name: st
       return undefined;
     }
     try { await run(bundledAgentFarmProcess(bundle, ['plugin', 'validate', staging], configRoot)); }
-    catch (error) { return runFailure(error); }
+    catch (error) {
+      // The reason names the installed files, not this copy, which is about to go (macOS prints its /private path).
+      const installed = path.join(configRoot, 'plugins', name);
+      return runFailure(error).replaceAll(await fs.realpath(staging), installed).replaceAll(staging, installed);
+    }
     return undefined;
   } finally {
     await fs.rm(path.dirname(staging), { recursive: true, force: true });

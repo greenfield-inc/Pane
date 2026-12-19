@@ -834,7 +834,7 @@ describe('a profile edited in place', () => {
       message: expect.stringMatching(new RegExp(`^Agent Farm could not prepare demo/chief from this Session's snapshot \\(taken \\d+ \\w+ \\d\\d:\\d\\d\\): ${reason}\\.$`)),
     });
     expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', broken, session, env)).toBe(reason);
-    expect(await panePluginProblem(paneDir, 'demo')).toContain(reason);
+    expect(await panePluginProblem(paneDir, 'demo')).toBe(`${reason}: ${path.join(installed, 'skills', 'work-map')}`);
 
     write(installed, 'agents/chief.md', chief('alpha'));
     expect(await panePluginProblem(paneDir, 'demo')).toBeUndefined();
