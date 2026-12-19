@@ -811,7 +811,7 @@ export function OrchestrationSessionNav({
         {activeSessions.map(session => renderSessionRow(session, 'sessions'))}
         </div>
       </div>}
-      {sessionsVisible && <SnoozedSection sessions={snoozedSessions} onOpen={sessionId => void openSession(sessionId)} onContextMenu={handleSessionContextMenu} />}
+      {sessionsVisible && <SnoozedSection sessions={snoozedSessions} profiles={profiles} onOpen={sessionId => void openSession(sessionId)} onContextMenu={handleSessionContextMenu} />}
       <SessionContextMenu
         menu={sessionMenu}
         onClose={() => setSessionMenu(null)}

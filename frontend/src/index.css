@@ -384,8 +384,10 @@ body.understory {
 /* Both section actions remain reachable: Sessions pins above Projects, which
    rests at the bottom until its rows reach the viewport. The groups use
    display: contents so sticky headers share the list's containing block.
-   Reserve the covered space when keyboard focus scrolls a row into view. */
+   Reserve the covered space when keyboard focus scrolls a row into view, and
+   the scrollbar's width always, so rows keep theirs when it comes and goes. */
 .pane-sidebar-list {
+  scrollbar-gutter: stable;
   --sidebar-section-height: 2rem;
   scroll-padding-block: calc(2 * var(--sidebar-section-height) + 0.25rem) calc(var(--sidebar-section-height) + 0.25rem);
 }
@@ -414,6 +416,8 @@ body.understory {
   --sidebar-section-height: 2.5rem;
   --compact-rail-pinned: clamp(0%, (100% - 8rem) * 1000, 100%);
   container: compact-rail / size;
+  /* Both edges, so the icons stay centred. */
+  scrollbar-gutter: stable both-edges;
   scroll-padding-block:
     min(var(--compact-rail-pinned), calc(2 * var(--sidebar-section-height) + 0.25rem))
     min(var(--compact-rail-pinned), calc(var(--sidebar-section-height) + 0.25rem));

@@ -47,8 +47,12 @@ export interface SessionTopBarProps {
   chatTab?: ToolPanel;
   /** Every tab but the chat, for the switch and the ••• menu. Absent until the Session is read. */
   tabs?: readonly ToolPanel[];
-  /** The one of them that shows. */
+  /** The one of them that shows; on the unfolded Duo, on the left. */
   openTab?: ToolPanel | null;
+  /** The page on screen, on either side. */
+  openPage?: string;
+  /** The tab whose name stands at the top: one that is none of the views and has no head of its own. */
+  named?: ToolPanel | null;
   onOpenTab?: (panel: ToolPanel) => void;
   /** Offers what a long press on a tab offers: Close, and View live. */
   onTabOptions?: (panel: ToolPanel) => void;
@@ -58,6 +62,16 @@ export interface SessionTopBarProps {
   /** Absent unless the chat shows. */
   onCopyReply?: () => void;
   onClearScrollback?: () => void;
+  /** On the Duo: the tabs on each side, and a split icon on each row that opens it on the right. */
+  beside?: BesideRows;
+}
+
+/** The split on the Duo, for the switcher's and the menu's rows. */
+interface BesideRows {
+  left: string | null;
+  right: string | null;
+  onOpen: (panel: ToolPanel) => void;
+  onClose: () => void;
 }
 
 /**
@@ -65,7 +79,7 @@ export interface SessionTopBarProps {
  * phone, at the window's top on the iPhone Duo. A page has no ‹ over it (the switch leads back). A tab that is
  * none of the Session's views keeps its name in that row. `top` is 0 under the connection bar, which stands clear of both.
  */
-export function useSessionTop(views: readonly SessionSegment[], openTab?: ToolPanel | null) {
+export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel | null = null) {
   const insets = useSafeAreaInsets();
   const { notice } = useConnectionPresence();
   const strip = useControlStrip();
@@ -73,13 +87,11 @@ export function useSessionTop(views: readonly SessionSegment[], openTab?: ToolPa
   const keyboard = useKeyboardVisible();
   const readOnly = useReadOnlyHost();
   const phone = !strip && !duo;
-  const named = views.length === 0 && openTab ? openTab : null;
-  const row = !views.includes('page') && (phone || named !== null || readOnly);
+  const row = phone ? !views.includes('page') : named !== null || readOnly;
   const height = insets.top + (row ? TOP_ROW : 0);
   return {
     /** Not the iPhone Duo: ‹ floats at the top and the switch button is at the bottom left. */
     phone,
-    named,
     row,
     height,
     top: notice ? 0 : height,
@@ -98,7 +110,7 @@ const SWITCH_SPACE = FLOAT_SIZE + 8;
  * its side they are thumb buttons on the right edge (`ThumbRail`). There the Page button, once lit,
  * lists the pages. Goes before the Session's body in a `KeyboardAvoider`; `useSessionTop` says where that body starts.
  */
-export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, openTab, onOpenTab, onTabOptions, onAdd, onNewPage, onCopyReply, onClearScrollback }: SessionTopBarProps) {
+export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, openTab, openPage, named, onOpenTab, onTabOptions, onAdd, onNewPage, onCopyReply, onClearScrollback, beside }: SessionTopBarProps) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -113,7 +125,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   const [menuOpen, setMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
-  const { phone, named, row, height, switchSpace } = useSessionTop(views, openTab);
+  const { phone, row, height, switchSpace } = useSessionTop(views, named);
   const switchable = onOpenTab ? switcherTabs(chatTab, tabs ?? []) : [];
   const openTabs = switchable.length > 1 ? () => setSwitcherOpen(true) : null;
   const duo = useDuo(state => state.active);
@@ -166,7 +178,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         // Over the switch button, or beside the Duo's thumb buttons.
         place={phone ? { left: FLOAT_SIDE, bottom: bottom + FLOAT_SIZE + 8 } : { right: insets.right + 4, bottom: THUMB_BOTTOM + 2 * THUMB }}
         pages={pages}
-        openPage={onPage ? openTab?.id : undefined}
+        openPage={onPage ? openPage : undefined}
         onPage={id => {
           const picked = tabs?.find(tab => tab.id === id);
           if (picked) onOpenTab?.(picked);
@@ -186,6 +198,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         onAdd={onAdd}
         onCopyReply={onCopyReply}
         onClearScrollback={onClearScrollback}
+        beside={beside}
       />
       <TabSwitcher
         visible={switcherOpen}
@@ -194,6 +207,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         current={views.includes('chat') ? chatTab?.id : openTab?.id}
         chatId={chatTab?.id}
         onPick={panel => (panel.id === chatTab?.id ? onSegment('chat') : onOpenTab?.(panel))}
+        beside={beside}
       />
       <ControlStrip
         more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
@@ -226,14 +240,32 @@ const tabIcon = (panel: ToolPanel) => {
   return { ios, android };
 };
 
+/**
+ * A row's split icon on the Duo: it opens the tab on the right, or, on the tab already there, shows
+ * as on and closes the right side. The tab on the left has none. `then` runs it after the sheet closes.
+ */
+function SplitButton({ panel, title, beside, then }: { panel: ToolPanel; title: string; beside: BesideRows | undefined; then: (action: () => void) => void }) {
+  const { colors } = useTheme();
+  if (!beside || panel.id === beside.left) return null;
+  const on = panel.id === beside.right;
+  return (
+    <Pressable testID={`split-beside-${panel.id}`} accessibilityRole="button" accessibilityLabel={on ? `Close ${title} on the right` : `Open ${title} on the right`}
+      accessibilityState={{ selected: on }} hitSlop={8} onPress={() => then(() => (on ? beside.onClose() : beside.onOpen(panel)))}
+      style={({ pressed }) => [styles.split, { borderColor: on ? colors.accent : colors.border, backgroundColor: on ? withAlpha(colors.accent, 0.12) : colors.card, opacity: pressedOpacity(pressed) }]}>
+      <Icon ios="rectangle.split.2x1" android="vertical_split" size={16} color={on ? colors.accentText : colors.textSecondary} />
+    </Pressable>
+  );
+}
+
 /** The Session's terminals and chats, the current one marked; a tap switches to it. */
-function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
+function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick, beside }: {
   visible: boolean;
   onClose: () => void;
   tabs: readonly ToolPanel[];
   current: string | undefined;
   chatId: string | undefined;
   onPick: (panel: ToolPanel) => void;
+  beside?: BesideRows;
 }) {
   const theme = useTheme();
   const { colors } = theme;
@@ -248,7 +280,7 @@ function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
         data={tabs}
         keyExtractor={panel => panel.id}
         estimatedItemSize={MENU_ROW}
-        extraData={current}
+        extraData={`${current}|${beside?.left}|${beside?.right}`}
         style={{ height: Math.min(full, height * 0.7) }}
         renderItem={({ item: panel }) => {
           const chat = panel.id === chatId;
@@ -263,6 +295,10 @@ function TabSwitcher({ visible, onClose, tabs, current, chatId, onPick }: {
                 afterClose(() => onPick(panel));
                 onClose();
               }}
+              trailing={<SplitButton panel={panel} title={chat ? 'Chat' : panel.title} beside={beside} then={action => {
+                afterClose(action);
+                onClose();
+              }} />}
             />
           );
         }}
@@ -286,7 +322,7 @@ const ACTIONS = {
 const MENU_ROW = 58;
 const MENU_LABEL = 34;
 
-function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback }: Pick<SessionTopBarProps, 'sessionId' | 'onOpenTab' | 'onTabOptions' | 'onAdd' | 'onCopyReply' | 'onClearScrollback'> & {
+function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpenTab, onTabOptions, onAdd, onCopyReply, onClearScrollback, beside }: Pick<SessionTopBarProps, 'sessionId' | 'onOpenTab' | 'onTabOptions' | 'onAdd' | 'onCopyReply' | 'onClearScrollback' | 'beside'> & {
   visible: boolean;
   onClose: () => void;
   tabs: readonly ToolPanel[];
@@ -328,11 +364,16 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
             onLongPress={options}
             accessibilityActions={options ? [{ name: 'options', label: 'Tab options' }] : undefined}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'options') options?.(); }}
-            trailing={options ? (
-              <Pressable testID={`session-menu-options-${panel.id}`} accessibilityLabel={`Options for ${panel.title}`} hitSlop={12} onPress={options}>
-                <Icon ios="ellipsis.circle" android="more_vert" size={20} color={colors.textMuted} />
-              </Pressable>
-            ) : undefined}
+            trailing={(
+              <View style={styles.trailing}>
+                <SplitButton panel={panel} title={panel.title} beside={beside} then={choose} />
+                {options ? (
+                  <Pressable testID={`session-menu-options-${panel.id}`} accessibilityLabel={`Options for ${panel.title}`} hitSlop={12} onPress={options}>
+                    <Icon ios="ellipsis.circle" android="more_vert" size={20} color={colors.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
           />
         );
       }
@@ -360,7 +401,7 @@ function SessionMenu({ sessionId, visible, onClose, tabs, openTab, paused, onOpe
         keyExtractor={row => row.key}
         getItemType={row => row.kind}
         estimatedItemSize={MENU_ROW}
-        extraData={openTab?.id}
+        extraData={`${openTab?.id}|${beside?.left}|${beside?.right}`}
         // A list in a sheet needs a set height.
         style={{ height: Math.min(full, height * 0.7) }}
         renderItem={({ item }) => renderRow(item)}
@@ -380,4 +421,6 @@ const styles = StyleSheet.create({
   raised: { shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
   glass: { ...StyleSheet.absoluteFill, borderRadius: FLOAT_SIZE / 2 },
   menuLabel: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
+  trailing: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  split: { width: 34, height: 34, borderRadius: 17, borderWidth: StyleSheet.hairlineWidth * 2, alignItems: 'center', justifyContent: 'center' },
 });

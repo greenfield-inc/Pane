@@ -1,8 +1,10 @@
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { TodosSnapshot } from '@shared/types/todos';
 import { sessionIsUnread } from '@shared/sessionUnread';
 
 import { buildAllMachinesList, type AllMachinesList, type MachineFeed } from '@/features/allMachines/allMachinesList';
 import { sessionKey } from '@/features/approvals/approvals';
+import { countsFor, sessionTodoScope } from '@/features/approvals/sessionApprovals';
 import { paneDisplayStatus } from '@/features/panes/agentStatus';
 import { describePermission } from '@/features/panes/permissions';
 
@@ -22,9 +24,9 @@ export interface SessionRow {
   /** Its own agent, or an agent in one of its Panes, works. */
   working: boolean;
   paused: boolean;
-  /** What waits on you in it, also while its machine is offline. */
+  /** The approvals that wait on you in it, as its Approvals tab counts them, also while its machine is offline. */
   waiting: number;
-  /** The newest of those, in words. */
+  /** The newest thing that waits on you in it, in words: also one its Panes ask outside an approval of its own. */
   question?: string;
   message?: string;
   repliedAt?: number;
@@ -54,9 +56,10 @@ export function railCounts(list: Parameters<typeof boardCounts>[0], held: Parame
 /**
  * Every Session on the machines in `feeds`, newest first, and how much waits on you in total.
  * `held`: approvals archived but still held for Undo, which neither show nor count. An offline
- * machine's approvals count as it last sent them, so its rows keep their number.
+ * machine's approvals count as it last sent them, so its rows keep their number. `todos`: the to-dos
+ * of the machine the phone is on, whose approvals count in the Session that requested them.
  */
-export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<string> = new Set()): { rows: SessionRow[]; waiting: number } {
+export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<string> = new Set(), todos?: { machineKey: string; read: TodosSnapshot | undefined }): { rows: SessionRow[]; waiting: number } {
   const offline = new Set(feeds.filter(feed => feed.offlineSince !== undefined).map(feed => feed.key));
   const listed = buildAllMachinesList(feeds.map(feed => ({ ...feed, offlineSince: undefined })), '');
   const list = { ...listed, waiting: listed.waiting.filter(row => !held.has(row.key)) };
@@ -81,6 +84,7 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
     const paused = Boolean(session.paused);
     const { activity, statuses } = snapshots.get(machineKey) ?? {};
     const asked = bySession.get(sessionKey(machineKey, session.id)) ?? [];
+    const scope = sessionTodoScope(todos?.machineKey === machineKey ? todos.read : undefined, session.id);
     const newest = asked.reduce<{ text: string; at: number } | undefined>((last, next) => (last && last.at >= next.at ? last : next), undefined);
     const message = latestMessage(session);
     // A turn that was cut off counts as a reply but leaves the older message in place.
@@ -100,7 +104,7 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
             || session.associations.some(association => !association.machine && workingPanes.has(`${machineKey}:${association.paneId}`)))
       ),
       paused,
-      waiting: asked.length,
+      waiting: list.waiting.filter(entry => entry.type === 'question' && entry.waiting && entry.machineKey === machineKey && countsFor(entry.item, session.id, scope)).length,
       ...(newest?.text ? { question: newest.text } : {}),
       ...(message ? { message: message.text } : {}),
       ...(repliedAt === undefined ? {} : { repliedAt }),
@@ -129,7 +133,7 @@ export type SessionFilter = 'all' | 'working' | 'needs' | (string & {});
 export function filterSessions(rows: readonly SessionRow[], filter: SessionFilter, query: string): SessionRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter(row => {
-    if (filter === 'working' ? !row.working : filter === 'needs' ? row.waiting === 0 : filter !== 'all' && row.machineKey !== filter) return false;
+    if (filter === 'working' ? !row.working : filter === 'needs' ? row.waiting === 0 && !row.question : filter !== 'all' && row.machineKey !== filter) return false;
     const text = `${row.session.name} ${row.message ?? ''}`.toLowerCase();
     return words.every(word => text.includes(word));
   });

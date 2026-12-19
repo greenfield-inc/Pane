@@ -1,4 +1,4 @@
-import { createElement, Fragment, type ReactElement } from 'react';
+import { createElement, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
@@ -13,7 +13,6 @@ vi.mock('react-native', async () => ({
   ActivityIndicator: () => null, RefreshControl: () => null, ScrollView: 'RCTView', View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
   useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 },
 }));
-vi.mock('@legendapp/list/react-native', () => ({ LegendList: ({ data, renderItem }: { data: { key: string }[]; renderItem: (row: { item: object }) => ReactElement }) => data.map(item => createElement(Fragment, { key: item.key }, renderItem({ item }))) }));
 vi.mock('expo-haptics', () => ({}));
 vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
@@ -47,6 +46,7 @@ vi.mock('./ActivityPart', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useRetitled: () => undefined, useWanted: () => null, useAnsweringState: () => ({ live: true, target: null, setTarget: () => undefined, wanted: null, bringIntoView: () => undefined }) }));
 vi.mock('./ApprovalActions', () => ({ ApprovalActions: () => null }));
+vi.mock('./ApprovalNav', () => ({ CornerClose: () => null }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./FilesPart', () => ({}));
 vi.mock('./ReplyBox', async () => {
@@ -55,7 +55,6 @@ vi.mock('./ReplyBox', async () => {
 });
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: [] }) }));
 vi.mock('./ReplyVoice', () => ({ useFooterBar: () => undefined, usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, ''), useWordsFirst: () => (_card: string, then: (words: string) => void) => then(''), useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }), useApprovalVoice: () => ({ finish: () => undefined }), useHeldVoice: () => undefined, useLiveBox: () => null, useRecordingQuestion: () => null, useReplyOpening: () => undefined, useReplyVoice: () => ({ phase: 'idle' }) }));
-vi.mock('./VoiceReply', () => ({ VoiceReplyBar: () => null }));
 vi.mock('./SessionApprovalsPill', () => ({ openSessionApproval: () => void did.push('opened') }));
 vi.mock('./sessionApprovalRows', () => ({ sessionApprovalRows: () => tabRows }));
 vi.mock('./useSessionTodoScope', () => ({ useSessionTodoScope: () => undefined }));

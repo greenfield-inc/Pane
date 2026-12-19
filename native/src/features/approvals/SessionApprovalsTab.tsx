@@ -1,6 +1,5 @@
-import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import { use, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -52,29 +51,37 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
     answering?.done();
   });
   // The composer and the keyboard take the lower half: the question being answered stays above them.
-  const list = useRef<LegendListRef>(null);
+  const list = useRef<ScrollView>(null);
+  // State, so a scroll aims again once the composer and the keyboard have taken their part of it.
+  const [listHeight, setListHeight] = useState(0);
+  const places = useRef(new Map<string, { y: number; height: number }>());
+  /** Scrolls a card so that `share` of the way down it sits `share` of the way down the list. */
+  const scrollTo = (key: string, share: number) => {
+    const place = places.current.get(key);
+    if (place) list.current?.scrollTo({ y: Math.max(0, place.y + share * (place.height - listHeight)), animated: true });
+  };
   const keyboard = useKeyboardVisible();
-  const at = answering ? rows.findIndex(row => row.key === answering.item.id) : -1;
+  const at = answering?.item.id;
   const share = answering ? targetPosition(answering.item, answering.target) : 0;
   useEffect(() => {
-    if (at < 0 || !keyboard) return undefined;
-    // After the list has its shorter height. `share` is how far down the card the question ends.
-    const timer = setTimeout(() => void list.current?.scrollToIndex({ index: at, animated: true, viewPosition: share }), 80);
+    if (!at || !keyboard) return undefined;
+    // `share` is how far down the card the question ends.
+    const timer = setTimeout(() => scrollTo(at, share), 80);
     return () => clearTimeout(timer);
-  }, [at, share, keyboard]);
+  }, [at, share, keyboard, listHeight]);
   // A tap on an unfinished Send, once per tap; one made before this tab opened is done with.
   const tap = wanted?.tap ?? 0;
-  const wantedAt = wanted ? rows.findIndex(row => row.key === wanted.item.id) : -1;
+  const wantedAt = wanted?.item.id;
   const wantedShare = wanted ? targetPosition(wanted.item, wanted) : 0;
   const seenTap = useRef(tap);
   useEffect(() => {
-    if (wantedAt < 0 || seenTap.current === tap) return undefined;
+    if (!wantedAt || seenTap.current === tap) return undefined;
     const timer = setTimeout(() => {
       seenTap.current = tap;
-      void list.current?.scrollToIndex({ index: wantedAt, animated: true, viewPosition: wantedShare });
+      scrollTo(wantedAt, wantedShare);
     }, 80);
     return () => clearTimeout(timer);
-  }, [tap, wantedAt, wantedShare, keyboard]);
+  }, [tap, wantedAt, wantedShare, keyboard, listHeight]);
   const empty = rows.length === 0;
   const settled = useTapGuard(JSON.stringify(rows.map(row => (row.kind === 'label' ? row.key : approvalMark(row.item)))));
   return (
@@ -90,25 +97,23 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
             message={readOnly ? `This phone only watches ${profile.label}, so its questions stay there.` : 'Questions from this Session show up here, and you can answer them in place.'}
           />
         ) : (
-          <LegendList
+          // Not a virtualized list: one adds up the height itself, and when that came out short the last card couldn't be reached.
+          <ScrollView
             ref={list}
             testID="session-approvals-list"
-            data={rows}
-            keyExtractor={row => row.key}
-            getItemType={row => row.kind}
-            estimatedItemSize={220}
-            recycleItems={false}
-            // A sent card shrinks to two lines: holding the rows below it in place left a gap above them.
-            maintainVisibleContentPosition={false}
-            extraData={sessionId}
-            refreshing={refreshing}
-            onRefresh={refresh}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}
+            onLayout={event => setListHeight(event.nativeEvent.layout.height)}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             style={styles.fill}
             contentContainerStyle={[styles.content, { paddingTop: floatTop }, switchSpace > 0 && { paddingBottom: styles.content.paddingBottom + FLOAT_SIZE }]}
-            renderItem={({ item: row }) => <ApprovalsRow row={row} sessionId={sessionId} />}
-          />
+          >
+            {rows.map(row => (
+              <View key={row.key} onLayout={event => { places.current.set(row.key, event.nativeEvent.layout); }}>
+                <ApprovalsRow row={row} sessionId={sessionId} />
+              </View>
+            ))}
+          </ScrollView>
         )}
       </SkeletonSwap>
       </View>

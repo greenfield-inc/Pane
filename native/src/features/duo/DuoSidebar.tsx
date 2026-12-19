@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { offlineAlert } from '@/features/allMachines/AllMachinesRows';
+import { useTodosRead } from '@/features/approvals/useSessionTodoScope';
 import { Empty } from '@/features/home/HomeNotes';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
@@ -17,7 +18,7 @@ import { usePaneActions } from '@/features/panes/usePaneActions';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
-import { duoLeave, useDuo } from './duoStore';
+import { duoExit, useDuo } from './duoStore';
 import { sideShown, toggleSide } from './duoSteps';
 import { DUO_SIDE } from './duoLayout';
 
@@ -34,7 +35,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const home = useHomeFeeds({ active: true });
   const { feeds, all, chipMachines, current, here } = home;
   const { archiving } = useBoard(feeds);
-  const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden);
+  const { rows: sessions, waiting } = homeSessions(feeds, archiving.hidden, { machineKey: here.profile.id, read: useTodosRead() });
   const query = useHomeView(state => state.query);
   const setQuery = useHomeView(state => state.setQuery);
   const rows = filterSessions(sessions, 'all', query);
@@ -65,7 +66,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
     ...rows.filter(row => !row.session.isPinned).map(row => ({ kind: 'row' as const, key: row.key, row })),
   ];
   const go = (then: () => void) => {
-    duoLeave();
+    duoExit();
     then();
   };
   const openRow = (row: SessionRow) => go(() => {
@@ -126,7 +127,8 @@ function SideRow({ row, machine, selected, onPress }: { row: SessionRow; machine
   const { colors } = theme;
   const tint = theme.machine[(machine?.slot ?? 0) % theme.machine.length];
   const { session } = row;
-  const busy = (row.waiting > 0 || row.working) && !selected;
+  const active = row.waiting > 0 || row.question !== undefined || row.working;
+  const busy = active && !selected;
   return (
     <Pressable testID={`duo-session-${session.id}`} accessibilityRole="button" accessibilityState={{ selected }}
       accessibilityLabel={[session.name, row.working ? 'working' : '', row.paused ? 'paused' : '', row.waiting ? `${row.waiting} waiting` : '', machine?.name ?? ''].filter(Boolean).join(', ')}
@@ -135,7 +137,7 @@ function SideRow({ row, machine, selected, onPress }: { row: SessionRow; machine
         ? <View style={styles.avatar}><Icon ios="pause.fill" android="pause" size={13} color={colors.textMuted} /></View>
         : <View style={[styles.avatar, { backgroundColor: withAlpha(tint, 0.13) }]}><Text variant="footnote" maxScale={1} style={[styles.initials, { color: tint }]}>{initials(session.name)}</Text></View>}
       <Text variant="rowValue" numberOfLines={1} style={[styles.name, { color: row.paused ? colors.textMuted : busy || selected ? colors.text : colors.textSecondary, fontWeight: busy ? '600' : selected ? '500' : '400' }]}>{session.name}</Text>
-      {row.waiting > 0 || row.working ? <View style={[styles.dot, { backgroundColor: colors.warning }]} /> : null}
+      {active ? <View style={[styles.dot, { backgroundColor: colors.warning }]} /> : null}
       {row.working ? <WorkingRing size={13} /> : null}
       {row.waiting > 0 ? <Count value={row.waiting} /> : null}
       {machine ? <View style={[styles.chip, { backgroundColor: withAlpha(tint, 0.16) }]}><Text variant="footnote" maxScale={1} style={[styles.chipText, { color: tint }]}>{initials(machine.name)}</Text></View> : null}

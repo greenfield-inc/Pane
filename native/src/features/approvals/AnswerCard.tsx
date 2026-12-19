@@ -56,6 +56,8 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
   else body = inPlace ? <AnswerForm item={item} /> : <CardActions item={item} onOpen={openInFull} />;
   return (
     <RowTouch testID={`answer-card-${item.id}`} style={card}>
+      {/* A tap anywhere but a control opens it in full; a screen reader has the link and Open for that. */}
+      <Pressable testID={`answer-card-open-${item.id}`} accessible={false} onPress={openInFull}>
       <View style={styles.head}>
         {inChat ? (
           <View style={styles.kind}>
@@ -74,7 +76,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
             </View>
           )}
         </View>
-        {!inChat && item.context?.trim() ? <Text testID={`answer-context-${item.id}`} selectable variant="subhead" tone="muted">{item.context.trim()}</Text> : null}
+        {!inChat && item.context?.trim() ? <Text testID={`answer-context-${item.id}`} variant="subhead" tone="muted">{item.context.trim()}</Text> : null}
         {inPlace ? (
           <Pressable testID={`answer-full-${item.id}`} accessibilityRole="link" accessibilityLabel="Files, Explainer and activity" accessibilityHint="Opens the approval in full" hitSlop={10} onPress={openInFull} style={({ pressed }) => [styles.link, { opacity: pressedOpacity(pressed) }]}>
             <Text variant="callout" tone="accent" style={[styles.bold, styles.shrink]}>Files, Explainer and activity</Text>
@@ -85,6 +87,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
         <ReplyStatusLines item={item} />
       </View>
       {body}
+      </Pressable>
     </RowTouch>
   );
 }

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, View } from 'react-native';
 
 import { questionsOf, standingPicks } from '@shared/approvalReply';
@@ -114,7 +115,7 @@ export function QuestionsPart({ item, reply, uploads, at, busy, beside, onAt, cl
 }
 
 /** Skip, Next, or Send once every question has its answer and every file has arrived. While its computer is away, only that. */
-export function QuestionsFooter({ item, reply, copying, answer, at, onAt }: { item: NotifyItem; reply: ApprovalReply; /** Files still on their way. */ copying: readonly string[]; answer: ReturnType<typeof useSendAnswer>; at: number; onAt: (at: number) => void }) {
+export function QuestionsFooter({ item, reply, copying, answer, at, onAt, close }: { item: NotifyItem; reply: ApprovalReply; /** Files still on their way. */ copying: readonly string[]; answer: ReturnType<typeof useSendAnswer>; at: number; onAt: (at: number) => void; close?: ReactNode }) {
   const { live, setTarget, bringIntoView } = useAnsweringState();
   const { placed, names } = pageQuestions(item, reply);
   /** Sends the draft as it is now, dictated words included, or goes to the question it still lacks. */
@@ -138,6 +139,7 @@ export function QuestionsFooter({ item, reply, copying, answer, at, onAt }: { it
       {step.kind === 'send'
         ? <FooterButton testID="notify-reply-send" title={title} quiet={!ready || blocked} disabled={blocked} busy={answer.busy || voice.phase === 'transcribing'} onPress={() => { if (!voice.finishAndSend()) deliver(); setTarget(null); }} />
         : <FooterButton testID="question-next" title={step.title} label={`${step.title}, ${names[step.to]?.name ?? ''}`} quiet={!step.ready} onPress={() => onAt(step.to)} />}
+      {close}
     </ApprovalFooter>
   );
 }

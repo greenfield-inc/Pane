@@ -6,7 +6,7 @@ import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
-import { itemApproval, showPart, sideShown, toggleSide, type DuoState } from './duoSteps';
+import { BACK, back, backTarget, itemApproval, showPart, sideShown, toggleSide, type DuoState } from './duoSteps';
 import { duoLeave, useDuo, useSessionThumbs, type SessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
@@ -41,7 +41,8 @@ export const badgeText = (count: number) => (count > 99 ? '99+' : String(count))
 /**
  * The thumb buttons on the right edge, over the status column's width and clear of its clock (HIG,
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's views
- * (Chat, Page, Approvals, Files) or an open approval's parts (Questions, Files, Explainer, Activity);
+ * (Chat, Page, Approvals, Files) or an open approval's parts (Questions, Files, Explainer, Activity) and,
+ * lowest, the panel's own one step back, which closes it;
  * at the top, the sidebar button, the ••• menu, and the switcher
  * between the Session's terminals and chats when it has more than one.
  */
@@ -60,10 +61,13 @@ export function ThumbRail({ inset }: { inset: number }) {
     const item = shared.data?.items.find(candidate => candidate.id === approvalId);
     // With one of its files open, Files is the part it came from.
     const current = duo.item?.kind === 'ref' && !duo.pair ? 'files' : duo.part;
-    bottom = (item ? approvalParts(item) : []).map(part => ({
-      key: part.id, label: part.title, ...PART_ICONS[part.id], on: part.id === current, badge: part.count, counts: `${part.count} ${part.counts}`,
-      onPress: set(state => showPart(state, approvalId, part.id)),
-    }));
+    bottom = [
+      ...(item ? approvalParts(item) : []).map(part => ({
+        key: part.id, label: part.title, ...PART_ICONS[part.id], on: part.id === current, badge: part.count, counts: `${part.count} ${part.counts}`,
+        onPress: set(state => showPart(state, approvalId, part.id)),
+      })),
+      { key: 'back', ...BACK[backTarget(duo)], on: false, onPress: set(back) },
+    ];
   } else if (session && !duo.full) {
     // A file open beside the chat keeps the views, marking the one it came from; picking one closes the file.
     bottom = sessionViews({
