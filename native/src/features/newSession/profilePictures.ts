@@ -22,7 +22,11 @@ export const picturesRetryMs = (error: Error | null, failures = 1): number | fal
  * or would take too long to draw.
  */
 export function profilePicture(pictures: ProfilePictures | undefined, profileRef: string | undefined): string | undefined {
-  const url = profileRef ? pictures?.profiles[profileRef.split(':')[0]] : undefined;
+  return svgPicture(profileRef ? pictures?.profiles[profileRef.split(':')[0]] : undefined);
+}
+
+/** The SVG text in a data URL, or undefined for another kind of picture, or one that can't be read or would take too long to draw. */
+export function svgPicture(url: string | undefined): string | undefined {
   if (!url?.startsWith(SVG_DATA_URL)) return undefined;
   try {
     // Base64 of UTF-8.

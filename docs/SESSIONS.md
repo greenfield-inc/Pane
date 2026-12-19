@@ -1209,8 +1209,13 @@ an older Pane's window clears the icon of a group it edits.
 Each Session's agent reads its group's instructions when it starts: Pane
 writes them into the Session's `AGENTS.md` (the `pane-session-group` block).
 Its workers get what it passes on. Groups sync to your other computers and the
-phone, which shows the tiles above Home's list: tap one to filter, hold a
-Session and drag it onto a tile to move it.
+phone.
+
+On the phone the tiles sit above Home's list. Tap one to filter, and tap it
+again (or the group's name at the top) for its page, which is read-only: edit
+groups on a computer. **New Session** on the page, or on Home while a tile is
+chosen, starts one in that group. Hold a Session and drag it onto a tile to
+move it.
 
 ```bash
 runpane groups create --name Storefront --icon store --instructions-file ./storefront.md

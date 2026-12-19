@@ -204,6 +204,8 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           name="menu"
           options={{ ...sheet, sheetAllowedDetents: [0.7, 1] }}
         />
+        {/* A Session Group's page, from its tile or its name on Home. */}
+        <Stack.Screen name="group/[groupId]" options={{ title: '', headerBackTitle: 'Sessions', headerBackButtonDisplayMode: 'default', headerShadowVisible: false, headerStyle: { backgroundColor: theme.colors.background } }} />
         {/* What waits on you, from Home's Approvals button; draws its own bar. */}
         <Stack.Screen name="approvals" options={{ headerShown: false }} />
         <Stack.Screen

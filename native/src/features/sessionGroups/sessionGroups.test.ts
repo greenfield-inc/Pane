@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { listedRows, sessionClock, snoozedRows, tileAt, waitingByGroup } from './sessionGroups';
+import { groupCounts, listedRows, sessionClock, snoozedRows, tileAt } from './sessionGroups';
 
 const row = (id: string, session: { groupId?: string; snooze?: { until: string; at: string } }, waiting = 0) => ({ id, session, waiting });
 
@@ -22,8 +22,8 @@ describe('Session Groups on the phone', () => {
     expect(snoozedRows(rows, 'shop').map(item => item.id)).toEqual(['pricing']);
   });
 
-  it('counts waiting Sessions per group, leaving snoozed ones out', () => {
-    expect([...waitingByGroup(rows)]).toEqual([['shop', 1]]);
+  it('counts each group’s Sessions, and what waits on you outside its snoozed ones', () => {
+    expect([...groupCounts(rows)]).toEqual([['shop', { sessions: 2, waiting: 2 }]]);
   });
 
   it('shows the soonest message or check-back on the clock', () => {

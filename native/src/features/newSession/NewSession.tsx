@@ -62,12 +62,14 @@ export interface NewSessionProps {
   onCreated: (sessionId: string) => void;
   onFailed: (message: string) => void;
   onOpenRecent: (sessionId: string) => void;
+  /** The Session Group it starts in. */
+  groupId?: string;
   /** The unfolded Duo on its side: the same screen, with room for Recent Sessions in two columns. */
   duo?: boolean;
 }
 
 /** New's Session side: the message is the main thing, who and where sit above it, and the rest is behind Options. */
-export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, duo = false }: NewSessionProps) {
+export function NewSession({ newKey, machine, block, onRetry, busy, dictating, onDictating, page, setPage, onPickMachine, onCreated, onFailed, onOpenRecent, groupId, duo = false }: NewSessionProps) {
   const queryClient = useQueryClient();
   const send = useMachineCommand();
   const { profile } = machine;
@@ -113,7 +115,7 @@ export function NewSession({ newKey, machine, block, onRetry, busy, dictating, o
       const { text } = made;
       if (!to) throw new Error(`${machine.name} has no agent that can run a Session. Install one there, then try again.`);
       const result = await withAttempt(made, machine.key, attempt => createSession({
-        input: { ...sessionCreateInput({ to, startPinned: pinned, goal: made.goal, launch, profile: made.behavior, wslDistribution: wslDistribution || undefined }), ...model.input },
+        input: { ...sessionCreateInput({ to, startPinned: pinned, goal: made.goal, launch, profile: made.behavior, wslDistribution: wslDistribution || undefined }), ...model.input, ...(groupId && { groupId }) },
         name: made.name, defaultName, text, images: made.images, keepDraft: addToChatDraft,
         ...sessionRequests({ command: send, ...repeatable, profile, name: machine.name, attempt, before: sessions.data?.sessions.map(session => session.id), timeoutMs: CREATE_TIMEOUT_MS }),
       }));
