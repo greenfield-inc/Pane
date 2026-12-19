@@ -501,6 +501,17 @@ describe('chat tab manager', () => {
     await expect.poll(() => manager.receipt('p1', 'initial:p1')?.state).toBe('completed');
   });
 
+  it('lists the model and effort each agent offers from its newest tab, and nothing for an agent with none', async () => {
+    const { manager, store, directory } = harness();
+    expect(manager.agentChoices()).toEqual({});
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    await manager.configure('p1', 'model', 'fast');
+    // The scripted agent offers Default and Fast, and no effort.
+    expect(manager.agentChoices()).toEqual({ claude: { model: expect.objectContaining({ id: 'model', options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast' }] }) } });
+    expect(manager.agentChoices()).not.toHaveProperty('codex');
+  });
+
   it('stops a tab created with a setting its agent does not offer, with the opening message unsent (#1828)', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'opus-9' } });

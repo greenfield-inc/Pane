@@ -1,5 +1,5 @@
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
-import type { OrchestrationSessionCreateInput, OrchestrationSessionListResult } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionCreateInput, OrchestrationSessionListResult, SessionRuntimes } from '@shared/types/orchestrationSession';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import type { MachineCommand } from '@/daemon/machines';
@@ -56,6 +56,12 @@ export async function createSurely({ profile, name, input, attempt, before, send
         const made = await findMade(attempt.session);
         if (made) return made;
         attempt.id = newId();
+      }
+      // An older Pane drops a model and effort it doesn't know and starts on its defaults, so each try checks
+      // that the computer, which may have changed Pane since the picker read it, still takes them.
+      if (input.model !== undefined || input.effort !== undefined) {
+        const runtimes = await send<SessionRuntimes>(profile, 'orchestration-sessions:runtimes', [], unconfirmed, tryMs);
+        if (!runtimes?.chatChoices) throw new Error(`${name} now runs a Pane that can’t set the model or effort, so it would start on its defaults. Nothing was sent. Press Create again to start on the default model, or update Pane there.`);
       }
       attempt.session = { before: before && new Set(before) };
       return await send<CreatedSession>(profile, 'orchestration-sessions:create', [input, { chatTabs: true, chatAgents: true }], unconfirmed, tryMs, createId());

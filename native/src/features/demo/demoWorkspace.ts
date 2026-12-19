@@ -7,7 +7,7 @@ import type { RemotePwaAffordances, RemotePwaTerminalShortcut } from '@shared/ty
 import type { RunpanePaneCreateRequest, RunpanePaneCreateResult, RunpanePauseResult, RunpanePauseScope, RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
-import { DemoAutopilot, demoAutopilotItems } from './demoAutopilot';
+import { DEMO_CHAT_CONTROLS, DemoAutopilot, demoAutopilotItems } from './demoAutopilot';
 import { demoChanges, demoFileDiff, demoFileText, demoFolder, demoLogs, demoSearch } from './demoFiles';
 import { demoPageHtml } from './demoPages';
 import { demoSessionFiles } from './demoSessionFiles';
@@ -157,7 +157,10 @@ export class DemoWorkspace {
       }
       case 'orchestration-sessions:overview': return toJson(this.sessionOverview(this.session(first)));
       case 'orchestration-sessions:create': return toJson(this.createSession(first as Partial<OrchestrationSessionCreateInput>));
-      case 'orchestration-sessions:runtimes': return { distributions: [], promptAtLaunch: true };
+      case 'orchestration-sessions:runtimes': {
+        const [model, effort] = DEMO_CHAT_CONTROLS;
+        return toJson({ distributions: [], promptAtLaunch: true, chatTabs: true, chatChoices: { claude: { model, effort } } });
+      }
       case 'chat-tab:profiles': return toJson(demoProfiles());
       case 'orchestration-sessions:update': {
         const session = this.session(first);

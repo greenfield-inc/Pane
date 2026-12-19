@@ -1610,6 +1610,18 @@ starts the orchestrator in a terminal, `get` of a Session whose orchestrator is 
 chat tab fails with `CHAT_TAB_CLIENT_OUTDATED`, which says to update Pane on the
 phone, and `panels:list` leaves chat tabs out.
 
+`orchestration-sessions:create` takes `model` and `effort` for an agent on its
+own: the Session's chat sets them before its first message, as
+`runpane panels create --chat --model --effort` does. Create refuses them with
+a profile (`ERR_SESSION_CHOICES`; pick a variant, `plugin/profile:variant`,
+instead), including one the launch command or the computer's default launch
+command names, and for a Session that would start in a terminal. The Session
+keeps them until its chat is made, so a create cut short still starts on them.
+`orchestration-sessions:runtimes` answers `chatChoices`, each chat agent's Model
+and Effort as its newest chat tab there last showed them; an agent that hasn't
+run a chat has none. The phone's New Session lists them, and sends a model only
+to a computer that answers `chatChoices`, checked again before each try.
+
 `orchestration-sessions:list`, `:select` and `:reorder` take `{ summary: true }`
 as their last argument. The answer then leaves each Session's `activity` log and
 `profile` out, which are most of a record's size: on one machine with 123

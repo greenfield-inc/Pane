@@ -5,6 +5,7 @@ import type { AgentState } from './agentStatus';
 import type { PaneChatAgent } from './paneChat';
 import type { SessionPanelLayout, TerminalAgentReport, TerminalPausedMark, ToolPanel, ToolPanelType } from './panels';
 import type { ChatTabView } from './chatTab';
+import type { AgentChatConfigOption } from './agentChat';
 import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
 import type { SessionAgentProfile } from './agentFarmProfiles';
@@ -232,6 +233,8 @@ export interface OrchestrationSessionRecord {
    * so a tab created or repaired before launch still sends it. Dropped once sent.
    */
   openingPrompt?: string;
+  /** The model and effort a Session was created with, set by its first chat before its opening prompt (`OrchestrationSessionCreateInput.model`). */
+  openingChoices?: { agent: PaneChatAgent; model?: string; effort?: string };
   /** Snapshot of the behavior profile, independent of app defaults. */
   profile?: string;
   instructionMode?: SessionInstructionMode;
@@ -470,6 +473,18 @@ export interface SessionRuntimes {
   promptAtLaunch?: boolean;
   /** Chat tabs are on there, so a Session that can run in one opens in a chat. Absent from Pane before T-63. */
   chatTabs?: boolean;
+  /**
+   * The model and effort each chat agent offers, by agent id, as its newest chat tab there last showed
+   * them; an agent that has not run a chat has none. Present only where Session create takes `model`
+   * and `effort`.
+   */
+  chatChoices?: Partial<Record<string, SessionAgentChoices>>;
+}
+
+/** One agent's Model and Effort settings, as its chat's settings show them. */
+export interface SessionAgentChoices {
+  model?: AgentChatConfigOption;
+  effort?: AgentChatConfigOption;
 }
 
 export interface OrchestrationSessionCreateInput {
@@ -492,6 +507,13 @@ export interface OrchestrationSessionCreateInput {
    * profile's harness. Omitted: the agent on its own (`pane/<agent>`), or the launch command's profile.
    */
   agentProfile?: string;
+  /**
+   * The model and effort the Session's chat starts on, a choice's value or its shown name
+   * (`SessionRuntimes.chatChoices` lists them). Only for an agent on its own that opens in a chat:
+   * a profile brings its own.
+   */
+  model?: string;
+  effort?: string;
   /**
    * A native session id of `agent` to resume: the Session's agent tab resumes that conversation
    * when it first opens, instead of starting a new one. `runpane handoff` uses it to move a Session.

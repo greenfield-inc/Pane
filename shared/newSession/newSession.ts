@@ -101,9 +101,9 @@ export function sessionCreateInput({ to, startPinned, goal, launch, profile, ins
 /** How many recent Sessions New shows. */
 const RECENT_SESSIONS = 3;
 
-/** The last few Sessions. */
-export function recentSessions<Session extends { archived?: boolean; updatedAt: string }>(sessions: readonly Session[]): Session[] {
+/** The last few Sessions: `count`, else three. */
+export function recentSessions<Session extends { archived?: boolean; updatedAt: string }>(sessions: readonly Session[], count = RECENT_SESSIONS): Session[] {
   return sessions.filter(session => !session.archived)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, RECENT_SESSIONS);
+    .slice(0, count);
 }
