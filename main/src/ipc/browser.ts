@@ -6,7 +6,7 @@ import path from 'path';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import type { BrowserPageSize, BrowserPanelState, ToolPanel } from '../../../shared/types/panels';
 import type { DeviceDriver } from '../../../shared/types/devices';
-import { DEFAULT_BROWSER_SETTINGS, type BrowserLoginUse, type BrowserSettings } from '../../../shared/types/browser';
+import { DEFAULT_BROWSER_SETTINGS, type BrowserLoginUse, type BrowserSettings, type StoppedSignIn } from '../../../shared/types/browser';
 import { agentLabel } from '../../../shared/agents';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import { isRemotePaneCommand, paneCommandCaller, paneCommandSignal, teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
@@ -80,7 +80,7 @@ export interface BrowserHost {
   /** Where downloads an agent's call caused go: the Pane's scratch folder, deleted with the Pane. */
   agentDownloads(paneId: string): Promise<string>;
   /** Calls `listener` when a tab stops a sign-in that refuses to run inside apps (Google, AWS). */
-  onSignInRefused(listener: (panelId: string, signIn: { site: string; url: string }) => void): void;
+  onSignInRefused(listener: (panelId: string, signIn: StoppedSignIn) => void): void;
   /** Shows the download's notice in the tab ("Downloaded <name> · Show in folder"); `agent` names the agent whose call caused it. */
   showDownload(panelId: string, file: string, agent?: string): void;
   /** Shows "Claude filled bank/PIN on https://bank.example" in the tab. */
@@ -1286,7 +1286,7 @@ export function registerBrowserHandlers(services: BrowserServices, commandRegist
   /** Secrets agents filled, by tab, for other screens' notices. */
   const tabLogins = new Map<string, Array<BrowserLoginUse & { at: number }>>();
   /** The sign-in each tab stopped, until its page navigates, for other screens' line. */
-  const signIns = new Map<string, { site: string; url: string }>();
+  const signIns = new Map<string, StoppedSignIn>();
   host.onSignInRefused((tabId, signIn) => {
     signIns.set(tabId, signIn);
     // Hear the page's next navigation now, which ends the line, even before any screen views the tab.
