@@ -1,7 +1,7 @@
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type AppendMessage, type ThreadMessage } from '@assistant-ui/react-native';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
-import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { File } from 'expo-file-system';
 import { StyleSheet, View, type TextInput } from 'react-native';
 
@@ -365,6 +365,13 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** Scrolled up, out of reach of the newest message: Latest shows. */
   const [away, setAway] = useState(false);
   const toLatest = () => void list.current?.scrollToEnd({ animated: true });
+  // An agent that started again gives its messages new ids, and the list loses its place with them: a chat at its newest message stays there.
+  const run = snapshot.transcript?.generation;
+  /** The list has drawn and stands at its newest message; before that it finds its own place. */
+  const placed = useRef(false);
+  const stayAtLatest = () => { if (!away && !snapshot.hasNewer) void list.current?.scrollToEnd({ animated: false }); };
+  const onNewRun = useEffectEvent(() => { if (placed.current) stayAtLatest(); });
+  useEffect(() => onNewRun(), [run]);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     if (!live) return;
@@ -460,6 +467,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
             : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={ROW_HEIGHT} recycleItems={false}
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            onLoad={() => { placed.current = true; stayAtLatest(); }}
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
