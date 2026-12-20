@@ -27,8 +27,8 @@ function hostOfComputer(computer: RemoteComputer): SessionHost {
   const tailnet = computerTailnetName(computer);
   if (tailnet) return { kind: 'tailnet', machine: tailnet.machine };
   if (isLinkedComputer(computer)) return { kind: 'linked' };
-  if (isWatchedComputer(computer)) return { kind: 'paired', reason: `You can only watch ${computer.label}. Link it with full access to move its Sessions.` };
-  return { kind: 'paired', reason: `Link ${computer.label} in Settings › Remote Access › Computers to move its Sessions.` };
+  if (isWatchedComputer(computer)) return { kind: 'paired', reason: `You can only watch ${computer.label}.` };
+  return { kind: 'paired', reason: `Link ${computer.label} first, in Settings › Remote Access.` };
 }
 
 /** The host the window shows. */
@@ -46,7 +46,7 @@ export function sessionHostForMachine(config: Pick<RemoteDaemonConfig, 'client'>
   if (computer) return hostOfComputer(computer);
   return {
     kind: 'paired',
-    reason: 'This computer is no longer saved. Add it again in Settings › Remote Access › Computers.',
+    reason: 'This computer is no longer saved.',
   };
 }
 

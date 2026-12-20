@@ -3663,7 +3663,7 @@ test('Move to machine… is unavailable, with the reason, on a host paired with 
   await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
   const item = page.getByRole('menuitem', { name: 'Move to machine…' });
   await expect(item).toHaveAttribute('aria-disabled', 'true');
-  await expect(item).toHaveText('Move to machine…Link Studio in Settings › Remote Access › Computers to move its Sessions.');
+  await expect(item).toHaveText('Move to machine…Link Studio first, in Settings › Remote Access.');
   await item.click({ force: true });
   await expect(page.getByRole('dialog', { name: 'Move Session to another machine' })).toHaveCount(0);
 });

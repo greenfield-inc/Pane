@@ -62,8 +62,8 @@ describe('sessionHostFor', () => {
   });
 
   it('says what to do about a computer that is not linked, or only watched', () => {
-    expect(sessionHostFor(config('remote', [mini([codeRoute])]))).toEqual({ kind: 'paired', reason: 'Link Mini in Settings › Remote Access › Computers to move its Sessions.' });
-    expect(sessionHostFor(config('remote', [mini([{ ...relayRoute, token: 'pane_read_x' }])]))).toEqual({ kind: 'paired', reason: 'You can only watch Mini. Link it with full access to move its Sessions.' });
+    expect(sessionHostFor(config('remote', [mini([codeRoute])]))).toEqual({ kind: 'paired', reason: 'Link Mini first, in Settings › Remote Access.' });
+    expect(sessionHostFor(config('remote', [mini([{ ...relayRoute, token: 'pane_read_x' }])]))).toEqual({ kind: 'paired', reason: 'You can only watch Mini.' });
   });
 });
 
