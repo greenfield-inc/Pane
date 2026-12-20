@@ -9,6 +9,7 @@ import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
 import {
   FILE_VERSIONS_FEATURE,
+  LINKED_SESSION_MOVE_FEATURE,
   SESSION_MOVE_FEATURE,
   SESSION_MOVE_MANIFEST_VERSION,
   SESSION_MOVE_TARGET_CHANNELS,
@@ -88,10 +89,10 @@ const doctorSchema = boundary.object({ daemon: boundary.optional(boundary.object
 /** What Pane on the target says it can do. */
 const featuresOf = async (peer: MovePeer): Promise<string[]> => (await peer.invoke('runpane:doctor', [{}], doctorSchema, CALL_TIMEOUT_MS)).daemon?.features ?? [];
 
-export const moveRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, target: boundary.nonEmptyString });
+export const moveRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, target: boundary.nonEmptyString, computerId: boundary.optional(boundary.nonEmptyString) });
 export const statusRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, recheck: boundary.optional(boundary.boolean) });
 export const sessionRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString });
-export const fixRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, target: boundary.nonEmptyString, fix: sessionMoveFixSchema });
+export const fixRequestSchema = boundary.object({ sessionId: boundary.nonEmptyString, target: boundary.nonEmptyString, computerId: boundary.optional(boundary.nonEmptyString), fix: sessionMoveFixSchema });
 export type MoveRequest = ReturnType<typeof moveRequestSchema.decode>;
 export type StatusRequest = ReturnType<typeof statusRequestSchema.decode>;
 export type SessionRequest = ReturnType<typeof sessionRequestSchema.decode>;
@@ -111,6 +112,8 @@ interface MovedTab {
 
 interface SourceJob {
   progress: SessionMoveProgress;
+  /** The target's id among this host's saved computers, when the move goes over its saved routes. */
+  computerId?: string;
   peer: MovePeer;
   record: OrchestrationSessionRecord;
   paneIds: string[];
@@ -361,17 +364,17 @@ export class MoveCoordinator {
 
   // ── Preflight ──────────────────────────────────────────────────────────
 
-  async check({ sessionId, target }: MoveRequest): Promise<SessionMovePreflight> {
+  async check({ sessionId, target, computerId }: MoveRequest): Promise<SessionMovePreflight> {
     const record = await this.manager().get({ sessionId });
     if (record.archived || record.move) {
       throw new PaneError('ERR_MOVE_SESSION_STATE', `Session “${record.name}” is ${record.archived ? 'archived' : record.move?.state ?? 'busy'}, so it can't move.`, record.archived ? 'Restore it first.' : 'Wait for the current move to finish.');
     }
-    const peer = resolvePeer(target, this.services.configManager);
+    const peer = resolvePeer(target, this.services.configManager, computerId);
     const checks: SessionMoveCheck[] = [];
     // An older Pane on the target says so before anything else is asked of it.
     try {
       const features = await featuresOf(peer);
-      if (!features.includes(SESSION_MOVE_FEATURE)) {
+      if (!features.includes(computerId ? LINKED_SESSION_MOVE_FEATURE : SESSION_MOVE_FEATURE)) {
         return { target, ready: false, checks: [{ id: 'version', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old to receive a whole Session. Update it there, then check again.` }], paneCount: 0, tabCount: 0, bytes: 0 };
       }
       const db = new FileVersions(() => databaseService.getDb());
@@ -423,19 +426,19 @@ export class MoveCoordinator {
     return bytes;
   }
 
-  async fix({ sessionId, target, fix }: FixRequest): Promise<SessionMovePreflight> {
-    const peer = resolvePeer(target, this.services.configManager);
+  async fix({ sessionId, target, computerId, fix }: FixRequest): Promise<SessionMovePreflight> {
+    const peer = resolvePeer(target, this.services.configManager, computerId);
     // Setup-heavy: a clone can take minutes.
     await peer.invoke(SESSION_MOVE_TARGET_CHANNELS.fix, [{ fix }], boundary.json, 10 * 60_000);
-    return this.check({ sessionId, target });
+    return this.check({ sessionId, target, computerId });
   }
 
   // ── The move ───────────────────────────────────────────────────────────
 
-  async start({ sessionId, target }: MoveRequest): Promise<SessionMoveProgress> {
+  async start({ sessionId, target, computerId }: MoveRequest): Promise<SessionMoveProgress> {
     const existing = this.jobs.get(sessionId);
     if (existing && !['done', 'failed', 'cancelled'].includes(existing.progress.phase)) return { ...existing.progress };
-    const preflight = await this.check({ sessionId, target });
+    const preflight = await this.check({ sessionId, target, computerId });
     if (!preflight.ready) {
       const block = preflight.checks.find(check => check.level === 'block');
       // Open approvals and waiting messages are this Session's, not the target's.
@@ -450,7 +453,7 @@ export class MoveCoordinator {
     const moveId = randomUUID();
     const tabs = this.tabsOf(record);
     const job: SourceJob = {
-      record, peer: resolvePeer(target, this.services.configManager), paneIds: [record.internalSessionId, ...this.memberPaneIds(record)], tabs,
+      record, computerId, peer: resolvePeer(target, this.services.configManager, computerId), paneIds: [record.internalSessionId, ...this.memberPaneIds(record)], tabs,
       stopNow: false, cancelled: false, scripts: [], snapshotRefs: [], heldApprovals: [], approvalsStayed: [], outDir: path.join(getAppDirectory(), 'moves-out', moveId), lastHeard: Date.now(),
       progress: {
         moveId, sessionId, sessionName: record.name, target, phase: 'waiting', waiting: [], stoppedTabs: 0, totalTabs: tabs.length,
@@ -486,7 +489,7 @@ export class MoveCoordinator {
       running: tab.running || tab.kind === 'chat' || !!readTabFields(toJsonObject(tab.panel.state.customState ?? {})).agentId,
     }));
     const job: SourceJob = {
-      record, peer: resolvePeer(record.move.machine, this.services.configManager), paneIds: [record.internalSessionId, ...this.memberPaneIds(record)],
+      record, computerId: record.move.computerId, peer: resolvePeer(record.move.machine, this.services.configManager, record.move.computerId), paneIds: [record.internalSessionId, ...this.memberPaneIds(record)],
       tabs, stopNow: false, cancelled: false, scripts: [], snapshotRefs: [], heldApprovals: [], approvalsStayed: [], outDir: path.join(getAppDirectory(), 'moves-out', record.move.moveId), lastHeard: Date.now(),
       progress: {
         moveId: record.move.moveId, sessionId, sessionName: record.name, target: record.move.machine, phase: 'confirming', waiting: [], stoppedTabs: tabs.length, totalTabs: tabs.length,
@@ -598,7 +601,7 @@ export class MoveCoordinator {
     this.setStep(job, 'build', 'done');
 
     // The freeze: from here the source never restarts by itself.
-    await this.manager().setMoveMark(job.record.id, { state: 'moving', machine: job.progress.target, moveId: job.progress.moveId, at: new Date().toISOString() }, `Moving to ${job.progress.target}.`);
+    await this.manager().setMoveMark(job.record.id, { state: 'moving', machine: job.progress.target, computerId: job.computerId, moveId: job.progress.moveId, at: new Date().toISOString() }, `Moving to ${job.progress.target}.`);
     this.touch(job, { frozen: true });
     this.setStep(job, 'start', 'running');
     await this.callTarget(job, SESSION_MOVE_TARGET_CHANNELS.start).catch(() => undefined);
@@ -693,7 +696,7 @@ export class MoveCoordinator {
   /** Archives the moved Panes here; returns what stayed behind instead, for the summary. */
   private async retire(job: SourceJob): Promise<string[]> {
     const manager = this.manager();
-    await manager.setMoveMark(job.record.id, { state: 'moved', machine: job.progress.target, moveId: job.progress.moveId, at: new Date().toISOString() }, `Moved to ${job.progress.target}.`);
+    await manager.setMoveMark(job.record.id, { state: 'moved', machine: job.progress.target, computerId: job.computerId, moveId: job.progress.moveId, at: new Date().toISOString() }, `Moved to ${job.progress.target}.`);
     // Archiving removes the worktrees; the snapshot refs stay in each repository for Restore, and
     // ignored files (which never travel) are kept beside them.
     const kept: string[] = [];

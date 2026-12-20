@@ -12,7 +12,7 @@ import { RunpaneError } from './errors';
 // Machine writes go through one request each; larger files go in parts joined on the destination.
 import { divergedCopy, WRITE_CHUNK_BYTES, type FileDigest } from './checkedCopy';
 import { RUNPANE_CONTRACT } from './generated/contract';
-import { readTailnet, resolveMachine, workspaceTarget, type TailnetMachine } from './workspace';
+import { readMachines, readTailnet, resolveMachine, workspaceTarget, type TailnetMachine } from './workspace';
 import { agentModelArgs, agentTerminalCommand } from './agents';
 
 /**
@@ -47,7 +47,7 @@ const THIS_MACHINE = /\b(this machine|this computer|here|locally|local|localhost
 const REPORT_TIMEOUT_MS = 180_000;
 
 export interface HandoffDestination {
-  /** A Tailscale machine name, or null for this machine. */
+  /** A machine's name, or null for this machine. */
   machine: string | null;
   agent: RunpaneAgent;
   model?: string;
@@ -940,8 +940,8 @@ interface HandoffResult {
 
 export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   const cwd = process.cwd();
-  const tailnet = await readTailnet();
-  const self = tailnet.ok ? tailnet.self.name : (process.env.HOSTNAME ?? 'this-machine');
+  let tailnet = await readTailnet();
+  let self = tailnet.ok ? tailnet.self.name : (process.env.HOSTNAME ?? 'this-machine');
   // Which tab the receiver reports back to; planCarry may correct PANE_PANEL_ID.
   let senderPanel: string | null | undefined;
   const origin = (state: GitState | null): NoteOrigin => ({
@@ -965,10 +965,24 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   if (!text && !parsed.handoffMachine && !parsed.agent) {
     throw new Error('runpane handoff needs a destination, for example: runpane handoff "claude opus on parsas-macbook-pro" --note-file ~/handoff.md. Start the note with: runpane handoff --template > ~/handoff.md');
   }
-  const machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
-  const destination = parseDestination(text, machines, {
+  let machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
+  const readDestination = (): HandoffDestination => parseDestination(text, machines, {
     machine: parsed.handoffMachine, agent: parsed.agent, model: parsed.handoffModel, effort: parsed.handoffEffort,
   });
+  let found: HandoffDestination | undefined;
+  try {
+    found = readDestination();
+  } catch (error) {
+    if (!(error instanceof RunpaneError) || error.code !== 'ERR_WORKSPACE_MACHINE_UNKNOWN') throw error;
+  }
+  // Tailscale doesn't reach it: a computer linked in Pane is reached over its saved routes.
+  if (!found || machines.some((machine) => machine.name === found?.machine && !machine.online)) {
+    tailnet = await readMachines(parsed.paneDir);
+    if (tailnet.ok) self = tailnet.self.name;
+    machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
+    found = readDestination();
+  }
+  const destination = found;
   if (destination.wsl) throw new Error('Handoff to a WSL receiver is not supported yet. Choose a native destination without wsl; nothing was committed or sent.');
   // OpenCode receives a handoff only to continue an OpenCode session; a fresh OpenCode agent
   // with only the note is not supported. Decide that before touching git or the destination.

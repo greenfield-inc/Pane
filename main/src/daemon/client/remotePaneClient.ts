@@ -1001,7 +1001,9 @@ export class RemotePaneClient {
         // more on its own connection. Not when this client closed the connection itself, on leaving the host.
         sharesConnection ? { options: this.buildRequestOptions(endpoint, request), allowed: () => !this.closedByClient } : undefined,
       );
-      if (response.statusCode === 401 || response.statusCode === 403) {
+      // A host that keeps one command from this device still accepts its sign-in: only that call fails.
+      const commandRefused = response.statusCode === 403 && response.body.includes('"ERR_WORKSPACE_ONLY_COMMAND"');
+      if ((response.statusCode === 401 || response.statusCode === 403) && !commandRefused) {
         // A linked computer that replaced its tokens: once with this computer's own.
         if (!renewed && (this.currentProfile.token !== sentWith || await this.renewLinkToken())) return this.invokeRequest(channel, args, signal, requestId, true);
         this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveBlockedReason, moveTargets, moveToHostPrompt, sessionHostFor, sessionHostForMachine } from './moveSessionToHost';
+import { moveBlockedReason, moveTargets, moveToHostPrompt, sessionHostFor, sessionHostForMachine, withLinkedComputers } from './moveSessionToHost';
 import type { TailnetMachine, TailnetMachineList } from '../../../shared/types/workspaceAccess';
 import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import type { ComputerRoute, RemoteComputer } from '../../../shared/types/remoteComputers';
@@ -40,6 +40,7 @@ const relayRoute: ComputerRoute = {
   id: 'relay:https://mini.runpane.net', kind: 'relay', source: 'link', baseUrl: 'https://mini.runpane.net', token: 'synthetic',
   relay: { computerId: 'mini', fingerprint: 'f' },
 };
+const codeRoute: ComputerRoute = { id: 'public:https://mini.example', kind: 'public', source: 'manual', baseUrl: 'https://mini.example', token: 'code' };
 const mini = (routes: ComputerRoute[]): RemoteComputer => ({ id: 'mini', label: 'Mini', routes });
 
 describe('sessionHostFor', () => {
@@ -56,10 +57,13 @@ describe('sessionHostFor', () => {
       .toEqual({ kind: 'tailnet', machine: 'tylers-mac-mini' });
   });
 
-  it('cannot be placed for a computer without a Tailscale route, and says why', () => {
-    const host = sessionHostFor(config('remote', [mini([relayRoute])]));
-    expect(host.kind).toBe('paired');
-    expect(host.kind === 'paired' && host.reason).toMatch(/no Tailscale route.*Tailscale/);
+  it('is a linked computer without a Tailscale route, which moves its own Sessions', () => {
+    expect(sessionHostFor(config('remote', [mini([relayRoute])]))).toEqual({ kind: 'linked' });
+  });
+
+  it('says what to do about a computer that is not linked, or only watched', () => {
+    expect(sessionHostFor(config('remote', [mini([codeRoute])]))).toEqual({ kind: 'paired', reason: 'Link Mini in Settings › Remote Access › Computers to move its Sessions.' });
+    expect(sessionHostFor(config('remote', [mini([{ ...relayRoute, token: 'pane_read_x' }])]))).toEqual({ kind: 'paired', reason: 'You can only watch Mini. Link it with full access to move its Sessions.' });
   });
 });
 
@@ -77,11 +81,11 @@ describe('sessionHostForMachine', () => {
       .toEqual({ kind: 'tailnet', machine: 'tylers-mac-mini' });
   });
 
-  it('cannot be placed for a computer without Tailscale or no longer saved, and says why', () => {
-    const paired = sessionHostForMachine(config([mini([relayRoute])]), 'mini');
-    expect(paired.kind === 'paired' && paired.reason).toMatch(/^Mini has no Tailscale route/);
+  it('cannot be placed for a computer that is not linked or no longer saved, and says why', () => {
+    const paired = sessionHostForMachine(config([mini([codeRoute])]), 'mini');
+    expect(paired.kind === 'paired' && paired.reason).toMatch(/^Link Mini/);
     const gone = sessionHostForMachine(config([]), 'mini');
-    expect(gone.kind === 'paired' && gone.reason).toMatch(/no longer has this machine saved/);
+    expect(gone.kind === 'paired' && gone.reason).toMatch(/no longer saved/);
   });
 });
 
@@ -97,7 +101,7 @@ describe('moveBlockedReason', () => {
 
   it('says a machine that is not connected cannot be asked, and how to get it back', () => {
     expect(moveBlockedReason({ kind: 'tailnet', machine: 'travel-laptop' }, { name: 'travel-laptop', status: 'offline' }))
-      .toBe('travel-laptop is offline, so its Session\'s agent can\'t be asked to hand off. Use Retry on travel-laptop, then try again once it is back.');
+      .toBe('travel-laptop is offline.');
     expect(moveBlockedReason({ kind: 'tailnet', machine: 'build-box' }, { name: 'build-box', status: 'connecting' }))
       .toMatch(/^build-box is still connecting/);
   });
@@ -172,5 +176,35 @@ describe('moveTargets', () => {
   it('passes on why Tailscale cannot list machines', () => {
     expect(moveTargets({ machines: { ok: false, reason: 'Tailscale is signed out', fix: 'Sign in to Tailscale.' }, sessionHost: { kind: 'local' } }))
       .toEqual({ ok: false, reason: 'Tailscale is signed out', fix: 'Sign in to Tailscale.' });
+  });
+});
+
+describe('withLinkedComputers', () => {
+  const studio = { id: 'relay-1', name: 'Studio Mac' };
+  const targets = (...machines: TailnetMachine[]) => moveTargets({ machines: list(...machines), sessionHost: { kind: 'local' } });
+
+  it('changes nothing when no computer is linked', () => {
+    const missing = { ok: false as const, reason: 'Tailscale is not installed', fix: 'Install it.' };
+    expect(withLinkedComputers(missing, [])).toBe(missing);
+  });
+
+  it('lists linked computers without Tailscale, the watched ones disabled', () => {
+    expect(withLinkedComputers({ ok: false, reason: 'Tailscale is not installed', fix: '' }, [studio, { id: 'relay-2', name: 'Sam', readOnly: true }])).toEqual({
+      ok: true, noneReachable: false, targets: [
+        { name: 'Studio Mac', computerId: 'relay-1', available: true },
+        { name: 'Sam', computerId: 'relay-2', available: false, reason: 'You can only watch it' },
+      ],
+    });
+  });
+
+  it('keeps a machine Tailscale reaches as it is, and uses the link for one it does not', () => {
+    expect(withLinkedComputers(targets(machine('studio-mac')), [studio])).toEqual(targets(machine('studio-mac')));
+    const replaced = withLinkedComputers(targets(machine('studio-mac', { state: 'offline' })), [studio]);
+    expect(replaced.ok && replaced.targets).toEqual([{ name: 'Studio Mac', computerId: 'relay-1', available: true }]);
+  });
+
+  it('never takes a teammate\'s machine of the same name for the linked computer', () => {
+    const result = withLinkedComputers(targets(machine('studio-mac', { mine: false, ownerLogin: 'sam@github' })), [studio]);
+    expect(result.ok && result.targets.map(target => [target.owner, target.computerId])).toEqual([['sam@github', undefined], [undefined, 'relay-1']]);
   });
 });

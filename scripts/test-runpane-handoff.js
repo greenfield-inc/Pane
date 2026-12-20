@@ -536,7 +536,8 @@ function sessionSender(t, options = {}) {
   fs.writeFileSync(preload, `const fs=require('node:fs');const path=require('node:path');const cp=require('node:child_process');const {decodeBoundary}=require(${JSON.stringify(path.join(dist, 'boundaryDecoder.js'))});
 const log=(entry)=>fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(entry)+'\\n');
 const carry=${JSON.stringify(Boolean(options.carry))};const home=${JSON.stringify(remoteHome)};const windows=process.platform==='win32';let resumed;
-{const tailnet=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:[${JSON.stringify(machineOf('tylers-mac-mini'))}]});const workspace=require(${JSON.stringify(path.join(dist, 'workspace.js'))});workspace.readTailnet=tailnet;workspace.requireTailnet=tailnet;}
+{const tailnet=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:[${JSON.stringify(machineOf('tylers-mac-mini'))}]});const workspace=require(${JSON.stringify(path.join(dist, 'workspace.js'))});workspace.readTailnet=tailnet;workspace.requireTailnet=tailnet;
+ const linked=${JSON.stringify(options.linked ?? null)};if(linked){if(linked.tailnet)workspace.readTailnet=async()=>linked.tailnet;workspace.readMachines=async()=>({ok:true,self:${JSON.stringify(machineOf('tylers-macbook', true))},machines:linked.machines});}}
 const client=require(${JSON.stringify(path.join(dist, 'daemonClient.js'))});
 client.invokeDaemon=async(channel,args,schema)=>{log({local:true,channel,args});
  if(channel==='runpane:sessions:get'&&args[0].sessionId===${JSON.stringify(source.id)})return decodeBoundary({ok:true,session:${JSON.stringify(source)}},schema);
@@ -584,6 +585,21 @@ test('a handoff from a Session folder creates a Session on the target with the s
   assert.equal(output.git, undefined);
   assert.equal(remote.some(c => c.channel === 'runpane:panes:create' || c.channel === 'runpane:repos:list'), false);
 });
+
+const studioRoute = { kind: 'relay', baseUrl: 'https://studio.relay.invalid', token: 'link-token', fingerprint: 'key' };
+const studioMac = { name: 'studio-mac', dnsName: 'studio.relay.invalid', os: 'macOS', online: true, ips: [], self: false, owner: 'you', mine: true, routes: [studioRoute], aliases: ['studio-mac'] };
+for (const [when, tailnet] of [
+  ['with no Tailscale', { ok: false, reason: 'Tailscale is not installed', fix: 'Install it.' }],
+  ['that is offline on Tailscale', { ok: true, self: { ...studioMac, name: 'tylers-macbook', self: true, aliases: [] }, machines: [{ ...studioMac, online: false, routes: undefined }] }],
+]) {
+  test(`a Session handoff reaches a computer linked in Pane ${when}`, (t) => {
+    const s = sessionSender(t, { linked: { tailnet, machines: [studioMac] } });
+    const result = s.run('claude on studio-mac');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).session, { id: 'received-session', name: 'Pane Fixes', machine: 'studio-mac' });
+    assert.ok(s.calls().some(c => c.target === 'studio-mac' && c.channel === 'runpane:sessions:create'));
+  });
+}
 
 test('a Session handoff numbers the name when the target already has a Session called that', (t) => {
   const s = sessionSender(t, { existing: ['Pane Fixes', 'pane fixes 2'] });
