@@ -221,6 +221,20 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             onSave={(value) => persistence.saveConfig('session-groups', { sessionGroupsEnabled: value })}
           />
         </SettingRow>
+        {platform === 'darwin' && (
+          <SettingRow
+            settingId="remote-screen"
+            label="Use this Mac from your phone (experimental)"
+            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use."
+            saveState={persistence.saveStates['remote-screen']}
+          >
+            <ImmediateToggle
+              label="Use this Mac from your phone"
+              value={config.remoteScreenEnabled === true}
+              onSave={(value) => persistence.saveConfig('remote-screen', { remoteScreenEnabled: value })}
+            />
+          </SettingRow>
+        )}
         <SettingRow
           settingId="auto-continue"
           label="Auto-continue Sessions"

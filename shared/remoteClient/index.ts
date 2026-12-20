@@ -32,6 +32,7 @@ export {
   linkWithSavedRelayComputers,
   parseRelayPairingLink,
   relayAsleepSince,
+  relayStatus,
   relayComputerAddress,
   relayComputerOf,
   relayKeyMatchesId,

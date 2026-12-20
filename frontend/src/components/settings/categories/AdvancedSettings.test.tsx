@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, '\'').replace(/\s+/g, ' ');
 
-function render(config: AppConfig): string {
+function render(config: AppConfig, platform = 'darwin'): string {
   const persistence: SettingsPersistence = {
     config,
     isLoading: false,
@@ -21,7 +21,7 @@ function render(config: AppConfig): string {
     preferencesLoading: false,
     savePreference: () => Promise.resolve(true),
   };
-  return text(renderToStaticMarkup(<AdvancedSettings persistence={persistence} platform="darwin" onDirtyChange={() => undefined} />));
+  return text(renderToStaticMarkup(<AdvancedSettings persistence={persistence} platform={platform} onDirtyChange={() => undefined} />));
 }
 
 describe('the Profiles switch', () => {
@@ -29,5 +29,15 @@ describe('the Profiles switch', () => {
   it('tells you an open login Bash or Git Bash terminal needs hash -r or a new terminal', () => {
     const page = render({ sessionProfilesEnabled: false });
     expect(page).toContain('in a login Bash or Git Bash terminal that already ran agent-farm, run hash -r or open a new terminal');
+  });
+});
+
+describe('the remote screen switch', () => {
+  it('is offered on a Mac, off until turned on', () => {
+    expect(render({})).toContain('Use this Mac from your phone (experimental)');
+  });
+
+  it('is not offered on other systems', () => {
+    expect(render({}, 'win32')).not.toContain('Use this Mac from your phone');
   });
 });

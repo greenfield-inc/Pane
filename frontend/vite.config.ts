@@ -49,7 +49,7 @@ export default defineConfig(({ command }) => ({
       order: 'post',
       handler(html, ctx) {
         // The main window and the floating Notify windows share the preload and its IPC.
-        if (!ctx.filename.endsWith('index.html') && !ctx.filename.endsWith('notify.html')) return html;
+        if (!ctx.filename.endsWith('index.html') && !ctx.filename.endsWith('notify.html') && !ctx.filename.endsWith('screen.html')) return html;
         const policy = rendererCsp(html, command === 'serve');
         return html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`);
       },
@@ -91,6 +91,7 @@ export default defineConfig(({ command }) => ({
         main: resolve(import.meta.dirname, 'index.html'),
         remote: resolve(import.meta.dirname, 'remote.html'),
         notify: resolve(import.meta.dirname, 'notify.html'),
+        screen: resolve(import.meta.dirname, 'screen.html'),
       },
     },
   }

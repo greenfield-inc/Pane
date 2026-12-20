@@ -206,6 +206,8 @@ export interface AppConfig {
   notesEnabled?: boolean;
   // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
   sessionGroupsEnabled?: boolean;
+  // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
+  remoteScreenEnabled?: boolean;
   // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.
@@ -339,6 +341,8 @@ export interface UpdateConfigRequest {
   notesEnabled?: boolean;
   // Experimental: Session Groups' tiles, pages and drag (off by default, D-673). Stored groups stay when it is off.
   sessionGroupsEnabled?: boolean;
+  // Experimental, Mac only: a phone linked with Full access may show and use this Mac's screen (off by default, D-758).
+  remoteScreenEnabled?: boolean;
   // To-dos is removed (docs/TODOS.md), so this turns nothing on. Kept as saved, so an older Pane opens as it was left.
   todosEnabled?: boolean;
   // Experimental: Auto-continue Sessions (docs/SESSIONS.md#auto-continue): Pane starts an orchestrator's next turn. Absent follows AUTO_CONTINUE_DEFAULT.

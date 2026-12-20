@@ -208,6 +208,7 @@ export class ConfigManager extends EventEmitter {
       autopilotEnabled: false,
       notesEnabled: false,
       sessionGroupsEnabled: false,
+      remoteScreenEnabled: false,
       todosEnabled: false,
       // Startup turns it on (PROFILES_TURNED_ON); off here, so a config.json Pane can't read leaves it off.
       sessionProfilesEnabled: false,
