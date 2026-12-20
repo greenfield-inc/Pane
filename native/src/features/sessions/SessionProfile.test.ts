@@ -11,10 +11,9 @@ const computer = vi.hoisted(() => ({
   asked: new Set<string>(),
   activity: undefined as object[] | undefined,
   controls: undefined as object[] | undefined,
-  fontScale: 1,
 }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
-vi.mock('react-native', () => ({ View: 'View', Pressable: 'Pressable', StyleSheet: { create: <T>(styles: T) => styles }, useWindowDimensions: () => ({ width: 402, height: 874, fontScale: computer.fontScale }) }));
+vi.mock('react-native', () => ({ View: 'View', Pressable: 'Pressable', StyleSheet: { create: <T>(styles: T) => styles }, useWindowDimensions: () => ({ width: 402, height: 874 }) }));
 vi.mock('expo-haptics', () => ({ impactAsync: () => Promise.resolve(), ImpactFeedbackStyle: {} }));
 vi.mock('@/daemon', () => ({
   useDaemon: () => ({ client: {}, profile: { id: 'h', label: 'studio-mac' } }),
@@ -29,6 +28,7 @@ vi.mock('@/ui', () => ({ Text: 'Text', pressedOpacity: () => 1 }));
 vi.mock('../chatTab/useChatTab', () => ({ chatTabViewerFor: () => ({ viewer: { subscribe: () => () => undefined, snapshot: () => ({ transcript: computer.read ? {} : undefined, view: { controls: computer.controls } }) } }) }));
 vi.mock('../home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
 vi.mock('../layout/FloatingCard', () => ({ FloatingCard: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null) }));
+vi.mock('../newSession/NewParts', () => ({ useLargeText: () => false }));
 vi.mock('../newSession/ProfileAvatar', () => ({ ProfileAvatar: 'ProfileAvatar' }));
 vi.mock('./hooks', () => ({ useSessionActivity: () => ({ data: computer.activity }) }));
 const { ProfileButton, ProfileCard, useSessionFace } = await import('./SessionProfile');

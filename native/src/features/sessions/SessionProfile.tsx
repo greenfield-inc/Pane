@@ -16,6 +16,7 @@ import { chatTabViewerFor } from '../chatTab/useChatTab';
 import { WorkingRing } from '../home/SessionRows';
 import { FloatingCard, type CardPlace } from '../layout/FloatingCard';
 import { FLOAT_SIZE } from '../layout/floating';
+import { useLargeText } from '../newSession/NewParts';
 import { ProfileAvatar } from '../newSession/ProfileAvatar';
 import { PICTURES_READ, profilePicture, type ProfilePictures } from '../newSession/profilePictures';
 import { useSessionActivity } from './hooks';
@@ -82,18 +83,19 @@ const Avatar = ({ face, size }: { face: SessionFace; size: number }) => <Profile
 /** The card a hold opens beside the button: who the Session is with. It stays until a tap elsewhere; nothing on it can be pressed. */
 export function ProfileCard({ visible, onClose, place, ...about }: AboutProps & { visible: boolean; onClose: () => void; place: CardPlace }) {
   const window = useWindowDimensions();
-  const side = place.left ?? place.right ?? 0;
+  const room = window.width - (place.left ?? place.right ?? 0) - CARD_MARGIN;
+  const large = useLargeText();
   return (
-    <FloatingCard visible={visible} place={place} width={Math.min(CARD_WIDTH, window.width - side - CARD_MARGIN)} onClose={onClose} testID="session-profile-card">
+    <FloatingCard visible={visible} place={place} width={large ? Math.min(LARGE_CARD_WIDTH, room) : Math.min(CARD_WIDTH, room)} onClose={onClose} testID="session-profile-card">
       <About {...about} />
     </FloatingCard>
   );
 }
 
 const CARD_WIDTH = 300;
+/** With large text, where the picture stands over the name and each fact's name over the fact. */
+const LARGE_CARD_WIDTH = 420;
 const CARD_MARGIN = 12;
-/** Past this text size a fact's name stands over it. */
-const STACKS_AT = 1.3;
 
 interface AboutProps {
   face: SessionFace;
@@ -104,14 +106,13 @@ interface AboutProps {
 
 function About({ face, session, chat }: AboutProps) {
   const theme = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const large = useLargeText();
   const { client, profile } = useDaemon();
   const activity = useSessionActivity().data;
   const working = activity?.some(entry => entry.sessionId === session.id && entry.state === 'working');
   // What the phone last heard from the chat, if it has been open: reading it here would start a chat that isn't on screen.
   const controls = chat?.type === 'chat' ? chatTabViewerFor(profile.id, chat.id, client).viewer.snapshot().view?.controls : undefined;
   const { model, effort } = triggerLabels(arrangeComposerControls(controls ?? []));
-  const stacked = theme.uiScale * fontScale > STACKS_AT;
   const facts = [
     { name: 'Session', value: session.name },
     { name: 'Agent', value: [agentLabel(session.agent), model, effort].filter(Boolean).join(' · ') },
@@ -119,10 +120,10 @@ function About({ face, session, chat }: AboutProps) {
   ].filter(fact => fact.value);
   return (
     <View style={styles.card}>
-      <View style={styles.head}>
+      <View style={large ? styles.stackedHead : styles.head}>
         <Avatar face={face} size={64} />
-        <View style={styles.words}>
-          <Text variant="headline" accessibilityRole="header" numberOfLines={2} style={styles.name}>{face.name}</Text>
+        <View style={large ? null : styles.words}>
+          <Text variant="headline" accessibilityRole="header" numberOfLines={large ? undefined : 2} style={styles.name}>{face.name}</Text>
           {activity ? (
             <View style={styles.state}>
               {working ? <WorkingRing size={11} /> : null}
@@ -135,9 +136,9 @@ function About({ face, session, chat }: AboutProps) {
       <View style={[styles.rule, { backgroundColor: theme.colors.border }]} />
       <View style={styles.facts}>
         {facts.map(fact => (
-          <View key={fact.name} accessible accessibilityLabel={`${fact.name}, ${fact.value}`} style={stacked ? null : styles.fact}>
-            <Text variant="rowDetail" tone="muted" style={stacked ? null : styles.factName}>{fact.name}</Text>
-            <Text variant="rowDetail" style={stacked ? null : styles.factValue}>{fact.value}</Text>
+          <View key={fact.name} accessible accessibilityLabel={`${fact.name}, ${fact.value}`} style={large ? null : styles.fact}>
+            <Text variant="rowDetail" tone="muted" style={large ? null : styles.factName}>{fact.name}</Text>
+            <Text variant="rowDetail" style={large ? null : styles.factValue}>{fact.value}</Text>
           </View>
         ))}
       </View>
@@ -150,6 +151,7 @@ const styles = StyleSheet.create({
   raised: { shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
   card: { padding: 15 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  stackedHead: { gap: 8 },
   words: { flex: 1, minWidth: 0, gap: 1 },
   name: { lineHeight: 22 },
   state: { flexDirection: 'row', alignItems: 'center', gap: 6 },

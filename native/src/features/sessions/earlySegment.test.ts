@@ -42,6 +42,7 @@ vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ t
 vi.mock('@legendapp/list/react-native', () => ({ LegendList: () => null }));
 vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve(), impactAsync: () => Promise.resolve(), ImpactFeedbackStyle: {} }));
 vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: () => null }));
+vi.mock('@/features/newSession/NewParts', () => ({ useLargeText: () => false }));
 vi.mock('@/features/newSession/ProfileAvatar', () => ({ ProfileAvatar: () => null }));
 vi.mock('@/features/chatTab/useChatTab', () => ({ chatTabViewerFor: () => ({ viewer: { subscribe: () => () => undefined, snapshot: () => ({}) } }) }));
 vi.mock('expo-router', () => ({
