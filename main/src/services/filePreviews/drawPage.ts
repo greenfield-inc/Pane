@@ -2,7 +2,7 @@ import { nativeImage, session, WebContentsView, type Event, type NativeImage, ty
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import { NOTIFY_SUMMARY_CSP } from '../../../../shared/types/notify';
 import { attachDebugger } from '../debuggerLifetime';
-import { isTurned } from '../pageAssets/imageSize';
+import { isTurned } from '../../../../shared/utils/imageSize';
 import { isThumbnailOf, systemThumbnail, withTimeout } from '../pageAssets/resize';
 
 /** A preview's pixels: the phone's Files grid tile (171 × 128 points) at 3x. */

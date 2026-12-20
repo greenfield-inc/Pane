@@ -2,7 +2,7 @@ import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
-import { imageSize, isTurned } from './imageSize';
+import { imageSize, isTurned } from '../../../../shared/utils/imageSize';
 
 /**
  * How long the system thumbnailer may take before the image is decoded here instead: short, so

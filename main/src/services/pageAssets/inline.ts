@@ -7,7 +7,7 @@ import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../../shared/types/notify';
 import { ORIGINAL_IMAGE_ATTRIBUTE } from '../../../../shared/types/approvalPage';
 import { conditionWrap, cssReferences } from './css';
 import { attributeText, htmlParts, MAX_HTML_TAGS, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from '../../../../shared/utils/html';
-import { imageSize } from './imageSize';
+import { imageSize } from '../../../../shared/utils/imageSize';
 import { nativeImageResizer, withTimeout, type ImageResizer } from './resize';
 import { inside, probe, readInside, type Probe, type ReadHooks } from './safeRead';
 

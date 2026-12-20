@@ -1,4 +1,4 @@
-import { memo, useContext, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
+import { memo, useContext, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { ChatBlocksContext, type ChatPhoto } from './chatRendering';
 import { AlertCircle, Brain, ChevronDown, ChevronRight, Circle, CircleCheck, Eye, LoaderCircle, Pencil, Smartphone, Terminal, Wrench, XCircle } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -6,9 +6,9 @@ import type { ChatRendering } from './chatRendering';
 import { markdownBlocks } from './markdownBlocks';
 import remarkGfm from 'remark-gfm';
 import { describeChatContent } from '../../../../shared/agentChatPresentation';
-import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import type { AgentChatMessage } from '../../../../shared/types/agentChat';
-import { imageOf, messageTime, planEntryKeys, stoppedText, turnDisplay, type WorkerNote, type ChatStep, type ChatTurn, type PlanEntry, type StepGroup, type TurnItem } from '../../../../shared/chatTabPresentation';
+import { messageTime, planEntryKeys, stoppedText, turnDisplay, type WorkerNote, type ChatStep, type ChatTurn, type PlanEntry, type StepGroup, type TurnItem } from '../../../../shared/chatTabPresentation';
+import { pictureBox, picturesOf, sentParts, type ChatPicture } from '../../../../shared/chatPictures';
 import { responseText, userMarkdown } from '../../../../shared/chatTabMarkdown';
 import { ReferencedText } from './ReferencedText';
 import { ChatCopyButton } from './ChatCopyButton';
@@ -24,6 +24,8 @@ export interface ChatTurnActions {
   onOpenFile?: (path: string) => Promise<boolean>;
   /** Opens a Session worker's Pane, at the given tab when one is named. */
   onOpenWorker?: (paneId: string, panelId?: string) => void;
+  /** Opens one of a message's pictures in the viewer, with the others a key away. */
+  onOpenPicture?: (pictures: readonly ChatPicture[], at: number) => void;
   /** Device cards at device_open steps; without it, the step is a plain row. */
   device?: ChatDeviceActions;
 }
@@ -236,7 +238,7 @@ function TodoList({ entries }: { entries: PlanEntry[] }) {
 const Item = memo(function Item({ item, waiting, actions, live }: { item: TurnItem; waiting: ReadonlySet<string>; actions: ChatTurnActions; live: boolean }) {
   switch (item.type) {
     case 'text': return <div data-pane-part="chat-message" data-anchor-id={item.id}><Markdown text={item.text} live={live} /></div>;
-    case 'user': return <SteeredMessage id={item.id} message={item.message} />;
+    case 'user': return <SteeredMessage id={item.id} message={item.message} actions={actions} />;
     case 'thought': return <details className="chat-thought"><summary><Brain aria-hidden="true" />Thinking</summary><div className="whitespace-pre-wrap">{item.text}</div></details>;
     case 'image': return <img className="chat-image" alt="Sent by the agent" src={`data:${item.mimeType};base64,${item.data}`} />;
     case 'plan': return <TodoList entries={item.entries} />;
@@ -248,15 +250,35 @@ const Item = memo(function Item({ item, waiting, actions, live }: { item: TurnIt
   }
 });
 
-function UserImage({ content }: { content: JsonValue }) {
-  const picture = imageOf(content);
-  return picture ? <img className="chat-image" alt="Attached to your message" src={`data:${picture.mimeType};base64,${picture.data}`} /> : null;
+const LARGEST_PICTURE = { width: 320, height: 240 };
+/** A thumbnail's side and gap when there is room for all; a narrower bubble wraps them into rows (chatTab.css). */
+const THUMBNAIL = 120;
+const THUMBNAIL_GAP = 6;
+
+/** One picture whole; several as square thumbnails in rows. */
+function UserPictures({ pictures, onOpen }: { pictures: readonly ChatPicture[]; onOpen: (picture: ChatPicture) => void }) {
+  if (pictures.length === 1) {
+    const { width, height } = pictureBox(pictures[0], LARGEST_PICTURE);
+    return <button type="button" className="chat-picture" style={{ width, aspectRatio: `${width} / ${height}` }} onClick={() => onOpen(pictures[0])}>
+      <img alt="Attached to your message" src={pictures[0].src} />
+    </button>;
+  }
+  return <div className="chat-pictures" style={{ width: pictures.length * (THUMBNAIL + THUMBNAIL_GAP) - THUMBNAIL_GAP, gap: THUMBNAIL_GAP }}>
+    {pictures.map((picture, index) => <button key={index} type="button" className="chat-picture" onClick={() => onOpen(picture)}>
+      <img alt={`Attached to your message, ${index + 1} of ${pictures.length}`} src={picture.src} />
+    </button>)}
+  </div>;
 }
 
-function UserParts({ message }: { message: AgentChatMessage }) {
-  return <>{message.parts.map((part, index) => part.type === 'text'
-    ? <ReferencedText key={`${message.id}:${index}`} text={part.text} />
-    : part.type === 'content' ? <UserImage key={`${message.id}:${index}`} content={part.content} /> : null)}</>;
+function UserParts({ message, actions }: { message: AgentChatMessage; actions: ChatTurnActions }) {
+  const parts = useMemo(() => sentParts(message), [message]);
+  const open = (picture: ChatPicture) => {
+    const pictures = picturesOf(parts);
+    actions.onOpenPicture?.(pictures, pictures.indexOf(picture));
+  };
+  return <>{parts.map((part, index) => 'text' in part
+    ? <ReferencedText key={index} text={part.text} />
+    : <UserPictures key={index} pictures={part.pictures} onOpen={open} />)}</>;
 }
 
 const renderAgentText = (text: string) => <Markdown text={text} live={false} />;
@@ -267,14 +289,14 @@ const messageText = (message: AgentChatMessage) => message.parts.flatMap(part =>
 const textOnly = (message: AgentChatMessage) => message.parts.every(part => part.type === 'text');
 
 /** A message sent into a running turn (Send now): drawn like any other, an agent's as its sender's card (T-105). */
-function SteeredMessage({ id, message }: { id: string; message: AgentChatMessage }) {
+function SteeredMessage({ id, message, actions }: { id: string; message: AgentChatMessage; actions: ChatTurnActions }) {
   const text = messageText(message);
   const line = useChatLine(text);
   if (line && textOnly(message)) return <AgentLineView line={line} anchorId={id} text={text} renderText={renderAgentText} />;
-  return <div className="chat-user-row"><div className="chat-user" data-pane-part="chat-message" data-anchor-id={id}><UserParts message={message} /></div></div>;
+  return <div className="chat-user-row"><div className="chat-user" data-pane-part="chat-message" data-anchor-id={id}><UserParts message={message} actions={actions} /></div></div>;
 }
 
-function UserMessage({ turn }: { turn: ChatTurn }) {
+function UserMessage({ turn, actions }: { turn: ChatTurn; actions: ChatTurnActions }) {
   const { userMessage } = useContext(ChatBlocksContext);
   const text = turn.user ? messageText(turn.user) : '';
   // T-105: a message Pane or another agent typed here is drawn with its sender, not as the person's own.
@@ -284,7 +306,7 @@ function UserMessage({ turn }: { turn: ChatTurn }) {
   if (custom !== undefined) return <>{custom}</>;
   if (line && textOnly(turn.user)) return <AgentLineView line={line} anchorId={turn.user.id} startedAt={turn.startedAt} text={text} renderText={renderAgentText} />;
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
-    <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} /></div>
+    <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} actions={actions} /></div>
     {userMarkdown(turn) && <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} /></div>}
   </div>;
 }
@@ -342,7 +364,7 @@ function ChatTurnBody({ turn, waiting, actions, latest, mark }: { turn: ChatTurn
     {open && <div className="chat-fold-body">{activity.map(item => <Item key={item.id} item={item} waiting={waiting} actions={actions} live={turn.running} />)}</div>}
   </div>;
   return <div className="chat-turn" data-anchor-id={turn.id} data-running={turn.running}>
-    <UserMessage turn={turn} />
+    <UserMessage turn={turn} actions={actions} />
     {/* Beside the reply's first line, left of the column; shown only when the chat is wide enough (chatTab.css). */}
     {mark && (before.length > 0 || fold || after.length > 0) && <div className="chat-reply-photo" data-testid="chat-reply-photo"><span className="chat-reply-photo-mark">{mark}</span></div>}
     <div className="contents" title={ended?.full}>{before.map(item => <Item key={item.id} item={item} waiting={waiting} actions={actions} live={turn.running} />)}</div>

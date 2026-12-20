@@ -32,6 +32,8 @@ import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo } from '../duo/duoStore';
 import { FloatTop, FLOAT_SIZE, SwitchSpace } from '../layout/floating';
+import type { PagePicture } from '../pages/pagePictures';
+import { PictureViewer } from '../pages/PictureViewer';
 
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
@@ -148,10 +150,11 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const skills = useMemo(() => new Set(skillKey ? skillKey.split('\n') : []), [skillKey]);
   const openFile = useMemo(() => onOpenFile && ((path: string) => { void onOpenFile(path).then(problem => viewer.setError(problem)); }), [onOpenFile, viewer]);
   const [selecting, setSelecting] = useState<string>();
+  const [viewing, setViewing] = useState<{ pictures: PagePicture[]; at: number }>();
   // Stable across streamed events, so rows that kept their identity skip rendering.
   const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
-    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting,
+    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
   }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval, renderFiles]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
@@ -508,6 +511,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         </View>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
+      <PictureViewer pictures={viewing?.pictures ?? []} open={viewing?.at ?? null} onClose={() => setViewing(undefined)} />
       {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
       {/* On iPhone the settings are the system's own sheet (below); this one is Android's. */}
       <ComposerSheet visible={settings && !nativeMenus} onClose={() => setSettings(false)} testID="chat-settings-sheet">
