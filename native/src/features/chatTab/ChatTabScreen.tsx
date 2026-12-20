@@ -52,10 +52,13 @@ import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
 import { useTakeShare } from '../receive/useTakeShare';
-import { onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
+import { addToChatDraft, onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
 import { chatDrafts } from './chatDraftFiles';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
+import { isDemoProfile } from '../demo/demoHost';
+import { UploadReceipts } from '../upload/UploadReceipts';
+import type { useUploads } from '../upload/useUploads';
 
 function newOperationId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -67,6 +70,9 @@ function errorText(error: unknown): string {
 
 export interface ChatTabScreenProps {
   panelId: string;
+  /** The tab's Pane and its uploads: with them, + takes videos too, copied to the host with their path put in the message. */
+  paneId?: string;
+  uploads?: ReturnType<typeof useUploads>;
   /** The Session orchestrator's chat (D-18): finished turns fold, only the current step shows. */
   workers?: ChatWorkerLine[];
   onOpenWorker?: (paneId: string) => void;
@@ -104,7 +110,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, returned, whenConnected } = useChatTab(panelId);
@@ -332,8 +338,14 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   };
   const attach = async () => {
     try {
-      const picked = await pickChatImages();
+      const picked = await pickChatImages({ videos: !!paneId && !!uploads && !isDemoProfile(profile) });
       for (const image of picked.images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
+      // An agent can't take a video inline: it is copied to the host by the Pane screen's uploads, which keep
+      // going while another tab is shown, and its path reaches this chat's draft whether or not it is shown then.
+      if (paneId && picked.videos?.length) uploads?.attachFiles(picked.videos, {
+        card: `chat:${panelId}`, box: panelId, paneId,
+        start: () => ({ land: path => addToChatDraft(panelId, { text: path, images: [] }), end: () => undefined, again: () => undefined }),
+      });
       viewer.setError(picked.problem);
     } catch (error) {
       failureHaptic();
@@ -493,6 +505,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {/* A recording keeps the box it was started in, and its keys. */}
         <View style={switchSpace > 0 ? { paddingLeft: switchSpace, minHeight: FLOAT_SIZE } : null}>
         {voice.phase === 'idle' && !live && offline ? offline : <>
+        {uploads ? <UploadReceipts receipts={uploads.receipts.filter(receipt => receipt.target?.box === panelId)} onCancel={uploads.cancel} onRetry={uploads.retry} /> : null}
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
