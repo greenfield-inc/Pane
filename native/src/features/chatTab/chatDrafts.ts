@@ -1,3 +1,5 @@
+import type { CreateAttachment } from '@assistant-ui/react-native';
+
 import { ChatTabViewerRegistry, type ChatTabViewer } from '@shared/chatTabViewer';
 import type { AgentChatReceipt } from '@shared/types/agentChat';
 import type { ChatTabClient, ChatTabSend } from '@shared/types/chatTab';
@@ -55,6 +57,8 @@ interface KeptChat {
   returned?: ChatTabSend;
   /** The returned photos the person took out of the box, by attachment ID. */
   removed: Set<string>;
+  /** The photos in the box while no screen shows it. */
+  photos: CreateAttachment[];
 }
 
 /** A returned message goes above what was typed after it left. */
@@ -82,7 +86,7 @@ function parseSaved(value: string | null, panelId: string): SavedDraft | undefin
 /**
  * Keeps each chat's unsent text on this phone through a quit, a crash, a restart or an update, and
  * puts it back in that chat's box. It never sends anything. The viewer holds the live draft; this
- * only follows it. Photos are not kept. Storage that is full or unreadable costs the keeping, never the box.
+ * only follows it. Photos stay while the app runs, and are not saved on the phone. Storage that is full or unreadable costs the keeping, never the box.
  *
  * Each chat has two small files written in turn, because a write cut short (a kill, a full disk)
  * ruins the file it was writing: the other still holds the save before.
@@ -103,7 +107,7 @@ export class ChatDrafts {
   }
 
   private restore(viewer: ChatTabViewer, host: string, panelId: string): void {
-    const chat: KeptChat = { host, panelId, save: 0, slot: 1, text: '', removed: new Set() };
+    const chat: KeptChat = { host, panelId, save: 0, slot: 1, text: '', removed: new Set(), photos: [] };
     this.chats.set(viewer, chat);
     const slots = [0, 1] as const;
     for (const slot of slots) {
@@ -203,6 +207,23 @@ export class ChatDrafts {
   returnedPhotos(viewer: ChatTabViewer): ReturnType<typeof returnedImages> {
     const chat = this.chats.get(viewer);
     return chat?.returned ? returnedImages(chat.returned).filter(({ id }) => !chat.removed.has(id)) : [];
+  }
+
+  /** The box's own photos, kept while no screen shows it. A returned send's photos come back with it instead. */
+  keepPhotos(viewer: ChatTabViewer, photos: CreateAttachment[]): void {
+    const chat = this.chats.get(viewer);
+    if (!chat) return;
+    const returned = new Set(this.returnedPhotos(viewer).map(({ id }) => id));
+    chat.photos = photos.filter(({ id }) => !id || !returned.has(id));
+  }
+
+  /** The photos kept for the box, for a screen showing it again. */
+  takePhotos(viewer: ChatTabViewer): CreateAttachment[] {
+    const chat = this.chats.get(viewer);
+    if (!chat) return [];
+    const { photos } = chat;
+    chat.photos = [];
+    return photos;
   }
 
   /** The person removed a photo from the box: a returned one stays out when the chat is opened again. */
