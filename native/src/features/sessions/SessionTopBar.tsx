@@ -1,7 +1,7 @@
 import { LegendList } from '@legendapp/list/react-native';
 import { router, useIsFocused } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Keyboard, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { pausedMarkOf, type ToolPanel } from '@shared/types/panels';
@@ -21,8 +21,9 @@ import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { THUMB, THUMB_BOTTOM } from '../duo/duoLayout';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
-import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
+import { ABOUT_TOP, badgeText, filled, sessionViews } from '../duo/ThumbRail';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
+import { bottomSlots } from '../layout/statusColumn';
 import { FLOAT_BOTTOM, FLOAT_SIDE, FLOAT_SIZE, TOP_ROW } from '../layout/floating';
 import { useKeyboardVisible } from '../layout/useKeyboardVisible';
 import { useNotifyShared } from '../notify/hooks';
@@ -32,6 +33,7 @@ import { TAB_TYPES } from '../terminal/PanelTabs';
 import { tabView } from '../terminal/panels';
 import { useSessions } from './hooks';
 import { sessionMenuRows, switcherTabs, type SessionMenuRow, type SessionSegment } from './sessionHeader';
+import { ProfileButton, ProfileCard, useSessionFace } from './SessionProfile';
 import { sessionPages } from './sessionPages';
 import { CountBadge, SwitchMenu } from './SwitchMenu';
 
@@ -104,7 +106,7 @@ const SWITCH_SPACE = FLOAT_SIZE + 8;
 
 /**
  * A Session's controls on a phone, floating over it with no bar: ‹ at the top left, and at the bottom
- * left the switch, which opens a menu upward (Chat, the Session's pages, Approvals, Files, More and All
+ * left the switch, the picture of who the Session is with, which opens a menu upward (Chat, the Session's pages, Approvals, Files, More and All
  * Sessions). More holds everything else: its Overview, its other tabs, its Panes, a new tab, Pause. On
  * the folded iPhone Duo ‹, ••• and the switch's views are in the sidebar (`ControlStrip`); unfolded on
  * its side they are thumb buttons on the right edge (`ThumbRail`). There the Page button, once lit,
@@ -125,6 +127,13 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   const [menuOpen, setMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const face = useSessionFace(session, tabs !== undefined, views.includes('chat') ? chatTab : undefined);
+  const openAbout = () => {
+    // The card stands where the button rests with the keyboard down.
+    Keyboard.dismiss();
+    setAboutOpen(true);
+  };
   const { phone, row, height, switchSpace } = useSessionTop(views, named);
   const switchable = onOpenTab ? switcherTabs(chatTab, tabs ?? []) : [];
   const openTabs = switchable.length > 1 ? () => setSwitcherOpen(true) : null;
@@ -139,10 +148,11 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
     else onSegment('page');
   };
   const thumbs = { views, waiting, files: fileCount, agentOnPage: readOnly ? null : pages.some(page => page.agent), select: onSegment, pressPage };
+  const strip = sessionViews(thumbs);
   const focused = useIsFocused();
   useEffect(() => {
     if (!duo || !focused) return undefined;
-    useSessionThumbs.setState({ shown: { sessionId, ...thumbs, openMenu: () => setMenuOpen(true), openTabs } });
+    useSessionThumbs.setState({ shown: { sessionId, ...thumbs, face, openMenu: () => setMenuOpen(true), openAbout, openTabs } });
     return () => useSessionThumbs.setState(state => (state.shown?.sessionId === sessionId ? { shown: null } : state));
   });
   const back = session?.name ? `Back from ${session.name}` : 'Back';
@@ -168,7 +178,8 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
       ) : null}
       {switchSpace > 0 ? (
         <View style={[styles.switch, { bottom }]}>
-          <RoundButton testID="session-switch" label={waiting > 0 ? `Switch view, ${waiting} waiting` : 'Switch view'} ios="square.grid.2x2" android="grid_view" bare={onPage} onPress={() => setSwitchOpen(true)} />
+          {face ? <ProfileButton testID="session-switch" face={face} waiting={waiting} onPress={() => setSwitchOpen(true)} onAbout={openAbout} />
+            : <RoundButton testID="session-switch" label={waiting > 0 ? `Switch view, ${waiting} waiting` : 'Switch view'} ios="square.grid.2x2" android="grid_view" bare={onPage} onPress={() => setSwitchOpen(true)} />}
           {waiting > 0 ? <View pointerEvents="none" style={styles.count}><CountBadge count={waiting} /></View> : null}
         </View>
       ) : null}
@@ -186,6 +197,16 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         onNewPage={onNewPage}
         session={phone ? { segment: views[0] === 'page' ? null : views[0] ?? null, waiting, files: fileCount, onSegment, onMore: () => setMenuOpen(true), onAllSessions: goHome } : undefined}
       />
+      {face && session ? (
+        <ProfileCard
+          visible={aboutOpen}
+          onClose={() => setAboutOpen(false)}
+          place={phone ? { left: FLOAT_SIDE, bottom: bottom + FLOAT_SIZE + 8 } : { right: insets.right + 4, ...(duo ? { top: ABOUT_TOP } : { bottom: bottomSlots(strip.length).more.offset }) }}
+          face={face}
+          session={session}
+          chat={chatTab}
+        />
+      ) : null}
       <SessionMenu
         sessionId={sessionId}
         visible={menuOpen}
@@ -210,8 +231,9 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         beside={beside}
       />
       <ControlStrip
-        more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
-        group={sessionViews(thumbs).map(view => (
+        more={face ? <ProfileButton testID="terminal-more" face={face} onPress={() => setMenuOpen(true)} onAbout={openAbout} />
+          : <StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
+        group={strip.map(view => (
           <StripButton key={view.key} testID={`session-thumb-${view.key}`} ios={view.on ? filled(view.ios) : view.ios} android={view.android}
             label={view.badge ? `${view.label}, ${view.counts}` : view.label} tint={view.on ? colors.accentText : undefined} on={view.on} dot={view.dot}
             badge={view.badge ? badgeText(view.badge) : undefined} onPress={view.onPress} />

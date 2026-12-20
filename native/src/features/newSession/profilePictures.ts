@@ -1,3 +1,4 @@
+import type { AgentFarmProfileList } from '@shared/types/agentFarmProfiles';
 import type { ProfilePhotos } from '@shared/types/profileEditor';
 
 import { channelUnavailable } from '../allMachines/machineSnapshotRead';
@@ -7,14 +8,26 @@ const SVG_DATA_URL = 'data:image/svg+xml;base64,';
 /** What `profiles:photos` gives a phone: pictures by `plugin/profile`, without where each came from. */
 export type ProfilePictures = Pick<ProfilePhotos, 'profiles'>;
 
+/** What a computer with Profiles off answers, for its profiles and for their pictures. */
+const OFF = 'Profiles is off on this computer';
+
+/** Whether a computer's list of profiles is empty because Profiles is off there. */
+export const profilesOff = (list: AgentFarmProfileList | undefined): boolean => !!list?.error?.includes(OFF);
+
 /**
  * Whether asking a computer for its pictures again could help. One too old to have the channel, or with
  * Profiles off, answers the same each time, so New asks it once and then not until it is opened again.
  */
-export const picturesMayCome = (error: Error | null): boolean => !channelUnavailable(error) && !error?.message.includes('Profiles is off on this computer');
+export const picturesMayCome = (error: Error | null): boolean => !channelUnavailable(error) && !error?.message.includes(OFF);
 
 /** How long until New asks for the pictures again, or false: less often after a few failures. A read that failed isn't "no pictures"; an empty answer is. */
 export const picturesRetryMs = (error: Error | null, failures = 1): number | false => (error && picturesMayCome(error) ? (failures < 5 ? 15_000 : 5 * 60_000) : false);
+
+/** How a screen reads `profiles:photos`: pictures only add to what shows, so a failure leaves initials. */
+export const PICTURES_READ = {
+  retry: false, staleTime: 5 * 60_000,
+  refetchInterval: ({ state }: { state: { error: Error | null; errorUpdateCount: number } }) => picturesRetryMs(state.error, state.errorUpdateCount),
+};
 
 /**
  * A profile's picture as SVG text, or undefined, which draws its initials: the pictures haven't come

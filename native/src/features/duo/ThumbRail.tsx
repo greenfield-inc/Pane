@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 're
 import { approvalParts, type ApprovalPart } from '@/features/approvals/approvalRules';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
+import { ProfileButton, type SessionFace } from '@/features/sessions/SessionProfile';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
@@ -11,7 +12,7 @@ import { duoLeave, useDuo, useSessionThumbs, type SessionThumbs } from './duoSto
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
 type Glyph = { ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeof Icon>[0]['android'] };
-interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; /** An agent is at work there. */ dot?: boolean; /** What VoiceOver adds for the badge. */ counts?: string; onPress: () => void }
+interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; /** An agent is at work there. */ dot?: boolean; /** What VoiceOver adds for the badge. */ counts?: string; onPress: () => void; /** Drawn in place of the symbol; a hold opens the card about them. */ who?: { face: SessionFace; onAbout: () => void } }
 
 /**
  * A Session's views as thumb buttons, the same on the unfolded Duo's rail and the folded Duo's
@@ -43,7 +44,7 @@ export const badgeText = (count: number) => (count > 99 ? '99+' : String(count))
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's views
  * (Chat, Page, Approvals, Files) or an open approval's parts (Questions, Files, Explainer, Activity) and,
  * lowest, the panel's own one step back, which closes it;
- * at the top, the sidebar button, the ••• menu, and the switcher
+ * at the top, the sidebar button, the picture of who the Session is with, which opens its ••• menu, and the switcher
  * between the Session's terminals and chats when it has more than one.
  */
 export function ThumbRail({ inset }: { inset: number }) {
@@ -85,7 +86,7 @@ export function ThumbRail({ inset }: { inset: number }) {
   if (session && !duo.full) {
     top = [
       { key: 'side', label: sideShown(duo) ? 'Hide the sidebar' : 'Show the sidebar', ios: 'sidebar.left', android: sideShown(duo) ? 'left_panel_close' : 'left_panel_open', on: false, onPress: set(toggleSide) },
-      { key: 'more', label: 'More', ios: 'ellipsis', android: 'more_horiz', on: false, onPress: session.openMenu },
+      { key: 'more', label: 'More', ios: 'ellipsis', android: 'more_horiz', on: false, onPress: session.openMenu, who: session.face && { face: session.face, onAbout: session.openAbout } },
       ...(session.openTabs ? [{ key: 'tabs', label: 'Switch tab', ios: 'square.on.square', android: 'tab', on: false, onPress: session.openTabs } as Thumb] : []),
     ];
   }
@@ -103,6 +104,10 @@ export function ThumbRail({ inset }: { inset: number }) {
 const THUMB_SPACING = 6;
 const CAPSULE_PADDING = 4;
 const CAPSULE_GAP = 12;
+/** A picture inside its 48 pt button. */
+const FACE = 42;
+/** Down the window to the card about who the Session is with, beside its button, the second in the top capsule. */
+export const ABOUT_TOP = STRIP_TOP_INNER + THUMB + THUMB_SPACING;
 const capsuleHeight = (count: number) => count * THUMB + (count - 1) * THUMB_SPACING + 2 * CAPSULE_PADDING;
 
 function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style: { right: number; top?: number; bottom?: number }; maxHeight?: number }) {
@@ -110,7 +115,7 @@ function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style
   const scrolls = maxHeight !== undefined && capsuleHeight(thumbs.length) > maxHeight;
   const buttons = (
     <>
-      {thumbs.map(thumb => (
+      {thumbs.map(thumb => thumb.who ? <ProfileButton key={thumb.key} testID={`duo-thumb-${thumb.key}`} size={FACE} onPress={thumb.onPress} {...thumb.who} /> : (
         <Pressable key={thumb.key} testID={`duo-thumb-${thumb.key}`} accessibilityRole="button" accessibilityLabel={thumb.badge ? `${thumb.label}, ${thumb.counts}` : thumb.label}
           accessibilityState={{ selected: thumb.on }} onPress={thumb.onPress}
           style={({ pressed }) => [styles.thumb, thumb.on ? { backgroundColor: withAlpha(colors.accent, 0.15) } : null, { opacity: pressedOpacity(pressed), transform: [{ scale: pressed ? 0.92 : 1 }] }]}>

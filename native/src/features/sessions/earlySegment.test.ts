@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ToolPanel } from '@shared/types/panels';
 
-import { drawTouchable, tap } from '@/testing/touch';
+import { drawTouchable, tap, touch } from '@/testing/touch';
 
 type Params = { sessionId: string; panelId?: string };
 type Read<T> = { data?: T; isPending?: boolean; isError?: boolean; error?: Error };
@@ -35,12 +35,15 @@ const Shown = vi.hoisted(() => async () => {
 });
 
 vi.mock('react-native', async () => ({
-  Platform: { OS: 'ios' }, View: await Shown(), ScrollView: await Shown(), Modal: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null), Pressable: (await import('@/testing/touch')).Pressable,
+  Platform: { OS: 'ios' }, Keyboard: { dismiss: () => undefined }, View: await Shown(), ScrollView: await Shown(), Modal: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null), Pressable: (await import('@/testing/touch')).Pressable,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800 }),
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@legendapp/list/react-native', () => ({ LegendList: () => null }));
-vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve() }));
+vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve(), impactAsync: () => Promise.resolve(), ImpactFeedbackStyle: {} }));
+vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: () => null }));
+vi.mock('@/features/newSession/ProfileAvatar', () => ({ ProfileAvatar: () => null }));
+vi.mock('@/features/chatTab/useChatTab', () => ({ chatTabViewerFor: () => ({ viewer: { subscribe: () => () => undefined, snapshot: () => ({}) } }) }));
 vi.mock('expo-router', () => ({
   router: {},
   useIsFocused: () => true,
@@ -84,7 +87,7 @@ vi.mock('@/features/layout/ControlStrip', async () => {
   const react = await import('react');
   const { Pressable } = await import('@/testing/touch');
   return {
-    ControlStrip: ({ group }: { group: ReactNode }) => (phone.folded ? react.createElement(react.Fragment, null, group) : null),
+    ControlStrip: ({ more, group }: { more: ReactNode; group: ReactNode }) => (phone.folded ? react.createElement(react.Fragment, null, more, group) : null),
     StripBack: () => null,
     StripButton: ({ testID, onPress }: { testID: string; onPress: () => void }) => react.createElement(Pressable, { testID, onPress }),
     useControlStrip: () => phone.folded,
@@ -112,7 +115,7 @@ vi.mock('@/features/sessionFiles/SessionFilesTab', async () => {
   const View = await Shown();
   return { SessionFilesTab: () => react.createElement(View, { testID: 'session-files' }) };
 });
-vi.mock('./hooks', () => ({ useSessionView: () => phone.session, useSessions: () => ({}), useSessionActivity: () => ({}) }));
+vi.mock('./hooks', () => ({ useSessionView: () => phone.session, useSessions: () => ({ data: { sessions: [{ id: 's1', name: 'Launch', agent: 'claude' }] } }), useSessionActivity: () => ({}) }));
 // The opened Session shows the tab its route names, by the rule the real screen uses.
 vi.mock('@/features/terminal/TerminalScreen', async () => {
   const react = await import('react');
@@ -168,6 +171,32 @@ describe('the folded iPhone Duo', () => {
     expect(() => tap('session-thumb-chat')).toThrow("isn't drawn");
     await press('files');
     expect(drawn('session-files')).toBe(true);
+  });
+});
+
+describe('the picture of who the Session is with', () => {
+  const card = 'session-profile-card';
+  it.each([{ on: 'an iPhone', folded: false, button: 'session-switch' }, { on: 'the folded Duo', folded: true, button: 'terminal-more' }])('on $on, opens their card on a hold, which a tap elsewhere closes', async ({ folded, button }) => {
+    phone.folded = folded;
+    await openSession();
+    touch(button, 'topTouchStart', { x: 10, y: 10 });
+    await settle();
+    expect(drawn(card)).toBe(true);
+    touch(button, 'topTouchEnd', { x: 10, y: 10 });
+    await settle();
+    expect(drawn(card)).toBe(true);
+    expect(drawn('session-switch-menu')).toBe(false);
+    tap(`${card}-scrim`);
+    await settle();
+    expect(drawn(card)).toBe(false);
+  });
+
+  it('opens the same menu as before on a tap, and no card', async () => {
+    await openSession();
+    tap('session-switch');
+    await settle();
+    expect(drawn('session-switch-menu')).toBe(true);
+    expect(drawn(card)).toBe(false);
   });
 });
 

@@ -4,14 +4,15 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme';
 
-/** Where a card stands: its lower edge and one side, in points from the window's edges. */
+/** Where a card stands: its lower or upper edge and one side, in points from the window's edges. */
 export interface CardPlace {
-  bottom: number;
+  bottom?: number;
+  top?: number;
   left?: number;
   right?: number;
 }
 
-/** A card that opens upward from a control at the bottom of the window; a tap outside closes it. */
+/** A card that opens beside a control, upward from `bottom` or down from `top`; a tap outside closes it. */
 export function FloatingCard({ visible, place, width, onClose, onDismiss, testID, children }: {
   visible: boolean;
   place: CardPlace;
@@ -38,7 +39,7 @@ export function FloatingCard({ visible, place, width, onClose, onDismiss, testID
     >
       <View style={styles.fill} accessibilityViewIsModal onAccessibilityEscape={onClose}>
         <Pressable testID={`${testID}-scrim`} accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim, opacity: 0.4 }]} />
-        <View testID={testID} style={[styles.card, place, { width, maxHeight: window.height - place.bottom - insets.top - 8, backgroundColor: colors.card, borderColor: colors.glassEdge, shadowColor: colors.shadow }]}>
+        <View testID={testID} style={[styles.card, place, { width, maxHeight: window.height - (place.top === undefined ? (place.bottom ?? 0) + insets.top : place.top + insets.bottom) - 8, backgroundColor: colors.card, borderColor: colors.glassEdge, shadowColor: colors.shadow }]}>
           <ScrollView alwaysBounceVertical={false} style={styles.clip}>{children}</ScrollView>
         </View>
       </View>
