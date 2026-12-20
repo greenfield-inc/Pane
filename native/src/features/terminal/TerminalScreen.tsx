@@ -846,7 +846,7 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
         </View>
       ) : <TerminalSkeleton testID="pane-skeleton" label="Loading the Pane" />} style={styles.fill}>
       {panel && tabView(panel) !== 'terminal' ? (
-        <TabBody panel={panel} title={title} panels={panels} />
+        <TabBody panel={panel} title={title} panels={panels} uploads={uploads} />
       ) : panel && paused ? (
         <PausedTerminal key={panel.id} panelId={panel.id} mark={paused} resuming={resuming} onResume={onResume ? () => onResume(panel) : undefined} />
       ) : panel ? (
@@ -872,14 +872,14 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
 }
 
 /** A tab that is not a terminal, drawn by its type; its links open in Pane in the tab's Pane. */
-function TabBody({ panel, title, panels }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[] }) {
-  return <LinkPane value={panel.sessionId}><TabView panel={panel} title={title} panels={panels} /></LinkPane>;
+function TabBody({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }) {
+  return <LinkPane value={panel.sessionId}><TabView panel={panel} title={title} panels={panels} uploads={uploads} /></LinkPane>;
 }
 
-function TabView({ panel, title, panels }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[] }) {
+function TabView({ panel, title, panels, uploads }: { panel: ToolPanel; title: string; panels: readonly ToolPanel[]; uploads: ReturnType<typeof useUploads> }) {
   switch (tabView(panel)) {
     case 'chat':
-      return <ChatTabBody panel={panel} panels={panels} title={title} />;
+      return <ChatTabBody panel={panel} panels={panels} title={title} uploads={uploads} />;
     case 'browser':
       return <BrowserTab key={panel.id} panel={panel} />;
     case 'explorer':
@@ -1162,7 +1162,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       {/* The composer: a platform docked under the terminal. */}
       <View style={[styles.inputArea, switchSpace > 0 && { paddingLeft: FLOAT_SIDE + switchSpace }, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
-        <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
+        <UploadReceipts receipts={uploads.receipts.filter(receipt => !receipt.target)} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
         <ContentReceiver accepts={ANY_FILE} enabled={!disabled} onReceive={receiveFiles}>
         <TerminalInputBar

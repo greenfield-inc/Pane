@@ -1,7 +1,7 @@
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 
-import { toPickedFile, type PickedFile } from '../upload/pickFiles';
+import { assetFile, type PickedFile } from '../upload/pickFiles';
 import { chatImageProblem, type ChatDraftImage } from './chatComposer';
 
 /** Images picked for a chat message, plus why any picked image was left out. */
@@ -31,7 +31,7 @@ export async function pickChatImages({ videos = false }: { videos?: boolean } = 
   let problem: string | undefined;
   for (const [index, asset] of result.assets.entries()) {
     if (asset.type === 'video') {
-      picked.push(toPickedFile(asset.uri, asset.fileName ?? (asset.uri.split('/').pop() || 'video.mov'), asset.mimeType ?? 'video/quicktime'));
+      picked.push(assetFile(asset));
       continue;
     }
     const file = new File(asset.uri);
