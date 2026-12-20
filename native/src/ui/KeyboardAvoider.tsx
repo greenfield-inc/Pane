@@ -2,7 +2,7 @@ import { createContext, use, useEffect, useRef, useState, type ReactNode } from 
 import { AppState, Keyboard, PixelRatio, Platform, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { makeMutable, useAnimatedKeyboard, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnUI } from 'react-native-worklets';
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
 import { keyboardEndNow, listenKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 
@@ -129,19 +129,28 @@ const lastEnd = makeMutable(0);
  * iOS's keyboard goes where it is going on a spring that stops without swinging back. The same spring from
  * the same moment keeps the screen with it. It starts on the UI thread as the keyboard sets off, since the
  * app's own JavaScript can be several frames late (a chat just opened, a reply coming in), for the height
- * the keyboard last had; iOS's announcement then settles where it ends, and is all there is on the unfolded
- * Duo if its keyboard gives no frames. With Reduce Motion on, Reanimated goes straight to the end.
+ * the keyboard last had. What iOS announced then settles where it ends: Reanimated also says opening or
+ * closing when the keyboard's view only moves, as when it changes height.
+ * With Reduce Motion on, Reanimated goes straight to the end.
  */
 function useIosKeyboardHeight(): SharedValue<number> {
   const height = useSharedValue(keyboardEndNow());
+  const announced = useRef(keyboardEndNow());
   const keyboard = useAnimatedKeyboard();
+  // Runs after the announcement of the same movement, if there was one: iOS sent that first.
+  const settle = () => {
+    height.value = withSpring(announced.current, KEYBOARD_SPRING);
+  };
   useAnimatedReaction(() => keyboard.state.value, (state, before) => {
     if (state === before) return;
     if (state === KEYBOARD_CLOSING) height.value = withSpring(0, KEYBOARD_SPRING);
-    if (state === KEYBOARD_OPENING && lastEnd.value > 0) height.value = withSpring(lastEnd.value, KEYBOARD_SPRING);
+    else if (state === KEYBOARD_OPENING && lastEnd.value > 0) height.value = withSpring(lastEnd.value, KEYBOARD_SPRING);
+    else return;
+    scheduleOnRN(settle);
   });
   useEffect(() => listenKeyboardEnd(end => {
     if (end > 0) lastEnd.value = end;
+    announced.current = end;
     height.value = withSpring(end, KEYBOARD_SPRING);
   }), [height]);
   return height;

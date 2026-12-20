@@ -65,8 +65,9 @@ describe('keyboardCover', () => {
     expect(keyboardCover({ height: 332, screenY: 542 }, 874)).toBe(332);
   });
 
-  it('reads a keyboard whose height came through as 0 from its top edge', () => {
-    expect(keyboardCover({ height: 0, screenY: 500 }, 669)).toBe(169);
+  it('covers nothing for the keyboard with no height that iOS reports as a Duo folds or unfolds', () => {
+    expect(keyboardCover({ height: 0, screenY: 466 }, 669)).toBe(0);
+    expect(keyboardCover({ height: 0, screenY: 951 }, 678)).toBe(0);
   });
 
   it('never covers the whole window when the top edge reads 0 (Prefer Cross-Fade Transitions)', () => {
