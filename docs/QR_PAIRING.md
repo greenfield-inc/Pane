@@ -227,6 +227,14 @@ through a paired phone. This is full access; see
 [Full access or Read only](#full-access-or-read-only) for what a read-only
 device gets.
 
+A dev server preview or HTML file opens through a one-time address the
+computer makes for that page. The address works once within an hour, and the
+browser that opens it can see that page for 72 hours, until Pane restarts on
+the computer, or until you remove the phone or browser that asked for it.
+**Open in Safari** and **Copy URL** each hand over a new one-time address, so
+Safari, another browser or whoever you send the copied link to gets in. Any
+other browser sees a page that says to open it from Pane.
+
 ## Pair glasses
 
 Glasses pair through the Pane phone app, with a computer the phone has full
