@@ -81,18 +81,17 @@ export function ProfileButton({ face, size = FLOAT_SIZE, testID, waiting = 0, on
 const Avatar = ({ face, size }: { face: SessionFace; size: number }) => <ProfileAvatar profileRef={face.profileRef} agent={face.agent} title={face.title} picture={face.picture} size={size} />;
 
 /** The card a hold opens beside the button: who the Session is with. It stays until a tap elsewhere; nothing on it can be pressed. */
-export function ProfileCard({ visible, onClose, place, ...about }: AboutProps & { visible: boolean; onClose: () => void; place: CardPlace }) {
+export function ProfileCard({ visible, onClose, place, width, ...about }: AboutProps & { visible: boolean; onClose: () => void; place: CardPlace; width: number }) {
   const window = useWindowDimensions();
   const room = window.width - (place.left ?? place.right ?? 0) - CARD_MARGIN;
   const large = useLargeText();
   return (
-    <FloatingCard visible={visible} place={place} width={large ? Math.min(LARGE_CARD_WIDTH, room) : Math.min(CARD_WIDTH, room)} onClose={onClose} testID="session-profile-card">
+    <FloatingCard visible={visible} place={place} width={large ? Math.min(LARGE_CARD_WIDTH, room) : Math.min(width, room)} onClose={onClose} testID="session-profile-card">
       <About {...about} />
     </FloatingCard>
   );
 }
 
-const CARD_WIDTH = 300;
 /** With large text, where the picture stands over the name and each fact's name over the fact. */
 const LARGE_CARD_WIDTH = 420;
 const CARD_MARGIN = 12;

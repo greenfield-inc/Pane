@@ -39,7 +39,7 @@ const session = { id: 's1', name: 'Spring sale', agent: 'claude', agentProfile: 
 const chat = { id: 'c1', sessionId: 'p1', type: 'chat', title: 'Claude', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } } as const;
 const option = (category: string, name: string) => ({ id: category, name: category, category, type: 'select', currentValue: name, options: [{ value: name, name }] });
 const face = (opened = true, of = session) => miniReact.render(miniReact.create(), () => useSessionFace(of, opened, chat));
-const card = (of = session) => textOf(draw(createElement(ProfileCard, { visible: true, onClose: () => undefined, place: {}, face: face(true, of)!, session: of, chat })).filter(node => node.type === 'Text').map(node => node.props.children as ReactNode).map(words => `${textOf(words)}|`));
+const card = (of = session) => textOf(draw(createElement(ProfileCard, { visible: true, onClose: () => undefined, place: {}, width: 300, face: face(true, of)!, session: of, chat })).filter(node => node.type === 'Text').map(node => node.props.children as ReactNode).map(words => `${textOf(words)}|`));
 
 beforeEach(() => {
   computer.asked.clear();

@@ -201,6 +201,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         <ProfileCard
           visible={aboutOpen}
           onClose={() => setAboutOpen(false)}
+          width={phone || duo ? 300 : 294}
           place={phone ? { left: FLOAT_SIDE, bottom: bottom + FLOAT_SIZE + 8 } : { right: insets.right + 4, ...(duo ? { top: ABOUT_TOP } : { bottom: bottomSlots(strip.length).more.offset }) }}
           face={face}
           session={session}
