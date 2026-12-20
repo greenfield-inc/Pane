@@ -35,6 +35,8 @@ export interface SessionChatTabs {
   ensure(panelId: string): Promise<void>;
   isRunning(panelId: string): boolean;
   agentState(panelId: string): AgentState;
+  /** Saves the Session's folder on its chat, which a chat that came from a terminal lacks. */
+  setSessionFolder(panelId: string, folder: string): void;
   /** Reload or Switch profile: restart on a new launch once the agent's reply ends (T-63). */
   relaunch(panelId: string, request: ChatTabRelaunch): void;
   /**
@@ -1045,12 +1047,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (effect === 'new-conversation') next.latestMessage = undefined;
       if (agentChanging) { next.launchCommand = ''; next.customResume = undefined; next.resume = undefined; }
       // A launch command that runs its own Agent Farm profile gives way to the switched one, args and all (review F-2).
-      const own = this.chatLaunch(current);
+      const own = this.chatLaunch(current, true);
       if (own && 'launch' in own && own.launch.kind === 'profile' && own.launch.fromSession !== true) next.launchCommand = '';
-      const chat = this.chatLaunch(next);
-      if (!chat || !('launch' in chat)) {
-        throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, and ${current.name} can't run one now${chat && 'terminalReason' in chat ? `: ${chat.terminalReason}` : '.'} ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
-      }
+      const launch = this.profileChatLaunch(next, outcome);
+      for (const panel of new Set([fromPanel, toPanel])) if (panel) this.chatTabs().setSessionFolder(panel.id, sessionWorkspacePath(current.id));
       const reason = agentChanging
         ? `${configuredAgent(target.agent).title} can't continue a ${configuredAgent(current.agent).title} conversation, so Pane started a new one when this Session switched to ${name}.`
         : `${configuredAgent(target.agent).title} keeps each profile's conversations apart, so Pane started a new one when this Session switched to ${name}.`;
@@ -1069,13 +1069,13 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.store.write(replaceSession(data, next));
       // A new conversation was refused mid-reply above, so only a kept one waits for the reply to end.
       const applied = this.chatTabs().replying(fromPanel.id) ? 'after-turn' as const : 'now' as const;
-      const relaunch: ChatTabRelaunch = { launch: chat.launch, divider };
+      const relaunch: ChatTabRelaunch = { launch, divider };
       if (effect === 'new-conversation') relaunch.newConversation = transcript ? { transcript, reason } : { reason };
       if (!agentChanging) {
         this.chatTabs().relaunch(fromPanel.id, relaunch);
       } else {
         if (toPanel) this.chatTabs().relaunch(toPanel.id, relaunch);
-        else await this.ensurePanelForAgent(next, false, { divider: { leading: true, text: divider, at: new Date().toISOString(), ...dividerProfiles(launchProfileRef(next.agent, chat.launch), undefined) }, transcript, reason });
+        else await this.ensurePanelForAgent(next, false, { divider: { leading: true, text: divider, at: new Date().toISOString(), ...dividerProfiles(launchProfileRef(next.agent, launch), undefined) }, transcript, reason });
         void this.chatTabs().stop(fromPanel.id, { message: `${current.name} now runs ${name}, in its ${configuredAgent(target.agent).title} tab.`, next: `Switch the Session back to a ${configuredAgent(current.agent).title} profile to use this tab again.` })
           .catch(error => console.warn(`[Sessions] ${current.name}'s ${configuredAgent(current.agent).title} tab did not stop: ${reasonOf(error)}`));
       }
@@ -1202,14 +1202,14 @@ export class OrchestrationSessionManager extends EventEmitter {
       const panel = this.profileChatPanel(current, 'reloaded');
       const name = profileDisplayName(profile.ref);
       next.agentProfile = { ref: profile.ref, hash: checked.hash };
-      const chat = this.chatLaunch(next);
-      if (!chat || !('launch' in chat)) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer. ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+      const launch = this.profileChatLaunch(next, outcome);
       const divider = `Reloaded ${name} · conversation kept`;
       next.activity.push(this.activity('updated', `${divider}.`, source));
       this.trimActivity(next);
       this.store.write(replaceSession(data, next));
       const applied = this.chatTabs().replying(panel.id) ? 'after-turn' as const : 'now' as const;
-      this.chatTabs().relaunch(panel.id, { launch: chat.launch, divider });
+      this.chatTabs().setSessionFolder(panel.id, sessionWorkspacePath(current.id));
+      this.chatTabs().relaunch(panel.id, { launch, divider });
       this.pluginHashes.set(profilePlugin(profile.ref), checked.hash);
       if (snapshot) this.snapshotChanged.delete(next.id);
       this.emitChanged(next, 'updated');
@@ -2522,7 +2522,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.refreshPanelLaunchState(existing, record);
       return panelManager.getPanel(panelId) ?? existing;
     }
-    const chat = terminal ? undefined : this.chatLaunch(record);
+    const chat = terminal ? undefined : this.chatLaunch(record, !!switched);
     if (chat && 'launch' in chat && agentConfig(record.agent)?.chat) {
       const workspace = sessionRuntimePath(sessionWorkspacePath(record.id), record);
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
@@ -2554,11 +2554,12 @@ export class OrchestrationSessionManager extends EventEmitter {
    * D-16: with chat tabs on, a new Claude or Codex Session runs its orchestrator in a chat
    * tab. Sessions that resume or promote a terminal conversation, run in WSL, use a truly
    * custom resume, or launch a wrapper keep their terminal (`sessionChatLaunch` says why).
+   * `inChat`: the lead already runs in a chat tab, wherever its conversation began.
    */
-  private chatLaunch(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'promotedFrom' | 'customResume' | 'launchCommand' | 'agentProfile' | 'startedThrough'> & Partial<Pick<OrchestrationSessionRecord, 'id' | 'agentFarmSnapshot'>>) {
+  private chatLaunch(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'promotedFrom' | 'customResume' | 'launchCommand' | 'agentProfile' | 'startedThrough'> & Partial<Pick<OrchestrationSessionRecord, 'id' | 'agentFarmSnapshot'>>, inChat = false) {
     if (this.configManager.getConfig().chatTabsEnabled !== true) return undefined;
     const result = sessionChatLaunch({
-      agent: record.agent, runtime: record.runtime, resume: record.resume, promoted: !!record.promotedFrom, customResume: record.customResume,
+      agent: record.agent, runtime: record.runtime, resume: record.resume, promoted: !!record.promotedFrom, inChat, customResume: record.customResume,
       launchCommand: record.launchCommand?.trim() || agentTerminalCommand(record.agent),
     });
     // T-63: a Session with a profile runs it through Agent Farm; the agent on its own is pane/<agent>,
@@ -2576,6 +2577,14 @@ export class OrchestrationSessionManager extends EventEmitter {
     // T-110: the lead resolves from the Session's snapshot at every start, so a restart keeps its version.
     if (record.id && record.agentFarmSnapshot) launch.snapshot = snapshotLocation(sessionWorkspacePath(record.id), record.agentFarmSnapshot);
     return { launch };
+  }
+
+  /** The launch a chat lead restarts on for a Switch or Reload, or the refusal naming what stands in the way. */
+  private profileChatLaunch(record: OrchestrationSessionRecord, outcome: string): ChatTabLaunch {
+    const chat = this.chatLaunch(record, true);
+    if (!chat) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer. ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+    if ('terminalReason' in chat) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `${record.name} can't restart on a profile: ${chat.terminalReason} ${outcome}`, 'Start a new Session with the profile.');
+    return chat.launch;
   }
 
   private agentFarmPort?: SessionAgentFarm;

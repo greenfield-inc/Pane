@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { bottomGap, KEYBOARD_GAP, keyboardCover, liftHeight } from './keyboardLift';
+import { bottomGap, coveredHeight, KEYBOARD_GAP, keyboardCover, liftHeight, listOverhang, rowTaken } from './keyboardLift';
 
 describe('the gap under a screen\'s text box while the keyboard moves', () => {
   it('is the bottom safe area with the keyboard away', () => {
@@ -65,8 +65,9 @@ describe('keyboardCover', () => {
     expect(keyboardCover({ height: 332, screenY: 542 }, 874)).toBe(332);
   });
 
-  it('reads a keyboard whose height came through as 0 from its top edge', () => {
-    expect(keyboardCover({ height: 0, screenY: 500 }, 669)).toBe(169);
+  it('covers nothing for the keyboard with no height that iOS reports as a Duo folds or unfolds', () => {
+    expect(keyboardCover({ height: 0, screenY: 466 }, 669)).toBe(0);
+    expect(keyboardCover({ height: 0, screenY: 951 }, 678)).toBe(0);
   });
 
   it('never covers the whole window when the top edge reads 0 (Prefer Cross-Fade Transitions)', () => {
@@ -77,5 +78,40 @@ describe('keyboardCover', () => {
 
   it('reads a keyboard that is up with no frame as up', () => {
     expect(keyboardCover(undefined, 874)).toBe(1);
+  });
+});
+
+describe('a chat\'s list while the keyboard moves', () => {
+  it('is covered by the keyboard less what the gap under the box gives up', () => {
+    expect(coveredHeight(0, 12)).toBe(0);
+    expect(coveredHeight(336, 12)).toBe(332);
+    expect(coveredHeight(336, null)).toBe(336);
+  });
+
+  it('keeps its height at every step, so it is never scrolled to its end again', () => {
+    for (const covered of [0, 40, 180, 332]) {
+      const shown = 600 - covered;
+      expect(shown + listOverhang({ content: 4000, space: 600, covered })).toBe(600);
+    }
+  });
+
+  it('stays where it is when all of it still fits above the keyboard', () => {
+    expect(listOverhang({ content: 200, space: 600, covered: 332 })).toBe(0);
+  });
+
+  it('goes up only as far as the keyboard would cover it', () => {
+    expect(listOverhang({ content: 400, space: 600, covered: 332 })).toBe(132);
+  });
+
+  it('stays put until its space is measured', () => {
+    expect(listOverhang({ content: 100, space: 0, covered: 332 })).toBe(0);
+  });
+});
+
+describe('the bottom row\'s box beside the switch button', () => {
+  it('takes the row as the keyboard comes up, and gives it back the same way', () => {
+    expect(rowTaken(0)).toBe(0);
+    expect(rowTaken(80)).toBe(0.5);
+    expect(rowTaken(336)).toBe(1);
   });
 });

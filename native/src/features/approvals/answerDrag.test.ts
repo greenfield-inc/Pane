@@ -19,7 +19,7 @@ vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useDaemon: () => ({ p
 // Nothing is held for Undo here.
 vi.mock('@/features/approvals/ArchiveUndo', () => ({ useUnheldNotify: <T>(state: T) => state, ArchiveUndoBar: () => null }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {}, machine: ['blue'] }) }));
-vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, pressedOpacity: () => 1 }));
+vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, KeyboardRow: 'RCTView', pressedOpacity: () => 1 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');

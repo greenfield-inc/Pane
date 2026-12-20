@@ -217,15 +217,15 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
             role="menuitem"
             // Shown while unavailable, with its reason, as in the single-machine sidebar.
             aria-disabled={moveBlockedReason !== null}
-            title={moveBlockedReason ?? undefined}
-            className={cn(moveBlockedReason && 'cursor-not-allowed opacity-50')}
+            className={cn(moveBlockedReason && 'cursor-not-allowed')}
             onClick={() => {
               if (moveBlockedReason) return;
               onMove({ kind: 'machine', machineId, session: session.session });
               onClose();
             }}
           >
-            <span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Move to machine…</span>
+            <span className={cn('flex items-center gap-2', moveBlockedReason && 'opacity-50')}><ArrowRightLeft className="h-4 w-4" />Move to machine…</span>
+            {moveBlockedReason && <span className="mt-0.5 block whitespace-normal pl-6 text-[11px] leading-tight text-text-tertiary">{moveBlockedReason}</span>}
           </PopoverButton>
         )}
         <div className="pane-glass-divider my-1 border-t border-border-primary" />

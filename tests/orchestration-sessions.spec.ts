@@ -3535,6 +3535,43 @@ test('Move to machine… sits between Rename and Archive in the Session menu, by
   await page.screenshot({ path: 'tmp/verify/session-move-host/01b-menu-rail.png' });
 });
 
+test('Tab stops once on a Session\'s trigger, on the bolt that shows, and New Trigger… opens its sheet', async ({ page }) => {
+  const at = '2026-09-16T12:00:00.000Z';
+  const triggers = [{ id: 't1', name: 'weekly-notes', prompt: 'Draft the notes.', cron: '0 9 * * 1-5', enabled: true, countedTo: at, runs: [], nextRunAt: '2099-01-05T09:00:00.000Z', scheduleText: 'Every weekday at 9:00 AM' }];
+  await installSessionsFixture(page, [
+    { ...sessionFixture('alpha', 'Alpha', 'Goal.', 'Context.', at), triggers },
+    { ...sessionFixture('asleep', 'Asleep', 'Goal.', 'Context.', at), triggers, snooze: { at, until: '2099-01-01T09:00:00.000Z' } },
+  ]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-alpha');
+  const focused = page.locator(':focus');
+  await row.focus();
+  await page.keyboard.press('Tab');
+  await expect(focused).toHaveAttribute('data-testid', 'session-trigger');
+  expect(await focused.evaluate(bolt => {
+    const box = bolt.getBoundingClientRect();
+    return bolt.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  })).toBe(true);
+  await expect(page.getByTestId('session-trigger-card')).toContainText('weekly-notes');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Actions for Alpha' })).toBeFocused();
+
+  await page.getByRole('button', { name: /^Snoozed/ }).click();
+  const snoozed = page.getByTestId('snoozed-session-asleep');
+  await snoozed.getByRole('button', { name: /^Open Session Asleep/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(snoozed.getByTestId('session-trigger')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(snoozed.locator('[data-testid="session-trigger"]:focus')).toHaveCount(0);
+
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New Trigger…' }).click();
+  const sheet = page.getByRole('dialog', { name: 'New Trigger' });
+  await expect(sheet.getByLabel('Name')).toBeFocused();
+  await expect(sheet.getByRole('button', { name: 'Add trigger' })).toBeDisabled();
+});
+
 test('Move to machine… lists only machines that can take the Session, and Hand off with a note asks its agent', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   const session = { ...sessionFixture('alpha', 'Alpha', 'Goal.', 'Context.', '2026-09-16T12:00:00.000Z'), agent: 'codex' as const };
@@ -3626,7 +3663,7 @@ test('Move to machine… is unavailable, with the reason, on a host paired with 
   await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
   const item = page.getByRole('menuitem', { name: 'Move to machine…' });
   await expect(item).toHaveAttribute('aria-disabled', 'true');
-  await expect(item).toHaveAttribute('title', /Studio has no Tailscale route/);
+  await expect(item).toHaveText('Move to machine…Link Studio first, in Settings › Remote Access.');
   await item.click({ force: true });
   await expect(page.getByRole('dialog', { name: 'Move Session to another machine' })).toHaveCount(0);
 });

@@ -7,7 +7,7 @@ import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { FloatTop, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, Icon, KeyboardRow, pressedOpacity, SkeletonSwap, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 import { CardSkeleton } from '@/features/home/BoardRows';
 
@@ -117,7 +117,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
         )}
       </SkeletonSwap>
       </View>
-      {answering ? <View style={[styles.dock, switchSpace > 0 && { paddingLeft: styles.dock.paddingHorizontal + switchSpace }]}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></View> : null}
+      {answering ? <KeyboardRow beside={styles.dock.paddingHorizontal + switchSpace} alone={styles.dock.paddingHorizontal} style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></KeyboardRow> : null}
     </View>
     </TapGuard>
   );

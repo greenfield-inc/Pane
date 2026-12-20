@@ -9,7 +9,7 @@ import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text } from '@/ui';
 
-import { BACK, back, backTarget, itemApproval, showPart, sideShown, toggleSide, type DuoState } from './duoSteps';
+import { BACK, back, backTarget, itemApproval, showPart, sideShown, toggleFull, toggleSide, type DuoState } from './duoSteps';
 import { duoLeave, useDuo, useSessionThumbs, type SessionThumbs } from './duoStore';
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
@@ -64,7 +64,8 @@ export const badgeText = (count: number) => (count > 99 ? '99+' : String(count))
  * Designing for iPhone Duo): at the bottom, where the right thumb rests, a Session's views
  * (Chat, Page, Approvals, Files) or an open approval's parts (Questions, Files, Explainer, Activity) and,
  * lowest, the panel's own one step back, which closes it;
- * at the top, the sidebar button, the ••• menu, and the switcher
+ * at the top, Full screen (which hides the sidebar and nothing else; beside an item or a tab, the sidebar
+ * button, which slides the sidebar over), the ••• menu, and the switcher
  * between the Session's terminals and chats when it has more than one.
  */
 export function ThumbRail({ inset }: { inset: number }) {
@@ -102,7 +103,12 @@ export function ThumbRail({ inset }: { inset: number }) {
   }
   if (session && !duo.full) {
     top = [
-      { key: 'side', label: sideShown(duo) ? 'Hide the sidebar' : 'Show the sidebar', ios: 'sidebar.left', android: sideShown(duo) ? 'left_panel_close' : 'left_panel_open', on: false, onPress: set(toggleSide) },
+      // Beside an item or a tab, full screen is the right side's own (⤢ at its top right), and this button slides the sidebar over.
+      duo.item || duo.tabBeside
+        ? { key: 'side', label: 'Show the sidebar', ios: 'sidebar.left', android: 'left_panel_open', on: false, onPress: set(toggleSide) }
+        : sideShown(duo)
+          ? { key: 'full', label: 'Full screen', ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', on: false, onPress: set(toggleFull) }
+          : { key: 'full', label: 'Leave full screen', ios: 'arrow.down.right.and.arrow.up.left', android: 'close_fullscreen', on: false, onPress: set(toggleFull) },
       { key: 'more', label: 'More', ios: 'ellipsis', android: 'more_horiz', on: false, onPress: session.openMenu },
       ...(session.openTabs ? [{ key: 'tabs', label: 'Switch tab', ios: 'square.on.square', android: 'tab', on: false, onPress: session.openTabs } as Thumb] : []),
     ];

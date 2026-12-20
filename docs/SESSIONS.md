@@ -35,8 +35,8 @@ terminal agent tab in it (see
 
 ### Sessions run through Agent Farm
 
-With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; off
-by default), a new chat Session runs its agent through Pane's own Agent Farm (see
+With Profiles on (Settings › Advanced › Experimental, `sessionProfilesEnabled`; on
+unless you turned it off), a new chat Session runs its agent through Pane's own Agent Farm (see
 [CHAT_TABS.md](CHAT_TABS.md#a-sessions-agent-farm-profile)). The record saves which
 profile in `agentProfile`, `{ ref, hash }`: the ref is `pane/claude` or
 `pane/codex` when the Session has no profile (the agent on its own, which adds
@@ -990,9 +990,17 @@ The dialog lists your Tailscale machines running Pane, except the one the
 Session is on. Your teammates' machines are listed but disabled: a whole
 Session moves only between your own macOS and Linux machines, so for a teammate
 use **Hand off with a note…** (below). Machines Pane can't reach, or that run a
-Pane too old to receive a Session, are disabled with the reason. While you view
-a host connected with a pairing code rather than over Tailscale, the item is
-disabled. In All machines, the same item is in each Session's menu and moves
+Pane too old to receive a Session, are disabled with the reason.
+
+It also lists the computers linked with the Session's computer (Settings ›
+Remote Access › Computers), so a move needs no Tailscale. Pane reaches a linked
+computer over its saved routes: the same network, Tailscale, its public URL or
+Pane relay. Only a computer linked with full access can move a Session in or
+out; a phone, a read-only link and a link you removed are refused. Both
+computers need a Pane that takes moves over a link, and the dialog says when
+one must be updated. The item is disabled, with the reason under it, while the
+Session's computer is offline, only watched, or connected with a pairing code
+instead of a link. In All machines, the same item is in each Session's menu and moves
 the Session from its own machine without switching to it.
 
 Choosing a machine runs the checks at once, and nothing is paused until they

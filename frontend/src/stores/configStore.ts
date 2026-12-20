@@ -62,7 +62,7 @@ export function isTodosEnabled(_config: AppConfig | null): boolean {
 
 /**
  * Profiles is experimental (T-63): Pane's own Agent Farm everywhere, its telemetry switch, and the
- * Profiles screens later PRs add wait for this opt-in. Saved as `sessionProfilesEnabled`; the
+ * Profiles screens wait for this switch, turned on once for every install. Saved as `sessionProfilesEnabled`; the
  * removed Profiles engine's `profilesEnabled`, still saved on some computers, never turns it on.
  */
 export function isProfilesEnabled(config: AppConfig | null): boolean {

@@ -548,7 +548,7 @@ export function OrchestrationSessionNav({
             {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} />
+            <TriggerMark session={session} covered />
             <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
@@ -560,7 +560,7 @@ export function OrchestrationSessionNav({
             {loopName !== undefined ? <LoopMark loopName={loopName} /> : <SessionActivityDot session={session} paneIds={visiblePaneIds} />}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} />
+            <TriggerMark session={session} covered />
             <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
@@ -977,8 +977,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
           role="menuitem"
           // Focusable while unavailable, so arrow keys reach it and its reason is announced.
           aria-disabled={moveBlockedReason !== null}
-          title={moveBlockedReason ?? undefined}
-          className={cn(moveBlockedReason && 'cursor-not-allowed opacity-50')}
+          className={cn(moveBlockedReason && 'cursor-not-allowed')}
           onClick={() => {
             if (moveBlockedReason) return;
             // The dialog returns focus to whatever had it when it opened; make that the row, not this closing item.
@@ -986,7 +985,8 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
             onMoveToHost();
           }}
         >
-          <span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Move to machine…</span>
+          <span className={cn('flex items-center gap-2', moveBlockedReason && 'opacity-50')}><ArrowRightLeft className="h-4 w-4" />Move to machine…</span>
+          {moveBlockedReason && <span className="mt-0.5 block whitespace-normal pl-6 text-[11px] leading-tight text-text-tertiary">{moveBlockedReason}</span>}
         </PopoverButton>
         <PopoverButton role="menuitem" variant="danger" onClick={onArchive}>
           <span className="flex items-center gap-2">

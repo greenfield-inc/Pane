@@ -1024,7 +1024,7 @@ test('Move to machine… is offered on a Pane\'s menu never, and on an offline m
   await sessionRows(page).filter({ hasText: 'Trip planning' }).click({ button: 'right' });
   const item = page.getByRole('menuitem', { name: 'Move to machine…' });
   await expect(item).toHaveAttribute('aria-disabled', 'true');
-  await expect(item).toHaveAttribute('title', 'travel-laptop is offline, so its Session\'s agent can\'t be asked to hand off. Use Retry on travel-laptop, then try again once it is back.');
+  await expect(item).toHaveText('Move to machine…travel-laptop is offline.');
   await item.click({ force: true });
   await expect(page.getByRole('dialog', { name: 'Move Session to another machine' })).toHaveCount(0);
   expect((await (await mock(page)).evaluate(api => api.getMachineRuns())).filter(run => run.command.type === 'submit-to-agent')).toEqual([]);

@@ -10,7 +10,8 @@ import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { InColumn } from './wideLayout';
-import { useKeyboardEnd } from './useKeyboardEnd';
+import { AnimatedRestingBox } from './RestingBox';
+import { keyboardEndNow, useKeyboardEnd } from './useKeyboardEnd';
 import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
 import { nativeMenuItems } from './stripNativeMenu';
 import { bottomSlots, fitsAboveKeyboard, slotSource, STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING, stripActionsBottom, type StripSlot } from './statusColumn';
@@ -149,15 +150,10 @@ const OpensMenu = createContext<(menu: OpenMenu) => void>(() => undefined);
 function Zones({ content, top }: { content: StripContent; top: number }) {
   const keyboardEnd = useKeyboardEnd();
   const keyboardUp = keyboardEnd > 0;
-  const keyboard = useKeyboardHeight();
+  const [landed, setLanded] = useState(keyboardEndNow);
+  const keyboard = useKeyboardHeight(setLanded);
   const window = useWindowDimensions();
-  // The keyboard's own frames where iOS gives them; where it gives none (the unfolded Duo's split keyboard has
-  // lifted a screen while this read 0), the height it said it was going to, eased as the keyboard moves.
-  const announced = useSharedValue(keyboardEnd);
-  useEffect(() => {
-    announced.value = withTiming(keyboardEnd, { duration: 250, easing: Easing.out(Easing.cubic) });
-  }, [announced, keyboardEnd]);
-  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(Math.max(keyboard.value, announced.value)) }));
+  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(keyboard.value) }));
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const group = content.group.filter(node => node !== null && node !== undefined && node !== false);
   // While the keyboard is up, the button resting on it puts it away, and the "…" button sits above that one. A tall
@@ -171,11 +167,11 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
       <View testID="control-strip" pointerEvents="box-none" style={[styles.zone, { top }]}>
         <Slot value={{ edge: 'top', offset: top }}>{content.top}</Slot>
       </View>
-      <Animated.View testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]}>
+      <AnimatedRestingBox testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]} resting={{ bottom: stripActionsBottom(landed) }}>
         <Slot value={slots.more}>{more}</Slot>
         {hide ? <Slot value={{ edge: 'bottom', offset: stripActionsBottom(keyboardEnd) }}><HideKeyboard /></Slot> : null}
         {keyboardUp ? null : group.length > 1 ? <Group slots={slots.group}>{group}</Group> : <Slot value={slots.group[0] ?? slots.more}>{group[0]}</Slot>}
-      </Animated.View>
+      </AnimatedRestingBox>
       {menu ? <StripMenuLayer testID={menu.testID} items={menu.items} source={slotSource(window.height, menu.slot)} onClose={() => setMenu(null)} /> : null}
     </OpensMenu>
   );
