@@ -14,7 +14,7 @@ import { boundary, decodeOptionalBoundary } from '@shared/validation/boundaryDec
  * in it: which route the stream takes, and what a card says when the screen can't open.
  */
 
-export type ScreenRouteName = 'same Wi-Fi' | 'direct' | 'relay' | 'Tailscale';
+export type ScreenRouteName = 'same Wi-Fi' | 'direct' | 'relay' | 'connection code';
 
 /**
  * Where the screen's WebSocket goes: the route the computer's other requests take now. The same
@@ -25,7 +25,7 @@ export function screenRoute(
   routes: { sameNetwork(computerId: string): string | null; direct(computerId: string): string | null },
 ): { base: string; route: ScreenRouteName } {
   const base = profile.baseUrl.replace(/\/+$/u, '');
-  if (!isRelayProfile(profile)) return { base, route: 'Tailscale' };
+  if (!isRelayProfile(profile)) return { base, route: 'connection code' };
   const { computerId } = profile.relay;
   const same = routes.sameNetwork(computerId);
   if (same) return { base: same, route: 'same Wi-Fi' };

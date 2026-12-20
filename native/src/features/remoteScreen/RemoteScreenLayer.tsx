@@ -178,7 +178,7 @@ export function RemoteScreenLayer() {
 
   const miniHeight = MINI_WIDTH / aspect;
   const frame = !open ? styles.hidden
-    : mode === 'mini' ? [styles.mini, { top: insets.top + 8, right: 12, width: MINI_WIDTH, height: miniHeight, borderColor: theme.colors.border }]
+    : mode === 'mini' ? [styles.mini, { top: insets.top + 8, right: insets.right + 12, width: MINI_WIDTH, height: miniHeight, borderColor: theme.colors.border }]
       : StyleSheet.absoluteFill;
   const showPicture = open && phase !== 'opening' && phase !== 'setup';
 

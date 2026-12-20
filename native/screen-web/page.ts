@@ -230,7 +230,7 @@ window.paneScreen = (command) => {
     case 'open':
       debug = command.debug;
       route = command.route;
-      readout.hidden = !debug;
+      readout.hidden = !debug || mini;
       open(command.url, command.sharpness);
       break;
     case 'sharpness':
@@ -242,12 +242,13 @@ window.paneScreen = (command) => {
     case 'whole': setView(fit()); break;
     case 'mini':
       mini = command.on;
+      readout.hidden = !debug || mini;
       setView(fit());
       break;
     case 'debug':
       debug = command.on;
       route = command.route;
-      readout.hidden = !debug;
+      readout.hidden = !debug || mini;
       break;
     case 'close': close(); break;
   }
