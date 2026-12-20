@@ -53,7 +53,10 @@ export interface SessionTopBarProps {
   openPage?: string;
   /** The tab whose name stands at the top: one that is none of the views and has no head of its own. */
   named?: ToolPanel | null;
+  /** A row in the tab switcher or the ••• menu: it switches to that tab (on the Duo, its split icon opens it on the right). */
   onOpenTab?: (panel: ToolPanel) => void;
+  /** A page picked in the switch: on the Duo it shows beside the chat, as the Page button does. */
+  onOpenPage?: (panel: ToolPanel) => void;
   /** Offers what a long press on a tab offers: Close, and View live. */
   onTabOptions?: (panel: ToolPanel) => void;
   onAdd?: () => void;
@@ -110,7 +113,7 @@ const SWITCH_SPACE = FLOAT_SIZE + 8;
  * its side they are thumb buttons on the right edge (`ThumbRail`). There the Page button, once lit,
  * lists the pages. Goes before the Session's body in a `KeyboardAvoider`; `useSessionTop` says where that body starts.
  */
-export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, openTab, openPage, named, onOpenTab, onTabOptions, onAdd, onNewPage, onCopyReply, onClearScrollback, beside }: SessionTopBarProps) {
+export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, openTab, openPage, named, onOpenTab, onOpenPage, onTabOptions, onAdd, onNewPage, onCopyReply, onClearScrollback, beside }: SessionTopBarProps) {
   const theme = useTheme();
   const { colors } = theme;
   const insets = useSafeAreaInsets();
@@ -181,7 +184,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         openPage={onPage ? openPage : undefined}
         onPage={id => {
           const picked = tabs?.find(tab => tab.id === id);
-          if (picked) onOpenTab?.(picked);
+          if (picked) onOpenPage?.(picked);
         }}
         onNewPage={onNewPage}
         session={phone ? { segment: views[0] === 'page' ? null : views[0] ?? null, waiting, files: fileCount, onSegment, onMore: () => setMenuOpen(true), onAllSessions: goHome } : undefined}

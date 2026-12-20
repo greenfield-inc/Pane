@@ -404,13 +404,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (panel && resumeOnOpen && pausedMarkOf(panel)) resume(panel);
   });
 
-  // On the Duo a page, Approvals or Files shows beside the chat. Any other row picks the left side's tab (the
-  // one on the right swaps over), and opens on the right only from its split icon.
+  // On the Duo a page, Approvals or Files from the thumb buttons or the switch shows beside the chat. A row in
+  // the tab switcher or the ••• menu picks the left side's tab (`pickRow`), and opens on the right only from its split icon.
   const selectPanel = (next: ToolPanel, picked = duo && !besideView(next) ? pickLeft(split, next.id) : selectTab(split, next.id, columnOf(next))) => {
     pickedSide.current = picked.focus;
     applySplit(picked);
     // It takes the place of an approval or a file open over the right side.
-    if (besideView(next)) useDuo.getState().go(openTabBeside);
+    if (duo && picked.right === next.id) useDuo.getState().go(openTabBeside);
     // On the Duo, picking the left side's tab while the right one fills the window goes back to the split.
     if (duo && picked.focus === 'left' && sidePanel.expanded) setExpanded(false);
     // The Overview, Files and Approvals are drawn here: the host has no tab to bring forward.
@@ -421,6 +421,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     });
     if (resumeOnOpen && next.id !== focusedPanel?.id && pausedMarkOf(next)) resume(next);
   };
+  const pickRow = (next: ToolPanel) => selectPanel(next, duo ? pickLeft(split, next.id) : undefined);
   // A tab opened on the right. On the Duo it takes the place of an approval or a file open over the split.
   const openOnRight = (tab: ToolPanel) => {
     applySplit(openBeside(split, tab.id));
@@ -585,7 +586,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
         openTab={workspace.find(tab => tab.id === barPanel?.id && tab.id !== phoneSession.panel.id)}
         openPage={pageOpen}
         named={named}
-        onOpenTab={selectPanel}
+        onOpenTab={pickRow}
+        onOpenPage={selectPanel}
         beside={besideRows}
         onTabOptions={readOnly ? undefined : closePanel}
         onAdd={addTab}
