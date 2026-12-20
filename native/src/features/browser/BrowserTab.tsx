@@ -71,9 +71,9 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
   // The page keeps the size the stage has without the keyboard: opening or closing it never resizes the host's page.
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
-    // iOS moves the layout on keyboardWill*, so the guard must be set by then (as TerminalScreen does).
+    // The layout moves with the keyboard: the guard is up before it starts, and down once it has stopped.
     const shown = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
-    const hidden = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
     return () => { shown.remove(); hidden.remove(); };
   }, []);
   const [space, setSpace] = useState(box);

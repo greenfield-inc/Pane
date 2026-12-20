@@ -15,6 +15,6 @@ export const FloatTop = createContext(0);
 
 /**
  * How much of the bottom row's left the Session's switch button takes: a text box or page bar there
- * starts after it. 0 where there is none (the iPhone Duo's rail is the switch) or while the keyboard is up.
+ * starts after it, and takes the whole row as the keyboard comes up (`useRowPadding`). 0 where there is none (the iPhone Duo's rail is the switch).
  */
 export const SwitchSpace = createContext(0);

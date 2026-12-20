@@ -60,7 +60,7 @@ vi.mock('@/ui', async () => {
     ErrorState: ({ title }: { title: string }) => view(title), EmptyState: ({ testID }: { testID: string }) => view(testID),
     KeyboardAvoider: ({ testID, children }: { testID: string; children: ReactNode }) => view(testID, children),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
-    Glass: () => null, restingGap: () => 0,
+    Glass: () => null, restingGap: () => 0, KeyboardFade: await Shown(),
   };
 });
 vi.mock('@/ui/Text', () => ({ Text: () => null }));
