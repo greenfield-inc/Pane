@@ -1,7 +1,7 @@
 import { useNavigationContainerRef } from 'expo-router';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Platform, StyleSheet, View, type ViewProps, type ViewStyle } from 'react-native';
-import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
+import { Platform, StyleSheet, View } from 'react-native';
+import { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -20,24 +20,10 @@ import { GLASS_MOTION, pageStyle, SPRING } from '@/ui';
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { StripHost } from './ControlStrip';
 import { ColumnHandle } from './ColumnHandle';
+import { AnimatedRestingBox } from './RestingBox';
 import { columnWidth, hasStatusColumn } from './statusColumn';
 import { InColumn, LandingWidth, noteScreenClosed, useRail, useWideLayout } from './wideLayout';
 import { columnRange, columnStops, homeColumnWidth, isWide, orientationOf, RAIL_WIDTH, type WindowSize } from './windowRule';
-
-/**
- * A box that slides on the UI thread and rests where React says. `resting` is where it stands between
- * flights, and it goes last on purpose: Reanimated adds its own copy of an animated style's settled
- * values after the style it is given, and that copy can be an old one. Reanimated stops its copying
- * timer when its count of animated views reaches zero, and each gesture view that goes (the column's
- * handle, as Home becomes its rail; an approval closing beside the Duo's chat) counts twice; when the
- * timer starts again, values older than two seconds are dropped uncopied. The open screen then stood
- * at Home's old wide edge, and the Duo's sidebar stayed slid away. During a flight Reanimated's values,
- * which it puts over any React render, still win.
- */
-function RestingBox({ resting, style, ...props }: ViewProps & { resting: ViewStyle }) {
-  return <View {...props} style={[style, resting]} />;
-}
-const AnimatedRestingBox = Animated.createAnimatedComponent(RestingBox);
 
 /**
  * The signed-in app's frame. In a wide window Home is docked in a column to the left of the stack;
