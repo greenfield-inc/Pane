@@ -56,6 +56,9 @@ const fraction = (value: number) => Math.min(1, Math.max(0, value));
  */
 export class ScreenInput {
   private readonly held = new Set<string>();
+  /** Mouse buttons the phone pressed and hasn't let go (a drag), and where the pointer last was. */
+  private readonly buttons = new Set<'left' | 'right'>();
+  private pointer = { x: 0, y: 0 };
 
   constructor(private bounds: DisplayBounds) {}
 
@@ -74,6 +77,9 @@ export class ScreenInput {
       case 'click': {
         const at = this.point(message.x, message.y);
         if (!at) return [];
+        this.pointer = at;
+        if (message.t === 'down') this.buttons.add(message.button);
+        if (message.t === 'up') this.buttons.delete(message.button);
         if (message.t === 'move') return [{ t: 'mouse', kind: 'move', ...at, button: 'left', count: 1 }];
         if (message.t !== 'click') return [{ t: 'mouse', kind: message.t, ...at, button: message.button, count: 1 }];
         const count = Number.isFinite(message.count) ? Math.min(3, Math.max(1, Math.round(message.count))) : 1;
@@ -106,11 +112,13 @@ export class ScreenInput {
     }
   }
 
-  /** Lets go of every key the phone still held, for when it leaves mid-press. */
+  /** Lets go of every button and key the phone still held, for when it leaves mid-drag or mid-press. */
   release(): HelperCommand[] {
-    const codes = [...this.held];
+    const buttons: HelperCommand[] = [...this.buttons].map(button => ({ t: 'mouse', kind: 'up', ...this.pointer, button, count: 1 }));
+    const keys: HelperCommand[] = [...this.held].map(code => ({ t: 'key', keycode: KEYCODES.get(code) ?? 0, down: false, flags: 0 }));
+    this.buttons.clear();
     this.held.clear();
-    return codes.map(code => ({ t: 'key', keycode: KEYCODES.get(code) ?? 0, down: false, flags: 0 }));
+    return [...buttons, ...keys];
   }
 
   private point(x: number, y: number): { x: number; y: number } | null {

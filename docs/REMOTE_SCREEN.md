@@ -23,7 +23,8 @@ someone uses it, and the screen opens on the phone once both switches are on.
 
 1. The phone calls `remote-screen:open`. Only a full-access phone gets an answer: a single-use
    ticket, good for 30 seconds (`main/src/daemon/httpApiServer.ts`). A Read only phone gets
-   `ERR_READ_ONLY_ACCESS`, a linked computer `ERR_REMOTE_SCREEN_PHONES_ONLY`.
+   `ERR_READ_ONLY_ACCESS`. A linked computer, glasses, and any caller without a phone's own token
+   (the Tailscale workspace listener, or a local caller with pairing off) get `ERR_REMOTE_SCREEN_PHONES_ONLY`.
 2. The phone's web view (`native/screen-web/page.ts`, bundled by
    `node native/scripts/build-screen-web.mjs`) opens a WebSocket at `/screen?ticket=…` on the route
    the app's other requests take: the same Wi-Fi, else the direct (iroh) connection's loopback port,
@@ -35,6 +36,9 @@ someone uses it, and the screen opens on the phone once both switches are on.
    encoder squeezes it in low-latency mode, and CGEvent moves the pointer and types. It sends a
    picture only when the phone has answered for the earlier ones, skipping rather than queueing, and
    lowers the bitrate when pictures back up. One phone at a time: a second takes over.
+   However a stream ends, Pane and the helper let go of any mouse button or key the phone still
+   held, so a drag cut short never leaves the button down. `PANE_SCREEN_DEBUG=1` logs each click
+   the helper posts.
 4. The page plays pictures with WebCodecs and acknowledges each one.
 
 Sharpness is full on the same Wi-Fi and half elsewhere (often mobile data), with Full sharpness

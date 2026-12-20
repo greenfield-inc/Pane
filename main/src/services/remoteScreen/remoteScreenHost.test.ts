@@ -125,6 +125,23 @@ describe('RemoteScreenHost viewers', () => {
     expect(second.readyState).toBe(1);
   });
 
+  it('lets go of a held mouse button and key when the phone leaves mid-drag', async () => {
+    const t = setup();
+    const socket = t.attach();
+    await vi.advanceTimersByTimeAsync(0);
+    const helper = t.helpers[0];
+    helper.events.onLine({ t: 'hello', width: 100, height: 100, bounds: { x: 0, y: 0, w: 100, h: 100 } });
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'down', x: 0.5, y: 0.5, button: 'left' })), false);
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'move', x: 0.6, y: 0.5 })), false);
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'key', code: 'MetaLeft', down: true })), false);
+    socket.emit('close');
+    expect(helper.commands.slice(-2)).toEqual([
+      { t: 'mouse', kind: 'up', x: 60, y: 50, button: 'left', count: 1 },
+      { t: 'key', keycode: 0x37, down: false, flags: 0 },
+    ]);
+    expect(helper.stopped).toBe(true);
+  });
+
   it('Stop on the Mac ends the phone’s screen, lets go of held keys and hides the notice', async () => {
     const t = setup();
     const socket = t.attach();

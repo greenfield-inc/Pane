@@ -805,7 +805,9 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, 409, { ok: false, error: readOnlyRefusal('this computer\'s screen') } satisfies RemoteInvokeErrorPayload);
       return;
     }
-    if (auth.client?.kind === 'computer') {
+    // Only a phone paired with its own token: not a linked computer, glasses, or a caller with no client record
+    // (the Tailscale workspace listener admits other computers and, with tailnet visibility, other people).
+    if (!auth.client || auth.client.kind !== undefined) {
       this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY', message: 'Only a phone shows this computer\'s screen; a linked computer can\'t.', next: 'Open it from the Pane app on your phone.' } } satisfies RemoteInvokeErrorPayload);
       return;
     }

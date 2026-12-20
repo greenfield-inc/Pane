@@ -5,7 +5,7 @@ import { REMOTE_SCREEN_COMMANDS } from '../../../shared/types/remoteScreen';
 import { RemoteScreenHost, setRemoteScreenHost, type ScreenPlatform } from '../services/remoteScreen/remoteScreenHost';
 import { hashDeviceToken, hashRemoteDaemonToken } from './auth';
 import { PaneCommandRegistry } from './commandRegistry';
-import { PaneRemoteHttpApiServer } from './httpApiServer';
+import { PaneRemoteHttpApiServer, type WorkspaceAccessPolicy } from './httpApiServer';
 
 const servers: PaneRemoteHttpApiServer[] = [];
 const sockets: WebSocket[] = [];
@@ -90,5 +90,36 @@ describe('a phone opening this computer’s screen', () => {
   it('says so on a computer that can’t show its screen', async () => {
     const { open } = await start(false);
     expect(await open('phone-token')).toMatchObject({ statusCode: 200, body: { ok: true, result: { ok: false, reason: 'unsupported' } } });
+  });
+});
+
+describe('callers without a phone token', () => {
+  const ask = (url: string, headers: Record<string, string>) => fetch(url, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel: REMOTE_SCREEN_COMMANDS.open, args: [] }),
+  }).then(async response => ({ statusCode: response.status, body: await response.json() }));
+
+  it.each(['owner@example.com', 'teammate@example.com'])('refuses %s on the Tailscale workspace listener', async (login) => {
+    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }));
+    const tailnet: WorkspaceAccessPolicy = { ownerLogin: 'owner@example.com', visibility: 'tailnet', tailnetLogins: new Set(['owner@example.com', 'teammate@example.com']), verifySecret: null };
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({}) }, {
+      workspace: { listenPort: 0, pathSecret: 'serve-secret', access: () => tailnet },
+    });
+    servers.push(server);
+    await server.start();
+    const answer = await ask(`http://127.0.0.1:${server.getAddress()?.port}/serve-secret/invoke`, { 'Tailscale-User-Login': login });
+    expect(answer).toMatchObject({ statusCode: 409, body: { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY' } } });
+  });
+
+  it('refuses a local caller when pairing is off', async () => {
+    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }));
+    const config = createDefaultRemoteDaemonConfig();
+    config.host.config = { ...config.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0, pairingRequired: false };
+    const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({ remoteDaemon: config }) });
+    servers.push(server);
+    await server.start();
+    const answer = await ask(`http://127.0.0.1:${server.getAddress()?.port}/invoke`, {});
+    expect(answer).toMatchObject({ statusCode: 409, body: { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY' } } });
   });
 });

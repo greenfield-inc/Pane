@@ -14,6 +14,10 @@ import ScreenCaptureKit
 import VideoToolbox
 
 let q = DispatchQueue(label: "pane-screen", qos: .userInteractive)
+let onQ = DispatchSpecificKey<Bool>()
+q.setSpecific(key: onQ, value: true)
+/// Runs on `q` after everything already queued there, from any thread, including `q` itself.
+func onQueue(_ work: () -> Void) { if DispatchQueue.getSpecific(key: onQ) == true { work() } else { q.sync(execute: work) } }
 let out = FileHandle.standardOutput
 let outLock = NSLock()
 
@@ -31,6 +35,7 @@ func end(_ reason: String, _ message: String? = nil) -> Never {
   var line: [String: Any] = ["t": "ended", "reason": reason]
   if let message { line["message"] = message }
   emitJSON(line)
+  onQueue(releaseAll)
   exit(0)
 }
 
@@ -233,11 +238,15 @@ final class Viewer {
 
 let source = CGEventSource(stateID: .hidSystemState)
 var held: CGMouseButton?
+/// Keys the phone pressed and hasn't let go, by key code.
+var heldKeys = Set<Int>()
+let debugInput = ProcessInfo.processInfo.environment["PANE_SCREEN_DEBUG"] == "1"
 
 func post(_ event: CGEvent?) { event?.post(tap: .cghidEventTap) }
 
 func mouse(_ kind: String, _ p: CGPoint, _ button: CGMouseButton, _ count: Int) {
   let right = button == .right
+  if debugInput && kind != "move" { FileHandle.standardError.write("mouse \(kind) \(right ? "right" : "left") count \(count) at \(Int(nowMs()))\n".data(using: .utf8)!) }
   switch kind {
   case "move":
     let type: CGEventType = held == nil ? .mouseMoved : (held == .right ? .rightMouseDragged : .leftMouseDragged)
@@ -257,9 +266,19 @@ func mouse(_ kind: String, _ p: CGPoint, _ button: CGMouseButton, _ count: Int) 
 }
 
 func key(_ code: Int, _ down: Bool, _ flags: UInt64) {
+  if down { heldKeys.insert(code) } else { heldKeys.remove(code) }
   let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
   e?.flags = CGEventFlags(rawValue: flags)
   post(e)
+}
+
+/// Lets go of every button and key still down, so a stream that ends mid-drag or mid-press leaves the Mac as it was.
+func releaseAll() {
+  if let button = held {
+    let at = CGEvent(source: nil)?.location ?? .zero
+    mouse("up", at, button, 1)
+  }
+  for code in heldKeys { key(code, false, 0) }
 }
 
 /// Types text as it is, without pressing Return for it: newlines go in as text too.
@@ -303,7 +322,11 @@ func readCommands() {
   var buffer = Data()
   while true {
     let chunk = FileHandle.standardInput.availableData
-    if chunk.isEmpty { exit(0) }
+    if chunk.isEmpty {
+      // Pane closed the pipe: finish what it already sent, then let go of anything still held.
+      onQueue(releaseAll)
+      exit(0)
+    }
     buffer.append(chunk)
     while let newline = buffer.firstIndex(of: 10) {
       let line = buffer[buffer.startIndex..<newline]
