@@ -140,10 +140,9 @@ function useIosKeyboardHeight(): SharedValue<number> {
 const KEYBOARD_SPRING = { mass: 1, stiffness: 506, damping: 45, overshootClamping: true };
 
 /**
- * Reanimated
- * alone keeps the last height when Android takes the keyboard away without animating it (a fold
- * that restarts the screen with the keyboard up, for one), which left the screen lifted over an
- * empty band. React Native's own report of the keyboard settles it (`liftHeight`).
+ * Android reports the keyboard's every frame. Reanimated alone keeps the last height when Android takes the
+ * keyboard away without animating it (a fold that restarts the screen with the keyboard up, for one), which
+ * left the screen lifted over an empty band. React Native's own report of the keyboard settles it (`liftHeight`).
  */
 function useAndroidKeyboardHeight(): SharedValue<number> {
   const keyboard = useAnimatedKeyboard();
