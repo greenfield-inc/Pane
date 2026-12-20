@@ -30,7 +30,7 @@ export interface SessionRow {
   question?: string;
   message?: string;
   repliedAt?: number;
-  /** Epoch ms it sorts by: its latest reply or question, else when it was made (see `repliesReported`). */
+  /** Epoch ms of its latest reply or question, else when it was made (see `repliesReported`): its time. */
   at: number;
 }
 
@@ -54,7 +54,8 @@ export function railCounts(list: Parameters<typeof boardCounts>[0], held: Parame
 }
 
 /**
- * Every Session on the machines in `feeds`, newest first, and how much waits on you in total.
+ * Every Session on the machines in `feeds`, in the order you arranged them (`savedOrder`), and how
+ * much waits on you in total.
  * `held`: approvals archived but still held for Undo, which neither show nor count. An offline
  * machine's approvals count as it last sent them, so its rows keep their number. `todos`: the to-dos
  * of the machine the phone is on, whose approvals count in the Session that requested them.
@@ -73,7 +74,7 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
   }
   const workingPanes = new Set(list.recent.flatMap(row => (row.type === 'pane' && row.pane.status === 'working' && !row.pane.paused ? [`${row.machineKey}:${row.pane.id}`] : [])));
   const snapshots = new Map(feeds.map(feed => [feed.key, feed.snapshot]));
-  // Where a machine reports replies, a Session without one sorts by when it was made, which pinning
+  // Where a machine reports replies, a Session without one shows when it was made, which pinning
   // doesn't change. An older Pane reports none, so there the last change is the only sign of work.
   const repliesReported = new Set(feeds.filter(feed => feed.snapshot?.sessions?.some(session => session.agentRepliedAt)).map(feed => feed.key));
 
@@ -111,7 +112,20 @@ export function homeSessions(feeds: readonly MachineFeed[], held: ReadonlySet<st
       at: Math.max(repliedAt ?? 0, newest?.at ?? 0) || ((repliesReported.has(machineKey) ? timeOf(session.createdAt) : undefined) ?? row.activeAt),
     }];
   });
-  return { rows: rows.sort((a, b) => b.at - a.at || a.key.localeCompare(b.key)), waiting: things.length };
+  return { rows: savedOrder(rows, feeds), waiting: things.length };
+}
+
+/**
+ * The desktop's order: Pinned first, then the rest, each machine by machine (in `feeds` order) and
+ * within a machine in the order it lists its Sessions, which is the order dragged on any device.
+ */
+function savedOrder(rows: SessionRow[], feeds: readonly MachineFeed[]): SessionRow[] {
+  const machineAt = new Map(feeds.map((feed, at) => [feed.key, at]));
+  const placeOf = new Map(feeds.flatMap(feed => (feed.snapshot?.sessions ?? []).map((session, at) => [sessionKey(feed.key, session.id), at] as const)));
+  const place = (row: SessionRow) => placeOf.get(sessionKey(row.machineKey, row.session.id)) ?? Number.MAX_SAFE_INTEGER;
+  return rows.sort((a, b) => Number(Boolean(b.session.isPinned)) - Number(Boolean(a.session.isPinned))
+    || (machineAt.get(a.machineKey) ?? 0) - (machineAt.get(b.machineKey) ?? 0)
+    || place(a) - place(b));
 }
 
 /** What each waiting thing says, and when it was asked, by the thing's key. */

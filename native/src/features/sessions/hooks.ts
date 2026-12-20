@@ -11,6 +11,7 @@ import type { RunpanePauseResult } from '@shared/types/runpaneOrchestration';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
 import { channelUnavailable } from '@/features/allMachines/machineSnapshotRead';
+import { reorderSessions } from '@/features/home/sessionReorder';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
 
 import { sessionViewArgs } from './sessionAhead';
@@ -73,6 +74,14 @@ export function useUpdateSession() {
     });
     await mutation.mutateAsync([{ sessionId }, update]);
   };
+}
+
+/** Saves the order of one list of Sessions on the host, shown at once (`reorderSessions`). */
+export function useReorderSessions() {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(LIST);
+  const mutation = useInvokeMutation<[{ sessionIds: string[] }]>('orchestration-sessions:reorder', { invalidates: [LIST] });
+  return (sessionIds: string[]) => reorderSessions({ queryClient, queryKey }, sessionIds, ids => mutation.mutateAsync([{ sessionIds: ids }]));
 }
 
 /** Pauses or resumes a Session's chat and every Pane in it, graying the row out (or back) at once. */
