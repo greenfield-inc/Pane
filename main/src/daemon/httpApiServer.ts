@@ -815,7 +815,11 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, 200, { ok: true, result: { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on a phone works on a Mac for now.' } } satisfies RemoteInvokeSuccessPayload);
       return;
     }
-    const result = await host.open(auth.client?.label ?? 'Your phone');
+    if (!host.enabled) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: 'Using this Mac from a phone is turned off on it.', next: 'On the Mac, turn on Settings › Advanced › Use this Mac from your phone.' } } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    const result = await host.open(auth.client.label ?? 'Your phone');
     if (result.ok) {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
       this.screenTicketOwners.set(result.ticket, this.admittedIdentity(request, auth, url));

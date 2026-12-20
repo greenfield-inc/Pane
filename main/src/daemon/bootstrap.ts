@@ -849,7 +849,9 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   // A phone with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
   if (mode === 'desktop' && process.platform === 'darwin') {
     const appearanceArguments = () => buildWindowAppearanceOptions(normalizeAppearance(configManager.getConfig()).appearance, false, {}).additionalArguments;
-    setRemoteScreenHost(new RemoteScreenHost(macScreenPlatform(line => logger.info(line)), screenNoticeWindow(appearanceArguments)));
+    const screenHost = new RemoteScreenHost(macScreenPlatform(line => logger.info(line)), screenNoticeWindow(appearanceArguments), Date.now, configManager.getConfig().remoteScreenEnabled === true);
+    configManager.on('config-updated', (config: { remoteScreenEnabled?: boolean }) => screenHost.setEnabled(config.remoteScreenEnabled === true));
+    setRemoteScreenHost(screenHost);
   }
   if (relayHost) {
     powerMonitor.on('suspend', () => relayHost.suspend());

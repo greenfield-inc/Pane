@@ -94,6 +94,9 @@ export function refusedCard(error: unknown, name: string): ScreenCard {
   const code = error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : '';
   const text = error instanceof Error ? error.message : String(error);
   if (code === 'ERR_READ_ONLY_ACCESS' || /ERR_READ_ONLY_ACCESS/u.test(text)) return { kind: 'readOnly' };
+  if (code === 'ERR_REMOTE_SCREEN_OFF' || /ERR_REMOTE_SCREEN_OFF/u.test(text)) {
+    return { kind: 'problem', title: `${name}’s screen is turned off`, message: `On ${name}, turn on Settings › Advanced › Use this Mac from your phone.` };
+  }
   if (code === 'ERR_UNKNOWN_CHANNEL' || /ERR_UNKNOWN_CHANNEL|No Pane daemon command registered/u.test(text)) {
     return { kind: 'problem', title: `${name} can’t show its screen yet`, message: `Update Pane on ${name}, then try again.` };
   }

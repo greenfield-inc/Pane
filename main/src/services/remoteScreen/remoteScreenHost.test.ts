@@ -32,7 +32,7 @@ function setup(initial: RemoteScreenPermissions = { screenRecording: true, acces
   };
   const notice = { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() } satisfies ScreenNotice;
   let now = 1_000;
-  const host = new RemoteScreenHost(platform, notice, () => now);
+  const host = new RemoteScreenHost(platform, notice, () => now, true);
   return {
     host, notice, helpers, turnedOn,
     setPermissions: (next: RemoteScreenPermissions) => { permissions = next; },
@@ -156,6 +156,23 @@ describe('RemoteScreenHost viewers', () => {
     expect(helper.commands.at(-1)).toEqual({ t: 'key', keycode: 0x38, down: false, flags: 0 });
     expect(helper.stopped).toBe(true);
     expect(t.notice.hide).toHaveBeenCalled();
+  });
+
+  it('turning the setting off ends a screen in use, lets go of what the phone held, and voids unused tickets', async () => {
+    const t = setup();
+    const unused = await t.host.open('iPhone Duo');
+    if (!unused.ok) throw new Error('expected a ticket');
+    const socket = t.attach();
+    await vi.advanceTimersByTimeAsync(0);
+    const helper = t.helpers[0];
+    helper.events.onLine({ t: 'hello', width: 100, height: 100, bounds: { x: 0, y: 0, w: 100, h: 100 } });
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'down', x: 0.2, y: 0.3, button: 'left' })), false);
+    t.host.setEnabled(false);
+    expect(socket.lines().at(-1)).toEqual({ t: 'ended', reason: 'stopped', message: 'Turned off on the Mac.' });
+    expect(helper.commands.at(-1)).toEqual({ t: 'mouse', kind: 'up', x: 20, y: 30, button: 'left', count: 1 });
+    expect(helper.stopped).toBe(true);
+    expect(t.notice.hide).toHaveBeenCalled();
+    expect(t.host.redeem(unused.ticket)).toBeNull();
   });
 
   it('passes on why the helper ended, such as the lid closing', async () => {

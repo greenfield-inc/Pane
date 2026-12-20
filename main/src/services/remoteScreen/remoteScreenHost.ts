@@ -84,7 +84,22 @@ export class RemoteScreenHost {
     private readonly platform: ScreenPlatform,
     private readonly notice: ScreenNotice,
     private readonly now: () => number = Date.now,
+    /** Settings › Advanced › Use this Mac from your phone (`remoteScreenEnabled`). Off: no tickets, no helper, no card. */
+    private on = false,
   ) {}
+
+  get enabled(): boolean {
+    return this.on;
+  }
+
+  /** Follows the setting. Turning it off ends a screen in use, letting go of anything the phone held. */
+  setEnabled(on: boolean): void {
+    if (on === this.on) return;
+    this.on = on;
+    if (on) return;
+    this.tickets.clear();
+    this.current?.end('stopped', 'Turned off on the Mac.');
+  }
 
   async open(phone: string): Promise<RemoteScreenOpenResult> {
     if (!this.platform.supported()) {
@@ -99,7 +114,7 @@ export class RemoteScreenHost {
 
   /** The phone a ticket was given to, once; null when it is unknown, used or too old. */
   redeem(ticket: string | null): string | null {
-    if (!ticket) return null;
+    if (!ticket || !this.on) return null;
     const found = this.tickets.get(ticket);
     this.tickets.delete(ticket);
     return found && found.expires > this.now() ? found.phone : null;

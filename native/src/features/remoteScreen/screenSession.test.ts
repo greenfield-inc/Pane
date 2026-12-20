@@ -50,6 +50,7 @@ describe('cards', () => {
 
   it('says Read only for a phone paired Read only, and asks for an update on an older Pane', () => {
     expect(refusedCard(new RemoteRequestError('paired Read only', 409, 'ERR_READ_ONLY_ACCESS'), 'studio-mac')).toEqual({ kind: 'readOnly' });
+    expect(refusedCard(new RemoteRequestError('off', 409, 'ERR_REMOTE_SCREEN_OFF'), 'studio-mac')).toMatchObject({ kind: 'problem', title: 'studio-mac’s screen is turned off' });
     expect(refusedCard(new RemoteRequestError('nope', 404, 'ERR_UNKNOWN_CHANNEL'), 'studio-mac')).toMatchObject({ kind: 'problem', message: 'Update Pane on studio-mac, then try again.' });
     expect(cardText({ kind: 'readOnly' }, 'studio-mac').action).toBe('OK');
   });

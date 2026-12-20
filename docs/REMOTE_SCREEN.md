@@ -5,6 +5,12 @@ touch: tap to click, slide to move the pointer, hold then slide to drag, two fin
 a quick two-finger tap to right-click, and pinch to zoom (never smaller than the whole screen).
 Typing is Speak, Paste, or a paired keyboard. There is no on-screen keyboard.
 
+It is experimental and off on every Mac until turned on in Settings › Advanced › Use this Mac
+from your phone (`remoteScreenEnabled`). The Mac advertises it to phones in
+`remote:pwa-affordances` (`remoteScreen`), so a computer with it off, or on older Pane, shows no
+screen button. Off, the Mac refuses `remote-screen:open` with `ERR_REMOTE_SCREEN_OFF` and starts
+nothing; turning it off ends a screen in use and voids unused tickets.
+
 ## The way in
 
 The screen button sits beside the computer's name at the top of the unfolded iPhone Duo's sidebar

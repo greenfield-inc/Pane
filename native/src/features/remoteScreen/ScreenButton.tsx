@@ -1,14 +1,20 @@
 import { Pressable, StyleSheet } from 'react-native';
 
+import { useAffordances } from '@/features/hosts/hostSettings';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity } from '@/ui';
 
 import { pressScreenButton, useRemoteScreen } from './screenStore';
 
-/** Beside the computer's name: one tap and its screen fills the phone; lit while it is open or minimized. */
+/**
+ * Beside the computer's name: one tap and its screen fills the phone; lit while it is open or minimized.
+ * Only for a computer that offers its screen (Settings › Advanced on the Mac), so older Pane shows none.
+ */
 export function ScreenButton({ name }: { name: string }) {
   const { colors } = useTheme();
   const open = useRemoteScreen(state => state.open);
+  const offered = useAffordances().data?.remoteScreen === true;
+  if (!offered) return null;
   return (
     <Pressable testID="duo-screen" accessibilityRole="button" accessibilityLabel={open ? `Back to ${name}’s screen` : `Show ${name}’s screen`}
       onPress={pressScreenButton}

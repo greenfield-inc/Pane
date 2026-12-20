@@ -86,6 +86,7 @@ export function registerConfigHandlers(
           pinnedProfiles: config.pinnedProfiles ?? [],
           defaultSessionPinned: config.defaultSessionPinned === true,
         }),
+        ...(!glassesPaneCaller() && process.platform === 'darwin' && config.remoteScreenEnabled === true && { remoteScreen: true }),
       };
     };
     commandRegistry.register('remote:pwa-affordances', buildAffordances);

@@ -24,8 +24,9 @@ const platform: ScreenPlatform = {
   startHelper: () => ({ send: () => undefined, stop: () => undefined }),
 };
 
-async function start(withHost = true) {
-  if (withHost) setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }));
+async function start(withHost = true, screenPlatform: ScreenPlatform = platform) {
+  const host = withHost ? new RemoteScreenHost(screenPlatform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, true) : null;
+  setRemoteScreenHost(host);
   let config: RemoteDaemonConfig = createDefaultRemoteDaemonConfig();
   config.host.config = { ...config.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0 };
   config.host.clients = [
@@ -53,7 +54,7 @@ async function start(withHost = true) {
     socket.once('unexpected-response', (_request, response) => resolve({ refused: response.statusCode ?? 0 }));
   });
   const removePhone = () => { config = { ...config, host: { ...config.host, clients: config.host.clients.filter(client => client.id !== 'phone') } }; };
-  return { open, connect, removePhone };
+  return { open, connect, removePhone, host };
 }
 
 describe('a phone opening this computer’s screen', () => {
@@ -87,6 +88,23 @@ describe('a phone opening this computer’s screen', () => {
     await expect(Promise.race([closed.then(() => 'closed'), new Promise(resolve => setTimeout(() => resolve('still open'), 1_000))])).resolves.toBe('closed');
   });
 
+  it('refuses while the setting is off, without asking the Mac anything or starting the helper', async () => {
+    const permissions = vi.fn(platform.permissions);
+    const startHelper = vi.fn(platform.startHelper);
+    const { open, host } = await start(true, { ...platform, permissions, startHelper });
+    host?.setEnabled(false);
+    expect(await open('phone-token')).toMatchObject({ statusCode: 409, body: { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF' } } });
+    expect(permissions).not.toHaveBeenCalled();
+    expect(startHelper).not.toHaveBeenCalled();
+  });
+
+  it('refuses a ticket given before the setting was turned off', async () => {
+    const { open, connect, host } = await start();
+    const ticket = (await open('phone-token')).body.result?.ticket ?? '';
+    host?.setEnabled(false);
+    expect(await connect(ticket)).toEqual({ refused: 403 });
+  });
+
   it('says so on a computer that can’t show its screen', async () => {
     const { open } = await start(false);
     expect(await open('phone-token')).toMatchObject({ statusCode: 200, body: { ok: true, result: { ok: false, reason: 'unsupported' } } });
@@ -101,7 +119,7 @@ describe('callers without a phone token', () => {
   }).then(async response => ({ statusCode: response.status, body: await response.json() }));
 
   it.each(['owner@example.com', 'teammate@example.com'])('refuses %s on the Tailscale workspace listener', async (login) => {
-    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }));
+    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, true));
     const tailnet: WorkspaceAccessPolicy = { ownerLogin: 'owner@example.com', visibility: 'tailnet', tailnetLogins: new Set(['owner@example.com', 'teammate@example.com']), verifySecret: null };
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({}) }, {
       workspace: { listenPort: 0, pathSecret: 'serve-secret', access: () => tailnet },
@@ -113,7 +131,7 @@ describe('callers without a phone token', () => {
   });
 
   it('refuses a local caller when pairing is off', async () => {
-    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }));
+    setRemoteScreenHost(new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() }, Date.now, true));
     const config = createDefaultRemoteDaemonConfig();
     config.host.config = { ...config.host.config, enabled: true, listenHost: '127.0.0.1', listenPort: 0, pairingRequired: false };
     const server = new PaneRemoteHttpApiServer(new PaneCommandRegistry(), { getConfig: () => ({ remoteDaemon: config }) });
