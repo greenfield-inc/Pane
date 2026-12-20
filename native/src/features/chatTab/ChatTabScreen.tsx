@@ -282,6 +282,12 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
       }
     };
   }, [runtime, viewer, returned]);
+  // The box's photos stay with the chat while another tab or column shows instead, as its text does.
+  useEffect(() => {
+    const { composer } = runtime.thread;
+    for (const photo of chatDrafts.takePhotos(viewer)) void composer.addAttachment(photo).catch(() => undefined);
+    return () => chatDrafts.keepPhotos(viewer, restorableAttachments(composer.getState()));
+  }, [runtime, viewer]);
   const box = useRef<TextInput>(null);
   const [focusBox, setFocusBox] = useState(false);
   const inView = use(ColumnActive);

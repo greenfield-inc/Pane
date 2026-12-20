@@ -288,6 +288,18 @@ it('keeps a returned photo out of the box once the person removes it, and keeps 
   expect(drafts.returnedPhotos(drafts.viewer('mac', 'chat', client))).toEqual([second]);
 });
 
+it('gives a chat’s own photos back to the next screen that shows it, once, without its returned ones', () => {
+  const drafts = phone().launch();
+  const { client } = computer();
+  const viewer = sending(drafts, client, { operationId: 'op-1', text: 'look', images: [{ mimeType: 'image/png', data: 'AAAA' }] });
+  drafts.notSent(viewer, viewer.snapshot().pendingDelivery!, 'Not connected');
+  const picked = { id: 'picked-1', type: 'image' as const, name: 'shot.png', contentType: 'image/png', content: [{ type: 'image' as const, image: 'data:image/png;base64,BBBB' }] };
+  // The tab is left with the returned photo and one the person attached in the box.
+  drafts.keepPhotos(viewer, [...drafts.returnedPhotos(viewer), picked]);
+  expect(drafts.takePhotos(drafts.viewer('mac', 'chat', client))).toEqual([picked]);
+  expect(drafts.takePhotos(viewer)).toEqual([]);
+});
+
 it('brings back a killed send and what was typed after it, each once', () => {
   const files = phone();
   const viewer = sending(files.launch(), computer().client, { operationId: 'op-1', text: 'ship it' });

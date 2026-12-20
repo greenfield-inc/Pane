@@ -64,8 +64,8 @@ export function chatSendFromComposer(operationId: string, message: ComposedMessa
   return chatSendRequest(operationId, composedText(message), images);
 }
 
-/** The attachments to put back in the composer after it detached them for a message that can't be sent. */
-export function restorableAttachments(message: ComposedMessage): CreateAttachment[] {
+/** The attachments to put back in a composer: one that detached them for a message that can't be sent, or a new one for the same chat. */
+export function restorableAttachments(message: { attachments?: readonly Attachment[] }): CreateAttachment[] {
   return (message.attachments ?? []).map(attachment => ({
     id: attachment.id, type: attachment.type, name: attachment.name, contentType: attachment.contentType, content: attachment.content ?? [],
   }));
