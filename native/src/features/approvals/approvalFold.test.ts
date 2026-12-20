@@ -1,4 +1,4 @@
-import { createElement, useEffect, useState, type ReactNode } from 'react';
+import { createElement, useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
@@ -69,7 +69,8 @@ vi.mock('@/features/layout/wideLayout', async () => {
 vi.mock('@/features/sessions/hooks', () => ({ useSessionView: () => ({ data: phone.session }) }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyShared: () => ({ data: { items: phone.items, answered: [] }, refetch: () => Promise.resolve() }) }));
 vi.mock('./ApprovalPage', () => ({
-  ApprovalPage: ({ beside, part, rail, onPart }: { beside: boolean; part: string; rail?: boolean; onPart: (part: string) => void }) => {
+  ApprovalPage: ({ beside, part, rail, opens, onPart }: { beside: boolean; part: string; rail?: boolean; opens?: Ref<(part: string) => void>; onPart: (part: string) => void }) => {
+    useImperativeHandle(opens, () => onPart);
     useEffect(() => void phone.pages++, []);
     phone.beside = beside;
     phone.page = { part, rail };

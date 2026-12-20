@@ -102,6 +102,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
   const partOf = (id: string): ApprovalPart => parts[id] ?? 'questions';
   const showPart = (id: string, part: ApprovalPart) => setParts(current => ({ ...current, [id]: part }));
   const folded = useFolded();
+  // How each mounted page opens one of its parts, for the strip.
+  const [openers] = useState(() => new Map<string, (part: ApprovalPart) => void>());
   const leave = () => {
     if (inSession && router.canGoBack()) router.back();
     else router.dismissTo('/');
@@ -134,7 +136,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
       const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
       return <StartsOver key={found.card.id} onStart={() => showPart(found.card.id, 'questions')}><ApprovalPage item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'}
-        rail={folded} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} /></StartsOver>;
+        rail={folded} opens={open => { if (open) openers.set(found.card.id, open); else openers.delete(found.card.id); }} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} /></StartsOver>;
     };
     content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {
@@ -186,7 +188,7 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       </ApprovalNav>
       <ConnectionBar notice={notice} onRetry={retry} />
     </ApprovalBar>
-    <ApprovalStrip testID="approval-back" low parts={folded && shownItem ? approvalViews(shownItem, partOf(shownItem.id), part => showPart(shownItem.id, part)) : []} />
+    <ApprovalStrip testID="approval-back" low parts={folded && shownItem ? approvalViews(shownItem, partOf(shownItem.id), part => openers.get(shownItem.id)?.(part)) : []} />
     </>
   );
   return <Workspace workspace={workspace} bar={bar} body={body} />;

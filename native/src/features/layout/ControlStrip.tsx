@@ -193,9 +193,11 @@ function HideKeyboard() {
 function Group({ children, slots }: { children: readonly ReactNode[]; slots: readonly StripSlot[] }) {
   const { colors } = useTheme();
   return (
-    <Glass style={[styles.group, { shadowColor: colors.text }]}>
+    <View style={styles.group}>
+      {/* The glass clips what it holds, so it sits behind the buttons: a badge on the top one shows whole. */}
+      <Glass pointerEvents="none" style={[styles.backdrop, SHADOW, { shadowColor: colors.text }]} />
       <InGroup value>{children.map((node, index) => <Slot key={index} value={slots[index] ?? slots[0]}>{node}</Slot>)}</InGroup>
-    </Glass>
+    </View>
   );
 }
 
@@ -338,14 +340,14 @@ const SHADOW = { shadowOpacity: 0.1, shadowRadius: 10, shadowOffset: { width: 0,
 const styles = StyleSheet.create({
   // In the sidebar, on the status column's axis. Over the screen's rows, which keep clear of it.
   zone: { position: 'absolute', right: STRIP_TRAILING, width: STRIP_BUTTON, gap: STRIP_GAP, zIndex: 10 },
-  group: { width: STRIP_BUTTON, borderRadius: STRIP_BUTTON / 2, ...SHADOW },
+  group: { width: STRIP_BUTTON },
   // The native wrapper lays out as the button it covers, in a column with `gap` and in the capsule.
   backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2 },
   native: { width: STRIP_BUTTON, height: STRIP_BUTTON },
   button: { width: STRIP_BUTTON, height: STRIP_BUTTON, alignItems: 'center', justifyContent: 'center' },
   round: { borderRadius: STRIP_BUTTON / 2, ...SHADOW },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
-  // The capsule's glass cuts off what reaches past its edge.
+  // Within the capsule's side edge.
   groupedBadge: { right: 2 },
   pulse: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2, borderWidth: 3 },
   dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4 },

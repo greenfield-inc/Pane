@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -52,7 +52,7 @@ type Part = ApprovalPart;
  * It stays where it is when it is answered, here or elsewhere, until the person goes on.
  * Mount it with a `key` of the item, so each one starts on its first question.
  */
-export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart, rail = false, onStep, onLeave, leaveTitle, onRefresh }: {
+export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart, rail = false, opens, onStep, onLeave, leaveTitle, onRefresh }: {
   item: NotifyItem;
   shared: NotifySharedState;
   walk: ApprovalWalk;
@@ -62,6 +62,8 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   onPart: (part: Part) => void;
   /** The Duo's thumb buttons pick the part, in place of the toggle under the heading. */
   rail?: boolean;
+  /** Opens a part as the toggle does, for buttons outside the page: a reply box left open closes. */
+  opens?: Ref<(part: Part) => void>;
   onStep: (stop: ApprovalStop) => void;
   onLeave: () => void;
   /** The footer once nothing is left. */
@@ -122,6 +124,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
     if (!live) typing?.done();
     setPart(next);
   };
+  useImperativeHandle(opens, () => open);
   // Open reply, under Files or Explainer, on a file opened from them, or the floating button with the question it started on.
   useReplyOpening(reply.card, (box, opensAt) => {
     setPart('questions');
