@@ -53,6 +53,7 @@ import type { PaneChatAgent } from '../../shared/types/paneChat';
 import type { DiffScope, FileDiffRequest } from '../../shared/types/gitDiff';
 import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
+import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../shared/types/remoteScreenNotice';
 import type { AutopilotDocument, AutopilotInstructionsView, AutopilotSnapshot, AutopilotStackCommand, AutopilotStackPushRequest } from '../../shared/types/autopilot';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
 import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
@@ -1206,6 +1207,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onNavigate: on<[target: NotifyNavigateTarget]>('notify:navigate'),
     /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize): void => ipcRenderer.send('notify:window-size', size),
+  },
+
+  // The notice on this Mac while a phone shows its screen: setup, then Stop
+  remoteScreenNotice: {
+    getState: (): Promise<RemoteScreenNoticeState | null> => ipcRenderer.invoke('remote-screen:notice-state'),
+    onState: on<[state: RemoteScreenNoticeState]>('remote-screen:notice-state'),
+    act: (action: RemoteScreenNoticeAction): void => ipcRenderer.send('remote-screen:notice-action', action),
   },
 
   // Every machine the desktop knows: this computer and each saved machine, addressed by id

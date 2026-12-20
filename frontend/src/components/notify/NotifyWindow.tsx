@@ -37,7 +37,7 @@ function applyTheme(prefersDark: boolean): void {
   document.documentElement.style.colorScheme = themeBase(theme);
 }
 
-function watchTheme(): () => void {
+export function watchTheme(): () => void {
   const query = window.matchMedia('(prefers-color-scheme: dark)');
   applyTheme(query.matches);
   const refresh = () => applyTheme(query.matches);

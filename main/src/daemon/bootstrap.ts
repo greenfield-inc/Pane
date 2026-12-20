@@ -8,6 +8,11 @@ import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import { nativeImage, powerMonitor, type App, type BrowserWindow } from 'electron';
+import { normalizeAppearance } from '../../../shared/types/appearance';
+import { buildWindowAppearanceOptions } from '../services/appearanceService';
+import { RemoteScreenHost, setRemoteScreenHost } from '../services/remoteScreen/remoteScreenHost';
+import { macScreenPlatform } from '../services/remoteScreen/screenPlatform';
+import { screenNoticeWindow } from '../services/remoteScreen/screenWindow';
 import { runStartupRetentionSweep, startupPanelBufferMigration } from '../services/database';
 import { ConfigManager } from '../services/configManager';
 import { Logger } from '../utils/logger';
@@ -841,6 +846,11 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       return tailnet && workspaceHost.getAccess().visibility !== 'off' ? { dnsName: tailnet.dnsName, machineName: tailnet.machineName, port: WORKSPACE_HTTPS_PORT } : null;
     },
   });
+  // A phone with full access may show this Mac's screen (docs/REMOTE_SCREEN.md).
+  if (mode === 'desktop' && process.platform === 'darwin') {
+    const appearanceArguments = () => buildWindowAppearanceOptions(normalizeAppearance(configManager.getConfig()).appearance, false, {}).additionalArguments;
+    setRemoteScreenHost(new RemoteScreenHost(macScreenPlatform(line => logger.info(line)), screenNoticeWindow(appearanceArguments)));
+  }
   if (relayHost) {
     powerMonitor.on('suspend', () => relayHost.suspend());
     powerMonitor.on('resume', () => relayHost.resume());

@@ -8,6 +8,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useActiveHost, useHostsStore } from '@/auth/hostsStore';
 import { DaemonProvider, queryClient } from '@/daemon';
+import { RemoteScreenLayer } from '@/features/remoteScreen/RemoteScreenLayer';
 import { ReplyUploadsProvider } from '@/features/approvals/ReplyUploads';
 import { ReplyVoiceProvider } from '@/features/approvals/ReplyVoice';
 import { FloatingRecording } from '@/features/approvals/FloatingRecording';
@@ -105,6 +106,7 @@ export default function RootLayout() {
                         <RootStack signedIn />
                       </WideFrame>
                       <FloatingRecording />
+                      <RemoteScreenLayer />
                     </ReplyUploadsProvider>
                   </ReplyVoiceProvider>
                   <TerminalPrewarm />

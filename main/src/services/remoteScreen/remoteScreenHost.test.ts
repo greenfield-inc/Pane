@@ -1,0 +1,152 @@
+import { EventEmitter } from 'events';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RemoteScreenPermissions } from '../../../../shared/types/remoteScreen';
+import { RemoteScreenHost, type ScreenHelperEvents, type ScreenSocket, type ScreenNotice, type ScreenPlatform } from './remoteScreenHost';
+import type { HelperCommand } from './screenInput';
+
+class FakeSocket extends EventEmitter {
+  readonly OPEN = 1;
+  readyState = 1;
+  readonly sent: Array<string | Buffer> = [];
+  send(data: string | Buffer) { this.sent.push(data); }
+  close() { this.readyState = 3; this.emit('close'); }
+  lines(): unknown[] { return this.sent.flatMap(item => (Buffer.isBuffer(item) ? [] : [JSON.parse(item)])); }
+}
+
+function setup(initial: RemoteScreenPermissions = { screenRecording: true, accessibility: true }) {
+  let permissions = initial;
+  let away = false;
+  const helpers: Array<{ commands: HelperCommand[]; events: ScreenHelperEvents; stopped: boolean }> = [];
+  const turnedOn: string[] = [];
+  const platform: ScreenPlatform = {
+    supported: () => true,
+    permissions: async () => permissions,
+    turnOn: kind => turnedOn.push(kind),
+    away: () => away,
+    startHelper: (events) => {
+      const commands: HelperCommand[] = [];
+      const helper = { commands, events, stopped: false };
+      helpers.push(helper);
+      return { send: command => helper.commands.push(command), stop: () => { helper.stopped = true; } };
+    },
+  };
+  const notice = { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() } satisfies ScreenNotice;
+  let now = 1_000;
+  const host = new RemoteScreenHost(platform, notice, () => now);
+  return {
+    host, notice, helpers, turnedOn,
+    setPermissions: (next: RemoteScreenPermissions) => { permissions = next; },
+    setAway: (next: boolean) => { away = next; },
+    advance: (ms: number) => { now += ms; },
+    attach: (phone = 'iPhone Duo') => {
+      const socket = new FakeSocket();
+      // SAFETY: ScreenSocket's `on` is ws's overloaded one; FakeSocket's EventEmitter `on` takes the same events.
+      host.attach(socket as ScreenSocket, phone);
+      return socket;
+    },
+  };
+}
+
+describe('RemoteScreenHost tickets', () => {
+  it('opens a stream once per ticket, within 30 seconds', async () => {
+    const { host, advance } = setup();
+    const first = await host.open('iPhone Duo');
+    if (!first.ok) throw new Error('expected a ticket');
+    expect(first.permissions).toEqual({ screenRecording: true, accessibility: true });
+    expect(host.redeem(first.ticket)).toBe('iPhone Duo');
+    expect(host.redeem(first.ticket)).toBeNull();
+    const second = await host.open('iPhone Duo');
+    if (!second.ok) throw new Error('expected a ticket');
+    advance(30_001);
+    expect(host.redeem(second.ticket)).toBeNull();
+    expect(host.redeem(null)).toBeNull();
+    expect(host.redeem('0'.repeat(32))).toBeNull();
+  });
+
+  it('says so where no screen helper exists', async () => {
+    // SAFETY: open asks supported() first and stops when it is false.
+    const platform = { supported: () => false } as ScreenPlatform;
+    const host = new RemoteScreenHost(platform, { setup: vi.fn(), viewing: vi.fn(), hide: vi.fn() });
+    await expect(host.open('iPhone Duo')).resolves.toMatchObject({ ok: false, reason: 'unsupported' });
+  });
+});
+
+describe('RemoteScreenHost viewers', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('starts filming with both switches on, shows the notice, and passes pictures and input along', async () => {
+    const t = setup();
+    const socket = t.attach();
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'set', sharpness: 'half' })), false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.notice.viewing).toHaveBeenCalledWith('iPhone Duo', expect.any(Date), expect.any(Function));
+    const [helper] = t.helpers;
+    expect(helper.commands[0]).toEqual({ t: 'start', sharpness: 'half' });
+    helper.events.onLine({ t: 'hello', width: 3024, height: 1964, bounds: { x: 0, y: 0, w: 1512, h: 982 } });
+    expect(socket.lines()).toContainEqual({ t: 'hello', width: 3024, height: 1964 });
+    helper.events.onPicture(Buffer.from([1, 2, 3]));
+    expect(socket.sent).toContainEqual(Buffer.from([1, 2, 3]));
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'click', x: 1, y: 1, button: 'left', count: 1 })), false);
+    expect(helper.commands).toContainEqual({ t: 'mouse', kind: 'down', x: 1512, y: 982, button: 'left', count: 1 });
+    // Anything that isn't a known message is dropped.
+    socket.emit('message', Buffer.from('{"t":"shell","cmd":"rm"}'), false);
+    socket.emit('message', Buffer.from('not json'), false);
+    expect(helper.commands).toHaveLength(3);
+  });
+
+  it('waits for setup, showing it on the Mac only while someone is there, and tells the phone each change', async () => {
+    const t = setup({ screenRecording: false, accessibility: false });
+    t.setAway(true);
+    const socket = t.attach();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.lines()).toEqual([{ t: 'status', permissions: { screenRecording: false, accessibility: false }, away: true }]);
+    expect(t.notice.setup).not.toHaveBeenCalled();
+    t.setAway(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.notice.setup).toHaveBeenCalledWith('iPhone Duo', { screenRecording: false, accessibility: false }, expect.any(Function));
+    t.notice.setup.mock.calls[0][2]('accessibility');
+    expect(t.turnedOn).toEqual(['accessibility']);
+    t.setPermissions({ screenRecording: true, accessibility: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(socket.lines().at(-1)).toEqual({ t: 'status', permissions: { screenRecording: true, accessibility: true }, away: false });
+    expect(t.helpers).toHaveLength(1);
+  });
+
+  it('lets a second phone take over and ends the first with the reason', async () => {
+    const t = setup();
+    const first = t.attach('iPhone Duo');
+    await vi.advanceTimersByTimeAsync(0);
+    const second = t.attach('Pocket phone');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(first.lines()).toContainEqual({ t: 'ended', reason: 'replaced', message: 'Pocket phone took over the screen.' });
+    expect(first.readyState).toBe(3);
+    expect(t.helpers[0].stopped).toBe(true);
+    expect(second.readyState).toBe(1);
+  });
+
+  it('Stop on the Mac ends the phone’s screen, lets go of held keys and hides the notice', async () => {
+    const t = setup();
+    const socket = t.attach();
+    await vi.advanceTimersByTimeAsync(0);
+    const helper = t.helpers[0];
+    helper.events.onLine({ t: 'hello', width: 100, height: 100, bounds: { x: 0, y: 0, w: 100, h: 100 } });
+    socket.emit('message', Buffer.from(JSON.stringify({ t: 'key', code: 'ShiftLeft', down: true })), false);
+    // SAFETY: viewing's third argument is Stop's callback (ScreenNotice).
+    const stop = t.notice.viewing.mock.calls[0][2] as () => void;
+    stop();
+    expect(socket.lines().at(-1)).toEqual({ t: 'ended', reason: 'stopped', message: 'Stopped on the Mac.' });
+    expect(helper.commands.at(-1)).toEqual({ t: 'key', keycode: 0x38, down: false, flags: 0 });
+    expect(helper.stopped).toBe(true);
+    expect(t.notice.hide).toHaveBeenCalled();
+  });
+
+  it('passes on why the helper ended, such as the lid closing', async () => {
+    const t = setup();
+    const socket = t.attach();
+    await vi.advanceTimersByTimeAsync(0);
+    t.helpers[0].events.onLine({ t: 'ended', reason: 'lid' });
+    t.helpers[0].events.onExit();
+    expect(socket.lines().filter(line => line.t === 'ended')).toEqual([{ t: 'ended', reason: 'lid' }]);
+  });
+});
