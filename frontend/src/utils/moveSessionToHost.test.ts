@@ -23,12 +23,17 @@ function list(...machines: TailnetMachine[]): TailnetMachineList {
 
 describe('moveToHostPrompt', () => {
   it('asks the Session agent to run the existing handoff to the chosen machine', () => {
-    expect(moveToHostPrompt('codex', 'tylers-mac-mini')).toBe(
+    expect(moveToHostPrompt('codex', { name: 'tylers-mac-mini' })).toBe(
       'Hand this Session off to codex on tylers-mac-mini. Use the handoff skill: write the note from '
       + '`runpane handoff --template`, check it with `--dry-run`, then run '
       + '`runpane handoff "codex on tylers-mac-mini" --note-file <note>` from this Session\'s folder. '
       + 'Don\'t push anything. Tell me the Session it created.',
     );
+  });
+
+  it('names a linked computer by its id, which no other machine has', () => {
+    expect(moveToHostPrompt('claude', { name: 'Studio', computerId: 'relay-studio' }))
+      .toContain('`runpane handoff claude --machine "relay-studio" --note-file <note>`');
   });
 });
 

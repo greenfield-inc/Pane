@@ -383,7 +383,7 @@ function windowsHost(f, options={}) {
  const self=options.remote?{name:'sender',dnsName:'sender.invalid',os:'Linux',online:true,ips:[],self:true}:host;
  const repo={id:7,name:'experiments (win)',path:options.repoPath??'C:/Users/Jane Doe/repo',environment:options.environment??'windows',active:true,sessionCount:0};
  const item={index:0,ok:true,pinned:false,warnings:[],sessionId:'host-pane',panelId:'host-panel',initialInput:{delivered:true,submitted:true,inputBytes:20,verifiedSubmitted:true,delivery:{state:'taken',evidence:'transcript'}},...options.item};
- fs.writeFileSync(preload,`const fs=require('node:fs');const decodeBoundary=require(${JSON.stringify(path.join(dist,'boundaryDecoder.js'))}).decodeBoundary;const decode=(schema,value)=>decodeBoundary(value,schema);const tailnet=async()=>({ok:true,self:${JSON.stringify(self)},machines:${JSON.stringify(options.remote?[host]:[])}});const workspace=require(${JSON.stringify(path.join(dist,'workspace.js'))});workspace.readTailnet=tailnet;workspace.requireTailnet=tailnet;
+ fs.writeFileSync(preload,`const fs=require('node:fs');const decodeBoundary=require(${JSON.stringify(path.join(dist,'boundaryDecoder.js'))}).decodeBoundary;const decode=(schema,value)=>decodeBoundary(value,schema);const tailnet=async()=>({ok:true,self:${JSON.stringify(self)},machines:${JSON.stringify(options.remote?[host]:[])}});const workspace=require(${JSON.stringify(path.join(dist,'workspace.js'))});workspace.readTailnet=tailnet;workspace.readMachines=tailnet;workspace.requireTailnet=tailnet;
  const cp=require('node:child_process');const spawn=cp.spawn;cp.spawn=(command,args,opts)=>command==='runpane'&&args.includes('repos')&&${JSON.stringify(options.hostWrapper??false)}?spawn(process.execPath,['-e',"console.error('Windows wrapper must not override Linux daemon');process.exit(1)"],opts):command==='runpane'?spawn(process.execPath,[${JSON.stringify(cli)},...args],opts):spawn(command,args,opts);
  require(${JSON.stringify(path.join(dist,'daemonClient.js'))}).invokeRemoteDaemon=async(target,channel,args,schema)=>{
  fs.appendFileSync(${JSON.stringify(log)},JSON.stringify({target,channel,args})+'\\n');
@@ -543,7 +543,7 @@ client.invokeDaemon=async(channel,args,schema)=>{log({local:true,channel,args});
  if(channel==='runpane:sessions:get'&&args[0].sessionId===${JSON.stringify(source.id)})return decodeBoundary({ok:true,session:${JSON.stringify(source)}},schema);
  if(carry&&channel==='runpane:panels:list')return decodeBoundary({ok:true,paneId:args[0].paneId,panels:[]},schema);
  throw new Error('Unexpected local channel '+channel);};
-client.invokeRemoteDaemon=async(target,channel,args,schema)=>{log({target:target.machine,channel,args});
+client.invokeRemoteDaemon=async(target,channel,args,schema)=>{log({target:target.machine,url:target.routes?.[0].baseUrl,channel,args});
  if(channel==='runpane:machine:exec'&&carry&&args[0].command!=='echo runpane-handoff'){
   const r=cp.spawnSync(windows?'powershell.exe':'sh',windows?['-NoProfile','-Command',args[0].command]:['-c',args[0].command],{cwd:home,encoding:'utf8',windowsHide:true});
   return decodeBoundary({os:windows?'Windows':'macOS',shell:windows?'powershell':'/bin/zsh',exitCode:r.status,stdout:r.stdout,stderr:r.stderr},schema);}
@@ -600,6 +600,19 @@ for (const [when, tailnet] of [
     assert.ok(s.calls().some(c => c.target === 'studio-mac' && c.channel === 'runpane:sessions:create'));
   });
 }
+
+test('a Session handoff to a linked computer by its id never goes to a machine with a similar name', (t) => {
+  const online = (name, mine = true) => ({ ...studioMac, name, dnsName: `${name}.tail.invalid`, mine, routes: undefined, aliases: undefined });
+  const studio = (id) => ({ ...studioMac, name: 'studio', dnsName: `${id}.relay.invalid`, routes: [{ ...studioRoute, baseUrl: `https://${id}.relay.invalid` }], aliases: [id, 'studio'] });
+  // A longer name, a teammate's same name, a name that starts with the id, and another linked computer with the same name.
+  const others = [online('studio-b'), online('studio', false), online('relay-studio-b'), studio('relay-other')];
+  const s = sessionSender(t, { linked: { tailnet: { ok: true, self: { ...online('tylers-macbook'), self: true }, machines: others.slice(0, 3) }, machines: [...others, studio('relay-studio')] } });
+  const result = s.run('claude', '--machine', 'relay-studio');
+  assert.equal(result.status, 0, result.stderr);
+  const sent = s.calls().filter(c => !c.local);
+  assert.ok(sent.some(c => c.channel === 'runpane:sessions:create'));
+  assert.deepEqual([...new Set(sent.map(c => c.url))], ['https://relay-studio.relay.invalid']);
+});
 
 test('a Session handoff numbers the name when the target already has a Session called that', (t) => {
   const s = sessionSender(t, { existing: ['Pane Fixes', 'pane fixes 2'] });

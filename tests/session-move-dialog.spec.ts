@@ -583,6 +583,34 @@ for (const theme of ['light', 'dark'] as const) {
   });
 }
 
+test('Hand off names the linked computer picked by its id, next to a Tailscale machine with a longer name', async ({ page }) => {
+  await openSidebar(page, 'light', [sessionRecord('alpha', 'Checkout redesign')], {}, [{ id: 'relay-studio', name: 'Studio' }]);
+  await page.evaluate(() => {
+    const invoke = window.electronAPI.invoke;
+    const submitted: unknown[] = [];
+    Object.assign(window, { __submitted: submitted });
+    window.electronAPI.invoke = async (channel: string, ...args: unknown[]) => {
+      if (channel !== 'runpane:panels:submit') return invoke(channel, ...args);
+      submitted.push(args[0]);
+      return { ok: true };
+    };
+  });
+  await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to machine…' }).click();
+  const dialog = dialogOf(page);
+  await dialog.getByRole('button', { name: 'Hand off with a note…' }).click();
+  await expect(dialog.getByRole('radio', { name: 'studio-b', exact: true })).toBeEnabled();
+  await dialog.getByRole('radio', { name: 'Studio', exact: true }).check({ force: true });
+  await dialog.getByRole('button', { name: 'Ask the agent to hand off' }).click();
+  await expect(dialog).toBeHidden();
+  const submitted = await page.evaluate(() => {
+    // SAFETY: the evaluate above sets __submitted before the dialog sends anything.
+    return (window as typeof window & { __submitted: Array<{ input: string }> }).__submitted;
+  });
+  expect(submitted).toHaveLength(1);
+  expect(submitted[0].input).toContain('runpane handoff claude --machine "relay-studio" --note-file');
+});
+
 test('viewing a linked computer without Tailscale, its Sessions move to the computers linked with it', async ({ page }) => {
   const routes: RemoteComputer['routes'] = [{ id: 'relay:https://studio.example', kind: 'relay', source: 'link', baseUrl: 'https://studio.example', token: 'synthetic', relay: { computerId: 'studio', fingerprint: 'key' } }];
   await openSidebar(page, 'light', [sessionRecord('alpha', 'Checkout redesign')], {

@@ -5,7 +5,6 @@ import { boundary, decodeOptionalBoundary } from '../../../shared/validation/bou
 import { useConfigStore } from '../stores/configStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { openSessionOnMachineNamed } from '../utils/sessionMoveOpen';
-import { machineNameKey } from '../../../shared/types/remoteComputers';
 import { moveTargetKey, moveTargets, moveToHostPrompt, sessionHostFor, sessionHostForMachine, type MoveTarget, type MoveTargetList, type SessionHost, withLinkedComputers } from '../utils/moveSessionToHost';
 import {
   cancelSessionMove, checkSessionMove, fixSessionMove, sessionMovePeers, sessionMoveStatus, startSessionMove, stopSessionMoveNow,
@@ -538,7 +537,7 @@ export function MoveSessionToHostDialog({ target: moving, onClose, onMoved }: Mo
         event.preventDefault();
         if (mode !== 'note' || !moving || !session || !destination || busy) return;
         setBusy(true); setError(null);
-        void submitToAgent(moving, session.panelIds[session.agent], moveToHostPrompt(session.agent, destination.computerId ? machineNameKey(destination.name) : destination.name))
+        void submitToAgent(moving, session.panelIds[session.agent], moveToHostPrompt(session.agent, destination))
           .then(() => { onClose(); onMoved(session.id); })
           .catch(failure => setError(`${messageOf(failure, 'Could not send the handoff request')}.`))
           .finally(() => setBusy(false));

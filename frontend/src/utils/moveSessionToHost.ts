@@ -9,10 +9,12 @@ import type { TailnetMachine, TailnetMachineList } from '../../../shared/types/w
  * Moving a Session to another host is the existing `runpane handoff`, run by the Session's own
  * agent from its folder: Pane only asks the agent, and the agent writes the note.
  */
-export function moveToHostPrompt(agent: PaneChatAgent, machine: string): string {
-  return `Hand this Session off to ${agent} on ${machine}. Use the handoff skill: write the note from `
+export function moveToHostPrompt(agent: PaneChatAgent, to: Pick<MoveTarget, 'name' | 'computerId'>): string {
+  // A linked computer goes by its id: its name can match another machine.
+  const destination = to.computerId ? `${agent} --machine "${to.computerId}"` : `"${agent} on ${to.name}"`;
+  return `Hand this Session off to ${agent} on ${to.name}. Use the handoff skill: write the note from `
     + '`runpane handoff --template`, check it with `--dry-run`, then run '
-    + `\`runpane handoff "${agent} on ${machine}" --note-file <note>\` from this Session's folder. `
+    + `\`runpane handoff ${destination} --note-file <note>\` from this Session's folder. `
     + 'Don\'t push anything. Tell me the Session it created.';
 }
 
