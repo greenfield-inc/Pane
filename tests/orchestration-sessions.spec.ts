@@ -3504,13 +3504,13 @@ test('Move to machine… sits between Rename and Archive in the Session menu, by
   await row.click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Session actions for Alpha' });
   // Chat tabs are off in this fixture, so Switch to chat says so and offers to turn them on (D-337).
-  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'New Trigger…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
   await page.keyboard.press('Escape');
 
   await row.focus();
   await page.keyboard.press('Shift+F10');
   await expect(menu.getByRole('menuitem', { name: 'Pin Session' })).toBeFocused();
-  for (let step = 0; step < 7; step++) await page.keyboard.press('ArrowDown');
+  for (let step = 0; step < 8; step++) await page.keyboard.press('ArrowDown');
   await expect(menu.getByRole('menuitem', { name: 'Move to machine…' })).toBeFocused();
   await page.screenshot({ path: 'tmp/verify/session-move-host/01-menu-keyboard.png' });
   // Closing the dialog returns focus to the row the menu was opened from, not the page.
@@ -3531,7 +3531,7 @@ test('Move to machine… sits between Rename and Archive in the Session menu, by
 
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
   await page.getByTestId('compact-orchestration-session-alpha').click({ button: 'right' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'New Trigger…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
   await page.screenshot({ path: 'tmp/verify/session-move-host/01b-menu-rail.png' });
 });
 
@@ -4790,7 +4790,7 @@ for (const theme of ['light', 'night-owl']) {
     await row.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'Session actions for Session profiles plan' });
     // Switch to chat carries a note under it (here, that the mock can't preview); only the item's start matters.
-    await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'Rename Session…', /^Switch to chat…/, 'Move to machine…', 'Archive Session']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Send a message later…', 'New Trigger…', 'Rename Session…', /^Switch to chat…/, 'Move to machine…', 'Archive Session']);
     await expect(page.getByTestId('session-switch-profile')).toHaveCount(0);
     await expect(page.getByTestId('session-reload-profile')).toHaveCount(0);
     // main's 192px menu.

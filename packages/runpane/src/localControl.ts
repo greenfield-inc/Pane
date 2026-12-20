@@ -102,6 +102,8 @@ interface OrchestrationSessionRecord {
   snooze?: { until: string; message?: string; at: string };
   /** Messages Pane sends the Session's agent at their time, soonest first. */
   later?: Array<{ id: string; at: string; message: string; due?: true }>;
+  /** Messages Pane sends the Session's agent on a schedule, each with its last runs, newest first. */
+  triggers?: Array<{ id: string; name: string; prompt: string; cron: string; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; nextRunAt?: string; runs: Array<{ at: string; status: string; detail: string }> }>;
   /** When its Claude agent checks back by itself. */
   checkBack?: { at: string; reason?: string };
   /** Its Session Group, if any. */
@@ -1686,6 +1688,11 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   reportAcceptedAt: boundary.optional(boundary.nonEmptyString),
   snooze: boundary.optional(boundary.object({ until: boundary.nonEmptyString, message: boundary.optional(boundary.string), at: boundary.nonEmptyString })),
   later: boundary.optional(boundary.array(boundary.object({ id: boundary.nonEmptyString, at: boundary.nonEmptyString, message: boundary.string, due: boundary.optional(boundary.literal(true)) }))),
+  triggers: boundary.optional(boundary.array(boundary.object({
+    id: boundary.nonEmptyString, name: boundary.string, prompt: boundary.string, cron: boundary.string, scheduleText: boundary.optional(boundary.string),
+    enabled: boundary.boolean, compact: boundary.optional(boundary.literal(true)), compactMessage: boundary.optional(boundary.string), nextRunAt: boundary.optional(boundary.string),
+    runs: boundary.array(boundary.object({ at: boundary.string, status: boundary.string, detail: boundary.string })),
+  }))),
   checkBack: boundary.optional(boundary.object({ at: boundary.nonEmptyString, reason: boundary.optional(boundary.string) })),
   groupId: boundary.optional(boundary.nonEmptyString),
   revision: boundary.number,

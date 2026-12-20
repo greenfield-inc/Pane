@@ -72,6 +72,8 @@ interface AgentConfigBase {
   install: { url: string; command: string; fallbackPaths?: readonly string[] };
   /** Transcript folders, relative to the home the CLI runs with. */
   transcriptDirs?: readonly string[];
+  /** Its `/compact`: whether it takes words that say what to keep; absent when it has none. */
+  compact?: 'message' | 'plain';
   /** Per-session temp folders: `{tmp}` is /tmp on macOS and Linux, the OS temp folder on Windows; `{uid}` the user id. */
   tempDirs?: readonly string[];
   onboarding?: boolean;

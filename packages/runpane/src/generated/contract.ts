@@ -166,6 +166,7 @@ const CONTRACT_SECTION_9 = {
       "transcriptDirs": [
         ".claude/projects"
       ],
+      "compact": "message",
       "tempDirs": [
         "{tmp}/claude-{uid}"
       ],
@@ -259,6 +260,7 @@ const CONTRACT_SECTION_9 = {
         ".codex/sessions",
         ".codex/archived_sessions"
       ],
+      "compact": "plain",
       "signIn": [
         "login"
       ],
@@ -3212,6 +3214,36 @@ const CONTRACT_SECTION_11 = [
     "localControl": true
   },
   {
+    "name": "sessions add-trigger",
+    "summary": "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
+    "usage": [
+      "runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "sessions"
+    ],
+    "jsonSchemas": [
+      "sessionTimerResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "sessions remove-trigger",
+    "summary": "Delete a Session's trigger and its run history.",
+    "usage": [
+      "runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "sessions"
+    ],
+    "jsonSchemas": [
+      "sessionTimerResult"
+    ],
+    "localControl": true
+  },
+  {
     "name": "groups list",
     "summary": "List the Session Groups, in tile order, with how many Sessions each has.",
     "usage": [
@@ -3928,7 +3960,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--name",
       "value": "<name>",
-      "description": "Name for the registered repository, created/renamed pane session, named lock, or loop."
+      "description": "Name for the registered repository, created/renamed pane session, named lock, loop, or trigger."
     },
     {
       "name": "--worktree-name",
@@ -4167,7 +4199,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--message",
       "value": "<message>",
-      "description": "Commit message for panes commit; the message for sessions snooze (sent when it wakes) and sessions send-later."
+      "description": "Commit message for panes commit; the message for sessions snooze (sent when it wakes) sessions send-later and sessions add-trigger."
     },
     {
       "name": "--query",
@@ -4608,6 +4640,16 @@ const CONTRACT_SECTION_12 = {
       "name": "--position",
       "value": "<n>",
       "description": "groups move only: put the group at this place, 1 being first."
+    },
+    {
+      "name": "--compact-message",
+      "value": "<text>",
+      "description": "sessions add-trigger only: what the compaction should keep, with --compact."
+    },
+    {
+      "name": "--trigger",
+      "value": "<id|name>",
+      "description": "sessions remove-trigger only: the trigger to delete."
     }
   ],
   "localBoolean": [
@@ -4810,6 +4852,10 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--instructions",
       "description": "groups show only: print the group's instructions in full."
+    },
+    {
+      "name": "--compact",
+      "description": "sessions add-trigger only: send /compact and wait for it before each message."
     }
   ]
 } as const;
@@ -4882,6 +4928,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]",
       "  runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]",
       "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]",
+      "  runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "  runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]",
       "  runpane groups list [--json] [--pane-dir <path>]",
       "  runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]",
       "  runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|name|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
@@ -6308,7 +6356,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -8001,6 +8049,42 @@ const CONTRACT_SECTION_13 = {
       "Example:",
       "  runpane sessions send-later --session \"Docs\" --at \"fri 2pm\" --message \"Post the weekly summary\" --json"
     ],
+    "sessions add-trigger": [
+      "Usage:",
+      "  runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "",
+      "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
+      "The computer that runs the Session sends the message at each time, starting the agent first when it is down. If the agent is busy, the run waits for it. After sleep, only the latest time missed runs, if it is less than half an interval late. Edit it, pause it, run it now and see its last 10 runs in Pane, from the bolt on the Session's row.",
+      "",
+      "Options:",
+      "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+      "  --name <name>                  The trigger's name; each in a Session is different.",
+      "  --cron <expr>                  Five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
+      "  --message <text>               The message to send each run.",
+      "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
+      "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
+    ],
+    "sessions remove-trigger": [
+      "Usage:",
+      "  runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]",
+      "",
+      "Delete a Session's trigger and its run history.",
+      "`runpane sessions get` lists a Session's triggers. To stop one for a while, pause it in Pane instead.",
+      "",
+      "Options:",
+      "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+      "  --trigger <id|name>            The trigger, as an id or name.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane sessions remove-trigger --session \"Docs\" --trigger \"weekly-notes\" --json"
+    ],
     "groups list": [
       "Usage:",
       "  runpane groups list [--json] [--pane-dir <path>]",
@@ -9533,7 +9617,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -11005,6 +11089,42 @@ const CONTRACT_SECTION_13 = {
       "Example:",
       "  runpane sessions send-later --session \"Docs\" --at \"fri 2pm\" --message \"Post the weekly summary\" --json"
     ],
+    "sessions add-trigger": [
+      "Usage:",
+      "  python -m runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "",
+      "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
+      "The computer that runs the Session sends the message at each time, starting the agent first when it is down. If the agent is busy, the run waits for it. After sleep, only the latest time missed runs, if it is less than half an interval late. Edit it, pause it, run it now and see its last 10 runs in Pane, from the bolt on the Session's row.",
+      "",
+      "Options:",
+      "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+      "  --name <name>                  The trigger's name; each in a Session is different.",
+      "  --cron <expr>                  Five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
+      "  --message <text>               The message to send each run.",
+      "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
+      "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
+    ],
+    "sessions remove-trigger": [
+      "Usage:",
+      "  python -m runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]",
+      "",
+      "Delete a Session's trigger and its run history.",
+      "`runpane sessions get` lists a Session's triggers. To stop one for a while, pause it in Pane instead.",
+      "",
+      "Options:",
+      "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+      "  --trigger <id|name>            The trigger, as an id or name.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane sessions remove-trigger --session \"Docs\" --trigger \"weekly-notes\" --json"
+    ],
     "groups list": [
       "Usage:",
       "  python -m runpane groups list [--json] [--pane-dir <path>]",
@@ -11382,6 +11502,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane pr list`: List PR registrations and stopped watches.",
     "`runpane autopilot status|waiting|stack` read Autopilot (experimental): its switch, run and stack, and its queue: every approval or question waiting on the person on every machine it can reach, grouped by Session, plus `offline` and `cantSee` machines. `runpane autopilot stack push (--item <id>|--file <path>|--url <url>|--session <id|name>) [--title <text>] [--note <text>] [--tab <path-or-url>]... [--next]` puts one entry on its stack; relative paths resolve against the caller's directory, and a new entry never replaces the one on screen. `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text <text>) [--note <text>] --because <why>`, `runpane autopilot close <id> --reason <why>` and `runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> [--context <text>] [--choices <json>] [--suggestions <json>] [--links <json>]` act on an item, on the machine that holds it, recorded \"by Autopilot\" on every device; the person can Override an answer and reopen a close. Only Autopilot may run them (`AUTOPILOT_ONLY`), and they refuse a permission prompt with `AUTOPILOT_CANNOT_ANSWER`. An item someone else already answered is refused with who did.",
     "`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.",
+    "`runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>]` sends a Session's agent a message on a schedule, after `/compact` when asked; `sessions remove-trigger --trigger <id|name>` deletes it, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
     "`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane."
   ],
   "wrapperFlagNote": "The top-level `runpane --version` form prints the wrapper version. The install subcommand form `runpane install --version vX.Y.Z` selects a Pane release.",
@@ -25488,6 +25609,9 @@ const CONTRACT_SECTION_16 = {
       "laterId": {
         "type": "string"
       },
+      "triggerId": {
+        "type": "string"
+      },
       "message": {
         "type": "string"
       },
@@ -35200,6 +35324,107 @@ const CONTRACT_SECTION_17 = {
       ],
       "examples": [
         "runpane sessions send-later --session \"Docs\" --at \"fri 2pm\" --message \"Post the weekly summary\" --json"
+      ],
+      "jsonSchemas": [
+        "sessionTimerResult"
+      ],
+      "notes": []
+    },
+    "sessions add-trigger": {
+      "name": "sessions add-trigger",
+      "summary": "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
+      "details": "The computer that runs the Session sends the message at each time, starting the agent first when it is down. If the agent is busy, the run waits for it. After sleep, only the latest time missed runs, if it is less than half an interval late. Edit it, pause it, run it now and see its last 10 runs in Pane, from the bolt on the Session's row.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": false,
+          "description": "The Session, as an id or exact name. Inside a Session's tab it defaults to that Session."
+        },
+        {
+          "name": "--name",
+          "value": "<name>",
+          "required": true,
+          "description": "The trigger's name; each in a Session is different."
+        },
+        {
+          "name": "--cron",
+          "value": "<expr>",
+          "required": true,
+          "description": "Five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart."
+        },
+        {
+          "name": "--message",
+          "value": "<text>",
+          "required": true,
+          "description": "The message to send each run."
+        },
+        {
+          "name": "--compact",
+          "required": false,
+          "description": "Send /compact and wait for it before each message. Claude and Codex Sessions only."
+        },
+        {
+          "name": "--compact-message",
+          "value": "<text>",
+          "required": false,
+          "description": "What the compaction should keep, with --compact. Claude Sessions only."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
+      ],
+      "jsonSchemas": [
+        "sessionTimerResult"
+      ],
+      "notes": []
+    },
+    "sessions remove-trigger": {
+      "name": "sessions remove-trigger",
+      "summary": "Delete a Session's trigger and its run history.",
+      "details": "`runpane sessions get` lists a Session's triggers. To stop one for a while, pause it in Pane instead.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": false,
+          "description": "The Session, as an id or exact name. Inside a Session's tab it defaults to that Session."
+        },
+        {
+          "name": "--trigger",
+          "value": "<id|name>",
+          "required": true,
+          "description": "The trigger, as an id or name."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane sessions remove-trigger --session \"Docs\" --trigger \"weekly-notes\" --json"
       ],
       "jsonSchemas": [
         "sessionTimerResult"

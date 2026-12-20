@@ -3396,6 +3396,30 @@ describe('OrchestrationSessionManager', () => {
     await expect(fixture.manager.cancelLater({ sessionId: named.session.id }, id, 'user')).rejects.toMatchObject({ code: 'ERR_LATER_MESSAGE_GONE' });
   });
 
+  it('keeps a Session\'s triggers across a restart, and leaves them paused after it is archived and restored', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Triggered work' });
+    const selector = { sessionId: named.session.id };
+    const input = { name: 'Weekly notes', prompt: 'Write the notes.', cron: '0 9 * * 1', compact: false, enabled: true };
+    const { trigger } = await fixture.manager.saveTrigger(selector, input, 'user');
+    await fixture.manager.runTrigger(selector, trigger.id);
+
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    const run = { at: new Date().toISOString(), status: 'ok' as const, detail: 'Sent' };
+    await restarted.advanceTrigger(named.session.id, trigger.id, ({ waiting, ...rest }) => ({ ...rest, runs: waiting ? [run] : [] }));
+    expect((await restarted.get(selector)).triggers).toEqual([expect.objectContaining({ name: 'Weekly notes', enabled: true, runs: [run], nextRunAt: expect.any(String) })]);
+
+    await restarted.update(selector, { archived: true });
+    expect(restarted.triggers()).toEqual([]);
+    await expect(restarted.runTrigger(selector, trigger.id)).rejects.toMatchObject({ code: 'ERR_SESSION_ARCHIVED' });
+    await restarted.update(selector, { archived: false });
+    expect((await restarted.get(selector)).triggers).toEqual([expect.objectContaining({ enabled: false, runs: [run] })]);
+
+    await restarted.deleteTrigger(selector, trigger.id, 'user');
+    expect((await restarted.get(selector)).triggers).toBeUndefined();
+    await expect(restarted.deleteTrigger(selector, trigger.id, 'user')).rejects.toMatchObject({ name: 'PaneError' });
+  });
+
   it('J-2: gives each panel its own latest report, with data only for a complete JSON object summary', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Panel reports' });

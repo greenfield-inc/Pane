@@ -365,6 +365,8 @@ const RUNPANE_CHANNELS = [
   'runpane:sessions:snooze',
   'runpane:sessions:wake',
   'runpane:sessions:send-later',
+  'runpane:sessions:add-trigger',
+  'runpane:sessions:remove-trigger',
   'runpane:panels:last-message',
   'runpane:report',
   'runpane:panels:conversation',
@@ -1817,6 +1819,38 @@ export function registerRunpaneHandlers(
       return {
         ok: true, sessionId: record.id, sessionName: record.name, at: new Date(reading.at).toISOString(), reading: reading.label, laterId: id,
         message: `Will send the message to Session ${record.name} at ${runpaneWhenText(reading.at, input.zone)}.`,
+        nextCommand: `runpane sessions get --session ${record.id}`,
+      };
+    });
+  });
+
+  commandRegistry.register('runpane:sessions:add-trigger', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
+    return withRunpaneAction(services, 'sessions:add-trigger', {}, async () => {
+      const input = decodeBoundary(request, runpaneAddTriggerSchema);
+      const manager = requireOrchestrationSessionManager(services);
+      const { session: record, trigger } = await manager.saveTrigger(runpaneTimerSession(manager, input), {
+        name: input.name, prompt: input.message, cron: input.cron, compact: input.compact === true, compactMessage: input.compactMessage, enabled: true,
+      }, 'agent');
+      return {
+        ok: true, sessionId: record.id, sessionName: record.name, triggerId: trigger.id,
+        ...(trigger.nextRunAt && { at: trigger.nextRunAt }),
+        message: `Added the trigger ${trigger.name} to Session ${record.name}${trigger.nextRunAt ? `. It runs next at ${runpaneWhenText(Date.parse(trigger.nextRunAt), undefined)}` : ''}.`,
+        nextCommand: `runpane sessions get --session ${record.id}`,
+      };
+    });
+  });
+
+  commandRegistry.register('runpane:sessions:remove-trigger', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
+    return withRunpaneAction(services, 'sessions:remove-trigger', {}, async () => {
+      const input = decodeBoundary(request, runpaneRemoveTriggerSchema);
+      const manager = requireOrchestrationSessionManager(services);
+      const selector = runpaneTimerSession(manager, input);
+      const wanted = input.trigger.trim().toLowerCase();
+      const trigger = (await manager.get(selector)).triggers?.find(item => item.id === input.trigger || item.name.toLowerCase() === wanted);
+      const record = await manager.deleteTrigger(selector, trigger?.id ?? input.trigger, 'agent');
+      return {
+        ok: true, sessionId: record.id, sessionName: record.name, triggerId: trigger?.id,
+        message: `Deleted the trigger ${trigger?.name ?? input.trigger} from Session ${record.name}.`,
         nextCommand: `runpane sessions get --session ${record.id}`,
       };
     });
@@ -8195,6 +8229,22 @@ const runpaneSessionWakeSchema = boundary.object({
   callerPanelId: boundary.optional(boundary.nonEmptyString),
   callerPaneId: boundary.optional(boundary.nonEmptyString),
 });
+const runpaneAddTriggerSchema = boundary.object({
+  sessionId: boundary.optional(boundary.nonEmptyString),
+  callerPanelId: boundary.optional(boundary.nonEmptyString),
+  callerPaneId: boundary.optional(boundary.nonEmptyString),
+  name: boundary.nonEmptyString,
+  cron: boundary.nonEmptyString,
+  message: boundary.nonEmptyString,
+  compact: boundary.optional(boundary.boolean),
+  compactMessage: boundary.optional(boundary.string),
+});
+const runpaneRemoveTriggerSchema = boundary.object({
+  sessionId: boundary.optional(boundary.nonEmptyString),
+  callerPanelId: boundary.optional(boundary.nonEmptyString),
+  callerPaneId: boundary.optional(boundary.nonEmptyString),
+  trigger: boundary.nonEmptyString,
+});
 const runpaneSessionTimerSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
   callerPanelId: boundary.optional(boundary.nonEmptyString),
@@ -8213,6 +8263,7 @@ interface RunpaneSessionTimerResult {
   /** What Pane understood: "Tomorrow", "In 2 days". */
   reading?: string;
   laterId?: string;
+  triggerId?: string;
   message: string;
   nextCommand: string;
 }

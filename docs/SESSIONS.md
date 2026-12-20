@@ -1168,6 +1168,45 @@ Each prints the exact time it read, such as `Fri 9:00 AM
 asks. `runpane sessions get` shows `snooze`, `later`, `checkBack` and
 `groupId`.
 
+## Triggers
+
+A **trigger** sends a Session's agent the same message on a schedule, as if you
+had typed it there. Right-click a Session and choose **New Trigger…**: a name,
+the prompt, and when it repeats (at most once an hour). A Session can have
+several, and they work in a chat tab or a terminal. Each run uses the Session's
+own permissions, so anything the agent asks becomes a card as usual.
+
+**Compact the conversation first** (off by default; Claude and Codex) sends
+`/compact`, waits for it, then sends the prompt. For Claude you can add a
+compaction message, which says what to keep. Codex's `/compact` takes none.
+
+A Session with triggers shows a bolt on its row. Hover it for the next run and
+the last 10, or click it to open the trigger: its full prompt, repeat,
+compaction, next run and last runs, with **Run now**, **Pause** and **Edit**
+(where you can also delete it). The bolt turns amber while the last run failed,
+for example because the agent needs you to sign in again. The phone shows the
+bolt and the next run on Home.
+
+The computer that runs the Session runs its triggers, even with every Pane
+window closed, and they move with the Session:
+
+- **The agent is busy:** the run waits until it finishes. Only one waits; if the
+  next one comes due first, it takes its place and the older one is skipped.
+- **The agent is stopped or the Session is paused:** Pane starts it, sends the
+  prompt, and pauses a paused Session again afterwards.
+- **The Session is snoozed:** the run goes out and the Session stays snoozed.
+- **The Session is archived:** its triggers are paused, and stay paused if you
+  restore it.
+- **The computer was asleep or Pane was closed:** the latest run that was missed
+  goes out if it is less than half an interval late. Older ones are skipped.
+
+Triggers are separate from [Loops](LOOPS.md), which start a new Pane per run.
+
+```bash
+runpane sessions add-trigger --session "Docs sweep" --name "weekly-notes" --cron "0 9 * * 1" --message "Write this week's release notes" [--compact]
+runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
+```
+
 ## Session Groups
 
 Session Groups is experimental and off until you turn on **Settings ›

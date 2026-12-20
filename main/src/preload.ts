@@ -1,6 +1,7 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { LoopInput } from '../../shared/types/loop';
+import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
@@ -598,6 +599,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     wake: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:wake', selector),
     sendLater: (selector: OrchestrationSessionSelector, request: { at: number; message: string; replaces?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:send-later', selector, request),
     cancelLater: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:cancel-later', selector, { id }),
+    saveTrigger: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:save-trigger', selector, input),
+    deleteTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:delete-trigger', selector, { id }),
+    runTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:run-trigger', selector, { id }),
   },
 
   // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)

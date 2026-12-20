@@ -16,6 +16,8 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
+import { computedTrigger, pausedTrigger, savedTrigger, type SessionWithTriggers } from './sessionTriggers';
+import type { SessionTrigger, SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
@@ -435,6 +437,62 @@ export class OrchestrationSessionManager extends EventEmitter {
   /** True while a move has stopped, packed, frozen or received this Session. */
   isMoving(sessionId: string): boolean {
     return this.movingNow.has(sessionId) || !!this.store.read().sessions.find(session => session.id === sessionId)?.move;
+  }
+
+  /** Adds a trigger, or with `id` saves one: its settings, and whether it is on (docs/SESSIONS.md, "Triggers"). */
+  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }, source: OrchestrationActivity['source']): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
+    const id = input.id ?? randomUUID();
+    const session = await this.changeTimers(selector, current => {
+      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't be changed.`, 'Restore it first.');
+      const triggers = current.triggers ?? [];
+      const previous = triggers.find(trigger => trigger.id === input.id);
+      if (input.id && !previous) throw triggerGone(current.name);
+      const trigger = savedTrigger(id, input, previous, current, Date.now());
+      const next = { ...current, triggers: previous ? triggers.map(item => item.id === id ? trigger : item) : [...triggers, trigger] };
+      const did = !previous ? 'Added' : previous.enabled === trigger.enabled ? 'Changed' : trigger.enabled ? 'Turned on' : 'Paused';
+      return { next, message: `${did} trigger ${trigger.name}.`, source };
+    });
+    const trigger = session.triggers?.find(item => item.id === id);
+    if (!trigger) throw triggerGone(session.name);
+    return { session, trigger };
+  }
+
+  async deleteTrigger(selector: OrchestrationSessionSelector, id: string, source: OrchestrationActivity['source']): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) throw triggerGone(current.name);
+      const { triggers = [], ...rest } = current;
+      const left = triggers.filter(item => item.id !== id);
+      return { next: left.length > 0 ? { ...rest, triggers: left } : rest, message: `Deleted trigger ${trigger.name}.`, source };
+    });
+  }
+
+  /** Run now: queues one run beside the schedule, even for a paused trigger. A run already waiting is that run. */
+  async runTrigger(selector: OrchestrationSessionSelector, id: string): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't run.`, 'Restore it first.');
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) throw triggerGone(current.name);
+      if (trigger.waiting) return null;
+      const waiting = { at: new Date().toISOString(), manual: true as const };
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? { ...item, waiting } : item) }, message: `Ran trigger ${trigger.name} now.`, source: 'user' };
+    });
+  }
+
+  /** The host's timer moves a trigger's run along. A trigger or Session deleted meanwhile is left alone. */
+  async advanceTrigger(sessionId: string, id: string, change: (trigger: SessionTrigger) => SessionTrigger): Promise<void> {
+    await this.changeTimers({ sessionId }, current => current.triggers?.some(item => item.id === id)
+      ? { next: { ...current, triggers: current.triggers.map(item => item.id === id ? change(item) : item) }, message: '', source: 'system' }
+      : null).catch(error => {
+      if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
+    });
+  }
+
+  /** Every live Session's triggers, for the host's timer; none for a Session being moved. */
+  triggers(): SessionWithTriggers[] {
+    return this.store.read().sessions
+      .filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && session.triggers?.length)
+      .map(session => ({ id: session.id, name: session.name, agent: session.agent, triggers: session.triggers ?? [] }));
   }
 
   /** Every live Session's snooze and later messages, for the host's timer; none for a Session being moved. */
@@ -890,6 +948,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (nextRecord.archived !== true) await this.ensurePanelForAgent(nextRecord);
       if (current.archived !== true && nextRecord.archived === true) nextRecord.archivedAt = new Date().toISOString();
       if (nextRecord.archived !== true) delete nextRecord.archivedAt;
+      // Archiving pauses the Session's triggers, and restoring it leaves them paused.
+      if (current.archived !== true && nextRecord.archived === true && nextRecord.triggers) nextRecord.triggers = nextRecord.triggers.map(pausedTrigger);
       const replaced = replaceSession(data, nextRecord);
       const isArchiving = current.archived !== true && nextRecord.archived === true;
       const selectedSessionId = isArchiving && data.selectedSessionId === current.id
@@ -1931,7 +1991,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
     const ownCheckBack = Object.values(record.panelIds).map(panelId => claudeCheckBacks.of(panelId)).filter(item => item !== undefined).sort((first, second) => first.at - second.at)[0];
     const checkBack = ownCheckBack ? { at: new Date(ownCheckBack.at).toISOString(), ...(ownCheckBack.reason && { reason: ownCheckBack.reason }) } : undefined;
-    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack };
+    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack, ...(record.triggers && { triggers: record.triggers.map(trigger => computedTrigger(trigger, Date.now())) }) };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;
@@ -3331,6 +3391,10 @@ function wakeInPlace(record: OrchestrationSessionRecord): void {
   if (!snooze) return;
   delete record.snooze;
   if (snooze.message) record.later = sortLater([...(record.later ?? []), { id: randomUUID(), at: new Date().toISOString(), message: snooze.message }]);
+}
+
+function triggerGone(name: string): PaneError {
+  return new PaneError('ERR_TRIGGER_GONE', `Session ${name} has no such trigger any more. Nothing was changed.`, 'Check its triggers with `runpane sessions get`, or in Pane.');
 }
 
 function laterGone(name: string): PaneError {

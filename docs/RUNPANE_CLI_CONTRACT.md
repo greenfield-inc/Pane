@@ -335,6 +335,8 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 
 `runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.
 
+`runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>]` sends a Session's agent a message on a schedule, after `/compact` when asked; `sessions remove-trigger --trigger <id|name>` deletes it, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.
+
 `runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
 
 ## Command reference
@@ -489,6 +491,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `sessions snooze`: Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.
 - `sessions wake`: Wake a snoozed Session now: it returns to the list and its wake-up message is sent.
 - `sessions send-later`: Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.
+- `sessions add-trigger`: Add a trigger to a Session: a message Pane sends its agent on a schedule.
+- `sessions remove-trigger`: Delete a Session's trigger and its run history.
 - `groups list`: List the Session Groups, in tile order, with how many Sessions each has.
 - `groups show`: Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.
 - `groups create`: Make a Session Group: a tile above the Sessions list, on every computer.
@@ -696,6 +700,8 @@ runpane sessions resume --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]
 runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]
 runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]
+runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]
+runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]
 runpane groups list [--json] [--pane-dir <path>]
 runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]
 runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|name|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]
@@ -979,6 +985,8 @@ These flags are consumed by local daemon-control commands:
 --instructions-file <path>
 --before <group>
 --position <n>
+--compact-message <text>
+--trigger <id|name>
 --json
 --wait-ready
 --no-focus
@@ -1029,6 +1037,7 @@ These flags are consumed by local daemon-control commands:
 --for-person
 --new-conversation
 --instructions
+--compact
 ```
 
 `runpane doctor --json`, `runpane repos list`, `runpane panes ...`, and `runpane panels ...` commands use or describe the local framed daemon socket/pipe for a running Pane app. `--pane-dir` points the wrapper at a non-default Pane data directory, such as `PANE_DIR=~/.pane_test` in development. `runpane agent-context` is local/offline and can be used before Pane is running. `agent-context` and `version` accept and ignore `--pane-dir`, so one `--pane-dir` can be passed to every runpane command. In a Pane repository checkout, if `runpane` is not on PATH, build the local wrapper with `pnpm --filter runpane build` and run it with patched Node 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (26.x), for example `node packages/runpane/dist/cli.js doctor --json`. From WSL, if the user runs Windows Pane, use Pane's own `runpane` (on PATH in Pane's WSL terminals, or `/mnt/c/Users/<you>/.pane/bin/runpane`), which reaches the Windows named-pipe daemon through WSL interop; older Pane builds need `powershell.exe -NoProfile -Command 'Set-Location $env:TEMP; runpane ...'`.

@@ -9,6 +9,7 @@ import type { AgentChatConfigOption } from './agentChat';
 import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
 import type { SessionAgentProfile } from './agentFarmProfiles';
+import type { SessionTrigger } from './sessionTrigger';
 
 /** Stable identifier of the built-in orchestration session imported from Pane Chat. */
 export const LEGACY_ORCHESTRATION_SESSION_ID = 'legacy-pane-chat';
@@ -155,6 +156,8 @@ export interface OrchestrationSessionRecord {
   snooze?: SessionSnooze;
   /** Messages the host sends the Session's agent at their time (Send a message later, a snooze's wake-up message), soonest first. Stored. */
   later?: SessionLaterMessage[];
+  /** Prompts the host sends the Session's agent on a schedule (docs/SESSIONS.md, "Triggers"). Stored. */
+  triggers?: SessionTrigger[];
   /** When the Session's own Claude agent checks back by itself (its ScheduleWakeup), while ahead. Computed when read, never stored. */
   checkBack?: { at: string; reason?: string };
   /** The Session Group it belongs to, if any (one at most). Stored. */

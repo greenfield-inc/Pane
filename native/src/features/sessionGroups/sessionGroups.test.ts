@@ -35,6 +35,17 @@ describe('Session Groups on the phone', () => {
     }, now)).toEqual({ kind: 'check-back', at: Date.parse('2026-12-16T10:30:00Z'), text: 'CI run' });
   });
 
+  it('shows the next trigger, or one that did not run before anything else', () => {
+    const now = Date.parse('2026-12-16T10:00:00Z');
+    const brief = { id: 't', name: 'Morning brief', prompt: 'Go', cron: '0 11 * * *', enabled: true, countedTo: '2026-12-16T09:00:00Z', nextRunAt: '2026-12-16T11:00:00Z', runs: [] };
+    const later = [{ id: 'a', at: '2026-12-16T10:15:00Z', message: 'Post the summary' }];
+    expect(sessionClock({ triggers: [brief] }, now)).toEqual({ kind: 'trigger', at: Date.parse('2026-12-16T11:00:00Z'), text: 'Morning brief' });
+    expect(sessionClock({ later, triggers: [brief] }, now)?.kind).toBe('later');
+    const failed = { ...brief, runs: [{ at: '2026-12-15T11:00:00Z', status: 'failed' as const, detail: 'Sign in again.' }] };
+    expect(sessionClock({ later, triggers: [failed] }, now)).toMatchObject({ kind: 'trigger', failed: true });
+    expect(sessionClock({ triggers: [{ ...brief, enabled: false, nextRunAt: undefined }] }, now)).toBeNull();
+  });
+
   it('finds the tile a Session is dropped on', () => {
     const tiles = [{ id: null, x: 0, y: 100, width: 60, height: 70 }, { id: 'shop', x: 64, y: 100, width: 60, height: 70 }];
     expect(tileAt(tiles, 90, 130)).toBe('shop');

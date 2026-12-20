@@ -6,6 +6,7 @@ import { shownHostId, useConfigStore } from '../../stores/configStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { cn } from '../../utils/cn';
 import { SessionName } from '../SessionName';
+import { TriggerMark } from '../triggers/TriggerMark';
 import { Tooltip } from '../ui/Tooltip';
 
 interface SnoozedSectionProps {
@@ -79,6 +80,7 @@ export function SnoozedSection({ sessions, profiles, onOpen, onContextMenu }: Sn
                   <Moon className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
                 </span>
                 <SessionName name={session.name} session={session} />
+                <TriggerMark session={session} />
                 <span className="ml-auto flex flex-shrink-0 items-center gap-1 text-[12px] tabular-nums text-text-tertiary">
                   {hasMessage && (
                     <Tooltip content={session.snooze?.message} side="bottom">

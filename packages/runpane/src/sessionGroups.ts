@@ -48,6 +48,7 @@ const timerResultSchema = boundary.object({
   at: boundary.optional(boundary.string),
   reading: boundary.optional(boundary.string),
   laterId: boundary.optional(boundary.string),
+  triggerId: boundary.optional(boundary.string),
   message: boundary.string,
   nextCommand: boundary.string,
 });
@@ -59,9 +60,14 @@ interface SessionTimerRequest {
   when?: string;
   zone?: string;
   message?: string;
+  name?: string;
+  cron?: string;
+  compact?: boolean;
+  compactMessage?: string;
+  trigger?: string;
 }
 
-/** `runpane sessions snooze|wake|send-later`: the host reads --until and --at in this machine's zone and says the exact time. */
+/** `runpane sessions snooze|wake|send-later|add-trigger|remove-trigger`: the host reads --until and --at in this machine's zone and says the exact time. */
 export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
   const verb = parsed.command.split(' ')[1];
   const sessionId = parsed.sessionId?.trim() || getPaneOrchestrationSessionId();
@@ -78,6 +84,18 @@ export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
     request.when = parsed.groupFlags.at;
     request.zone = cliTimeZone();
     request.message = parsed.message;
+  } else if (verb === 'add-trigger') {
+    for (const [flag, value] of [['--name', parsed.name], ['--cron', parsed.cron], ['--message', parsed.message]] as const) {
+      if (!value?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions add-trigger needs ${flag}. Nothing was added.`, 'Pass --name <name>, --cron "0 9 * * 1-5" and --message "<text>".');
+    }
+    request.name = parsed.name;
+    request.cron = parsed.cron;
+    request.message = parsed.message;
+    request.compact = parsed.groupFlags?.compact;
+    request.compactMessage = parsed.groupFlags?.compactMessage;
+  } else if (verb === 'remove-trigger') {
+    if (!parsed.groupFlags?.trigger?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions remove-trigger needs --trigger. Nothing was deleted.', 'Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.');
+    request.trigger = parsed.groupFlags.trigger;
   }
   const result = await invokeDaemon(`runpane:sessions:${verb}`, [request], timerResultSchema, { paneDir: parsed.paneDir });
   if (parsed.json) {

@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import { PaneError } from '../../../shared/paneError';
+import type { SessionTrigger, SessionTriggerInput } from '../../../shared/types/sessionTrigger';
+import { SessionTriggerRunner, computedTrigger, pausedTrigger, savedTrigger, takeDue, type SessionWithTriggers, type TriggerSend } from './sessionTriggers';
+
+const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+const iso = (ms: number) => new Date(ms).toISOString();
+const MACHINE = 'Studio Mac';
+
+function trigger(fields: Partial<SessionTrigger> = {}): SessionTrigger {
+  return { id: 't1', name: 'Morning brief', prompt: 'Write the brief.', cron: '30 7 * * *', enabled: true, countedTo: iso(at(14, 8)), runs: [], ...fields };
+}
+
+describe('takeDue', () => {
+  it('does nothing before its time or while paused', () => {
+    expect(takeDue(trigger(), at(15, 7, 29), MACHINE)).toBeNull();
+    expect(takeDue(trigger({ enabled: false }), at(16, 8), MACHINE)).toBeNull();
+  });
+
+  it('queues the run at its time', () => {
+    expect(takeDue(trigger(), at(15, 7, 30), MACHINE)).toMatchObject({ countedTo: iso(at(15, 7, 30)), waiting: { at: iso(at(15, 7, 30)) }, runs: [] });
+    expect(takeDue(trigger(), at(15, 7, 30), MACHINE)?.waiting?.late).toBeUndefined();
+  });
+
+  it('after a sleep runs the latest time once and records the earlier ones as skipped', () => {
+    const next = takeDue(trigger(), at(17, 11, 4), MACHINE);
+    expect(next?.waiting).toEqual({ at: iso(at(17, 7, 30)), late: 'away' });
+    expect(next?.runs).toEqual([16, 15].map(day => ({ at: iso(at(day, 7, 30)), status: 'skipped', detail: 'Studio Mac was asleep or Pane was closed until 11:04 AM' })));
+  });
+
+  it('skips a run that is half an interval late or more', () => {
+    const next = takeDue(trigger(), at(15, 19, 30), MACHINE);
+    expect(next?.waiting).toBeUndefined();
+    expect(next?.runs).toMatchObject([{ at: iso(at(15, 7, 30)), status: 'skipped' }]);
+    expect(next?.countedTo).toBe(iso(at(15, 7, 30)));
+  });
+
+  it('replaces a run that still waits, without compacting twice', () => {
+    const next = takeDue(trigger({ waiting: { at: iso(at(14, 7, 30)), late: 'busy', compactedAt: iso(at(14, 7, 31)) } }), at(15, 7, 30), MACHINE);
+    expect(next?.waiting).toEqual({ at: iso(at(15, 7, 30)), compactedAt: iso(at(14, 7, 31)) });
+    expect(next?.runs).toEqual([{ at: iso(at(14, 7, 30)), status: 'skipped', detail: 'Its agent was still busy when the next run came due' }]);
+  });
+
+  it('drops a run that was still waiting before a long sleep, even when the newest time is too late to run', () => {
+    const next = takeDue(trigger({ waiting: { at: iso(at(14, 7, 30)), late: 'busy' } }), at(17, 20), MACHINE);
+    expect(next?.waiting).toBeUndefined();
+    expect(next?.runs.map(run => [run.at, run.status])).toEqual([17, 16, 15, 14].map(day => [iso(at(day, 7, 30)), 'skipped']));
+  });
+
+  it('keeps ten runs', () => {
+    const next = takeDue(trigger({ cron: '0 * * * *' }), at(16, 8), MACHINE);
+    expect(next?.runs).toHaveLength(10);
+  });
+});
+
+describe('savedTrigger', () => {
+  const input: SessionTriggerInput = { name: ' Brief ', prompt: 'Go.', cron: '0 9 * * 1-5', compact: true, compactMessage: 'Keep the\ndecisions.', enabled: true };
+  const session = { name: 'Docs', agent: 'claude' as const, triggers: [trigger()] };
+  const code = (save: () => void) => { try { save(); return 'saved'; } catch (error) { return error instanceof PaneError ? error.code : error; } };
+
+  it('keeps the compaction message on one line, and only for an agent that reads it', () => {
+    expect(savedTrigger('t2', input, undefined, session, at(15, 8))).toMatchObject({ name: 'Brief', compact: true, compactMessage: 'Keep the decisions.', countedTo: iso(at(15, 8)) });
+    expect(savedTrigger('t2', input, undefined, { ...session, agent: 'codex' }, at(15, 8)).compactMessage).toBeUndefined();
+  });
+
+  it('refuses what it cannot run', () => {
+    const save = (fields: Partial<SessionTriggerInput>, agent: 'claude' | 'cursor' = 'claude') => code(() => savedTrigger('t2', { ...input, ...fields }, undefined, { ...session, agent }, at(15, 8)));
+    expect(save({ cron: '*/5 * * * *' })).toBe('ERR_TRIGGER_SCHEDULE');
+    expect(save({ prompt: ' ' })).toBe('ERR_TRIGGER_PROMPT');
+    expect(save({ name: 'morning BRIEF' })).toBe('ERR_TRIGGER_NAME_TAKEN');
+    expect(save({}, 'cursor')).toBe('ERR_TRIGGER_COMPACT');
+  });
+
+  it('counts from now when its schedule changes or it is turned on, and keeps its history', () => {
+    const previous = trigger({ id: 't2', runs: [{ at: iso(at(14, 7, 30)), status: 'ok', detail: 'Sent' }] });
+    const same = { ...input, cron: previous.cron };
+    expect(savedTrigger('t2', same, previous, session, at(15, 8))).toMatchObject({ countedTo: previous.countedTo, runs: previous.runs });
+    expect(savedTrigger('t2', input, previous, session, at(15, 8)).countedTo).toBe(iso(at(15, 8)));
+    expect(savedTrigger('t2', same, { ...previous, enabled: false }, session, at(15, 8)).countedTo).toBe(iso(at(15, 8)));
+  });
+
+  it('pausing drops a scheduled run that waits, but not Run now', () => {
+    expect(pausedTrigger(trigger({ waiting: { at: iso(at(15, 7, 30)) } }))).toMatchObject({ enabled: false, runs: [{ status: 'skipped' }] });
+    expect(pausedTrigger(trigger({ waiting: { at: iso(at(15, 7, 30)), manual: true } })).waiting).toBeDefined();
+    expect(computedTrigger(trigger({ enabled: false }), at(15, 7)).nextRunAt).toBeUndefined();
+  });
+});
+
+describe('SessionTriggerRunner', () => {
+  function setup(triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude') {
+    let now = at(15, 7, 30);
+    const session: SessionWithTriggers = { id: 's1', name: 'Docs', agent, triggers };
+    const sent: string[] = [];
+    const ended: string[] = [];
+    const runner = new SessionTriggerRunner({
+      machine: MACHINE,
+      now: () => now,
+      triggers: () => [session],
+      advance: async (_sessionId, id, change) => { session.triggers = session.triggers.map(item => item.id === id ? change(item) : item); },
+      send: async (_sessionId, text) => {
+        const answer = answers.shift() ?? { state: 'sent' };
+        if (answer.state === 'sent') sent.push(text);
+        return answer;
+      },
+      runEnded: sessionId => { ended.push(sessionId); },
+      pauseAgain: async () => false,
+    });
+    return { runner, session, sent, ended, pass: async (ms = 0) => { now += ms; await runner.pass(); } };
+  }
+
+  it('waits for a busy agent, then sends once', async () => {
+    const { runner, session, sent, pass } = setup([trigger()], [{ state: 'busy' }, { state: 'busy' }]);
+    await pass();
+    expect(session.triggers[0].waiting?.late).toBe('busy');
+    expect(runner.soonest()).toBe(at(15, 7, 30) + 30_000);
+    await pass(10_000);
+    await pass(20_000);
+    expect(sent).toEqual([]);
+    await pass(22 * 60_000);
+    await pass(30_000);
+    expect(sent).toEqual(['Write the brief.']);
+    expect(session.triggers[0].runs).toEqual([{ at: iso(at(15, 7, 30)), status: 'waited', detail: 'Sent at 7:52 AM, when its agent finished' }]);
+    expect(session.triggers[0].waiting).toBeUndefined();
+  });
+
+  it.each([
+    ['claude', 'Keep the decisions.', '/compact Keep the decisions.'],
+    ['claude', undefined, '/compact'],
+    ['codex', 'Keep the decisions.', '/compact'],
+  ])('compacts %s first (message %s), and sends the prompt once that ends', async (agent, compactMessage, expected) => {
+    const { session, sent, ended, pass } = setup([trigger({ compact: true, compactMessage }), trigger({ id: 't2', name: 'Other', prompt: 'Other.' })], [{ state: 'sent' }, { state: 'busy' }], agent);
+    await pass();
+    expect(sent).toEqual([expected]);
+    await pass(5_000);
+    expect(sent).toEqual([expected]);
+    expect(ended).toEqual([]);
+    await pass(5_000);
+    expect(sent).toEqual([expected, 'Write the brief.']);
+    expect(session.triggers[0].runs).toMatchObject([{ status: 'ok', detail: 'Compacted, then sent' }]);
+    await pass(5_000);
+    expect(sent).toEqual([expected, 'Write the brief.', 'Other.']);
+  });
+
+  it('does not compact an agent that has no /compact', async () => {
+    const { sent, pass } = setup([trigger({ compact: true })], [], 'cursor');
+    await pass();
+    expect(sent).toEqual(['Write the brief.']);
+  });
+
+  it('waits before trying again when a run cannot be saved', async () => {
+    const now = at(15, 7, 30);
+    const runner = new SessionTriggerRunner({
+      machine: MACHINE, now: () => now,
+      triggers: () => [{ id: 's1', name: 'Docs', agent: 'claude', triggers: [trigger()] }],
+      advance: async () => { throw new Error('ENOSPC'); },
+      send: async () => ({ state: 'sent' }),
+      runEnded: () => undefined,
+      pauseAgain: async () => false,
+    });
+    await expect(runner.pass()).rejects.toThrow('ENOSPC');
+    expect(runner.soonest()).toBe(now + 30_000);
+  });
+
+  it('records a failure with its reason, and fails an agent that stops again after Pane started it', async () => {
+    const refused = setup([trigger()], [{ state: 'failed', reason: 'Claude needs you to sign in again.' }]);
+    await refused.pass();
+    expect(refused.session.triggers[0].runs).toEqual([{ at: iso(at(15, 7, 30)), status: 'failed', detail: 'Claude needs you to sign in again.' }]);
+    const stopping = setup([trigger()], [{ state: 'starting' }, { state: 'starting' }]);
+    await stopping.pass();
+    expect(stopping.session.triggers[0].waiting).toBeDefined();
+    await stopping.pass(5_000);
+    expect(stopping.session.triggers[0].runs).toMatchObject([{ status: 'failed' }]);
+  });
+});

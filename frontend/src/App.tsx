@@ -1,5 +1,6 @@
 import { SessionGroupPage } from './components/sessionGroups/SessionGroupPage';
 import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
+import { TriggerSheet } from './components/triggers/TriggerSheet';
 import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
 import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
@@ -1161,6 +1162,7 @@ function App() {
         <LoopDrawer />
         {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
         <SnoozeBox />
+        <TriggerSheet />
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />

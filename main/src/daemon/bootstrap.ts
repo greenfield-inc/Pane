@@ -115,6 +115,9 @@ import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeatu
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { SessionTimers } from '../services/sessionTimers';
+import { SessionTriggerRunner } from '../services/sessionTriggers';
+import { createTriggerHost } from '../services/sessionTriggerHost';
+import { thisMachineName } from '../services/approvals/approvalStore';
 import { claudeCheckBacks } from '../services/claudePrompts/claudeCheckBacks';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
@@ -904,7 +907,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   // A Session archived anywhere pauses the loops that send to it, so no run brings it back.
   orchestrationSessionManager.on('archived', (sessionId: string) => { loopManager.pauseForArchivedSession(sessionId); });
   loopManager.start();
-  // Snooze and Send a message later: the host that runs a Session wakes it and sends its messages.
+  // Snooze, Send a message later and triggers: the host that runs a Session wakes it and sends its messages.
   const laterTabs = createAgentMessageHost(services, commandRegistry);
   const sessionTimers = new SessionTimers({
     timers: () => orchestrationSessionManager.timers(),
@@ -924,7 +927,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       return () => { orchestrationSessionManager.off('changed', listener); };
     },
     log: (message, error) => logger.warn(message, error),
-  });
+  }, new SessionTriggerRunner(createTriggerHost(
+    orchestrationSessionManager,
+    laterTabs,
+    commandRegistry,
+    paneId => parseSessionTimestampMs(sessionManager.getSession(paneId)?.lastViewedAt ?? ''),
+    thisMachineName(),
+    (message, error) => logger.warn(message, error),
+  )));
   sessionTimers.start();
   // Claude check-backs: a clock on the Session row until its agent wakes by itself.
   claudeCheckBacks.on('changed', (panelId: string) => orchestrationSessionManager.notifyCheckBack(panelId));

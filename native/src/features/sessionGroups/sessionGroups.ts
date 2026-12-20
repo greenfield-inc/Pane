@@ -1,4 +1,5 @@
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import { triggerFailed } from '@shared/types/sessionTrigger';
 
 /**
  * Session Groups, Snooze and the clock on the phone, without React Native: Home and (later) the
@@ -33,16 +34,21 @@ export function groupCounts(rows: ReadonlyArray<Listed & { waiting: number }>): 
   return counts;
 }
 
-/** What a Session's clock shows: its soonest message to send later or Claude check-back. */
+/** What a Session's clock shows: a trigger whose last run failed, else its soonest message to send later, trigger run or Claude check-back. */
 export interface SessionClockMark {
-  kind: 'later' | 'check-back';
+  kind: 'later' | 'trigger' | 'check-back';
   at: number;
-  /** The message, or why the agent checks back. */
+  /** The message, the trigger's name, or why the agent checks back. */
   text?: string;
+  /** A trigger's last run didn't reach the agent. */
+  failed?: true;
 }
 
-export function sessionClock(session: Pick<OrchestrationSessionRecord, 'later' | 'checkBack'>, now: number): SessionClockMark | null {
+export function sessionClock(session: Pick<OrchestrationSessionRecord, 'later' | 'triggers' | 'checkBack'>, now: number): SessionClockMark | null {
+  const failed = session.triggers?.find(triggerFailed);
+  if (failed) return { kind: 'trigger', at: Date.parse(failed.runs[0].at), text: failed.name, failed: true };
   const marks: SessionClockMark[] = [
+    ...(session.triggers ?? []).map(trigger => ({ kind: 'trigger' as const, at: Date.parse(trigger.nextRunAt ?? ''), text: trigger.name })),
     ...(session.later ?? []).map(item => ({ kind: 'later' as const, at: Date.parse(item.at), text: item.message })),
     ...(session.checkBack ? [{ kind: 'check-back' as const, at: Date.parse(session.checkBack.at), text: session.checkBack.reason }] : []),
   ].filter(mark => Number.isFinite(mark.at) && mark.at > now - 60_000);

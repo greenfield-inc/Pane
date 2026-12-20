@@ -30,6 +30,7 @@ export const AGENTS_CONFIG = {
       "transcriptDirs": [
         ".claude/projects"
       ],
+      "compact": "message",
       "tempDirs": [
         "{tmp}/claude-{uid}"
       ],
@@ -123,6 +124,7 @@ export const AGENTS_CONFIG = {
         ".codex/sessions",
         ".codex/archived_sessions"
       ],
+      "compact": "plain",
       "signIn": [
         "login"
       ],

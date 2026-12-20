@@ -117,6 +117,16 @@ const associationSchema = boundary.object({
 const snoozeSchema = boundary.object({ until: boundary.number, message: boundary.optional(boundary.string) });
 const sendLaterSchema = boundary.object({ at: boundary.number, message: boundary.string, replaces: boundary.optional(boundary.nonEmptyString) });
 const cancelLaterSchema = boundary.object({ id: boundary.nonEmptyString });
+const saveTriggerSchema = boundary.object({
+  id: boundary.optional(boundary.nonEmptyString),
+  name: boundary.string,
+  prompt: boundary.string,
+  cron: boundary.string,
+  compact: boundary.boolean,
+  compactMessage: boundary.optional(boundary.string),
+  enabled: boundary.boolean,
+});
+const triggerIdSchema = boundary.object({ id: boundary.nonEmptyString });
 const reorderSchema = boundary.object({
   sessionIds: boundary.array(boundary.nonEmptyString),
 });
@@ -279,6 +289,21 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(async () => requireManager().cancelLater(decodeSelector(value), decodeBoundary(request, cancelLaterSchema).id, 'user'));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:cancel-later');
+
+  commandRegistry.register('orchestration-sessions:save-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => (await requireManager().saveTrigger(decodeSelector(value), decodeBoundary(request, saveTriggerSchema), 'user')).session);
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:save-trigger');
+
+  commandRegistry.register('orchestration-sessions:delete-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => requireManager().deleteTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id, 'user'));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:delete-trigger');
+
+  commandRegistry.register('orchestration-sessions:run-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => requireManager().runTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:run-trigger');
 
   commandRegistry.register('orchestration-sessions:archive', async (value: PaneCommandValue, selection?: PaneCommandValue) => {
     return invokeSafely(async (): Promise<OrchestrationSessionArchiveResult> => {
