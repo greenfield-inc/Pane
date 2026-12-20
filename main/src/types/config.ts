@@ -28,6 +28,8 @@ export interface AppConfig extends SharedAppConfig {
   machineId?: string;
   // Entries each Session keeps before the oldest are dropped; a missing value uses the default
   retention?: Partial<SessionRetention>;
+  // Set by the start that turned Profiles on for this install (D-718), so it happens once.
+  profilesTurnedOnOnce?: boolean;
   // Set once Notify has shown the one-time note about Claude prompts.
   claudePromptsNoteShown?: boolean;
   // Codeless remote access over Tailscale (runpane workspace and desktop remote mode)

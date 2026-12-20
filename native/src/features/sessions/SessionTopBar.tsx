@@ -9,7 +9,7 @@ import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSe
 
 import { useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme, withAlpha } from '@/theme';
-import { Glass, Icon, ListRow, pressedOpacity, restingGap, Text } from '@/ui';
+import { Glass, Icon, KeyboardFade, ListRow, pressedOpacity, restingGap, Text } from '@/ui';
 
 import { goBack, goHome } from '../app/goBack';
 import { useUnheldNotify } from '../approvals/ArchiveUndo';
@@ -95,8 +95,8 @@ export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel
     row,
     height,
     top: notice ? 0 : height,
-    // While typing the box has the whole row.
-    switchSpace: phone && !keyboard ? SWITCH_SPACE : 0,
+    // While typing the box has the whole row: it widens over the button on the iPhone, and Android takes the button away.
+    switchSpace: phone && !(keyboard && Platform.OS === 'android') ? SWITCH_SPACE : 0,
   };
 }
 
@@ -148,6 +148,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   const back = session?.name ? `Back from ${session.name}` : 'Back';
   const page = theme.chat.background;
   const bottom = restingGap(insets, true, Platform.OS) + FLOAT_BOTTOM;
+  const typing = useKeyboardVisible();
 
   return (
     <>
@@ -167,10 +168,10 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         </View>
       ) : null}
       {switchSpace > 0 ? (
-        <View style={[styles.switch, { bottom }]}>
+        <KeyboardFade pointerEvents={typing ? 'none' : 'box-none'} accessibilityElementsHidden={typing} importantForAccessibility={typing ? 'no-hide-descendants' : 'auto'} style={[styles.switch, { bottom }]}>
           <RoundButton testID="session-switch" label={waiting > 0 ? `Switch view, ${waiting} waiting` : 'Switch view'} ios="square.grid.2x2" android="grid_view" bare={onPage} onPress={() => setSwitchOpen(true)} />
           {waiting > 0 ? <View pointerEvents="none" style={styles.count}><CountBadge count={waiting} /></View> : null}
-        </View>
+        </KeyboardFade>
       ) : null}
       <SwitchMenu
         visible={switchOpen}

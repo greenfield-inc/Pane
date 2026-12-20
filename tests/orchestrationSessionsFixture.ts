@@ -3,6 +3,7 @@
 // orchestration host, and the gestures the specs share.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, type ElectronApiMockOptions } from './electronApiMock';
+import type { SessionTrigger } from '../shared/types/sessionTrigger';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
@@ -79,6 +80,7 @@ export type UiSessionFixture = {
   readState?: { clock: number; viewed: number; replied: number };
   isPinned: boolean;
   snooze?: SessionSnooze;
+  triggers?: SessionTrigger[];
 };
 
 export type SessionFixtureOptions = {
