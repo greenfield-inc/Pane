@@ -10,10 +10,15 @@ const frame = vi.hoisted(() => ({
   flight: undefined as undefined | { to: number; done: (finished: boolean) => void },
   insets: { left: 20, right: 0, top: 0, bottom: 0 },
   duo: { item: null, sideHidden: false },
+  /** iOS's announcement of the window's size. */
+  announce: undefined as undefined | ((change: { window: { width: number; height: number } }) => void),
 }));
 
 vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), ...(await import('@/testing/miniReact')).miniReact.hooks }));
-vi.mock('react-native', () => ({ View: 'View', Platform: { OS: 'ios' }, StyleSheet: { create: <T>(styles: T) => styles } }));
+vi.mock('react-native', () => ({
+  Dimensions: { addEventListener: (_name: string, heard: typeof frame.announce) => { frame.announce = heard; return { remove: () => { frame.announce = undefined; } }; } },
+  View: 'View', Platform: { OS: 'ios' }, StyleSheet: { create: <T>(styles: T) => styles },
+}));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => frame.insets }));
 vi.mock('react-native-reanimated', () => ({
   default: { View: 'AnimatedView', createAnimatedComponent: <T>(component: T) => component },
@@ -48,11 +53,11 @@ vi.mock('./ControlStrip', () => ({ StripHost: ({ children }: { children: unknown
 vi.mock('./wideLayout', () => ({
   InColumn: 'InColumn', LandingWidth: 'LandingWidth', noteScreenClosed: () => undefined,
   useRail: () => frame.state.wide && frame.state.rail,
-  useWideLayout: Object.assign((pick: (state: object) => unknown) => pick({ ...frame.state, setColumnWidth: () => undefined, setWindow: () => undefined, setStack: () => undefined }), { getState: () => frame.state }),
+  useWideLayout: Object.assign((pick: (state: object) => unknown) => pick({ ...frame.state, setColumnWidth: () => undefined, setWindow: (window: { width: number; height: number }) => Object.assign(frame.state, { window, wide: isWide(window) }), setStack: () => undefined }), { getState: () => frame.state }),
 }));
 
 const { WideFrame } = await import('./WideFrame');
-const { homeColumnWidth, RAIL_WIDTH } = await import('./windowRule');
+const { homeColumnWidth, isWide, RAIL_WIDTH } = await import('./windowRule');
 
 type Element = ReactElement<Record<string, unknown>>;
 const isElement = (node: unknown): node is Element => typeof node === 'object' && node !== null && 'props' in node;
@@ -88,7 +93,7 @@ const LEFT = 20;
 
 beforeEach(() => {
   frame.edge = undefined;
-  Object.assign(frame.state, { wide: true, rail: false });
+  Object.assign(frame.state, { wide: true, rail: false, window: { width: 1000, height: 800 } });
   frame.insets = { left: 20, right: 0, top: 0, bottom: 0 };
   frame.duo = { item: null, sideHidden: false };
 });
@@ -129,6 +134,19 @@ it('fills the window from its left edge once folded', () => {
   frame.state.wide = false;
   expect(render().resting({ left: LEFT + 300 })).toBe(0);
   expect(render().moving).toBe(0);
+});
+
+it('leaves the unfolded layout as soon as iOS announces the front screen’s size, with no layout event yet', () => {
+  frame.insets = { left: 0, right: 84, top: 0, bottom: 0 };
+  const box = miniReact.create();
+  const render = () => miniReact.render(box, () => WideFrame({ children: createElement('Screen') }));
+  render();
+  expect(find(render(), 'home')).toBeDefined();
+  frame.announce?.({ window: { width: 466, height: 678 } });
+  const folded = render();
+  expect(find(folded, 'home')).toBeUndefined();
+  expect(find(folded, 'duo')).toBeUndefined();
+  expect(stack(folded).resting()).toBe(0);
 });
 
 it('brings the Duo’s sidebar back after an approval beside the chat closes, whatever old place Reanimated kept', () => {

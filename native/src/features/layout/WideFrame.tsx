@@ -1,6 +1,6 @@
 import { useNavigationContainerRef } from 'expo-router';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { Dimensions, Platform, StyleSheet, View } from 'react-native';
 import { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -76,6 +76,15 @@ export function WideFrame({ children }: { children: ReactNode }) {
     useDuo.getState().setActive(isDuoLandscape(insets, window, isWide(window)));
     setWindow(window);
   };
+  // iOS also announces the window's new size, before this frame's `onLayout` on a fold and again if it
+  // changed while the app was away. The latest word wins: with `onLayout` alone, an app kept busy
+  // between the two, or one that missed it, drew the unfolded layout on the Duo's front screen.
+  const announced = useEffectEvent(measured);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return undefined;
+    const size = Dimensions.addEventListener('change', ({ window }) => announced({ width: window.width, height: window.height }));
+    return () => size.remove();
+  }, []);
   const duoSide = useDuo(state => sideShown(state));
   const duoBeside = useDuo(state => state.item !== null);
   const target = duo ? (duoSide ? DUO_SIDE : 0) : wide ? (rail ? RAIL_WIDTH : column) : 0;
