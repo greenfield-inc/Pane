@@ -6,6 +6,7 @@ import { create } from 'zustand';
 
 import { secureStore } from '@/auth/secureStore';
 import { overlayOnTop, screenCount, screenUnderSheet, topScreen, type NavigationState, type ScreenToReopen } from '@/features/app/reopenScreen';
+import { useDuo } from '@/features/duo/duoStore';
 
 import { isWide, type Orientation, type WindowSize } from './windowRule';
 
@@ -181,8 +182,8 @@ export function useOpenFromHome(): (href: ScreenToReopen) => void {
       if (overlayOnTop(navigation.getRootState())) router.back();
       return;
     }
-    // Something was open: the new screen slides in over it (ScreenMotion).
-    if (open) useWideLayout.setState({ switching: Date.now() });
+    // Something was open: the new screen slides in over it (ScreenMotion). On the unfolded Duo it takes its place at once.
+    if (open && !useDuo.getState().active) useWideLayout.setState({ switching: Date.now() });
     // Both in one frame: the stack never draws its root in between.
     if (router.canDismiss()) router.dismissTo('/');
     router.push(href as Href);

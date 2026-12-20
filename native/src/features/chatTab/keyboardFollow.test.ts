@@ -52,4 +52,17 @@ describe('a chat while the keyboard moves', () => {
     says('keyboardDidHide');
     expect(chat.below).toBe(224);
   });
+
+  it('is held only where the person scrolled up or is dragging, not where a reply ran ahead', () => {
+    grows(48);
+    follow.scrolled(1000);
+    expect(follow.held()).toBe(false);
+    follow.scrolled(700);
+    expect(follow.held()).toBe(true);
+    chat.below = 0;
+    follow.scrolled(1048);
+    expect(follow.held()).toBe(false);
+    follow.dragStart();
+    expect(follow.held()).toBe(true);
+  });
 });

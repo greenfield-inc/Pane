@@ -18,6 +18,7 @@ import { ControllerInput } from '@/features/controller/ControllerInput';
 import { FocusRing, hideRingOnTouch } from '@/features/controller/FocusRing';
 import { AfterLaunch } from '@/features/launch/AfterLaunch';
 import { LaunchCover } from '@/features/launch/LaunchCover';
+import { useDuo } from '@/features/duo/duoStore';
 import { LaunchReplay } from '@/features/launch/LaunchReplay';
 import { useLaunchDark } from '@/features/launch/launchStore';
 import { EdgeBack } from '@/features/layout/EdgeBack';
@@ -156,6 +157,8 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
   const sheet = { presentation: 'formSheet', sheetGrabberVisible: true, sheetCornerRadius: theme.radius.hero, headerShown: false, contentStyle: { backgroundColor: glass.style.backgroundColor } } as const;
   // Beside the docked Home, a screen that replaces another fades the old one out while the new one slides in (ScreenMotion).
   const wide = useWideLayout(state => state.wide);
+  // On the unfolded Duo a Session takes the last one's place at once.
+  const duo = useDuo(state => state.active);
   return (
     // Swipe back from anywhere on the screen, not only the left edge.
     <Stack screenOptions={{ fullScreenGestureEnabled: true, headerBackButtonDisplayMode: 'minimal', headerBackVisible, ...(wide ? { animation: 'fade' } : null) }} screenLayout={({ children, route }) => <OnScreen routeKey={route.key} name={route.name}>{children}</OnScreen>}>
@@ -188,7 +191,7 @@ function RootStack({ signedIn }: { signedIn: boolean }) {
           name="pane/[paneId]/new-panel"
           options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}
         />
-        <Stack.Screen name="session/[sessionId]" options={{ headerShown: false }} />
+        <Stack.Screen name="session/[sessionId]" options={{ headerShown: false, ...(duo ? { animation: 'none' } : null) }} />
         {/* An approval as the first tab of its Session's tabs; draws its own bar. */}
         <Stack.Screen name="approval/[notifyId]" options={{ headerShown: false }} />
         {/* Autopilot: its chat, an approval full screen, and a document full screen; each draws its own bar. */}
