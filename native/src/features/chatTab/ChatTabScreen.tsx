@@ -475,7 +475,10 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
               follow.grew();
             }}
             onScrollBeginDrag={follow.dragStart} onScrollEndDrag={follow.dragEnd}
-            scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
+            scrollEventThrottle={64} onScroll={event => {
+              setAway(awayFromLatest(event.nativeEvent));
+              follow.scrolled(event.nativeEvent.contentOffset.y);
+            }}
             // Pull down at the top to read the conversation from the computer again.
             refreshing={refreshing} onRefresh={refresh}
             // A window that stops short of the newest message must not chase the end.

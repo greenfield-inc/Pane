@@ -9,18 +9,20 @@ export interface FollowedList {
 /**
  * Keeps a chat at its end through a movement of the iPhone's keyboard. The list gives up following a
  * reply that gets more than 5% of its height ahead, and a fast one does: opening the keyboard holds
- * JavaScript up, and two lines then arrive at once. A chat at its end as the keyboard sets off is taken
- * back there until the keyboard has landed. One the person scrolled up, or is dragging (which also puts
- * the keyboard away), stays where they have it. Android says nothing as its keyboard sets off.
+ * JavaScript up, and two lines then arrive at once. A chat nobody scrolled up is taken back to its end
+ * until the keyboard has landed. One the person scrolled up, or is dragging (which also puts the
+ * keyboard away), stays where they have it. Android says nothing as its keyboard sets off.
  */
 export function keyboardFollow(list: () => FollowedList | null) {
   let following = false;
   let dragging = false;
+  let scrolledUp = false;
+  let last = 0;
   const catchUp = () => {
     if (following && !list()?.getState().isWithinMaintainScrollAtEndThreshold) void list()?.scrollToEnd({ animated: false });
   };
   const setOff = () => {
-    following = !dragging && (following || (list()?.getState().isWithinMaintainScrollAtEndThreshold ?? false));
+    following = !dragging && !scrolledUp;
   };
   const landed = () => {
     catchUp();
@@ -29,6 +31,12 @@ export function keyboardFollow(list: () => FollowedList | null) {
   return {
     /** The conversation grew. */
     grew: catchUp,
+    /** The conversation moved to `y`. A reply running ahead never moves it up, so only a person does. */
+    scrolled: (y: number) => {
+      if (list()?.getState().isWithinMaintainScrollAtEndThreshold) scrolledUp = false;
+      else if (y < last) scrolledUp = true;
+      last = y;
+    },
     dragStart: () => {
       dragging = true;
       following = false;

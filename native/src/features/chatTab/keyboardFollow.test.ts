@@ -13,7 +13,7 @@ const follow = keyboardFollow(() => chat);
 const says = (name: string) => keyboard.get(name)?.();
 const grows = (by: number) => { chat.below += by; follow.grew(); };
 
-beforeEach(() => { follow.dragEnd(); chat.below = 0; follow.listen(); });
+beforeEach(() => { follow.dragEnd(); chat.below = 0; follow.scrolled(1000); follow.listen(); });
 
 describe('a chat while the keyboard moves', () => {
   it('stays at its end when two lines of a reply arrive at once', () => {
@@ -26,8 +26,17 @@ describe('a chat while the keyboard moves', () => {
     expect(chat.below).toBe(48);
   });
 
+  it('goes back to its end when the reply had run ahead before the keyboard set off', () => {
+    grows(48);
+    follow.scrolled(1000);
+    says('keyboardWillShow');
+    grows(48);
+    expect(chat.below).toBe(0);
+  });
+
   it('stays where the person scrolled it up to', () => {
     chat.below = 300;
+    follow.scrolled(700);
     says('keyboardWillShow');
     grows(48);
     says('keyboardDidShow');
