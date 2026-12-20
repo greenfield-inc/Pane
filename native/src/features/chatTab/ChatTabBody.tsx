@@ -104,7 +104,7 @@ export function ChatTabBody({ panel, panels, title }: {
   // The chat stays mounted under the file, so its draft, images and reading place are kept.
   return <TapGuard value={settled}><View style={styles.fill}>
     <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
-      <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
+      <ChatTabScreen key={panel.id} panelId={panel.id} paneId={paneId} workers={workers}
         session={!!sessionId}
         placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
         paneLine={paneLine}

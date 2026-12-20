@@ -56,6 +56,9 @@ import { onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
 import { chatDrafts } from './chatDraftFiles';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
+import { isDemoProfile } from '../demo/demoHost';
+import { UploadReceipts } from '../upload/UploadReceipts';
+import { useUploads } from '../upload/useUploads';
 
 function newOperationId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -67,6 +70,8 @@ function errorText(error: unknown): string {
 
 export interface ChatTabScreenProps {
   panelId: string;
+  /** The tab's Pane: with it, + takes videos too, copied to the host with their path put in the message. */
+  paneId?: string;
   /** The Session orchestrator's chat (D-18): finished turns fold, only the current step shows. */
   workers?: ChatWorkerLine[];
   onOpenWorker?: (paneId: string) => void;
@@ -104,7 +109,7 @@ export interface ChatTabScreenProps {
  * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
  * and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, paneId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, returned, whenConnected } = useChatTab(panelId);
@@ -254,6 +259,12 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     adapters: view?.canAttachImages ? { attachments: chatImageAdapter } : undefined,
     onNew: send,
   });
+  // An agent can't take a video inline: it is copied to the host, as the terminal's Attach does, and its path goes in the message.
+  const uploads = useUploads(paneId ?? '', path => {
+    const next = insertAtSelection(viewer.snapshot().draft, null, path).text;
+    viewer.setDraft(next);
+    runtime.thread.composer.setText(next);
+  });
   // The draft lives with the host's viewer (it survives leaving the tab and a restart); the composer
   // starts from it, and reads it again once a send settles or goes back in the box, which can happen without a tap here.
   const unconfirmed = snapshot.confirmingDelivery ? undefined : snapshot.pendingDelivery;
@@ -332,8 +343,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   };
   const attach = async () => {
     try {
-      const picked = await pickChatImages();
+      const picked = await pickChatImages({ videos: !!paneId && !isDemoProfile(profile) });
       for (const image of picked.images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
+      if (picked.videos?.length) uploads.attachFiles(picked.videos);
       viewer.setError(picked.problem);
     } catch (error) {
       failureHaptic();
@@ -493,6 +505,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {/* A recording keeps the box it was started in, and its keys. */}
         <View style={switchSpace > 0 ? { paddingLeft: switchSpace, minHeight: FLOAT_SIZE } : null}>
         {voice.phase === 'idle' && !live && offline ? offline : <>
+        <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
