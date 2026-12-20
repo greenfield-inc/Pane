@@ -36,23 +36,38 @@ function toPixel(value: number): number {
 }
 
 /**
- * A screen that rises and falls with the keyboard, frame by frame on the UI thread, so the keyboard,
- * the box above it and the conversation make one movement. (With `LayoutAnimation`, recorded on iOS 27, the
- * box jumped there in one frame and the conversation's scroll came a frame after.)
+ * A screen that rises and falls with the keyboard, frame by frame on the UI thread, so the keyboard and the
+ * box above it make one movement; on the iPhone the conversation and the bottom row's width are part of it.
+ * (With `LayoutAnimation`, recorded on iOS 27, the box jumped there in one frame and the conversation's
+ * scroll came a frame after.)
  *
  * Android draws edge to edge, which Reanimated detects, so it leaves the window's own padding alone.
  * `useAnimatedKeyboard` is deprecated in favour of react-native-keyboard-controller. That native library
  * is in the build from runtime 1.8 on and nothing uses it yet, so the move can ship over the air: only
  * `useKeyboardHeight` below calls the deprecated hook (also the iPhone Duo's control strip, which rides above the keyboard).
  */
-export function KeyboardAvoider({ enabled = true, style, onLayout, children, ...view }: KeyboardAvoiderProps) {
+export const KeyboardAvoider = Platform.OS === 'android' ? AndroidKeyboardAvoider : IosKeyboardAvoider;
+
+/** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. `low` sits the row lower on an iPhone (`restingGap`). Goes last in a `KeyboardAvoider`. */
+export const BottomGap = Platform.OS === 'android' ? AndroidBottomGap : IosBottomGap;
+
+/** A chat's list. On the iPhone it keeps its size and place while the keyboard moves (`listOverhang`). `content` is the height of all its rows. */
+export const KeyboardList = Platform.OS === 'android' ? AndroidKeyboardList : IosKeyboardList;
+
+/** The left padding of a bottom row's box: `beside` the switch button, and `alone` once the iPhone's keyboard is up. Android takes the button away instead (`SwitchSpace`). */
+export const useRowPadding = Platform.OS === 'android' ? useAndroidRowPadding : useIosRowPadding;
+
+/** Fades the switch button as the iPhone's box takes its place. */
+export const useRowFade = Platform.OS === 'android' ? () => null : useIosRowFade;
+
+function IosKeyboardAvoider({ enabled = true, style, onLayout, children, ...view }: KeyboardAvoiderProps) {
   const height = useKeyboardHeight();
   const window = useWindowDimensions();
   const box = useRef<View>(null);
   // How far the screen's bottom edge sits above the window's: the keyboard covers that much less of it.
   const [above, setAbove] = useState(0);
   const measure = (event: LayoutChangeEvent) => {
-    if (Platform.OS === 'ios') box.current?.measureInWindow((_x, y, _width, tall) => setAbove(Math.max(0, window.height - y - tall)));
+    box.current?.measureInWindow((_x, y, _width, tall) => setAbove(Math.max(0, window.height - y - tall)));
     onLayout?.(event);
   };
   const lift = useDerivedValue(() => (enabled ? toPixel(Math.max(0, height.value - above)) : 0));
@@ -61,8 +76,7 @@ export function KeyboardAvoider({ enabled = true, style, onLayout, children, ...
   return <Lift value={{ lift, resting }}><Animated.View ref={box} {...view} onLayout={measure} style={[style, rise]}>{children}</Animated.View></Lift>;
 }
 
-/** The space under a screen's last row: the bottom safe area, or a hair above the keyboard while it is up. `low` sits the row lower on an iPhone (`restingGap`). Goes last in a `KeyboardAvoider`. */
-export function BottomGap({ low = false }: { low?: boolean }) {
+function IosBottomGap({ low = false }: { low?: boolean }) {
   const insets = useSafeAreaInsets();
   const { lift, resting } = useLift();
   const rest = toPixel(restingGap(insets, low, Platform.OS));
@@ -76,8 +90,7 @@ export function BottomGap({ low = false }: { low?: boolean }) {
   return <Animated.View style={gap} />;
 }
 
-/** A chat's list, which keeps its size and place while the keyboard moves (`listOverhang`). `content` is the height of all its rows. */
-export function KeyboardList({ content, children }: { content: SharedValue<number>; children: ReactNode }) {
+function IosKeyboardList({ content, children }: { content: SharedValue<number>; children: ReactNode }) {
   const { lift, resting } = useLift();
   const covered = useDerivedValue(() => toPixel(coveredHeight(lift.value, resting.value)));
   const space = useSharedValue(0);
@@ -96,14 +109,12 @@ export function KeyboardList({ content, children }: { content: SharedValue<numbe
   );
 }
 
-/** The left padding of a bottom row's box: `beside` the switch button, and `alone` once the keyboard is up. */
-export function useRowPadding(beside: number, alone: number) {
+function useIosRowPadding(beside: number, alone: number) {
   const { lift } = useLift();
   return useAnimatedStyle(() => ({ paddingLeft: beside + (alone - beside) * rowTaken(lift.value) }));
 }
 
-/** Fades the switch button as the box takes its place. */
-export function useRowFade() {
+function useIosRowFade() {
   const { lift } = useLift();
   return useAnimatedStyle(() => ({ opacity: 1 - rowTaken(lift.value) }));
 }
@@ -174,3 +185,24 @@ function useAndroidKeyboardHeight(): SharedValue<number> {
 /** Reanimated's `KeyboardState`. */
 const KEYBOARD_OPENING = 1;
 const KEYBOARD_CLOSING = 3;
+
+function AndroidKeyboardAvoider({ enabled = true, style, children, ...view }: KeyboardAvoiderProps) {
+  const height = useKeyboardHeight();
+  const lift = useAnimatedStyle(() => ({ paddingBottom: enabled ? height.value : 0 }));
+  return <Animated.View {...view} style={[style, lift]}>{children}</Animated.View>;
+}
+
+function AndroidBottomGap(_props: { low?: boolean }) {
+  const insets = useSafeAreaInsets();
+  const height = useKeyboardHeight();
+  const gap = useAnimatedStyle(() => ({ height: bottomGap(height.value, insets.bottom) }));
+  return <Animated.View style={gap} />;
+}
+
+function AndroidKeyboardList({ children }: { content: SharedValue<number>; children: ReactNode }) {
+  return <View style={{ flex: 1, minHeight: 0 }}>{children}</View>;
+}
+
+function useAndroidRowPadding(beside: number, _alone: number) {
+  return { paddingLeft: beside };
+}

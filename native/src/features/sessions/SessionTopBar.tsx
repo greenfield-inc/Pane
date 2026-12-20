@@ -85,6 +85,7 @@ export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel
   const { notice } = useConnectionPresence();
   const strip = useControlStrip();
   const duo = useDuo(state => state.active);
+  const keyboard = useKeyboardVisible();
   const readOnly = useReadOnlyHost();
   const phone = !strip && !duo;
   const row = phone ? !views.includes('page') : named !== null || readOnly;
@@ -95,7 +96,8 @@ export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel
     row,
     height,
     top: notice ? 0 : height,
-    switchSpace: phone ? SWITCH_SPACE : 0,
+    // While typing the box has the whole row: it widens over the button on the iPhone, and Android takes the button away.
+    switchSpace: phone && !(keyboard && Platform.OS === 'android') ? SWITCH_SPACE : 0,
   };
 }
 
@@ -147,7 +149,6 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   const back = session?.name ? `Back from ${session.name}` : 'Back';
   const page = theme.chat.background;
   const bottom = restingGap(insets, true, Platform.OS) + FLOAT_BOTTOM;
-  // While typing the box has the whole row.
   const typing = useKeyboardVisible();
   const fade = useRowFade();
 
