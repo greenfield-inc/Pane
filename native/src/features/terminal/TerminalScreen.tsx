@@ -3,7 +3,6 @@ import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useIsFocused, useLocalSearchParams, useNavigation } from 'expo-router';
 import { use, useEffect, useEffectEvent, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { Alert, BackHandler, Keyboard, Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaneError } from '@shared/paneError';
@@ -18,7 +17,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure, useRowPadding } from '@/ui';
+import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, KeyboardRow, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
 import { FloatTop, FLOAT_BOTTOM, FLOAT_SIDE, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
 import { DuoTabHead } from '@/features/duo/DuoTabHead';
@@ -1084,7 +1083,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     onOpenShortcuts();
     setShowShortcuts(true);
   };
-  const rowPadding = useRowPadding(use(SwitchSpace) + FLOAT_SIDE, FLOAT_SIDE);
+  const switchSpace = use(SwitchSpace);
 
   return (
     <>
@@ -1161,7 +1160,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       </View>
       {readOnly ? null : <>
       {/* The composer: a platform docked under the terminal. */}
-      <Animated.View style={[styles.inputArea, rowPadding, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+      <KeyboardRow beside={switchSpace + FLOAT_SIDE} alone={FLOAT_SIDE} style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
@@ -1195,7 +1194,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
             <Text variant="footnote" tone="danger">{uploads.pickError}</Text>
           </Pressable>
         ) : null}
-      </Animated.View>
+      </KeyboardRow>
       <AttachSheet visible={showAttach} onClose={() => setShowAttach(false)} onPick={source => void uploads.attach(source)} />
       <ShortcutsSheet
         visible={showShortcuts}

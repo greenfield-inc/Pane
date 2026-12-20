@@ -25,6 +25,8 @@ export function listenKeyboardEnd(onEnd: (end: number) => void): () => void {
   const active = AppState.addEventListener('change', state => {
     if (state === 'active') settled();
   });
+  // A keyboard that left after the screen read it and before it listened (a fold rebuilds the screen) says nothing more.
+  settled();
   return () => {
     show.remove();
     hide.remove();

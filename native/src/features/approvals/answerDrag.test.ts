@@ -13,14 +13,13 @@ vi.mock('react-native', async () => ({
   ActivityIndicator: () => null, RefreshControl: () => null, ScrollView: 'RCTView', View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
   useWindowDimensions: () => ({ fontScale: 1 }), StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 },
 }));
-vi.mock('react-native-reanimated', () => ({ default: { View: 'RCTView' } }));
 vi.mock('expo-haptics', () => ({}));
 vi.mock('expo-router', () => ({ router: {} }));
 vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useDaemon: () => ({ profile: { id: 'host-1', label: 'Mac mini' } }) }));
 // Nothing is held for Undo here.
 vi.mock('@/features/approvals/ArchiveUndo', () => ({ useUnheldNotify: <T>(state: T) => state, ArchiveUndoBar: () => null }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {}, machine: ['blue'] }) }));
-vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, pressedOpacity: () => 1, useRowPadding: () => ({}) }));
+vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, KeyboardRow: 'RCTView', pressedOpacity: () => 1 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');

@@ -1,9 +1,10 @@
-import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState, Keyboard, PixelRatio, Platform, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode, type Ref } from 'react';
+import { AppState, Keyboard, PixelRatio, Platform, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewProps, type ViewStyle } from 'react-native';
 import Animated, { makeMutable, useAnimatedKeyboard, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
+import { AnimatedRestingBox } from '@/features/layout/RestingBox';
 import { keyboardEndNow, listenKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 
 import { bottomGap, coveredHeight, liftHeight, listOverhang, restingGap, rowTaken } from './keyboardLift';
@@ -17,8 +18,14 @@ interface KeyboardAvoiderProps {
   children: ReactNode;
 }
 
-/** How far the screen around this has risen, and the height its `BottomGap` rests at (null without one). */
-const Lift = createContext<{ lift: SharedValue<number>; resting: SharedValue<number | null> } | null>(null);
+/**
+ * How far the screen around this has risen, and the height its `BottomGap` rests at (null without one).
+ * `landed` is the lift React draws, from the keyboard's last landing (`AnimatedRestingBox`).
+ */
+const Lift = createContext<{ lift: SharedValue<number>; landed: number; resting: SharedValue<number | null> } | null>(null);
+
+/** It hands its ref on to the view, which its type leaves out. */
+const Resting = AnimatedRestingBox as ComponentType<Omit<ComponentProps<typeof Animated.View>, 'ref'> & { ref?: Ref<View>; resting: ViewStyle }>;
 
 function useLift() {
   const lift = use(Lift);
@@ -54,14 +61,21 @@ export const BottomGap = Platform.OS === 'android' ? AndroidBottomGap : IosBotto
 /** A chat's list. On the iPhone it keeps its size and place while the keyboard moves (`listOverhang`). `content` is the height of all its rows. */
 export const KeyboardList = Platform.OS === 'android' ? AndroidKeyboardList : IosKeyboardList;
 
-/** The left padding of a bottom row's box: `beside` the switch button, and `alone` once the iPhone's keyboard is up. Android takes the button away instead (`SwitchSpace`). */
-export const useRowPadding = Platform.OS === 'android' ? useAndroidRowPadding : useIosRowPadding;
+interface KeyboardRowProps extends ViewProps {
+  ref?: Ref<View>;
+  beside: number;
+  alone: number;
+}
 
-/** Fades the switch button as the iPhone's box takes its place. */
-export const useRowFade = Platform.OS === 'android' ? () => null : useIosRowFade;
+/** A bottom row's box. Its left padding is `beside` the switch button, and `alone` once the iPhone's keyboard is up. Android takes the button away instead (`SwitchSpace`). */
+export const KeyboardRow = Platform.OS === 'android' ? AndroidKeyboardRow : IosKeyboardRow;
+
+/** Holds the switch button, which fades as the iPhone's box takes its place. */
+export const KeyboardFade = Platform.OS === 'android' ? View : IosKeyboardFade;
 
 function IosKeyboardAvoider({ enabled = true, style, onLayout, children, ...view }: KeyboardAvoiderProps) {
-  const height = useKeyboardHeight();
+  const [end, setEnd] = useState(keyboardEndNow);
+  const height = useKeyboardHeight(setEnd);
   const window = useWindowDimensions();
   const box = useRef<View>(null);
   // How far the screen's bottom edge sits above the window's: the keyboard covers that much less of it.
@@ -71,14 +85,15 @@ function IosKeyboardAvoider({ enabled = true, style, onLayout, children, ...view
     onLayout?.(event);
   };
   const lift = useDerivedValue(() => (enabled ? toPixel(Math.max(0, height.value - above)) : 0));
+  const landed = enabled ? toPixel(Math.max(0, end - above)) : 0;
   const resting = useSharedValue<number | null>(null);
   const rise = useAnimatedStyle(() => ({ paddingBottom: lift.value }));
-  return <Lift value={{ lift, resting }}><Animated.View ref={box} {...view} onLayout={measure} style={[style, rise]}>{children}</Animated.View></Lift>;
+  return <Lift value={{ lift, landed, resting }}><Resting ref={box} {...view} onLayout={measure} style={[style, rise]} resting={{ paddingBottom: landed }}>{children}</Resting></Lift>;
 }
 
 function IosBottomGap({ low = false }: { low?: boolean }) {
   const insets = useSafeAreaInsets();
-  const { lift, resting } = useLift();
+  const { lift, landed, resting } = useLift();
   const rest = toPixel(restingGap(insets, low, Platform.OS));
   useEffect(() => {
     resting.value = rest;
@@ -87,14 +102,20 @@ function IosBottomGap({ low = false }: { low?: boolean }) {
     };
   }, [resting, rest]);
   const gap = useAnimatedStyle(() => ({ height: toPixel(bottomGap(lift.value, rest)) }));
-  return <Animated.View style={gap} />;
+  return <Resting style={gap} resting={{ height: toPixel(bottomGap(landed, rest)) }} />;
 }
 
 function IosKeyboardList({ content, children }: { content: SharedValue<number>; children: ReactNode }) {
-  const { lift, resting } = useLift();
+  const { lift, landed, resting } = useLift();
   const covered = useDerivedValue(() => toPixel(coveredHeight(lift.value, resting.value)));
   const space = useSharedValue(0);
-  const reach = useAnimatedStyle(() => ({ top: -listOverhang({ content: content.value, space: space.value, covered: covered.value }) }));
+  const top = useDerivedValue(() => -listOverhang({ content: content.value, space: space.value, covered: covered.value }));
+  const reach = useAnimatedStyle(() => ({ top: top.value }));
+  // A reply that grows a short chat moves this with the keyboard standing still too.
+  const [restTop, setRestTop] = useState(0);
+  useAnimatedReaction(() => (lift.value === landed ? top.value : null), (now, before) => {
+    if (now !== null && now !== before) scheduleOnRN(setRestTop, now);
+  });
   return (
     <View
       style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
@@ -104,23 +125,36 @@ function IosKeyboardList({ content, children }: { content: SharedValue<number>; 
         if (space.value === 0 || covered.value === 0) space.value = tall + covered.value;
       }, layout.height)}
     >
-      <Animated.View style={[{ position: 'absolute', left: 0, right: 0, bottom: 0 }, reach]}>{children}</Animated.View>
+      <Resting style={[{ position: 'absolute', left: 0, right: 0, bottom: 0 }, reach]} resting={{ top: landed > 0 ? restTop : 0 }}>{children}</Resting>
     </View>
   );
 }
 
-function useIosRowPadding(beside: number, alone: number) {
-  const { lift } = useLift();
-  return useAnimatedStyle(() => ({ paddingLeft: beside + (alone - beside) * rowTaken(lift.value) }));
+function IosKeyboardRow({ beside, alone, style, ...view }: KeyboardRowProps) {
+  const { lift, landed } = useLift();
+  const padding = useAnimatedStyle(() => ({ paddingLeft: beside + (alone - beside) * rowTaken(lift.value) }));
+  return <Resting {...view} style={[style, padding]} resting={{ paddingLeft: beside + (alone - beside) * rowTaken(landed) }} />;
 }
 
-function useIosRowFade() {
-  const { lift } = useLift();
-  return useAnimatedStyle(() => ({ opacity: 1 - rowTaken(lift.value) }));
+function IosKeyboardFade({ style, ...view }: ViewProps) {
+  const { lift, landed } = useLift();
+  const fade = useAnimatedStyle(() => ({ opacity: 1 - rowTaken(lift.value) }));
+  return <Resting {...view} style={[style, fade]} resting={{ opacity: 1 - rowTaken(landed) }} />;
 }
 
-/** The keyboard's height, frame by frame, and zero whenever the keyboard is really down. */
+/** The keyboard's height, frame by frame, and zero whenever the keyboard is really down. `onLand` hears where the iPhone's came to rest. */
 export const useKeyboardHeight = Platform.OS === 'android' ? useAndroidKeyboardHeight : useIosKeyboardHeight;
+
+/** Measured on iOS 27, frame by frame: critically damped, at 22.5 a second. Above the worklet that reads it, as `PIXELS` is. */
+const KEYBOARD_SPRING = { mass: 1, stiffness: 506, damping: 45, overshootClamping: true };
+
+function springTo(height: SharedValue<number>, end: number, onLand?: (end: number) => void) {
+  'worklet';
+  height.value = withSpring(end, KEYBOARD_SPRING, finished => {
+    'worklet';
+    if (finished && onLand) scheduleOnRN(onLand, end);
+  });
+}
 
 /** How tall the iPhone's keyboard last came up. */
 const lastEnd = makeMutable(0);
@@ -133,38 +167,33 @@ const lastEnd = makeMutable(0);
  * closing when the keyboard's view only moves, as when it changes height.
  * With Reduce Motion on, Reanimated goes straight to the end.
  */
-function useIosKeyboardHeight(): SharedValue<number> {
+function useIosKeyboardHeight(onLand?: (end: number) => void): SharedValue<number> {
   const height = useSharedValue(keyboardEndNow());
   const announced = useRef(keyboardEndNow());
   const keyboard = useAnimatedKeyboard();
   // Runs after the announcement of the same movement, if there was one: iOS sent that first.
-  const settle = () => {
-    height.value = withSpring(announced.current, KEYBOARD_SPRING);
-  };
+  const settle = () => springTo(height, announced.current, onLand);
   useAnimatedReaction(() => keyboard.state.value, (state, before) => {
     if (state === before) return;
-    if (state === KEYBOARD_CLOSING) height.value = withSpring(0, KEYBOARD_SPRING);
-    else if (state === KEYBOARD_OPENING && lastEnd.value > 0) height.value = withSpring(lastEnd.value, KEYBOARD_SPRING);
+    if (state === KEYBOARD_CLOSING) springTo(height, 0, onLand);
+    else if (state === KEYBOARD_OPENING && lastEnd.value > 0) springTo(height, lastEnd.value, onLand);
     else return;
     scheduleOnRN(settle);
   });
   useEffect(() => listenKeyboardEnd(end => {
     if (end > 0) lastEnd.value = end;
     announced.current = end;
-    height.value = withSpring(end, KEYBOARD_SPRING);
-  }), [height]);
+    springTo(height, end, onLand);
+  }), [height, onLand]);
   return height;
 }
-
-/** Measured on iOS 27, frame by frame: critically damped, at 22.5 a second. */
-const KEYBOARD_SPRING = { mass: 1, stiffness: 506, damping: 45, overshootClamping: true };
 
 /**
  * Android reports the keyboard's every frame. Reanimated alone keeps the last height when Android takes the
  * keyboard away without animating it (a fold that restarts the screen with the keyboard up, for one), which
  * left the screen lifted over an empty band. React Native's own report of the keyboard settles it (`liftHeight`).
  */
-function useAndroidKeyboardHeight(): SharedValue<number> {
+function useAndroidKeyboardHeight(_onLand?: (end: number) => void): SharedValue<number> {
   const keyboard = useAnimatedKeyboard();
   const reportedHidden = useSharedValue(!Keyboard.isVisible());
   useEffect(() => {
@@ -212,6 +241,6 @@ function AndroidKeyboardList({ children }: { content: SharedValue<number>; child
   return <View style={{ flex: 1, minHeight: 0 }}>{children}</View>;
 }
 
-function useAndroidRowPadding(beside: number, _alone: number) {
-  return { paddingLeft: beside };
+function AndroidKeyboardRow({ beside, alone: _alone, style, ...view }: KeyboardRowProps) {
+  return <View {...view} style={[style, { paddingLeft: beside }]} />;
 }

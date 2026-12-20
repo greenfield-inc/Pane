@@ -1,6 +1,5 @@
 import { use, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
-import Animated from 'react-native-reanimated';
 
 import { useReadOnlyHost, useDaemon } from '@/daemon';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -8,7 +7,7 @@ import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { FloatTop, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, Icon, pressedOpacity, SkeletonSwap, Text, useRowPadding } from '@/ui';
+import { EmptyState, ErrorState, Icon, KeyboardRow, pressedOpacity, SkeletonSwap, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 import { CardSkeleton } from '@/features/home/BoardRows';
 
@@ -34,7 +33,6 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
   const unheld = useUnheldNotify(shared.data);
   const floatTop = use(FloatTop);
   const switchSpace = use(SwitchSpace);
-  const rowPadding = useRowPadding(styles.dock.paddingHorizontal + switchSpace, styles.dock.paddingHorizontal);
   const todos = useSessionTodoScope(sessionId);
   const { profile } = useDaemon();
   const readOnly = useReadOnlyHost();
@@ -119,7 +117,7 @@ export function SessionApprovalsTab({ sessionId }: { sessionId: string }) {
         )}
       </SkeletonSwap>
       </View>
-      {answering ? <Animated.View style={[styles.dock, rowPadding]}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></Animated.View> : null}
+      {answering ? <KeyboardRow beside={styles.dock.paddingHorizontal + switchSpace} alone={styles.dock.paddingHorizontal} style={styles.dock}><AnswerComposer key={`${answering.item.id}/${answering.target.box}`} item={answering.item} target={answering.target} onDone={answering.done} /></KeyboardRow> : null}
     </View>
     </TapGuard>
   );

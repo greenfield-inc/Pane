@@ -4,7 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { File } from 'expo-file-system';
 import { StyleSheet, View, type TextInput } from 'react-native';
-import Animated, { useSharedValue } from 'react-native-reanimated';
+import { useSharedValue } from 'react-native-reanimated';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
 import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, triggerLabels } from '@shared/chatComposerControls';
@@ -20,7 +20,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, failureHaptic, Icon, KeyboardList, LatestButton, SkeletonSwap, Text, useRowPadding } from '@/ui';
+import { EmptyState, ErrorState, failureHaptic, Icon, KeyboardList, KeyboardRow, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
@@ -135,7 +135,6 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const floatTop = use(FloatTop);
   const switchSpace = use(SwitchSpace);
   const [dockHeight, setDockHeight] = useState(0);
-  const rowPadding = useRowPadding(switchSpace, 0);
   const contentHeight = useSharedValue(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
@@ -495,7 +494,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         {/* A recording keeps the box it was started in, and its keys. */}
-        <Animated.View style={[switchSpace > 0 ? { minHeight: FLOAT_SIZE } : null, rowPadding]}>
+        <KeyboardRow beside={switchSpace} alone={0} style={switchSpace > 0 ? { minHeight: FLOAT_SIZE } : null}>
         {voice.phase === 'idle' && !live && offline ? offline : <>
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
@@ -509,7 +508,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>
         </>}
-        </Animated.View>
+        </KeyboardRow>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
