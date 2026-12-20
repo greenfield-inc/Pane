@@ -1,12 +1,12 @@
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, Keyboard, PixelRatio, Platform, useWindowDimensions, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { Easing, useAnimatedKeyboard, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { makeMutable, useAnimatedKeyboard, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withSpring, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnUI } from 'react-native-worklets';
 
 import { keyboardEndNow, listenKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 
-import { bottomGap, coveredHeight, followedHeight, liftHeight, listOverhang, restingGap, rowTaken } from './keyboardLift';
+import { bottomGap, coveredHeight, liftHeight, listOverhang, restingGap, rowTaken } from './keyboardLift';
 
 interface KeyboardAvoiderProps {
   /** False while another part of the window owns the keyboard (the docked Home's search). */
@@ -26,17 +26,19 @@ function useLift() {
   return lift;
 }
 
+// Above the worklet that reads it, which takes its value as the file loads.
+const PIXELS = PixelRatio.get();
+
 /** To a whole pixel: what moves together is then rounded alike, and a list that should keep its size does. */
 function toPixel(value: number): number {
   'worklet';
   return Math.round(value * PIXELS) / PIXELS;
 }
-const PIXELS = PixelRatio.get();
 
 /**
  * A screen that rises and falls with the keyboard, frame by frame on the UI thread, so the keyboard,
- * the box above it and the conversation make one movement. (iOS's `LayoutAnimation` can't: its
- * `keyboard` type runs at an even speed on the new architecture, and it never carries a scroll position.)
+ * the box above it and the conversation make one movement. (With `LayoutAnimation`, recorded on iOS 27, the
+ * box jumped there in one frame and the conversation's scroll came a frame after.)
  *
  * Android draws edge to edge, which Reanimated detects, so it leaves the window's own padding alone.
  * `useAnimatedKeyboard` is deprecated in favour of react-native-keyboard-controller. That native library
@@ -109,22 +111,33 @@ export function useRowFade() {
 /** The keyboard's height, frame by frame, and zero whenever the keyboard is really down. */
 export const useKeyboardHeight = Platform.OS === 'android' ? useAndroidKeyboardHeight : useIosKeyboardHeight;
 
+/** How tall the iPhone's keyboard last came up. */
+const lastEnd = makeMutable(0);
+
+/**
+ * iOS's keyboard goes where it is going on a spring that stops without swinging back. The same spring from
+ * the same moment keeps the screen with it. It starts on the UI thread as the keyboard sets off, since the
+ * app's own JavaScript can be several frames late (a chat just opened, a reply coming in), for the height
+ * the keyboard last had; iOS's announcement then settles where it ends, and is all there is on the unfolded
+ * Duo if its keyboard gives no frames. With Reduce Motion on, Reanimated goes straight to the end.
+ */
 function useIosKeyboardHeight(): SharedValue<number> {
+  const height = useSharedValue(keyboardEndNow());
   const keyboard = useAnimatedKeyboard();
-  const announced = useSharedValue(keyboardEndNow());
-  useEffect(() => listenKeyboardEnd(end => {
-    announced.value = withTiming(end, KEYBOARD_MOTION);
-  }), [announced]);
-  const rested = useSharedValue(0);
-  useAnimatedReaction(() => ({ state: keyboard.state.value, height: keyboard.height.value }), ({ state, height }) => {
-    if (state !== KEYBOARD_OPENING && state !== KEYBOARD_CLOSING) rested.value = height;
+  useAnimatedReaction(() => keyboard.state.value, (state, before) => {
+    if (state === before) return;
+    if (state === KEYBOARD_CLOSING) height.value = withSpring(0, KEYBOARD_SPRING);
+    if (state === KEYBOARD_OPENING && lastEnd.value > 0) height.value = withSpring(lastEnd.value, KEYBOARD_SPRING);
   });
-  const reduceMotion = useReducedMotion();
-  return useDerivedValue(() => (reduceMotion ? announced.value : followedHeight({ frame: keyboard.height.value, rested: rested.value, state: keyboard.state.value, announced: announced.value })));
+  useEffect(() => listenKeyboardEnd(end => {
+    if (end > 0) lastEnd.value = end;
+    height.value = withSpring(end, KEYBOARD_SPRING);
+  }), [height]);
+  return height;
 }
 
-/** Close to the keyboard's own curve on iOS. With Reduce Motion on, Reanimated goes straight to the end. */
-const KEYBOARD_MOTION = { duration: 380, easing: Easing.bezier(0.38, 0.7, 0.125, 1) };
+/** Measured on iOS 27, frame by frame: critically damped, at 22.5 a second. */
+const KEYBOARD_SPRING = { mass: 1, stiffness: 506, damping: 45, overshootClamping: true };
 
 /**
  * Reanimated

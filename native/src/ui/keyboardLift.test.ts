@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { bottomGap, coveredHeight, followedHeight, KEYBOARD_GAP, keyboardCover, liftHeight, listOverhang, rowTaken } from './keyboardLift';
+import { bottomGap, coveredHeight, KEYBOARD_GAP, keyboardCover, liftHeight, listOverhang, rowTaken } from './keyboardLift';
 
 describe('the gap under a screen\'s text box while the keyboard moves', () => {
   it('is the bottom safe area with the keyboard away', () => {
@@ -77,26 +77,6 @@ describe('keyboardCover', () => {
 
   it('reads a keyboard that is up with no frame as up', () => {
     expect(keyboardCover(undefined, 874)).toBe(1);
-  });
-});
-
-describe('an iPhone keyboard\'s height while it moves', () => {
-  const OPENING = 1;
-  const OPEN = 2;
-  const CLOSING = 3;
-
-  it('is the keyboard\'s own frames, not the slightly later announced move', () => {
-    expect(followedHeight({ frame: 210, rested: 0, state: OPENING, announced: 150 })).toBe(210);
-    expect(followedHeight({ frame: 120, rested: 336, state: CLOSING, announced: 170 })).toBe(120);
-  });
-
-  it('is the announced move when the keyboard gives no frames, as the Duo\'s split keyboard has', () => {
-    expect(followedHeight({ frame: 0, rested: 0, state: OPENING, announced: 150 })).toBe(150);
-    expect(followedHeight({ frame: 0, rested: 0, state: CLOSING, announced: 150 })).toBe(150);
-  });
-
-  it('is the settled height once it rests, whatever the last frame said', () => {
-    expect(followedHeight({ frame: 80, rested: 80, state: OPEN, announced: 336 })).toBe(336);
   });
 });
 

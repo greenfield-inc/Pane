@@ -44,16 +44,6 @@ export function liftHeight({ height, state, reportedHidden }: { height: number; 
   return Math.max(0, height);
 }
 
-/**
- * An iPhone keyboard's height while it moves. Its own frames (`frame`) carry the screen in step with it.
- * Where they don't come (the unfolded iPhone Duo's split keyboard has read 0 throughout), and once it rests,
- * it is the height iOS announced (`announced`, eased there). `rested` is what `frame` read before this move.
- */
-export function followedHeight({ frame, rested, state, announced }: { frame: number; rested: number; state: number; announced: number }): number {
-  'worklet';
-  return (state === OPENING || state === CLOSING) && frame !== rested ? frame : announced;
-}
-
 /** How much shorter the keyboard makes a screen above its `BottomGap`, which gives up part of its `resting` height (null: the screen has none). */
 export function coveredHeight(lift: number, resting: number | null): number {
   'worklet';
