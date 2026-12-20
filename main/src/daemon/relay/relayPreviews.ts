@@ -86,34 +86,45 @@ export class RelayPreviews {
     if (!name || name.kind === 'server') return forbidden;
     this.prune();
     const url = new URL(request.url ?? '/', `https://${host}`);
-    const path = `${url.pathname}${url.search}`;
     const ticket = url.searchParams.get(TICKET_PARAM);
     // Deleting re-encodes the whole query, so only an address that carries a ticket is rewritten.
     if (ticket !== null) url.searchParams.delete(TICKET_PARAM);
-    const stripped = `${url.pathname}${url.search}`;
+    const path = `${url.pathname}${url.search}`;
+    // A redirect stays on this name: `//evil.example/` would send the browser to another site.
+    const here = `/${path.replace(/^\/+/u, '')}`;
+    // Until the domain is on the Public Suffix List, a sibling name can set a parent-domain cookie of
+    // the same name, which the browser may send first; any matching value counts.
+    const cookies = readCookies(singleHeader(request.headers.cookie), COOKIE);
+    const presented = cookies.map(sha256);
+    const found = this.sessions.find((candidate) => candidate.host === host && presented.some((hash) => timingSafeEqual(candidate.hash, hash)));
+    const session = found && this.options.clientActive(found.clientId) ? found : null;
     if (ticket) {
-      const presented = sha256(ticket);
-      const index = this.tickets.findIndex((candidate) => candidate.host === host && timingSafeEqual(candidate.hash, presented));
-      const used = index === -1 ? null : this.tickets.splice(index, 1)[0];
+      const offered = sha256(ticket);
+      const at = this.tickets.findIndex((candidate) => candidate.host === host && timingSafeEqual(candidate.hash, offered));
+      const used = at === -1 ? null : this.tickets.splice(at, 1)[0];
       if (used && this.options.clientActive(used.clientId)) {
-        const session = randomBytes(24).toString('base64url');
-        if (this.sessions.length >= MAX_SESSIONS) this.sessions.shift();
-        this.sessions.push({ hash: sha256(session), host, clientId: used.clientId, expiresAt: this.now() + SESSION_TTL_MS });
+        const expiresAt = this.now() + SESSION_TTL_MS;
+        let value: string;
+        if (session && session.clientId === used.clientId) {
+          // The same browser redeemed again (the in-app viewer reloading): extend its session rather than add one.
+          session.expiresAt = expiresAt;
+          value = cookies[presented.findIndex((hash) => timingSafeEqual(session.hash, hash))];
+        } else {
+          value = randomBytes(24).toString('base64url');
+          if (this.sessions.length >= MAX_SESSIONS) this.sessions.shift();
+          this.sessions.push({ hash: sha256(value), host, clientId: used.clientId, expiresAt });
+        }
         return {
           kind: 'redirect',
-          location: stripped,
+          location: here,
           // SameSite=None: the browser app shows previews in an iframe on its own origin, a third-party context.
-          setCookie: `${COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=${SESSION_TTL_MS / 1000}`,
+          setCookie: `${COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=None; Max-Age=${SESSION_TTL_MS / 1000}`,
         };
       }
     }
-    // Until the domain is on the Public Suffix List, a sibling name can set a parent-domain cookie of
-    // the same name, which the browser may send first; any matching value counts.
-    const presented = readCookies(singleHeader(request.headers.cookie), COOKIE).map(sha256);
-    const session = this.sessions.find((candidate) => candidate.host === host && presented.some((hash) => timingSafeEqual(candidate.hash, hash)));
-    if (!session || !this.options.clientActive(session.clientId)) return NO_ACCESS;
+    if (!session) return NO_ACCESS;
     // A spent ticket with a valid cookie (a reload of the first address): drop the ticket from the address.
-    if (ticket !== null) return { kind: 'redirect', location: stripped };
+    if (ticket !== null) return { kind: 'redirect', location: here };
     if (name.kind === 'files') return { kind: 'files', path };
     if (!this.options.isForwardedPort(name.port)) return { kind: 'refused', status: 404, body: 'Not found' };
     return { kind: 'port', port: name.port, path, forwardedHost };

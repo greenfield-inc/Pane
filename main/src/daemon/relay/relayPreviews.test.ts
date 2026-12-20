@@ -130,6 +130,49 @@ describe('previews under the computer’s names', () => {
     expect((await get(proxyPort, address.hostname, '/app?tab=two', cookie)).body).toBe('vite /app?tab=two');
   });
 
+  it('keeps both redirects on the preview name, whatever the path', async () => {
+    const { previews, proxyPort, devPort } = await setup();
+    const address = new URL(previews.address({ port: devPort }, 'phone-1'));
+    const ticket = address.searchParams.get('pane-ticket');
+    // `//a//evil.example/p` parses as host `a`, path `//evil.example/p`: a protocol-relative URL if sent back as is.
+    const first = await get(proxyPort, address.hostname, `//a//evil.example/p?pane-ticket=${ticket}`);
+    expect(first.headers.location).toBe('/evil.example/p');
+    const cookie = String(first.headers['set-cookie']).split(';')[0];
+
+    const spent = await get(proxyPort, address.hostname, `//a//evil.example/p?pane-ticket=${ticket}`, cookie);
+    expect(spent.status).toBe(302);
+    expect(spent.headers.location).toBe('/evil.example/p');
+  });
+
+  it('extends the session a browser already holds when it redeems another ticket, rather than adding one', async () => {
+    const { previews, proxyPort, devPort, clock } = await setup();
+    const first = new URL(previews.address({ port: devPort }, 'phone-1'));
+    const cookie = await redeem(proxyPort, first);
+
+    clock.now += 70 * HOUR;
+    const second = new URL(previews.address({ port: devPort }, 'phone-1'));
+    const again = await get(proxyPort, second.hostname, `${second.pathname}${second.search}`, cookie);
+    expect(String(again.headers['set-cookie']).split(';')[0]).toBe(cookie);
+
+    clock.now += 70 * HOUR;
+    expect((await get(proxyPort, first.hostname, '/', cookie)).status).toBe(200);
+  });
+
+  it('refuses a removed phone’s cookie on a spent ticket without redirecting, and redirects a spent files address', async () => {
+    const { previews, proxyPort, devPort, active } = await setup();
+    const files = new URL(previews.address({ files: '/file/x/index.html' }, 'phone-1'));
+    const filesCookie = await redeem(proxyPort, files);
+    const spentFiles = await get(proxyPort, files.hostname, `${files.pathname}${files.search}`, filesCookie);
+    expect(spentFiles).toMatchObject({ status: 302, headers: { location: '/file/x/index.html' } });
+
+    const address = new URL(previews.address({ port: devPort }, 'phone-1'));
+    const cookie = await redeem(proxyPort, address);
+    active.delete('phone-1');
+    const refused = await get(proxyPort, address.hostname, `${address.pathname}${address.search}`, cookie);
+    expect(refused.status).toBe(403);
+    expect(refused.headers.location).toBeUndefined();
+  });
+
   it('refuses a spent ticket without a cookie for that name', async () => {
     const { previews, proxyPort, devPort } = await setup();
     const files = new URL(previews.address({ files: '/file/x/index.html' }, 'phone-1'));

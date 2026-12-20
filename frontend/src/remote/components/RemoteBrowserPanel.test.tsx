@@ -41,6 +41,7 @@ it('copies a fresh one-time link, not the one the frame already used', async () 
   const items: Array<Record<string, Promise<Blob>>> = [];
   vi.stubGlobal('ClipboardItem', class { constructor(data: Record<string, Promise<Blob>>) { items.push(data); } });
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: vi.fn(async () => undefined), writeText: vi.fn() } });
+  vi.stubGlobal('isSecureContext', true);
   const onRelayAddress = await mountOnRelay();
   expect(document.querySelector('iframe')?.getAttribute('src')).toBe('https://p5173.abc.runpane.net/checkout?pane-ticket=T1&step=2');
 

@@ -8,6 +8,7 @@ import { cn } from '../../utils/cn';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../../components/ui/Skeleton';
 import { phonePage, relayPreview, relayPreviewSrc, type PhonePage, type RelayPreview } from '../../../../shared/utils/phonePage';
 import { isNativeMobile, openNativeExternalUrl } from '../runtime/nativeMobile';
+import { copyLoading, copyText } from '../../utils/copyText';
 
 interface RemoteBrowserPanelProps {
   panel: ToolPanel;
@@ -129,11 +130,7 @@ export function RemoteBrowserPanel({ panel, ports, onRefreshPorts, onNavigate, o
   const copy = () => {
     if (!src) return;
     const link = relayHandOff();
-    // The tap's permission to write runs out while the address is on its way, so a relay link is
-    // written as a clipboard item whose text is still pending.
-    const written = link
-      ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': link.then(text => new Blob([text], { type: 'text/plain' })) })])
-      : navigator.clipboard.writeText(src);
+    const written = link ? copyLoading(link) : copyText(src);
     written.then(() => setCopied(link ? 'Copied. Works once, for the next hour.' : 'Copy URL'), () => onError('Could not copy the address.'));
   };
 
