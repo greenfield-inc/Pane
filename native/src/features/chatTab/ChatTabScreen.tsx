@@ -55,6 +55,7 @@ import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
 import { useTakeShare } from '../receive/useTakeShare';
 import { onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
 import { chatDrafts } from './chatDraftFiles';
+import { keyboardFollow } from './keyboardFollow';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
 
@@ -370,6 +371,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** Scrolled up, out of reach of the newest message: Latest shows. */
   const [away, setAway] = useState(false);
   const toLatest = () => void list.current?.scrollToEnd({ animated: true });
+  const [follow] = useState(() => keyboardFollow(() => list.current));
+  useEffect(() => follow.listen(), [follow]);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     if (!live) return;
@@ -467,7 +470,11 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
-            onContentSizeChange={(_width, height) => { contentHeight.value = height; }}
+            onContentSizeChange={(_width, height) => {
+              contentHeight.value = height;
+              follow.grew();
+            }}
+            onScrollBeginDrag={follow.dragStart} onScrollEndDrag={follow.dragEnd}
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
             // Pull down at the top to read the conversation from the computer again.
             refreshing={refreshing} onRefresh={refresh}
