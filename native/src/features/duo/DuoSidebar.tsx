@@ -14,6 +14,7 @@ import { filterSessions, homeSessions, type SessionRow } from '@/features/home/h
 import { WorkingRing } from '@/features/home/SessionRows';
 import { initials } from '@/features/layout/railRecent';
 import { screenId, useOpenFromHome, useWideLayout } from '@/features/layout/wideLayout';
+import type { SidebarSection } from '@/features/panes/paneList';
 import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { useTheme, withAlpha } from '@/theme';
@@ -23,7 +24,8 @@ import { duoExit, useDuo } from './duoStore';
 import { sideShown, stay, toggleSide } from './duoSteps';
 import { DUO_SIDE } from './duoLayout';
 
-type Item = { kind: 'head'; key: string; section: 'pinned' | 'sessions'; title: string; count: number; open: boolean; chevron: boolean } | { kind: 'row'; key: string; row: SessionRow };
+type Section = Extract<SidebarSection, 'pinned' | 'sessions'>;
+type Item = { kind: 'head'; key: string; section: Section; title: string; count: number; open: boolean; chevron: boolean; searching: boolean } | { kind: 'row'; key: string; row: SessionRow };
 
 /**
  * The sidebar of the unfolded iPhone Duo on its side: the desktop's Session rows at phone size,
@@ -60,13 +62,15 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const currentKey = here.profile.id;
 
   // A search that matches nothing says so, as Home's does.
-  const noMatches = rows.length === 0 && query.trim() !== '';
+  const searching = query.trim() !== '';
+  const noMatches = rows.length === 0 && searching;
   // Shared with the Panes screen's sections; a header shows its chevron once tapped, or while collapsed.
+  // A search opens every section, as the Panes screen's does, so a match never hides under a header.
   const expanded = useSidebarSections(state => state.expanded);
   const touched = useSidebarSections(state => state.touched);
-  const section = (id: 'pinned' | 'sessions', title: string, list: SessionRow[]): Item[] => [
-    { kind: 'head', key: `h-${id}`, section: id, title, count: list.length, open: expanded[id], chevron: !expanded[id] || touched.includes(id) },
-    ...(expanded[id] ? list.map(row => ({ kind: 'row' as const, key: row.key, row })) : []),
+  const section = (id: Section, title: string, list: SessionRow[]): Item[] => [
+    { kind: 'head', key: `h-${id}`, section: id, title, count: list.length, open: expanded[id] || searching, chevron: !searching && (!expanded[id] || touched.includes(id)), searching },
+    ...(expanded[id] || searching ? list.map(row => ({ kind: 'row' as const, key: row.key, row })) : []),
   ];
   const pinned = rows.filter(row => row.session.isPinned);
   const items: Item[] = noMatches ? [] : [
@@ -139,13 +143,15 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
 
 /**
  * A section's header: a tap collapses or opens it. A collapsed one says how many Sessions it holds,
- * and says "collapsed" itself: iOS reports `expanded: false` as no state at all.
+ * and says "collapsed" itself: iOS reports `expanded: false` as no state at all. During a search
+ * every section is open and the header is plain text, so a tap can't fold what the search shows.
  */
 function SectionHead({ item }: { item: Extract<Item, { kind: 'head' }> }) {
   const { colors } = useTheme();
   return (
-    <Pressable testID={`duo-section-${item.section}`} accessibilityRole="button" accessibilityLabel={item.open ? item.title : `${item.title}, collapsed, ${item.count}`}
-      accessibilityState={{ expanded: item.open }} onPress={() => useSidebarSections.getState().toggle(item.section)}
+    <Pressable testID={`duo-section-${item.section}`} disabled={item.searching} accessibilityRole={item.searching ? 'header' : 'button'}
+      accessibilityLabel={item.open ? item.title : `${item.title}, collapsed${item.count > 0 ? `, ${item.count}` : ''}`}
+      accessibilityState={item.searching ? undefined : { expanded: item.open }} onPress={() => useSidebarSections.getState().toggle(item.section)}
       style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
       <Text variant="caption" tone="muted" numberOfLines={1} style={styles.headTitle}>{item.title.toUpperCase()}</Text>
       {!item.open && item.count > 0 ? <Text variant="caption" tone="muted" style={styles.headCount}>{item.count}</Text> : null}
