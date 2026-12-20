@@ -40,13 +40,6 @@ describe('ConfigManager appearance persistence', () => {
     await fresh.initialize();
     expect(fresh.getConfig().keymapNotice).toBe('seen');
 
-    // The runpane CLI writes its install id before Pane's first launch: still a fresh install.
-    await fs.writeFile(configPath, JSON.stringify({ analytics: { installId: 'cli-made' } }));
-    const cliFirst = new ConfigManager();
-    await cliFirst.initialize();
-    expect(cliFirst.getConfig().keymapNotice).toBe('seen');
-    expect(JSON.parse(await fs.readFile(configPath, 'utf8')).analytics.installId).toBe('cli-made');
-
     await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionCreationPreferences: { sessionCount: 1 } }));
     const upgraded = new ConfigManager();
     await upgraded.initialize();
@@ -77,20 +70,27 @@ describe('ConfigManager appearance persistence', () => {
     expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ theme: 'dark', todosEnabled: true });
   });
 
-  it('keeps Profiles off for a fresh install, an older config, and one the removed Profiles engine turned on (T-63)', async () => {
-    const fresh = new ConfigManager();
-    await fresh.initialize();
-    expect(fresh.getConfig().sessionProfilesEnabled).toBe(false);
-    expect(profilesEnabled(fresh.getConfig())).toBe(false);
+  it.each([
+    ['a fresh install', undefined],
+    ['a config without the key, where the removed Profiles engine was on', { theme: 'folio', profilesEnabled: true }],
+    ['a config with Profiles off', { theme: 'folio', sessionProfilesEnabled: false, chatTabsEnabled: false }],
+  ])('turns Profiles on once for %s, and a later off sticks (D-718)', async (_name, saved) => {
+    if (saved) await fs.writeFile(configPath, JSON.stringify(saved));
+    const first = new ConfigManager();
+    await first.initialize();
+    expect(profilesEnabled(first.getConfig())).toBe(true);
+    expect(first.getConfig().chatTabsEnabled).toBe(!saved);
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8'))).toMatchObject({ sessionProfilesEnabled: true, profilesTurnedOnOnce: true });
 
-    // #1687 left the old engine's switch saved; it must not turn the new Profiles on.
-    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', profilesEnabled: true }));
-    const existing = new ConfigManager();
-    await existing.initialize();
-    expect(profilesEnabled(existing.getConfig())).toBe(false);
+    await first.updateConfig({ sessionProfilesEnabled: false });
+    const restarted = new ConfigManager();
+    await restarted.initialize();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
 
-    await existing.updateConfig({ sessionProfilesEnabled: true });
-    expect(profilesEnabled(existing.getConfig())).toBe(true);
+    // An old copy of the file put back while Pane runs doesn't turn it on again.
+    await fs.writeFile(configPath, JSON.stringify({ theme: 'folio', sessionProfilesEnabled: false }));
+    await restarted.reloadFromDisk();
+    expect(profilesEnabled(restarted.getConfig())).toBe(false);
   });
 
   it('keeps Profiles off when config.json says on but cannot be read at launch (T-63 flag-off audit)', async () => {
@@ -128,6 +128,51 @@ describe('ConfigManager appearance persistence', () => {
     const optedIn = new ConfigManager();
     await optedIn.initialize();
     expect(optedIn.getConfig().chatTabsEnabled).toBe(true);
+  });
+
+  // Both CLIs write their install id before Pane's first start, and these are the bytes each writes.
+  const cliInstallId = 'install_11111111-1111-4111-8111-111111111111';
+  it.each([
+    ['npm', `${JSON.stringify({ analytics: { installId: cliInstallId } }, null, 2)}\n`],
+    ['Python', `{\n  "analytics": {\n    "installId": "${cliInstallId}"\n  }\n}\n`],
+  ])('gives an install made with the %s runpane CLI every fresh-install default, and keeps them', async (_cli, written) => {
+    const direct = new ConfigManager();
+    await direct.initialize();
+    const { machineId: _direct, analytics, ...freshDefaults } = JSON.parse(await fs.readFile(configPath, 'utf8'));
+
+    await fs.writeFile(configPath, written);
+    const first = new ConfigManager();
+    await first.initialize();
+    const { machineId, ...saved } = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    expect(saved).toEqual({ ...freshDefaults, analytics: { ...analytics, installId: cliInstallId } });
+    expect(saved.chatTabsEnabled).toBe(true);
+
+    const second = new ConfigManager();
+    await second.initialize();
+    expect(second.getConfig()).toMatchObject({ ...saved, machineId });
+    await second.updateConfig({ chatTabsEnabled: false });
+    const third = new ConfigManager();
+    await third.initialize();
+    expect(third.getConfig()).toMatchObject({ chatTabsEnabled: false, analytics: { installId: cliInstallId } });
+  });
+
+  it.each([
+    ['an older config with an install id', { theme: 'folio', analytics: { installId: cliInstallId } }],
+    ['a config whose analytics Pane saved', { analytics: { enabled: true, installId: cliInstallId } }],
+  ])('leaves chat tabs off for %s', async (_name, saved) => {
+    await fs.writeFile(configPath, JSON.stringify(saved));
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig()).toMatchObject({ chatTabsEnabled: false, analytics: { installId: cliInstallId } });
+  });
+
+  it("leaves a damaged copy of the CLI's config for the person to recover", async () => {
+    const damaged = `{ "analytics": { "installId": "${cliInstallId}"`;
+    await fs.writeFile(configPath, damaged);
+    const manager = new ConfigManager();
+    await manager.initialize();
+    expect(manager.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(await fs.readFile(configPath, 'utf8')).toBe(damaged);
   });
 
   it('keeps keyboard overrides, drops an empty map, and keeps unknown ids for a downgrade', async () => {

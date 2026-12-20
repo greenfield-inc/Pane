@@ -220,6 +220,15 @@ describe('readSetupFile', () => {
 
     expect(file.sections).toEqual({ preferences: { notesEnabled: true } });
   });
+
+  it('ignores the Profiles switch in an older Pane\'s file, so importing never undoes the choice here (D-718)', () => {
+    const file = readSetupFile(JSON.stringify({
+      ...setupFile({}),
+      sections: { preferences: { notesEnabled: true, sessionProfilesEnabled: true } },
+    }), 'pane-setup.json');
+
+    expect(file.sections).toEqual({ preferences: { notesEnabled: true } });
+  });
 });
 
 describe('previewSetupImport', () => {

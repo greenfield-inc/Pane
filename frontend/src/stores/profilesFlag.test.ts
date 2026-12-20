@@ -3,7 +3,7 @@ import type { AppConfig } from '../../../shared/types/config';
 import { SETTINGS_CATEGORIES, matchSettingsCategories } from '../components/settings/catalog';
 import { isProfilesEnabled } from './configStore';
 
-/** Profiles behind one switch, off by default (T-63). */
+/** Profiles behind one switch (T-63). */
 
 describe('the Profiles switch', () => {
   it('is off unless the settings turn it on', () => {

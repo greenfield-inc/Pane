@@ -518,6 +518,14 @@ export class ChatTabManager {
     this.relaunchWhenFree(panelId);
   }
 
+  /**
+   * Saves the Session's own folder on its lead's chat. A chat that came from a terminal (Switch to chat)
+   * has none, and without it a profile's instructions, MCP servers and transcripts have nowhere to go.
+   */
+  setSessionFolder(panelId: string, folder: string): void {
+    this.update(panelId, current => ({ ...current, sessionFolder: folder }));
+  }
+
   /** The agent is in a reply (or a message is about to start one): a switch to another agent waits for it to end. */
   replying(panelId: string): boolean {
     const tab = this.tabs.get(panelId);

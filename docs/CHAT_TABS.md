@@ -9,7 +9,7 @@ there is no move back into a terminal. A terminal agent tab can move the other
 way with **Switch to chat** (below). The *In a terminal* entries of the + menu
 open terminal agent tabs, as before.
 
-A fresh install starts with chat tabs on. An existing install keeps the setting
+A fresh install, including one made with `runpane install`, starts with chat tabs on. An existing install keeps the setting
 it had, so one that never turned them on stays off until you switch
 **Settings → AI & Agents → Chat tabs**. While they are off, the + menu has no chat
 entries and new Sessions open their orchestrator in a terminal. Open chat tabs keep working.
@@ -757,8 +757,10 @@ CONFIGURATION.md, *ACP sessions*.
 ### Profiles switch
 
 Settings › Advanced › Experimental › *Profiles* (`sessionProfilesEnabled` in
-`<PANE_DIR>/config.json`, off by default, T-63) decides which `agent-farm` runs
-and who decides telemetry. Main reads it only through
+`<PANE_DIR>/config.json`, T-63) decides which `agent-farm` runs and who decides
+telemetry. The first start turns it on once for every install, new or existing
+(D-718), and saves `profilesTurnedOnOnce` in the same write, so turning it off
+after that sticks. Setup files don't carry it. Main reads it only through
 `main/src/services/agentFarm/profilesFeature.ts` (`profilesEnabled`,
 `profilesOn`), and the renderer through `isProfilesEnabled` in
 `frontend/src/stores/configStore.ts`; later Profiles work gates itself with the
