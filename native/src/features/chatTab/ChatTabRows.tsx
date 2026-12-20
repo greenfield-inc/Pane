@@ -332,9 +332,9 @@ const styles = StyleSheet.create({
   // Room for Copy at the end of the longest line, and for its whole touch target on a one-line block.
   codeContent: { paddingRight: 44, minHeight: 44 },
   codeCopy: { position: 'absolute', top: 0, right: 0, borderBottomLeftRadius: 8 },
-  // The top margin makes up for the first row's.
-  thumbnails: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', maxWidth: '100%', columnGap: THUMBNAIL_GAP, marginTop: -THUMBNAIL_GAP },
-  thumbnail: { flexGrow: 1, flexBasis: THUMBNAIL, aspectRatio: 1, marginTop: THUMBNAIL_GAP },
+  // The bottom margin makes up for the last row's.
+  thumbnails: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', maxWidth: '100%', columnGap: THUMBNAIL_GAP, marginBottom: -THUMBNAIL_GAP },
+  thumbnail: { flexGrow: 1, flexBasis: THUMBNAIL, aspectRatio: 1, marginBottom: THUMBNAIL_GAP },
   place: { flexGrow: 1, flexBasis: THUMBNAIL },
   picture: { width: '100%', height: '100%', borderRadius: 10 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
