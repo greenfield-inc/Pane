@@ -384,6 +384,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     return () => back.remove();
   }, [backShrinks, setExpanded]);
   const terminalActive = focusedPanel !== null && tabView(focusedPanel) === 'terminal' && !pausedMarkOf(focusedPanel);
+  // A page in either column of a split counts: the first drag on it lands before it takes the focus.
+  const pageActive = (twoColumns ? [panel, right] : [focusedPanel]).some(tab => tab && tabView(tab) === 'browser');
   const chatId = focusedPanel !== null && tabView(focusedPanel) === 'chat' ? focusedPanel.id : undefined;
   const onCopyReply = chatId ? () => void copyLastReply(chatTabViewerFor(profile.id, chatId, client)) : undefined;
   const title = session ? session.session.name || 'Untitled' : pane.data?.name ?? '';
@@ -619,8 +621,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
       // The page and its wash: the header and the tabs sit on it, the terminal is a solid block. A Session on a phone is one flat page.
       style={[styles.fill, phoneSession ? { backgroundColor: theme.chat.background } : ownOnly ? { backgroundColor: theme.colors.background } : pageStyle(theme.colors, true), sidebar]}
     >
-      {/* A terminal drawn at another screen's size pans sideways, so swipe-back there starts from the left edge only. */}
-      <Stack.Screen options={{ fullScreenGestureEnabled: !(terminalPans && terminalActive) }} />
+      {/* A web page and a terminal drawn at another screen's size take sideways drags, so swipe-back there starts from the left edge only. */}
+      <Stack.Screen options={{ fullScreenGestureEnabled: !((terminalPans && terminalActive) || pageActive) }} />
       {duo && !phoneSession ? (
         <View
           onLayout={({ nativeEvent: { layout } }) => setBarHeight(layout.height)}
