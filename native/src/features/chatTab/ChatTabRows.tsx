@@ -1,14 +1,16 @@
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import * as Clipboard from 'expo-clipboard';
-import { ActivityIndicator, Image, Pressable, StyleSheet, View, type TextStyle, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, View, type AccessibilityActionEvent, type TextStyle, type ViewStyle } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
 import { referenceSegments } from '@shared/composerMentions';
 import { deviceMarkerOf } from '@shared/deviceMarker';
 import type { PlanEntry, StepGroup, WorkerNote } from '@shared/chatTabPresentation';
 import { describeChatContent } from '@shared/agentChatPresentation';
-import { imageOf, planEntryKeys } from '@shared/chatTabPresentation';
+import { pictureBox, picturesOf, sentParts, type ChatPicture } from '@shared/chatPictures';
+import { planEntryKeys } from '@shared/chatTabPresentation';
 import { userMarkdown } from '@shared/chatTabMarkdown';
+import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { NotifyItem } from '@shared/types/notify';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
@@ -36,6 +38,8 @@ export interface ChatRowActions {
   offline?: boolean;
   /** Opens a file a sent message names. */
   onOpenFile?: (path: string) => void;
+  /** Opens one of a message's pictures full screen, the others a swipe away. */
+  onOpenPicture: (pictures: readonly ChatPicture[], at: number) => void;
   /** Opens a message's text to select part of it. */
   onSelectText: (text: string) => void;
   /** Draws a `block` row (a fenced block in a language the screen registered). */
@@ -105,11 +109,14 @@ function CopyAction({ label, text, testID }: { label: string; text: string; test
 }
 
 /**
- * The person's message. A tap shows when it was sent for a moment (D-202); a long press opens Copy
- * and Select text (`messageMenu`), when it has any.
+ * The person's message. A tap shows when it was sent for a moment (D-202), or opens the picture it is on;
+ * a long press opens Copy and Select text (`messageMenu`), when it has any.
  */
-function UserBubble({ children, at, text, sending, actions }: { children: ReactNode; at?: string; text: string; sending?: boolean; actions: ChatRowActions }) {
+function UserBubble({ message, at, sending, actions }: { message: AgentChatMessage; at?: string; sending?: boolean; actions: ChatRowActions }) {
   const theme = useTheme();
+  const parts = sentParts(message);
+  const pictures = picturesOf(parts);
+  const text = userMarkdown({ id: message.id, user: message, items: [], running: false });
   const menu = text ? messageMenu(text, actions.onSelectText) : undefined;
   const [shown, setShown] = useState(false);
   const [finger] = useState(fingerMoved);
@@ -118,10 +125,38 @@ function UserBubble({ children, at, text, sending, actions }: { children: ReactN
     const timer = setTimeout(() => setShown(false), 3000);
     return () => clearTimeout(timer);
   }, [shown]);
-  return <Pressable testID={sending ? 'chat-sending-message' : 'chat-user-message'} accessibilityValue={sending ? { text: 'Sending' } : undefined} accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu} onPress={at ? () => { if (!finger.moved()) setShown(!shown); } : undefined} {...finger.touch} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...menu?.accessibility} style={styles.userRow}>
-    <View style={[styles.user, { backgroundColor: theme.colors.skeleton, opacity: sending ? 0.6 : 1 }]}>{children}</View>
+  const open = (picture: ChatPicture) => { if (!finger.moved()) actions.onOpenPicture(pictures, pictures.indexOf(picture)); };
+  // A screen reader takes the bubble as one element, so its pictures open from its actions.
+  const accessibility = pictures.length === 0 ? menu?.accessibility : {
+    accessibilityActions: [{ name: 'pictures', label: pictures.length > 1 ? 'Open pictures' : 'Open picture' }, ...menu?.accessibility.accessibilityActions ?? []],
+    onAccessibilityAction: (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === 'pictures') actions.onOpenPicture(pictures, 0);
+      else menu?.accessibility.onAccessibilityAction(event);
+    },
+  };
+  return <Pressable testID={sending ? 'chat-sending-message' : 'chat-user-message'} accessibilityValue={sending ? { text: 'Sending' } : undefined} accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu && pictures.length === 0} onPress={at ? () => { if (!finger.moved()) setShown(!shown); } : undefined} {...finger.touch} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...accessibility} style={styles.userRow}>
+    <View style={[styles.user, { backgroundColor: theme.colors.skeleton, opacity: sending ? 0.6 : 1 }]}>{parts.map((part, index) => 'text' in part
+      ? <UserText key={index} text={part.text} actions={actions} />
+      : <UserPictures key={index} pictures={part.pictures} onOpen={open} onLongPress={menu?.onLongPress} />)}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}
   </Pressable>;
+}
+
+/** One picture whole; several as equal squares in rows that fill the bubble, with no measuring. */
+function UserPictures({ pictures, onOpen, onLongPress }: { pictures: readonly ChatPicture[]; onOpen: (picture: ChatPicture) => void; onLongPress?: () => void }) {
+  const { chat } = useTheme();
+  const count = pictures.length;
+  const box = count === 1 ? pictureBox(pictures[0], LARGEST_PICTURE) : undefined;
+  const drawn = pictures.map((picture, index) => <Pressable key={index} testID={`chat-picture-${index}`} cancelable={false} onPress={() => onOpen(picture)} onLongPress={onLongPress}
+    style={({ pressed }) => [box ? { width: box.width, maxWidth: '100%', aspectRatio: box.width / box.height } : styles.thumbnail, { opacity: pressedOpacity(pressed) }]}>
+    <Image accessibilityLabel={count === 1 ? 'Attached image' : `Attached image ${index + 1} of ${count}`} source={{ uri: picture.src }} style={[styles.picture, { resizeMode: box ? 'contain' : 'cover', backgroundColor: chat.muted }]} />
+  </Pressable>);
+  if (box) return drawn[0];
+  return <View style={[styles.thumbnails, { width: thumbnailsWidth(count) }]}>
+    {drawn}
+    {/* Empty places, so the last row's pictures stay the others' size; a row of only these has no height. */}
+    {Array.from({ length: Math.min(count, MOST_PER_ROW) - 1 }, (_, index) => <View key={`place-${index}`} style={styles.place} />)}
+  </View>;
 }
 
 /** Pane's own line about an approval, as the desktop draws it: one quiet line, its text as typed. */
@@ -218,11 +253,7 @@ export const ChatRowView = memo(function ChatRowView({ row, actions }: { row: Ch
   const theme = useTheme();
   switch (row.kind) {
     case 'user': {
-      return <UserBubble at={row.at} sending={row.sending} text={userMarkdown({ id: row.key, user: row.message, items: [], running: false })} actions={actions}>{row.message.parts.map((part, index) => {
-          if (part.type === 'text') return <UserText key={index} text={part.text} actions={actions} />;
-          const picture = part.type === 'content' ? imageOf(part.content) : undefined;
-          return picture ? <Image key={index} accessibilityLabel="Attached image" source={{ uri: `data:${picture.mimeType};base64,${picture.data}` }} style={styles.image} /> : null;
-        })}</UserBubble>;
+      return <UserBubble message={row.message} at={row.at} sending={row.sending} actions={actions} />;
     }
     case 'pane': return <PaneLine text={row.text} actions={actions} />;
     case 'text': return <Markdown text={row.text} copy={row.copy} actions={actions} />;
@@ -277,6 +308,20 @@ export const CHAT_LIST = { side: 18, top: 14, gap: 13 } as const;
 /** A fold's line is as tall as its text; with the gaps around it a thumb still has 44 pt. */
 const FOLD_SLOP = CHAT_LIST.gap;
 
+const LARGEST_PICTURE = { width: 220, height: 220 };
+/** Three thumbnails fit the bubble of a 360 pt phone. */
+const THUMBNAIL = 76;
+const THUMBNAIL_GAP = 4;
+/** What a thumbnail grows to when one row holds them all. */
+const THUMBNAIL_ROOMY = 116;
+/** The widest bubble, a tablet's, holds no more. */
+const MOST_PER_ROW = 12;
+
+/** The width `count` thumbnails would take in one row, short of room for one more: a narrower bubble wraps them. */
+function thumbnailsWidth(count: number): number {
+  return Math.min(count * THUMBNAIL_ROOMY, (count + 1) * THUMBNAIL) + (count - 1) * THUMBNAIL_GAP;
+}
+
 const styles = StyleSheet.create({
   userRow: { alignSelf: 'flex-end', alignItems: 'flex-end', maxWidth: '84%', gap: 2 },
   user: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9, gap: 6 },
@@ -287,6 +332,11 @@ const styles = StyleSheet.create({
   // Room for Copy at the end of the longest line, and for its whole touch target on a one-line block.
   codeContent: { paddingRight: 44, minHeight: 44 },
   codeCopy: { position: 'absolute', top: 0, right: 0, borderBottomLeftRadius: 8 },
+  // The bottom margin makes up for the last row's.
+  thumbnails: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', maxWidth: '100%', columnGap: THUMBNAIL_GAP, marginBottom: -THUMBNAIL_GAP },
+  thumbnail: { flexGrow: 1, flexBasis: THUMBNAIL, aspectRatio: 1, marginBottom: THUMBNAIL_GAP },
+  place: { flexGrow: 1, flexBasis: THUMBNAIL },
+  picture: { width: '100%', height: '100%', borderRadius: 10 },
   image: { width: 220, height: 160, borderRadius: 10, resizeMode: 'cover' },
   paneLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 7 },
   fold: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 20 },

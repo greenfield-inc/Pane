@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AutopilotDocument } from '../../../../shared/types/autopilot';
-import { isTurned } from '../pageAssets/imageSize';
+import { isTurned } from '../../../../shared/utils/imageSize';
 import { createFilePreviews } from './filePreviews';
 
 /** A PNG's header: all that is read before its pixels are. */

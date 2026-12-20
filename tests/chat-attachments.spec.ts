@@ -8,7 +8,7 @@ const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
 async function open(page: Page, query: string) {
   await page.route('**/chat-tab-composer.html*', route => route.fulfill({ contentType: 'text/html', body: `<html><head><meta charset="UTF-8"></head><body><div id="root"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script><script type="module" src="/@vite/client"></script><script type="module" src="/@fs/${fixture}"></script></body></html>` }));
   await page.setViewportSize({ width: 900, height: 700 });
-  await page.goto(`/chat-tab-composer.html?width=640&labels=opus&${query}`);
+  await page.goto(`/chat-tab-composer.html?${query.includes('width=') ? '' : 'width=640&'}labels=opus&${query}`);
   await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
 }
 
@@ -177,4 +177,44 @@ test('leaving again while a file is still copying keeps every attachment of the 
   await expect(chips(page)).toHaveText(['log.txt', 'shot.png']);
   // One copy, however often the draft came back.
   expect(await page.evaluate(() => window.qaCopied)).toEqual(['log.txt']);
+});
+
+const pictures = (page: Page) => page.locator('.chat-user .chat-picture');
+const boxes = (page: Page) => pictures(page).evaluateAll(elements => elements.map(element => element.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x, y, width, height })));
+
+for (const { width, count, perRow } of [{ width: 360, count: 2, perRow: 2 }, { width: 360, count: 5, perRow: 3 }, { width: 360, count: 10, perRow: 3 }, { width: 900, count: 10, perRow: 5 }]) {
+  test(`${count} sent pictures sit in rows of ${perRow} equal squares in a ${width} px chat`, async ({ page }) => {
+    await open(page, `pictures=${count}&width=${width}`);
+    await expect(pictures(page)).toHaveCount(count);
+    const all = await boxes(page);
+    for (const box of all) {
+      expect(box.width).toBeCloseTo(box.height, 0);
+      expect(box.width).toBeCloseTo(all[0].width, 0);
+    }
+    expect(all.filter(box => Math.abs(box.y - all[0].y) < 1)).toHaveLength(Math.min(count, perRow));
+    // In their order, row by row.
+    expect([...all].sort((a, b) => Math.round(a.y - b.y) || a.x - b.x)).toEqual(all);
+  });
+}
+
+test('one sent picture is shown whole, in a bubble no wider than it', async ({ page }) => {
+  await open(page, 'pictures=1&text=0');
+  const [box] = await boxes(page);
+  expect(box.width / box.height).toBeCloseTo(1600 / 900, 1);
+  const bubble = await page.locator('.chat-user').last().boundingBox();
+  expect(bubble!.width - box.width).toBeLessThanOrEqual(34);
+});
+
+test('a sent picture opens in the viewer, with the others an arrow key away', async ({ page }) => {
+  await open(page, 'pictures=5');
+  await pictures(page).nth(3).click();
+  const position = page.getByTestId('approval-image-position');
+  await expect(position).toHaveText('4 / 5');
+  await page.keyboard.press('ArrowRight');
+  await expect(position).toHaveText('5 / 5');
+  await page.keyboard.press('ArrowRight');
+  await expect(position).toHaveText('1 / 5');
+  await page.keyboard.press('Escape');
+  await expect(position).toBeHidden();
+  await expect(pictures(page).nth(3)).toBeFocused();
 });

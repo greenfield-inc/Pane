@@ -53,6 +53,15 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-turn-row[data-gap] { padding-top:38px; }
 .chat-user { align-self:flex-end; max-width:min(85%, 40rem); max-height:24rem; overflow-y:auto; padding:8px 16px; border-radius:var(--composer-radius); background:var(--chat-muted); overflow-wrap:anywhere; }
 .chat-image { max-width:min(100%, 24rem); border-radius:8px; border:1px solid var(--chat-border); }
+.chat-picture { display:block; max-width:100%; overflow:hidden; border-radius:8px; box-shadow:0 0 0 1px var(--chat-border); background:var(--chat-background); cursor:zoom-in; }
+.chat-picture img { width:100%; height:100%; object-fit:contain; }
+/* At least three to a row in a narrow chat; thumbnails grow to fill the row, and to a sixth of a wide one. */
+.chat-pictures { display:grid; grid-template-columns:repeat(auto-fit,minmax(max(76px,16%),1fr)); max-width:100%; }
+.chat-pictures .chat-picture { aspect-ratio:1; }
+.chat-pictures img { object-fit:cover; }
+.chat-user > :is(.chat-picture,.chat-pictures):not(:first-child) { margin-top:8px; }
+/* Ten pictures under a few lines show without scrolling inside the bubble. */
+.chat-user:has(.chat-pictures) { max-height:36rem; }
 .chat-steps { display:flex; flex-direction:column; gap:2px; }
 .chat-step-line { display:flex; align-items:center; gap:8px; min-height:28px; font-size:14px; color:var(--chat-foreground); min-width:0; }
 .chat-step-icon { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; flex-shrink:0; color:var(--chat-muted-foreground); }
