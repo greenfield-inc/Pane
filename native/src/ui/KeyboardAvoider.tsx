@@ -7,7 +7,7 @@ import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import { AnimatedRestingBox } from '@/features/layout/RestingBox';
 import { keyboardEndNow, listenKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 
-import { bottomGap, coveredHeight, liftHeight, listOverhang, restingGap, rowTaken } from './keyboardLift';
+import { bottomGap, coveredHeight, liftHeight, listOverhang, restingGap } from './keyboardLift';
 
 interface KeyboardAvoiderProps {
   /** False while another part of the window owns the keyboard (the docked Home's search). */
@@ -44,7 +44,7 @@ function toPixel(value: number): number {
 
 /**
  * A screen that rises and falls with the keyboard, frame by frame on the UI thread, so the keyboard and the
- * box above it make one movement; on the iPhone the conversation and the bottom row's width are part of it.
+ * box above it make one movement; on the iPhone the conversation is part of it.
  * (With `LayoutAnimation`, recorded on iOS 27, the box jumped there in one frame and the conversation's
  * scroll came a frame after.)
  *
@@ -61,17 +61,8 @@ export const BottomGap = Platform.OS === 'android' ? AndroidBottomGap : IosBotto
 /** A chat's list. On the iPhone it keeps its size and place while the keyboard moves (`listOverhang`). `content` is the height of all its rows. */
 export const KeyboardList = Platform.OS === 'android' ? AndroidKeyboardList : IosKeyboardList;
 
-interface KeyboardRowProps extends ViewProps {
-  ref?: Ref<View>;
-  beside: number;
-  alone: number;
-}
-
-/** A bottom row's box. Its left padding is `beside` the switch button, and `alone` once the iPhone's keyboard is up. Android takes the button away instead (`SwitchSpace`). */
-export const KeyboardRow = Platform.OS === 'android' ? AndroidKeyboardRow : IosKeyboardRow;
-
-/** Holds the switch button, which fades as the iPhone's box takes its place. */
-export const KeyboardFade = Platform.OS === 'android' ? View : IosKeyboardFade;
+/** Floats `above` a low `BottomGap`, over the screen's last row, and rides the keyboard with it. */
+export const KeyboardFloat = Platform.OS === 'android' ? AndroidKeyboardFloat : IosKeyboardFloat;
 
 function IosKeyboardAvoider({ enabled = true, style, onLayout, children, ...view }: KeyboardAvoiderProps) {
   const [end, setEnd] = useState(keyboardEndNow);
@@ -130,16 +121,12 @@ function IosKeyboardList({ content, children }: { content: SharedValue<number>; 
   );
 }
 
-function IosKeyboardRow({ beside, alone, style, ...view }: KeyboardRowProps) {
+function IosKeyboardFloat({ above, style, ...view }: ViewProps & { above: number }) {
+  const insets = useSafeAreaInsets();
   const { lift, landed } = useLift();
-  const padding = useAnimatedStyle(() => ({ paddingLeft: beside + (alone - beside) * rowTaken(lift.value) }));
-  return <Resting {...view} style={[style, padding]} resting={{ paddingLeft: beside + (alone - beside) * rowTaken(landed) }} />;
-}
-
-function IosKeyboardFade({ style, ...view }: ViewProps) {
-  const { lift, landed } = useLift();
-  const fade = useAnimatedStyle(() => ({ opacity: 1 - rowTaken(lift.value) }));
-  return <Resting {...view} style={[style, fade]} resting={{ opacity: 1 - rowTaken(landed) }} />;
+  const rest = toPixel(restingGap(insets, true, Platform.OS));
+  const ride = useAnimatedStyle(() => ({ bottom: above + lift.value + toPixel(bottomGap(lift.value, rest)) }));
+  return <Resting {...view} style={[styles.float, style, ride]} resting={{ bottom: above + landed + toPixel(bottomGap(landed, rest)) }} />;
 }
 
 /** The keyboard's height, frame by frame, and zero whenever the keyboard is really down. `onLand` hears where the iPhone's came to rest. */
@@ -241,6 +228,11 @@ function AndroidKeyboardList({ children }: { content: SharedValue<number>; child
   return <View style={{ flex: 1, minHeight: 0 }}>{children}</View>;
 }
 
-function AndroidKeyboardRow({ beside, alone: _alone, style, ...view }: KeyboardRowProps) {
-  return <View {...view} style={[style, { paddingLeft: beside }]} />;
+function AndroidKeyboardFloat({ above, style, ...view }: ViewProps & { above: number }) {
+  const insets = useSafeAreaInsets();
+  const height = useKeyboardHeight();
+  const ride = useAnimatedStyle(() => ({ bottom: above + height.value + bottomGap(height.value, insets.bottom) }));
+  return <Animated.View {...view} style={[styles.float, style, ride]} />;
 }
+
+const styles = { float: { position: 'absolute' } } as const;

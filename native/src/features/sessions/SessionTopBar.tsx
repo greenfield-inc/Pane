@@ -9,7 +9,7 @@ import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSe
 
 import { useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme, withAlpha } from '@/theme';
-import { Glass, Icon, KeyboardFade, ListRow, pressedOpacity, restingGap, Text } from '@/ui';
+import { Glass, Icon, KeyboardFloat, ListRow, pressedOpacity, restingGap, Text } from '@/ui';
 
 import { goBack, goHome } from '../app/goBack';
 import { useUnheldNotify } from '../approvals/ArchiveUndo';
@@ -25,7 +25,6 @@ import { ABOUT_TOP, sessionViews, StripThumb } from '../duo/ThumbRail';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
 import { bottomSlots } from '../layout/statusColumn';
 import { FLOAT_BOTTOM, FLOAT_SIDE, FLOAT_SIZE, TOP_ROW } from '../layout/floating';
-import { useKeyboardVisible } from '../layout/useKeyboardVisible';
 import { useNotifyShared } from '../notify/hooks';
 import { useSessionFiles } from '../sessionFiles/hooks';
 import { usePaneActions } from '../panes/usePaneActions';
@@ -81,7 +80,7 @@ interface BesideRows {
 
 /**
  * Where a Session's views start, with no bar above them: under the status bar and the floating ‹ of a
- * phone, at the window's top on the iPhone Duo. A page has no ‹ over it (the switch leads back). A tab that is
+ * phone, at the window's top on the iPhone Duo. A page has no ‹ over it (the menu leads back). A tab that is
  * none of the Session's views keeps its name in that row. `top` is 0 under the connection bar, which stands clear of both.
  */
 export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel | null = null) {
@@ -89,32 +88,29 @@ export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel
   const { notice } = useConnectionPresence();
   const strip = useControlStrip();
   const duo = useDuo(state => state.active);
-  const keyboard = useKeyboardVisible();
   const readOnly = useReadOnlyHost();
   const phone = !strip && !duo;
-  const row = phone ? !views.includes('page') : named !== null || readOnly;
+  const onPage = views.includes('page');
+  const row = phone ? !onPage : named !== null || readOnly;
   const height = insets.top + (row ? TOP_ROW : 0);
   return {
-    /** Not the iPhone Duo: ‹ floats at the top and the switch button is at the bottom left. */
+    /** Not the iPhone Duo: ‹ and the menu button float at the top, or on a page the menu button is at the end of its bar. */
     phone,
     row,
     height,
     top: notice ? 0 : height,
-    // While typing the box has the whole row: it widens over the button on the iPhone, and Android takes the button away.
-    switchSpace: phone && !(keyboard && Platform.OS === 'android') ? SWITCH_SPACE : 0,
+    switchSpace: phone && onPage ? FLOAT_SIZE : 0,
   };
 }
 
-const SWITCH_SPACE = FLOAT_SIZE + 8;
-
 /**
- * A Session's controls on a phone, floating over it with no bar: ‹ at the top left, and at the bottom
- * left the switch, which opens a menu upward (Chat, the Session's pages, Approvals, Files, More and All
- * Sessions). More holds everything else: its Overview, its other tabs, its Panes, a new tab, Pause. On
- * the folded iPhone Duo ‹, ••• and the switch's views are in the sidebar (`ControlStrip`); unfolded on
- * its side they are thumb buttons on the right edge (`ThumbRail`). On both, ••• is the picture of who the
- * Session is with, and a hold opens the card about them. Unfolded, the Page button, once lit,
- * lists the pages. Goes before the Session's body in a `KeyboardAvoider`; `useSessionTop` says where that body starts.
+ * A Session's controls on a phone, floating over it with no bar: ‹ at the top left, and at the top right
+ * the picture of who the Session is with, which opens a menu under it (Chat, the Session's pages, Approvals,
+ * Files, More and All Sessions). On a page it stands at the right end of the page's bar, and the menu opens
+ * upward. More holds everything else: its Overview, its other tabs, its Panes, a new tab, Pause. On the
+ * folded iPhone Duo ‹, ••• and the menu's views are in the sidebar (`ControlStrip`); unfolded on its side
+ * they are thumb buttons on the right edge (`ThumbRail`). On both, ••• is that picture. Everywhere a hold
+ * on it opens the card about them. Unfolded, the Page button, once lit, lists the pages. Goes before the Session's body in a `KeyboardAvoider`; `useSessionTop` says where that body starts.
  */
 export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, openTab, openPage, named, onOpenTab, onOpenPage, onTabOptions, onAdd, onNewPage, onCopyReply, onClearScrollback, beside }: SessionTopBarProps) {
   const theme = useTheme();
@@ -132,13 +128,16 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const { phone, row, height, switchSpace } = useSessionTop(views, named);
-  // The iPhone Duo's alone: other phones show no picture, so they read none.
-  const face = useSessionFace(phone ? undefined : session, tabs !== undefined, views.includes('chat') ? chatTab : undefined);
+  const { phone, row, height } = useSessionTop(views, named);
+  const face = useSessionFace(session, tabs !== undefined, views.includes('chat') ? chatTab : undefined);
+  // The card and the menu stand where the button rests with the keyboard down.
   const openAbout = () => {
-    // The card stands where the button rests with the keyboard down.
     Keyboard.dismiss();
     setAboutOpen(true);
+  };
+  const openSwitch = () => {
+    Keyboard.dismiss();
+    setSwitchOpen(true);
   };
   const switchable = onOpenTab ? switcherTabs(chatTab, tabs ?? []) : [];
   const openTabs = switchable.length > 1 ? () => setSwitcherOpen(true) : null;
@@ -162,8 +161,16 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   });
   const back = session?.name ? `Back from ${session.name}` : 'Back';
   const page = theme.chat.background;
-  const bottom = restingGap(insets, true, Platform.OS) + FLOAT_BOTTOM;
-  const typing = useKeyboardVisible();
+  // Under the menu button, or over it on a page.
+  const byButton = { right: insets.right + FLOAT_SIDE, ...(onPage ? { bottom: restingGap(insets, true, Platform.OS) + FLOAT_BOTTOM + FLOAT_SIZE + 8 } : { top: insets.top + TOP_ROW + 6 }) };
+  const menuLabel = ['Session menu', waiting > 0 && `${waiting} waiting`].filter(Boolean).join(', ');
+  const menuButton = phone ? (
+    <View style={styles.switch}>
+      {face ? <ProfileButton testID="session-switch" face={face} label={`${face.name}, ${menuLabel}`} onPress={openSwitch} onAbout={openAbout} />
+        : <RoundButton testID="session-switch" label={menuLabel} ios="ellipsis" android="more_horiz" bare={onPage} onPress={openSwitch} />}
+      {waiting > 0 ? <View pointerEvents="none" style={styles.count}><CountBadge count={waiting} /></View> : null}
+    </View>
+  ) : null;
 
   return (
     <>
@@ -171,7 +178,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
       {/* What scrolls under ‹ and the status bar fades out there. */}
       {phone && !onPage ? <View pointerEvents="none" style={[styles.fade, { height, experimental_backgroundImage: `linear-gradient(to bottom, ${page} ${Math.round((insets.top / height) * 100)}%, ${withAlpha(page, 0)} 100%)` }]} /> : null}
       {row ? (
-        <View pointerEvents="box-none" style={[styles.row, { top: insets.top }]}>
+        <View pointerEvents="box-none" style={[styles.row, phone && styles.phoneRow, { top: insets.top }]}>
           {phone ? <RoundButton testID="terminal-back" label={back} ios="chevron.left" android="arrow_back" onPress={goBack} /> : null}
           {named ? (
             <View testID="session-open-tab" accessible accessibilityRole="header" accessibilityLabel={`${named.title}, ${TAB_TYPES[named.type].label}`} style={styles.named}>
@@ -180,19 +187,14 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
             </View>
           ) : null}
           {readOnly ? <ReadOnlyChip /> : null}
+          {menuButton}
         </View>
-      ) : null}
-      {switchSpace > 0 ? (
-        <KeyboardFade pointerEvents={typing ? 'none' : 'box-none'} accessibilityElementsHidden={typing} importantForAccessibility={typing ? 'no-hide-descendants' : 'auto'} style={[styles.switch, { bottom }]}>
-          <RoundButton testID="session-switch" label={waiting > 0 ? `Switch view, ${waiting} waiting` : 'Switch view'} ios="square.grid.2x2" android="grid_view" bare={onPage} onPress={() => setSwitchOpen(true)} />
-          {waiting > 0 ? <View pointerEvents="none" style={styles.count}><CountBadge count={waiting} /></View> : null}
-        </KeyboardFade>
-      ) : null}
+      ) : phone ? <KeyboardFloat above={FLOAT_BOTTOM} pointerEvents="box-none" style={styles.onPage}>{menuButton}</KeyboardFloat> : null}
       <SwitchMenu
         visible={switchOpen}
         onClose={() => setSwitchOpen(false)}
-        // Over the switch button, or beside the Duo's thumb buttons.
-        place={phone ? { left: FLOAT_SIDE, bottom: bottom + FLOAT_SIZE + 8 } : { right: insets.right + 4, bottom: THUMB_BOTTOM + 2 * THUMB }}
+        // By the menu button, or beside the Duo's thumb buttons.
+        place={phone ? byButton : { right: insets.right + 4, bottom: THUMB_BOTTOM + 2 * THUMB }}
         pages={pages}
         openPage={onPage ? openPage : undefined}
         onPage={id => {
@@ -207,7 +209,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
           visible={aboutOpen}
           onClose={() => setAboutOpen(false)}
           width={duo ? 300 : 294}
-          place={{ right: insets.right + 4, ...(duo ? { top: ABOUT_TOP } : { bottom: bottomSlots(strip.length).more.offset }) }}
+          place={phone ? byButton : { right: insets.right + 4, ...(duo ? { top: ABOUT_TOP } : { bottom: bottomSlots(strip.length).more.offset }) }}
           face={face}
           session={session}
           chat={chatTab}
@@ -439,7 +441,9 @@ const styles = StyleSheet.create({
   row: { position: 'absolute', left: FLOAT_SIDE, right: 16, height: TOP_ROW, flexDirection: 'row', alignItems: 'center', gap: 10, zIndex: 10 },
   named: { flexShrink: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
   shrink: { flexShrink: 1 },
-  switch: { position: 'absolute', left: FLOAT_SIDE, zIndex: 10 },
+  phoneRow: { right: FLOAT_SIDE },
+  switch: { marginLeft: 'auto' },
+  onPage: { right: FLOAT_SIDE, zIndex: 10 },
   count: { position: 'absolute', top: -5, right: -5 },
   round: { width: FLOAT_SIZE, height: FLOAT_SIZE, borderRadius: FLOAT_SIZE / 2, alignItems: 'center', justifyContent: 'center' },
   raised: { shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },

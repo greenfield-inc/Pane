@@ -2,7 +2,7 @@ import { use, useRef, useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { useTheme, withAlpha } from '@/theme';
-import { ActionMenu, Glass, Icon, KeyboardRow, pressedOpacity, Text } from '@/ui';
+import { ActionMenu, Glass, Icon, pressedOpacity, Text } from '@/ui';
 import type { MenuAction } from '@/ui/toast';
 
 import { FloatingCard, type CardPlace } from '../layout/FloatingCard';
@@ -19,7 +19,7 @@ export interface AgentAction {
 
 /**
  * A page's one bar, at its bottom: the address, or where the page is live from; the agent, while it has
- * a part in the page; and •••. In a Session on a phone the switch button stands at its left end.
+ * a part in the page; and •••. In a Session on a phone its menu button stands at the right end.
  * A tap on the address edits it; a tap on the agent says what it does here and offers `actions`.
  */
 export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
@@ -58,7 +58,7 @@ export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
   };
   return (
     <View style={styles.dock}>
-      <KeyboardRow ref={bar} testID="browser-bar" beside={switchSpace > 0 ? FLOAT_SIZE : 10} alone={10} style={[styles.bar, { shadowColor: colors.shadow }]}>
+      <View ref={bar} testID="browser-bar" style={[styles.bar, switchSpace > 0 && { paddingRight: switchSpace }, { shadowColor: colors.shadow }]}>
         <Glass pointerEvents="none" style={styles.glass} />
         {draft === null ? (
           <Pressable
@@ -103,7 +103,7 @@ export function BrowserBar({ address, onGo, liveFrom, agent, actions, menu }: {
         <ActionMenu testID="browser-more" label="Page options" menu={{ actions: menu }} style={styles.tool}>
           <View style={styles.tool}><Icon ios="ellipsis" android="more_horiz" size={20} color={colors.text} /></View>
         </ActionMenu>
-      </KeyboardRow>
+      </View>
       <FloatingCard visible={place !== null && agent !== null} place={place ?? { bottom: 0 }} width={330} onClose={() => setPlace(null)} testID="browser-agent-card">
         {agent ? (
           <View style={styles.card}>
@@ -153,7 +153,7 @@ function AgentMark({ size, live }: { size: number; live: boolean }) {
 
 const styles = StyleSheet.create({
   dock: { paddingHorizontal: FLOAT_SIDE, paddingVertical: FLOAT_BOTTOM },
-  bar: { height: FLOAT_SIZE, borderRadius: FLOAT_SIZE / 2, flexDirection: 'row', alignItems: 'center', paddingRight: 2, shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
+  bar: { height: FLOAT_SIZE, borderRadius: FLOAT_SIZE / 2, flexDirection: 'row', alignItems: 'center', paddingLeft: 10, paddingRight: 2, shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
   glass: { ...StyleSheet.absoluteFill, borderRadius: FLOAT_SIZE / 2 },
   address: { flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6 },
   input: { flex: 1, minWidth: 0, alignSelf: 'stretch', paddingVertical: 0, paddingHorizontal: 6 },

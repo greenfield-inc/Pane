@@ -8,7 +8,7 @@ export { ActionMenuHost, showActionMenu, toastFailure, ToastCard, ToastHost } fr
 export { GroupedRow } from './GroupedRow';
 export { Icon } from './Icon';
 export { restingGap } from './keyboardLift';
-export { BottomGap, KeyboardAvoider, KeyboardFade, KeyboardList, KeyboardRow, useKeyboardHeight } from './KeyboardAvoider';
+export { BottomGap, KeyboardAvoider, KeyboardFloat, KeyboardList, useKeyboardHeight } from './KeyboardAvoider';
 export { LatestButton } from './LatestButton';
 export { ListRow } from './ListRow';
 export { ListSection } from './ListSection';

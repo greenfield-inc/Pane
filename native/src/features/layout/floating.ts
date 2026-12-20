@@ -2,7 +2,7 @@ import { createContext } from 'react';
 
 /** The row a phone's floating ‹ stands in, under the safe area. */
 export const TOP_ROW = 52;
-/** A floating bottom control (the switch button, the page bar) and the space under it, above the bottom gap. */
+/** A floating round control (‹, the Session's menu button) or the page bar, and the space under it, above the bottom gap. */
 export const FLOAT_SIZE = 48;
 export const FLOAT_BOTTOM = 6;
 export const FLOAT_SIDE = 12;
@@ -13,8 +13,5 @@ export const FLOAT_SIDE = 12;
  */
 export const FloatTop = createContext(0);
 
-/**
- * How much of the bottom row's left the Session's switch button takes: a text box or page bar there
- * starts after it, and takes the whole row as the keyboard comes up (`useRowPadding`). 0 where there is none (the iPhone Duo's rail is the switch).
- */
+/** How much of a page bar's right end the Session's menu button takes. 0 where it has none (the iPhone Duo's rail has it, and a Pane outside a Session). */
 export const SwitchSpace = createContext(0);

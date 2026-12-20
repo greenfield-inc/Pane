@@ -48,8 +48,10 @@ export function useSessionFace(session: OrchestrationSessionRecord | undefined, 
 }
 
 /** Who the Session is with, as the button that opens its menu; a hold, or VoiceOver's action, opens the card about them. */
-export function ProfileButton({ face, size = FLOAT_SIZE, testID, onPress, onAbout }: {
+export function ProfileButton({ face, label = face.name, size = FLOAT_SIZE, testID, onPress, onAbout }: {
   face: SessionFace;
+  /** What VoiceOver says. */
+  label?: string;
   /** The picture's, inside a 48 pt button. */
   size?: number;
   testID: string;
@@ -61,7 +63,7 @@ export function ProfileButton({ face, size = FLOAT_SIZE, testID, onPress, onAbou
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={face.name}
+      accessibilityLabel={label}
       accessibilityHint="Opens the Session’s menu"
       accessibilityActions={[{ name: 'about', label: `About ${face.name}` }]}
       onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'about') onAbout(); }}
