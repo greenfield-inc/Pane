@@ -40,7 +40,6 @@ async function readOriginal(item: NotifyItem, image: ViewerImage): Promise<PageI
   }
 }
 
-/** Mounts in an approval column; shows only while the viewer is open for this approval. */
 /** What a key does in the viewer: ← → step, Home and End jump, Esc closes, Space or F switches Fit and Full size. */
 function viewerKeyAction(key: string): 'previous' | 'next' | 'first' | 'last' | 'close' | 'mode' | undefined {
   switch (key) {
@@ -54,23 +53,16 @@ function viewerKeyAction(key: string): 'previous' | 'next' | 'first' | 'last' | 
   }
 }
 
+/** Mounts in an approval column; shows only while the viewer is open for this approval. */
 export function ApprovalImageViewer({ item }: { item: NotifyItem }) {
   const open = useImageViewerStore((state) => state.open);
   const showing = open?.itemId === item.id ? open : null;
   if (!showing) return null;
-  return <Viewer key={`${showing.tabKey}\0${showing.src.length}\0${showing.src.slice(-64)}`} item={item} tabKey={showing.tabKey} src={showing.src} />;
+  return <ApprovalImages key={`${showing.tabKey}\0${showing.src.length}\0${showing.src.slice(-64)}`} item={item} tabKey={showing.tabKey} src={showing.src} />;
 }
 
-function Viewer({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: string }) {
+function ApprovalImages({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: string }) {
   const tabs = useApprovalImages(item, true);
-  const [current, setCurrent] = useState({ tabKey, src });
-  const [mode, setMode] = useState<Mode>('fit');
-  /** Set once the person picks a mode: from then on it stays across images. */
-  const chosen = useRef(false);
-  const [originals, setOriginals] = useState<Map<string, PageImageRead | 'loading'>>(new Map());
-  const rootRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-
   // The clicked image is shown at once, before its tab's list is read; one the page made with its own
   // script, which the parsed page lacks, keeps a place after its tab's images.
   const list = useMemo(() => {
@@ -84,9 +76,32 @@ function Viewer({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: 
     const place = rank < 0 || next < 0 ? read.length : next;
     return [...read.slice(0, place), clicked, ...read.slice(place)];
   }, [tabs, tabKey, src]);
+  const loading = tabs.length === 0 || tabs.some((tab) => tab.images === undefined);
+  return <ImageViewer list={list} start={{ tabKey, src }} loading={loading} readOriginal={(image) => readOriginal(item, image)} onClose={closeImageViewer} />;
+}
+
+interface ImageViewerProps {
+  list: readonly ViewerImage[];
+  start: Pick<ViewerImage, 'tabKey' | 'src'>;
+  /** More images may still join the list. */
+  loading?: boolean;
+  /** Asks for the original of an image shrunk to send. */
+  readOriginal?: (image: ViewerImage) => Promise<PageImageRead>;
+  onClose: () => void;
+}
+
+/** The viewer itself, over the nearest positioned box: an approval's split, or a chat. */
+export function ImageViewer({ list, start, loading = false, readOriginal, onClose }: ImageViewerProps) {
+  const [current, setCurrent] = useState(start);
+  const [mode, setMode] = useState<Mode>('fit');
+  /** Set once the person picks a mode: from then on it stays across images. */
+  const chosen = useRef(false);
+  const [originals, setOriginals] = useState<Map<string, PageImageRead | 'loading'>>(new Map());
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+
   const index = Math.max(0, placeOf(list, current.tabKey, current.src));
   const image = list[index];
-  const loading = tabs.length === 0 || tabs.some((tab) => tab.images === undefined);
 
   const move = (by: number) => {
     const next = list[step(index, list.length, by)];
@@ -109,8 +124,8 @@ function Viewer({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: 
   }, []);
 
   // The viewer's keys come first: the approval's pager, and Esc for a split or an expanded tab, wait.
-  const keys = useRef({ move, jump, toggle, total: list.length });
-  keys.current = { move, jump, toggle, total: list.length };
+  const keys = useRef({ move, jump, toggle, onClose, total: list.length });
+  keys.current = { move, jump, toggle, onClose, total: list.length };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
@@ -123,7 +138,7 @@ function Viewer({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: 
       else if (action === 'next') keys.current.move(1);
       else if (action === 'first') keys.current.jump(0);
       else if (action === 'last') keys.current.jump(keys.current.total - 1);
-      else if (action === 'close') closeImageViewer();
+      else if (action === 'close') keys.current.onClose();
       else keys.current.toggle();
     };
     window.addEventListener('keydown', onKey, true);
@@ -132,10 +147,10 @@ function Viewer({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: 
 
   // A shrunk image: its original is asked for once, and shown when it comes.
   useEffect(() => {
-    if (!image?.original || originals.has(image.src)) return;
+    if (!readOriginal || !image?.original || originals.has(image.src)) return;
     setOriginals((map) => new Map(map).set(image.src, 'loading'));
-    void readOriginal(item, image).then((answer) => setOriginals((map) => new Map(map).set(image.src, answer)));
-  }, [image, item, originals]);
+    void readOriginal(image).then((answer) => setOriginals((map) => new Map(map).set(image.src, answer)));
+  }, [image, readOriginal, originals]);
   const original = image ? originals.get(image.src) : undefined;
   const shown = original && original !== 'loading' && original.kind === 'image' ? original.dataUrl : image?.src;
   const reduced = Boolean(image?.original) && !(original && original !== 'loading' && original.kind === 'image');
@@ -175,7 +190,7 @@ function Viewer({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: 
           className="inline-flex h-8 w-[88px] shrink-0 items-center justify-center rounded-md border border-border-primary text-text-secondary hover:bg-surface-hover hover:text-text-primary" data-testid="approval-image-mode">
           {mode === 'fit' ? 'Full size' : 'Fit'}
         </button>
-        <button type="button" onClick={closeImageViewer} aria-label="Close image viewer" title="Close (Esc)"
+        <button type="button" onClick={onClose} aria-label="Close image viewer" title="Close (Esc)"
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary" data-testid="approval-image-close">
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -185,7 +200,7 @@ function Viewer({ item, tabKey, src }: { item: NotifyItem; tabKey: string; src: 
       <div ref={stageRef} className={cn('relative min-h-0 flex-1 bg-surface-secondary', mode === 'full' ? 'overflow-auto' : 'overflow-hidden')}
         onClick={(event) => {
           if (event.target instanceof HTMLImageElement) toggle();
-          else if (mode === 'fit') closeImageViewer();
+          else if (mode === 'fit') onClose();
         }} data-testid="approval-image-stage">
         {shown && (mode === 'fit' ? (
           <div className="flex h-full w-full items-center justify-center p-4">

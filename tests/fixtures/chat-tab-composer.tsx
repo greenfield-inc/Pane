@@ -71,6 +71,24 @@ if (turnCount) {
   view.transcript = { panelId: 'composer', generation: 1, revision: 0, start: everyMessage.length - windowSize, messages: everyMessage.slice(-windowSize) };
   view.messageCount = everyMessage.length;
 }
+// ?pictures=N: your latest message carries N pictures, wide, tall and square in turn, each numbered; ?text=0 sends them with no words.
+const pictureCount = Number(params.get('pictures') ?? 0);
+if (pictureCount) {
+  const pictures = Array.from({ length: pictureCount }, (_, index) => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [[1600, 900], [900, 1950], [1000, 1000]][index % 3];
+    const draw = canvas.getContext('2d')!;
+    draw.fillStyle = `hsl(${index * 67 % 360} 45% 55%)`;
+    draw.fillRect(0, 0, canvas.width, canvas.height);
+    draw.fillStyle = 'white';
+    draw.font = '600 400px "Geist Mono", monospace';
+    draw.textAlign = 'center';
+    draw.textBaseline = 'middle';
+    draw.fillText(String(index + 1), canvas.width / 2, canvas.height / 2);
+    return { type: 'content' as const, content: { type: 'image', mimeType: 'image/png', data: canvas.toDataURL('image/png').split(',')[1] } };
+  });
+  view.transcript!.messages.push({ id: 'user:pictures', role: 'user', parts: [...(params.get('text') === '0' ? [] : [{ type: 'text' as const, text: 'Here is how the settings screen looks today on each size. Can you line up the spacing?' }]), ...pictures] });
+}
 // ?times=1: each agent turn ends with Pane's turn marker, a few minutes apart, so turns show their finish time (T-138).
 if (params.has('times')) {
   const assistants = view.transcript!.messages.filter(message => message.role === 'assistant');

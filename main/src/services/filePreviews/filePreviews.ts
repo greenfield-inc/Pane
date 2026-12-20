@@ -4,7 +4,7 @@ import path from 'path';
 import type { AutopilotDocument } from '../../../../shared/types/autopilot';
 import type { SessionFilePreview } from '../../../../shared/types/sessionFiles';
 import { checkUnlessHung, readUnlessHung } from '../../utils/hungPath';
-import { imageSize } from '../pageAssets/imageSize';
+import { imageSize } from '../../../../shared/utils/imageSize';
 import { withTimeout } from '../pageAssets/resize';
 import { drawPage, PAGE_HEIGHT, shrinkImage } from './drawPage';
 
