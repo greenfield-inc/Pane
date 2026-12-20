@@ -35,11 +35,16 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
     ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
     : await ImagePicker.launchImageLibraryAsync(options);
   if (result.canceled) return [];
-  return result.assets.map(asset => toPickedFile(
+  return result.assets.map(assetFile);
+}
+
+/** A photo or video from the library or camera, ready to upload. */
+export function assetFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
+  return toPickedFile(
     asset.uri,
     asset.fileName ?? defaultName(asset.uri, asset.type),
     asset.mimeType ?? (asset.type === 'video' ? 'video/quicktime' : 'image/jpeg'),
-  ));
+  );
 }
 
 /** A file on the phone, by its `file://` path, ready to upload. */

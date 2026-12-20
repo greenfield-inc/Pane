@@ -653,6 +653,17 @@ describe('RemotePaneClient', () => {
     await client.disconnect();
   });
 
+  it('stays connected when the host refuses only one command', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({ id: 'older-host', label: 'Studio', baseUrl: server.baseUrl, token: 'secret-token', transport: 'http+sse' }, { onConnectionStateChange: (status) => { connectionStates.push(status); } });
+    await client.connect({ retryOnInitialFailure: false });
+    await expect(client.invoke('runpane:sessions:move-peers', [{}])).rejects.toThrow('Not for this device.');
+    expect(connectionStates.at(-1)).toBe('connected');
+    await client.disconnect();
+  });
+
   it('fails terminal input in flight at once when the host rejects the credentials, and Retry now connects again', async () => {
     const server = await createTestRemoteServer();
     activeServers.push(server);
@@ -1879,6 +1890,12 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
       if (rejectsCredentials || (onlyToken !== undefined && request.headers.authorization !== `Bearer ${onlyToken}`)) {
         response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
         response.end(JSON.stringify({ ok: false, error: { message: 'Unauthorized' } }));
+        return;
+      }
+      if (lastInvokeBody.includes('"runpane:sessions:move-peers"')) {
+        // A host before linked moves refuses the command, not the sign-in.
+        response.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ ok: false, error: { message: 'Not for this device.', code: 'ERR_WORKSPACE_ONLY_COMMAND' } }));
         return;
       }
       if (invokeDelayMs) await sleep(invokeDelayMs);

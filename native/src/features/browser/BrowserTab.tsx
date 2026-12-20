@@ -179,7 +179,7 @@ function StreamedBrowserTab({ panel, onBack, onInput }: { panel: ToolPanel; onBa
     .minDuration(LONG_PRESS_MS)
     .maxDistance(TAP_SLOP_PX)
     .onStart(event => scheduleOnRN(onLongPress, event.x, event.y));
-  // Vertical drags scroll; one that starts sideways fails here, so the screen's swipe-back still works.
+  // Vertical drags scroll; one that starts sideways fails here and does nothing. Swipe-back starts at the left edge.
   const pan = Gesture.Pan()
     .activeOffsetY([-TAP_SLOP_PX, TAP_SLOP_PX])
     .failOffsetX([-12, 12])

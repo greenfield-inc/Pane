@@ -1,14 +1,14 @@
 import type { BrowserPanelState, ToolPanel } from '@shared/types/panels';
 import { isRelayProfile, RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import { RELAY_CLIENT_COMMANDS } from '@shared/types/relay';
-import { relayPreview } from '@shared/utils/phonePage';
+import { relayPreview, type RelayPreview } from '@shared/utils/phonePage';
 import { normalizeUrl } from '@shared/utils/browserUrl';
 import { useQueryClient } from '@tanstack/react-query';
 import * as Linking from 'expo-linking';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
-import { useDaemon, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
+import { invokeChannel, useDaemon, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
 import { useTheme } from '@/theme';
 import { Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { WebView } from '@/ui/WebView';
@@ -20,7 +20,7 @@ import { copyStatus, driverAction } from './browserStream';
 import { browserChannels } from './useBrowserStream';
 import { AddressAsker, type AddressFailure } from './addressAsker';
 import { GoogleSignInLine } from './GoogleSignInLine';
-import { browserPage, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress, type BrowserPage } from './browserPage';
+import { browserPage, handOffSrc, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress, type BrowserPage } from './browserPage';
 import { StateScreen } from '../tabs/StateScreen';
 import { usePorts } from './usePorts';
 
@@ -63,7 +63,8 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   }, [reopenedAt]);
 
   // A computer reached through a relay hands out a one-time address for each page on it.
-  const relayAsk = isRelayProfile(profile) ? relayAskFor(url, panel.id) : null;
+  const preview = isRelayProfile(profile) ? relayPreviewFor(url, panel.id) : null;
+  const relayAsk = preview?.ask ?? null;
   const ticket = useInvokeQuery<{ url: string }>(RELAY_CLIENT_COMMANDS.previewAddress, [relayAsk], {
     enabled: relayAsk !== null,
     staleTime: Infinity,
@@ -123,7 +124,17 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   };
   const src = page.kind === 'web' ? page.src : null;
   const loadKey = `${src}#${reloadKey}`;
-  const openOutside = () => { if (src) void Linking.openURL(src); };
+  const openOutside = () => {
+    if (!src) return;
+    if (!preview) {
+      void Linking.openURL(src);
+      return;
+    }
+    // The page view already used its one-time address: Safari gets its own.
+    invokeChannel<{ url: string }>(client, RELAY_CLIENT_COMMANDS.previewAddress, [preview.ask])
+      .then(({ url: ticketUrl }) => Linking.openURL(handOffSrc(ticketUrl, preview, at?.src === src ? at.url : null)))
+      .catch(error => toastFailure(Platform.OS === 'ios' ? 'Couldn’t open the page in Safari' : 'Couldn’t open the page in the browser', error));
+  };
   const openTailscale = () => {
     Linking.openURL(TAILSCALE_APP_URL).catch(() => void Linking.openURL(TAILSCALE_DOWNLOAD_URL));
   };
@@ -332,10 +343,10 @@ function PageSkeleton({ overlay = false }: { overlay?: boolean }) {
   );
 }
 
-/** What to ask the computer for, or null for a page that isn't on it. */
-function relayAskFor(url: string, panelId: string): { port: number } | { files: string } | null {
+/** The tab's page on the computer, or null for a page that isn't on it. */
+function relayPreviewFor(url: string, panelId: string): RelayPreview | null {
   try {
-    return url ? relayPreview(url, panelId)?.ask ?? null : null;
+    return url ? relayPreview(url, panelId) : null;
   } catch {
     return null;
   }
