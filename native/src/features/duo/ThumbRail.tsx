@@ -151,7 +151,7 @@ function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style
 }
 
 /** The selected view's symbol is the filled one (HIG, Tab bars). */
-export function filled(ios: Glyph['ios']): Glyph['ios'] {
+function filled(ios: Glyph['ios']): Glyph['ios'] {
   return ({ 'bubble.left': 'bubble.left.fill', folder: 'folder.fill', tray: 'tray.fill', 'questionmark.bubble': 'questionmark.bubble.fill', 'text.book.closed': 'text.book.closed.fill' } as Partial<Record<string, Glyph['ios']>>)[ios] ?? ios;
 }
 
