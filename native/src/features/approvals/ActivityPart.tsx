@@ -39,7 +39,7 @@ function Line({ line, now }: { line: ActivityLine; now: number }) {
   const time = rowTime(line.at, now);
   if (line.kind === 'you') {
     return (
-      <View accessible accessibilityLabel={`You wrote, ${line.text}, ${time}`} style={[styles.you, { backgroundColor: colors.skeleton }]}>
+      <View accessible accessibilityLabel={`You wrote, ${line.text}, ${time}`} style={[styles.you, { backgroundColor: colors.bubble }]}>
         <Text variant="body" selectable>{line.text}</Text>
       </View>
     );

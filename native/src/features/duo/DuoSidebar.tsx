@@ -98,7 +98,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   };
 
   return (
-    <View testID="duo-sidebar" style={[styles.side, { backgroundColor: colors.background }]}>
+    <View testID="duo-sidebar" style={[styles.side, { backgroundColor: colors.sidebar }]}>
       <View style={styles.bar}>
         <Round testID="duo-sidebar-hide" label={peek ? 'Close the sidebar' : 'Hide the sidebar'} ios="sidebar.left" android="left_panel_close" onPress={() => useDuo.getState().go(toggleSide)} />
         <Pressable testID="home-machines" accessibilityRole="button" accessibilityLabel={`${all ? 'All computers' : current?.name ?? here.profile.label}. Computers and more`}
@@ -129,7 +129,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
           ? <SectionHead item={item} />
           : <SideRow row={item.row} machine={chipMachines.find(machine => machine.key === item.row.machineKey)} selected={item.row.machineKey === currentKey && item.row.session.id === openId} onPress={() => openRow(item.row)} />)}
       />
-      <Animated.View style={[styles.foot, { backgroundColor: colors.background }, foot]}>
+      <Animated.View style={[styles.foot, { backgroundColor: colors.sidebar }, foot]}>
         <Round testID="duo-settings" label="Settings" ios="gearshape" android="settings" bordered onPress={() => go(() => router.push('/settings'))} />
         <View style={[styles.search, { backgroundColor: colors.skeleton }]}>
           <Icon ios="magnifyingglass" android="search" size={17} color={colors.textMuted} />

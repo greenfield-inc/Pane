@@ -17,8 +17,8 @@ function desktopToken(palette: (typeof THEME_PALETTES)[Theme], token: '--color-i
 const THEMES = Object.keys(THEME_CLASSES) as Theme[];
 
 describe('the phone has every desktop theme', () => {
-  it('builds all 27, in the desktop picker order', () => {
-    expect(ALL_THEME_OPTIONS).toHaveLength(27);
+  it('builds all 28, in the desktop picker order', () => {
+    expect(ALL_THEME_OPTIONS).toHaveLength(28);
     expect(new Set(ALL_THEME_OPTIONS.map(option => option.id))).toEqual(new Set(THEMES));
     for (const theme of THEMES) expect(phoneTheme(theme).scheme).toBe(themeBase(theme));
   });
@@ -135,11 +135,21 @@ describe('the wash behind the platforms (Layers, muted)', () => {
     for (const name of ['background', 'grouped', 'wash', 'washGrouped'] as const) expect.soft(colors[name], name).toBe('#000000');
   });
 
-  it.each(THEMES.filter(theme => !BLACK_THEMES.includes(theme) && theme !== 'high-legibility'))('is made only of the page and the theme’s accent in %s', theme => {
+  it.each(THEMES.filter(theme => !BLACK_THEMES.includes(theme) && theme !== 'high-legibility' && theme !== 'graphite'))('is made only of the page and the theme’s accent in %s', theme => {
     const { colors, scheme } = phoneTheme(theme);
     const accent = desktopToken(THEME_PALETTES[theme], '--color-interactive-primary');
     expect(colors.wash).toBe(flatten(withOpacity(accent, WASH_ACCENT[scheme]), colors.background));
     expect(colors.washGrouped).toBe(flatten(withOpacity(accent, WASH_ACCENT[scheme]), colors.grouped));
+  });
+
+  it('keeps Graphite neutral: page, sidebar, panels and rows are grays, each a step lighter', () => {
+    const { colors } = phoneTheme('graphite');
+    expect(colors.wash).toBe(colors.background);
+    const steps = (['background', 'sidebar', 'card', 'skeleton'] as const).map(name => colors[name]);
+    for (const gray of steps) expect(gray).toMatch(/^#([0-9a-f]{2})\1\1$/);
+    for (let index = 1; index < steps.length; index++) expect(contrast(steps[index], steps[index - 1]), steps[index]).toBeGreaterThanOrEqual(1.07);
+    for (const name of ['text', 'textMuted'] as const) expect(contrast(colors[name], colors.bubble)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    for (const backdrop of glassBackdrops(colors)) expect(contrast(colors.text, colors.glassControl, backdrop), backdrop).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
   });
 
   it('leaves High Legibility’s page plain', () => {

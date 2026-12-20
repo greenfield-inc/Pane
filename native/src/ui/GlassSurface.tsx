@@ -15,7 +15,7 @@ export interface GlassProps extends ViewProps {
 
 /**
  * A floating surface (Layers, muted). On iOS it is the system's material, Liquid Glass on iOS 26
- * and later and a system blur before that, tinted with the theme's glass colour and edged with its
+ * and later and a system blur before that, tinted with the theme's control glass and edged with its
  * hairline. On Android, in builds without the native module, and with Reduce transparency on, it
  * is `useGlass()`'s flat fill. Corners come from `borderRadius` in `style`.
  */
@@ -28,7 +28,7 @@ export function Glass({ variant = 'regular', interactive = false, style, childre
   const flat = StyleSheet.flatten(style) ?? {};
   const radius = typeof flat.borderRadius === 'number' ? flat.borderRadius : 0;
   return (
-    <NativeGlass {...rest} variant={variant} interactive={interactive} tint={colors.glass} scheme={scheme} cornerRadius={radius} style={style}>
+    <NativeGlass {...rest} variant={variant} interactive={interactive} tint={colors.glassControl} scheme={scheme} cornerRadius={radius} style={style}>
       {children}
       <View pointerEvents="none" style={[styles.edge, { borderRadius: radius, borderColor: colors.glassEdge }]} />
     </NativeGlass>

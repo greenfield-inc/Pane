@@ -1508,6 +1508,14 @@ html.window-hidden .skeleton-fade-out {
   --vscode-editorWidget-foreground: #e6edf3 !important;
 }
 
+/* Graphite theme overrides — neutral gray editor */
+:root.graphite {
+  --vscode-editor-background: #191919 !important;
+  --vscode-editor-foreground: #f0f0f0 !important;
+  --vscode-editorWidget-background: #191919 !important;
+  --vscode-editorWidget-foreground: #f0f0f0 !important;
+}
+
 /* Forge theme overrides — IntelliJ editor colors */
 :root.forge {
   --vscode-editor-background: #1E1F22 !important;

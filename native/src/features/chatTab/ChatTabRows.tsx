@@ -135,7 +135,7 @@ function UserBubble({ message, at, sending, actions }: { message: AgentChatMessa
     },
   };
   return <Pressable testID={sending ? 'chat-sending-message' : 'chat-user-message'} accessibilityValue={sending ? { text: 'Sending' } : undefined} accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu && pictures.length === 0} onPress={at ? () => { if (!finger.moved()) setShown(!shown); } : undefined} {...finger.touch} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...accessibility} style={styles.userRow}>
-    <View style={[styles.user, { backgroundColor: theme.colors.skeleton, opacity: sending ? 0.6 : 1 }]}>{parts.map((part, index) => 'text' in part
+    <View style={[styles.user, { backgroundColor: theme.colors.bubble, opacity: sending ? 0.6 : 1 }]}>{parts.map((part, index) => 'text' in part
       ? <UserText key={index} text={part.text} actions={actions} />
       : <UserPictures key={index} pictures={part.pictures} onOpen={open} onLongPress={menu?.onLongPress} />)}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}

@@ -48,14 +48,14 @@ test.describe('Settings', () => {
 
     // Both System pickers list every theme, whatever its own base.
     await page.getByRole('combobox', { name: 'Light palette' }).click();
-    await expect(page.getByRole('option')).toHaveCount(27);
+    await expect(page.getByRole('option')).toHaveCount(28);
     await page.getByRole('option', { name: /^Abyss/ }).click();
     await expect(page.locator('html')).toHaveClass(/\bdark\b.*\babyss\b/);
     await page.getByRole('combobox', { name: 'Light palette' }).click();
     await page.getByRole('option', { name: /^Folio/ }).click();
     await expect(page.locator('html')).toHaveClass(/folio/);
     await page.getByRole('combobox', { name: 'Dark palette' }).click();
-    await expect(page.getByRole('option')).toHaveCount(27);
+    await expect(page.getByRole('option')).toHaveCount(28);
     await page.getByRole('option', { name: /^Forge/ }).click();
     await expect(page.locator('html')).toHaveClass(/folio/);
 
