@@ -88,7 +88,8 @@ export function savedTrigger(
     ...(compactMessage && { compactMessage }),
     enabled: input.enabled,
     countedTo,
-    ...(previous?.waiting && { waiting: previous.waiting }),
+    // A one-time trigger given a new time no longer goes at the old one; Send now's run still does.
+    ...(previous?.waiting && (previous.at === atText || previous.waiting.manual) && { waiting: previous.waiting }),
     runs: previous?.runs ?? [],
     ...(by && { setBy: by }),
   };

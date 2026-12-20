@@ -71,6 +71,20 @@ function createData(record = createRecord()): OrchestrationSessionStoreData {
 }
 
 describe('OrchestrationSessionStore', () => {
+  it('keeps a Session whose waiting message is only a full stop, its trigger named Message', () => {
+    const filePath = createStorePath();
+    const data = createData();
+    fs.writeFileSync(filePath, JSON.stringify({ ...data, sessions: [{ ...data.sessions[0], later: [{ id: 'dot', at: '2026-12-18T22:00:00.000Z', message: '.' }] }] }));
+    const store = new OrchestrationSessionStore(filePath);
+
+    const loaded = store.read();
+
+    expect(loaded.sessions.map(session => session.id)).toEqual([data.sessions[0].id]);
+    expect(loaded.sessions[0].triggers).toEqual([expect.objectContaining({ id: 'dot', name: 'Message', prompt: '.' })]);
+    store.write(loaded);
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].triggers).toEqual([expect.objectContaining({ id: 'dot', name: 'Message' })]);
+  });
+
   it('carries messages waiting under Send a message later over as one-time triggers, saved that way on the next write', () => {
     const filePath = createStorePath();
     const data = createData();

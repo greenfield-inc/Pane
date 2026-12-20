@@ -101,6 +101,24 @@ describe('a one-time trigger', () => {
     expect(code({ at: iso(at(15, 8) + 400 * 86_400_000) })).toBe('ERR_TRIGGER_TIME');
   });
 
+  it('is named Message when its message leaves no name', () => {
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
+    for (const prompt of ['.', '.\nThe rest.', ' . ']) expect(savedTrigger('o2', { prompt, at: iso(at(15, 14)), compact: false, enabled: true }, undefined, session, at(15, 8)).name).toBe('Message');
+  });
+
+  it('given a new time while waiting for a busy agent, no longer goes at the old one; Send now still does', () => {
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
+    const input = { prompt: 'Post the summary.', at: iso(at(16, 9)), compact: false, enabled: true };
+    const waiting = once({ waiting: { at: iso(at(15, 14)), late: 'busy' as const } });
+    const moved = savedTrigger('o1', input, waiting, session, at(15, 14, 5));
+    expect(moved.waiting).toBeUndefined();
+    expect(takeDue(moved, at(15, 20), MACHINE)).toBeNull();
+    expect(takeDue(moved, at(16, 9), MACHINE)?.waiting?.at).toBe(iso(at(16, 9)));
+    expect(savedTrigger('o1', input, once({ waiting: { at: iso(at(15, 14, 4)), manual: true } }), session, at(15, 14, 5)).waiting).toBeDefined();
+    // The same time, as when only the message changes, keeps the run that waits.
+    expect(savedTrigger('o1', { ...input, at: waiting.at }, waiting, session, at(15, 14, 5)).waiting).toEqual(waiting.waiting);
+  });
+
   it('keeps who set it through an edit', () => {
     const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
     const setBy = { by: 'agent' as const, at: iso(at(15, 8)), agent: 'Claude', why: 'The file comes by 1 PM.' };
