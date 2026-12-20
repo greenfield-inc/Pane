@@ -7,8 +7,9 @@ import { cn } from '../../utils/cn';
 import { Tooltip } from '../ui/Tooltip';
 import { RUN_CLASS, compactText, runTrigger, setTriggerOn, useTriggerSheet, waitingText } from './triggerView';
 
-/** The bolt after a Session's name while it has triggers: hover for what and when, click to open one. */
-export function TriggerMark({ session, className }: { session: OrchestrationSessionSummary; className?: string }) {
+/** The bolt after a Session's name while it has triggers: hover for what and when, click to open one. `covered` is the copy
+ *  a Session row's hover buttons hide once the row has focus, so Tab skips it for the one that shows. */
+export function TriggerMark({ session, className, covered = false }: { session: OrchestrationSessionSummary; className?: string; covered?: boolean }) {
   const lead = leadTrigger(session.triggers ?? []);
   if (!session.triggers || !lead) return null;
   const failed = triggerFailed(lead);
@@ -19,7 +20,7 @@ export function TriggerMark({ session, className }: { session: OrchestrationSess
       {/* A span: the row around it is a button. Its Enter and Space stay here too. */}
       <span
         role="button"
-        tabIndex={0}
+        tabIndex={covered ? -1 : 0}
         data-testid="session-trigger"
         aria-label={`Trigger ${lead.name}: ${when}`}
         onClick={event => { event.stopPropagation(); open(); }}

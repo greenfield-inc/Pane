@@ -548,7 +548,7 @@ export function OrchestrationSessionNav({
             {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} />
+            <TriggerMark session={session} covered />
             <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
@@ -560,7 +560,7 @@ export function OrchestrationSessionNav({
             {loopName !== undefined ? <LoopMark loopName={loopName} /> : <SessionActivityDot session={session} paneIds={visiblePaneIds} />}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} />
+            <TriggerMark session={session} covered />
             <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
