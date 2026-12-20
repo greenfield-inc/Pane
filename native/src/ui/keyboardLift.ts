@@ -62,15 +62,6 @@ export function listOverhang({ content, space, covered }: { content: number; spa
   return space === 0 ? 0 : Math.min(Math.max(0, covered), Math.max(0, content - (space - covered)));
 }
 
-/** How far the keyboard rises before a box beside the switch button has the whole row. */
-const ROW_TRAVEL = 160;
-
-/** How much of the bottom row the box has taken from the switch button: 0 with the keyboard away, 1 with it up. */
-export function rowTaken(lift: number): number {
-  'worklet';
-  return Math.min(1, Math.max(0, lift) / ROW_TRAVEL);
-}
-
 /**
  * How much of the window's bottom a keyboard frame covers, from where its top edge is as well as from
  * its height. A top edge of 0 says nothing (iOS reports one under Prefer Cross-Fade Transitions), and a

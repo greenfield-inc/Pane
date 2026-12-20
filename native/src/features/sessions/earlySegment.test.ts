@@ -64,7 +64,7 @@ vi.mock('@/ui', async () => {
     ErrorState: ({ title }: { title: string }) => view(title), EmptyState: ({ testID }: { testID: string }) => view(testID),
     KeyboardAvoider: ({ testID, children }: { testID: string; children: ReactNode }) => view(testID, children),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
-    Glass: () => null, restingGap: () => 0, KeyboardFade: await Shown(),
+    Glass: () => null, restingGap: () => 0, KeyboardFloat: await Shown(),
   };
 });
 vi.mock('@/ui/Text', () => ({ Text: () => null }));
@@ -156,7 +156,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('the folded iPhone Duo', () => {
-  it('puts the views in the sidebar under the status column, with no switch button', async () => {
+  it('puts the views in the sidebar under the status column, with no menu button at the top', async () => {
     phone.folded = true;
     await openSession();
     expect(() => tap('session-switch')).toThrow("isn't drawn");
@@ -168,7 +168,7 @@ describe('the folded iPhone Duo', () => {
     expect(drawn('session-files')).toBe(false);
   });
 
-  it('leaves the sidebar out on every other phone, where the switch button opens the views', async () => {
+  it('leaves the sidebar out on every other phone, where the picture opens the views', async () => {
     await openSession();
     expect(() => tap('session-thumb-chat')).toThrow("isn't drawn");
     await press('files');
@@ -197,10 +197,15 @@ describe('the picture of who the Session is with', () => {
     expect(drawn(card)).toBe(false);
   });
 
-  it('is not on an iPhone: its switch button opens the menu, held or tapped', async () => {
+  it('on an iPhone, opens the menu on a tap and their card on a hold', async () => {
     await openSession();
-    expect(await hold('session-switch')).toBe(false);
-    expect(drawn('session-switch-menu')).toBe(true);
+    tap('session-switch');
+    await settle();
+    expect([drawn('session-switch-menu'), drawn(card)]).toEqual([true, false]);
+    tap('session-switch-menu-scrim');
+    await settle();
+    expect(await hold('session-switch')).toBe(true);
+    expect(drawn('session-switch-menu')).toBe(false);
   });
 });
 

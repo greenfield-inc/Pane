@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
-import { FloatTop, SwitchSpace } from '@/features/layout/floating';
+import { FloatTop } from '@/features/layout/floating';
 import { useJourneyMark, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
 import { BottomGap, ErrorState, KeyboardAvoider, SkeletonSwap } from '@/ui';
@@ -44,12 +44,11 @@ export function SessionScreen() {
   const files = useSessionFiles(sessionId);
   // As in the opened Session: Files is picked only where there is a list, else the chat shows.
   const picked = wide ? 'chat' : panelId === sessionApprovalsTabId(sessionId) ? 'approvals' : panelId === sessionFilesTabId(sessionId) && !files.hidden ? 'files' : 'chat';
-  const { top, switchSpace } = useSessionTop([picked]);
+  const { top } = useSessionTop([picked]);
   /** The screen before the Session is read: its controls, over Files or Approvals when picked, else `chat`. */
   const early = (testID: string, chat: ReactNode) => (
     <KeepsSidebar>
     <FloatTop value={wide ? 0 : top}>
-    <SwitchSpace value={wide ? 0 : switchSpace}>
     <KeyboardAvoider testID={testID} enabled={avoidsKeyboard} style={[styles.fill, { backgroundColor: picked !== 'chat' ? theme.chat.background : theme.colors.surface }, sidebar]}>
       {wide ? <TerminalTopBar paneName="" /> : (
         <SessionTopBar
@@ -61,7 +60,6 @@ export function SessionScreen() {
       )}
       {picked === 'chat' ? chat : <>{picked === 'files' ? <SessionFilesTab sessionId={sessionId} /> : <SessionApprovalsTab sessionId={sessionId} />}<BottomGap low /></>}
     </KeyboardAvoider>
-    </SwitchSpace>
     </FloatTop>
     </KeepsSidebar>
   );

@@ -59,7 +59,7 @@ vi.mock('react-native-worklets', () => ({ scheduleOnRN: (run: (...args: unknown[
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 
 const { drawTouchable } = await import('@/testing/touch');
-const { BottomGap, KeyboardAvoider, KeyboardFade, KeyboardList, KeyboardRow } = await import('./KeyboardAvoider');
+const { BottomGap, KeyboardAvoider, KeyboardFloat, KeyboardList } = await import('./KeyboardAvoider');
 
 const say = (name: string, height: number) => {
   phone.keyboard = height;
@@ -70,7 +70,7 @@ const settle = () => vi.advanceTimersByTimeAsync(1_000);
 const land = async () => { phone.flights.splice(0).forEach(flight => flight()); await settle(); };
 const places = () => ({
   screen: phone.drawn.get('screen')?.paddingBottom, gap: phone.drawn.get('gap')?.height, list: Number(phone.drawn.get('list')?.top) + 0,
-  row: phone.drawn.get('row')?.paddingLeft, button: phone.drawn.get('button')?.opacity,
+  button: phone.drawn.get('button')?.bottom,
 });
 
 beforeEach(() => void vi.useFakeTimers());
@@ -80,16 +80,15 @@ it('rests where the keyboard landed when Reanimated no longer holds its place', 
   const content = { value: 0 } as Parameters<typeof KeyboardList>[0]['content'];
   drawTouchable(createElement(KeyboardAvoider, { testID: 'screen', children: [
     createElement(KeyboardList, { key: 1, content, children: null }),
-    createElement(KeyboardRow, { key: 2, testID: 'row', beside: 60, alone: 0 }),
-    createElement(KeyboardFade, { key: 3, testID: 'button' }),
-    createElement(BottomGap, { key: 4 }),
+    createElement(KeyboardFloat, { key: 2, testID: 'button', above: 6 }),
+    createElement(BottomGap, { key: 3, low: true }),
   ] }));
   await settle();
-  const away = { screen: 0, gap: 34, list: 0, row: 60, button: 1 };
+  const away = { screen: 0, gap: 12, list: 0, button: 18 };
   expect(places()).toEqual(away);
   say('keyboardWillShow', 336);
   await land();
-  expect(places()).toMatchObject({ screen: 336, gap: 8, row: 0, button: 0 });
+  expect(places()).toMatchObject({ screen: 336, gap: 8, button: 350 });
   say('keyboardWillHide', 0);
   await land();
   expect(places()).toEqual(away);

@@ -20,7 +20,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, failureHaptic, Icon, KeyboardList, KeyboardRow, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, failureHaptic, Icon, KeyboardList, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
@@ -32,7 +32,7 @@ import { VoiceAudio } from '../voice/VoiceAudio';
 import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo } from '../duo/duoStore';
-import { FloatTop, FLOAT_SIZE, SwitchSpace } from '../layout/floating';
+import { FloatTop } from '../layout/floating';
 import type { PagePicture } from '../pages/pagePictures';
 import { PictureViewer } from '../pages/PictureViewer';
 
@@ -141,7 +141,6 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
   // the conversation runs to the screen's bottom and keeps its last message clear of the box.
   const floats = useDuo(state => state.active);
   const floatTop = use(FloatTop);
-  const switchSpace = use(SwitchSpace);
   const [dockHeight, setDockHeight] = useState(lastDockHeight);
   const contentHeight = useSharedValue(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
@@ -492,7 +491,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
             : body === 'loading' ? null : <KeyboardList content={contentHeight}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={ROW_HEIGHT} recycleItems={false}
-            contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Always: messages that came in while it first drew can leave it partway up, and nobody has scrolled yet.
             onLoad={() => { placed.current = true; jumpToLatest(); }}
             // Dragging the conversation puts the keyboard away, as it does in Messages.
@@ -531,7 +530,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         {/* A recording keeps the box it was started in, and its keys. */}
-        <KeyboardRow beside={switchSpace} alone={0} style={switchSpace > 0 ? { minHeight: FLOAT_SIZE } : null}>
+        <View>
         {voice.phase === 'idle' && !live && offline ? offline : <>
         {uploads ? <UploadReceipts receipts={uploads.receipts.filter(receipt => receipt.target?.box === panelId)} onCancel={uploads.cancel} onRetry={uploads.retry} /> : null}
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
@@ -546,7 +545,7 @@ export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker,
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>
         </>}
-        </KeyboardRow>
+        </View>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       <PictureViewer pictures={viewing?.pictures ?? []} open={viewing?.at ?? null} onClose={() => setViewing(undefined)} />

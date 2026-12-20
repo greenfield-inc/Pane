@@ -17,14 +17,13 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 
 import { useDaemon, useInvokeMutation, useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme } from '@/theme';
-import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, KeyboardRow, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
+import { BottomGap, EmptyState, ErrorState, failureHaptic, Icon, KeyboardAvoider, LatestButton, pageStyle, SkeletonSwap, Text, toastFailure } from '@/ui';
 import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
-import { FloatTop, FLOAT_BOTTOM, FLOAT_SIDE, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
+import { FloatTop, SwitchSpace } from '@/features/layout/floating';
 import { DuoTabHead } from '@/features/duo/DuoTabHead';
 import { DUO_LEFT } from '@/features/duo/duoLayout';
 import { closeTabBeside, openTabBeside } from '@/features/duo/duoSteps';
 import { keepDuoSplit, keptDuoSplit, useDuo } from '@/features/duo/duoStore';
-import { useKeyboardVisible } from '@/features/layout/useKeyboardVisible';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -821,18 +820,14 @@ function TabColumn({ paneId, panel, title, panels, loading, empty, actions, resu
   const uploads = useUploads(paneId, composer.insert);
   const paused = panel ? pausedMarkOf(panel) : undefined;
   const top = use(FloatTop);
-  const switchSpace = use(SwitchSpace);
-  const typing = useKeyboardVisible();
   const view = panel ? tabView(panel) : undefined;
   // The chat and the two lists scroll under what floats at the top; every other tab starts below it.
   const under = view === 'chat' || view === 'approvals' || view === 'files';
-  // Tabs with a bar or box of their own at the bottom make room for the switch in it; the rest stop above it.
-  const ownsBottom = under || (view === 'terminal' && !readOnly) || view === 'browser';
   return (
     <View
       testID={beside ? 'split-right-column' : 'split-left-column'}
       // The right side of a split stands apart by a strip of the page, not a line.
-      style={hidden ? styles.hidden : [styles.fill, beside && styles.beside, { paddingTop: under ? 0 : top, paddingBottom: switchSpace > 0 && !ownsBottom && !typing ? FLOAT_SIZE + 2 * FLOAT_BOTTOM : 0 }, style]}
+      style={hidden ? styles.hidden : [styles.fill, beside && styles.beside, { paddingTop: under ? 0 : top }, style]}
       // A touch anywhere in a column (finger or mouse) makes it the focused side; it doesn't take the touch.
       onTouchStart={onFocus}
     >
@@ -1088,7 +1083,6 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
     onOpenShortcuts();
     setShowShortcuts(true);
   };
-  const switchSpace = use(SwitchSpace);
 
   return (
     <>
@@ -1165,7 +1159,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
       </View>
       {readOnly ? null : <>
       {/* The composer: a platform docked under the terminal. */}
-      <KeyboardRow beside={switchSpace + FLOAT_SIDE} alone={FLOAT_SIDE} style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
+      <View style={[styles.inputArea, { backgroundColor: theme.colors.card, borderTopLeftRadius: theme.radius.card, borderTopRightRadius: theme.radius.card }]} onLayout={({ nativeEvent }) => { composerHeight = nativeEvent.layout.height; }}>
         {dictation.saved ? <VoiceSavedNotice /> : null}
         <UploadReceipts receipts={uploads.receipts.filter(receipt => !receipt.target)} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {voice.error ? <VoiceMessage testID="voice-error" variant="terminal" message={voice.error} onDismiss={voice.clearError} /> : null}
@@ -1199,7 +1193,7 @@ function TerminalPanel({ panel, actions, draft, onChangeDraft, composer, uploads
             <Text variant="footnote" tone="danger">{uploads.pickError}</Text>
           </Pressable>
         ) : null}
-      </KeyboardRow>
+      </View>
       <AttachSheet visible={showAttach} onClose={() => setShowAttach(false)} onPick={source => void uploads.attach(source)} />
       <ShortcutsSheet
         visible={showShortcuts}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { bottomGap, coveredHeight, KEYBOARD_GAP, keyboardCover, liftHeight, listOverhang, rowTaken } from './keyboardLift';
+import { bottomGap, coveredHeight, KEYBOARD_GAP, keyboardCover, liftHeight, listOverhang } from './keyboardLift';
 
 describe('the gap under a screen\'s text box while the keyboard moves', () => {
   it('is the bottom safe area with the keyboard away', () => {
@@ -105,13 +105,5 @@ describe('a chat\'s list while the keyboard moves', () => {
 
   it('stays put until its space is measured', () => {
     expect(listOverhang({ content: 100, space: 0, covered: 332 })).toBe(0);
-  });
-});
-
-describe('the bottom row\'s box beside the switch button', () => {
-  it('takes the row as the keyboard comes up, and gives it back the same way', () => {
-    expect(rowTaken(0)).toBe(0);
-    expect(rowTaken(80)).toBe(0.5);
-    expect(rowTaken(336)).toBe(1);
   });
 });

@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import type { SessionFile } from '@shared/types/sessionFiles';
 
 import { useDaemon } from '@/daemon';
-import { FloatTop, FLOAT_SIZE, SwitchSpace } from '@/features/layout/floating';
+import { FloatTop } from '@/features/layout/floating';
 import { useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
@@ -28,7 +28,6 @@ export function SessionFilesTab({ sessionId }: { sessionId: string }) {
   const { live } = useConnectionPresence();
   const { files } = useSessionFiles(sessionId);
   const floatTop = use(FloatTop);
-  const switchSpace = use(SwitchSpace);
   const readAgain = useReadFilesAgain(sessionId);
   const readPictures = useReadPicturesAgain();
   useReadOnOpen(sessionId);
@@ -60,7 +59,7 @@ export function SessionFilesTab({ sessionId }: { sessionId: string }) {
           refreshing={refreshing}
           onRefresh={refresh}
           style={styles.fill}
-          contentContainerStyle={{ paddingTop: styles.content.paddingTop + floatTop, paddingBottom: styles.content.paddingBottom + (switchSpace > 0 ? FLOAT_SIZE : 0) }}
+          contentContainerStyle={{ paddingTop: styles.content.paddingTop + floatTop, paddingBottom: styles.content.paddingBottom }}
           ListHeaderComponent={live ? null : <OfflineNote testID="session-files-offline-note" title={`${profile.label} is offline.`} text="These are the files it last listed. Opening one needs it back online." />}
           renderItem={({ item }) => <Row row={item} now={now} onOpen={open} />}
         />

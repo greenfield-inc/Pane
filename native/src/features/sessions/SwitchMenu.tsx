@@ -31,7 +31,7 @@ interface SwitchMenuProps {
   };
 }
 
-/** What the Session's switch opens, upward from the bottom: its chat, pages, approvals and files, and the way to the other Sessions. */
+/** What the Session's menu button opens: its chat, pages, approvals and files, and the way to the other Sessions. */
 export function SwitchMenu({ visible, onClose, place, pages, openPage, onPage, onNewPage, session }: SwitchMenuProps) {
   const { colors } = useTheme();
   const { afterClose, onDismiss } = useAfterSheetCloses();
