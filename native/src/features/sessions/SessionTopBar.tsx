@@ -2,6 +2,7 @@ import { LegendList } from '@legendapp/list/react-native';
 import { router, useIsFocused } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { pausedMarkOf, type ToolPanel } from '@shared/types/panels';
@@ -9,7 +10,7 @@ import type { OrchestrationSessionOverview } from '@shared/types/orchestrationSe
 
 import { useInvokeQuery, useReadOnlyHost } from '@/daemon';
 import { useTheme, withAlpha } from '@/theme';
-import { Glass, Icon, ListRow, pressedOpacity, restingGap, Text } from '@/ui';
+import { Glass, Icon, ListRow, pressedOpacity, restingGap, Text, useRowFade } from '@/ui';
 
 import { goBack, goHome } from '../app/goBack';
 import { useUnheldNotify } from '../approvals/ArchiveUndo';
@@ -84,7 +85,6 @@ export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel
   const { notice } = useConnectionPresence();
   const strip = useControlStrip();
   const duo = useDuo(state => state.active);
-  const keyboard = useKeyboardVisible();
   const readOnly = useReadOnlyHost();
   const phone = !strip && !duo;
   const row = phone ? !views.includes('page') : named !== null || readOnly;
@@ -95,8 +95,7 @@ export function useSessionTop(views: readonly SessionSegment[], named: ToolPanel
     row,
     height,
     top: notice ? 0 : height,
-    // While typing the box has the whole row.
-    switchSpace: phone && !keyboard ? SWITCH_SPACE : 0,
+    switchSpace: phone ? SWITCH_SPACE : 0,
   };
 }
 
@@ -148,6 +147,9 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   const back = session?.name ? `Back from ${session.name}` : 'Back';
   const page = theme.chat.background;
   const bottom = restingGap(insets, true, Platform.OS) + FLOAT_BOTTOM;
+  // While typing the box has the whole row.
+  const typing = useKeyboardVisible();
+  const fade = useRowFade();
 
   return (
     <>
@@ -167,10 +169,10 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         </View>
       ) : null}
       {switchSpace > 0 ? (
-        <View style={[styles.switch, { bottom }]}>
+        <Animated.View pointerEvents={typing ? 'none' : 'box-none'} accessibilityElementsHidden={typing} importantForAccessibility={typing ? 'no-hide-descendants' : 'auto'} style={[styles.switch, { bottom }, fade]}>
           <RoundButton testID="session-switch" label={waiting > 0 ? `Switch view, ${waiting} waiting` : 'Switch view'} ios="square.grid.2x2" android="grid_view" bare={onPage} onPress={() => setSwitchOpen(true)} />
           {waiting > 0 ? <View pointerEvents="none" style={styles.count}><CountBadge count={waiting} /></View> : null}
-        </View>
+        </Animated.View>
       ) : null}
       <SwitchMenu
         visible={switchOpen}

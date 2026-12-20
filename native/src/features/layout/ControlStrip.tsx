@@ -151,13 +151,7 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
   const keyboardUp = keyboardEnd > 0;
   const keyboard = useKeyboardHeight();
   const window = useWindowDimensions();
-  // The keyboard's own frames where iOS gives them; where it gives none (the unfolded Duo's split keyboard has
-  // lifted a screen while this read 0), the height it said it was going to, eased as the keyboard moves.
-  const announced = useSharedValue(keyboardEnd);
-  useEffect(() => {
-    announced.value = withTiming(keyboardEnd, { duration: 250, easing: Easing.out(Easing.cubic) });
-  }, [announced, keyboardEnd]);
-  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(Math.max(keyboard.value, announced.value)) }));
+  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(keyboard.value) }));
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const group = content.group.filter(node => node !== null && node !== undefined && node !== false);
   // While the keyboard is up, the button resting on it puts it away, and the "…" button sits above that one. A tall

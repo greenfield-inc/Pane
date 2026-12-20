@@ -45,6 +45,43 @@ export function liftHeight({ height, state, reportedHidden }: { height: number; 
 }
 
 /**
+ * An iPhone keyboard's height while it moves. Its own frames (`frame`) carry the screen in step with it.
+ * Where they don't come (the unfolded iPhone Duo's split keyboard has read 0 throughout), and once it rests,
+ * it is the height iOS announced (`announced`, eased there). `rested` is what `frame` read before this move.
+ */
+export function followedHeight({ frame, rested, state, announced }: { frame: number; rested: number; state: number; announced: number }): number {
+  'worklet';
+  return (state === OPENING || state === CLOSING) && frame !== rested ? frame : announced;
+}
+
+/** How much shorter the keyboard makes a screen above its `BottomGap`, which gives up part of its `resting` height (null: the screen has none). */
+export function coveredHeight(lift: number, resting: number | null): number {
+  'worklet';
+  return resting === null ? lift : lift + bottomGap(lift, resting) - resting;
+}
+
+/**
+ * How far a list reaches up past its space while the keyboard takes `covered` of it. Reaching up by all of
+ * it, the list keeps its size and its scroll position, so the conversation rides with the box below it
+ * instead of being scrolled to its end a moment later. One short enough to fit stays where it is:
+ * only as much of `content` as the keyboard would cover goes up. `space` is the room with the keyboard away,
+ * 0 until it is measured.
+ */
+export function listOverhang({ content, space, covered }: { content: number; space: number; covered: number }): number {
+  'worklet';
+  return space === 0 ? 0 : Math.min(Math.max(0, covered), Math.max(0, content - (space - covered)));
+}
+
+/** How far the keyboard rises before a box beside the switch button has the whole row. */
+const ROW_TRAVEL = 160;
+
+/** How much of the bottom row the box has taken from the switch button: 0 with the keyboard away, 1 with it up. */
+export function rowTaken(lift: number): number {
+  'worklet';
+  return Math.min(1, Math.max(0, lift) / ROW_TRAVEL);
+}
+
+/**
  * How much of the window's bottom a keyboard frame covers, from where its top edge is as well as from
  * its height: the unfolded iPhone Duo's split keyboard has been seen to lift a screen while the
  * frame-by-frame height read 0. A top edge of 0 says nothing (iOS reports one under Prefer Cross-Fade

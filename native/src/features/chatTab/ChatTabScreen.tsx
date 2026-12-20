@@ -4,6 +4,7 @@ import * as Haptics from 'expo-haptics';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { File } from 'expo-file-system';
 import { StyleSheet, View, type TextInput } from 'react-native';
+import Animated, { useSharedValue } from 'react-native-reanimated';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
 import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, triggerLabels } from '@shared/chatComposerControls';
@@ -19,7 +20,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, failureHaptic, Icon, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, failureHaptic, Icon, KeyboardList, LatestButton, SkeletonSwap, Text, useRowPadding } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
@@ -134,6 +135,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const floatTop = use(FloatTop);
   const switchSpace = use(SwitchSpace);
   const [dockHeight, setDockHeight] = useState(0);
+  const rowPadding = useRowPadding(switchSpace, 0);
+  const contentHeight = useSharedValue(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
@@ -461,10 +464,11 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'not-running' ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} />
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
-            : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+            : body === 'loading' ? null : <KeyboardList content={contentHeight}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
+            onContentSizeChange={(_width, height) => { contentHeight.value = height; }}
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
             // Pull down at the top to read the conversation from the computer again.
             refreshing={refreshing} onRefresh={refresh}
@@ -472,7 +476,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={0.05}
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
-            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></View>}
+            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></KeyboardList>}
           {/* A small circle over the conversation, just above the box, rather than a band across it. */}
           {away && body === 'messages' ? <View pointerEvents="box-none" style={[styles.latest, { bottom: floats ? dockHeight : 0 }]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
@@ -491,7 +495,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         {/* A recording keeps the box it was started in, and its keys. */}
-        <View style={switchSpace > 0 ? { paddingLeft: switchSpace, minHeight: FLOAT_SIZE } : null}>
+        <Animated.View style={[switchSpace > 0 ? { minHeight: FLOAT_SIZE } : null, rowPadding]}>
         {voice.phase === 'idle' && !live && offline ? offline : <>
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
@@ -505,7 +509,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>
         </>}
-        </View>
+        </Animated.View>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
       {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}

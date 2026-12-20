@@ -38,6 +38,7 @@ vi.mock('react-native', async () => ({
   Platform: { OS: 'ios' }, View: await Shown(), ScrollView: await Shown(), Modal: ({ visible, children }: { visible: boolean; children: ReactNode }) => (visible ? children : null), Pressable: (await import('@/testing/touch')).Pressable,
   StyleSheet: { create: <T>(styles: T) => styles, hairlineWidth: 1 }, useWindowDimensions: () => ({ height: 800 }),
 }));
+vi.mock('react-native-reanimated', async () => ({ default: { View: await Shown() } }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@legendapp/list/react-native', () => ({ LegendList: () => null }));
 vi.mock('expo-haptics', () => ({ selectionAsync: () => Promise.resolve() }));
@@ -60,7 +61,7 @@ vi.mock('@/ui', async () => {
     ErrorState: ({ title }: { title: string }) => view(title), EmptyState: ({ testID }: { testID: string }) => view(testID),
     KeyboardAvoider: ({ testID, children }: { testID: string; children: ReactNode }) => view(testID, children),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
-    Glass: () => null, restingGap: () => 0,
+    Glass: () => null, restingGap: () => 0, useRowPadding: () => ({}), useRowFade: () => ({}),
   };
 });
 vi.mock('@/ui/Text', () => ({ Text: () => null }));

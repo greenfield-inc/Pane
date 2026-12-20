@@ -41,6 +41,8 @@ vi.mock('react-native', async () => ({
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
 vi.mock('@/features/layout/useKeyboardEnd', () => ({ useKeyboardEnd: () => 0 }));
+vi.mock('react-native-reanimated', async () => ({ default: { View: await Shown() } }));
+vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }) }));
 vi.mock('expo-clipboard', () => ({}));
@@ -54,7 +56,7 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, chat: {}, terminal: {
 vi.mock('@/ui', async () => {
   const none = () => null;
   return {
-    BottomGap: none, EmptyState: none, ErrorState: none, failureHaptic: none, Icon: none, LatestButton: none, Text: none, Skeleton: none, toastFailure: none, pageStyle: none, KeyboardAvoider: await Shown(),
+    BottomGap: none, EmptyState: none, ErrorState: none, failureHaptic: none, Icon: none, LatestButton: none, Text: none, Skeleton: none, toastFailure: none, pageStyle: none, useRowPadding: none, KeyboardAvoider: await Shown(),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
   };
 });
