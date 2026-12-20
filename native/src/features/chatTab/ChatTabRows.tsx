@@ -119,7 +119,7 @@ function UserBubble({ children, at, text, sending, actions }: { children: ReactN
     return () => clearTimeout(timer);
   }, [shown]);
   return <Pressable testID={sending ? 'chat-sending-message' : 'chat-user-message'} accessibilityValue={sending ? { text: 'Sending' } : undefined} accessibilityHint={at ? 'Tap to see when it was sent' : undefined} disabled={!at && !menu} onPress={at ? () => { if (!finger.moved()) setShown(!shown); } : undefined} {...finger.touch} cancelable={menu?.cancelable} onLongPress={menu?.onLongPress} {...menu?.accessibility} style={styles.userRow}>
-    <View style={[styles.user, { backgroundColor: theme.colors.skeleton, opacity: sending ? 0.6 : 1 }]}>{children}</View>
+    <View style={[styles.user, { backgroundColor: theme.colors.bubble, opacity: sending ? 0.6 : 1 }]}>{children}</View>
     {shown && <Text accessibilityLiveRegion="polite" variant="footnote" style={{ color: theme.chat.mutedForeground, textAlign: 'right' }}>{at}</Text>}
   </Pressable>;
 }

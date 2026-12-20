@@ -5,7 +5,7 @@ import { themeBase, type Theme } from '@shared/types/appearance';
 import { syntaxColors } from './syntaxColors';
 
 /**
- * The phone's colours for each of the desktop's 27 themes, read from the desktop's own tokens
+ * The phone's colours for each of the desktop's 28 themes, read from the desktop's own tokens
  * (shared/theme/generatedThemePalettes.ts, generated from frontend/src/styles/tokens/colors.css).
  * One mapping per kind says which desktop token feeds each phone colour; nothing here is copied
  * by hand. Plain TypeScript, no React Native, so tokens.test.ts can check every theme.
@@ -50,6 +50,10 @@ const UI_TOKENS = {
   // cards, tiles and grouped rows too), white in light themes, raised in dark ones. Set by base below.
   grouped: '--color-bg-secondary',
   card: '--color-card-bg',
+  // The unfolded Duo's sidebar: the page's own colour, a step above it in Graphite (set below).
+  sidebar: '--color-bg-primary',
+  // A message you sent, tinted with the accent in Graphite (set below).
+  bubble: '--color-surface-tertiary',
   // Layers (muted): the faint wash behind the platforms, made only of the page's colour and the
   // theme's accent. It runs from this colour at the top to the page (`wash` over `background`,
   // `washGrouped` over `grouped`); black themes and High Legibility stay plain (set below).
@@ -63,6 +67,8 @@ const UI_TOKENS = {
   // under it (set below); `glassEdge` is its faint edge, made of the theme's text colour.
   glass: '--color-card-bg',
   glassEdge: '--color-text-primary',
+  // Glass buttons and the strips that hold them: `glass`, or a lighter gray in Graphite (set below).
+  glassControl: '--color-card-bg',
   // Reduce transparency: the scrim over a screen that steps back, at 92% of the page.
   scrimSolid: '--color-bg-primary',
   // Autopilot's violet: its row, its own items, the walk's current Session.
@@ -157,7 +163,7 @@ export interface PhoneTheme {
 /** Secondary and muted text keep this contrast on every surface they sit on. */
 export const MIN_TEXT_CONTRAST = 4.5;
 /** The surfaces small text sits on: pages, cards, grouped pages (Settings) and a pressed row. */
-export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'grouped', 'card', 'wash', 'washGrouped', 'waitingCard'] as const;
+export const TEXT_SURFACES = ['background', 'surface', 'surfaceRaised', 'surfacePressed', 'grouped', 'card', 'sidebar', 'wash', 'washGrouped', 'waitingCard'] as const;
 
 /** How strongly a danger tint (an error banner) shows the theme's error colour. */
 const DANGER_SOFT_ALPHA = 0.12;
@@ -171,6 +177,11 @@ const WAITING_TINT = 0.09;
 export const WASH_ACCENT = { light: 0.06, dark: 0.1 } as const;
 /** Themes whose page stays one plain colour: a theme for reading at the highest contrast. */
 const PLAIN_PAGE_THEMES: ReadonlySet<Theme> = new Set(['high-legibility']);
+
+/** Themes of plain grays: no accent in the page, and the sidebar is a step lighter than the page. */
+const NEUTRAL_THEMES: ReadonlySet<Theme> = new Set(['graphite']);
+/** How much of the accent tints a sent message's bubble in those themes. */
+const BUBBLE_TINT = 0.14;
 
 /** Glass starts this translucent and turns more opaque, a step at a time, until its text reads (glassAlpha). */
 export const GLASS_ALPHA = { light: 0.78, dark: 0.76 } as const;
@@ -211,7 +222,11 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
     colors.card = colors.surfaceRaised;
     colors.cardBorder = 'transparent';
   }
-  const washOver = (page: string) => (isBlack(page) || PLAIN_PAGE_THEMES.has(theme) ? page : flatten(withOpacity(colors.accent, WASH_ACCENT[scheme]), page));
+  if (NEUTRAL_THEMES.has(theme)) {
+    colors.sidebar = token(palette, theme, '--color-bg-secondary');
+    colors.bubble = flatten(withOpacity(colors.accent, BUBBLE_TINT), colors.background);
+  }
+  const washOver = (page: string) => (isBlack(page) || PLAIN_PAGE_THEMES.has(theme) || NEUTRAL_THEMES.has(theme) ? page : flatten(withOpacity(colors.accent, WASH_ACCENT[scheme]), page));
   colors.waitingCard = flatten(withOpacity(colors.warning, WAITING_TINT), flatten(colors.card, colors.background));
   colors.wash = washOver(colors.background);
   colors.washGrouped = washOver(colors.grouped);
@@ -233,6 +248,7 @@ function buildPhoneTheme(theme: Theme): PhoneTheme {
   const glassBase = flatten(colors.card, colors.background);
   const alpha = PLAIN_PAGE_THEMES.has(theme) ? 1 : glassAlpha(glassBase, [colors.text, colors.textSecondary, colors.textMuted], glassBackdrops(colors), GLASS_ALPHA[scheme]);
   colors.glass = withOpacity(glassBase, alpha);
+  colors.glassControl = NEUTRAL_THEMES.has(theme) ? withOpacity(token(palette, theme, '--color-bg-active'), alpha) : colors.glass;
   colors.glassEdge = PLAIN_PAGE_THEMES.has(theme) ? colors.border : withOpacity(colors.text, GLASS_EDGE[scheme]);
   colors.scrimSolid = withOpacity(colors.background, SOLID_SCRIM);
   const codeSurfaces = [colors.background, flatten(colors.surfaceRaised, colors.background)];
