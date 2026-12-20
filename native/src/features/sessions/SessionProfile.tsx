@@ -34,7 +34,7 @@ const never = () => () => undefined;
 export function useSessionFace(session: OrchestrationSessionRecord | undefined, opened: boolean, chat: ToolPanel | undefined): SessionFace | undefined {
   const { client, profile } = useDaemon();
   const readOnly = useReadOnlyHost();
-  const viewer = chat?.type === 'chat' ? chatTabViewerFor(profile.id, chat.id, client).viewer : undefined;
+  const viewer = session && chat?.type === 'chat' ? chatTabViewerFor(profile.id, chat.id, client).viewer : undefined;
   const chatRead = useSyncExternalStore(viewer?.subscribe ?? never, () => !viewer || viewer.snapshot().transcript !== undefined);
   // A Read only phone is refused both.
   const ready = opened && chatRead && !readOnly;
@@ -48,12 +48,11 @@ export function useSessionFace(session: OrchestrationSessionRecord | undefined, 
 }
 
 /** Who the Session is with, as the button that opens its menu; a hold, or VoiceOver's action, opens the card about them. */
-export function ProfileButton({ face, size = FLOAT_SIZE, testID, waiting = 0, onPress, onAbout }: {
+export function ProfileButton({ face, size = FLOAT_SIZE, testID, onPress, onAbout }: {
   face: SessionFace;
   /** The picture's, inside a 48 pt button. */
   size?: number;
   testID: string;
-  waiting?: number;
   onPress: () => void;
   onAbout: () => void;
 }) {
@@ -62,7 +61,7 @@ export function ProfileButton({ face, size = FLOAT_SIZE, testID, waiting = 0, on
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={waiting > 0 ? `${face.name}, ${waiting} waiting` : face.name}
+      accessibilityLabel={face.name}
       accessibilityHint="Opens the Session’s menu"
       accessibilityActions={[{ name: 'about', label: `About ${face.name}` }]}
       onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'about') onAbout(); }}
@@ -83,7 +82,7 @@ const Avatar = ({ face, size }: { face: SessionFace; size: number }) => <Profile
 /** The card a hold opens beside the button: who the Session is with. It stays until a tap elsewhere; nothing on it can be pressed. */
 export function ProfileCard({ visible, onClose, place, width, ...about }: AboutProps & { visible: boolean; onClose: () => void; place: CardPlace; width: number }) {
   const window = useWindowDimensions();
-  const room = window.width - (place.left ?? place.right ?? 0) - CARD_MARGIN;
+  const room = window.width - (place.right ?? 0) - CARD_MARGIN;
   const large = useLargeText();
   return (
     <FloatingCard visible={visible} place={place} width={large ? Math.min(LARGE_CARD_WIDTH, room) : Math.min(width, room)} onClose={onClose} testID="session-profile-card">

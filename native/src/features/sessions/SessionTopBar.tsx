@@ -109,10 +109,11 @@ const SWITCH_SPACE = FLOAT_SIZE + 8;
 
 /**
  * A Session's controls on a phone, floating over it with no bar: ‹ at the top left, and at the bottom
- * left the switch, the picture of who the Session is with, which opens a menu upward (Chat, the Session's pages, Approvals, Files, More and All
+ * left the switch, which opens a menu upward (Chat, the Session's pages, Approvals, Files, More and All
  * Sessions). More holds everything else: its Overview, its other tabs, its Panes, a new tab, Pause. On
  * the folded iPhone Duo ‹, ••• and the switch's views are in the sidebar (`ControlStrip`); unfolded on
- * its side they are thumb buttons on the right edge (`ThumbRail`). There the Page button, once lit,
+ * its side they are thumb buttons on the right edge (`ThumbRail`). On both, ••• is the picture of who the
+ * Session is with, and a hold opens the card about them. Unfolded, the Page button, once lit,
  * lists the pages. Goes before the Session's body in a `KeyboardAvoider`; `useSessionTop` says where that body starts.
  */
 export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, openTab, openPage, named, onOpenTab, onOpenPage, onTabOptions, onAdd, onNewPage, onCopyReply, onClearScrollback, beside }: SessionTopBarProps) {
@@ -131,13 +132,14 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const face = useSessionFace(session, tabs !== undefined, views.includes('chat') ? chatTab : undefined);
+  const { phone, row, height, switchSpace } = useSessionTop(views, named);
+  // The iPhone Duo's alone: other phones show no picture, so they read none.
+  const face = useSessionFace(phone ? undefined : session, tabs !== undefined, views.includes('chat') ? chatTab : undefined);
   const openAbout = () => {
     // The card stands where the button rests with the keyboard down.
     Keyboard.dismiss();
     setAboutOpen(true);
   };
-  const { phone, row, height, switchSpace } = useSessionTop(views, named);
   const switchable = onOpenTab ? switcherTabs(chatTab, tabs ?? []) : [];
   const openTabs = switchable.length > 1 ? () => setSwitcherOpen(true) : null;
   const duo = useDuo(state => state.active);
@@ -182,8 +184,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
       ) : null}
       {switchSpace > 0 ? (
         <KeyboardFade pointerEvents={typing ? 'none' : 'box-none'} accessibilityElementsHidden={typing} importantForAccessibility={typing ? 'no-hide-descendants' : 'auto'} style={[styles.switch, { bottom }]}>
-          {face ? <ProfileButton testID="session-switch" face={face} waiting={waiting} onPress={() => setSwitchOpen(true)} onAbout={openAbout} />
-            : <RoundButton testID="session-switch" label={waiting > 0 ? `Switch view, ${waiting} waiting` : 'Switch view'} ios="square.grid.2x2" android="grid_view" bare={onPage} onPress={() => setSwitchOpen(true)} />}
+          <RoundButton testID="session-switch" label={waiting > 0 ? `Switch view, ${waiting} waiting` : 'Switch view'} ios="square.grid.2x2" android="grid_view" bare={onPage} onPress={() => setSwitchOpen(true)} />
           {waiting > 0 ? <View pointerEvents="none" style={styles.count}><CountBadge count={waiting} /></View> : null}
         </KeyboardFade>
       ) : null}
@@ -205,8 +206,8 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
         <ProfileCard
           visible={aboutOpen}
           onClose={() => setAboutOpen(false)}
-          width={phone || duo ? 300 : 294}
-          place={phone ? { left: FLOAT_SIDE, bottom: bottom + FLOAT_SIZE + 8 } : { right: insets.right + 4, ...(duo ? { top: ABOUT_TOP } : { bottom: bottomSlots(strip.length).more.offset }) }}
+          width={duo ? 300 : 294}
+          place={{ right: insets.right + 4, ...(duo ? { top: ABOUT_TOP } : { bottom: bottomSlots(strip.length).more.offset }) }}
           face={face}
           session={session}
           chat={chatTab}

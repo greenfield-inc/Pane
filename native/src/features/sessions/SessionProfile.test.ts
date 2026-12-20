@@ -90,10 +90,10 @@ describe('the card', () => {
 });
 
 describe('the button, to VoiceOver', () => {
-  it('says who it is and what waits, that a tap opens the menu, and opens the card without a hold', () => {
+  it('says who it is, that a tap opens the menu, and opens the card without a hold', () => {
     const onAbout = vi.fn();
-    const [button] = draw(createElement(ProfileButton, { face: face()!, testID: 'b', waiting: 3, onPress: () => undefined, onAbout }));
-    expect(button.props).toMatchObject({ accessibilityLabel: 'Launch Lead, 3 waiting', accessibilityHint: 'Opens the Session’s menu', accessibilityActions: [{ name: 'about', label: 'About Launch Lead' }] });
+    const [button] = draw(createElement(ProfileButton, { face: face()!, testID: 'b', onPress: () => undefined, onAbout }));
+    expect(button.props).toMatchObject({ accessibilityLabel: 'Launch Lead', accessibilityHint: 'Opens the Session’s menu', accessibilityActions: [{ name: 'about', label: 'About Launch Lead' }] });
     // SAFETY: the handler above.
     (button.props.onAccessibilityAction as (event: object) => void)({ nativeEvent: { actionName: 'about' } });
     expect(onAbout).toHaveBeenCalledOnce();

@@ -178,27 +178,29 @@ describe('the folded iPhone Duo', () => {
 
 describe('the picture of who the Session is with', () => {
   const card = 'session-profile-card';
-  it.each([{ on: 'an iPhone', folded: false, button: 'session-switch' }, { on: 'the folded Duo', folded: true, button: 'terminal-more' }])('on $on, opens their card on a hold, which a tap elsewhere closes', async ({ folded, button }) => {
-    phone.folded = folded;
-    await openSession();
+  const hold = async (button: string) => {
     touch(button, 'topTouchStart', { x: 10, y: 10 });
     await settle();
-    expect(drawn(card)).toBe(true);
+    const opened = drawn(card);
     touch(button, 'topTouchEnd', { x: 10, y: 10 });
     await settle();
+    return opened;
+  };
+
+  it('on the folded Duo, opens their card on a hold, which a tap elsewhere closes', async () => {
+    phone.folded = true;
+    await openSession();
+    expect(await hold('terminal-more')).toBe(true);
     expect(drawn(card)).toBe(true);
-    expect(drawn('session-switch-menu')).toBe(false);
     tap(`${card}-scrim`);
     await settle();
     expect(drawn(card)).toBe(false);
   });
 
-  it('opens the same menu as before on a tap, and no card', async () => {
+  it('is not on an iPhone: its switch button opens the menu, held or tapped', async () => {
     await openSession();
-    tap('session-switch');
-    await settle();
+    expect(await hold('session-switch')).toBe(false);
     expect(drawn('session-switch-menu')).toBe(true);
-    expect(drawn(card)).toBe(false);
   });
 });
 
