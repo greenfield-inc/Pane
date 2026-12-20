@@ -19,7 +19,7 @@ vi.mock('@/daemon', () => ({ useReadOnlyHost: () => false, useDaemon: () => ({ p
 // Nothing is held for Undo here.
 vi.mock('@/features/approvals/ArchiveUndo', () => ({ useUnheldNotify: <T>(state: T) => state, ArchiveUndoBar: () => null }));
 vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) => color, useTheme: () => ({ radius: {}, colors: {}, machine: ['blue'] }) }));
-vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, pressedOpacity: () => 1 }));
+vi.mock('@/ui', () => ({ Button: () => null, EmptyState: () => null, ErrorState: () => null, Icon: () => null, Segments: () => null, SkeletonSwap: ({ children }: { children: ReactElement }) => children, Text: () => null, KeyboardRow: 'RCTView', pressedOpacity: () => 1 }));
 vi.mock('@/ui/toast', () => ({ showToast: () => 1 }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
@@ -74,7 +74,7 @@ const ask = (state: NotifyItem['state'] = 'waiting'): NotifyItem => ({ id: `q${+
 const row = (item: NotifyItem) => createElement(WaitingApprovalRow, { item, at: 1, now: 1, last: true, fresh: false, origin: false, machine: null, canAnswer: true, onPress: () => void did.push('opened'), testID: 'row' });
 const card = (item: NotifyItem, inChat = false) => createElement(AnswerCard, { item, sessionId: 's1', inChat });
 const page = (item: NotifyItem) => createElement(ApprovalPage, {
-  item, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false,
+  item, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false, part: 'questions', onPart: () => undefined,
   onStep: () => undefined, onLeave: () => void did.push('left'), leaveTitle: 'Done', onRefresh: () => Promise.resolve(),
 });
 /** A Session's Approvals tab with only this one, answered earlier today. */

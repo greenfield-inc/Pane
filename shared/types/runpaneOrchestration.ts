@@ -389,10 +389,11 @@ export interface RunpaneRepoListResult {
  * panels create and sessions create honour `resume`, launching the agent's own resume for that id
  * and recording it as the tab's conversation. `session-move`: this Pane can receive a whole Session
  * from another of the owner's machines (the `runpane:move:` calls, docs/SESSIONS.md).
+ * `session-move-linked`: it takes those calls from a computer linked with full access too.
  * `chat-settings`: panels create applies a chat tab's `fullAccess`, `mode`, `model` and `effort`
  * before the first prompt; runpane refuses those flags for a Pane without it.
  */
-export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions'] as const;
+export const RUNPANE_DAEMON_FEATURES = ['resume-on-create', 'session-move', 'chat-settings', 'file-versions', 'session-move-linked'] as const;
 
 export interface RunpaneDoctorResult {
   ok: true;

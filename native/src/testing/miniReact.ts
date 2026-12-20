@@ -83,6 +83,7 @@ export const miniReact = {
     },
     useCallback: <T>(callback: T) => callback,
     useLayoutEffect: (run: () => void | (() => void), deps?: readonly unknown[]) => miniReact.hooks.useEffect(run, deps),
+    useImperativeHandle: () => undefined,
     useEffectEvent<A extends unknown[], R>(handler: (...args: A) => R) {
       const kept = slot(() => ({ handler })).value;
       kept.handler = handler;

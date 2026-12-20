@@ -14,7 +14,10 @@ import { filterSessions, homeSessions, type SessionRow } from '@/features/home/h
 import { WorkingRing } from '@/features/home/SessionRows';
 import { initials } from '@/features/layout/railRecent';
 import { screenId, useOpenFromHome, useWideLayout } from '@/features/layout/wideLayout';
+import type { SidebarSection } from '@/features/panes/paneList';
+import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { usePaneActions } from '@/features/panes/usePaneActions';
+import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
@@ -22,12 +25,14 @@ import { duoExit, useDuo } from './duoStore';
 import { sideShown, stay, toggleSide } from './duoSteps';
 import { DUO_SIDE } from './duoLayout';
 
-type Item = { kind: 'head'; key: string; title: string } | { kind: 'row'; key: string; row: SessionRow };
+type Section = Extract<SidebarSection, 'pinned' | 'sessions'>;
+type Item = { kind: 'head'; key: string; section: Section; title: string; count: number; open: boolean; chevron: boolean; searching: boolean } | { kind: 'row'; key: string; row: SessionRow };
 
 /**
  * The sidebar of the unfolded iPhone Duo on its side: the desktop's Session rows at phone size,
  * Pinned above the rest, under a bar with the sidebar button, the computer menu and Approvals;
  * Settings, Search and New Session at its foot, which rides up with the keyboard.
+ * A tap on a section's header collapses it, remembered on this device (`panes/sidebarSections`).
  */
 export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const theme = useTheme();
@@ -39,6 +44,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const query = useHomeView(state => state.query);
   const setQuery = useHomeView(state => state.setQuery);
   const rows = filterSessions(sessions, 'all', query);
+  useReadAhead(rows);
   const actions = usePaneActions();
   const open = useOpenFromHome();
   const openNow = useWideLayout(state => state.open);
@@ -58,12 +64,20 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const currentKey = here.profile.id;
 
   // A search that matches nothing says so, as Home's does.
-  const noMatches = rows.length === 0 && query.trim() !== '';
+  const searching = query.trim() !== '';
+  const noMatches = rows.length === 0 && searching;
+  // Shared with the Panes screen's sections; a header shows its chevron once tapped, or while collapsed.
+  // A search opens every section, as the Panes screen's does, so a match never hides under a header.
+  const expanded = useSidebarSections(state => state.expanded);
+  const touched = useSidebarSections(state => state.touched);
+  const section = (id: Section, title: string, list: SessionRow[]): Item[] => [
+    { kind: 'head', key: `h-${id}`, section: id, title, count: list.length, open: expanded[id] || searching, chevron: !searching && (!expanded[id] || touched.includes(id)), searching },
+    ...(expanded[id] || searching ? list.map(row => ({ kind: 'row' as const, key: row.key, row })) : []),
+  ];
+  const pinned = rows.filter(row => row.session.isPinned);
   const items: Item[] = noMatches ? [] : [
-    ...(rows.some(row => row.session.isPinned) ? [{ kind: 'head' as const, key: 'h-pinned', title: 'Pinned' }] : []),
-    ...rows.filter(row => row.session.isPinned).map(row => ({ kind: 'row' as const, key: row.key, row })),
-    { kind: 'head', key: 'h-sessions', title: 'Sessions' },
-    ...rows.filter(row => !row.session.isPinned).map(row => ({ kind: 'row' as const, key: row.key, row })),
+    ...(pinned.length > 0 ? section('pinned', 'Pinned', pinned) : []),
+    ...section('sessions', 'Sessions', rows.filter(row => !row.session.isPinned)),
   ];
   const go = (then: () => void) => {
     duoExit();
@@ -112,7 +126,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
         contentContainerStyle={styles.list}
         ListEmptyComponent={noMatches ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." /> : null}
         renderItem={({ item }) => (item.kind === 'head'
-          ? <Text variant="caption" tone="muted" accessibilityRole="header" style={styles.head}>{item.title.toUpperCase()}</Text>
+          ? <SectionHead item={item} />
           : <SideRow row={item.row} machine={chipMachines.find(machine => machine.key === item.row.machineKey)} selected={item.row.machineKey === currentKey && item.row.session.id === openId} onPress={() => openRow(item.row)} />)}
       />
       <Animated.View style={[styles.foot, { backgroundColor: colors.sidebar }, foot]}>
@@ -126,6 +140,27 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
         <Round testID="home-new" label="New Session" ios="square.and.pencil" android="edit_square" filled onPress={() => go(() => router.push({ pathname: '/new', params: { kind: 'session' } }))} />
       </Animated.View>
     </View>
+  );
+}
+
+/**
+ * A section's header: a tap collapses or opens it. A collapsed one says how many Sessions it holds,
+ * and says "collapsed" itself: iOS reports `expanded: false` as no state at all. During a search
+ * every section is open and the header is plain text, so a tap can't fold what the search shows.
+ */
+function SectionHead({ item }: { item: Extract<Item, { kind: 'head' }> }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable testID={`duo-section-${item.section}`} disabled={item.searching} accessibilityRole={item.searching ? 'header' : 'button'}
+      accessibilityLabel={item.open ? item.title : `${item.title}, collapsed${item.count > 0 ? `, ${item.count}` : ''}`}
+      accessibilityState={item.searching ? undefined : { expanded: item.open }} onPress={() => useSidebarSections.getState().toggle(item.section)}
+      style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
+      <Text variant="caption" tone="muted" numberOfLines={1} style={styles.headTitle}>{item.title.toUpperCase()}</Text>
+      {!item.open && item.count > 0 ? <Text variant="caption" tone="muted" style={styles.headCount}>{item.count}</Text> : null}
+      {item.chevron ? (
+        <View style={styles.chevron}><Icon ios={item.open ? 'chevron.down' : 'chevron.right'} android={item.open ? 'expand_more' : 'chevron_right'} size={11} color={colors.textMuted} /></View>
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -179,7 +214,10 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   approvals: { marginLeft: 'auto', height: 36, minWidth: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 8, borderRadius: 18 },
   list: { paddingBottom: 16 },
-  head: { paddingHorizontal: 18, paddingTop: 16, paddingBottom: 6, letterSpacing: 0.7 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 6 },
+  headTitle: { flex: 1, minWidth: 0, letterSpacing: 0.7 },
+  headCount: { fontVariant: ['tabular-nums'] },
+  chevron: { width: 14, height: 14, alignItems: 'center', justifyContent: 'center' },
   row: { marginHorizontal: 8, minHeight: 44, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10 },
   avatar: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   initials: { fontSize: 9, lineHeight: 12, fontWeight: '700' },

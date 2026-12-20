@@ -59,6 +59,7 @@ import { DEEPGRAM_LISTEN_ENDPOINT } from '../../../shared/voice/deepgramLive';
 import { relayDeepgramLive, savedDeepgramKey } from '../services/voiceStreamRelay';
 import { dictationLanguageOf } from '../../../shared/voice/deepgramLive';
 import { streamWorktreePreview } from '../services/mediaStream';
+import { SESSION_MOVE_CHANNELS, SESSION_MOVE_TARGET_CHANNELS } from '../../../shared/types/sessionMove';
 import { confirmedSharers } from './relay/confirmedSharers';
 import { RecentWrites, type InvokeAnswer } from './recentWrites';
 import type { ForwardedClient } from './relay/computerTlsServer';
@@ -328,8 +329,11 @@ const GLASSES_OWNER_REQUIRED = {
  * machine commands, and only a paired phone or linked computer manages glasses.
  */
 // A Session move (the target's `runpane:move:` and the source's `runpane:sessions:move*`) reaches a
-// machine only from the owner's own machines, never a paired phone or code.
+// machine only from the owner's own machines or a computer linked with full access, never a paired phone or code.
 const WORKSPACE_ONLY_CHANNEL_PREFIXES = ['runpane:machine:', 'runpane:glasses:', 'runpane:move:', 'runpane:sessions:move'];
+
+/** The calls a Session move makes, on the machine it leaves and the one it goes to. */
+const SESSION_MOVE_CALLS: ReadonlySet<string> = new Set([...Object.values(SESSION_MOVE_CHANNELS), ...Object.values(SESSION_MOVE_TARGET_CHANNELS)]);
 
 const WORKSPACE_LISTEN_HOST = '127.0.0.1';
 
@@ -1027,8 +1031,10 @@ export class PaneRemoteHttpApiServer {
       this.writeJson(response, auth.statusCode, auth);
       return;
     }
-    // A linked computer (QR pairing) is the owner's own device, so it runs machine commands as runpane workspace does.
-    const linkedComputer = auth.client?.kind === 'computer' && invokeRequest.channel.startsWith('runpane:machine:');
+    // A computer linked with full access (QR pairing) is the owner's own device, so it runs machine commands as
+    // runpane workspace does, and moves Sessions.
+    const linkedComputer = auth.client?.kind === 'computer' && access === 'full'
+      && (invokeRequest.channel.startsWith('runpane:machine:') || SESSION_MOVE_CALLS.has(invokeRequest.channel));
     // A paired phone or linked computer holds a token only the owner's QR gave out, so it manages this computer's glasses.
     const pairedDeviceGlasses = Boolean(this.glasses && auth.client) && invokeRequest.channel.startsWith('runpane:glasses:');
     // A token on the Tailscale listener (D-51) gets what it gets on every other listener, not the owner's Tailscale identity.

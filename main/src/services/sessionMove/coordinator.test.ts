@@ -1,20 +1,23 @@
 import { execFileSync } from 'child_process';
 import fs from 'fs';
+import http from 'http';
+import type { AddressInfo } from 'net';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SESSION_MOVE_TARGET_CHANNELS, type SessionMovePreflight, type SessionMoveProgress } from '../../../../shared/types/sessionMove';
+import { SESSION_MOVE_TARGET_CHANNELS, type SessionMoveMark, type SessionMovePreflight, type SessionMoveProgress } from '../../../../shared/types/sessionMove';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { ensureFileVersionsSchema, FileVersions } from '../../database/fileVersions';
 import { databaseService } from '../database';
 import { panelManager } from '../panelManager';
 import type { OrchestrationSessionRecord } from '../../../../shared/types/orchestrationSession';
+import { normalizeRemoteDaemonConfig } from '../../../../shared/types/remoteDaemon';
 import { PaneCommandRegistry } from '../../daemon/commandRegistry';
 import type { AppServices } from '../../ipc/types';
 import { MoveCoordinator } from './coordinator';
 import { createSnapshot } from './gitSnapshot';
 import * as peers from './peer';
-import { boundary, decodeBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 
 /**
  * The source side of a move against a real git worktree and the test PANE_DIR, with the move's
@@ -157,6 +160,102 @@ describe('the text Pane kept for a moved Session\'s files', () => {
     expect(versions.forMove('owner')).toHaveLength(1);
     vi.restoreAllMocks();
     db.close();
+  });
+});
+
+describe('a move to a linked computer', () => {
+  it('whose connection drops halfway through sending leaves the Session whole here: not frozen, its uncommitted work and refs as they were', async () => {
+    const worktree = path.join(root, 'repo');
+    fs.mkdirSync(worktree);
+    git(worktree, 'init', '-q');
+    fs.writeFileSync(path.join(worktree, 'work'), 'base');
+    git(worktree, 'add', '.');
+    git(worktree, 'commit', '-qm', 'base');
+    fs.writeFileSync(path.join(worktree, 'work'), 'uncommitted');
+    const before = [git(worktree, 'status', '--porcelain'), git(worktree, 'for-each-ref')];
+
+    // The computer's Pane takes the first file, then the connection goes away.
+    const channels: string[] = [];
+    let dropped = false;
+    const server = http.createServer((request, response) => {
+      let text = '';
+      request.on('data', chunk => { text += chunk; });
+      request.on('end', () => {
+        const { channel, args } = decodeBoundary(JSON.parse(text), boundary.object({ channel: boundary.string, args: boundary.array(boundary.jsonObject) }));
+        channels.push(channel);
+        if (dropped) { request.socket.destroy(); return; }
+        const reply = channel === 'runpane:doctor' ? { daemon: { features: ['session-move', 'session-move-linked'] } } : { path: args[0].path, ...decodeBoundary(args[0].last, boundary.jsonObject) };
+        dropped = channel === SESSION_MOVE_TARGET_CHANNELS.write;
+        response.end(JSON.stringify({ ok: true, result: reply }));
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a TCP server that is listening reports an AddressInfo.
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const remoteDaemon = normalizeRemoteDaemonConfig({ client: { mode: 'local', computers: [{ id: 'studio', label: 'Studio', routes: [{ id: 'relay:x', kind: 'relay', source: 'link', baseUrl, token: 'link-token', relay: { computerId: 'studiorelayid', fingerprint: 'key' } }] }] } });
+
+    vi.spyOn(databaseService, 'getSession').mockReturnValue(undefined);
+    vi.spyOn(databaseService, 'getSessionPanelLayout').mockReturnValue(null);
+    vi.spyOn(panelManager, 'getPanelsForSession').mockReturnValue([]);
+    const folder = path.join(root, 'pane', 'sessions', 'session');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'notes.md'), 'notes');
+    const marks: Array<SessionMoveMark | undefined> = [];
+    const held: boolean[] = [];
+    const servicesFixture = {
+      configManager: { getConfig: () => ({ remoteDaemon }) },
+      orchestrationSessionManager: {
+        get: async () => ({ id: 'session', name: 'Session', internalSessionId: 'owner', associations: [{ paneId: 'member' }] }),
+        holdTimersForMove: (_id: string, hold: boolean) => held.push(hold),
+        setMoveMark: async (_id: string, mark: SessionMoveMark | undefined) => { marks.push(mark); },
+      },
+      sessionManager: { getSession: (id: string) => id === 'member' ? { id, name: 'member', worktreePath: worktree, archived: false } : undefined },
+    };
+    // SAFETY: the fixture supplies the exact AppServices members the steps up to the send read, with their call shapes.
+    const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+    Object.assign(coordinator, {
+      check: async ({ target }: { target: string }): Promise<SessionMovePreflight> => ({ target, ready: true, checks: [], paneCount: 1, tabCount: 0, bytes: 0 }),
+    });
+    try {
+      await coordinator.start({ sessionId: 'session', target: 'Studio', computerId: 'studio' });
+      await vi.waitFor(async () => { expect((await coordinator.status({ sessionId: 'session' }))?.phase).toBe('failed'); }, { timeout: 10_000 });
+    } finally {
+      server.close();
+      vi.restoreAllMocks();
+    }
+    const failed = await coordinator.status({ sessionId: 'session' });
+    expect(channels.filter(channel => channel === SESSION_MOVE_TARGET_CHANNELS.write).length).toBeGreaterThan(1);
+    expect(failed).toMatchObject({ frozen: false, error: { message: expect.stringContaining('The Session is running here again, unchanged.') } });
+    expect(marks).toEqual([]);
+    expect(held.at(-1)).toBe(false);
+    expect([git(worktree, 'status', '--porcelain'), git(worktree, 'for-each-ref')]).toEqual(before);
+    expect(fs.readFileSync(path.join(worktree, 'work'), 'utf8')).toBe('uncommitted');
+    expect(fs.readFileSync(path.join(folder, 'notes.md'), 'utf8')).toBe('notes');
+  });
+
+  it('on an older Pane asks to update it before anything else', async () => {
+    const invoke = vi.fn(async (_channel: string, _args: JsonValue[], schema: Parameters<peers.MovePeer['invoke']>[2]) => decodeBoundary({ daemon: { features: ['session-move'] } }, schema));
+    // SAFETY: the peer answers only the doctor call this path makes.
+    vi.spyOn(peers, 'resolvePeer').mockReturnValue({ name: 'Studio', invoke } as peers.MovePeer);
+    const servicesFixture = { configManager: { getConfig: () => ({}) }, orchestrationSessionManager: { get: async () => ({ id: 'session', name: 'Session', internalSessionId: 'owner', associations: [] }) } };
+    // SAFETY: the fixture supplies the exact AppServices members check reads before the target's version.
+    const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+    const result = await coordinator.check({ sessionId: 'session', target: 'Studio', computerId: 'studio' });
+    expect(result).toMatchObject({ ready: false, checks: [{ id: 'version', title: 'Update Pane on Studio' }] });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+  });
+
+  it('interrupted by a restart after the freeze asks the same computer again', async () => {
+    const resolved = vi.spyOn(peers, 'resolvePeer').mockReturnValue({ name: 'Studio', invoke: async () => { throw new Error('offline'); } });
+    vi.spyOn(panelManager, 'getPanelsForSession').mockReturnValue([]);
+    const record = { id: 'session', name: 'Session', internalSessionId: 'owner', associations: [], move: { state: 'moving', machine: 'Studio', computerId: 'studio', moveId: 'move-0001', at: '' } };
+    const servicesFixture = { configManager: { getConfig: () => ({}) }, orchestrationSessionManager: { get: async () => record } };
+    // SAFETY: the fixture supplies the exact AppServices members recovery reads.
+    const coordinator = new MoveCoordinator(servicesFixture as AppServices, new PaneCommandRegistry());
+    expect(await coordinator.status({ sessionId: 'session' })).toMatchObject({ phase: 'confirming', frozen: true });
+    expect(resolved).toHaveBeenCalledWith('Studio', expect.anything(), 'studio');
+    vi.restoreAllMocks();
   });
 });
 

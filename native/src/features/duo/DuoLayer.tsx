@@ -4,6 +4,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { AnimatedRestingBox } from '@/features/layout/RestingBox';
 import { InColumn } from '@/features/layout/wideLayout';
 import { useTheme } from '@/theme';
 
@@ -67,6 +68,12 @@ export function DuoLayer({ width, left, inset }: { width: number; left: number; 
   );
 }
 
+/** Where a place on the right stands, for Reanimated and for React (`AnimatedRestingBox`). */
+function placed(left: number, width: number, x = 0, opacity = 1) {
+  'worklet';
+  return { left, width, opacity, transform: [{ translateX: x }] };
+}
+
 /**
  * One place on the right: what is in it slides in from the right edge (fading up from 40%), moves
  * when its place changes, and slides back out when it closes. Another item in the same place slides
@@ -82,25 +89,31 @@ function Glide({ item, left, width, exitTo, move, children }: { item: DuoItem | 
   const step = useSharedValue(1);
   const box = useSharedValue({ left: item ? left : exitTo, width });
   const was = useRef({ item, left, width });
+  // Where it last landed (an opening starts from its first frame).
+  const [rest, setRest] = useState(() => placed(item ? left : exitTo, width));
 
   useEffect(() => {
     const timing = duoTiming(reduced);
     const before = was.current;
     was.current = { item, left, width };
+    const land = () => setRest(placed(left, width));
+    // A place opened again before this runs stays.
+    const gone = () => { if (!was.current.item) setShown(null); };
     if (item && !before.item) {
       // Opening: in from the right edge.
       setShown(item);
       setLeaving(null);
+      setRest(placed(left, width, exitTo - left, 0.4));
       box.value = { left, width };
       x.value = exitTo - left;
       fade.value = 0.4;
-      x.value = withTiming(0, timing);
+      x.value = withTiming(0, timing, done => { if (done) scheduleOnRN(land); });
       fade.value = withTiming(1, timing);
       return;
     }
     if (!item && before.item) {
       // Closing: out to the right edge, then gone.
-      x.value = withTiming(exitTo - box.value.left, timing, done => { if (done) scheduleOnRN(setShown, null); });
+      x.value = withTiming(exitTo - box.value.left, timing, done => { if (done) scheduleOnRN(gone); });
       fade.value = withTiming(0.4, timing);
       return;
     }
@@ -110,7 +123,7 @@ function Glide({ item, left, width, exitTo, move, children }: { item: DuoItem | 
       const from = box.value.left + x.value;
       box.value = { left, width };
       x.value = from - left;
-      x.value = withTiming(0, timing);
+      x.value = withTiming(0, timing, done => { if (done) scheduleOnRN(land); });
     }
     if (before.item && !sameItem(before.item, item)) {
       setLeaving({ item: before.item, back: move === 'pop' });
@@ -120,7 +133,7 @@ function Glide({ item, left, width, exitTo, move, children }: { item: DuoItem | 
     }
   }, [item, left, width, exitTo, move, reduced, box, x, fade, step]);
 
-  const place = useAnimatedStyle(() => ({ left: box.value.left, width: box.value.width, opacity: fade.value, transform: [{ translateX: x.value }] }));
+  const place = useAnimatedStyle(() => placed(box.value.left, box.value.width, x.value, fade.value));
   // A step forward: the new one over the old, which steps back a little; a step back: the old one off the new.
   const front = useAnimatedStyle(() => ({ transform: [{ translateX: (1 - step.value) * box.value.width }] }));
   const under = useAnimatedStyle(() => ({ opacity: 1 - 0.4 * step.value, transform: [{ translateX: -0.12 * box.value.width * step.value }] }));
@@ -131,9 +144,9 @@ function Glide({ item, left, width, exitTo, move, children }: { item: DuoItem | 
   const current = <Animated.View key="shown" style={[StyleSheet.absoluteFill, leaving ? (leaving.back ? backUnder : front) : null]}>{children(shown)}</Animated.View>;
   const old = leaving ? <Animated.View key="leaving" pointerEvents="none" style={[StyleSheet.absoluteFill, leaving.back ? backFront : under]}>{children(leaving.item)}</Animated.View> : null;
   return (
-    <Animated.View style={[styles.glide, { shadowColor: colors.shadow }, place]}>
+    <AnimatedRestingBox resting={rest} style={[styles.glide, { shadowColor: colors.shadow }, place]}>
       {leaving?.back ? <>{current}{old}</> : <>{old}{current}</>}
-    </Animated.View>
+    </AnimatedRestingBox>
   );
 }
 
@@ -143,21 +156,27 @@ function Peek({ shown, left, onClose }: { shown: boolean; left: number; onClose:
   const reduced = useReducedMotion();
   const [mounted, setMounted] = useState(shown);
   const open = useSharedValue(shown ? 1 : 0);
+  // Where it last landed: 1 over the chat, 0 away.
+  const [rest, setRest] = useState(shown ? 1 : 0);
   if (shown && !mounted) setMounted(true);
   useEffect(() => {
-    open.value = withTiming(shown ? 1 : 0, duoTiming(reduced), done => { if (done && !shown) scheduleOnRN(setMounted, false); });
+    const land = () => {
+      setRest(shown ? 1 : 0);
+      if (!shown) setMounted(false);
+    };
+    open.value = withTiming(shown ? 1 : 0, duoTiming(reduced), done => { if (done) scheduleOnRN(land); });
   }, [shown, reduced, open]);
   const scrim = useAnimatedStyle(() => ({ opacity: open.value }));
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: (open.value - 1) * DUO_SIDE }] }));
   if (!mounted) return null;
   return (
     <>
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }, scrim]}>
+      <AnimatedRestingBox resting={{ opacity: rest }} style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }, scrim]}>
         <Pressable testID="duo-peek-scrim" accessibilityRole="button" accessibilityLabel="Close the sidebar" onPress={onClose} style={StyleSheet.absoluteFill} />
-      </Animated.View>
-      <Animated.View style={[styles.peek, { left, shadowColor: colors.shadow }, slide]}>
+      </AnimatedRestingBox>
+      <AnimatedRestingBox resting={{ transform: [{ translateX: (rest - 1) * DUO_SIDE }] }} style={[styles.peek, { left, shadowColor: colors.shadow }, slide]}>
         <InColumn value><DuoSidebar peek /></InColumn>
-      </Animated.View>
+      </AnimatedRestingBox>
     </>
   );
 }

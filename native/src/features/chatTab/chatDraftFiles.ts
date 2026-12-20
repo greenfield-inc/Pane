@@ -1,5 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
+import { keepClosedChats } from '@shared/chatTabViewer';
+
 import { ChatDrafts, type ChatDraftFiles } from './chatDrafts';
 
 /** In the app's documents, since the system may empty the cache at any time. */
@@ -35,3 +37,6 @@ const files: ChatDraftFiles = {
 
 /** Every chat's unsent message on this phone. */
 export const chatDrafts = new ChatDrafts(files);
+
+/** Going back to any of the last 15 chats shows its messages at once. */
+keepClosedChats(15);

@@ -5,7 +5,8 @@ import type { AddressInfo } from 'net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, NATIVE_APP_WEBSOCKET_ORIGIN, type RemoteDaemonClientRecord, type RemoteDaemonConfig, type RemoteInvokeRequest } from '../../../shared/types/remoteDaemon';
 import { PaneCommandRegistry, teammatePaneCaller } from './commandRegistry';
-import { hashRemoteDaemonToken } from './auth';
+import { SESSION_MOVE_CHANNELS, SESSION_MOVE_TARGET_CHANNELS } from '../../../shared/types/sessionMove';
+import { hashDeviceToken, hashRemoteDaemonToken } from './auth';
 import type { WorkspaceSecretVerifier } from './workspacePassword';
 import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
@@ -475,6 +476,63 @@ describe('PaneRemoteHttpApiServer', () => {
       .resolves.toEqual({ statusCode: 200, body: { ok: true, result: { hostname: 'travel-laptop' } } });
     await expect(requestJson(server, 'POST', '/invoke', { channel: 'runpane:machine:info', args: [] }, 'secret-token'))
       .resolves.toMatchObject({ statusCode: 403, body: { ok: false, error: { code: 'ERR_WORKSPACE_ONLY_COMMAND' } } });
+  });
+
+  describe('the calls of a Session move', () => {
+    const calls = [...Object.values(SESSION_MOVE_CHANNELS), ...Object.values(SESSION_MOVE_TARGET_CHANNELS)];
+    const record = (token: string, extra: Partial<RemoteDaemonConfig['host']['clients'][number]>) => ({
+      id: token, label: token, createdAt: '2026-11-14T00:00:00.000Z', tokenHash: hashDeviceToken(token, extra.access), ...extra,
+    });
+    const linked = record('link-token', { kind: 'computer', computerId: 'abcdefghijklmnop' });
+    const watching = record('pane_read_link', { kind: 'computer', computerId: 'ponmlkjihgfedcba', access: 'read' });
+    const watchingPhone = record('pane_read_phone', { access: 'read' });
+
+    async function start() {
+      const ran: string[] = [];
+      const registry = new PaneCommandRegistry();
+      for (const channel of calls) registry.register(channel, async () => { ran.push(channel); return { ok: true }; });
+      registry.register('runpane:move:later', async () => { ran.push('runpane:move:later'); return { ok: true }; });
+      const config = createEnabledRemoteConfig();
+      config.host.clients.push(linked, watching, watchingPhone);
+      const server = new PaneRemoteHttpApiServer(registry, createConfigManagerStub(config));
+      activeServers.push(server);
+      await server.start();
+      const call = (channel: string, token?: string) => requestJson(server, 'POST', '/invoke', { channel, args: [{}] }, token);
+      const unlink = () => { config.host.clients = config.host.clients.filter((client) => client.id !== linked.id); };
+      return { ran, call, unlink };
+    }
+
+    it('run for a computer linked with full access', async () => {
+      const { ran, call } = await start();
+      for (const channel of calls) expect(await call(channel, 'link-token')).toMatchObject({ statusCode: 200 });
+      expect(ran).toEqual(calls);
+    });
+
+    it.each([
+      ['a paired phone with full access', 'secret-token', 403, 'ERR_WORKSPACE_ONLY_COMMAND'],
+      ['a phone paired Read only', 'pane_read_phone', 409, 'ERR_READ_ONLY_ACCESS'],
+      ['a computer linked Read only', 'pane_read_link', 409, 'ERR_READ_ONLY_ACCESS'],
+      ['a token this computer never gave out', 'made-up', 403, 'ERR_REMOTE_DAEMON_AUTH_INVALID'],
+      ['a caller with no token', undefined, 401, 'ERR_REMOTE_DAEMON_AUTH_REQUIRED'],
+    ])('are refused for %s, and nothing runs', async (_who, token, statusCode, code) => {
+      const { ran, call } = await start();
+      for (const channel of calls) expect(await call(channel, token)).toMatchObject({ statusCode, body: { ok: false, error: { code } } });
+      expect(ran).toEqual([]);
+    });
+
+    it('are refused for a computer once it is unlinked, even in the middle of a move', async () => {
+      const { ran, call, unlink } = await start();
+      expect(await call(SESSION_MOVE_TARGET_CHANNELS.write, 'link-token')).toMatchObject({ statusCode: 200 });
+      unlink();
+      expect(await call(SESSION_MOVE_TARGET_CHANNELS.write, 'link-token')).toMatchObject({ statusCode: 403, body: { error: { code: 'ERR_REMOTE_DAEMON_AUTH_INVALID' } } });
+      expect(ran).toEqual([SESSION_MOVE_TARGET_CHANNELS.write]);
+    });
+
+    it('are the only ones a link opens: a new command under the same name stays closed', async () => {
+      const { ran, call } = await start();
+      expect(await call('runpane:move:later', 'link-token')).toMatchObject({ statusCode: 403, body: { error: { code: 'ERR_WORKSPACE_ONLY_COMMAND' } } });
+      expect(ran).toEqual([]);
+    });
   });
 
   describe('a paired device removed while its streams are open', () => {

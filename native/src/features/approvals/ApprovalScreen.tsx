@@ -1,5 +1,5 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,8 +9,9 @@ import { useDaemon } from '@/daemon';
 import { Empty } from '@/features/home/HomeNotes';
 import { useBoard } from '@/features/home/useBoard';
 import { useHomeFeeds } from '@/features/home/useHomeData';
+import { approvalViews } from '@/features/duo/ThumbRail';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
-import { KeepsSidebar, useSidebarInset } from '@/features/layout/BesideColumn';
+import { KeepsSidebar, useFolded, useSidebarInset } from '@/features/layout/BesideColumn';
 import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 import { useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { useNotifyShared } from '@/features/notify/hooks';
@@ -32,6 +33,7 @@ import { useApprovalSort } from './approvalSortPreference';
 import { approvalParams, approvalWorkspace, isResolved, type ApprovalList, type ApprovalWorkspace } from './approvals';
 import { questionRowKey, withoutHeld } from './archiveHold';
 import { showTrashMenu, useCloseNow } from './CloseWithMessage';
+import type { ApprovalPart } from './approvalRules';
 import { approvalStops, keptInPlace, onwardFrom, orderKey, stopKey, walkApprovals, type ApprovalStop } from './approvalWalk';
 import { openFromApprovals } from './openApproval';
 import { useAfterWords, useHeldVoice } from './ReplyVoice';
@@ -95,6 +97,13 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     // recording here ends first, and its words go into this approval before the switch closes it.
     else afterWords(() => openFromApprovals(stop, list, profile.id, 'replace'));
   };
+  // Each approval's open part, kept here for the folded Duo, whose strip picks it outside the page.
+  const [parts, setParts] = useState<Readonly<Record<string, ApprovalPart>>>({});
+  const partOf = (id: string): ApprovalPart => parts[id] ?? 'questions';
+  const showPart = (id: string, part: ApprovalPart) => setParts(current => ({ ...current, [id]: part }));
+  const folded = useFolded();
+  // How each mounted page opens one of its parts, for the strip.
+  const [openers] = useState(() => new Map<string, (part: ApprovalPart) => void>());
   const leave = () => {
     if (inSession && router.canGoBack()) router.back();
     else router.dismissTo('/');
@@ -126,7 +135,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       if (!found) return <PageSkeleton />;
       // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
       const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
-      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+      return <StartsOver key={found.card.id} onStart={() => showPart(found.card.id, 'questions')}><ApprovalPage item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'}
+        rail={folded} opens={open => { if (open) openers.set(found.card.id, open); else openers.delete(found.card.id); }} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} /></StartsOver>;
     };
     content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {
@@ -178,10 +188,17 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       </ApprovalNav>
       <ConnectionBar notice={notice} onRetry={retry} />
     </ApprovalBar>
-    <ApprovalStrip testID="approval-back" low />
+    <ApprovalStrip testID="approval-back" low parts={folded && shownItem ? approvalViews(shownItem, partOf(shownItem.id), part => openers.get(shownItem.id)?.(part)) : []} />
     </>
   );
   return <Workspace workspace={workspace} bar={bar} body={body} />;
+}
+
+/** Runs `onStart` before the page it holds is first seen: a page drawn anew starts on its questions. */
+function StartsOver({ onStart, children }: { onStart: () => void; children: ReactNode }) {
+  const start = useEffectEvent(onStart);
+  useLayoutEffect(() => start(), []);
+  return children;
 }
 
 function ApprovalBar({ children }: { children: ReactNode }) {

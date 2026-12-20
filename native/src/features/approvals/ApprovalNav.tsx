@@ -4,7 +4,9 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { goBack } from '@/features/app/goBack';
 import { Focusable } from '@/features/controller/Focusable';
+import { StripThumb, type Thumb } from '@/features/duo/ThumbRail';
 import { ControlStrip, StripBack, useControlStrip } from '@/features/layout/ControlStrip';
+import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 import { useShowsBack } from '@/features/layout/wideLayout';
 import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
@@ -53,11 +55,14 @@ export function ApprovalNav({ testID, children }: { testID: string; children?: R
   );
 }
 
-/** The iPhone Duo's sidebar for Approvals and one approval: Back under the status column, or at the bottom with `low`. Render it as a child of the screen's root view. */
-export function ApprovalStrip({ testID, low = false }: { testID: string; low?: boolean }) {
+/** The iPhone Duo's sidebar for Approvals and one approval: Back under the status column, or at the bottom with `low`, under the approval's `parts` in one capsule. Render it as a child of the screen's root view. */
+export function ApprovalStrip({ testID, low = false, parts = [] }: { testID: string; low?: boolean; parts?: readonly Thumb[] }) {
   const showsBack = useShowsBack();
   const label = useBackLabel();
   const back = showsBack ? <StripBack testID={testID} label={label === 'Back' ? 'Back' : `Back to ${label}`} onPress={goBack} /> : null;
+  // The strip puts its group away while the keyboard is up; Back stays, above the button that hides the keyboard.
+  const typing = useKeyboardEnd() > 0;
+  if (parts.length > 0 && !typing) return <ControlStrip group={[...parts.map(part => <StripThumb key={part.key} testID={`approval-part-${part.key}`} thumb={part} />), back]} />;
   return <ControlStrip more={low ? back : null}>{low ? null : back}</ControlStrip>;
 }
 
