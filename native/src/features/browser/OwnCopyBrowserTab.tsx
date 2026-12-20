@@ -143,7 +143,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
   // The person took over: the agent gets the page back from here too.
   const driver = state?.driver?.by === 'person' ? driverAction(state.driver, undefined) : undefined;
   const actions: AgentAction[] = [
-    ...(onWatchLive ? [{ id: 'watch-live', title: 'Watch live', icon: { ios: 'eye', android: 'visibility' } as const, onPress: onWatchLive }] : []),
+    ...(onWatchLive && (state?.agentUse || state?.driver?.by === 'agent') ? [{ id: 'watch-live', title: 'Watch live', icon: { ios: 'eye', android: 'visibility' } as const, onPress: onWatchLive }] : []),
     ...(driver ? [{ id: 'driver-action', title: driver.title, onPress: () => void browserChannels(client).driver(panel.id, driver.to).catch(error => toastFailure('Couldn’t hand the page back', error)) }] : []),
   ];
   const offline = presence === 'unreachable';
@@ -165,7 +165,7 @@ export function OwnCopyBrowserTab({ panel, onWatchLive }: { panel: ToolPanel; on
           <Text variant="footnote" tone="danger">{inputError}</Text>
         </Pressable>
       ) : null}
-      {!offline && page.kind === 'web' && at?.src === page.src ? <GoogleSignInLine url={at.url} /> : null}
+      {!offline && page.kind === 'web' && at?.src === page.src ? <GoogleSignInLine url={at.url} onWatchLive={onWatchLive} /> : null}
       <View style={styles.fill}>
         {offline ? (
           <StateScreen

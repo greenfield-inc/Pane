@@ -51,7 +51,7 @@ export function BrowserTab({ panel }: { panel: ToolPanel }) {
   const hostLocal = isHostLocalUrl(state?.currentUrl);
   // A sign-in popup always streams, even on a localhost callback: a copy would lose its opener.
   if (!state?.signInPopup && (!choice.stream || (hostLocal && !choice.asked))) {
-    return <OwnCopyBrowserTab panel={panel} onWatchLive={state?.agentUse || state?.driver?.by === 'agent' ? choice.live : undefined} />;
+    return <OwnCopyBrowserTab panel={panel} onWatchLive={choice.live} />;
   }
   // A sign-in popup's page exists only on the host: there is no copy to go back to.
   return <StreamedBrowserTab panel={panel} onBack={state?.signInPopup ? undefined : choice.back} onInput={choice.input} />;
