@@ -1775,7 +1775,7 @@ export function registerRunpaneHandlers(
     }, pauseActionMetrics);
   });
 
-  // Snooze and Send a message later (docs/SESSIONS.md): `--until` and `--at` are read here, with the
+  // Snooze and triggers (docs/SESSIONS.md): `--until` and `--at` are read here, with the
   // snooze box's reader, in the zone the CLI runs in; the reply says the exact time it chose.
   commandRegistry.register('runpane:sessions:snooze', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
     return withRunpaneAction(services, 'sessions:snooze', {}, async () => {
@@ -1808,37 +1808,35 @@ export function registerRunpaneHandlers(
     });
   });
 
-  commandRegistry.register('runpane:sessions:send-later', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
-    return withRunpaneAction(services, 'sessions:send-later', {}, async () => {
-      const input = decodeBoundary(request, runpaneSessionTimerSchema);
-      if (!input.message?.trim()) throw new PaneError('ERR_RUNPANE_MESSAGE_REQUIRED', 'runpane sessions send-later needs --message. Nothing was scheduled.', 'Pass --message "<text>" with --at.');
-      const manager = requireOrchestrationSessionManager(services);
-      const selector = runpaneTimerSession(manager, input);
-      const reading = readRunpaneWhen(services, input.when, input.zone, '--at');
-      const { session: record, id } = await manager.sendLater(selector, { at: reading.at, message: input.message, source: 'agent' });
-      return {
-        ok: true, sessionId: record.id, sessionName: record.name, at: new Date(reading.at).toISOString(), reading: reading.label, laterId: id,
-        message: `Will send the message to Session ${record.name} at ${runpaneWhenText(reading.at, input.zone)}.`,
-        nextCommand: `runpane sessions get --session ${record.id}`,
-      };
-    });
+  /**
+   * `sessions add-trigger`: `--at` once or `--cron` to repeat, with `--why`. `send-later` is add-trigger --at.
+   * Run from a Pane tab, the trigger is the agent's: it shows in blue, with the reason, until the person sees it.
+   */
+  const addTrigger = (action: string) => async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => withRunpaneAction(services, action, {}, async () => {
+    const input = decodeBoundary(request, runpaneAddTriggerSchema);
+    const verb = action.split(':')[1];
+    if (!input.message?.trim()) throw new PaneError('ERR_RUNPANE_MESSAGE_REQUIRED', `runpane sessions ${verb} needs --message. Nothing was scheduled.`, 'Pass --message "<text>" with --at "fri 2pm" (once) or --cron "0 9 * * 1-5" (repeats).');
+    if ((input.when === undefined) === (input.cron === undefined)) {
+      throw new PaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions ${verb} needs --at (once) or --cron (repeats), not both. Nothing was scheduled.`, 'Pass --at "fri 2pm" to send it once, or --name <name> --cron "0 9 * * 1-5" to repeat it.');
+    }
+    const manager = requireOrchestrationSessionManager(services);
+    const reading = input.when === undefined ? undefined : readRunpaneWhen(services, input.when, input.zone, '--at');
+    const { session: record, trigger } = await manager.saveTrigger(runpaneTimerSession(manager, input), {
+      name: input.name, prompt: input.message, cron: input.cron, at: reading && new Date(reading.at).toISOString(),
+      compact: input.compact === true, compactMessage: input.compactMessage, enabled: true, why: input.why,
+    }, input.callerPanelId ? 'agent' : 'user');
+    const next = trigger.nextRunAt ? runpaneWhenText(Date.parse(trigger.nextRunAt), input.zone) : undefined;
+    return {
+      ok: true, sessionId: record.id, sessionName: record.name, triggerId: trigger.id,
+      ...(trigger.nextRunAt && { at: trigger.nextRunAt }), ...(reading && { reading: reading.label }),
+      message: reading
+        ? `Will send the message to Session ${record.name} at ${next}, once.`
+        : `Added the trigger ${trigger.name} to Session ${record.name}${next ? `. It runs next at ${next}` : ''}.`,
+      nextCommand: `runpane sessions remove-trigger --session ${record.id} --trigger ${trigger.id}`,
+    };
   });
-
-  commandRegistry.register('runpane:sessions:add-trigger', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
-    return withRunpaneAction(services, 'sessions:add-trigger', {}, async () => {
-      const input = decodeBoundary(request, runpaneAddTriggerSchema);
-      const manager = requireOrchestrationSessionManager(services);
-      const { session: record, trigger } = await manager.saveTrigger(runpaneTimerSession(manager, input), {
-        name: input.name, prompt: input.message, cron: input.cron, compact: input.compact === true, compactMessage: input.compactMessage, enabled: true,
-      }, 'agent');
-      return {
-        ok: true, sessionId: record.id, sessionName: record.name, triggerId: trigger.id,
-        ...(trigger.nextRunAt && { at: trigger.nextRunAt }),
-        message: `Added the trigger ${trigger.name} to Session ${record.name}${trigger.nextRunAt ? `. It runs next at ${runpaneWhenText(Date.parse(trigger.nextRunAt), undefined)}` : ''}.`,
-        nextCommand: `runpane sessions get --session ${record.id}`,
-      };
-    });
-  });
+  commandRegistry.register('runpane:sessions:add-trigger', addTrigger('sessions:add-trigger'));
+  commandRegistry.register('runpane:sessions:send-later', addTrigger('sessions:send-later'));
 
   commandRegistry.register('runpane:sessions:remove-trigger', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
     return withRunpaneAction(services, 'sessions:remove-trigger', {}, async () => {
@@ -8223,7 +8221,7 @@ function savedMachineProfile(config: AppConfig, name: string): { id: string; lab
     .some(value => value?.toLowerCase() === wanted || value?.toLowerCase() === name.trim().toLowerCase()));
 }
 
-/** `runpane sessions snooze|wake|send-later`: the Session (else the caller's own), and the typed time with the CLI's zone. */
+/** `runpane sessions snooze|wake`: the Session (else the caller's own), and the typed time with the CLI's zone. */
 const runpaneSessionWakeSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
   callerPanelId: boundary.optional(boundary.nonEmptyString),
@@ -8233,9 +8231,12 @@ const runpaneAddTriggerSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
   callerPanelId: boundary.optional(boundary.nonEmptyString),
   callerPaneId: boundary.optional(boundary.nonEmptyString),
-  name: boundary.nonEmptyString,
-  cron: boundary.nonEmptyString,
-  message: boundary.nonEmptyString,
+  name: boundary.optional(boundary.string),
+  cron: boundary.optional(boundary.nonEmptyString),
+  when: boundary.optional(boundary.nonEmptyString),
+  zone: boundary.optional(boundary.nonEmptyString),
+  why: boundary.optional(boundary.string),
+  message: boundary.optional(boundary.string),
   compact: boundary.optional(boundary.boolean),
   compactMessage: boundary.optional(boundary.string),
 });
@@ -8262,7 +8263,6 @@ interface RunpaneSessionTimerResult {
   at?: string;
   /** What Pane understood: "Tomorrow", "In 2 days". */
   reading?: string;
-  laterId?: string;
   triggerId?: string;
   message: string;
   nextCommand: string;

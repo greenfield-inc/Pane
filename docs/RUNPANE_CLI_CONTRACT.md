@@ -333,9 +333,9 @@ Commands with a contract `daemonAction` (the `panes` git, script, restore, and m
 
 `runpane autopilot status|waiting|stack` read Autopilot (experimental): its switch, run and stack, and its queue: every approval or question waiting on the person on every machine it can reach, grouped by Session, plus `offline` and `cantSee` machines. `runpane autopilot stack push (--item <id>|--file <path>|--url <url>|--session <id|name>) [--title <text>] [--note <text>] [--tab <path-or-url>]... [--next]` puts one entry on its stack; relative paths resolve against the caller's directory, and a new entry never replaces the one on screen. `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text <text>) [--note <text>] --because <why>`, `runpane autopilot close <id> --reason <why>` and `runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> [--context <text>] [--choices <json>] [--suggestions <json>] [--links <json>]` act on an item, on the machine that holds it, recorded "by Autopilot" on every device; the person can Override an answer and reopen a close. Only Autopilot may run them (`AUTOPILOT_ONLY`), and they refuse a permission prompt with `AUTOPILOT_CANNOT_ANSWER`. An item someone else already answered is refused with who did.
 
-`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.
+`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.
 
-`runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>]` sends a Session's agent a message on a schedule, after `/compact` when asked; `sessions remove-trigger --trigger <id|name>` deletes it, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.
+`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.
 
 `runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane.
 
@@ -490,8 +490,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `sessions resume`: Resume a paused Session: restart its chat and the paused tabs of its Panes.
 - `sessions snooze`: Snooze a Session until a time: it waits under Snoozed, and Pane wakes it then and sends your message.
 - `sessions wake`: Wake a snoozed Session now: it returns to the list and its wake-up message is sent.
-- `sessions send-later`: Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.
-- `sessions add-trigger`: Add a trigger to a Session: a message Pane sends its agent on a schedule.
+- `sessions send-later`: Send a message to a Session's agent at a time: the same as sessions add-trigger --at.
+- `sessions add-trigger`: Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).
 - `sessions remove-trigger`: Delete a Session's trigger and its run history.
 - `groups list`: List the Session Groups, in tile order, with how many Sessions each has.
 - `groups show`: Show one Session Group: its name, description, icon, Sessions and, with --instructions, its instructions.
@@ -699,8 +699,8 @@ runpane sessions pause --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions resume --session <id|name> [--json] [--pane-dir <path>]
 runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]
 runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]
-runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]
-runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]
+runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]
+runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]
 runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]
 runpane groups list [--json] [--pane-dir <path>]
 runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]
@@ -987,6 +987,7 @@ These flags are consumed by local daemon-control commands:
 --position <n>
 --compact-message <text>
 --trigger <id|name>
+--why <text>
 --json
 --wait-ready
 --no-focus

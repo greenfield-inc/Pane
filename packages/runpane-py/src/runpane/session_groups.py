@@ -35,18 +35,26 @@ def run_session_timer(parsed: Any) -> int:
         if not (parsed.snooze_until or "").strip():
             raise RunpaneError("ERR_RUNPANE_TIME_REQUIRED", "runpane sessions snooze needs --until. Nothing was changed.", 'Pass --until "tomorrow", "in 4 hours" or "fri 2pm".')
         request.update({"when": parsed.snooze_until, "zone": cli_time_zone(), "message": parsed.message})
-    elif verb == "send-later":
+    elif verb in ("send-later", "add-trigger"):
+        # send-later is add-trigger --at.
         at = (parsed.group_flags.get("at") or "").strip()
-        if not at:
-            raise RunpaneError("ERR_RUNPANE_TIME_REQUIRED", "runpane sessions send-later needs --at. Nothing was scheduled.", 'Pass --at "fri 2pm" and --message "<text>".')
+        cron = (parsed.cron or "").strip() if verb == "add-trigger" else ""
+        usage = 'Pass --at "fri 2pm" and --message "<text>".' if verb == "send-later" else 'Pass --at "fri 2pm" (once) or --name <name> --cron "0 9 * * 1-5" (repeats), and --message "<text>".'
+        if not at and not cron:
+            needs = "--at" if verb == "send-later" else "--at or --cron"
+            raise RunpaneError("ERR_RUNPANE_TIME_REQUIRED", f"runpane sessions {verb} needs {needs}. Nothing was scheduled.", usage)
+        if at and cron:
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger takes --at or --cron, not both. Nothing was scheduled.", usage)
+        if cron and not (parsed.name or "").strip():
+            raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions add-trigger --cron needs --name. Nothing was added.", usage)
         if not (parsed.message or "").strip():
-            raise RunpaneError("ERR_RUNPANE_MESSAGE_REQUIRED", "runpane sessions send-later needs --message. Nothing was scheduled.", 'Pass --message "<text>" with --at.')
-        request.update({"when": parsed.group_flags["at"], "zone": cli_time_zone(), "message": parsed.message})
-    elif verb == "add-trigger":
-        for flag, value in (("--name", parsed.name), ("--cron", parsed.cron), ("--message", parsed.message)):
-            if not (value or "").strip():
-                raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", f"runpane sessions add-trigger needs {flag}. Nothing was added.", 'Pass --name <name>, --cron "0 9 * * 1-5" and --message "<text>".')
-        request.update({"name": parsed.name, "cron": parsed.cron, "message": parsed.message, "compact": parsed.group_flags.get("compact"), "compactMessage": parsed.group_flags.get("compactMessage")})
+            raise RunpaneError("ERR_RUNPANE_MESSAGE_REQUIRED", f"runpane sessions {verb} needs --message. Nothing was scheduled.", usage)
+        if at:
+            request.update({"when": at, "zone": cli_time_zone()})
+        request.update({
+            "cron": cron or None, "name": parsed.name, "message": parsed.message, "why": parsed.group_flags.get("why"),
+            "compact": parsed.group_flags.get("compact"), "compactMessage": parsed.group_flags.get("compactMessage"),
+        })
     elif verb == "remove-trigger":
         if not (parsed.group_flags.get("trigger") or "").strip():
             raise RunpaneError("ERR_RUNPANE_TRIGGER_FIELDS", "runpane sessions remove-trigger needs --trigger. Nothing was deleted.", "Run `runpane sessions get` for its triggers, then pass --trigger <id|name>.")

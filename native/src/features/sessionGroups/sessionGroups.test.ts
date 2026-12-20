@@ -26,23 +26,31 @@ describe('Session Groups on the phone', () => {
     expect([...groupCounts(rows)]).toEqual([['shop', { sessions: 2, waiting: 2 }]]);
   });
 
-  it('shows the soonest message or check-back on the clock', () => {
+  it('shows the soonest trigger or check-back on the bolt', () => {
     const now = Date.parse('2026-12-16T10:00:00Z');
+    const once = { id: 'a', name: 'Post the summary', prompt: 'Post the summary', at: '2026-12-16T18:00:00Z', enabled: true, countedTo: '2026-12-16T09:00:00Z', nextRunAt: '2026-12-16T18:00:00Z', runs: [] };
     expect(sessionClock({}, now)).toBeNull();
-    expect(sessionClock({
-      later: [{ id: 'a', at: '2026-12-16T18:00:00Z', message: 'Post the summary' }],
-      checkBack: { at: '2026-12-16T10:30:00Z', reason: 'CI run' },
-    }, now)).toEqual({ kind: 'check-back', at: Date.parse('2026-12-16T10:30:00Z'), text: 'CI run' });
+    expect(sessionClock({ triggers: [once], checkBack: { at: '2026-12-16T10:30:00Z', reason: 'CI run' } }, now))
+      .toEqual({ kind: 'check-back', at: Date.parse('2026-12-16T10:30:00Z'), text: 'CI run' });
+  });
+
+  it('is blue for a trigger an agent set, until the Session is opened after it', () => {
+    const now = Date.parse('2026-12-16T10:00:00Z');
+    const set = { id: 'a', name: 'Check the import', prompt: 'Check the import', at: '2026-12-16T13:15:00Z', enabled: true, countedTo: '2026-12-16T09:00:00Z', nextRunAt: '2026-12-16T13:15:00Z', runs: [],
+      setBy: { by: 'agent' as const, at: '2026-12-16T09:04:00Z', agent: 'Claude', why: 'The file comes by 1 PM.' } };
+    expect(sessionClock({ triggers: [set] }, now)?.agent).toBe(true);
+    expect(sessionClock({ triggers: [set], openedAt: '2026-12-16T09:30:00Z' }, now)?.agent).toBeUndefined();
+    expect(sessionClock({ triggers: [{ ...set, setBy: { ...set.setBy, seen: true as const } }] }, now)?.agent).toBeUndefined();
   });
 
   it('shows the next trigger, or one that did not run before anything else', () => {
     const now = Date.parse('2026-12-16T10:00:00Z');
     const brief = { id: 't', name: 'Morning brief', prompt: 'Go', cron: '0 11 * * *', enabled: true, countedTo: '2026-12-16T09:00:00Z', nextRunAt: '2026-12-16T11:00:00Z', runs: [] };
-    const later = [{ id: 'a', at: '2026-12-16T10:15:00Z', message: 'Post the summary' }];
+    const soon = { ...brief, id: 'a', name: 'Post the summary', cron: undefined, at: '2026-12-16T10:15:00Z', nextRunAt: '2026-12-16T10:15:00Z' };
     expect(sessionClock({ triggers: [brief] }, now)).toEqual({ kind: 'trigger', at: Date.parse('2026-12-16T11:00:00Z'), text: 'Morning brief' });
-    expect(sessionClock({ later, triggers: [brief] }, now)?.kind).toBe('later');
+    expect(sessionClock({ triggers: [brief, soon] }, now)?.text).toBe('Post the summary');
     const failed = { ...brief, runs: [{ at: '2026-12-15T11:00:00Z', status: 'failed' as const, detail: 'Sign in again.' }] };
-    expect(sessionClock({ later, triggers: [failed] }, now)).toMatchObject({ kind: 'trigger', failed: true });
+    expect(sessionClock({ triggers: [soon, failed] }, now)).toMatchObject({ kind: 'trigger', failed: true });
     expect(sessionClock({ triggers: [{ ...brief, enabled: false, nextRunAt: undefined }] }, now)).toBeNull();
   });
 

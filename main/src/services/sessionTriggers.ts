@@ -1,8 +1,9 @@
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
 import {
-  TRIGGER_KEPT_RUNS, TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerScheduleError,
-  type SessionTrigger, type SessionTriggerInput, type SessionTriggerRun,
+  TRIGGER_KEPT_RUNS, TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerNameFrom, triggerScheduleError,
+  type SessionTrigger, type SessionTriggerInput, type SessionTriggerRun, type SessionTriggerSent, type SessionTriggerSetBy,
 } from '../../../shared/types/sessionTrigger';
+import { SESSION_WHEN_MAX_MS } from '../../../shared/utils/sessionWhen';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { describeSchedule, scheduleFromCron } from '../../../shared/utils/loopSchedule';
 import { nextLoopRun, previewLoopSchedule } from './loops/loopSchedule';
@@ -26,7 +27,8 @@ export type TriggerSend = { state: 'sent' | 'busy' | 'starting' } | { state: 'fa
 
 export interface TriggerHost {
   triggers(): SessionWithTriggers[];
-  advance(sessionId: string, triggerId: string, change: (trigger: SessionTrigger) => SessionTrigger): Promise<void>;
+  /** `change` returns null to delete the trigger (a once trigger that went out). `sent` notes a message that reached the agent. */
+  advance(sessionId: string, triggerId: string, change: (trigger: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent): Promise<void>;
   /** Sends to the Session's agent, starting it first when it is down. The same `sendId` is never sent twice to a chat. */
   send(sessionId: string, text: string, sendId: string): Promise<TriggerSend>;
   /** The run ended: a Session that was paused before it goes back to paused once its agent is idle. */
@@ -38,32 +40,58 @@ export interface TriggerHost {
   log?: (message: string, error?: Error) => void;
 }
 
-/** The record a save makes. A new schedule, or turning it on, counts from now: nothing from before runs. */
-export function savedTrigger(id: string, input: SessionTriggerInput, previous: SessionTrigger | undefined, session: Pick<OrchestrationSessionRecord, 'name' | 'agent' | 'triggers'>, now: number): SessionTrigger {
-  const name = input.name.trim();
+/**
+ * The record a save makes. A new schedule or time, or turning it on, counts from now: nothing from before runs.
+ * `setBy` is kept from the first save; a new trigger takes the one passed.
+ */
+export function savedTrigger(
+  id: string, input: SessionTriggerInput, previous: SessionTrigger | undefined,
+  session: Pick<OrchestrationSessionRecord, 'name' | 'agent' | 'triggers'>, now: number, setBy?: SessionTriggerSetBy,
+): SessionTrigger {
   const prompt = input.prompt.trim();
-  const cron = input.cron.trim();
-  if (!name || name.length > TRIGGER_NAME_MAX_LENGTH) throw new PaneError('ERR_TRIGGER_NAME', `A trigger needs a name of at most ${TRIGGER_NAME_MAX_LENGTH} characters. Nothing was saved.`, 'Give it a short name.');
-  if (!prompt) throw new PaneError('ERR_TRIGGER_PROMPT', 'A trigger needs a prompt. Nothing was saved.', 'Write the message to send each run.');
-  if (session.triggers?.some(other => other.id !== id && other.name.toLowerCase() === name.toLowerCase())) {
+  const cron = input.cron?.trim() || undefined;
+  const at = input.at === undefined ? undefined : Date.parse(input.at);
+  if (!prompt) throw new PaneError('ERR_TRIGGER_PROMPT', 'A trigger needs a message. Nothing was saved.', 'Write the message to send.');
+  if ((cron === undefined) === (at === undefined)) {
+    throw new PaneError('ERR_TRIGGER_SCHEDULE', 'A trigger needs either a time (once) or a schedule (repeats). Nothing was saved.', 'Pass --at "fri 2pm" for once, or --cron "0 9 * * 1-5" to repeat.');
+  }
+  const typed = input.name?.trim();
+  if (cron !== undefined && !typed) throw new PaneError('ERR_TRIGGER_NAME', 'A repeating trigger needs a name. Nothing was saved.', 'Give it a short name.');
+  const name = typed || triggerNameFrom(prompt);
+  if (name.length > TRIGGER_NAME_MAX_LENGTH) throw new PaneError('ERR_TRIGGER_NAME', `A trigger's name is at most ${TRIGGER_NAME_MAX_LENGTH} characters. Nothing was saved.`, 'Give it a shorter name.');
+  // Names typed for repeating triggers pick them out on the command line; once triggers may share theirs.
+  if (cron !== undefined && session.triggers?.some(other => other.id !== id && other.cron !== undefined && other.name.toLowerCase() === name.toLowerCase())) {
     throw new PaneError('ERR_TRIGGER_NAME_TAKEN', `Session ${session.name} already has a trigger named ${name}. Nothing was saved.`, 'Pick another name.');
   }
-  const schedule = previewLoopSchedule(cron, now);
-  if (!schedule.ok) throw new PaneError('ERR_TRIGGER_SCHEDULE', `${triggerScheduleError(schedule.error)} Nothing was saved.`, 'Use a five-field cron that runs at most once an hour, such as "0 9 * * 1-5".');
+  if (cron !== undefined) {
+    const schedule = previewLoopSchedule(cron, now);
+    if (!schedule.ok) throw new PaneError('ERR_TRIGGER_SCHEDULE', `${triggerScheduleError(schedule.error)} Nothing was saved.`, 'Use a five-field cron that runs at most once an hour, such as "0 9 * * 1-5".');
+  }
+  if (at !== undefined && (!Number.isFinite(at) || at - now > SESSION_WHEN_MAX_MS)) {
+    throw new PaneError('ERR_TRIGGER_TIME', 'A one-time trigger needs a time within the next year. Nothing was saved.', 'Pass a time such as "fri 2pm" or "in 4 hours".');
+  }
   if (input.compact && !agentCompacts(session.agent)) {
     throw new PaneError('ERR_TRIGGER_COMPACT', `Pane can't compact this Session's agent first; only Claude and Codex. Nothing was saved.`, 'Turn compaction off.');
   }
   // `/compact` is one line: a newline would send it early.
   const compactMessage = input.compact && agentCompactsWithMessage(session.agent) ? input.compactMessage?.replace(/\s+/g, ' ').trim() : undefined;
-  const restarts = !previous || previous.cron !== cron || (input.enabled && !previous.enabled);
+  const atText = at === undefined ? undefined : new Date(at).toISOString();
+  const restarts = !previous || previous.cron !== cron || previous.at !== atText || (input.enabled && !previous.enabled);
+  // A time already past goes out now: what was due counts from just before it.
+  const countedTo = !restarts ? previous.countedTo : new Date(at !== undefined ? Math.min(now, at - 1) : now).toISOString();
+  const by = previous?.setBy ?? setBy;
   const saved: SessionTrigger = {
-    id, name, prompt, cron,
+    id, name, prompt,
+    ...(cron !== undefined && { cron }),
+    ...(atText !== undefined && { at: atText }),
     ...(input.compact && { compact: true as const }),
     ...(compactMessage && { compactMessage }),
     enabled: input.enabled,
-    countedTo: restarts ? new Date(now).toISOString() : previous.countedTo,
-    ...(previous?.waiting && { waiting: previous.waiting }),
+    countedTo,
+    // A one-time trigger given a new time no longer goes at the old one; Send now's run still does.
+    ...(previous?.waiting && (previous.at === atText || previous.waiting.manual) && { waiting: previous.waiting }),
     runs: previous?.runs ?? [],
+    ...(by && { setBy: by }),
   };
   return input.enabled ? saved : pausedTrigger(saved);
 }
@@ -76,12 +104,19 @@ export function pausedTrigger(trigger: SessionTrigger): SessionTrigger {
 
 /** The trigger as a reader gets it: with its next run and its schedule in words. */
 export function computedTrigger(trigger: SessionTrigger, now: number): SessionTrigger {
-  const next = trigger.enabled ? nextLoopRun(trigger.cron, now) : null;
+  const next = nextRun(trigger, now);
   return {
     ...trigger,
     nextRunAt: next === null ? undefined : new Date(next).toISOString(),
-    scheduleText: describeSchedule(scheduleFromCron(trigger.cron)) ?? `Cron ${trigger.cron}`,
+    scheduleText: trigger.cron === undefined ? 'Once' : describeSchedule(scheduleFromCron(trigger.cron)) ?? `Cron ${trigger.cron}`,
   };
+}
+
+/** A once trigger's time while it has yet to come due, or a repeating one's next slot after `from`. */
+function nextRun(trigger: SessionTrigger, from: number): number | null {
+  if (!trigger.enabled) return null;
+  if (trigger.at !== undefined) return Date.parse(trigger.countedTo) < Date.parse(trigger.at) ? Date.parse(trigger.at) : null;
+  return nextLoopRun(trigger.cron ?? '', from);
 }
 
 /**
@@ -91,11 +126,18 @@ export function computedTrigger(trigger: SessionTrigger, now: number): SessionTr
  */
 export function takeDue(trigger: SessionTrigger, now: number, machine: string): SessionTrigger | null {
   if (!trigger.enabled) return null;
+  if (trigger.at !== undefined) {
+    // Once: it goes however late. Send now's run, already waiting, is that run.
+    const at = Date.parse(trigger.at);
+    if (trigger.waiting || at > now || Date.parse(trigger.countedTo) >= at) return null;
+    return { ...trigger, countedTo: trigger.at, waiting: { at: trigger.at, ...(now - at > AWAY_MS && { late: 'away' as const }) } };
+  }
+  const cron = trigger.cron ?? '';
   const slots: number[] = [];
-  for (let slot = nextLoopRun(trigger.cron, Date.parse(trigger.countedTo)); slot !== null && slot <= now; slot = nextLoopRun(trigger.cron, slot)) slots.push(slot);
+  for (let slot = nextLoopRun(cron, Date.parse(trigger.countedTo)); slot !== null && slot <= now; slot = nextLoopRun(cron, slot)) slots.push(slot);
   const latest = slots.at(-1);
   if (latest === undefined) return null;
-  const following = nextLoopRun(trigger.cron, latest) ?? Infinity;
+  const following = nextLoopRun(cron, latest) ?? Infinity;
   const runs = now - latest < (following - latest) / 2;
   const away = `${machine} was asleep or Pane was closed until ${clock(now)}`;
   let next = finished({ ...trigger, countedTo: new Date(latest).toISOString() }, 'skipped', runs ? 'Its agent was still busy when the next run came due' : away);
@@ -177,7 +219,7 @@ export class SessionTriggerRunner {
     for (const session of this.host.triggers()) {
       for (const trigger of session.triggers) {
         if (trigger.waiting) soonest = Math.min(soonest, this.retryAfter.get(session.id) ?? 0);
-        if (trigger.enabled) soonest = Math.min(soonest, nextLoopRun(trigger.cron, Date.parse(trigger.countedTo)) ?? Infinity);
+        soonest = Math.min(soonest, nextRun(trigger, Date.parse(trigger.countedTo)) ?? Infinity);
       }
     }
     return Math.max(soonest, this.notBefore);
@@ -201,7 +243,7 @@ export class SessionTriggerRunner {
       else this.started.add(run);
     }
     // The run may have been replaced, paused or deleted while this one was going out.
-    const advance = (change: (current: SessionTrigger) => SessionTrigger) => this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current);
+    const advance = (change: (current: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent) => this.host.advance(session.id, trigger.id, current => current.waiting?.at === waiting.at ? change(current) : current, sent);
     const soon = result.state !== 'busy' || waiting.compactedAt !== undefined || this.started.has(run);
     this.retryAfter.set(session.id, this.now() + (soon ? SOON_RETRY_MS : BUSY_RETRY_MS));
     if (result.state === 'starting') return;
@@ -216,6 +258,16 @@ export class SessionTriggerRunner {
     this.started.delete(run);
     this.host.runEnded(session.id);
     const outcome = result;
-    await advance(current => outcome.state === 'failed' ? finished(current, 'failed', outcome.reason) : sent(current, this.now(), this.host.machine));
+    if (outcome.state === 'failed') {
+      await advance(current => finished(current, 'failed', outcome.reason));
+      return;
+    }
+    // A once trigger that went out leaves the Session; its chat says where the message came from.
+    const setBy = trigger.setBy ?? { by: 'person' as const, at: trigger.countedTo };
+    const note: SessionTriggerSent = {
+      text: trigger.prompt, at: new Date(this.now()).toISOString(), setBy: setBy.by, setAt: setBy.at,
+      ...(setBy.agent && { agent: setBy.agent }), ...(trigger.cron !== undefined && { name: trigger.name }),
+    };
+    await advance(current => current.at !== undefined ? null : sent(current, this.now(), this.host.machine), note);
   }
 }

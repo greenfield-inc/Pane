@@ -214,7 +214,7 @@ export function AIAgentsSettings({ persistence, onDirtyChange }: AIAgentsSetting
         <SettingRow
           settingId="snooze-morning"
           label="Morning time"
-          description="When a snoozed Session or a message sent later lands if you type a day without a time (tomorrow, fri, in 2 days)."
+          description="When a snoozed Session or a one-time trigger lands if you type a day without a time (tomorrow, fri, in 2 days)."
           saveState={persistence.saveStates['snooze-morning']}
         >
           <Input

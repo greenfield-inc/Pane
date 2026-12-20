@@ -25,6 +25,7 @@ import {
   MACHINE_HEALTH_ACTIONS,
   MACHINE_READ_CHANNELS,
   MACHINE_UPLOAD_CHANNELS,
+  SESSION_TIMER_ACTIONS,
   OWNER_ONLY_MACHINE_READS,
   type MachineHealthAction,
   type MachineConnectionsEvent,
@@ -127,7 +128,7 @@ export type FollowedChatListener = (channel: FollowedChatChannel, payload: JsonV
 const isMachineEventChannel = (channel: string): channel is MachineEventChannel => eventChannels.has(channel);
 const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session'), id: boundary.nonEmptyString });
 const commandTypeSchema = boundary.object({
-  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session'),
+  type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer'),
 });
 const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
@@ -149,6 +150,7 @@ const commandSchemas = {
   'todo-create': boundary.object({ input: boundary.jsonObject }),
   'move-session': boundary.object({ channel: boundary.enumeration(...Object.values(SESSION_MOVE_CHANNELS)), request: boundary.jsonObject }),
   'group-session': boundary.object({ sessionId: boundary.nonEmptyString, groupId: boundary.nullable(boundary.nonEmptyString) }),
+  'session-timer': boundary.object({ action: boundary.enumeration(...SESSION_TIMER_ACTIONS), sessionId: boundary.nonEmptyString, request: boundary.jsonObject }),
   upload: boundary.object({ channel: boundary.enumeration(...MACHINE_UPLOAD_CHANNELS), args: boundary.array(boundary.json) }),
 };
 
@@ -635,7 +637,7 @@ function toInvocation(command: PaneCommandValue): Invocation {
   if (!type) {
     const named = decodeOptionalBoundary(command, boundary.object({ type: boundary.string }))?.type;
     throw new PaneError('ERR_MACHINE_COMMAND_REFUSED',
-      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session, putting one in a group and copying a file for a reply are allowed. Nothing was sent.`,
+      `Pane can't run ${named ? `"${named}"` : 'that command'} on another machine: only answering Notify and permissions, pin, pause, resume, archive, rename, create, switching a Session to chat, asking a Session's agent to hand it off, machine health actions, moving a Session, putting one in a group, snoozing it, setting its triggers and copying a file for a reply are allowed. Nothing was sent.`,
       'Switch to that machine to do this there.');
   }
   try {
@@ -715,6 +717,11 @@ function toInvocation(command: PaneCommandValue): Invocation {
       case 'group-session': {
         const { sessionId, groupId } = decodeBoundary(command, commandSchemas['group-session']);
         return { channel: SESSION_GROUP_CHANNELS.assign, args: [{ sessionIds: [sessionId], group: groupId }] };
+      }
+      case 'session-timer': {
+        // The host decodes the request and applies its own checks, as for its own menu.
+        const { action, sessionId, request } = decodeBoundary(command, commandSchemas['session-timer']);
+        return { channel: `orchestration-sessions:${action}`, args: [{ sessionId }, request] };
       }
       case 'upload': {
         // A file for a reply to one of that machine's approvals, copied as a chat's paste is; the host checks each call.

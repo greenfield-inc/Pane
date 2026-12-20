@@ -1,6 +1,6 @@
 /**
- * The time reader behind Snooze and Send a message later, on the desktop, the phone and in
- * `runpane sessions snooze|send-later`. It reads what the person typed in a time zone (the device
+ * The time reader behind Snooze and one-time triggers, on the desktop, the phone and in
+ * `runpane sessions snooze|add-trigger --at`. It reads what the person typed in a time zone (the device
  * they snooze from) and returns readings, best guess first, each an exact instant. Pure: tests pass
  * `now` and the zone.
  *
@@ -293,4 +293,17 @@ export function sessionWhenIn(instant: number, now: number): string {
 /** The first reading, or null: what Enter (or `runpane --until`) takes. */
 export function bestSessionWhen(typed: string, options: SessionWhenOptions): SessionWhenReading | null {
   return readSessionWhen(typed, options)[0] ?? null;
+}
+
+const WEEKDAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** When something earlier happened, to follow a verb: "at 10:04 AM" today, "yesterday", "on Wednesday" this week, "on Dec 14" before. */
+export function sessionWhenPast(instant: number, now: number, zone?: string): string {
+  const day = partsOf(instant, zone);
+  const today = partsOf(now, zone);
+  if (day.year === today.year && day.month === today.month && day.day === today.day) return `at ${clockLabel(day.hour * 60 + day.minute)}`;
+  const yesterday = dateAfter(today, -1);
+  if (day.year === yesterday.year && day.month === yesterday.month && day.day === yesterday.day) return 'yesterday';
+  if (now - instant < 6 * DAY) return `on ${WEEKDAY_FULL[day.weekday]}`;
+  return `on ${MONTH_SHORT[day.month - 1]} ${day.day}`;
 }

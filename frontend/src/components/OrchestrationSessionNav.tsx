@@ -2,7 +2,7 @@ import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './CreateOrchestrationSessionDialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
-import { AlarmClock, Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal, Zap } from 'lucide-react';
+import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal, Zap } from 'lucide-react';
 import { SessionApprovalsCount } from './approvals/ApprovalsCount';
 import { SessionApprovalsCountButton } from './approvals/SessionApprovals';
 import { openApprovalsFromCount } from './approvals/useSessionApprovals';
@@ -12,7 +12,6 @@ import { useLoopsStore } from '../stores/loopsStore';
 import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
 import { useChosenGroupId, useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
-import { SessionClock } from './sessionSnooze/SessionClock';
 import { TriggerMark } from './triggers/TriggerMark';
 import { useTriggerSheet } from './triggers/triggerView';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
@@ -324,7 +323,7 @@ export function OrchestrationSessionNav({
     if ((event.key === 'h' || event.key === 'H') && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
       event.preventDefault();
       if (isReadOnlyHost()) return;
-      useSnoozeBox.getState().open({ mode: 'snooze', sessionId: session.id, sessionName: session.name || 'Pane Chat' });
+      useSnoozeBox.getState().open({ sessionId: session.id, sessionName: session.name || 'Pane Chat' });
       return;
     }
     if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
@@ -548,8 +547,7 @@ export function OrchestrationSessionNav({
             {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} covered />
-            <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
+            <TriggerMark session={session} loop={loopsBySessionTarget.get(session.id)} covered />
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
@@ -560,8 +558,7 @@ export function OrchestrationSessionNav({
             {loopName !== undefined ? <LoopMark loopName={loopName} /> : <SessionActivityDot session={session} paneIds={visiblePaneIds} />}
             <SessionName name={label} session={session} />
             {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} covered />
-            <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} />
+            <TriggerMark session={session} loop={loopsBySessionTarget.get(session.id)} covered />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
         )}
@@ -608,9 +605,8 @@ export function OrchestrationSessionNav({
           )}>
             {/* Profiles on: the row's trailing spinner sits under this slot, so the slot shows it again to hover.
                 The row's own spinner already announces the status, so this copy is decorative (T-163). */}
-            {/* The clock again, so its hover card stays reachable while this slot covers the row's right side. */}
-            <TriggerMark session={session} className="mr-1" />
-            <SessionClock session={session} loop={loopsBySessionTarget.get(session.id)} className="mr-1" />
+            {/* The bolt again, so its hover card stays reachable while this slot covers the row's right side. */}
+            <TriggerMark session={session} loop={loopsBySessionTarget.get(session.id)} className="mr-1" />
             {profiles && <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} className="mr-1.5" decorative />}
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
             <button
@@ -937,18 +933,12 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
           </PopoverButton>
         ) : (
           <PopoverButton role="menuitem" onClick={() => {
-            if (menu) useSnoozeBox.getState().open({ mode: 'snooze', sessionId: menu.sessionId, sessionName: menu.sessionName });
+            if (menu) useSnoozeBox.getState().open({ sessionId: menu.sessionId, sessionName: menu.sessionName });
             onClose();
           }}>
             <span className="flex w-full items-center gap-2"><Moon className="h-4 w-4" />Snooze…<kbd className="ml-auto text-[11px] text-text-tertiary">H</kbd></span>
           </PopoverButton>
         )}
-        <PopoverButton role="menuitem" onClick={() => {
-          if (menu) useSnoozeBox.getState().open({ mode: 'later', sessionId: menu.sessionId, sessionName: menu.sessionName });
-          onClose();
-        }}>
-          <span className="flex items-center gap-2"><AlarmClock className="h-4 w-4" />Send a message later…</span>
-        </PopoverButton>
         <PopoverButton role="menuitem" onClick={() => {
           // The sheet gives focus back to whatever had it: the row, not this closing item.
           menu?.returnFocusTo?.focus();

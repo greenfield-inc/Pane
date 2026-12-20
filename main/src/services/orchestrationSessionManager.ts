@@ -17,7 +17,7 @@ import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
 import { computedTrigger, pausedTrigger, savedTrigger, type SessionWithTriggers } from './sessionTriggers';
-import type { SessionTrigger, SessionTriggerInput } from '../../../shared/types/sessionTrigger';
+import { TRIGGER_SENT_KEPT, triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent, type SessionTriggerSetBy } from '../../../shared/types/sessionTrigger';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
@@ -123,7 +123,6 @@ import {
   type OrchestrationSessionProfileReloadRequest,
   type OrchestrationSessionRecord,
   type SessionReadState,
-  type SessionLaterMessage,
   type OrchestrationSessionSelector,
   type OrchestrationSessionStatus,
   type OrchestrationSessionStoreData,
@@ -383,47 +382,12 @@ export class OrchestrationSessionManager extends EventEmitter {
     const record = await this.changeTimers(selector, current => {
       if (!current.snooze) return null;
       woke = true;
-      const { snooze, ...rest } = current;
-      const now = new Date().toISOString();
-      const later = snooze.message ? sortLater([...(current.later ?? []), { id: randomUUID(), at: now, message: snooze.message }]) : current.later;
+      const next = { ...current };
+      wakeInPlace(next);
       const why = { person: 'Woken early.', agent: 'Woken early by an agent.', time: 'Woke on time.', question: 'Woke: it asked a question.', report: 'Woke: a worker reported.' }[reason];
-      return { next: { ...rest, ...(later && { later }) }, message: why, source: reason === 'person' ? 'user' : reason === 'agent' ? 'agent' : 'system' };
+      return { next, message: why, source: reason === 'person' ? 'user' : reason === 'agent' ? 'agent' : 'system' };
     });
     return woke ? record : undefined;
-  }
-
-  /** Send a message later: the host sends `message` to the Session's agent at `at`. */
-  async sendLater(selector: OrchestrationSessionSelector, request: { at: number; message: string; source: OrchestrationActivity['source']; replaces?: string }): Promise<{ session: OrchestrationSessionRecord; id: string }> {
-    const message = request.message.trim();
-    if (!message) throw new PaneError('ERR_MESSAGE_EMPTY', 'A message to send later needs some text.', 'Type the message, then pick a time.');
-    const id = request.replaces ?? randomUUID();
-    const session = await this.changeTimers(selector, current => {
-      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so it can't be sent a message later.`, 'Restore it first.');
-      if (request.replaces && !current.later?.some(item => item.id === request.replaces)) throw laterGone(current.name);
-      const later = sortLater([...(current.later ?? []).filter(item => item.id !== id), { id, at: new Date(request.at).toISOString(), message }]);
-      return { next: { ...current, later }, message: `Will send a message at ${new Date(request.at).toISOString()}.`, source: request.source };
-    });
-    return { session, id };
-  }
-
-  /** Cancels a message waiting to be sent. */
-  async cancelLater(selector: OrchestrationSessionSelector, id: string, source: OrchestrationActivity['source']): Promise<OrchestrationSessionRecord> {
-    return this.changeTimers(selector, current => {
-      if (!current.later?.some(item => item.id === id)) throw laterGone(current.name);
-      return { next: withLater(current, current.later.filter(item => item.id !== id)), message: 'Cancelled a message waiting to be sent.', source };
-    });
-  }
-
-  /** A later message reached the agent (`sent`) or the time came while it couldn't take it (`due`, kept and tried again). */
-  async settleLater(sessionId: string, id: string, outcome: 'sent' | 'due'): Promise<void> {
-    await this.changeTimers({ sessionId }, current => {
-      const item = current.later?.find(candidate => candidate.id === id);
-      if (!item || (outcome === 'due' && item.due)) return null;
-      const later = outcome === 'sent' ? current.later!.filter(candidate => candidate.id !== id) : current.later!.map(candidate => candidate.id === id ? { ...candidate, due: true as const } : candidate);
-      return { next: withLater(current, later), message: outcome === 'sent' ? 'Sent a message that was waiting.' : '', source: 'system' };
-    }).catch(error => {
-      if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
-    });
   }
 
   /**
@@ -441,15 +405,22 @@ export class OrchestrationSessionManager extends EventEmitter {
     return this.movingNow.has(sessionId) || !!this.store.read().sessions.find(session => session.id === sessionId)?.move;
   }
 
-  /** Adds a trigger, or with `id` saves one: its settings, and whether it is on (docs/SESSIONS.md, "Triggers"). */
-  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }, source: OrchestrationActivity['source']): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
+  /**
+   * Adds a trigger, or with `id` saves one: its settings, and whether it is on (docs/SESSIONS.md, "Triggers").
+   * One an agent adds (`source: 'agent'`) records the agent and why, and shows in blue until the person sees it.
+   */
+  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string; why?: string }, source: OrchestrationActivity['source']): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
     const id = input.id ?? randomUUID();
     const session = await this.changeTimers(selector, current => {
       if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't be changed.`, 'Restore it first.');
       const triggers = current.triggers ?? [];
       const previous = triggers.find(trigger => trigger.id === input.id);
       if (input.id && !previous) throw triggerGone(current.name);
-      const trigger = savedTrigger(id, input, previous, current, Date.now());
+      const why = input.why?.replace(/\s+/g, ' ').trim();
+      const setBy: SessionTriggerSetBy = source === 'agent'
+        ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }) }
+        : { by: 'person', at: new Date().toISOString() };
+      const trigger = savedTrigger(id, input, previous, current, Date.now(), setBy);
       const next = { ...current, triggers: previous ? triggers.map(item => item.id === id ? trigger : item) : [...triggers, trigger] };
       const did = !previous ? 'Added' : previous.enabled === trigger.enabled ? 'Changed' : trigger.enabled ? 'Turned on' : 'Paused';
       return { next, message: `${did} trigger ${trigger.name}.`, source };
@@ -481,11 +452,31 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
-  /** The host's timer moves a trigger's run along. A trigger or Session deleted meanwhile is left alone. */
-  async advanceTrigger(sessionId: string, id: string, change: (trigger: SessionTrigger) => SessionTrigger): Promise<void> {
-    await this.changeTimers({ sessionId }, current => current.triggers?.some(item => item.id === id)
-      ? { next: { ...current, triggers: current.triggers.map(item => item.id === id ? change(item) : item) }, message: '', source: 'system' }
-      : null).catch(error => {
+  /** The person pointed at an agent's trigger: its bolt turns gray. */
+  async seeTrigger(selector: OrchestrationSessionSelector, id: string): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger?.setBy || trigger.setBy.seen) return null;
+      const seen = { ...trigger, setBy: { ...trigger.setBy, seen: true as const } };
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? seen : item) }, message: '', source: 'user' };
+    });
+  }
+
+  /**
+   * The host's timer moves a trigger's run along; a change to null deletes it. `sent` is kept among the
+   * Session's last trigger messages, for its chat. A trigger or Session deleted meanwhile is left alone.
+   */
+  async advanceTrigger(sessionId: string, id: string, change: (trigger: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent): Promise<void> {
+    await this.changeTimers({ sessionId }, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) return null;
+      const changed = change(trigger);
+      const { triggers = [], triggerSent = [], ...rest } = current;
+      const left = changed ? triggers.map(item => item.id === id ? changed : item) : triggers.filter(item => item.id !== id);
+      const notes = sent ? [...triggerSent, sent].slice(-TRIGGER_SENT_KEPT) : triggerSent;
+      const next = { ...rest, ...(left.length > 0 && { triggers: left }), ...(notes.length > 0 && { triggerSent: notes }) };
+      return { next, message: changed ? '' : `Sent trigger ${trigger.name}.`, source: 'system' };
+    }).catch(error => {
       if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
     });
   }
@@ -497,13 +488,12 @@ export class OrchestrationSessionManager extends EventEmitter {
       .map(session => ({ id: session.id, name: session.name, agent: session.agent, triggers: session.triggers ?? [] }));
   }
 
-  /** Every live Session's snooze and later messages, for the host's timer; none for a Session being moved. */
-  timers(): Array<{ id: string; name: string; snoozeUntil?: number; later: SessionLaterMessage[] }> {
-    return this.store.read().sessions.filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && (session.snooze || session.later?.length)).map(session => ({
+  /** Every live snoozed Session, for the host's timer; none for a Session being moved. */
+  timers(): Array<{ id: string; name: string; snoozeUntil: number }> {
+    return this.store.read().sessions.filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && session.snooze).map(session => ({
       id: session.id,
       name: session.name,
-      snoozeUntil: session.snooze ? Date.parse(session.snooze.until) : undefined,
-      later: session.later ?? [],
+      snoozeUntil: Date.parse(session.snooze!.until),
     }));
   }
 
@@ -3385,27 +3375,24 @@ export interface TodoPanelSession {
   agent: PaneChatAgent;
 }
 
-function sortLater(later: SessionLaterMessage[]): SessionLaterMessage[] {
-  return [...later].sort((first, second) => Date.parse(first.at) - Date.parse(second.at));
-}
-
-function withLater(record: OrchestrationSessionRecord, later: SessionLaterMessage[]): OrchestrationSessionRecord {
-  const { later: _old, ...rest } = record;
-  return later.length > 0 ? { ...rest, later } : rest;
-}
-
-/** Ends a record's snooze where it is: its wake-up message joins the messages to send now. */
+/** Ends a record's snooze where it is: its wake-up message becomes a trigger that goes now. */
 function wakeInPlace(record: OrchestrationSessionRecord): void {
   const snooze = record.snooze;
   if (!snooze) return;
   delete record.snooze;
-  if (snooze.message) record.later = sortLater([...(record.later ?? []), { id: randomUUID(), at: new Date().toISOString(), message: snooze.message }]);
+  if (snooze.message) record.triggers = [...(record.triggers ?? []), onceTriggerNow(snooze.message, snooze.at)];
+}
+
+/** A message to send now, as a once trigger the person set at `setAt`. */
+function onceTriggerNow(message: string, setAt: string): SessionTrigger {
+  const now = Date.now();
+  return {
+    id: randomUUID(), name: triggerNameFrom(message), prompt: message, at: new Date(now).toISOString(), enabled: true,
+    countedTo: new Date(now - 1).toISOString(), runs: [], setBy: { by: 'person', at: setAt },
+  };
 }
 
 function triggerGone(name: string): PaneError {
   return new PaneError('ERR_TRIGGER_GONE', `Session ${name} has no such trigger any more. Nothing was changed.`, 'Check its triggers with `runpane sessions get`, or in Pane.');
 }
 
-function laterGone(name: string): PaneError {
-  return new PaneError('ERR_LATER_MESSAGE_GONE', `That message to Session ${name} isn't waiting any more: it was sent or cancelled.`, 'Check the Session, and send it again if you still want to.');
-}

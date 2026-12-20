@@ -3200,9 +3200,9 @@ const CONTRACT_SECTION_11 = [
   },
   {
     "name": "sessions send-later",
-    "summary": "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
+    "summary": "Send a message to a Session's agent at a time: the same as sessions add-trigger --at.",
     "usage": [
-      "runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]"
+      "runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "toolsets": [
@@ -3215,9 +3215,9 @@ const CONTRACT_SECTION_11 = [
   },
   {
     "name": "sessions add-trigger",
-    "summary": "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
+    "summary": "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
     "usage": [
-      "runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]"
+      "runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "toolsets": [
@@ -4609,7 +4609,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--at",
       "value": "<time>",
-      "description": "sessions send-later only: when to send the message, read like --until."
+      "description": "sessions add-trigger and send-later only: when to send the message, once, read like --until."
     },
     {
       "name": "--description",
@@ -4650,6 +4650,11 @@ const CONTRACT_SECTION_12 = {
       "name": "--trigger",
       "value": "<id|name>",
       "description": "sessions remove-trigger only: the trigger to delete."
+    },
+    {
+      "name": "--why",
+      "value": "<text>",
+      "description": "sessions add-trigger and send-later only: why the agent set the trigger, shown on its card."
     }
   ],
   "localBoolean": [
@@ -4927,8 +4932,8 @@ const CONTRACT_SECTION_13 = {
       "  runpane sessions pause|resume --session <id|name> [--json] [--pane-dir <path>]",
       "  runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]",
       "  runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]",
-      "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]",
-      "  runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]",
+      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
       "  runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]",
       "  runpane groups list [--json] [--pane-dir <path>]",
       "  runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]",
@@ -8034,15 +8039,20 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions send-later": [
       "Usage:",
-      "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]",
+      "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]",
       "",
-      "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
-      "At the time, the computer that runs the Session types the message into its agent, starting it first when it is down. If the agent is busy then, Pane keeps trying every 30 seconds. Change or cancel it from the Session's clock in Pane.",
+      "Send a message to a Session's agent at a time: the same as sessions add-trigger --at.",
+      "A one-time trigger: at the time, the computer that runs the Session sends the message to its agent, starting it first when it is down, and waits for it if it is busy. The bolt on the Session's row shows it until then, with Send now, Change and Cancel.",
+      "",
+      "Rules:",
+      "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+      "  - Triggers reach only the Session's own agent.",
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --at <time>                    When to send it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
       "  --message <text>               The message to send.",
+      "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
@@ -8051,22 +8061,29 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions add-trigger": [
       "Usage:",
-      "  runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
       "",
-      "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
-      "The computer that runs the Session sends the message at each time, starting the agent first when it is down. If the agent is busy, the run waits for it. After sleep, only the latest time missed runs, if it is less than half an interval late. Edit it, pause it, run it now and see its last 10 runs in Pane, from the bolt on the Session's row.",
+      "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
+      "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
+      "",
+      "Rules:",
+      "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+      "  - Triggers reach only the Session's own agent.",
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --name <name>                  The trigger's name; each in a Session is different.",
-      "  --cron <expr>                  Five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
-      "  --message <text>               The message to send each run.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron.",
+      "  --name <name>                  A repeating trigger's name; each in a Session is different. A one-time trigger is named from its message unless given one.",
+      "  --cron <expr>                  Repeats: five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
+      "  --message <text>               The message to send, as you would type it in the chat: @path and /skill work as there.",
+      "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
-      "Example:",
+      "Examples:",
+      "  runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
       "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
     ],
     "sessions remove-trigger": [
@@ -11074,15 +11091,20 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions send-later": [
       "Usage:",
-      "  python -m runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--json] [--pane-dir <path>]",
+      "  python -m runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]",
       "",
-      "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
-      "At the time, the computer that runs the Session types the message into its agent, starting it first when it is down. If the agent is busy then, Pane keeps trying every 30 seconds. Change or cancel it from the Session's clock in Pane.",
+      "Send a message to a Session's agent at a time: the same as sessions add-trigger --at.",
+      "A one-time trigger: at the time, the computer that runs the Session sends the message to its agent, starting it first when it is down, and waits for it if it is busy. The bolt on the Session's row shows it until then, with Send now, Change and Cancel.",
+      "",
+      "Rules:",
+      "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+      "  - Triggers reach only the Session's own agent.",
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --at <time>                    When to send it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away.",
       "  --message <text>               The message to send.",
+      "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
@@ -11091,22 +11113,29 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions add-trigger": [
       "Usage:",
-      "  python -m runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "  python -m runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
       "",
-      "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
-      "The computer that runs the Session sends the message at each time, starting the agent first when it is down. If the agent is busy, the run waits for it. After sleep, only the latest time missed runs, if it is less than half an interval late. Edit it, pause it, run it now and see its last 10 runs in Pane, from the bolt on the Session's row.",
+      "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
+      "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
+      "",
+      "Rules:",
+      "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+      "  - Triggers reach only the Session's own agent.",
       "",
       "Options:",
       "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
-      "  --name <name>                  The trigger's name; each in a Session is different.",
-      "  --cron <expr>                  Five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
-      "  --message <text>               The message to send each run.",
+      "  --at <time>                    When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron.",
+      "  --name <name>                  A repeating trigger's name; each in a Session is different. A one-time trigger is named from its message unless given one.",
+      "  --cron <expr>                  Repeats: five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart.",
+      "  --message <text>               The message to send, as you would type it in the chat: @path and /skill work as there.",
+      "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
-      "Example:",
+      "Examples:",
+      "  runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
       "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
     ],
     "sessions remove-trigger": [
@@ -11501,8 +11530,8 @@ const CONTRACT_SECTION_14 = {
     "`runpane pr unwatch`: Remove a Pane’s explicit PR registration.",
     "`runpane pr list`: List PR registrations and stopped watches.",
     "`runpane autopilot status|waiting|stack` read Autopilot (experimental): its switch, run and stack, and its queue: every approval or question waiting on the person on every machine it can reach, grouped by Session, plus `offline` and `cantSee` machines. `runpane autopilot stack push (--item <id>|--file <path>|--url <url>|--session <id|name>) [--title <text>] [--note <text>] [--tab <path-or-url>]... [--next]` puts one entry on its stack; relative paths resolve against the caller's directory, and a new entry never replaces the one on screen. `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text <text>) [--note <text>] --because <why>`, `runpane autopilot close <id> --reason <why>` and `runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> [--context <text>] [--choices <json>] [--suggestions <json>] [--links <json>]` act on an item, on the machine that holds it, recorded \"by Autopilot\" on every device; the person can Override an answer and reopen a close. Only Autopilot may run them (`AUTOPILOT_ONLY`), and they refuse a permission prompt with `AUTOPILOT_CANNOT_ANSWER`. An item someone else already answered is refused with who did.",
-    "`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now, and `sessions send-later --at <time> --message <text>` sends a message at a time. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.",
-    "`runpane sessions add-trigger [--session <id|name>] --name <name> --cron <expr> --message <text> [--compact] [--compact-message <text>]` sends a Session's agent a message on a schedule, after `/compact` when asked; `sessions remove-trigger --trigger <id|name>` deletes it, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
+    "`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.",
+    "`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
     "`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane."
   ],
   "wrapperFlagNote": "The top-level `runpane --version` form prints the wrapper version. The install subcommand form `runpane install --version vX.Y.Z` selects a Pane release.",
@@ -25606,9 +25635,6 @@ const CONTRACT_SECTION_16 = {
         "type": "string",
         "description": "What Pane understood: Tomorrow, In 2 days."
       },
-      "laterId": {
-        "type": "string"
-      },
       "triggerId": {
         "type": "string"
       },
@@ -35287,8 +35313,8 @@ const CONTRACT_SECTION_17 = {
     },
     "sessions send-later": {
       "name": "sessions send-later",
-      "summary": "Send a message to a Session's agent at a time; the Session stays in the list with a clock until then.",
-      "details": "At the time, the computer that runs the Session types the message into its agent, starting it first when it is down. If the agent is busy then, Pane keeps trying every 30 seconds. Change or cancel it from the Session's clock in Pane.",
+      "summary": "Send a message to a Session's agent at a time: the same as sessions add-trigger --at.",
+      "details": "A one-time trigger: at the time, the computer that runs the Session sends the message to its agent, starting it first when it is down, and waits for it if it is busy. The bolt on the Session's row shows it until then, with Send now, Change and Cancel.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -35302,13 +35328,19 @@ const CONTRACT_SECTION_17 = {
           "name": "--at",
           "value": "<time>",
           "required": true,
-          "description": "When to send it. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away."
+          "description": "When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away."
         },
         {
           "name": "--message",
           "value": "<text>",
           "required": true,
           "description": "The message to send."
+        },
+        {
+          "name": "--why",
+          "value": "<text>",
+          "required": false,
+          "description": "Why you set it, in a sentence. Pane shows it on the trigger's card."
         },
         {
           "name": "--json",
@@ -35328,12 +35360,15 @@ const CONTRACT_SECTION_17 = {
       "jsonSchemas": [
         "sessionTimerResult"
       ],
-      "notes": []
+      "notes": [
+        "Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+        "Triggers reach only the Session's own agent."
+      ]
     },
     "sessions add-trigger": {
       "name": "sessions add-trigger",
-      "summary": "Add a trigger to a Session: a message Pane sends its agent on a schedule.",
-      "details": "The computer that runs the Session sends the message at each time, starting the agent first when it is down. If the agent is busy, the run waits for it. After sleep, only the latest time missed runs, if it is less than half an interval late. Edit it, pause it, run it now and see its last 10 runs in Pane, from the bolt on the Session's row.",
+      "summary": "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
+      "details": "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -35344,22 +35379,34 @@ const CONTRACT_SECTION_17 = {
           "description": "The Session, as an id or exact name. Inside a Session's tab it defaults to that Session."
         },
         {
+          "name": "--at",
+          "value": "<time>",
+          "required": false,
+          "description": "When to send it, once. Read in this machine's zone with the snooze box's reader: 4h, in 4 hours or 30m (from now, rounded up to 5 minutes); tomorrow, 2d, next week or fri (that day at the morning time, 9:00 AM unless changed in Settings); fri 2pm, tomorrow 6pm or dec 24 10am (that day at that time); 2pm or 6:30 (today if still ahead, else tomorrow). At most a year away. Pass --at or --cron."
+        },
+        {
           "name": "--name",
           "value": "<name>",
-          "required": true,
-          "description": "The trigger's name; each in a Session is different."
+          "required": false,
+          "description": "A repeating trigger's name; each in a Session is different. A one-time trigger is named from its message unless given one."
         },
         {
           "name": "--cron",
           "value": "<expr>",
-          "required": true,
-          "description": "Five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart."
+          "required": false,
+          "description": "Repeats: five-field cron in the time zone of the computer that runs the Session, such as \"0 9 * * 1-5\". Runs must be at least 60 minutes apart."
         },
         {
           "name": "--message",
           "value": "<text>",
           "required": true,
-          "description": "The message to send each run."
+          "description": "The message to send, as you would type it in the chat: @path and /skill work as there."
+        },
+        {
+          "name": "--why",
+          "value": "<text>",
+          "required": false,
+          "description": "Why you set it, in a sentence. Pane shows it on the trigger's card."
         },
         {
           "name": "--compact",
@@ -35385,12 +35432,16 @@ const CONTRACT_SECTION_17 = {
         }
       ],
       "examples": [
+        "runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
         "runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
       ],
       "jsonSchemas": [
         "sessionTimerResult"
       ],
-      "notes": []
+      "notes": [
+        "Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+        "Triggers reach only the Session's own agent."
+      ]
     },
     "sessions remove-trigger": {
       "name": "sessions remove-trigger",

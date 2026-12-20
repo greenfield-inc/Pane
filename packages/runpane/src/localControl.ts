@@ -100,10 +100,8 @@ interface OrchestrationSessionRecord {
   reportAcceptedAt?: string;
   /** Set while snoozed: it wakes at `until` and sends `message`. */
   snooze?: { until: string; message?: string; at: string };
-  /** Messages Pane sends the Session's agent at their time, soonest first. */
-  later?: Array<{ id: string; at: string; message: string; due?: true }>;
-  /** Messages Pane sends the Session's agent on a schedule, each with its last runs, newest first. */
-  triggers?: Array<{ id: string; name: string; prompt: string; cron: string; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; nextRunAt?: string; runs: Array<{ at: string; status: string; detail: string }> }>;
+  /** Messages Pane sends the Session's agent once (`at`) or on a schedule (`cron`), each with who set it and its last runs, newest first. */
+  triggers?: Array<{ id: string; name: string; prompt: string; cron?: string; at?: string; setBy?: { by: string; at: string; agent?: string; why?: string }; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; nextRunAt?: string; runs: Array<{ at: string; status: string; detail: string }> }>;
   /** When its Claude agent checks back by itself. */
   checkBack?: { at: string; reason?: string };
   /** Its Session Group, if any. */
@@ -1687,9 +1685,9 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   reportActivityId: boundary.optional(boundary.nonEmptyString),
   reportAcceptedAt: boundary.optional(boundary.nonEmptyString),
   snooze: boundary.optional(boundary.object({ until: boundary.nonEmptyString, message: boundary.optional(boundary.string), at: boundary.nonEmptyString })),
-  later: boundary.optional(boundary.array(boundary.object({ id: boundary.nonEmptyString, at: boundary.nonEmptyString, message: boundary.string, due: boundary.optional(boundary.literal(true)) }))),
   triggers: boundary.optional(boundary.array(boundary.object({
-    id: boundary.nonEmptyString, name: boundary.string, prompt: boundary.string, cron: boundary.string, scheduleText: boundary.optional(boundary.string),
+    id: boundary.nonEmptyString, name: boundary.string, prompt: boundary.string, cron: boundary.optional(boundary.string), at: boundary.optional(boundary.string), scheduleText: boundary.optional(boundary.string),
+    setBy: boundary.optional(boundary.object({ by: boundary.string, at: boundary.string, agent: boundary.optional(boundary.string), why: boundary.optional(boundary.string) })),
     enabled: boundary.boolean, compact: boundary.optional(boundary.literal(true)), compactMessage: boundary.optional(boundary.string), nextRunAt: boundary.optional(boundary.string),
     runs: boundary.array(boundary.object({ at: boundary.string, status: boundary.string, detail: boundary.string })),
   }))),

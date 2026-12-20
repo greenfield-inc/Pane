@@ -7752,6 +7752,60 @@ async function checkPauseCommands() {
   }
 }
 
+/** `sessions add-trigger` (--at once, --cron repeats, --why) and its alias `send-later`, the same from both CLIs. */
+async function checkSessionTriggerCommands() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-trigger-'));
+  const result = { ok: true, sessionId: 'session-1', sessionName: 'Docs sweep', at: '2026-12-18T14:00:00.000-08:00', reading: 'Fri 2:00 PM', triggerId: 'trigger-1', message: 'Session Docs sweep: trigger set for Fri 2:00 PM.', nextCommand: 'runpane sessions remove-trigger --session session-1 --trigger trigger-1' };
+  const caller = { callerPanelId: 'panel-agent', callerPaneId: 'pane-agent' };
+  const cases = [
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--at', 'fri 2pm', '--message', 'Check the import.', '--why', 'The file comes by 1 PM.'],
+      'runpane:sessions:add-trigger', { sessionId: 'Docs sweep', ...caller, when: 'fri 2pm', message: 'Check the import.', why: 'The file comes by 1 PM.' }],
+    [['sessions', 'send-later', '--session', 'Docs sweep', '--at', 'fri 2pm', '--message', 'Check the import.'],
+      'runpane:sessions:send-later', { sessionId: 'Docs sweep', ...caller, when: 'fri 2pm', message: 'Check the import.' }],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--name', 'weekly-notes', '--cron', '0 9 * * 1', '--message', 'Write the notes.'],
+      'runpane:sessions:add-trigger', { sessionId: 'Docs sweep', ...caller, cron: '0 9 * * 1', name: 'weekly-notes', message: 'Write the notes.' }],
+  ];
+  const refusals = [
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--message', 'No time.'], /needs --at or --cron/],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--at', 'fri 2pm', '--name', 'n', '--cron', '0 9 * * 1', '--message', 'Both.'], /--at or --cron, not both/],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--cron', '0 9 * * 1', '--message', 'No name.'], /--cron needs --name/],
+    [['sessions', 'send-later', '--session', 'Docs sweep', '--at', 'fri 2pm'], /needs --message/],
+  ];
+  const env = { ...process.env, PANE_DIR: paneDir, PYTHONPATH: pythonSource, PYTHONDONTWRITEBYTECODE: '1', PANE_PANEL_ID: caller.callerPanelId, PANE_SESSION_ID: caller.callerPaneId };
+  delete env.PANE_ORCHESTRATION_SESSION_ID;
+  const run = (runtime, args) => new Promise((resolve) => {
+    childProcess.execFile(runtime === 'npm' ? process.execPath : findPython(),
+      runtime === 'npm' ? [npmCli, ...args] : ['-m', 'runpane', ...args],
+      { cwd: rootDir, encoding: 'utf8', timeout: 10_000, env },
+      (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout: stdout.trim(), stderr }));
+  });
+  try {
+    for (const runtime of ['npm', 'pip']) {
+      for (const [args, channel, request] of cases) {
+        const label = `${runtime} ${args.join(' ')}`;
+        const output = await withFakeDaemon(paneDir, (frame) => {
+          assert.strictEqual(frame.channel, channel, label);
+          const [{ zone, ...sent }] = frame.args;
+          assert.deepStrictEqual(sent, request, label);
+          assert.strictEqual(zone !== undefined, 'when' in request, `${label}: a time is read in this machine's zone`);
+          return { result };
+        }, () => run(runtime, [...args, '--json']));
+        assert.strictEqual(output.code, 0, `${label}: ${output.stderr}`);
+        assert.deepStrictEqual(JSON.parse(output.stdout), result, label);
+      }
+      for (const [args, pattern] of refusals) {
+        const requests = [];
+        const output = await withFakeDaemon(paneDir, () => ({ result }), () => run(runtime, args), (frame) => { if (frame.type === 'request') requests.push(frame.channel); });
+        assert.notStrictEqual(output.code, 0, `${runtime} ${args.join(' ')} must refuse`);
+        assert.match(output.stdout + output.stderr, pattern, `${runtime} ${args.join(' ')}`);
+        assert.ok(!requests.some(channel => channel.startsWith('runpane:sessions:')), `${runtime} sent a trigger it should have refused`);
+      }
+    }
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 async function checkSessionRuntime() {
   const daemonClient = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'daemonClient.js'));
   const { parseRunpaneArgs } = require(path.join(rootDir, 'packages', 'runpane', 'dist', 'commands.js'));
@@ -8845,6 +8899,7 @@ const checks = [
   checkReportStructuredOptions,
   runPythonParityTests,
   checkPauseCommands,
+  checkSessionTriggerCommands,
   checkDryRunMessages,
   checkReportDeliveryLine,
   runDispatchTests,

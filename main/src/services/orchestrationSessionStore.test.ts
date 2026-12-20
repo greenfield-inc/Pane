@@ -71,6 +71,40 @@ function createData(record = createRecord()): OrchestrationSessionStoreData {
 }
 
 describe('OrchestrationSessionStore', () => {
+  it('keeps a Session whose waiting message is only a full stop, its trigger named Message', () => {
+    const filePath = createStorePath();
+    const data = createData();
+    fs.writeFileSync(filePath, JSON.stringify({ ...data, sessions: [{ ...data.sessions[0], later: [{ id: 'dot', at: '2026-12-18T22:00:00.000Z', message: '.' }] }] }));
+    const store = new OrchestrationSessionStore(filePath);
+
+    const loaded = store.read();
+
+    expect(loaded.sessions.map(session => session.id)).toEqual([data.sessions[0].id]);
+    expect(loaded.sessions[0].triggers).toEqual([expect.objectContaining({ id: 'dot', name: 'Message', prompt: '.' })]);
+    store.write(loaded);
+    expect(new OrchestrationSessionStore(filePath).read().sessions[0].triggers).toEqual([expect.objectContaining({ id: 'dot', name: 'Message' })]);
+  });
+
+  it('carries messages waiting under Send a message later over as one-time triggers, saved that way on the next write', () => {
+    const filePath = createStorePath();
+    const data = createData();
+    const later = [{ id: 'later-1', at: '2026-12-18T22:00:00.000Z', message: 'Post the weekly summary.' }, { id: 'broken', message: 'No time.' }];
+    fs.writeFileSync(filePath, JSON.stringify({ ...data, sessions: [{ ...data.sessions[0], later }] }));
+    const store = new OrchestrationSessionStore(filePath);
+
+    const loaded = store.read().sessions[0];
+
+    expect(loaded).not.toHaveProperty('later');
+    expect(loaded.triggers).toEqual([{
+      id: 'later-1', name: 'Post the weekly summary', prompt: 'Post the weekly summary.', at: '2026-12-18T22:00:00.000Z', enabled: true,
+      countedTo: '2026-12-18T21:59:59.999Z', runs: [], setBy: { by: 'person', at: '2026-12-18T22:00:00.000Z' },
+    }]);
+    store.write(store.read());
+    const saved = JSON.parse(fs.readFileSync(filePath, 'utf8')).sessions[0];
+    expect(saved.later).toBeUndefined();
+    expect(saved.triggers).toEqual([expect.objectContaining({ id: 'later-1', at: '2026-12-18T22:00:00.000Z' })]);
+  });
+
   it('normalizes OpenCode panels, native runtime and Session order together without rewriting on read', () => {
     const filePath = createStorePath();
     const data = createData(createRecord({ agent: 'opencode', runtime: 'windows' }));

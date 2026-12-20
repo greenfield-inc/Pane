@@ -47,7 +47,6 @@ const timerResultSchema = boundary.object({
   sessionName: boundary.string,
   at: boundary.optional(boundary.string),
   reading: boundary.optional(boundary.string),
-  laterId: boundary.optional(boundary.string),
   triggerId: boundary.optional(boundary.string),
   message: boundary.string,
   nextCommand: boundary.string,
@@ -65,9 +64,10 @@ interface SessionTimerRequest {
   compact?: boolean;
   compactMessage?: string;
   trigger?: string;
+  why?: string;
 }
 
-/** `runpane sessions snooze|wake|send-later|add-trigger|remove-trigger`: the host reads --until and --at in this machine's zone and says the exact time. */
+/** `runpane sessions snooze|wake|send-later|add-trigger|remove-trigger`: the host reads --until and --at in this machine's zone and says the exact time. send-later is add-trigger --at. */
 export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
   const verb = parsed.command.split(' ')[1];
   const sessionId = parsed.sessionId?.trim() || getPaneOrchestrationSessionId();
@@ -78,19 +78,23 @@ export async function runSessionTimer(parsed: ParsedArgs): Promise<number> {
     request.when = parsed.snoozeUntil;
     request.zone = cliTimeZone();
     request.message = parsed.message;
-  } else if (verb === 'send-later') {
-    if (!parsed.groupFlags?.at?.trim()) throw new RunpaneError('ERR_RUNPANE_TIME_REQUIRED', 'runpane sessions send-later needs --at. Nothing was scheduled.', 'Pass --at "fri 2pm" and --message "<text>".');
-    if (!parsed.message?.trim()) throw new RunpaneError('ERR_RUNPANE_MESSAGE_REQUIRED', 'runpane sessions send-later needs --message. Nothing was scheduled.', 'Pass --message "<text>" with --at.');
-    request.when = parsed.groupFlags.at;
-    request.zone = cliTimeZone();
-    request.message = parsed.message;
-  } else if (verb === 'add-trigger') {
-    for (const [flag, value] of [['--name', parsed.name], ['--cron', parsed.cron], ['--message', parsed.message]] as const) {
-      if (!value?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', `runpane sessions add-trigger needs ${flag}. Nothing was added.`, 'Pass --name <name>, --cron "0 9 * * 1-5" and --message "<text>".');
+  } else if (verb === 'send-later' || verb === 'add-trigger') {
+    // send-later is add-trigger --at.
+    const at = parsed.groupFlags?.at?.trim();
+    const cron = verb === 'add-trigger' ? parsed.cron?.trim() : undefined;
+    const usage = verb === 'send-later' ? 'Pass --at "fri 2pm" and --message "<text>".' : 'Pass --at "fri 2pm" (once) or --name <name> --cron "0 9 * * 1-5" (repeats), and --message "<text>".';
+    if (!at && !cron) throw new RunpaneError('ERR_RUNPANE_TIME_REQUIRED', `runpane sessions ${verb} needs ${verb === 'send-later' ? '--at' : '--at or --cron'}. Nothing was scheduled.`, usage);
+    if (at && cron) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger takes --at or --cron, not both. Nothing was scheduled.', usage);
+    if (cron && !parsed.name?.trim()) throw new RunpaneError('ERR_RUNPANE_TRIGGER_FIELDS', 'runpane sessions add-trigger --cron needs --name. Nothing was added.', usage);
+    if (!parsed.message?.trim()) throw new RunpaneError('ERR_RUNPANE_MESSAGE_REQUIRED', `runpane sessions ${verb} needs --message. Nothing was scheduled.`, usage);
+    if (at) {
+      request.when = at;
+      request.zone = cliTimeZone();
     }
+    request.cron = cron;
     request.name = parsed.name;
-    request.cron = parsed.cron;
     request.message = parsed.message;
+    request.why = parsed.groupFlags?.why;
     request.compact = parsed.groupFlags?.compact;
     request.compactMessage = parsed.groupFlags?.compactMessage;
   } else if (verb === 'remove-trigger') {

@@ -11,6 +11,8 @@ export interface ChatRendering {
   userMessage?: (text: string) => ReactNode | undefined;
   /** A queued message's label instead of its raw text (Autopilot's Pane lines), or undefined to keep the text. */
   queued?: (text: string) => string | undefined;
+  /** The line under a person's message that a trigger sent ("Trigger, scheduled by you on Wednesday"), or undefined. */
+  fromTrigger?: (text: string, startedAt?: string) => string | undefined;
   /** The Pane the chat's web links open in (LinkPopover, Settings > Links); without one they open in the system browser. */
   paneId?: string;
 }

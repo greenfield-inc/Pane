@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { AlarmClock, MessageSquare, Moon } from 'lucide-react';
+import { MessageSquare, Moon } from 'lucide-react';
 import { create } from 'zustand';
 import { DEFAULT_MORNING_MINUTES, SESSION_WHEN_HINT, readSessionWhen, sessionWhenExact, sessionWhenSuggestions, type SessionWhenReading } from '../../../../shared/utils/sessionWhen';
 import { useConfigStore } from '../../stores/configStore';
-import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Modal } from '../ui/Modal';
+import { sessionTimerCall } from '../triggers/triggerView';
 import { cn } from '../../utils/cn';
 
-/** What the box is doing: snoozing a Session, or scheduling (or rescheduling) a message to it. */
-export type SnoozeBoxRequest =
-  | { mode: 'snooze'; sessionId: string; sessionName: string }
-  | { mode: 'later'; sessionId: string; sessionName: string; replaces?: string; message?: string };
+/** The Session to snooze; `machineId` names its computer in All machines. */
+export interface SnoozeBoxRequest { sessionId: string; sessionName: string; machineId?: string }
 
 export const useSnoozeBox = create<{ request: SnoozeBoxRequest | null; open: (request: SnoozeBoxRequest) => void; close: () => void }>(set => ({
   request: null,
@@ -32,23 +30,22 @@ function landsAtMorning(typed: string, readings: SessionWhenReading[]): boolean 
   return !/^In \d+ (hour|minute)/.test(readings[0].label);
 }
 
-/** The typed Snooze box (and its Send a message later twin), opened from a Session's menu or its H key. */
+/** The typed Snooze box, opened from a Session's menu or its H key. */
 export function SnoozeBox() {
   const request = useSnoozeBox(state => state.request);
   const close = useSnoozeBox(state => state.close);
   return (
-    <Modal isOpen={request !== null} onClose={close} ariaLabel={request?.mode === 'later' ? 'Send a message later' : 'Snooze Session'} showCloseButton={false} size="sm">
-      {request && <SnoozeForm key={`${request.mode}-${request.sessionId}-${request.mode === 'later' ? request.replaces ?? '' : ''}`} request={request} onClose={close} />}
+    <Modal isOpen={request !== null} onClose={close} ariaLabel="Snooze Session" showCloseButton={false} size="sm">
+      {request && <SnoozeForm key={request.sessionId} request={request} onClose={close} />}
     </Modal>
   );
 }
 
 function SnoozeForm({ request, onClose }: { request: SnoozeBoxRequest; onClose: () => void }) {
   const morningMinutes = useConfigStore(state => state.config?.snoozeMorningMinutes) ?? DEFAULT_MORNING_MINUTES;
-  const later = request.mode === 'later';
   const [typed, setTyped] = useState('');
-  const [message, setMessage] = useState(later ? request.message ?? '' : '');
-  const [showMessage, setShowMessage] = useState(later);
+  const [message, setMessage] = useState('');
+  const [showMessage, setShowMessage] = useState(false);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,27 +66,12 @@ function SnoozeForm({ request, onClose }: { request: SnoozeBoxRequest; onClose: 
   const submit = async (reading: SessionWhenReading | undefined) => {
     if (!reading || busy) return;
     const text = message.trim();
-    if (later && !text) {
-      setShowMessage(true);
-      setError('Write the message to send.');
-      window.setTimeout(() => messageRef.current?.focus(), 0);
-      return;
-    }
-    const api = window.electronAPI?.orchestrationSessions;
     setBusy(true);
     setError(null);
-    try {
-      const response = later
-        ? await api?.sendLater?.({ sessionId: request.sessionId }, { at: reading.at, message: text, replaces: request.replaces })
-        : await api?.snooze?.({ sessionId: request.sessionId }, { until: reading.at, message: text || undefined });
-      if (!response) throw new Error('This Pane is too old to snooze Sessions. Update Pane on the computer that runs this Session.');
-      if (!response.success) throw new Error(response.error ?? 'The host did not answer.');
-      onClose();
-    } catch (cause) {
-      setError(`${later ? 'The message was not scheduled.' : 'The Session was not snoozed.'} ${ipcErrorMessage(cause, 'The host did not answer.')}`);
-    } finally {
-      setBusy(false);
-    }
+    const failure = await sessionTimerCall(request, { action: 'snooze', request: { until: reading.at, ...(text && { message: text }) } });
+    setBusy(false);
+    if (failure) setError(`The Session was not snoozed. ${failure}`);
+    else onClose();
   };
 
   const onTimeKey = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -117,27 +99,26 @@ function SnoozeForm({ request, onClose }: { request: SnoozeBoxRequest; onClose: 
     }
   };
 
-  const Icon = later ? AlarmClock : Moon;
   const unreadable = typed.trim() !== '' && readings.length === 0;
 
   return (
-    <div className="flex flex-col" data-testid="snooze-box" data-mode={request.mode}>
+    <div className="flex flex-col" data-testid="snooze-box">
       <label className="flex items-center gap-3 border-b border-border-primary px-4 py-3">
-        <Icon className="h-5 w-5 flex-shrink-0 text-text-tertiary" aria-hidden="true" />
+        <Moon className="h-5 w-5 flex-shrink-0 text-text-tertiary" aria-hidden="true" />
         <input
           ref={timeRef}
           autoFocus
           value={typed}
           onChange={event => { setTyped(event.target.value); setIndex(0); setError(null); }}
           onKeyDown={onTimeKey}
-          placeholder={later ? 'Send at… tomorrow, 4h, fri 2pm' : 'Snooze until… tomorrow, 4h, fri 2pm'}
-          aria-label={later ? 'When to send it' : 'Snooze until'}
+          placeholder="Snooze until… tomorrow, 4h, fri 2pm"
+          aria-label="Snooze until"
           aria-describedby="snooze-box-readings"
           className="min-w-0 flex-1 bg-transparent text-[16px] text-text-primary placeholder:text-text-muted focus:outline-none"
         />
       </label>
       <p className="px-4 pb-1 pt-3 text-[13px] font-medium text-text-secondary">
-        {later ? `Send “${request.sessionName}” a message later` : `Snooze “${request.sessionName}”`}
+        {`Snooze “${request.sessionName}”`}
       </p>
       <ul id="snooze-box-readings" role="listbox" aria-label="When" className="px-2">
         {readings.map((reading, position) => (
@@ -167,8 +148,8 @@ function SnoozeForm({ request, onClose }: { request: SnoozeBoxRequest; onClose: 
             onChange={event => { setMessage(event.target.value); setError(null); }}
             onKeyDown={onMessageKey}
             rows={3}
-            aria-label={later ? 'Message to send' : 'Message to send when it wakes'}
-            placeholder={later ? 'The message to send' : 'Sent to the Session when it wakes (optional)'}
+            aria-label="Message to send when it wakes"
+            placeholder="Sent to the Session when it wakes (optional)"
             className="w-full resize-none rounded-md border border-border-primary bg-surface-primary px-3 py-2 text-[14px] text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-interactive"
           />
         </div>

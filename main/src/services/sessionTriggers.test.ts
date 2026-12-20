@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PaneError } from '../../../shared/paneError';
-import type { SessionTrigger, SessionTriggerInput } from '../../../shared/types/sessionTrigger';
+import { triggerFailed, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent } from '../../../shared/types/sessionTrigger';
 import { SessionTriggerRunner, computedTrigger, pausedTrigger, savedTrigger, takeDue, type SessionWithTriggers, type TriggerSend } from './sessionTriggers';
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
@@ -9,6 +9,31 @@ const MACHINE = 'Studio Mac';
 
 function trigger(fields: Partial<SessionTrigger> = {}): SessionTrigger {
   return { id: 't1', name: 'Morning brief', prompt: 'Write the brief.', cron: '30 7 * * *', enabled: true, countedTo: iso(at(14, 8)), runs: [], ...fields };
+}
+
+function setupRunner(triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude', start = at(15, 7, 30)) {
+  let now = start;
+  const session: SessionWithTriggers = { id: 's1', name: 'Docs', agent, triggers };
+  const sent: string[] = [];
+  const ended: string[] = [];
+  const notes: SessionTriggerSent[] = [];
+  const runner = new SessionTriggerRunner({
+    machine: MACHINE,
+    now: () => now,
+    triggers: () => [session],
+    advance: async (_sessionId, id, change, note) => {
+      session.triggers = session.triggers.flatMap(item => item.id === id ? [change(item)].filter(changed => changed !== null) : [item]);
+      if (note) notes.push(note);
+    },
+    send: async (_sessionId, text) => {
+      const answer = answers.shift() ?? { state: 'sent' };
+      if (answer.state === 'sent') sent.push(text);
+      return answer;
+    },
+    runEnded: sessionId => { ended.push(sessionId); },
+    pauseAgain: async () => false,
+  });
+  return { runner, session, sent, ended, notes, pass: async (ms = 0) => { now += ms; await runner.pass(); } };
 }
 
 describe('takeDue', () => {
@@ -53,6 +78,78 @@ describe('takeDue', () => {
   });
 });
 
+describe('a one-time trigger', () => {
+  const once = (fields: Partial<SessionTrigger> = {}) => trigger({ id: 'o1', name: 'Post the summary', prompt: 'Post the summary.', cron: undefined, at: iso(at(15, 14)), countedTo: iso(at(15, 14) - 1), ...fields });
+
+  it('comes due at its time, and goes however late', () => {
+    expect(takeDue(once(), at(15, 13, 59), MACHINE)).toBeNull();
+    expect(takeDue(once(), at(15, 14), MACHINE)).toMatchObject({ waiting: { at: iso(at(15, 14)) }, countedTo: iso(at(15, 14)) });
+    expect(takeDue(once(), at(17, 9), MACHINE)?.waiting).toEqual({ at: iso(at(15, 14)), late: 'away' });
+    expect(takeDue(once({ countedTo: iso(at(15, 14)) }), at(17, 9), MACHINE)).toBeNull();
+    expect(computedTrigger(once(), at(15, 8))).toMatchObject({ nextRunAt: iso(at(15, 14)), scheduleText: 'Once' });
+  });
+
+  it('is named from its message, needs exactly one of a time or a schedule, and a time within a year', () => {
+    const base: SessionTriggerInput = { prompt: 'Check whether the price list arrived, then import it into the catalog.', at: iso(at(15, 14)), compact: false, enabled: true };
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [trigger()] };
+    expect(savedTrigger('o2', base, undefined, session, at(15, 8))).toMatchObject({ name: 'Check whether the price list arrived,…', at: iso(at(15, 14)), countedTo: iso(at(15, 8)) });
+    // Its name may repeat a repeating trigger's: only repeating triggers are called by name.
+    expect(savedTrigger('o2', { ...base, name: 'Morning brief' }, undefined, session, at(15, 8)).name).toBe('Morning brief');
+    const code = (fields: Partial<SessionTriggerInput>) => { try { savedTrigger('o2', { ...base, ...fields }, undefined, session, at(15, 8)); return 'saved'; } catch (error) { return error instanceof PaneError ? error.code : error; } };
+    expect(code({ cron: '0 9 * * 1' })).toBe('ERR_TRIGGER_SCHEDULE');
+    expect(code({ at: undefined })).toBe('ERR_TRIGGER_SCHEDULE');
+    expect(code({ at: iso(at(15, 8) + 400 * 86_400_000) })).toBe('ERR_TRIGGER_TIME');
+  });
+
+  it('is named Message when its message leaves no name', () => {
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
+    for (const prompt of ['.', '.\nThe rest.', ' . ']) expect(savedTrigger('o2', { prompt, at: iso(at(15, 14)), compact: false, enabled: true }, undefined, session, at(15, 8)).name).toBe('Message');
+  });
+
+  it('given a new time while waiting for a busy agent, no longer goes at the old one; Send now still does', () => {
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
+    const input = { prompt: 'Post the summary.', at: iso(at(16, 9)), compact: false, enabled: true };
+    const waiting = once({ waiting: { at: iso(at(15, 14)), late: 'busy' as const } });
+    const moved = savedTrigger('o1', input, waiting, session, at(15, 14, 5));
+    expect(moved.waiting).toBeUndefined();
+    expect(takeDue(moved, at(15, 20), MACHINE)).toBeNull();
+    expect(takeDue(moved, at(16, 9), MACHINE)?.waiting?.at).toBe(iso(at(16, 9)));
+    expect(savedTrigger('o1', input, once({ waiting: { at: iso(at(15, 14, 4)), manual: true } }), session, at(15, 14, 5)).waiting).toBeDefined();
+    // The same time, as when only the message changes, keeps the run that waits.
+    expect(savedTrigger('o1', { ...input, at: waiting.at }, waiting, session, at(15, 14, 5)).waiting).toEqual(waiting.waiting);
+  });
+
+  it('keeps who set it through an edit', () => {
+    const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
+    const setBy = { by: 'agent' as const, at: iso(at(15, 8)), agent: 'Claude', why: 'The file comes by 1 PM.' };
+    const previous = savedTrigger('o2', { prompt: 'Go.', at: iso(at(15, 14)), compact: false, enabled: true }, undefined, session, at(15, 8), setBy);
+    const edited = savedTrigger('o2', { prompt: 'Go now.', at: iso(at(15, 15)), compact: false, enabled: true }, previous, session, at(15, 9), { by: 'person', at: iso(at(15, 9)) });
+    expect(edited.setBy).toEqual(setBy);
+    // Named from its new message.
+    expect(edited.name).toBe('Go now');
+  });
+
+  it('leaves the Session once sent, noting where the chat message came from', async () => {
+    const { session, sent, notes, pass } = setupRunner([once({ setBy: { by: 'agent', at: iso(at(15, 8)), agent: 'Claude' } })], [], 'claude', at(15, 14));
+    await pass();
+    expect(sent).toEqual(['Post the summary.']);
+    expect(session.triggers).toEqual([]);
+    expect(notes).toEqual([{ text: 'Post the summary.', at: iso(at(15, 14)), setBy: 'agent', setAt: iso(at(15, 8)), agent: 'Claude' }]);
+  });
+
+  it('stays, failed, when it does not reach the agent', async () => {
+    const { session, sent, pass } = setupRunner([once()], [{ state: 'failed', reason: 'Claude needs you to sign in again.' }], 'claude', at(15, 14));
+    await pass();
+    expect(sent).toEqual([]);
+    expect(session.triggers).toHaveLength(1);
+    expect(triggerFailed(session.triggers[0])).toBe(true);
+    // Send again: a run waits, and once sent the trigger goes.
+    session.triggers = [{ ...session.triggers[0], waiting: { at: iso(at(15, 14, 5)), manual: true } }];
+    await pass(5_000);
+    expect(session.triggers).toEqual([]);
+  });
+});
+
 describe('savedTrigger', () => {
   const input: SessionTriggerInput = { name: ' Brief ', prompt: 'Go.', cron: '0 9 * * 1-5', compact: true, compactMessage: 'Keep the\ndecisions.', enabled: true };
   const session = { name: 'Docs', agent: 'claude' as const, triggers: [trigger()] };
@@ -87,26 +184,7 @@ describe('savedTrigger', () => {
 });
 
 describe('SessionTriggerRunner', () => {
-  function setup(triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude') {
-    let now = at(15, 7, 30);
-    const session: SessionWithTriggers = { id: 's1', name: 'Docs', agent, triggers };
-    const sent: string[] = [];
-    const ended: string[] = [];
-    const runner = new SessionTriggerRunner({
-      machine: MACHINE,
-      now: () => now,
-      triggers: () => [session],
-      advance: async (_sessionId, id, change) => { session.triggers = session.triggers.map(item => item.id === id ? change(item) : item); },
-      send: async (_sessionId, text) => {
-        const answer = answers.shift() ?? { state: 'sent' };
-        if (answer.state === 'sent') sent.push(text);
-        return answer;
-      },
-      runEnded: sessionId => { ended.push(sessionId); },
-      pauseAgain: async () => false,
-    });
-    return { runner, session, sent, ended, pass: async (ms = 0) => { now += ms; await runner.pass(); } };
-  }
+  const setup = (triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude') => setupRunner(triggers, answers, agent);
 
   it('waits for a busy agent, then sends once', async () => {
     const { runner, session, sent, pass } = setup([trigger()], [{ state: 'busy' }, { state: 'busy' }]);

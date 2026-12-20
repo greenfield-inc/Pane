@@ -1133,7 +1133,7 @@ conversation right away; check that it shows the last message. With a
 different agent, or `--note-only`, only the note moves. The Session folder and
 its Panes stay where they are, and the original Session is not archived.
 
-## Snooze, Send a message later and the clock
+## Snooze
 
 **Snooze** puts a Session away until a time. Right-click a Session (or press
 **H** on a focused row) and choose **Snooze…**, or on the phone hold its row
@@ -1151,69 +1151,94 @@ the row reads "Due 9:00 AM, waiting for Studio Mac" until it is back. A
 Session also wakes when its agent asks you something (a question, approval or
 `runpane notify`).
 
-**Send a message later** (right-click › Send a message later…) types a message
-into the Session's agent at a time you choose, with the same reader. Until
-then the Session shows a clock; hover it for the time and message, **Change
-time** or **Cancel**.
-
-**The clock** on a Session row marks what will happen there by itself: a
-message sent later, a Claude check-back (when Claude's `ScheduleWakeup` says
-it will check back; cleared when that runs, is cancelled or the agent stops),
-or a loop's next run. A loop's Session is listed with its clock, not hidden
-under Loops; the clock's card says when it next runs, the schedule, and has
-**Open in Loops**.
-
-From the command line:
-
-```bash
-runpane sessions snooze --session "Q4 board deck" --until "in 2 days" [--message "..."]
-runpane sessions wake --session "Q4 board deck"
-runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"
-```
-
-Each prints the exact time it read, such as `Fri 9:00 AM
-(2026-12-18T09:00:00-08:00)`. Agents snooze or send later only when the person
-asks. `runpane sessions get` shows `snooze`, `later`, `checkBack` and
-`groupId`.
+`runpane sessions snooze --session "Q4 board deck" --until "in 2 days" [--message "..."]`
+snoozes from the command line and `runpane sessions wake` ends a snooze; each
+prints the exact time it read, such as `Fri 9:00 AM (2026-12-18T09:00:00-08:00)`.
+Agents snooze only when the person asks. In **All machines**, Snooze and Wake
+now are in a Session's menu for every computer's Sessions.
 
 ## Triggers
 
-A **trigger** sends a Session's agent the same message on a schedule, as if you
-had typed it there. Right-click a Session and choose **New Trigger…**: a name,
-the prompt, and when it repeats (at most once an hour). A Session can have
-several, and they work in a chat tab or a terminal. Each run uses the Session's
-own permissions, so anything the agent asks becomes a card as usual.
+A **trigger** sends a Session's agent a message, as if you had typed it there,
+**once** at a time or **on repeat**. You or the agent can set one. Right-click
+a Session and choose **New Trigger…** (in the Sessions sidebar or **All
+machines**). The dialog opens on **Once**:
 
-**Compact the conversation first** (off by default; Claude and Codex) sends
-`/compact`, waits for it, then sends the prompt. For Claude you can add a
-compaction message, which says what to keep. Codex's `/compact` takes none.
+- **Once:** type when (`4h`, `tomorrow`, `fri 2pm`, `dec 24`, read like Snooze;
+  three suggestions sit under the box until you type), then the message, then
+  Enter. The line under the box says exactly when ("Friday, December 18 at
+  2:00 PM · in 2 d").
+- **Repeats:** the message, then **Repeat** (hourly, daily, every weekday,
+  weekly on chosen days, monthly) and **At**, with the next two runs under them.
+  Pane shows schedules in words; there is no cron in the app. A trigger set on
+  the command line with a cron the menu can't show keeps its schedule, shown in
+  words, until you pick another.
 
-A Session with triggers shows a bolt on its row. Hover it for the next run and
-the last 10, or click it to open the trigger: its full prompt, repeat,
-compaction, next run and last runs, with **Run now**, **Pause** and **Edit**
-(where you can also delete it). The bolt turns amber while the last run failed,
-for example because the agent needs you to sign in again. The phone shows the
-bolt and the next run on Home.
+The message box is the chat's own: `@` for files and Sessions, `/` and `$` for
+skills and commands, so "Run /weekly-report for @docs/plan.md" every Monday
+works. It grows with the text, then scrolls. **Options** adds a name (one-time
+triggers are named from their message) and **Compact the conversation first**
+(Claude and Codex), which sends `/compact`, waits for it, then the message. For
+Claude you can say what the compaction keeps. A Session can have several
+triggers, in a chat tab or a terminal; each run uses the Session's own
+permissions, so anything the agent asks becomes a card as usual. Triggers reach
+only the Session's own agent.
+
+**The bolt** on a Session row stands for everything that will reach the Session
+at a time by itself: its triggers, a Claude check-back (when Claude's
+`ScheduleWakeup` says it will check back; Pane can't cancel that one), and a
+loop's next run. It is gray while waiting, amber when a trigger didn't run (for
+example because the agent needs you to sign in again), and solid blue for a
+trigger the agent set, until you point at it. Hover it for what's coming,
+anything that failed first:
+
+- A one-time trigger shows its time, its message and, when the agent set it,
+  who, when and why, with **Send now**, **Change…** and **Cancel**. Once sent it
+  leaves the row, and its message in the chat has a line under it: "Trigger,
+  scheduled by you on Wednesday". One that didn't run stays, amber, with
+  **Send again**, **Change…** and **Delete**.
+- A repeating trigger shows its schedule, next run, message and last 10 runs,
+  with **Run now**, **Pause** and **Edit…**. Click its name for its message,
+  schedule, compaction and last runs; **Edit** is where you delete it.
+
+The phone shows the bolt and the time on Home, blue for one the agent set until
+you open the Session.
 
 The computer that runs the Session runs its triggers, even with every Pane
 window closed, and they move with the Session:
 
-- **The agent is busy:** the run waits until it finishes. Only one waits; if the
-  next one comes due first, it takes its place and the older one is skipped.
+- **The agent is busy:** the run waits until it finishes. For a repeating
+  trigger only one run waits; if the next comes due first, it takes its place
+  and the older one is skipped.
 - **The agent is stopped or the Session is paused:** Pane starts it, sends the
-  prompt, and pauses a paused Session again afterwards.
+  message, and pauses a paused Session again afterwards.
 - **The Session is snoozed:** the run goes out and the Session stays snoozed.
 - **The Session is archived:** its triggers are paused, and stay paused if you
   restore it.
-- **The computer was asleep or Pane was closed:** the latest run that was missed
-  goes out if it is less than half an interval late. Older ones are skipped.
+- **The computer was asleep or Pane was closed:** a one-time trigger goes out
+  when it is back. For a repeating one, the latest run missed goes out if it is
+  less than half an interval late; older ones are skipped.
 
-Triggers are separate from [Loops](LOOPS.md), which start a new Pane per run.
+A snooze's wake-up message goes out as a one-time trigger when the Session
+wakes. Messages waiting under **Send a message later** from an earlier Pane
+became one-time triggers. Triggers are separate from [Loops](LOOPS.md), which
+start a new Pane per run.
+
+From the command line, `--at` sets one once and `--cron` repeats it:
 
 ```bash
+runpane sessions add-trigger --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"
 runpane sessions add-trigger --session "Docs sweep" --name "weekly-notes" --cron "0 9 * * 1" --message "Write this week's release notes" [--compact]
+runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"   # the same as add-trigger --at
 runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
 ```
+
+**Agents may set triggers by themselves**, once or repeating, to come back to
+something later (a build, a reply, a file that isn't there yet). Run from a
+Session's tab, `add-trigger` is the agent's: it passes `--why`, Pane shows the
+bolt in blue with a card saying who set it, when and why, with **Cancel**, and
+the agent says so in the chat. `runpane sessions get` shows `snooze`,
+`triggers` (with who set each), `checkBack` and `groupId`.
 
 ## Session Groups
 
@@ -1223,7 +1248,7 @@ follow its switch (a Pane without the switch counts as off). Turning it off
 hides the tiles, the group pages and drag onto a group, and keeps every group
 and the Sessions in it; turning it back on shows them again. While it is off,
 `runpane groups` still works, and a grouped Session's agent still reads its
-group's instructions. Snooze, Send a message later and the clock don't depend
+group's instructions. Snooze and triggers don't depend
 on it.
 
 A Session Group gathers Sessions under one tile above **New** in the sidebar.

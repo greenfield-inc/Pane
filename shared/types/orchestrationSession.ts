@@ -9,7 +9,7 @@ import type { AgentChatConfigOption } from './agentChat';
 import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
 import type { SessionAgentProfile } from './agentFarmProfiles';
-import type { SessionTrigger } from './sessionTrigger';
+import type { SessionTrigger, SessionTriggerSent } from './sessionTrigger';
 
 /** Stable identifier of the built-in orchestration session imported from Pane Chat. */
 export const LEGACY_ORCHESTRATION_SESSION_ID = 'legacy-pane-chat';
@@ -117,11 +117,11 @@ export interface SessionSnooze {
   at: string;
 }
 
+/** A message from Send a message later, which Pane no longer has: the store reads it as a once trigger. */
 export interface SessionLaterMessage {
   id: string;
   at: string;
   message: string;
-  /** Set once the time came and the agent was busy or down: the host keeps trying. */
   due?: true;
 }
 
@@ -154,10 +154,10 @@ export interface OrchestrationSessionRecord {
    * or a worker's report ends it for good. Stored.
    */
   snooze?: SessionSnooze;
-  /** Messages the host sends the Session's agent at their time (Send a message later, a snooze's wake-up message), soonest first. Stored. */
-  later?: SessionLaterMessage[];
-  /** Prompts the host sends the Session's agent on a schedule (docs/SESSIONS.md, "Triggers"). Stored. */
+  /** Messages the host sends the Session's agent once or on a schedule (docs/SESSIONS.md, "Triggers"), a snooze's wake-up message among them. Stored. */
   triggers?: SessionTrigger[];
+  /** The last trigger messages that reached the agent, oldest first, so its chat can say where each came from. Stored. */
+  triggerSent?: SessionTriggerSent[];
   /** When the Session's own Claude agent checks back by itself (its ScheduleWakeup), while ahead. Computed when read, never stored. */
   checkBack?: { at: string; reason?: string };
   /** The Session Group it belongs to, if any (one at most). Stored. */

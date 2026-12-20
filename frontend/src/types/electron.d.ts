@@ -357,12 +357,11 @@ interface ElectronAPI {
     /** Snooze until an instant (ms); absent on an older host. */
     snooze?: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     wake?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
-    sendLater?: (selector: OrchestrationSessionSelector, request: { at: number; message: string; replaces?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
-    cancelLater?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     /** Triggers: add (no id) or save one, delete it, run it now; absent on an older host. */
     saveTrigger?: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     deleteTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     runTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    seeTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
   };
 
   /** Session Groups; absent on an older host. */

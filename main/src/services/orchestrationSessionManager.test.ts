@@ -1,4 +1,8 @@
 import { SessionTimers } from './sessionTimers';
+import { takeDue } from './sessionTriggers';
+import { triggerUnseen } from '../../../shared/types/sessionTrigger';
+
+const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -3409,17 +3413,19 @@ describe('OrchestrationSessionManager', () => {
     await expect(fixture.manager.recordAgentReport('missing-panel', newer)).resolves.toEqual([]);
   });
 
-  it('holds a due later message and a snooze on a Session being moved, from the stop step until the move ends', async () => {
+  it('holds a Session\'s triggers and snooze while it is being moved, from the stop step until the move ends', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Moving work' });
     const sessionId = named.session.id;
-    await fixture.manager.sendLater({ sessionId }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    await fixture.manager.saveTrigger({ sessionId }, { prompt: 'Status, please.', at: hoursFromNow(5), compact: false, enabled: true }, 'user');
     await fixture.manager.snooze({ sessionId }, { until: Date.parse('2030-01-02T17:00:00.000Z'), source: 'user' });
     expect(fixture.manager.timers().map(timer => timer.id)).toEqual([sessionId]);
+    expect(fixture.manager.triggers().map(session => session.id)).toEqual([sessionId]);
 
     // Stop, pack, send and build: no move mark yet, but the move holds the timers.
     fixture.manager.holdTimersForMove(sessionId, true);
     expect(fixture.manager.timers()).toEqual([]);
+    expect(fixture.manager.triggers()).toEqual([]);
     expect(fixture.manager.isMoving(sessionId)).toBe(true);
     // Frozen, and the copy arriving on the other computer: the mark holds them.
     await fixture.manager.setMoveMark(sessionId, { state: 'moving', machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' });
@@ -3427,42 +3433,41 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.manager.timers()).toEqual([]);
     expect(fixture.manager.isMoving(sessionId)).toBe(true);
     await fixture.manager.setMoveMark(sessionId, { state: 'arriving', machine: 'studio-mac', moveId: 'move-1', at: '2030-01-02T21:00:00.000Z' });
-    expect(fixture.manager.timers()).toEqual([]);
+    expect(fixture.manager.triggers()).toEqual([]);
 
     // The move ends: the Session runs here again and its timers come back.
     await fixture.manager.setMoveMark(sessionId, undefined);
     expect(fixture.manager.isMoving(sessionId)).toBe(false);
-    expect(fixture.manager.timers()).toEqual([expect.objectContaining({ id: sessionId, later: [expect.objectContaining({ message: 'Status, please.' })] })]);
+    expect(fixture.manager.timers()).toEqual([expect.objectContaining({ id: sessionId })]);
+    expect(fixture.manager.triggers()).toEqual([expect.objectContaining({ id: sessionId, triggers: [expect.objectContaining({ prompt: 'Status, please.' })] })]);
   });
 
-  it('sends a held message once a move that never froze ends, without another Session changing', async () => {
+  it('wakes a held snooze once a move that never froze ends, without another Session changing', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Move that failed' });
     const sessionId = named.session.id;
-    await fixture.manager.sendLater({ sessionId }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
+    await fixture.manager.snooze({ sessionId }, { until: Date.parse('2030-01-02T22:00:00.000Z'), source: 'user' });
     fixture.manager.holdTimersForMove(sessionId, true);
-    const deliver = vi.fn(async () => 'delivered' as const);
+    const wake = vi.fn(async () => undefined);
     const timers = new SessionTimers({
       timers: () => fixture.manager.timers(),
-      wake: async () => undefined,
-      settleLater: (id, laterId, outcome) => fixture.manager.settleLater(id, laterId, outcome),
-      deliver,
+      wake,
       onChanged: listener => { fixture.manager.on('changed', listener); return () => { fixture.manager.off('changed', listener); }; },
       now: () => Date.parse('2030-01-03T00:00:00.000Z'),
     });
     timers.start();
     try {
       await timers.tick();
-      expect(deliver).not.toHaveBeenCalled();
+      expect(wake).not.toHaveBeenCalled();
       // The move fails or is cancelled: releasing the hold alone re-arms the timer.
       fixture.manager.holdTimersForMove(sessionId, false);
-      await vi.waitFor(() => expect(deliver).toHaveBeenCalledWith(sessionId, 'Status, please.'));
+      await vi.waitFor(() => expect(wake).toHaveBeenCalledWith(sessionId));
     } finally {
       timers.stop();
     }
   });
 
-  it('snoozes a Session, keeps it across a restart, and ends it for good on a worker report, queueing its message', async () => {
+  it('snoozes a Session, keeps it across a restart, and ends it for good on a worker report, its message a trigger that goes now', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Snoozed work' });
     const pane = paneFixture(fixture, 'snooze-pane', { name: 'Snooze Pane' });
@@ -3474,28 +3479,61 @@ describe('OrchestrationSessionManager', () => {
 
     const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
     expect((await restarted.get({ sessionId: named.session.id })).snooze).toMatchObject({ until: '2030-01-02T17:00:00.000Z', message: 'Check the nightly run.' });
-    expect(restarted.timers()).toEqual([expect.objectContaining({ id: named.session.id, snoozeUntil: until, later: [] })]);
+    expect(restarted.timers()).toEqual([expect.objectContaining({ id: named.session.id, snoozeUntil: until })]);
 
     await restarted.recordAgentReport(worker.id, { state: 'ready', summary: 'Done', reportedAt: '2030-01-01T10:00:00.000Z' });
     const woken = await restarted.get({ sessionId: named.session.id });
     expect(woken.snooze).toBeUndefined();
-    expect(woken.later).toEqual([expect.objectContaining({ message: 'Check the nightly run.' })]);
+    const [message] = woken.triggers ?? [];
+    expect(message).toMatchObject({ prompt: 'Check the nightly run.', setBy: { by: 'person' } });
+    expect(takeDue(message, Date.now(), 'studio-mac')?.waiting).toBeDefined();
     // Waking a Session that isn't snoozed changes nothing.
     await expect(restarted.wake({ sessionId: named.session.id }, 'person')).resolves.toBeUndefined();
-
-    await restarted.settleLater(named.session.id, woken.later![0].id, 'sent');
-    expect((await restarted.get({ sessionId: named.session.id })).later).toBeUndefined();
   });
 
-  it('schedules, replaces and cancels a message to send later', async () => {
+  it('sends a one-time trigger once, then deletes it and keeps the message for the chat\'s line', async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Later work' });
-    const { id } = await fixture.manager.sendLater({ sessionId: named.session.id }, { at: Date.parse('2030-01-03T22:00:00.000Z'), message: 'Status, please.', source: 'user' });
-    await fixture.manager.sendLater({ sessionId: named.session.id }, { at: Date.parse('2030-01-02T22:00:00.000Z'), message: 'Status, please.', source: 'user', replaces: id });
-    expect((await fixture.manager.get({ sessionId: named.session.id })).later).toEqual([{ id, at: '2030-01-02T22:00:00.000Z', message: 'Status, please.' }]);
-    await fixture.manager.cancelLater({ sessionId: named.session.id }, id, 'user');
-    expect((await fixture.manager.get({ sessionId: named.session.id })).later).toBeUndefined();
-    await expect(fixture.manager.cancelLater({ sessionId: named.session.id }, id, 'user')).rejects.toMatchObject({ code: 'ERR_LATER_MESSAGE_GONE' });
+    const selector = { sessionId: named.session.id };
+    const first = hoursFromNow(30);
+    const { trigger } = await fixture.manager.saveTrigger(selector, { prompt: 'Status, please.', at: first, compact: false, enabled: true }, 'user');
+    expect(trigger).toMatchObject({ name: 'Status, please', at: first, nextRunAt: first, scheduleText: 'Once', setBy: { by: 'person' } });
+    // Change… gives it a new time.
+    const second = hoursFromNow(6);
+    await fixture.manager.saveTrigger(selector, { id: trigger.id, prompt: 'Status, please.', at: second, compact: false, enabled: true }, 'user');
+    expect((await fixture.manager.get(selector)).triggers).toEqual([expect.objectContaining({ id: trigger.id, at: second })]);
+
+    const sent = { text: 'Status, please.', at: second, setBy: 'person' as const, setAt: trigger.setBy!.at };
+    await fixture.manager.advanceTrigger(named.session.id, trigger.id, () => null, sent);
+    const after = await fixture.manager.get(selector);
+    expect(after.triggers).toBeUndefined();
+    expect(after.triggerSent).toEqual([sent]);
+    await expect(fixture.manager.deleteTrigger(selector, trigger.id, 'user')).rejects.toMatchObject({ code: 'ERR_TRIGGER_GONE' });
+  });
+
+  it('marks a trigger an agent set with the agent and why, blue until the person sees it; the person\'s own is not', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Price list import' });
+    const selector = { sessionId: named.session.id };
+    const { trigger } = await fixture.manager.saveTrigger(selector, {
+      prompt: 'Check whether the price list arrived, then import it.', at: hoursFromNow(3), compact: false, enabled: true, why: 'The supplier said\nit comes by 1 PM.',
+    }, 'agent');
+    expect(trigger.setBy).toMatchObject({ by: 'agent', agent: 'Claude', why: 'The supplier said it comes by 1 PM.' });
+    expect(triggerUnseen(trigger)).toBe(true);
+    // Repeating too, by itself.
+    const { trigger: weekly } = await fixture.manager.saveTrigger(selector, { name: 'weekly-check', prompt: 'Check the feed.', cron: '0 9 * * 1', compact: false, enabled: true }, 'agent');
+    expect(weekly.setBy?.by).toBe('agent');
+
+    await fixture.manager.seeTrigger(selector, trigger.id);
+    const seen = (await fixture.manager.get(selector)).triggers?.find(item => item.id === trigger.id);
+    expect(seen && triggerUnseen(seen)).toBe(false);
+    // An edit by the person keeps who set it.
+    await fixture.manager.saveTrigger(selector, { id: trigger.id, prompt: seen!.prompt, at: hoursFromNow(4), compact: false, enabled: true }, 'user');
+    expect((await fixture.manager.get(selector)).triggers?.find(item => item.id === trigger.id)?.setBy?.by).toBe('agent');
+
+    const { trigger: own } = await fixture.manager.saveTrigger(selector, { prompt: 'Mine.', at: hoursFromNow(5), compact: false, enabled: true }, 'user');
+    expect(own.setBy?.by).toBe('person');
+    expect(triggerUnseen(own)).toBe(false);
   });
 
   it('keeps a Session\'s triggers across a restart, and leaves them paused after it is archived and restored', async () => {

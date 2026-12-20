@@ -1,6 +1,7 @@
 /**
- * Triggers (docs/SESSIONS.md): a prompt the host sends to a Session's own agent on a schedule. They are
- * stored on the Session record, so they move with it, and run on the timer Send later and Snooze use.
+ * Triggers (docs/SESSIONS.md): a message the host sends to a Session's own agent once, at a time, or on a
+ * schedule. The person or the agent sets them. They are stored on the Session record, so they move with
+ * it, and run on the timer Snooze uses.
  */
 
 import { agentConfig } from '../agents';
@@ -19,17 +20,44 @@ export function agentCompactsWithMessage(agent: string): boolean {
   return agentConfig(agent)?.compact === 'message';
 }
 
-/** What a person (or `sessions add-trigger`) saves. */
+/** What a person (or `sessions add-trigger`) saves: `at` for once, or `cron` to repeat. */
 export interface SessionTriggerInput {
-  name: string;
+  /** Optional for once: the message's first words name it. */
+  name?: string;
   prompt: string;
-  /** Five-field cron, in the time zone of the computer that runs the Session. */
-  cron: string;
+  /** Repeats: five-field cron, in the time zone of the computer that runs the Session. */
+  cron?: string;
+  /** Once: when, ISO 8601. */
+  at?: string;
   compact: boolean;
   /** Added after `/compact`: how to compact. */
   compactMessage?: string;
   enabled: boolean;
 }
+
+/** Who set a trigger, and when. An agent's says why, and shows in blue until the person sees it. */
+export interface SessionTriggerSetBy {
+  by: 'person' | 'agent';
+  at: string;
+  /** The agent's name, as the chat shows it: "Claude". */
+  agent?: string;
+  why?: string;
+  /** The person pointed at it or opened the Session since. */
+  seen?: true;
+}
+
+/** A trigger message that went to the Session's agent, so its chat can say where it came from. The last few are kept. */
+export interface SessionTriggerSent {
+  text: string;
+  at: string;
+  /** A repeating trigger's name; none for one that ran once. */
+  name?: string;
+  setBy: SessionTriggerSetBy['by'];
+  agent?: string;
+  setAt: string;
+}
+
+export const TRIGGER_SENT_KEPT = 20;
 
 /**
  * `ok`: sent on time. `waited`: sent late, because the agent was busy or the computer was away.
@@ -57,9 +85,12 @@ export interface SessionTriggerWaiting {
   compactedAt?: string;
 }
 
-export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact'> {
+export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'name'> {
   id: string;
+  name: string;
   compact?: true;
+  /** Older triggers, from before anyone but the person could set one, have none. */
+  setBy?: SessionTriggerSetBy;
   /** Scheduled times up to this one are dealt with. ISO 8601. */
   countedTo: string;
   waiting?: SessionTriggerWaiting;
@@ -71,16 +102,27 @@ export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact'> {
   scheduleText?: string;
 }
 
-/** True when the trigger's last finished run failed and no new one is on its way. */
-export function triggerFailed(trigger: Pick<SessionTrigger, 'runs' | 'waiting'>): boolean {
-  return !trigger.waiting && trigger.runs[0]?.status === 'failed';
+/** True when the trigger's last finished run failed and no new one is on its way (a once trigger given a new time has one). */
+export function triggerFailed(trigger: Pick<SessionTrigger, 'runs' | 'waiting' | 'at' | 'countedTo'>): boolean {
+  if (trigger.waiting || trigger.runs[0]?.status !== 'failed') return false;
+  return trigger.at === undefined || Date.parse(trigger.countedTo) >= Date.parse(trigger.at);
 }
 
-/** The trigger a Session's row speaks for: one that failed, else the next to run, else the first (all paused). */
-export function leadTrigger(triggers: readonly SessionTrigger[]): SessionTrigger | undefined {
-  return triggers.find(triggerFailed)
-    ?? [...triggers].filter(trigger => trigger.nextRunAt).sort((first, second) => Date.parse(first.nextRunAt ?? '') - Date.parse(second.nextRunAt ?? ''))[0]
-    ?? triggers[0];
+/** Set by an agent and not yet seen: the bolt is solid blue. Opening the Session after it was set counts as seeing it. */
+export function triggerUnseen(trigger: Pick<SessionTrigger, 'setBy'>, openedAt?: string): boolean {
+  const setBy = trigger.setBy;
+  if (setBy?.by !== 'agent' || setBy.seen) return false;
+  return !openedAt || Date.parse(openedAt) < Date.parse(setBy.at);
+}
+
+/** A trigger's name when none is typed: the message's first line without its full stop, cut at a word near 40 characters; "Message" when that leaves nothing. */
+export function triggerNameFrom(prompt: string): string {
+  const line = prompt.trim().split('\n')[0].trim().replace(/\.$/, '').trim();
+  if (!line) return 'Message';
+  if (line.length <= 40) return line;
+  const cut = line.slice(0, 40);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > 20 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
 /** Triggers read schedules with the Loops reader; its one Loops sentence, in triggers' words. */

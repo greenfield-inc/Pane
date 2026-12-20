@@ -8,17 +8,17 @@ import { Icon, Text } from '@/ui';
 
 import { sessionClock } from './sessionGroups';
 
-/** The clock beside a Session's time: when its next message goes out or its agent checks back; a bolt for a trigger. */
-export function SessionClock({ session, now }: { session: Pick<OrchestrationSessionRecord, 'id' | 'later' | 'triggers' | 'checkBack'>; now: number }) {
+/** The bolt beside a Session's time: when its next trigger runs or its agent checks back. Blue for one an agent set, until the Session is opened. */
+export function SessionClock({ session, now }: { session: Pick<OrchestrationSessionRecord, 'id' | 'triggers' | 'checkBack' | 'openedAt'>; now: number }) {
   const theme = useTheme();
   const mark = sessionClock(session, now);
   if (!mark) return null;
   const when = mark.failed ? 'Didn’t run' : sessionWhenShort(mark.at, now);
-  const what = mark.failed ? 'Trigger didn’t run' : mark.kind === 'later' ? `Sends a message ${when}` : mark.kind === 'trigger' ? `Trigger runs ${when}` : `Claude checks back ${when}`;
-  const trigger = mark.kind === 'trigger';
+  const what = mark.failed ? 'Trigger didn’t run' : mark.kind === 'trigger' ? `Trigger runs ${when}` : `Claude checks back ${when}`;
+  const label = `${mark.agent ? 'Set by the agent. ' : ''}${mark.text ? `${what}: ${mark.text}` : what}`;
   return (
-    <View testID={`session-clock-${session.id}`} accessible accessibilityLabel={mark.text ? `${what}: ${mark.text}` : what} style={styles.clock}>
-      <Icon ios={trigger ? 'bolt' : 'alarm'} android={trigger ? 'bolt' : 'alarm'} size={11} color={mark.failed ? theme.colors.warning : theme.colors.textMuted} />
+    <View testID={`session-clock-${session.id}`} accessible accessibilityLabel={label} style={styles.clock}>
+      <Icon ios={mark.agent ? 'bolt.fill' : 'bolt'} android="bolt" size={11} color={mark.failed ? theme.colors.warning : mark.agent ? theme.colors.accentText : theme.colors.textMuted} />
       <Text variant="rowDetail" tone={mark.failed ? 'warning' : 'muted'} maxScale={1.5} numberOfLines={1}>{when}</Text>
     </View>
   );

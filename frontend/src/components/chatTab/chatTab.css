@@ -261,6 +261,8 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-user-row { align-self:flex-end; display:flex; flex-direction:column; align-items:flex-end; gap:2px; max-width:min(85%, 40rem); }
 .chat-user-row .chat-user { align-self:auto; max-width:100%; }
 .chat-message-actions { display:flex; min-height:28px; }
+.chat-trigger-line { display:flex; align-items:center; gap:4px; margin:0; color:var(--chat-muted-foreground); font-size:12px; }
+.chat-trigger-line svg { width:12px; height:12px; }
 .chat-response-actions { margin-top:-4px; align-items:center; gap:4px; }
 .chat-turn-time { margin-left:auto; padding:0 6px; font-size:12px; color:var(--chat-muted-foreground); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .chat-turn-time[data-pinned=true] { margin-left:0; font-size:13px; }

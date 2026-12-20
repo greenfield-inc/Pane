@@ -14,6 +14,8 @@ import type { MachineMirrorListing, MachineMirrorSync } from '../../../shared/ty
 import type { MachineState } from '../../../shared/types/machineConnections';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { isImeComposing } from '../utils/ime';
+import type { ChatRendering } from './chatTab/chatRendering';
+import { useTriggerLines } from './triggers/triggerView';
 
 /** Controls of the read-only view a click on doesn't engage (Earlier messages, a link). */
 const VIEW_CONTROLS = 'button, a, [role="tab"], [role="button"], summary';
@@ -124,6 +126,11 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
     switchMark('remote:paint', { machineId, sessionId, n: shown, status: readAt > 0 ? 'filled' : 'mirror' });
   }, [machineId, sessionId, shown, readAt]);
 
+  // A message a trigger sent says so under it, as on the Session's own computer.
+  const triggerSent = useAllMachinesStore(state => state.snapshots[machineId]?.sessions.find(item => item.id === sessionId)?.triggerSent);
+  const fromTrigger = useTriggerLines(triggerSent);
+  const rendering = useMemo<ChatRendering>(() => ({ fromTrigger }), [fromTrigger]);
+
   let body: React.ReactNode;
   if (terminal) {
     body = <RemoteNote>This Session&apos;s agent runs in a terminal. Press Enter to open it on {machineName}.</RemoteNote>;
@@ -131,6 +138,7 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
     body = <ChatTabPanel
       key={`${machineId}:${chat.panelId}`}
       panelId={chat.panelId}
+      rendering={rendering}
       client={client}
       connected={online}
       machine={{ id: machineId, name: machineName, os: null, slot: 0, letters: '', local: false }}
