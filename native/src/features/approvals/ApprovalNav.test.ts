@@ -18,6 +18,7 @@ vi.mock('@/features/notify/hooks', () => ({ useNotifyShared: () => ({}) }));
 vi.mock('@/features/layout/useKeyboardEnd', () => ({ useKeyboardEnd: () => phone.keyboard }));
 vi.mock('@/features/layout/wideLayout', () => ({ useShowsBack: () => true }));
 vi.mock('@/features/layout/ControlStrip', () => ({ ControlStrip: 'ControlStrip', StripBack: 'StripBack', StripButton: 'StripButton', useControlStrip: () => true }));
+vi.mock('@/features/sessions/SessionProfile', () => ({ ProfileButton: () => null }));
 vi.mock('@/features/duo/duoStore', () => ({}));
 vi.mock('./ReplyVoice', () => ({ useFooterBar: () => undefined }));
 

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import type { SessionFace } from '../sessions/SessionProfile';
 import type { SessionSegment } from '../sessions/sessionHeader';
 import type { FilesSource } from '../sessionFiles/openFile';
 import { DUO_START, exitSession, leave, openApproval, openFile, openRef, type DuoState } from './duoSteps';
@@ -75,8 +76,12 @@ export interface SessionThumbs {
   select(segment: SessionSegment): void;
   /** Shows the last page, or the list of them when one is on screen already. */
   pressPage(): void;
+  /** Who it is with, whose picture opens the menu; undefined until the Session is known. */
+  face: SessionFace | undefined;
   /** Opens the Session's ••• menu. */
   openMenu(): void;
+  /** Opens the card about who it is with. */
+  openAbout(): void;
   /** Opens the list of its terminals and chats; null with only one of them. */
   openTabs: (() => void) | null;
 }
