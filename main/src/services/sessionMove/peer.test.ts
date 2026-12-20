@@ -90,7 +90,7 @@ describe('a linked computer as a move target', () => {
   it('a lost connection is never taken for the target\'s own answer', async () => {
     answer = () => 'drop';
     const error = await resolvePeer('Studio', configWith(studio(relay(url))), 'studio').invoke('runpane:move:status', [{}], status, 5_000).catch((cause: unknown) => cause);
-    expect(error).toMatchObject({ code: 'ERR_MOVE_UNREACHABLE' });
+    expect(error).toMatchObject({ code: 'ERR_MOVE_UNREACHABLE', message: "Pane on Studio didn't answer." });
     expect(error).not.toBeInstanceOf(TargetAnswerError);
   });
 });

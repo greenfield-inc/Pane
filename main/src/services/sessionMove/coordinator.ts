@@ -383,7 +383,7 @@ export class MoveCoordinator {
         checks.push({ id: 'file-versions', level: 'warning', title: `Unsaved or replaced text in ${kept} place${kept === 1 ? '' : 's'} stays here`, detail: `Pane on ${target} is too old to hold it. Update it there first, or open those files here and use or dismiss the text Pane kept.` });
       }
     } catch (error) {
-      return { target, ready: false, checks: [{ id: 'reach', level: 'block', title: `Can't reach Pane on ${target}`, detail: error instanceof PaneError ? `${error.message} ${error.next ?? ''}`.trim() : reasonOf(error) }], paneCount: 0, tabCount: 0, bytes: 0 };
+      return { target, ready: false, checks: [{ id: 'reach', level: 'block', title: error instanceof PaneError && error.code === 'ERR_MOVE_NOT_LINKED' ? `${target} doesn't take Sessions from this computer` : `Can't reach Pane on ${target}`, detail: error instanceof PaneError ? `${error.message} ${error.next ?? ''}`.trim() : reasonOf(error) }], paneCount: 0, tabCount: 0, bytes: 0 };
     }
     const { manifest } = await this.manifest(record, randomUUID());
     const answer: TargetPreflight = await peer.invoke(SESSION_MOVE_TARGET_CHANNELS.preflight, [{ manifest: toJsonObject(manifest) }], targetPreflightSchema, CALL_TIMEOUT_MS);

@@ -132,7 +132,8 @@ function linkedCallError(name: string, error: PaneDaemonClientError): Error {
   switch (error.code) {
     case 'ERR_WORKSPACE_UNREACHABLE':
     case 'ERR_WORKSPACE_TIMEOUT':
-      return new PaneError('ERR_MOVE_UNREACHABLE', `Pane on ${name} didn't answer (${error.message.replace(/\.+$/, '')}).`, `Check that Pane is open on ${name} and both computers are online, then try again.`);
+      console.warn('[SessionMove]', error.message);
+      return new PaneError('ERR_MOVE_UNREACHABLE', `Pane on ${name} didn't answer.`, `Check that Pane is open on ${name} and both computers are online, then try again.`);
     case 'ERR_UNKNOWN_CHANNEL':
       return new PaneError('ERR_MOVE_TARGET_OUTDATED', `Pane on ${name} is too old to receive a Session move.`, `Update Pane on ${name}, then try again.`);
     case 'ERR_WORKSPACE_ONLY_COMMAND':
