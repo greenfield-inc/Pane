@@ -57,7 +57,7 @@ export function savedTrigger(
   }
   const typed = input.name?.trim();
   if (cron !== undefined && !typed) throw new PaneError('ERR_TRIGGER_NAME', 'A repeating trigger needs a name. Nothing was saved.', 'Give it a short name.');
-  const name = typed || (previous?.at !== undefined ? previous.name : triggerNameFrom(prompt));
+  const name = typed || triggerNameFrom(prompt);
   if (name.length > TRIGGER_NAME_MAX_LENGTH) throw new PaneError('ERR_TRIGGER_NAME', `A trigger's name is at most ${TRIGGER_NAME_MAX_LENGTH} characters. Nothing was saved.`, 'Give it a shorter name.');
   // Names typed for repeating triggers pick them out on the command line; once triggers may share theirs.
   if (cron !== undefined && session.triggers?.some(other => other.id !== id && other.cron !== undefined && other.name.toLowerCase() === name.toLowerCase())) {

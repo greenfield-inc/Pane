@@ -105,7 +105,10 @@ describe('a one-time trigger', () => {
     const session = { name: 'Docs', agent: 'claude' as const, triggers: [] };
     const setBy = { by: 'agent' as const, at: iso(at(15, 8)), agent: 'Claude', why: 'The file comes by 1 PM.' };
     const previous = savedTrigger('o2', { prompt: 'Go.', at: iso(at(15, 14)), compact: false, enabled: true }, undefined, session, at(15, 8), setBy);
-    expect(savedTrigger('o2', { prompt: 'Go now.', at: iso(at(15, 15)), compact: false, enabled: true }, previous, session, at(15, 9), { by: 'person', at: iso(at(15, 9)) }).setBy).toEqual(setBy);
+    const edited = savedTrigger('o2', { prompt: 'Go now.', at: iso(at(15, 15)), compact: false, enabled: true }, previous, session, at(15, 9), { by: 'person', at: iso(at(15, 9)) });
+    expect(edited.setBy).toEqual(setBy);
+    // Named from its new message.
+    expect(edited.name).toBe('Go now');
   });
 
   it('leaves the Session once sent, noting where the chat message came from', async () => {

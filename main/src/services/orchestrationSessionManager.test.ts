@@ -3497,7 +3497,7 @@ describe('OrchestrationSessionManager', () => {
     const selector = { sessionId: named.session.id };
     const first = hoursFromNow(30);
     const { trigger } = await fixture.manager.saveTrigger(selector, { prompt: 'Status, please.', at: first, compact: false, enabled: true }, 'user');
-    expect(trigger).toMatchObject({ name: 'Status, please.', at: first, nextRunAt: first, scheduleText: 'Once', setBy: { by: 'person' } });
+    expect(trigger).toMatchObject({ name: 'Status, please', at: first, nextRunAt: first, scheduleText: 'Once', setBy: { by: 'person' } });
     // Change… gives it a new time.
     const second = hoursFromNow(6);
     await fixture.manager.saveTrigger(selector, { id: trigger.id, prompt: 'Status, please.', at: second, compact: false, enabled: true }, 'user');

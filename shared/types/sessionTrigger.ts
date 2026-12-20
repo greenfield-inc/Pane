@@ -115,9 +115,9 @@ export function triggerUnseen(trigger: Pick<SessionTrigger, 'setBy'>, openedAt?:
   return !openedAt || Date.parse(openedAt) < Date.parse(setBy.at);
 }
 
-/** A once trigger's name when none is typed: the message's first line, cut at a word near 40 characters. */
+/** A trigger's name when none is typed: the message's first line without its full stop, cut at a word near 40 characters. */
 export function triggerNameFrom(prompt: string): string {
-  const line = prompt.trim().split('\n')[0].trim();
+  const line = prompt.trim().split('\n')[0].trim().replace(/\.$/, '');
   if (line.length <= 40) return line;
   const cut = line.slice(0, 40);
   const space = cut.lastIndexOf(' ');

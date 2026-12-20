@@ -82,7 +82,7 @@ describe('OrchestrationSessionStore', () => {
 
     expect(loaded).not.toHaveProperty('later');
     expect(loaded.triggers).toEqual([{
-      id: 'later-1', name: 'Post the weekly summary.', prompt: 'Post the weekly summary.', at: '2026-12-18T22:00:00.000Z', enabled: true,
+      id: 'later-1', name: 'Post the weekly summary', prompt: 'Post the weekly summary.', at: '2026-12-18T22:00:00.000Z', enabled: true,
       countedTo: '2026-12-18T21:59:59.999Z', runs: [], setBy: { by: 'person', at: '2026-12-18T22:00:00.000Z' },
     }]);
     store.write(store.read());
