@@ -115,13 +115,12 @@ const associationSchema = boundary.object({
   panelIds: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 const snoozeSchema = boundary.object({ until: boundary.number, message: boundary.optional(boundary.string) });
-const sendLaterSchema = boundary.object({ at: boundary.number, message: boundary.string, replaces: boundary.optional(boundary.nonEmptyString) });
-const cancelLaterSchema = boundary.object({ id: boundary.nonEmptyString });
 const saveTriggerSchema = boundary.object({
   id: boundary.optional(boundary.nonEmptyString),
-  name: boundary.string,
+  name: boundary.optional(boundary.string),
   prompt: boundary.string,
-  cron: boundary.string,
+  cron: boundary.optional(boundary.string),
+  at: boundary.optional(boundary.string),
   compact: boundary.boolean,
   compactMessage: boundary.optional(boundary.string),
   enabled: boundary.boolean,
@@ -263,7 +262,7 @@ export function registerOrchestrationSessionHandlers(
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:update');
 
-  // Snooze and Send a message later (docs/SESSIONS.md): the desktop and phone read the typed time and send the instant.
+  // Snooze (docs/SESSIONS.md): the desktop and phone read the typed time and send the instant.
   commandRegistry.register('orchestration-sessions:snooze', async (value: PaneCommandValue, request?: PaneCommandValue) => {
     return invokeSafely(async () => {
       const { until, message } = decodeBoundary(request, snoozeSchema);
@@ -276,19 +275,6 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(async () => (await requireManager().wake(decodeSelector(value), 'person')) ?? requireManager().get(decodeSelector(value)));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:wake');
-
-  commandRegistry.register('orchestration-sessions:send-later', async (value: PaneCommandValue, request?: PaneCommandValue) => {
-    return invokeSafely(async () => {
-      const { at, message, replaces } = decodeBoundary(request, sendLaterSchema);
-      return (await requireManager().sendLater(decodeSelector(value), { at, message, replaces, source: 'user' })).session;
-    });
-  });
-  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:send-later');
-
-  commandRegistry.register('orchestration-sessions:cancel-later', async (value: PaneCommandValue, request?: PaneCommandValue) => {
-    return invokeSafely(async () => requireManager().cancelLater(decodeSelector(value), decodeBoundary(request, cancelLaterSchema).id, 'user'));
-  });
-  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:cancel-later');
 
   commandRegistry.register('orchestration-sessions:save-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
     return invokeSafely(async () => (await requireManager().saveTrigger(decodeSelector(value), decodeBoundary(request, saveTriggerSchema), 'user')).session);
@@ -304,6 +290,11 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(async () => requireManager().runTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id));
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:run-trigger');
+
+  commandRegistry.register('orchestration-sessions:see-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
+    return invokeSafely(async () => requireManager().seeTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id));
+  });
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:see-trigger');
 
   commandRegistry.register('orchestration-sessions:archive', async (value: PaneCommandValue, selection?: PaneCommandValue) => {
     return invokeSafely(async (): Promise<OrchestrationSessionArchiveResult> => {

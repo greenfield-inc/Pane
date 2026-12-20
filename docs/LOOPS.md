@@ -112,9 +112,9 @@ above.
 
 A loop's run Panes live on the Loops page (**Open** on each run), out of the
 project lists, so a run a day never crowds the sidebar. A loop's Session is in
-the Sessions list, marked with the loop icon and "Loop: <name>", with a clock:
-hover it for the next run, the schedule and **Open in Loops** (see "Snooze,
-Send a message later and the clock" in [SESSIONS.md](SESSIONS.md)). A loop's Session or run Pane is never pinned: saving a Session loop unpins its
+the Sessions list, marked with the loop icon and "Loop: <name>", with a bolt:
+hover it for the next run, the schedule and **Open in Loops** (see "Triggers"
+in [SESSIONS.md](SESSIONS.md)). A loop's Session or run Pane is never pinned: saving a Session loop unpins its
 Session, and neither row's menu has Pin.
 
 Archiving a Session a loop sends to asks first, naming each loop, such as

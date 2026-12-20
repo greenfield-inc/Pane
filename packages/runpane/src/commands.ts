@@ -277,9 +277,10 @@ export interface ParsedArgs {
   snoozeUntil?: string;
   /** `runpane groups <verb>`: the words after the verb (the group, then Sessions). */
   groupArgs?: string[];
-  /** sessions send-later's, triggers' and groups' own options, as typed. */
+  /** sessions add-trigger's (and send-later's) and groups' own options, as typed. */
   groupFlags?: {
     at?: string;
+    why?: string;
     description?: string;
     icon?: string;
     color?: string;
@@ -363,8 +364,8 @@ const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolea
 /** Autopilot's commands that take a waiting item's id as their first word. */
 const AUTOPILOT_ITEM_COMMANDS = new Set(['autopilot answer', 'autopilot close', 'autopilot rewrite']);
 /** sessions send-later's and groups' value options, and where each is kept. */
-const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger'>([
-  ['--at', 'at'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
+const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger'>([
+  ['--at', 'at'], ['--why', 'why'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
   ['--instructions-file', 'instructionsFile'], ['--before', 'before'], ['--position', 'position'],
   ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'],
 ]);
@@ -414,7 +415,8 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--no-attachments', ['todos review']],
   ['--person-said', ['todos done']],
   ['--until', ['todos snooze', 'sessions snooze']],
-  ['--at', ['sessions send-later']],
+  ['--at', ['sessions send-later', 'sessions add-trigger']],
+  ['--why', ['sessions send-later', 'sessions add-trigger']],
   ['--compact', ['sessions add-trigger']],
   ['--compact-message', ['sessions add-trigger']],
   ['--trigger', ['sessions remove-trigger']],

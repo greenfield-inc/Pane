@@ -1,5 +1,5 @@
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
-import { triggerFailed } from '@shared/types/sessionTrigger';
+import { triggerFailed, triggerUnseen } from '@shared/types/sessionTrigger';
 
 /**
  * Session Groups, Snooze and the clock on the phone, without React Native: Home and (later) the
@@ -34,25 +34,28 @@ export function groupCounts(rows: ReadonlyArray<Listed & { waiting: number }>): 
   return counts;
 }
 
-/** What a Session's clock shows: a trigger whose last run failed, else its soonest message to send later, trigger run or Claude check-back. */
+/** What a Session's bolt shows: a trigger whose last run failed, else its soonest trigger or Claude check-back. */
 export interface SessionClockMark {
-  kind: 'later' | 'trigger' | 'check-back';
+  kind: 'trigger' | 'check-back';
   at: number;
-  /** The message, the trigger's name, or why the agent checks back. */
+  /** The trigger's name, or why the agent checks back. */
   text?: string;
   /** A trigger's last run didn't reach the agent. */
   failed?: true;
+  /** An agent set a trigger the person hasn't seen: blue until they open the Session. */
+  agent?: true;
 }
 
-export function sessionClock(session: Pick<OrchestrationSessionRecord, 'later' | 'triggers' | 'checkBack'>, now: number): SessionClockMark | null {
+export function sessionClock(session: Pick<OrchestrationSessionRecord, 'triggers' | 'checkBack' | 'openedAt'>, now: number): SessionClockMark | null {
   const failed = session.triggers?.find(triggerFailed);
   if (failed) return { kind: 'trigger', at: Date.parse(failed.runs[0].at), text: failed.name, failed: true };
+  const agent = session.triggers?.some(trigger => triggerUnseen(trigger, session.openedAt)) === true;
   const marks: SessionClockMark[] = [
     ...(session.triggers ?? []).map(trigger => ({ kind: 'trigger' as const, at: Date.parse(trigger.nextRunAt ?? ''), text: trigger.name })),
-    ...(session.later ?? []).map(item => ({ kind: 'later' as const, at: Date.parse(item.at), text: item.message })),
     ...(session.checkBack ? [{ kind: 'check-back' as const, at: Date.parse(session.checkBack.at), text: session.checkBack.reason }] : []),
   ].filter(mark => Number.isFinite(mark.at) && mark.at > now - 60_000);
-  return marks.sort((first, second) => first.at - second.at)[0] ?? null;
+  const soonest = marks.sort((first, second) => first.at - second.at)[0];
+  return soonest ? { ...soonest, ...(agent && { agent: true as const }) } : null;
 }
 
 /** A tile's place on screen, in window coordinates. */

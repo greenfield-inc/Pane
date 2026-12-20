@@ -230,7 +230,8 @@ FLAG_OWNERS = {
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
     "--until": ("todos snooze", "sessions snooze"),
-    "--at": ("sessions send-later",),
+    "--at": ("sessions send-later", "sessions add-trigger"),
+    "--why": ("sessions send-later", "sessions add-trigger"),
     "--compact": ("sessions add-trigger",),
     "--compact-message": ("sessions add-trigger",),
     "--trigger": ("sessions remove-trigger",),
@@ -248,9 +249,9 @@ FLAG_OWNERS = {
     "--web": ("links create",),
 }
 HEAD_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
-# sessions send-later's, triggers' and groups' value options, and where each is kept.
+# sessions add-trigger's (and send-later's) and groups' value options, and where each is kept.
 GROUP_VALUE_FLAGS = {
-    "--at": "at", "--description": "description", "--icon": "icon", "--color": "color",
+    "--at": "at", "--why": "why", "--description": "description", "--icon": "icon", "--color": "color",
     "--instructions-file": "instructionsFile", "--before": "before", "--position": "position",
     "--compact-message": "compactMessage", "--trigger": "trigger",
 }
@@ -479,7 +480,7 @@ class ParsedArgs:
     snooze_until: Optional[str] = None
     # runpane groups <verb>: the words after the verb (the group, then Sessions).
     group_args: List[str] = field(default_factory=list)
-    # sessions send-later's, triggers' and groups' own options, as typed.
+    # sessions add-trigger's (and send-later's) and groups' own options, as typed.
     group_flags: Dict[str, Any] = field(default_factory=dict)
     # todos snooze --remind-me: a reminder card for the person instead of waking the agents.
     remind_me: bool = False

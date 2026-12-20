@@ -169,6 +169,8 @@ export type MachineCommand =
   | { type: 'submit-to-agent'; panelId: string; input: string }
   /** The Move dialog's calls on the machine the Session lives on (`SESSION_MOVE_CHANNELS`). */
   | { type: 'move-session'; channel: string; request: JsonObject }
+  /** Snooze and triggers on a Session there: the same calls the Session's own menu makes (`SESSION_TIMER_ACTIONS`). */
+  | { type: 'session-timer'; action: SessionTimerAction; sessionId: string; request: object }
   /** Moves a Session into a Session Group (out of any other), or out of all with null. */
   | { type: 'group-session'; sessionId: string; groupId: string | null }
   /** One call of the chunked file copy (`uploadToHost`) to that machine: a file attached to a reply to one of its approvals. */
@@ -178,6 +180,10 @@ export type MachineCommand =
   /** To-dos (D-409): the person's action on that machine's to-do (Stop, Resume, Start anyway…), or a new to-do there. */
   | { type: 'todo-act'; action: TodoAction }
   | { type: 'todo-create'; input: TodoCreateInput };
+
+/** What All machines can do to a Session's snooze and triggers on another machine; each is `orchestration-sessions:<action>` there. */
+export const SESSION_TIMER_ACTIONS = ['snooze', 'wake', 'save-trigger', 'delete-trigger', 'run-trigger', 'see-trigger'] as const;
+export type SessionTimerAction = typeof SESSION_TIMER_ACTIONS[number];
 
 /** The calls `uploadToHost` makes, which `machines:run` carries to another machine for a reply's attachments. */
 export const MACHINE_UPLOAD_CHANNELS = ['terminal:upload-start', 'terminal:upload-chunk', 'terminal:upload-commit', 'terminal:upload-cancel', 'terminal:paste-file'] as const;

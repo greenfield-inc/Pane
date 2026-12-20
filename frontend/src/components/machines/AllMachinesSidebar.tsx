@@ -1,6 +1,9 @@
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, X } from 'lucide-react';
+import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X, Zap } from 'lucide-react';
+import { TriggerMark } from '../triggers/TriggerMark';
+import { sessionTimerCall, useTriggerSheet } from '../triggers/triggerView';
+import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
@@ -9,7 +12,7 @@ import { ProfileChangedDot, SessionProfileMenuItems } from '../SessionProfileMen
 import { useSessionProfileChange } from '../../hooks/useSessionProfileChange';
 import { machineProfileHost, profileChangeBlockedReason } from '../../utils/sessionProfileHost';
 import { readProfiles } from '../../utils/newOnMachine';
-import { useErrorStore } from '../../stores/errorStore';
+import { showActionError, useErrorStore } from '../../stores/errorStore';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../../shared/types/orchestrationSession';
 import { SessionName } from '../SessionName';
@@ -195,6 +198,20 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: paused ? 'resume' : 'pause', target: ref }, `Could not ${paused ? 'resume' : 'pause'} the ${noun}`))}>
           <span className="flex items-center gap-2">{paused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}{paused ? 'Resume' : 'Pause'}{pane ? '' : ' Session'}</span>
         </PopoverButton>
+        {session && (session.session.snooze ? (
+          <PopoverButton role="menuitem" onClick={() => act(async () => { const failure = await sessionTimerCall({ machineId, sessionId: session.session.id }, 'wake', {}); if (failure) showActionError('Could not wake the Session', failure); })}>
+            <span className="flex items-center gap-2"><Sun className="h-4 w-4" />Wake now</span>
+          </PopoverButton>
+        ) : (
+          <PopoverButton role="menuitem" onClick={() => { useSnoozeBox.getState().open({ machineId, sessionId: session.session.id, sessionName: session.session.name || 'Session' }); onClose(); }}>
+            <span className="flex items-center gap-2"><Moon className="h-4 w-4" />Snooze…</span>
+          </PopoverButton>
+        ))}
+        {session && (
+          <PopoverButton role="menuitem" onClick={() => { useTriggerSheet.getState().open({ machineId, sessionId: session.session.id, triggerId: null, editing: true }); onClose(); }}>
+            <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
+          </PopoverButton>
+        )}
         <PopoverButton role="menuitem" onClick={() => { if (menu) onRename(menu); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename {noun}…</span>
         </PopoverButton>
@@ -503,6 +520,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
         {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
+        {!moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (

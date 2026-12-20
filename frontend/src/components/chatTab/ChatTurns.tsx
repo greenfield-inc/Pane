@@ -1,6 +1,6 @@
 import { memo, useContext, useMemo, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { ChatBlocksContext, type ChatPhoto } from './chatRendering';
-import { AlertCircle, Brain, ChevronDown, ChevronRight, Circle, CircleCheck, Eye, LoaderCircle, Pencil, Smartphone, Terminal, Wrench, XCircle } from 'lucide-react';
+import { AlertCircle, Brain, ChevronDown, ChevronRight, Circle, CircleCheck, Eye, LoaderCircle, Pencil, Smartphone, Terminal, Wrench, XCircle, Zap } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import type { ChatRendering } from './chatRendering';
 import { markdownBlocks } from './markdownBlocks';
@@ -297,7 +297,7 @@ function SteeredMessage({ id, message, actions }: { id: string; message: AgentCh
 }
 
 function UserMessage({ turn, actions }: { turn: ChatTurn; actions: ChatTurnActions }) {
-  const { userMessage } = useContext(ChatBlocksContext);
+  const { userMessage, fromTrigger } = useContext(ChatBlocksContext);
   const text = turn.user ? messageText(turn.user) : '';
   // T-105: a message Pane or another agent typed here is drawn with its sender, not as the person's own.
   const line = useChatLine(text);
@@ -308,7 +308,14 @@ function UserMessage({ turn, actions }: { turn: ChatTurn; actions: ChatTurnActio
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
     <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} actions={actions} /></div>
     {userMarkdown(turn) && <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} /></div>}
+    <TriggerLine text={fromTrigger?.(text)} />
   </div>;
+}
+
+/** Under a message a trigger sent: where it came from. */
+function TriggerLine({ text }: { text: string | undefined }) {
+  if (!text) return null;
+  return <p className="chat-trigger-line" data-testid="chat-trigger-line"><Zap aria-hidden />{text}</p>;
 }
 
 /** A folded turn keeps its device's card in view while the device is live; a closed one folds away. */

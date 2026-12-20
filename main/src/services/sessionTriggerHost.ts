@@ -32,7 +32,7 @@ export function createTriggerHost(
     machine,
     log,
     triggers: () => sessions.triggers(),
-    advance: (sessionId, triggerId, change) => sessions.advanceTrigger(sessionId, triggerId, change),
+    advance: (sessionId, triggerId, change, sent) => sessions.advanceTrigger(sessionId, triggerId, change, sent),
 
     async send(sessionId, text, sendId): Promise<TriggerSend> {
       const panel = agentPanel(sessionId);
