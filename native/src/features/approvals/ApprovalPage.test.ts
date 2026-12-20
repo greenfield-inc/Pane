@@ -47,7 +47,7 @@ const { answerTaken, answerUndone } = await import('./undoTime');
 
 const item: NotifyItem = { id: 'q1', ui: 'options', title: 'Ship it?', state: 'sent', answerSummary: 'Ship', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Ship' }, { label: 'Wait' }] };
 const draws = (shown: NotifyItem) => draw(createElement(ApprovalPage, {
-  item: shown, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false,
+  item: shown, shared: { items: [] } as never, walk: { position: null, previous: null, next: null, onward: null }, beside: false, part: 'questions', onPart: () => undefined,
   onStep: () => undefined, onLeave: () => undefined, leaveTitle: 'Done', onRefresh: () => Promise.resolve(),
 }));
 const page = (state: NotifyItem['state']) => draws({ ...item, state }).find(element => element.props.testID === 'notify-undo');
