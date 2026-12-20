@@ -507,6 +507,28 @@ test('a saved computer on the tailnet is one entry, found by its name, relay id,
   });
 });
 
+test('a saved computer gets no route to a teammate\'s machine of the same name', posixOnly, async () => {
+  const tailnet = {
+    BackendState: 'Running',
+    CertDomains: ['parsas-macbook-pro.tail.invalid'],
+    Self: peer('parsas-macbook-pro', 'macOS', true, '100.64.0.1'),
+    Peer: { a: peer('travel-laptop', 'linux', true, '100.64.0.2', teammate) },
+    User: { [owner]: { LoginName: 'parsa@github' }, [teammate]: { LoginName: 'tbrownio@github' } },
+  };
+  await withComputer({ tailnet, computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
+    const list = await run('workspace', 'list', '--json');
+    assert.equal(list.status, 0, list.output);
+    const linked = JSON.parse(list.output).machines.find((machine) => machine.mine);
+    assert.deepEqual(linked.routes.map(({ kind }) => kind), ['relay']);
+    const read = await run('workspace', 'relay-k3x9linked0000aa', 'read', '~/notes.md');
+    assert.equal(read.output, 'from the laptop\n');
+    // The name alone fits both, so it goes to neither.
+    const byName = await run('workspace', 'travel-laptop', 'read', '~/notes.md');
+    assert.equal(byName.status, 1);
+    assert.match(byName.output, /"travel-laptop" matches several machines/);
+  });
+});
+
 test('workspace list shows a saved computer without its route tokens', posixOnly, async () => {
   await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }) }, async (run) => {
     for (const args of [['workspace', 'list', '--json'], ['workspace', 'list']]) {

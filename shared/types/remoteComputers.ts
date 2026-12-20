@@ -392,6 +392,11 @@ export function usableRoutes(computer: Pick<RemoteComputer, 'routes'>): Computer
   return computer.routes.filter((route) => !isUnlinkedRoute(route));
 }
 
+/** Whether this computer is linked with a saved one with full access, so each may ask the other to do things. */
+export function isLinkedComputer(computer: Pick<RemoteComputer, 'routes'>): boolean {
+  return !isWatchedComputer(computer) && usableRoutes(computer).some((route) => route.relay !== undefined);
+}
+
 /** The route a computer is tried on first: its first usable one. */
 export function primaryProfile(computer: RemoteComputer): RemotePaneConnectionProfile {
   return routeProfile(computer, usableRoutes(computer)[0] ?? computer.routes[0]);
