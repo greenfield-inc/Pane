@@ -3,6 +3,7 @@ import type { JsonObject, JsonValue } from '../validation/boundaryDecoder';
 import type { TodoAction, TodoCreateInput } from './todos';
 import type { NotifyRemoteCommand } from './notify';
 import type { OrchestrationSessionCreateInput, OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest } from './orchestrationSession';
+import type { SessionTriggerInput } from './sessionTrigger';
 import type { PanePermissionResponse } from './permissions';
 
 /**
@@ -170,7 +171,7 @@ export type MachineCommand =
   /** The Move dialog's calls on the machine the Session lives on (`SESSION_MOVE_CHANNELS`). */
   | { type: 'move-session'; channel: string; request: JsonObject }
   /** Snooze and triggers on a Session there: the same calls the Session's own menu makes (`SESSION_TIMER_ACTIONS`). */
-  | { type: 'session-timer'; action: SessionTimerAction; sessionId: string; request: object }
+  | ({ type: 'session-timer'; sessionId: string } & SessionTimerCall)
   /** Moves a Session into a Session Group (out of any other), or out of all with null. */
   | { type: 'group-session'; sessionId: string; groupId: string | null }
   /** One call of the chunked file copy (`uploadToHost`) to that machine: a file attached to a reply to one of its approvals. */
@@ -184,6 +185,12 @@ export type MachineCommand =
 /** What All machines can do to a Session's snooze and triggers on another machine; each is `orchestration-sessions:<action>` there. */
 export const SESSION_TIMER_ACTIONS = ['snooze', 'wake', 'save-trigger', 'delete-trigger', 'run-trigger', 'see-trigger'] as const;
 export type SessionTimerAction = typeof SESSION_TIMER_ACTIONS[number];
+/** One snooze or trigger call, each action with its own request. */
+export type SessionTimerCall =
+  | { action: 'snooze'; request: { until: number; message?: string } }
+  | { action: 'wake'; request: Record<string, never> }
+  | { action: 'save-trigger'; request: SessionTriggerInput & { id?: string } }
+  | { action: 'delete-trigger' | 'run-trigger' | 'see-trigger'; request: { id: string } };
 
 /** The calls `uploadToHost` makes, which `machines:run` carries to another machine for a reply's attachments. */
 export const MACHINE_UPLOAD_CHANNELS = ['terminal:upload-start', 'terminal:upload-chunk', 'terminal:upload-commit', 'terminal:upload-cancel', 'terminal:paste-file'] as const;

@@ -199,7 +199,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
           <span className="flex items-center gap-2">{paused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}{paused ? 'Resume' : 'Pause'}{pane ? '' : ' Session'}</span>
         </PopoverButton>
         {session && (session.session.snooze ? (
-          <PopoverButton role="menuitem" onClick={() => act(async () => { const failure = await sessionTimerCall({ machineId, sessionId: session.session.id }, 'wake', {}); if (failure) showActionError('Could not wake the Session', failure); })}>
+          <PopoverButton role="menuitem" onClick={() => act(async () => { const failure = await sessionTimerCall({ machineId, sessionId: session.session.id }, { action: 'wake', request: {} }); if (failure) showActionError('Could not wake the Session', failure); })}>
             <span className="flex items-center gap-2"><Sun className="h-4 w-4" />Wake now</span>
           </PopoverButton>
         ) : (

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { AlertTriangle, CalendarClock, SlidersHorizontal } from 'lucide-react';
 import { TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerFailed, triggerNameFrom, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import type { ChatTabClient, ChatTabView } from '../../../../shared/types/chatTab';
+import type { ChatTabView } from '../../../../shared/types/chatTab';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cronFromSchedule, scheduleFromCron } from '../../../../shared/utils/loopSchedule';
 import { DEFAULT_MORNING_MINUTES, SESSION_WHEN_HINT, readSessionWhen, sessionWhenExact, sessionWhenIn, sessionWhenPast, sessionWhenSuggestions } from '../../../../shared/utils/sessionWhen';
@@ -125,7 +125,7 @@ type Mode = 'once' | 'repeats';
 const MODES = [{ id: 'once' as const, label: 'Once' }, { id: 'repeats' as const, label: 'Repeats' }];
 
 /** The Session's chat, for the message box's @ files and / skills, read once without starting its agent. */
-function useSessionChat(session: OrchestrationSessionSummary, place: TriggerPlace): { client?: ChatTabClient; panelId: string; view?: ChatTabView } {
+function useSessionChat(session: OrchestrationSessionSummary, place: TriggerPlace) {
   const panelId = session.panelIds[session.agent];
   // Another computer's chat isn't read from here: its Sessions still come up under @.
   const client = !place.machineId || place.machineId === LOCAL_MACHINE_ID ? window.electronAPI?.chatTab : undefined;

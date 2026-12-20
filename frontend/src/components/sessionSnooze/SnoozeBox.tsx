@@ -68,7 +68,7 @@ function SnoozeForm({ request, onClose }: { request: SnoozeBoxRequest; onClose: 
     const text = message.trim();
     setBusy(true);
     setError(null);
-    const failure = await sessionTimerCall(request, 'snooze', { until: reading.at, ...(text && { message: text }) });
+    const failure = await sessionTimerCall(request, { action: 'snooze', request: { until: reading.at, ...(text && { message: text }) } });
     setBusy(false);
     if (failure) setError(`The Session was not snoozed. ${failure}`);
     else onClose();

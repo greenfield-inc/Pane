@@ -143,8 +143,8 @@ const triggerSentSchema = boundary.object({
   setAt: timestampSchema,
 });
 
-/** A message that waited under Send a message later, as the once trigger that replaced it. */
-export function laterAsTrigger(item: SessionLaterMessage): SessionTrigger {
+/** A message that waited under Send a message later, as the stored once trigger that replaced it. */
+function laterAsTrigger(item: SessionLaterMessage): JsonObject {
   return {
     id: item.id, name: triggerNameFrom(item.message), prompt: item.message, at: item.at, enabled: true,
     countedTo: new Date(Date.parse(item.at) - 1).toISOString(), runs: [], setBy: { by: 'person', at: item.at },
@@ -518,7 +518,7 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
   if (fields.later !== undefined) {
     const later = keepValidEntries(fields.later, laterSchema, `${label} later messages`, problems);
     delete fields.later;
-    const carried = later.map(item => jsonOf(laterAsTrigger(decodeBoundary(item, laterSchema))));
+    const carried = later.map(item => laterAsTrigger(decodeBoundary(item, laterSchema)));
     if (carried.length > 0) fields.triggers = [...(Array.isArray(fields.triggers) ? fields.triggers : []), ...carried];
   }
   if (fields.groupId !== undefined && !decodes(fields.groupId, boundary.nonEmptyString, `${label} group`, problems)) delete fields.groupId;
@@ -544,10 +544,6 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
 }
 
 /** A missing or non-array list becomes empty; entries that fail `schema` are dropped. */
-function jsonOf(value: object): JsonValue {
-  return JSON.parse(JSON.stringify(value)) as JsonValue;
-}
-
 function keepValidEntries(value: JsonValue | undefined, schema: BoundarySchema<unknown>, label: string, problems: string[]): JsonValue[] {
   if (!Array.isArray(value)) {
     problems.push(`${label}: replaced a missing or non-list value with an empty list`);

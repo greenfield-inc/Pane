@@ -95,7 +95,7 @@ describe('a one-time trigger', () => {
     expect(savedTrigger('o2', base, undefined, session, at(15, 8))).toMatchObject({ name: 'Check whether the price list arrived,…', at: iso(at(15, 14)), countedTo: iso(at(15, 8)) });
     // Its name may repeat a repeating trigger's: only repeating triggers are called by name.
     expect(savedTrigger('o2', { ...base, name: 'Morning brief' }, undefined, session, at(15, 8)).name).toBe('Morning brief');
-    const code = (fields: Partial<SessionTriggerInput>) => { try { savedTrigger('o2', { ...base, ...fields }, undefined, session, at(15, 8)); return 'saved'; } catch (error) { return (error as PaneError).code; } };
+    const code = (fields: Partial<SessionTriggerInput>) => { try { savedTrigger('o2', { ...base, ...fields }, undefined, session, at(15, 8)); return 'saved'; } catch (error) { return error instanceof PaneError ? error.code : error; } };
     expect(code({ cron: '0 9 * * 1' })).toBe('ERR_TRIGGER_SCHEDULE');
     expect(code({ at: undefined })).toBe('ERR_TRIGGER_SCHEDULE');
     expect(code({ at: iso(at(15, 8) + 400 * 86_400_000) })).toBe('ERR_TRIGGER_TIME');

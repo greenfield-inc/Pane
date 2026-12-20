@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { agentCompactsWithMessage, type SessionTrigger, type SessionTriggerInput, type SessionTriggerRunStatus, type SessionTriggerSent } from '../../../../shared/types/sessionTrigger';
 import { sessionWhenPast } from '../../../../shared/utils/sessionWhen';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import { LOCAL_MACHINE_ID, type SessionTimerAction } from '../../../../shared/types/machineConnections';
+import { LOCAL_MACHINE_ID, type SessionTimerCall } from '../../../../shared/types/machineConnections';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
@@ -40,35 +40,38 @@ export function usePlacedSession(place: TriggerPlace | null): OrchestrationSessi
  * Runs one snooze or trigger call on the Session's computer and returns null, or why it didn't happen. Another
  * computer takes it through All machines' `session-timer` command, as its own menu would.
  */
-export async function sessionTimerCall(place: TriggerPlace, action: SessionTimerAction, request: object): Promise<string | null> {
+export async function sessionTimerCall(place: TriggerPlace, call: SessionTimerCall): Promise<string | null> {
   try {
     if (!isHere(place)) {
-      await commandOnMachine(place.machineId!, { type: 'session-timer', action, sessionId: place.sessionId, request });
+      await commandOnMachine(place.machineId!, { type: 'session-timer', sessionId: place.sessionId, ...call });
       return null;
     }
     const api = window.electronAPI?.orchestrationSessions;
     const selector = { sessionId: place.sessionId };
-    const id = 'id' in request && typeof request.id === 'string' ? request.id : '';
-    const call = {
-      snooze: () => api?.snooze?.(selector, request as { until: number; message?: string }),
-      wake: () => api?.wake?.(selector),
-      'save-trigger': () => api?.saveTrigger?.(selector, request as SessionTriggerInput & { id?: string }),
-      'delete-trigger': () => api?.deleteTrigger?.(selector, id),
-      'run-trigger': () => api?.runTrigger?.(selector, id),
-      'see-trigger': () => api?.seeTrigger?.(selector, id),
-    }[action]();
-    if (!call) return 'This Pane is too old for triggers. Update Pane on the computer that runs this Session.';
-    const response = await call;
+    const sent = localTimerCall(api, selector, call);
+    if (!sent) return 'This Pane is too old for triggers. Update Pane on the computer that runs this Session.';
+    const response = await sent;
     return response.success ? null : response.error ?? 'The host did not answer.';
   } catch (cause) {
     return ipcErrorMessage(cause, 'The host did not answer.');
   }
 }
 
-export const saveTrigger = (place: TriggerPlace, input: SessionTriggerInput & { id?: string }) => sessionTimerCall(place, 'save-trigger', input);
-export const deleteTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, 'delete-trigger', { id });
-export const runTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, 'run-trigger', { id });
-export const seeTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, 'see-trigger', { id });
+function localTimerCall(api: Window['electronAPI']['orchestrationSessions'] | undefined, selector: { sessionId: string }, call: SessionTimerCall) {
+  switch (call.action) {
+    case 'snooze': return api?.snooze?.(selector, call.request);
+    case 'wake': return api?.wake?.(selector);
+    case 'save-trigger': return api?.saveTrigger?.(selector, call.request);
+    case 'delete-trigger': return api?.deleteTrigger?.(selector, call.request.id);
+    case 'run-trigger': return api?.runTrigger?.(selector, call.request.id);
+    case 'see-trigger': return api?.seeTrigger?.(selector, call.request.id);
+  }
+}
+
+export const saveTrigger = (place: TriggerPlace, input: SessionTriggerInput & { id?: string }) => sessionTimerCall(place, { action: 'save-trigger', request: input });
+export const deleteTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'delete-trigger', request: { id } });
+export const runTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'run-trigger', request: { id } });
+export const seeTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'see-trigger', request: { id } });
 export const setTriggerOn = (place: TriggerPlace, trigger: SessionTrigger, enabled: boolean) => saveTrigger(place, {
   id: trigger.id, name: trigger.name, prompt: trigger.prompt, cron: trigger.cron, at: trigger.at, compact: trigger.compact === true, compactMessage: trigger.compactMessage, enabled,
 });

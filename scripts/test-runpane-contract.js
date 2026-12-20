@@ -7787,7 +7787,7 @@ async function checkSessionTriggerCommands() {
           assert.strictEqual(frame.channel, channel, label);
           const [{ zone, ...sent }] = frame.args;
           assert.deepStrictEqual(sent, request, label);
-          assert.strictEqual(typeof zone === 'string', 'when' in request, `${label}: a time is read in this machine's zone`);
+          assert.strictEqual(zone !== undefined, 'when' in request, `${label}: a time is read in this machine's zone`);
           return { result };
         }, () => run(runtime, [...args, '--json']));
         assert.strictEqual(output.code, 0, `${label}: ${output.stderr}`);
