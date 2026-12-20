@@ -411,7 +411,7 @@ test(`lists a loop's Session with its clock, keeps run Panes under Loops, and ma
     notifySnapshot: emptyApprovals,
   }, installLoopSessions);
   await expect(page.getByTestId('orchestration-session-__orchestration_session_launch__')).toBeVisible();
-  await expect(page.getByTestId('orchestration-session-__orchestration_session_watch__').getByTestId('session-clock').first()).toBeVisible();
+  await expect(page.getByTestId('orchestration-session-__orchestration_session_watch__').getByTestId('session-trigger').first()).toBeVisible();
   await expect(page.getByTestId('orchestration-pinned-session-__orchestration_session_watch__')).toHaveCount(0);
   await expect(page.locator('[data-pane-part="sidebar-pane"]')).toHaveCount(0);
 

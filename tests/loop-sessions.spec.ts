@@ -54,7 +54,7 @@ test('a Session loop is listed with its clock, and archiving it anywhere pauses 
     await page.getByTestId('loops-nav').click();
     await expect(page.getByTestId('loop-list-item')).toContainText('promises-watch');
     await expect(page.getByTestId('loop-detail').getByRole('button', { name: 'Open Session' })).toBeVisible();
-    await expect(row.getByTestId('session-clock')).toBeVisible();
+    await expect(row.getByTestId('session-trigger')).toBeVisible();
 
     // Archived from outside the app (here, the CLI): the loop pauses, so no scheduled run brings it back.
     const archive = path.join(pane.root, 'archive.json');
