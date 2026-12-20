@@ -72,12 +72,34 @@ describe('a Session read ahead', () => {
     expect(painted('host-c', 'c-tab-5').transcript).toBeUndefined();
   });
 
-  it('fills in details and tabs the phone lacks, and leaves the ones it has', async () => {
+  const details = (sessionId: string) => ['host-a', 'orchestration-sessions:get', ...sessionViewArgs(sessionId)];
+  const tabs = (sessionId: string) => ['host-a', 'panels:list', ...panelListArgs(`${sessionId}-pane`)];
+
+  it('replaces details and tabs from before, and opening the Session still reads them again', async () => {
+    // Saved by an earlier run of the app; the Session got another agent, so another chat, since.
     const queryClient = new QueryClient();
-    queryClient.setQueryData(['host-a', 'orchestration-sessions:get', ...sessionViewArgs('s8')], 'read by the screen');
-    await read('host-a', 's8', answer('s8', 'tab-8'), queryClient);
-    expect(queryClient.getQueryData(['host-a', 'orchestration-sessions:get', ...sessionViewArgs('s8')])).toBe('read by the screen');
-    expect(queryClient.getQueryData(['host-a', 'panels:list', ...panelListArgs('s8-pane')])).toEqual([{ id: 'tab-8' }]);
+    for (const key of [details('s8'), tabs('s8')]) {
+      queryClient.setQueryData(key, 'the old chat', { updatedAt: Date.now() - 60_000 });
+      await queryClient.invalidateQueries({ queryKey: key });
+    }
+    const result = answer('s8', 'new-tab');
+    await read('host-a', 's8', result, queryClient);
+    expect(queryClient.getQueryData(details('s8'))).toBe(result.view);
+    expect(queryClient.getQueryData(tabs('s8'))).toEqual([{ id: 'new-tab' }]);
+    expect(queryClient.getQueryState(details('s8'))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(tabs('s8'))?.isInvalidated).toBe(true);
+  });
+
+  it('leaves details and tabs that came in after it asked', async () => {
+    const queryClient = new QueryClient();
+    await readSessionAhead(queryClient, 'host-a', 's10', async () => {
+      queryClient.setQueryData(details('s10'), 'newer');
+      queryClient.setQueryData(tabs('s10'), 'newer');
+      return answer('s10', 'tab-10');
+    });
+    expect(queryClient.getQueryData(details('s10'))).toBe('newer');
+    expect(queryClient.getQueryData(tabs('s10'))).toBe('newer');
+    expect(queryClient.getQueryState(details('s10'))?.isInvalidated).toBe(false);
   });
 
   it('asks in one call that starts no agent', async () => {
