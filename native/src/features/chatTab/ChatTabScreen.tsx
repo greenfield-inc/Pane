@@ -365,12 +365,12 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** Scrolled up, out of reach of the newest message: Latest shows. */
   const [away, setAway] = useState(false);
   const toLatest = () => void list.current?.scrollToEnd({ animated: true });
+  const jumpToLatest = () => { if (!snapshot.hasNewer) void list.current?.scrollToEnd({ animated: false }); };
   // An agent that started again gives its messages new ids, and the list loses its place with them: a chat at its newest message stays there.
   const run = snapshot.transcript?.generation;
   /** The list has drawn and stands at its newest message; before that it finds its own place. */
   const placed = useRef(false);
-  const stayAtLatest = () => { if (!away && !snapshot.hasNewer) void list.current?.scrollToEnd({ animated: false }); };
-  const onNewRun = useEffectEvent(() => { if (placed.current) stayAtLatest(); });
+  const onNewRun = useEffectEvent(() => { if (placed.current && !away) jumpToLatest(); });
   useEffect(() => onNewRun(), [run]);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
@@ -467,7 +467,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
             : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={ROW_HEIGHT} recycleItems={false}
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
-            onLoad={() => { placed.current = true; stayAtLatest(); }}
+            // Always: messages that came in while it first drew can leave it partway up, and nobody has scrolled yet.
+            onLoad={() => { placed.current = true; jumpToLatest(); }}
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
             scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
