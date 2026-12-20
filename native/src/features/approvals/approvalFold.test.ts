@@ -1,4 +1,4 @@
-import { createElement, useEffect, useState, type ReactNode } from 'react';
+import { createElement, useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NotifyItem } from '@shared/types/notify';
@@ -13,6 +13,10 @@ const phone = vi.hoisted(() => ({
   wide: false, items: [] as object[], session: undefined as object | undefined, redraw: () => undefined as void,
   /** How often the page was mounted, and whether it last drew with the Pane's tabs beside it. */
   pages: 0, beside: undefined as boolean | undefined,
+  /** The status column's width: more than 0 on the folded iPhone Duo. */
+  column: 0,
+  /** How the page last drew, and the thumb buttons the strip was given. */
+  page: undefined as { part: string; rail?: boolean } | undefined, pick: (_part: string) => undefined as void, id: 'q1', strip: [] as readonly { key: string; on: boolean; onPress: () => void }[],
   /** The test IDs on screen now. */
   shown: new Set<string>(),
   /** What was told that a Pane was seen. */
@@ -41,6 +45,7 @@ vi.mock('react-native', async () => ({
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
 vi.mock('@/features/layout/useKeyboardEnd', () => ({ useKeyboardEnd: () => 0 }));
+vi.mock('@/features/layout/useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: () => Promise.resolve() }) }));
 vi.mock('expo-clipboard', () => ({}));
@@ -54,7 +59,7 @@ vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {}, chat: {}, terminal: {
 vi.mock('@/ui', async () => {
   const none = () => null;
   return {
-    BottomGap: none, EmptyState: none, ErrorState: none, failureHaptic: none, Icon: none, LatestButton: none, Text: none, Skeleton: none, toastFailure: none, pageStyle: none, KeyboardAvoider: await Shown(),
+    BottomGap: none, EmptyState: none, ErrorState: none, failureHaptic: none, Icon: none, LatestButton: none, Text: none, Skeleton: none, toastFailure: none, pageStyle: none, KeyboardRow: await Shown(), KeyboardAvoider: await Shown(),
     SkeletonSwap: ({ loading, skeleton, children }: { loading: boolean; skeleton: ReactNode; children: ReactNode }) => (loading ? skeleton : children),
   };
 });
@@ -65,9 +70,12 @@ vi.mock('@/features/layout/wideLayout', async () => {
 vi.mock('@/features/sessions/hooks', () => ({ useSessionView: () => ({ data: phone.session }) }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyShared: () => ({ data: { items: phone.items, answered: [] }, refetch: () => Promise.resolve() }) }));
 vi.mock('./ApprovalPage', () => ({
-  ApprovalPage: ({ beside }: { beside: boolean }) => {
+  ApprovalPage: ({ beside, part, rail, opens, onPart }: { beside: boolean; part: string; rail?: boolean; opens?: Ref<(part: string) => void>; onPart: (part: string) => void }) => {
+    useImperativeHandle(opens, () => onPart);
     useEffect(() => void phone.pages++, []);
     phone.beside = beside;
+    phone.page = { part, rail };
+    phone.pick = onPart;
     return null;
   },
 }));
@@ -75,7 +83,7 @@ vi.mock('./CloseWithMessage', () => ({ CloseWithMessage: () => null, TrashButton
 vi.mock('./ReplyVoice', () => ({ useFooterBar: () => undefined, usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, ''), useWordsFirst: () => (_card: string, then: (words: string) => void) => then(''), useAfterWords: () => (then: () => void) => then(), useHeldVoice: () => undefined }));
 vi.mock('./ApprovalNav', async () => {
   const View = await Shown();
-  return { ApprovalNav: ({ children }: { children?: ReactNode }) => children, ApprovalStrip: () => null, NavButton: ({ testID }: { testID: string }) => createElement(View, { testID }) };
+  return { ApprovalNav: ({ children }: { children?: ReactNode }) => children, ApprovalStrip: ({ parts }: { parts: typeof phone.strip }) => { phone.strip = parts; return null; }, NavButton: ({ testID }: { testID: string }) => createElement(View, { testID }) };
 });
 // The deck draws the card the route names; its motion runs on the UI thread, which isn't here.
 vi.mock('./ApprovalDeck', () => ({
@@ -90,6 +98,7 @@ vi.mock('@/features/terminal/PanelTabs', async () => {
 });
 vi.mock('@/features/sessionFiles/hooks', () => ({ useSessionFilesLive: () => undefined, useSessionFiles: (id: string | undefined) => { phone.filesOf = id; return { files: [], hidden: true }; } }));
 vi.mock('@/features/sessionFiles/SessionFilesTab', () => ({ SessionFilesTab: () => null }));
+vi.mock('@/features/sessions/SessionProfile', () => ({ ProfileButton: () => null }));
 vi.mock('@/features/sessions/SessionTopBar', () => ({ useSessionTop: () => ({ top: 0, switchSpace: 0 }), SessionTopBar: () => null }));
 // Each place that keeps a Pane as seen: the Ready mark, this phone's own record and its alerts (and the computer's, above).
 vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({ data: { unseen: { p1: true }, agentStatus: {} } }), useMarkPaneSeen: () => (id: string) => void phone.seen.push(`ready ${id}`) }));
@@ -98,6 +107,7 @@ vi.mock('@/features/notifications/device', () => ({ clearPaneNotifications: (id:
 vi.mock('@/features/composer/useComposerDraft', () => ({ useComposerDraft: () => ({ draft: '', insert: () => undefined }) }));
 vi.mock('@/features/controller/useControllerActions', () => ({ useControllerActions: () => undefined }));
 // Nothing below is drawn or asked here.
+vi.mock('@/features/layout/ControlStrip', () => ({}));
 vi.mock('@/features/home/HomeNotes', () => ({ Empty: () => null }));
 vi.mock('@/features/home/useBoard', () => ({ useBoard: () => ({ archiving: { hidden: new Set() } }) }));
 vi.mock('@/features/home/useHomeData', () => ({ useHomeFeeds: () => ({ feeds: [], notice: null, retry: () => undefined }) }));
@@ -162,6 +172,7 @@ vi.mock('@/features/terminal/useTerminal', () => ({ useTerminal: () => ({}) }));
 vi.mock('@/features/terminal/tabSwitchFailure', () => ({}));
 
 const { ApprovalScreen } = await import('./ApprovalScreen');
+const { StatusColumnWidth } = await import('@/features/layout/BesideColumn');
 
 const chat = { id: 'c1', sessionId: 'p1', type: 'chat', title: 'Claude', state: { isActive: true, customState: {} }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
 const asked = (more: Partial<NotifyItem> = {}): NotifyItem => ({ id: 'q1', ui: 'options', title: 'Merge it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude', paneId: 'p1' }, choices: [{ label: 'Merge' }, { label: 'Wait' }], ...more });
@@ -172,18 +183,18 @@ let open = true;
 function Phone() {
   const [, setDraws] = useState(0);
   phone.redraw = () => setDraws(draws => draws + 1);
-  return open ? createElement(ApprovalScreen, { notifyId: 'q1' }) : null;
+  return open ? createElement(StatusColumnWidth, { value: phone.column }, createElement(ApprovalScreen, { notifyId: phone.id })) : null;
 }
 /** React draws what changed one step after it. */
 const settle = () => vi.advanceTimersByTimeAsync(1_000);
 const openApproval = async () => { drawTouchable(createElement(Phone)); await settle(); };
-const change = async (now: Partial<Pick<typeof phone, 'wide' | 'items' | 'session'>>) => { Object.assign(phone, now); phone.redraw(); await settle(); };
+const change = async (now: Partial<Pick<typeof phone, 'wide' | 'items' | 'session' | 'column' | 'id'>>) => { Object.assign(phone, now); phone.redraw(); await settle(); };
 
 beforeEach(() => {
   vi.useFakeTimers();
   open = true;
   phone.shown.clear();
-  Object.assign(phone, { wide: false, items: [asked()], session: undefined, pages: 0, beside: undefined, seen: [], filesOf: undefined, params: {} });
+  Object.assign(phone, { wide: false, column: 0, id: 'q1', page: undefined, strip: [], items: [asked()], session: undefined, pages: 0, beside: undefined, seen: [], filesOf: undefined, params: {} });
 });
 afterEach(async () => {
   open = false;
@@ -217,6 +228,40 @@ describe('an approval’s page is drawn once', () => {
     await openApproval();
     await change({ session });
     expect(phone.pages).toBe(1);
+  });
+});
+
+describe('an approval’s parts', () => {
+  const shown = () => ({ strip: phone.strip.map(part => part.key), on: phone.strip.find(part => part.on)?.key, page: phone.page });
+
+  it('are in the strip on the folded Duo, and a fold or unfold keeps the open one', async () => {
+    phone.column = 84;
+    await openApproval();
+    expect(shown()).toEqual({ strip: ['questions', 'files', 'explainer', 'activity'], on: 'questions', page: { part: 'questions', rail: true } });
+    phone.strip.find(part => part.key === 'files')?.onPress();
+    await settle();
+    expect(shown()).toEqual({ strip: ['questions', 'files', 'explainer', 'activity'], on: 'files', page: { part: 'files', rail: true } });
+    await change({ wide: true, column: 0 });
+    expect(shown()).toEqual({ strip: [], on: undefined, page: { part: 'files', rail: false } });
+    await change({ wide: false, column: 84 });
+    expect(shown().on).toBe('files');
+  });
+
+  it('start on Questions again when the page is drawn anew', async () => {
+    phone.items = [asked(), asked({ id: 'q2' })];
+    await openApproval();
+    phone.pick('files');
+    await settle();
+    expect(phone.page?.part).toBe('files');
+    await change({ id: 'q2' });
+    await change({ id: 'q1' });
+    expect(phone.page?.part).toBe('questions');
+  });
+
+  it.each([{ width: 'an ordinary phone', wide: false }, { width: 'a tablet', wide: true }])('stay on the page on $width', async ({ wide }) => {
+    phone.wide = wide;
+    await openApproval();
+    expect(shown()).toEqual({ strip: [], on: undefined, page: { part: 'questions', rail: false } });
   });
 });
 

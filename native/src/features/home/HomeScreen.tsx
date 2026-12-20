@@ -33,6 +33,7 @@ import { DragGhost } from '@/features/sessionGroups/DragToGroup';
 import { GroupTiles } from '@/features/sessionGroups/GroupTiles';
 import { groupCounts, listedRows, snoozedRows } from '@/features/sessionGroups/sessionGroups';
 import { SnoozedSection } from '@/features/sessionGroups/SnoozeParts';
+import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme } from '@/theme';
 import { Button, Icon, SkeletonSwap, toastFailure } from '@/ui';
 
@@ -100,6 +101,7 @@ export function HomeScreen() {
   const { wake } = useSnooze();
   const [snoozedOpen, setSnoozedOpen] = useState(true);
   const rows = listedRows(filterSessions(sessions, filter, query), group);
+  useReadAhead(rows);
   const snoozed = snoozedRows(filterSessions(sessions, filter, query), group);
   const searching = query.trim().length > 0;
   const none = sessions.length === 0 ? noSessions(feeds) : undefined;

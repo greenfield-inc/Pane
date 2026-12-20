@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 import { CHAT_LINE_HEIGHT, MARKDOWN_LINES } from './chatLine';
 import type { ChatRow } from './chatRows';
-import { ChatRowView } from './ChatTabRows';
+import { ChatRowView, type ChatRowActions } from './ChatTabRows';
 
 // Rendered without a native renderer: hooks hold their first value, and each
 // React Native or app primitive stays an element whose props can be read.
@@ -22,9 +22,9 @@ vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', useTheme: () => ({ scheme: 
 vi.mock('@/ui', () => ({ Icon: 'Icon', pressedOpacity: 0.6, Skeleton: 'Skeleton', Text: 'Text' }));
 vi.mock('../links/LinkMenu', () => ({ MessageLongPress: 'MessageLongPress', SidewaysScroll: 'SidewaysScroll', useLinkRenderer: () => undefined }));
 vi.mock('./fingerMoved', () => ({ fingerMoved: () => ({ moved: () => false, touch: {} }) }));
-vi.mock('./messageMenu', () => ({ messageMenu: () => ({}) }));
+vi.mock('./messageMenu', () => ({ messageMenu: () => ({ accessibility: { accessibilityActions: [] } }) }));
 
-type Element = ReactElement<{ children?: ReactNode; style?: { lineHeight?: number } }>;
+type Element = ReactElement<{ children?: ReactNode; style?: { lineHeight?: number }; testID?: string; source?: { uri: string }; onPress?: () => void }>;
 
 /** Every primitive a row draws, its own components called. */
 function drawn(node: ReactNode): Element[] {
@@ -33,7 +33,7 @@ function drawn(node: ReactNode): Element[] {
   if (node.type instanceof Function) return drawn(Reflect.apply(node.type, undefined, [node.props]));
   return [node, ...drawn(node.props.children)];
 }
-const row = (value: ChatRow) => drawn(createElement(ChatRowView, { row: value, actions: { onToggleTurn: () => undefined, onSelectText: () => undefined } }));
+const row = (value: ChatRow, actions?: Partial<ChatRowActions>) => drawn(createElement(ChatRowView, { row: value, actions: { onToggleTurn: () => undefined, onSelectText: () => undefined, onOpenPicture: () => undefined, ...actions } }));
 
 beforeEach(() => { library.styles = {}; });
 
@@ -46,4 +46,14 @@ it('draws every part of a reply with the line height that keeps its last line', 
   row({ key: 'a', kind: 'text', text: 'Hello', copy: 'Hello' });
   expect(library.styles.text?.lineHeight).toBe(CHAT_LINE_HEIGHT);
   for (const [name, { lineHeight }] of Object.entries(MARKDOWN_LINES)) expect.soft(library.styles[name]?.lineHeight, name).toBe(lineHeight);
+});
+
+it.each([1, 2, 5])('shows %i pictures in their order, each opening the viewer at itself with the others beside it', count => {
+  const data = Array.from({ length: count }, (_, index) => `picture${index}`);
+  const opened: [string[], number][] = [];
+  const elements = row({ key: 'u', kind: 'user', message: { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Look' }, ...data.map(item => ({ type: 'content' as const, content: { type: 'image', mimeType: 'image/png', data: item } }))] } },
+    { onOpenPicture: (pictures, at) => opened.push([pictures.map(picture => picture.data), at]) });
+  expect(elements.filter(element => element.type === 'Image').map(element => element.props.source?.uri)).toEqual(data.map(item => `data:image/png;base64,${item}`));
+  for (const element of elements) if (element.props.testID?.startsWith('chat-picture-')) element.props.onPress?.();
+  expect(opened).toEqual(data.map((_, index) => [data, index]));
 });

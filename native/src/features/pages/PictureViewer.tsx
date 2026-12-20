@@ -83,7 +83,7 @@ function Pager({ pictures, at, width, source, onAt, onClose }: { pictures: reado
       contentInsetAdjustmentBehavior="never"
     >
       {pictures.map((picture, index) => (
-        <View key={picture.src} accessibilityElementsHidden={index !== at} importantForAccessibility={index === at ? 'auto' : 'no-hide-descendants'} style={{ width }}>
+        <View key={index} accessibilityElementsHidden={index !== at} importantForAccessibility={index === at ? 'auto' : 'no-hide-descendants'} style={{ width }}>
           {Math.abs(index - at) <= 1 ? <Picture picture={picture} source={source} onZoomed={setZoomed} onClose={onClose} /> : null}
         </View>
       ))}

@@ -1,9 +1,10 @@
-import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type AppendMessage } from '@assistant-ui/react-native';
+import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type AppendMessage, type ThreadMessage } from '@assistant-ui/react-native';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
-import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { use, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { File } from 'expo-file-system';
 import { StyleSheet, View, type TextInput } from 'react-native';
+import { useSharedValue } from 'react-native-reanimated';
 
 import { chatAgentLabel } from '@shared/chatAgentMenu';
 import { arrangeComposerControls, choiceName, isRiskyMode, paneFullAccessOn, triggerLabels } from '@shared/chatComposerControls';
@@ -19,7 +20,7 @@ import type { ReceivedContent } from '../../../modules/pane-content';
 import { useDaemon, useReadOnlyHost } from '@/daemon';
 import { useJourneyMark, useLiveMarks, useScreenJourney } from '@/features/perf/usePerfMarks';
 import { useTheme } from '@/theme';
-import { EmptyState, ErrorState, failureHaptic, Icon, LatestButton, SkeletonSwap, Text } from '@/ui';
+import { EmptyState, ErrorState, failureHaptic, Icon, KeyboardList, KeyboardRow, LatestButton, SkeletonSwap, Text } from '@/ui';
 
 import { ComposerSheet } from '../composer/ComposerSheet';
 import { ColumnActive } from '../controller/focusContext';
@@ -32,6 +33,8 @@ import { VoiceMessage } from '../voice/VoiceMessage';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { useDuo } from '../duo/duoStore';
 import { FloatTop, FLOAT_SIZE, SwitchSpace } from '../layout/floating';
+import type { PagePicture } from '../pages/pagePictures';
+import { PictureViewer } from '../pages/PictureViewer';
 
 import { ChatCommandList, type ChatMenuPick } from './ChatCommandList';
 import { ChatTabComposer } from './ChatTabComposer';
@@ -44,7 +47,7 @@ import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from '.
 import { chatBody } from './chatBody';
 import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
-import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments, sendingMessage } from './chatThread';
+import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
 import { MessageTextSheet } from './MessageTextSheet';
 import { isLateCorrection, messageOnItsWay, sendingPrompt, stillQueued } from './chatComposer';
@@ -52,10 +55,14 @@ import { pickChatImages } from './pickChatImages';
 import { ContentReceiver } from '../receive/ContentReceiver';
 import { chatImagesFrom, IMAGES_ONLY } from '../receive/received';
 import { useTakeShare } from '../receive/useTakeShare';
-import { onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
+import { addToChatDraft, onChatDraftAdded, takeChatDraftAddition } from './chatDraftAdditions';
 import { chatDrafts } from './chatDraftFiles';
+import { keyboardFollow } from './keyboardFollow';
 import { useChatAgents, useChatTab } from './useChatTab';
 import { insertAtSelection } from '../composer/insertText';
+import { isDemoProfile } from '../demo/demoHost';
+import { UploadReceipts } from '../upload/UploadReceipts';
+import type { useUploads } from '../upload/useUploads';
 
 function newOperationId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
@@ -67,6 +74,9 @@ function errorText(error: unknown): string {
 
 export interface ChatTabScreenProps {
   panelId: string;
+  /** The tab's Pane and its uploads: with them, + takes videos too, copied to the host with their path put in the message. */
+  paneId?: string;
+  uploads?: ReturnType<typeof useUploads>;
   /** The Session orchestrator's chat (D-18): finished turns fold, only the current step shows. */
   workers?: ChatWorkerLine[];
   onOpenWorker?: (paneId: string) => void;
@@ -100,11 +110,10 @@ export interface ChatTabScreenProps {
 
 /**
  * A chat tab on the phone: the same host conversation the desktop shows. As on
- * desktop, an assistant-ui external-store runtime mirrors the host transcript and
- * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
- * and the composer's parts.
+ * desktop, an assistant-ui external-store runtime owns the composer; Pane draws the
+ * rows (Legend List over chatRows), the dock and the composer's parts.
  */
-export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
+export function ChatTabScreen({ panelId, paneId, uploads, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
   useScreenJourney('chat');
   const { chat, viewer, snapshot, unsentNotice, returned, whenConnected } = useChatTab(panelId);
@@ -133,7 +142,8 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const floats = useDuo(state => state.active);
   const floatTop = use(FloatTop);
   const switchSpace = use(SwitchSpace);
-  const [dockHeight, setDockHeight] = useState(0);
+  const [dockHeight, setDockHeight] = useState(lastDockHeight);
+  const contentHeight = useSharedValue(0);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
@@ -148,10 +158,11 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const skills = useMemo(() => new Set(skillKey ? skillKey.split('\n') : []), [skillKey]);
   const openFile = useMemo(() => onOpenFile && ((path: string) => { void onOpenFile(path).then(problem => viewer.setError(problem)); }), [onOpenFile, viewer]);
   const [selecting, setSelecting] = useState<string>();
+  const [viewing, setViewing] = useState<{ pictures: PagePicture[]; at: number }>();
   // Stable across streamed events, so rows that kept their identity skip rendering.
   const rowActions = useMemo<ChatRowActions>(() => whileLive(live, {
     onToggleTurn: turnId => setOpen(current => { const next = new Set(current); if (next.has(turnId)) next.delete(turnId); else next.add(turnId); return next; }),
-    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting,
+    onViewDiff, onOpenWorker, onOpenDevice, skills, onOpenFile: openFile, onSelectText: setSelecting, onOpenPicture: (pictures, at) => setViewing({ pictures: pictures.map(({ src }, index) => ({ src, label: `Attached image ${index + 1}` })), at }),
     renderBlock: (language, content) => blocks?.[language]?.(content), renderApproval, renderFiles,
   }), [live, onViewDiff, onOpenWorker, onOpenDevice, skills, openFile, blocks, renderApproval, renderFiles]);
   const agent = view ? chatAgentLabel(catalog, view.agent) : 'the agent';
@@ -242,15 +253,13 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   };
 
   const runtime = useExternalStoreRuntime({
-    messages, convertMessage: chatThreadMessage,
+    // Pane draws the conversation itself: handing it over converted every message each time a chat opened.
+    messages: NO_MESSAGES,
     // The host queues a message sent while the agent works, so the composer never
     // locks for a running turn; Stop is Pane's own button.
     isRunning: false,
-    isLoading: !snapshot.transcript && view?.status !== 'stopped',
     isSendDisabled: disabled || pending,
-    hasEarlier: (snapshot.transcript?.start ?? 0) > 0,
-    onLoadEarlier: () => viewer.loadEarlier(),
-    unstable_persistsHistory: true, unstable_enableToolInvocations: false,
+    unstable_enableToolInvocations: false,
     adapters: view?.canAttachImages ? { attachments: chatImageAdapter } : undefined,
     onNew: send,
   });
@@ -332,8 +341,14 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   };
   const attach = async () => {
     try {
-      const picked = await pickChatImages();
+      const picked = await pickChatImages({ videos: !!paneId && !!uploads && !isDemoProfile(profile) });
       for (const image of picked.images) await runtime.thread.composer.addAttachment(chatImageAttachment(image));
+      // An agent can't take a video inline: it is copied to the host by the Pane screen's uploads, which keep
+      // going while another tab is shown, and its path reaches this chat's draft whether or not it is shown then.
+      if (paneId && picked.videos?.length) uploads?.attachFiles(picked.videos, {
+        card: `chat:${panelId}`, box: panelId, paneId,
+        start: () => ({ land: path => addToChatDraft(panelId, { text: path, images: [] }), end: () => undefined, again: () => undefined }),
+      });
       viewer.setError(picked.problem);
     } catch (error) {
       failureHaptic();
@@ -368,6 +383,15 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   /** Scrolled up, out of reach of the newest message: Latest shows. */
   const [away, setAway] = useState(false);
   const toLatest = () => void list.current?.scrollToEnd({ animated: true });
+  const [follow] = useState(() => keyboardFollow(() => list.current));
+  useEffect(() => follow.listen(), [follow]);
+  const jumpToLatest = () => { if (!snapshot.hasNewer) void list.current?.scrollToEnd({ animated: false }); };
+  // An agent that started again gives its messages new ids, and the list loses its place with them: a chat at its newest message stays there.
+  const run = snapshot.transcript?.generation;
+  /** The list has drawn and stands at its newest message; before that it finds its own place. */
+  const placed = useRef(false);
+  const onNewRun = useEffectEvent(() => { if (placed.current && !follow.held()) jumpToLatest(); });
+  useEffect(() => onNewRun(), [run]);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
     if (!live) return;
@@ -461,23 +485,33 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'not-running' ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} />
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
-            : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+            : body === 'loading' ? null : <KeyboardList content={contentHeight}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={ROW_HEIGHT} recycleItems={false}
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
+            // Always: messages that came in while it first drew can leave it partway up, and nobody has scrolled yet.
+            onLoad={() => { placed.current = true; jumpToLatest(); }}
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
-            scrollEventThrottle={64} onScroll={event => setAway(awayFromLatest(event.nativeEvent))}
+            onContentSizeChange={(_width, height) => {
+              contentHeight.value = height;
+              follow.grew();
+            }}
+            onScrollBeginDrag={follow.dragStart} onScrollEndDrag={follow.dragEnd}
+            scrollEventThrottle={64} onScroll={event => {
+              setAway(awayFromLatest(event.nativeEvent));
+              follow.scrolled(event.nativeEvent.contentOffset.y);
+            }}
             // Pull down at the top to read the conversation from the computer again.
             refreshing={refreshing} onRefresh={refresh}
             // A window that stops short of the newest message must not chase the end.
             maintainScrollAtEnd={snapshot.hasNewer ? false : { animated: false }} maintainScrollAtEndThreshold={0.05}
             ListHeaderComponent={(snapshot.transcript?.start ?? 0) > 0 ? <DockButton testID="chat-earlier" title={`Earlier messages (${snapshot.transcript?.start})`} disabled={!live} busy={snapshot.loadingEarlier} onPress={() => void viewer.loadEarlier()} style={styles.earlier} /> : null}
             ListFooterComponent={footer}
-            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></View>}
+            renderItem={({ item }) => <View style={styles.row}><ChatRowView row={item} actions={rowActions} /></View>} /></KeyboardList>}
           {/* A small circle over the conversation, just above the box, rather than a band across it. */}
           {away && body === 'messages' ? <View pointerEvents="box-none" style={[styles.latest, { bottom: floats ? dockHeight : 0 }]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
-      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => setDockHeight(event.nativeEvent.layout.height) : undefined}>
+      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => { lastDockHeight = event.nativeEvent.layout.height; setDockHeight(lastDockHeight); } : undefined}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, 'check')} />
@@ -491,8 +525,9 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
         {dictation.saved ? <VoiceSavedNotice /> : null}
         {voice.error ? <VoiceMessage testID="chat-voice-error" variant="chat" message={voice.error} onDismiss={voice.clearError} /> : null}
         {/* A recording keeps the box it was started in, and its keys. */}
-        <View style={switchSpace > 0 ? { paddingLeft: switchSpace, minHeight: FLOAT_SIZE } : null}>
+        <KeyboardRow beside={switchSpace} alone={0} style={switchSpace > 0 ? { minHeight: FLOAT_SIZE } : null}>
         {voice.phase === 'idle' && !live && offline ? offline : <>
+        {uploads ? <UploadReceipts receipts={uploads.receipts.filter(receipt => receipt.target?.box === panelId)} onCancel={uploads.cancel} onRetry={uploads.retry} /> : null}
         <ChatCommandList chat={chat} panelId={panelId} trigger={menu.open} view={view} onPick={pick} />
         <ContentReceiver accepts={IMAGES_ONLY} enabled={!disabled && !!view?.canAttachImages} radius={24} onReceive={content => void receiveImages(content)}>
         <ChatTabComposer box={box} agent={agent} placeholder={placeholder ?? composerPlaceholder(view?.mentions, { session, phone: true })}
@@ -505,9 +540,10 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           voice={voice} onSetupVoice={() => dictation.openSetup()} onVoiceOptions={dictation.openOptions} />
         </ContentReceiver>
         </>}
-        </View>
+        </KeyboardRow>
         <DictationSheets sheets={dictation} voice={voice} />
       </View>}
+      <PictureViewer pictures={viewing?.pictures ?? []} open={viewing?.at ?? null} onClose={() => setViewing(undefined)} />
       {selecting === undefined ? null : <MessageTextSheet text={selecting} onClose={() => setSelecting(undefined)} />}
       {/* On iPhone the settings are the system's own sheet (below); this one is Android's. */}
       <ComposerSheet visible={settings && !nativeMenus} onClose={() => setSettings(false)} testID="chat-settings-sheet">
@@ -516,6 +552,14 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     </ThreadPrimitive.Root>
   </AssistantRuntimeProvider>;
 }
+
+const NO_MESSAGES: readonly ThreadMessage[] = [];
+
+/** A typical row's height: a low guess draws rows far past the screen before the chat shows. */
+const ROW_HEIGHT = 180;
+
+/** The floating box's height when a chat last showed, so the next one is laid out once. */
+let lastDockHeight = 0;
 
 /** A screen's slide, and a little. */
 const FOCUS_AFTER_MS = 450;

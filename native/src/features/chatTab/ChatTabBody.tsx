@@ -27,6 +27,7 @@ import { FloatTop } from '../layout/floating';
 import { useNotifyShared } from '../notify/hooks';
 import { ChatFiles } from '../sessionFiles/ChatFiles';
 import { useSessionFiles } from '../sessionFiles/hooks';
+import type { useUploads } from '../upload/useUploads';
 import { ChatTabScreen } from './ChatTabScreen';
 
 /** Brings a device tab forward in the phone's tab strip. */
@@ -49,11 +50,13 @@ function useSessionWorkers(sessionId: string | undefined) {
  * lists its workers, each opening its Pane (D-18, D-19), and shows the Session's
  * approvals where they were asked, each opening in full.
  */
-export function ChatTabBody({ panel, panels, title }: {
+export function ChatTabBody({ panel, panels, title, uploads }: {
   panel: ToolPanel;
   panels: readonly ToolPanel[];
   /** The Pane's or Session's name. */
   title: string;
+  /** The Pane screen's uploads, which keep going while another tab is shown. */
+  uploads: ReturnType<typeof useUploads>;
 }) {
   // SAFETY: the panel type 'chat' carries ChatPanelState as its custom state.
   const state = panel.state.customState as ChatPanelState | undefined;
@@ -104,7 +107,7 @@ export function ChatTabBody({ panel, panels, title }: {
   // The chat stays mounted under the file, so its draft, images and reading place are kept.
   return <TapGuard value={settled}><View style={styles.fill}>
     <View style={styles.fill} accessibilityElementsHidden={!!file} importantForAccessibility={file ? 'no-hide-descendants' : 'auto'}>
-      <ChatTabScreen key={panel.id} panelId={panel.id} workers={workers}
+      <ChatTabScreen key={panel.id} panelId={panel.id} paneId={paneId} uploads={uploads} workers={workers}
         session={!!sessionId}
         placeholder={sessionId && title ? messagePlaceholder(title) : undefined}
         paneLine={paneLine}

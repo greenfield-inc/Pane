@@ -44,15 +44,46 @@ export function liftHeight({ height, state, reportedHidden }: { height: number; 
   return Math.max(0, height);
 }
 
+/** How much shorter the keyboard makes a screen above its `BottomGap`, which gives up part of its `resting` height (null: the screen has none). */
+export function coveredHeight(lift: number, resting: number | null): number {
+  'worklet';
+  return resting === null ? lift : lift + bottomGap(lift, resting) - resting;
+}
+
+/**
+ * How far a list reaches up past its space while the keyboard takes `covered` of it. Reaching up by all of
+ * it, the list keeps its size and its scroll position, so the conversation rides with the box below it
+ * instead of being scrolled to its end a moment later. One short enough to fit stays where it is:
+ * only as much of `content` as the keyboard would cover goes up. `space` is the room with the keyboard away,
+ * 0 until it is measured.
+ */
+export function listOverhang({ content, space, covered }: { content: number; space: number; covered: number }): number {
+  'worklet';
+  return space === 0 ? 0 : Math.min(Math.max(0, covered), Math.max(0, content - (space - covered)));
+}
+
+/** How far the keyboard rises before a box beside the switch button has the whole row. */
+const ROW_TRAVEL = 160;
+
+/** How much of the bottom row the box has taken from the switch button: 0 with the keyboard away, 1 with it up. */
+export function rowTaken(lift: number): number {
+  'worklet';
+  return Math.min(1, Math.max(0, lift) / ROW_TRAVEL);
+}
+
 /**
  * How much of the window's bottom a keyboard frame covers, from where its top edge is as well as from
- * its height: the unfolded iPhone Duo's split keyboard has been seen to lift a screen while the
- * frame-by-frame height read 0. A top edge of 0 says nothing (iOS reports one under Prefer Cross-Fade
- * Transitions), and a keyboard never covers the whole window: either value is left out then. The result
- * is at least 1, so a keyboard that is up always reads as up.
+ * its height. A top edge of 0 says nothing (iOS reports one under Prefer Cross-Fade Transitions), and a
+ * keyboard never covers the whole window: either value is left out then. The result is at least 1, so a
+ * keyboard that is up always reads as up.
+ *
+ * A frame placed on the screen with no height is no keyboard, and covers 0. iOS 27 announces one as shown
+ * each time an iPhone Duo folds or unfolds, and doesn't always take it back, which left the screen lifted
+ * over an empty band.
  */
 export function keyboardCover(frame: { height: number; screenY: number } | undefined, windowHeight: number): number {
   if (!frame) return 1;
+  if (frame.height === 0 && frame.screenY > 0) return 0;
   const usable = (value: number) => (value > 0 && value < windowHeight ? value : 0);
   const fromTop = frame.screenY > 0 ? usable(windowHeight - frame.screenY) : 0;
   return Math.max(1, usable(frame.height), fromTop);

@@ -37,7 +37,9 @@ const HISTORY_PAGE = 500;
 /** How long a send waits for its answer before the composer calls delivery unconfirmed. A normal answer takes well under a second. */
 export const DELIVERY_GRACE_MS = 10_000;
 /** Closed chats that keep their newest messages, so reopening one paints them at once. */
-const KEPT_CLOSED = 5;
+let keptClosed = 5;
+/** Lets a surface keep more than the five (the phone, where the network is what a reopen would wait for). */
+export function keepClosedChats(count: number): void { keptClosed = count; }
 const KEPT_MESSAGES = 200;
 /** Messages a chat passed over by the cursor draws first (see firstPaintWindow). */
 const FIRST_PAINT_MESSAGES = 30;
@@ -564,7 +566,7 @@ function keepPrimed(viewer: ChatTabViewer): void {
 function keepClosed(viewer: ChatTabViewer): void {
   removeClosed(viewer);
   closedWithMessages.push(viewer);
-  while (closedWithMessages.length > KEPT_CLOSED) closedWithMessages.shift()?.forgetMessages();
+  while (closedWithMessages.length > keptClosed) closedWithMessages.shift()?.forgetMessages();
 }
 
 const viewers = new WeakMap<ChatTabClient, Map<string, ChatTabViewer>>();

@@ -3,7 +3,7 @@ import { gotoApp, installElectronApiMock, type ElectronApiMockOptions } from './
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import type { MachineState } from '../shared/types/machineConnections';
 import type { TailnetMachine, TailnetMachineList } from '../shared/types/workspaceAccess';
-import type { SessionMoveMark, SessionMovePreflight, SessionMoveProgress } from '../shared/types/sessionMove';
+import type { LinkedMoveComputer, SessionMoveMark, SessionMovePreflight, SessionMoveProgress } from '../shared/types/sessionMove';
 import type { RemoteComputer } from '../shared/types/remoteComputers';
 
 /**
@@ -100,6 +100,7 @@ const failedProgress = () => progress('failed', {
 
 type MoveState = {
   peers: string[];
+  computers: LinkedMoveComputer[];
   preflights: Record<string, SessionMovePreflight>;
   afterFix: Record<string, SessionMovePreflight>;
   startWith: SessionMoveProgress | null;
@@ -113,14 +114,14 @@ type MoveState = {
 };
 
 /** The move host: every move channel answers from `window.__move`, on this computer or through machines.run. */
-async function installMoveHost(page: Page, initial: Pick<MoveState, 'preflights' | 'afterFix'>) {
+async function installMoveHost(page: Page, initial: Pick<MoveState, 'preflights' | 'afterFix' | 'computers'>) {
   await page.addInitScript((seed) => {
     // SAFETY: the seed fills preflights and afterFix; the rest starts empty, as MoveState allows.
     const state = { peers: ['loop-b'], startWith: null, afterStop: null, progress: null, calls: [], ...seed } as MoveState;
     Object.assign(window, { __move: state });
     const answer = (channel: string, request: { target?: string; recheck?: boolean }) => {
       switch (channel) {
-        case 'runpane:sessions:move-peers': return { peers: state.peers };
+        case 'runpane:sessions:move-peers': return { peers: state.peers, computers: state.computers };
         case 'runpane:sessions:move-check': return state.preflights[request.target ?? ''] ?? null;
         case 'runpane:sessions:move-fix': {
           const next = state.afterFix[request.target ?? ''];
@@ -243,7 +244,7 @@ const movedTab = (id: string, paneId: string, title: string, position: number, p
 });
 
 /** This computer is studio-a, a Mac on Tailscale; `sessions` are its own. */
-async function openSidebar(page: Page, theme: Theme, sessions: JsonObject[], extra: Partial<ElectronApiMockOptions> = {}) {
+async function openSidebar(page: Page, theme: Theme, sessions: JsonObject[], extra: Partial<ElectronApiMockOptions> = {}, linked: LinkedMoveComputer[] = []) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ colorScheme: theme });
   await installElectronApiMock(page, {
@@ -257,8 +258,9 @@ async function openSidebar(page: Page, theme: Theme, sessions: JsonObject[], ext
   });
   await installSessions(page, sessions);
   await installMoveHost(page, {
-    preflights: { 'studio-a': readyPreflight('studio-a'), 'build-box': readyPreflight('build-box'), 'studio-b': readyPreflight('studio-b'), 'loop-b': readyPreflight('loop-b'), 'studio-c': blockedPreflight },
+    preflights: { 'studio-a': readyPreflight('studio-a'), 'build-box': readyPreflight('build-box'), 'studio-b': readyPreflight('studio-b'), 'loop-b': readyPreflight('loop-b'), 'studio-c': blockedPreflight, 'Studio Mac': readyPreflight('Studio Mac') },
     afterFix: { 'studio-c': readyPreflight('studio-c') },
+    computers: linked,
   });
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -423,7 +425,7 @@ test(`All machines moves a whole Session on its own machine: states 1 to 6`, asy
     await row.click({ button: 'right' });
     // The item is disabled until that machine reads as online; the row can show first.
     const move = page.getByRole('menuitem', { name: 'Move to machine…' });
-    await expect.poll(() => move.getAttribute('title')).toBeNull();
+    await expect(move).toHaveAttribute('aria-disabled', 'false');
     await move.click();
   }, 'build');
 });
@@ -552,4 +554,73 @@ test('Hand off with a note… keeps the agent handoff, teammates’ machines inc
   expect(submitted).toHaveLength(1);
   expect(submitted[0].panelId).toBe('__orchestration_panel_alpha_claude');
   expect(submitted[0].input).toContain('runpane handoff "claude on studio-b"');
+});
+
+const studioMac: LinkedMoveComputer = { id: 'relay-studio', name: 'Studio Mac' };
+const noTailscale: TailnetMachineList = { ok: false, reason: 'Tailscale is not installed', fix: 'Install Tailscale from https://tailscale.com/download and sign in.' };
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`without Tailscale, Move and Hand off list the linked computers, and a move names the one chosen (${theme})`, async ({ page }) => {
+    await openSidebar(page, theme, [sessionRecord('alpha', 'Checkout redesign')], { tailnetMachines: noTailscale }, [studioMac, { id: 'relay-sam', name: 'Sam’s Mac', readOnly: true }]);
+    await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to machine…' }).click();
+    const dialog = dialogOf(page);
+    await expect(dialog.getByTestId('move-session-target-Studio Mac')).toContainText('ready');
+    await expect(dialog.getByRole('radio', { name: 'Sam’s Mac' })).toBeDisabled();
+    await expect(dialog.getByTestId('move-session-target-Sam’s Mac')).toContainText('You can only watch it');
+    await expect(dialog).not.toContainText('Tailscale');
+    await shot(page, dialog, 'linked-move', theme, 'sidebar');
+    await dialog.getByRole('button', { name: 'Hand off with a note…' }).click();
+    await expect(dialog.getByRole('radio', { name: 'Studio Mac' })).toBeChecked();
+    await expect(dialog.getByRole('radio')).toHaveCount(2);
+    await shot(page, dialog, 'linked-handoff', theme, 'sidebar');
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    await expect(dialog.getByTestId('move-session-target-Studio Mac')).toContainText('ready');
+    await setMove(page, { startWith: movingProgress() });
+    await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+    await expect.poll(async () => (await moveState(page)).calls.find(call => call.channel === 'runpane:sessions:move')?.request)
+      .toEqual({ sessionId: 'alpha', target: 'Studio Mac', computerId: 'relay-studio' });
+  });
+}
+
+test('Hand off names the linked computer picked by its id, next to a Tailscale machine with a longer name', async ({ page }) => {
+  await openSidebar(page, 'light', [sessionRecord('alpha', 'Checkout redesign')], {}, [{ id: 'relay-studio', name: 'Studio' }]);
+  await page.evaluate(() => {
+    const invoke = window.electronAPI.invoke;
+    const submitted: unknown[] = [];
+    Object.assign(window, { __submitted: submitted });
+    window.electronAPI.invoke = async (channel: string, ...args: unknown[]) => {
+      if (channel !== 'runpane:panels:submit') return invoke(channel, ...args);
+      submitted.push(args[0]);
+      return { ok: true };
+    };
+  });
+  await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Move to machine…' }).click();
+  const dialog = dialogOf(page);
+  await dialog.getByRole('button', { name: 'Hand off with a note…' }).click();
+  await expect(dialog.getByRole('radio', { name: 'studio-b', exact: true })).toBeEnabled();
+  await dialog.getByRole('radio', { name: 'Studio', exact: true }).check({ force: true });
+  await dialog.getByRole('button', { name: 'Ask the agent to hand off' }).click();
+  await expect(dialog).toBeHidden();
+  const submitted = await page.evaluate(() => {
+    // SAFETY: the evaluate above sets __submitted before the dialog sends anything.
+    return (window as typeof window & { __submitted: Array<{ input: string }> }).__submitted;
+  });
+  expect(submitted).toHaveLength(1);
+  expect(submitted[0].input).toContain('runpane handoff claude --machine "relay-studio" --note-file');
+});
+
+test('viewing a linked computer without Tailscale, its Sessions move to the computers linked with it', async ({ page }) => {
+  const routes: RemoteComputer['routes'] = [{ id: 'relay:https://studio.example', kind: 'relay', source: 'link', baseUrl: 'https://studio.example', token: 'synthetic', relay: { computerId: 'studio', fingerprint: 'key' } }];
+  await openSidebar(page, 'light', [sessionRecord('alpha', 'Checkout redesign')], {
+    tailnetMachines: noTailscale,
+    initialConfig: { appearanceMode: 'system', remoteDaemon: { host: { config: { enabled: false, listenHost: '127.0.0.1', listenPort: 42137, pairingRequired: true, allowInsecureHttpOnLoopback: true }, clients: [] },
+      client: { mode: 'remote', activeProfileId: 'studio', profiles: [{ id: 'studio', label: 'Studio Mac', baseUrl: 'https://studio.example', token: 'synthetic', transport: 'http+sse', relay: { computerId: 'studio', fingerprint: 'key' } }], computers: [{ id: 'studio', label: 'Studio Mac', routes }] } } },
+  }, [{ id: 'relay-laptop', name: 'Travel Laptop' }]);
+  await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
+  const item = page.getByRole('menuitem', { name: 'Move to machine…' });
+  await expect(item).toHaveAttribute('aria-disabled', 'false');
+  await item.click();
+  await expect(dialogOf(page).getByRole('radio', { name: 'Travel Laptop' })).toBeEnabled();
 });

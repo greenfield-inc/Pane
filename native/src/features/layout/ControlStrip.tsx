@@ -10,7 +10,8 @@ import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
 import { InColumn } from './wideLayout';
-import { useKeyboardEnd } from './useKeyboardEnd';
+import { AnimatedRestingBox } from './RestingBox';
+import { keyboardEndNow, useKeyboardEnd } from './useKeyboardEnd';
 import { StripMenuLayer, type StripMenuItem } from './StripMenuLayer';
 import { nativeMenuItems } from './stripNativeMenu';
 import { bottomSlots, fitsAboveKeyboard, slotSource, STRIP_BOTTOM, STRIP_BUTTON, STRIP_GAP, STRIP_TOP, STRIP_TOP_INNER, STRIP_TRAILING, stripActionsBottom, type StripSlot } from './statusColumn';
@@ -149,15 +150,10 @@ const OpensMenu = createContext<(menu: OpenMenu) => void>(() => undefined);
 function Zones({ content, top }: { content: StripContent; top: number }) {
   const keyboardEnd = useKeyboardEnd();
   const keyboardUp = keyboardEnd > 0;
-  const keyboard = useKeyboardHeight();
+  const [landed, setLanded] = useState(keyboardEndNow);
+  const keyboard = useKeyboardHeight(setLanded);
   const window = useWindowDimensions();
-  // The keyboard's own frames where iOS gives them; where it gives none (the unfolded Duo's split keyboard has
-  // lifted a screen while this read 0), the height it said it was going to, eased as the keyboard moves.
-  const announced = useSharedValue(keyboardEnd);
-  useEffect(() => {
-    announced.value = withTiming(keyboardEnd, { duration: 250, easing: Easing.out(Easing.cubic) });
-  }, [announced, keyboardEnd]);
-  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(Math.max(keyboard.value, announced.value)) }));
+  const bottom = useAnimatedStyle(() => ({ bottom: stripActionsBottom(keyboard.value) }));
   const [menu, setMenu] = useState<OpenMenu | null>(null);
   const group = content.group.filter(node => node !== null && node !== undefined && node !== false);
   // While the keyboard is up, the button resting on it puts it away, and the "…" button sits above that one. A tall
@@ -171,11 +167,11 @@ function Zones({ content, top }: { content: StripContent; top: number }) {
       <View testID="control-strip" pointerEvents="box-none" style={[styles.zone, { top }]}>
         <Slot value={{ edge: 'top', offset: top }}>{content.top}</Slot>
       </View>
-      <Animated.View testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]}>
+      <AnimatedRestingBox testID="control-strip-actions" pointerEvents="box-none" style={[styles.zone, bottom]} resting={{ bottom: stripActionsBottom(landed) }}>
         <Slot value={slots.more}>{more}</Slot>
         {hide ? <Slot value={{ edge: 'bottom', offset: stripActionsBottom(keyboardEnd) }}><HideKeyboard /></Slot> : null}
         {keyboardUp ? null : group.length > 1 ? <Group slots={slots.group}>{group}</Group> : <Slot value={slots.group[0] ?? slots.more}>{group[0]}</Slot>}
-      </Animated.View>
+      </AnimatedRestingBox>
       {menu ? <StripMenuLayer testID={menu.testID} items={menu.items} source={slotSource(window.height, menu.slot)} onClose={() => setMenu(null)} /> : null}
     </OpensMenu>
   );
@@ -193,9 +189,11 @@ function HideKeyboard() {
 function Group({ children, slots }: { children: readonly ReactNode[]; slots: readonly StripSlot[] }) {
   const { colors } = useTheme();
   return (
-    <Glass style={[styles.group, { shadowColor: colors.text }]}>
+    <View style={styles.group}>
+      {/* The glass clips what it holds, so it sits behind the buttons: a badge on the top one shows whole. */}
+      <Glass pointerEvents="none" style={[styles.backdrop, SHADOW, { shadowColor: colors.text }]} />
       <InGroup value>{children.map((node, index) => <Slot key={index} value={slots[index] ?? slots[0]}>{node}</Slot>)}</InGroup>
-    </Glass>
+    </View>
   );
 }
 
@@ -338,14 +336,14 @@ const SHADOW = { shadowOpacity: 0.1, shadowRadius: 10, shadowOffset: { width: 0,
 const styles = StyleSheet.create({
   // In the sidebar, on the status column's axis. Over the screen's rows, which keep clear of it.
   zone: { position: 'absolute', right: STRIP_TRAILING, width: STRIP_BUTTON, gap: STRIP_GAP, zIndex: 10 },
-  group: { width: STRIP_BUTTON, borderRadius: STRIP_BUTTON / 2, ...SHADOW },
+  group: { width: STRIP_BUTTON },
   // The native wrapper lays out as the button it covers, in a column with `gap` and in the capsule.
   backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2 },
   native: { width: STRIP_BUTTON, height: STRIP_BUTTON },
   button: { width: STRIP_BUTTON, height: STRIP_BUTTON, alignItems: 'center', justifyContent: 'center' },
   round: { borderRadius: STRIP_BUTTON / 2, ...SHADOW },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
-  // The capsule's glass cuts off what reaches past its edge.
+  // Within the capsule's side edge.
   groupedBadge: { right: 2 },
   pulse: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2, borderWidth: 3 },
   dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4 },

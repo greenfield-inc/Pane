@@ -19,6 +19,8 @@ import { ChatProblem } from './ChatProblem';
 import { ChatQuestionCard } from './ChatQuestionCard';
 import { ChatPermissionCard } from './ChatPermissionCard';
 import { ChatTurnView, WorkerNoteLine, type ChatTurnActions } from './ChatTurns';
+import { ImageViewer } from '../approvals/imageViewer/ApprovalImageViewer';
+import type { ViewerImage } from '../approvals/imageViewer/approvalImages';
 import { ChatBlocksContext, type ChatPhoto, type ChatRendering } from './chatRendering';
 import { replyAuthors } from './replyAuthors';
 import { ChatComposerMenu } from './ChatComposerMenu';
@@ -797,6 +799,11 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setText: text => { viewer.setDraft(text); runtime.thread.composer.setText(text); },
     runPaneCommand: openPicker, sessions: clearable && !!view, hostId: machine?.id, draftOwner: viewer,
   });
+  const [viewing, setViewing] = useState<{ images: ViewerImage[]; at: number }>();
+  const turnActions = useMemo<ChatTurnActions>(() => ({
+    ...actions,
+    onOpenPicture: (pictures, at) => setViewing({ images: pictures.map(({ src }, index) => ({ src, caption: 'Attached to your message', tab: '', tabKey: String(index) })), at }),
+  }), [actions]);
   const menuOpen = !!composerMenu.menu;
   const composer = runtime.thread.composer;
   // The composer owns attachments and in-flight image submissions. The viewer also keeps draft text while delivery is pending.
@@ -839,6 +846,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   return <AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root ref={findRootRef} className="agent-chat chat-tab relative flex h-full min-h-0 flex-col" data-photo={photo ? "" : undefined} data-status={view?.status ?? 'starting'} data-link-pane={rendering.paneId} {...upload.dragProps}>
       <FindBar panelId={panelId} />
+      {viewing && <ImageViewer list={viewing.images} start={viewing.images[viewing.at]} onClose={() => setViewing(undefined)} />}
       {upload.dragging && <div className="chat-drop" aria-hidden>
         <div className="chat-drop-card">
           <Paperclip className="chat-drop-icon" />
@@ -888,7 +896,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
                 {turns.slice(turnWindow.range.start, turnWindow.range.end).map((turn, offset) => {
                   const index = turnWindow.range.start + offset;
                   return <div key={turn.id} className="chat-turn-row" data-turn-key={turn.id} data-turn-index={index} data-gap={index > 0 || undefined}>
-                    <ChatTurnView turn={turn} latest={turn === turns.at(-1)} waiting={waiting} actions={actions} photo={photo} author={authors?.get(turn.id)} />
+                    <ChatTurnView turn={turn} latest={turn === turns.at(-1)} waiting={waiting} actions={turnActions} photo={photo} author={authors?.get(turn.id)} />
                   </div>;
                 })}
                 {turnWindow.after > 0 && <div key="after" aria-hidden style={{ height: turnWindow.after }} />}

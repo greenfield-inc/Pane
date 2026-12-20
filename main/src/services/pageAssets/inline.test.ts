@@ -10,7 +10,7 @@ import { isThumbnailOf, nativeImageResizer, type ImageResizer, type NativeImageM
 import { assetWarnings, cardPageWarnings, pageAssetWarnings } from './warnings';
 import { cssReferences } from './css';
 import { decodeReferences, htmlParts, srcsetCandidates } from '../../../../shared/utils/html';
-import { imageSize } from './imageSize';
+import { imageSize } from '../../../../shared/utils/imageSize';
 
 // Every root here is passed explicitly (`scopes`): nothing walks up looking for .git, so the suite
 // behaves the same when the temporary folder is itself inside a git worktree.

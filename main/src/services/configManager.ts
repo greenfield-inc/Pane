@@ -133,9 +133,9 @@ function mergeChangedOverrides(
 /**
  * The keymap notice (D-236) for a config.json without `keymapNotice`. Only a
  * config the Pane app saved before the VS Code keymap gets it: every save by
- * the app since v0.0.1 carries `sessionCreationPreferences`. A file someone
- * else made before Pane's first launch, such as the runpane CLI's
- * `{ analytics: { installId } }`, is a fresh install with no old keys.
+ * the app since v0.0.1 carries `sessionCreationPreferences`. A file made
+ * before Pane's first launch, such as the one remote host setup writes, has no
+ * old keys to be told about.
  */
 function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 'seen' {
   return loaded.sessionCreationPreferences === undefined ? 'seen' : 'pending';
@@ -146,6 +146,18 @@ function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 
  * saved in the same write, so turning Profiles off afterwards sticks.
  */
 const PROFILES_TURNED_ON = { sessionProfilesEnabled: true, profilesTurnedOnOnce: true } satisfies Partial<AppConfig>;
+
+const cliOnlyConfigSchema = boundary.object({ analytics: boundary.object({ installId: boundary.string }) });
+
+/**
+ * The install id from a config.json holding only what the runpane CLI writes before Pane's first
+ * start, `{ analytics: { installId } }`. Pane saves every setting, so such a file is a fresh install.
+ */
+function cliOnlyInstallId(text: string): string | undefined {
+  const saved: unknown = JSON.parse(text);
+  const installId = decodeOptionalBoundary(saved, cliOnlyConfigSchema)?.analytics.installId;
+  return installId && isDeepStrictEqual(saved, { analytics: { installId } }) ? installId : undefined;
+}
 
 export class ConfigManager extends EventEmitter {
   private lastLoggedShortcutDiagnostics = '';
@@ -293,9 +305,11 @@ export class ConfigManager extends EventEmitter {
     await fs.mkdir(this.configDir, { recursive: true });
     for (let attempt = 0; ; attempt++) {
       const disk = await this.readConfigFile();
-      if (disk.kind === 'missing') {
-        // Config file doesn't exist — create with defaults
+      const installId = persistMigration && disk.kind === 'ok' ? cliOnlyInstallId(disk.text) : undefined;
+      if (disk.kind === 'missing' || installId) {
+        // A fresh install — create with defaults, keeping the CLI's install id
         if (persistMigration) this.config = { ...this.config, ...PROFILES_TURNED_ON };
+        if (installId) this.config.analytics = { ...this.config.analytics!, installId };
         if (await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
         return unchanged;
       }
