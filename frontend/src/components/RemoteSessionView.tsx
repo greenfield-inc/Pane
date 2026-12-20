@@ -15,7 +15,7 @@ import type { MachineState } from '../../../shared/types/machineConnections';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { isImeComposing } from '../utils/ime';
 import type { ChatRendering } from './chatTab/chatRendering';
-import { triggerLines } from './triggers/triggerView';
+import { useTriggerLines } from './triggers/triggerView';
 
 /** Controls of the read-only view a click on doesn't engage (Earlier messages, a link). */
 const VIEW_CONTROLS = 'button, a, [role="tab"], [role="button"], summary';
@@ -128,7 +128,8 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
 
   // A message a trigger sent says so under it, as on the Session's own computer.
   const triggerSent = useAllMachinesStore(state => state.snapshots[machineId]?.sessions.find(item => item.id === sessionId)?.triggerSent);
-  const rendering = useMemo<ChatRendering>(() => ({ fromTrigger: triggerLines(triggerSent) }), [triggerSent]);
+  const fromTrigger = useTriggerLines(triggerSent);
+  const rendering = useMemo<ChatRendering>(() => ({ fromTrigger }), [fromTrigger]);
 
   let body: React.ReactNode;
   if (terminal) {

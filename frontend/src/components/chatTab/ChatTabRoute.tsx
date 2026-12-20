@@ -21,7 +21,7 @@ import ChatTabPanel from './ChatTabPanel';
 import { useDraftPlace } from './useKeptDraft';
 import type { ChatRendering } from './chatRendering';
 import { useChatPhoto } from './useChatPhoto';
-import { triggerLines } from '../triggers/triggerView';
+import { usePlacedSession, useTriggerLines } from '../triggers/triggerView';
 
 /** A path the agent reported, relative to the tab's worktree when it is inside it. */
 function worktreeRelative(file: string, cwd: string | undefined): string {
@@ -75,8 +75,9 @@ export function ChatTabRoute({ panel }: { panel: ToolPanel }) {
   }), [cwd, root, panel.id, panel.sessionId, deviceTabs]);
   // Links in the chat open beside it, in this Pane (Settings > Links).
   // A message a trigger sent says so under it.
-  const triggerSent = useOrchestrationSessionStore(store => sessionId ? store.sessions.find(session => session.id === sessionId)?.triggerSent : undefined);
-  const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId, fromTrigger: triggerLines(triggerSent) }), [panel.sessionId, triggerSent]);
+  const triggerSent = usePlacedSession(sessionId ? { sessionId } : null)?.triggerSent;
+  const fromTrigger = useTriggerLines(triggerSent);
+  const rendering = useMemo<ChatRendering>(() => ({ paneId: panel.sessionId, fromTrigger }), [panel.sessionId, fromTrigger]);
   // The agent's photo beside its replies, or at the top of a narrow chat (T-63 round 5; Profiles on only).
   const photo = useChatPhoto(state);
   return <ChatTabPanel

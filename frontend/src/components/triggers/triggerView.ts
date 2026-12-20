@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { agentCompactsWithMessage, type SessionTrigger, type SessionTriggerInput, type SessionTriggerRunStatus, type SessionTriggerSent } from '../../../../shared/types/sessionTrigger';
 import { sessionWhenPast } from '../../../../shared/utils/sessionWhen';
@@ -32,8 +33,10 @@ const isHere = (place: TriggerPlace) => !place.machineId || place.machineId === 
 /** The Session as its own computer lists it, for the dialog and the bolt's card. */
 export function usePlacedSession(place: TriggerPlace | null): OrchestrationSessionSummary | undefined {
   const here = useOrchestrationSessionStore(state => place && isHere(place) ? state.sessions.find(item => item.id === place.sessionId) : undefined);
-  const there = useAllMachinesStore(state => place && !isHere(place) ? state.snapshots[place.machineId!]?.sessions.find(item => item.id === place.sessionId) : undefined);
-  return here ?? there;
+  // While All machines shows, its copy of this computer's Sessions is the one that follows each change.
+  const mirrored = useAllMachinesStore(state => place ? state.snapshots[isHere(place) ? LOCAL_MACHINE_ID : place.machineId!]?.sessions.find(item => item.id === place.sessionId) : undefined);
+  if (!here || !mirrored) return here ?? mirrored;
+  return mirrored.revision > here.revision ? mirrored : here;
 }
 
 /**
@@ -97,7 +100,7 @@ export function compactText(trigger: SessionTrigger, session: Pick<Orchestration
 }
 
 /** The line under each chat message a trigger sent: "Trigger, scheduled by you on Wednesday", or "Trigger weekly-notes". */
-export function triggerLines(sent: readonly SessionTriggerSent[] | undefined): ((text: string) => string | undefined) | undefined {
+function triggerLines(sent: readonly SessionTriggerSent[] | undefined): ((text: string) => string | undefined) | undefined {
   if (!sent?.length) return undefined;
   const byText = new Map(sent.map(note => [note.text.trim(), note]));
   return text => {
@@ -106,4 +109,11 @@ export function triggerLines(sent: readonly SessionTriggerSent[] | undefined): (
     if (note.name) return `Trigger ${note.name}`;
     return `Trigger, scheduled by ${note.setBy === 'agent' ? note.agent ?? 'the agent' : 'you'} ${sessionWhenPast(Date.parse(note.setAt), Date.now())}`;
   };
+}
+
+/** triggerLines, kept the same while the notes are, so a Session's other changes don't redraw its chat. */
+export function useTriggerLines(sent: readonly SessionTriggerSent[] | undefined): ((text: string) => string | undefined) | undefined {
+  const key = JSON.stringify(sent ?? []);
+  // oxlint-disable-next-line react/exhaustive-deps -- `key` is `sent`'s content.
+  return useMemo(() => triggerLines(sent), [key]);
 }
