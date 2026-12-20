@@ -16,7 +16,7 @@ const phone = vi.hoisted(() => ({
   /** The status column's width: more than 0 on the folded iPhone Duo. */
   column: 0,
   /** How the page last drew, and the thumb buttons the strip was given. */
-  page: undefined as { part: string; rail?: boolean } | undefined, strip: [] as readonly { key: string; on: boolean; onPress: () => void }[],
+  page: undefined as { part: string; rail?: boolean } | undefined, pick: (_part: string) => undefined as void, id: 'q1', strip: [] as readonly { key: string; on: boolean; onPress: () => void }[],
   /** The test IDs on screen now. */
   shown: new Set<string>(),
   /** What was told that a Pane was seen. */
@@ -69,10 +69,11 @@ vi.mock('@/features/layout/wideLayout', async () => {
 vi.mock('@/features/sessions/hooks', () => ({ useSessionView: () => ({ data: phone.session }) }));
 vi.mock('@/features/notify/hooks', () => ({ useNotifyShared: () => ({ data: { items: phone.items, answered: [] }, refetch: () => Promise.resolve() }) }));
 vi.mock('./ApprovalPage', () => ({
-  ApprovalPage: ({ beside, part, rail }: { beside: boolean; part: string; rail?: boolean }) => {
+  ApprovalPage: ({ beside, part, rail, onPart }: { beside: boolean; part: string; rail?: boolean; onPart: (part: string) => void }) => {
     useEffect(() => void phone.pages++, []);
     phone.beside = beside;
     phone.page = { part, rail };
+    phone.pick = onPart;
     return null;
   },
 }));
@@ -179,18 +180,18 @@ let open = true;
 function Phone() {
   const [, setDraws] = useState(0);
   phone.redraw = () => setDraws(draws => draws + 1);
-  return open ? createElement(StatusColumnWidth, { value: phone.column }, createElement(ApprovalScreen, { notifyId: 'q1' })) : null;
+  return open ? createElement(StatusColumnWidth, { value: phone.column }, createElement(ApprovalScreen, { notifyId: phone.id })) : null;
 }
 /** React draws what changed one step after it. */
 const settle = () => vi.advanceTimersByTimeAsync(1_000);
 const openApproval = async () => { drawTouchable(createElement(Phone)); await settle(); };
-const change = async (now: Partial<Pick<typeof phone, 'wide' | 'items' | 'session' | 'column'>>) => { Object.assign(phone, now); phone.redraw(); await settle(); };
+const change = async (now: Partial<Pick<typeof phone, 'wide' | 'items' | 'session' | 'column' | 'id'>>) => { Object.assign(phone, now); phone.redraw(); await settle(); };
 
 beforeEach(() => {
   vi.useFakeTimers();
   open = true;
   phone.shown.clear();
-  Object.assign(phone, { wide: false, column: 0, page: undefined, strip: [], items: [asked()], session: undefined, pages: 0, beside: undefined, seen: [], filesOf: undefined, params: {} });
+  Object.assign(phone, { wide: false, column: 0, id: 'q1', page: undefined, strip: [], items: [asked()], session: undefined, pages: 0, beside: undefined, seen: [], filesOf: undefined, params: {} });
 });
 afterEach(async () => {
   open = false;
@@ -241,6 +242,17 @@ describe('an approval’s parts', () => {
     expect(shown()).toEqual({ strip: [], on: undefined, page: { part: 'files', rail: false } });
     await change({ wide: false, column: 84 });
     expect(shown().on).toBe('files');
+  });
+
+  it('start on Questions again when the page is drawn anew', async () => {
+    phone.items = [asked(), asked({ id: 'q2' })];
+    await openApproval();
+    phone.pick('files');
+    await settle();
+    expect(phone.page?.part).toBe('files');
+    await change({ id: 'q2' });
+    await change({ id: 'q1' });
+    expect(phone.page?.part).toBe('questions');
   });
 
   it.each([{ width: 'an ordinary phone', wide: false }, { width: 'a tablet', wide: true }])('stay on the page on $width', async ({ wide }) => {

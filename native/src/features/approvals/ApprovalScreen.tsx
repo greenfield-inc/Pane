@@ -1,5 +1,5 @@
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -133,8 +133,8 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
       if (!found) return <PageSkeleton />;
       // Next approval goes where a swipe left and the down arrow go: the deck's next still listed.
       const walk = { ...walkApprovals(stops, found.stop, before), onward: onwardFrom(deckStops, stops, found.stop) };
-      return <ApprovalPage key={found.card.id} item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'}
-        rail={folded} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} />;
+      return <StartsOver key={found.card.id} onStart={() => showPart(found.card.id, 'questions')}><ApprovalPage item={found.card} shared={snapshot} walk={walk} beside={wide && workspace.kind !== 'none'}
+        rail={folded} part={partOf(found.card.id)} onPart={part => showPart(found.card.id, part)} onStep={step} onLeave={leave} leaveTitle={leaveTitle} onRefresh={() => shared.refetch()} /></StartsOver>;
     };
     content = <ApprovalDeck deck={deck} routeId={routeKey} order={order} renderCard={renderCard} isDone={key => (cardOf(key)?.card.state ?? 'waiting') !== 'waiting'} />;
   } else if (shared.data) {
@@ -190,6 +190,13 @@ export function ApprovalScreen({ notifyId, hintPaneId, list = 'waiting', session
     </>
   );
   return <Workspace workspace={workspace} bar={bar} body={body} />;
+}
+
+/** Runs `onStart` before the page it holds is first seen: a page drawn anew starts on its questions. */
+function StartsOver({ onStart, children }: { onStart: () => void; children: ReactNode }) {
+  const start = useEffectEvent(onStart);
+  useLayoutEffect(() => start(), []);
+  return children;
 }
 
 function ApprovalBar({ children }: { children: ReactNode }) {
