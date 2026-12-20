@@ -15,6 +15,7 @@ import { WorkingRing } from '@/features/home/SessionRows';
 import { initials } from '@/features/layout/railRecent';
 import { screenId, useOpenFromHome, useWideLayout } from '@/features/layout/wideLayout';
 import { usePaneActions } from '@/features/panes/usePaneActions';
+import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
@@ -39,6 +40,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   const query = useHomeView(state => state.query);
   const setQuery = useHomeView(state => state.setQuery);
   const rows = filterSessions(sessions, 'all', query);
+  useReadAhead(rows);
   const actions = usePaneActions();
   const open = useOpenFromHome();
   const openNow = useWideLayout(state => state.open);

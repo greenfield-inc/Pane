@@ -53,6 +53,7 @@ import { useAgentStatuses, useMarkPaneSeen } from '../panes/hooks';
 import { SessionOverviewTab } from '../sessionBoard/SessionOverviewTab';
 import { SessionFilesTab } from '../sessionFiles/SessionFilesTab';
 import { useSessionFiles, useSessionFilesLive } from '../sessionFiles/hooks';
+import { panelListArgs } from '../sessions/sessionAhead';
 import type { SessionSegment } from '../sessions/sessionHeader';
 import { pageToShow, sessionPages } from '../sessions/sessionPages';
 import { SessionTopBar, useSessionTop } from '../sessions/SessionTopBar';
@@ -148,7 +149,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 
   const pane = useInvokeQuery<{ name: string }>('sessions:get', [paneId], { enabled: !session });
   // Chat tabs are listed only for clients that say they understand them.
-  const panelList = useInvokeQuery<ToolPanel[]>('panels:list', [paneId, { chatTabs: true, chatAgents: true }]);
+  const panelList = useInvokeQuery<ToolPanel[]>('panels:list', panelListArgs(paneId));
   // A Session opens on its agent chat, wherever the desktop left the workspace.
   const hostActive = useInvokeQuery<ToolPanel | null>('panels:getActive', [paneId], { enabled: !session });
   const affordances = useAffordances();

@@ -10,6 +10,7 @@ import { chatDrafts } from '@/features/chatTab/chatDraftFiles';
 import { DEMO_PROFILE, resetDemoHost } from '@/features/demo/demoHost';
 import { useOpenedOnPhone } from '@/features/home/useOpenedOnPhone';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
+import { forgetChatsAhead } from '@/features/chatTab/chatsAhead';
 import { forgetKeptScreens } from '@/features/terminal/keptScreens';
 
 import { addHost, addHosts, EMPTY_HOSTS, loadHosts, removeHost, saveHosts, type SavedHosts } from './hosts';
@@ -50,6 +51,7 @@ export const useHostsStore = create<HostsState>((set, get) => {
       useOpenedOnPhone.getState().forget(profile.id);
       forgetKeptScreens(profile.id);
       chatDrafts.forget(profile.id);
+      forgetChatsAhead(profile.id);
     }
     // Pairing or picking a real computer ends the demo.
     set({ ...next, demo: false });
@@ -84,6 +86,7 @@ export const useHostsStore = create<HostsState>((set, get) => {
       useOpenSessions.getState().forget(DEMO_PROFILE.id);
       useOpenedOnPhone.getState().forget(DEMO_PROFILE.id);
       chatDrafts.forget(DEMO_PROFILE.id);
+      forgetChatsAhead(DEMO_PROFILE.id);
       queryClient.removeQueries({ queryKey: [DEMO_PROFILE.id] });
       set({ demo: true });
     },

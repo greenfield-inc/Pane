@@ -11,6 +11,7 @@ import { useDaemon, useDaemonQueryKey } from '@/daemon';
 
 import { chatDrafts } from './chatDraftFiles';
 import { chatTabClient } from './chatTabClient';
+import { paintChatAhead } from './chatsAhead';
 
 const clients = new WeakMap<RemoteDaemonClient, ChatTabClient>();
 
@@ -27,7 +28,9 @@ function clientFor(client: RemoteDaemonClient): ChatTabClient {
  */
 export function chatTabViewerFor(hostId: string, panelId: string, client: RemoteDaemonClient): { chat: ChatTabClient; viewer: ChatTabViewer } {
   const chat = clientFor(client);
-  return { chat, viewer: chatDrafts.viewer(hostId, panelId, chat) };
+  const viewer = chatDrafts.viewer(hostId, panelId, chat);
+  paintChatAhead(hostId, viewer);
+  return { chat, viewer };
 }
 
 /** One chat tab's host state on this phone. Leaving the screen never stops the agent. */

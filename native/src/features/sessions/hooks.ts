@@ -13,6 +13,8 @@ import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInv
 import { channelUnavailable } from '@/features/allMachines/machineSnapshotRead';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
 
+import { sessionViewArgs } from './sessionAhead';
+
 type SessionView = OrchestrationSessionView<{ id: string; name: string }>;
 
 const LIST = 'orchestration-sessions:list';
@@ -52,9 +54,6 @@ export function useSessionActivity() {
 
 /** Hosts without Sessions answer their channels with "No Pane daemon command registered". */
 export const sessionsUnavailable = channelUnavailable;
-
-/** The get channel's arguments; `chatTabs` tells the host this app can open a chat orchestrator (D-203). */
-export const sessionViewArgs = (sessionId: string) => [{ sessionId }, { chatTabs: true, chatAgents: true }];
 
 /** A Session with its workspace Pane and agent chat. Never selects it on the host, so the desktop stays put. */
 export function useSessionView(sessionId: string) {

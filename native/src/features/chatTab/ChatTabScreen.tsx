@@ -1,4 +1,4 @@
-import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type AppendMessage } from '@assistant-ui/react-native';
+import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime, type AppendMessage, type ThreadMessage } from '@assistant-ui/react-native';
 import { LegendList, type LegendListRef } from '@legendapp/list/react-native';
 import * as Haptics from 'expo-haptics';
 import { use, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -44,7 +44,7 @@ import { CHAT_LIST, ChatRowsSkeleton, ChatRowView, type ChatRowActions } from '.
 import { chatBody } from './chatBody';
 import { chatRows, whileLive } from './chatRows';
 import { awayFromLatest } from './chatScroll';
-import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments, sendingMessage } from './chatThread';
+import { chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments, sendingMessage } from './chatThread';
 import { firstMessageWaiting } from './firstMessage';
 import { MessageTextSheet } from './MessageTextSheet';
 import { isLateCorrection, messageOnItsWay, sendingPrompt, stillQueued } from './chatComposer';
@@ -100,9 +100,8 @@ export interface ChatTabScreenProps {
 
 /**
  * A chat tab on the phone: the same host conversation the desktop shows. As on
- * desktop, an assistant-ui external-store runtime mirrors the host transcript and
- * owns the composer; Pane draws the rows (Legend List over chatRows), the dock
- * and the composer's parts.
+ * desktop, an assistant-ui external-store runtime owns the composer; Pane draws the
+ * rows (Legend List over chatRows), the dock and the composer's parts.
  */
 export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, onViewDiff, onOpenFile, session, placeholder, blocks, userNotice, queuedLabel, paneLine, approvals, renderApproval, files, renderFiles, offline, empty }: ChatTabScreenProps) {
   const theme = useTheme();
@@ -133,7 +132,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   const floats = useDuo(state => state.active);
   const floatTop = use(FloatTop);
   const switchSpace = use(SwitchSpace);
-  const [dockHeight, setDockHeight] = useState(0);
+  const [dockHeight, setDockHeight] = useState(lastDockHeight);
   const working = view?.status === 'working' || view?.status === 'blocked';
   const messages = snapshot.transcript?.messages ?? [];
   const waiting = waitingToolIds(view?.permissions, view?.questions);
@@ -242,15 +241,13 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
   };
 
   const runtime = useExternalStoreRuntime({
-    messages, convertMessage: chatThreadMessage,
+    // Pane draws the conversation itself: handing it over converted every message each time a chat opened.
+    messages: NO_MESSAGES,
     // The host queues a message sent while the agent works, so the composer never
     // locks for a running turn; Stop is Pane's own button.
     isRunning: false,
-    isLoading: !snapshot.transcript && view?.status !== 'stopped',
     isSendDisabled: disabled || pending,
-    hasEarlier: (snapshot.transcript?.start ?? 0) > 0,
-    onLoadEarlier: () => viewer.loadEarlier(),
-    unstable_persistsHistory: true, unstable_enableToolInvocations: false,
+    unstable_enableToolInvocations: false,
     adapters: view?.canAttachImages ? { attachments: chatImageAdapter } : undefined,
     onNew: send,
   });
@@ -461,7 +458,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
             : body === 'not-running' ? <EmptyState testID="chat-not-running" title="Not running" message={`This chat isn’t running on ${profile.label}. Its messages show here once someone opens it there.`} />
             : body === 'stopped' ? <EmptyState testID="chat-stopped" title="This chat has stopped" message="Restart it to carry on." action={<DockButton testID="chat-restart" title="Restart" primary disabled={busy || !live} onPress={() => void act(() => chat.restart(panelId))} style={styles.centered} />} />
             : body === 'empty' ? empty ?? <EmptyState testID="chat-empty" icon={<Icon ios="bubble.left" android="chat_bubble" size={34} />} title="Start the conversation" message="Ask for what you want done." />
-            : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={60} recycleItems={false}
+            : body === 'loading' ? null : <View style={styles.fill}><LegendList ref={list} testID="chat-rows" data={rows} keyExtractor={row => row.key} estimatedItemSize={ROW_HEIGHT} recycleItems={false}
             contentContainerStyle={[styles.rows, { paddingTop: listTop }, floats ? { paddingBottom: dockHeight + styles.rows.paddingBottom } : readOnly && switchSpace > 0 ? { paddingBottom: FLOAT_SIZE + styles.rows.paddingBottom } : null]} keyboardShouldPersistTaps="handled" maintainVisibleContentPosition initialScrollAtEnd
             // Dragging the conversation puts the keyboard away, as it does in Messages.
             keyboardDismissMode="on-drag"
@@ -477,7 +474,7 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
           {away && body === 'messages' ? <View pointerEvents="box-none" style={[styles.latest, { bottom: floats ? dockHeight : 0 }]}><LatestButton testID="chat-latest" accessibilityLabel="Scroll to the latest message" onPress={toLatest} /></View> : null}
         </SkeletonSwap>
       </View>
-      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => setDockHeight(event.nativeEvent.layout.height) : undefined}>
+      {readOnly ? null : <View style={[styles.dock, floats ? styles.floating : null]} pointerEvents={floats ? 'box-none' : 'auto'} onLayout={floats ? event => { lastDockHeight = event.nativeEvent.layout.height; setDockHeight(lastDockHeight); } : undefined}>
         {snapshot.pendingDelivery && !snapshot.confirmingDelivery && <View style={styles.inline}>
           <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Delivery is unconfirmed.</Text>
           <DockButton testID="chat-check-delivery" title="Check delivery" disabled={!live} onPress={() => void deliver(snapshot.pendingDelivery!, 'check')} />
@@ -516,6 +513,14 @@ export function ChatTabScreen({ panelId, workers, onOpenWorker, onOpenDevice, on
     </ThreadPrimitive.Root>
   </AssistantRuntimeProvider>;
 }
+
+const NO_MESSAGES: readonly ThreadMessage[] = [];
+
+/** A typical row's height: a low guess draws rows far past the screen before the chat shows. */
+const ROW_HEIGHT = 180;
+
+/** The floating box's height when a chat last showed, so the next one is laid out once. */
+let lastDockHeight = 0;
 
 /** A screen's slide, and a little. */
 const FOCUS_AFTER_MS = 450;

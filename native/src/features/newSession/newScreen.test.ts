@@ -92,7 +92,7 @@ vi.mock('@/features/machines/useMachines', () => ({
 }));
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ notice: phone.notice, retry: () => { phone.retries += 1; } }) }));
 vi.mock('@/features/panes/PaneKit', () => ({ Notice: () => null }));
-vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsUnavailable: () => false, sessionViewArgs: (id: string) => [id] }));
+vi.mock('@/features/sessions/hooks', () => ({ useSessions: () => ({}), sessionsUnavailable: () => false }));
 vi.mock('../chatTab/chatDraftAdditions', () => ({ addToChatDraft: () => undefined }));
 vi.mock('../chatTab/pickChatImages', () => ({}));
 vi.mock('../receive/received', () => ({}));

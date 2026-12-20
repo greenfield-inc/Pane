@@ -1,21 +1,15 @@
-import type { AppendMessage, Attachment, AttachmentAdapter, CreateAttachment, ThreadMessageLike } from '@assistant-ui/react-native';
+import type { AppendMessage, Attachment, AttachmentAdapter, CreateAttachment } from '@assistant-ui/react-native';
 
-import { toAssistantMessage } from '@shared/agentChatPresentation';
 import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { ChatTabSend } from '@shared/types/chatTab';
 
 import { CHAT_IMAGE_TYPES, chatSendRequest, type ChatDraftImage } from './chatComposer';
 
 /**
- * The bridge between the host transcript and assistant-ui's external-store runtime.
- * The host owns the conversation; the runtime only mirrors it and owns the composer
- * (text and attached images) until a message is confirmed.
+ * The bridge between a chat and assistant-ui's external-store runtime. The host owns the
+ * conversation; the runtime only owns the composer (text and attached images) until a
+ * message is confirmed.
  */
-
-/** One host message as an assistant-ui thread message (the same conversion desktop uses). */
-export function chatThreadMessage(message: AgentChatMessage): ThreadMessageLike {
-  return toAssistantMessage(message);
-}
 
 /** A picked image as a ready composer attachment: no upload step, the bytes travel with the message. */
 export function chatImageAttachment(image: ChatDraftImage): CreateAttachment {

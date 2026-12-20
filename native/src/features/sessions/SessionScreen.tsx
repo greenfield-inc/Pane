@@ -21,6 +21,7 @@ import { useDuo } from '../duo/duoStore';
 import { useAvoidsKeyboard, useWideLayout } from '../layout/wideLayout';
 import { useSessionView } from './hooks';
 import { SessionTopBar, useSessionTop } from './SessionTopBar';
+import { useReadOnOpen } from './useReadAhead';
 
 /**
  * Opens a Session: its workspace pane with the agent chat as the first tab. Until the Session is read,
@@ -33,6 +34,7 @@ export function SessionScreen() {
   const theme = useTheme();
   useScreenJourney('session', sessionId);
   const view = useSessionView(sessionId);
+  useReadOnOpen(sessionId, view.data !== undefined);
   // The unfolded Duo on its side lays a Session out as a phone does (its thumb buttons are the tabs).
   const duo = useDuo(state => state.active);
   const wide = useWideLayout(state => state.wide) && !duo;
