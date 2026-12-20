@@ -137,11 +137,14 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   );
 }
 
-/** A section's header: a tap collapses or opens it. A collapsed one says how many Sessions it holds. */
+/**
+ * A section's header: a tap collapses or opens it. A collapsed one says how many Sessions it holds,
+ * and says "collapsed" itself: iOS reports `expanded: false` as no state at all.
+ */
 function SectionHead({ item }: { item: Extract<Item, { kind: 'head' }> }) {
   const { colors } = useTheme();
   return (
-    <Pressable testID={`duo-section-${item.section}`} accessibilityRole="button" accessibilityLabel={item.open ? item.title : `${item.title}, ${item.count}`}
+    <Pressable testID={`duo-section-${item.section}`} accessibilityRole="button" accessibilityLabel={item.open ? item.title : `${item.title}, collapsed, ${item.count}`}
       accessibilityState={{ expanded: item.open }} onPress={() => useSidebarSections.getState().toggle(item.section)}
       style={({ pressed }) => [styles.head, { opacity: pressedOpacity(pressed) }]}>
       <Text variant="caption" tone="muted" numberOfLines={1} style={styles.headTitle}>{item.title.toUpperCase()}</Text>
