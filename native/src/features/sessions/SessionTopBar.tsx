@@ -21,7 +21,7 @@ import { ReadOnlyChip } from '../hosts/ReadOnlyChip';
 import { useConnectionPresence } from '../hosts/useConnectionPresence';
 import { THUMB, THUMB_BOTTOM } from '../duo/duoLayout';
 import { useDuo, useSessionThumbs } from '../duo/duoStore';
-import { badgeText, filled, sessionViews } from '../duo/ThumbRail';
+import { sessionViews, StripThumb } from '../duo/ThumbRail';
 import { ControlStrip, StripBack, StripButton, useControlStrip } from '../layout/ControlStrip';
 import { FLOAT_BOTTOM, FLOAT_SIDE, FLOAT_SIZE, TOP_ROW } from '../layout/floating';
 import { useKeyboardVisible } from '../layout/useKeyboardVisible';
@@ -215,11 +215,7 @@ export function SessionTopBar({ sessionId, views, onSegment, chatTab, tabs, open
       />
       <ControlStrip
         more={<StripButton testID="terminal-more" ios="ellipsis" android="more_horiz" label="More" onPress={() => setMenuOpen(true)} />}
-        group={sessionViews(thumbs).map(view => (
-          <StripButton key={view.key} testID={`session-thumb-${view.key}`} ios={view.on ? filled(view.ios) : view.ios} android={view.android}
-            label={view.badge ? `${view.label}, ${view.counts}` : view.label} tint={view.on ? colors.accentText : undefined} on={view.on} dot={view.dot}
-            badge={view.badge ? badgeText(view.badge) : undefined} onPress={view.onPress} />
-        ))}
+        group={sessionViews(thumbs).map(view => <StripThumb key={view.key} testID={`session-thumb-${view.key}`} thumb={view} />)}
       >
         <StripBack testID="terminal-back" label={back} onPress={goBack} />
       </ControlStrip>

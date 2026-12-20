@@ -132,7 +132,7 @@ function ApprovalBody({ notifyId }: { notifyId: string }) {
   if (item && shared.data) {
     body = (
       <ApprovalPage key={item.id} item={item} shared={shared.data} walk={walk} beside={false}
-        rail={{ part, onPart: next => go(state => showPart(state, notifyId, next)) }}
+        rail part={part} onPart={next => go(state => showPart(state, notifyId, next))}
         onStep={next => go(state => openApproval(state, next.id))} onLeave={() => go(back)} leaveTitle="Back to the chat" onRefresh={() => shared.refetch()} />
     );
   } else if (shared.data) {

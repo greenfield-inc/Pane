@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { notifyAnswerCommand, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
@@ -50,16 +50,20 @@ type Part = ApprovalPart;
  * One approval: what it needs, then its questions one at a time, the files attached to it, its
  * Explainer and what happened to it. Picks and words are the draft its Session's card also shows.
  * It stays where it is when it is answered, here or elsewhere, until the person goes on.
- * Mount it with a `key` of the item, so each one starts on its questions.
+ * Mount it with a `key` of the item, so each one starts on its first question.
  */
-export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave, leaveTitle, onRefresh }: {
+export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart, rail = false, opens, onStep, onLeave, leaveTitle, onRefresh }: {
   item: NotifyItem;
   shared: NotifySharedState;
   walk: ApprovalWalk;
   /** The asking Pane's tabs show beside it (a tablet). */
   beside: boolean;
-  /** The unfolded Duo's thumb buttons pick the part, in place of the toggle under the heading. */
-  rail?: { part: Part; onPart: (part: Part) => void };
+  part: Part;
+  onPart: (part: Part) => void;
+  /** The Duo's thumb buttons pick the part, in place of the toggle under the heading. */
+  rail?: boolean;
+  /** Opens a part as the toggle does, for buttons outside the page: a reply box left open closes. */
+  opens?: Ref<(part: Part) => void>;
   onStep: (stop: ApprovalStop) => void;
   onLeave: () => void;
   /** The footer once nothing is left. */
@@ -70,9 +74,6 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
   const { profile } = useDaemon();
   const now = useClock();
   const reply = useApprovalReply(item);
-  const [ownPart, setOwnPart] = useState<Part>('questions');
-  const part = rail?.part ?? ownPart;
-  const setPart = rail?.onPart ?? setOwnPart;
   // Opened from the floating button, it shows the question its recording started on.
   const recordingAt = useRecordingQuestion(reply.card);
   const [questionAt, setQuestionAt] = useState(recordingAt ?? 0);
@@ -88,7 +89,8 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
   // Its trash's Close with a message: the close's composer, then Close with message, in place of the answer's.
   const closing = useClosing(item, 'page');
   // The Explainer has no footer: the close's message is written on Questions.
-  if (closing && part === 'explainer') setPart('questions');
+  const leavesExplainer = closing && part === 'explainer';
+  useEffect(() => { if (leavesExplainer) setPart('questions'); }, [leavesExplainer, setPart]);
   // As on the Session's tab: an open question's words stay in the reply box, held.
   useRetitled(typing?.item, () => {
     showToast({ message: 'This question changed. Anything you typed is kept here.' });
@@ -122,6 +124,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
     if (!live) typing?.done();
     setPart(next);
   };
+  useImperativeHandle(opens, () => open);
   // Open reply, under Files or Explainer, on a file opened from them, or the floating button with the question it started on.
   useReplyOpening(reply.card, (box, opensAt) => {
     setPart('questions');
@@ -172,7 +175,7 @@ export function ApprovalPage({ item, shared, walk, beside, rail, onStep, onLeave
 
   // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
   const reading = steps && isWithAgent(item) && !names.some(question => question.answered);
-  // The unfolded Duo's is a thumb button.
+  // The Duo's is a thumb button.
   const close = rail ? null : <CornerClose />;
   let footer: ReactNode = null;
   if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;

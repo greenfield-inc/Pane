@@ -1,6 +1,9 @@
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import type { NotifyItem } from '@shared/types/notify';
+
 import { approvalParts, type ApprovalPart } from '@/features/approvals/approvalRules';
+import { StripButton } from '@/features/layout/ControlStrip';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { STRIP_TOP_INNER } from '@/features/layout/statusColumn';
 import { useTheme, withAlpha } from '@/theme';
@@ -11,7 +14,7 @@ import { duoLeave, useDuo, useSessionThumbs, type SessionThumbs } from './duoSto
 import { THUMB, THUMB_BOTTOM, THUMB_CAPSULE } from './duoLayout';
 
 type Glyph = { ios: Parameters<typeof Icon>[0]['ios']; android: Parameters<typeof Icon>[0]['android'] };
-interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; /** An agent is at work there. */ dot?: boolean; /** What VoiceOver adds for the badge. */ counts?: string; onPress: () => void }
+export interface Thumb extends Glyph { key: string; label: string; on: boolean; badge?: number; /** An agent is at work there. */ dot?: boolean; /** What VoiceOver adds for the badge. */ counts?: string; onPress: () => void }
 
 /**
  * A Session's views as thumb buttons, the same on the unfolded Duo's rail and the folded Duo's
@@ -34,6 +37,24 @@ const PART_ICONS: Record<ApprovalPart, Glyph> = {
   explainer: { ios: 'text.book.closed', android: 'menu_book' },
   activity: { ios: 'clock.arrow.circlepath', android: 'history' },
 };
+
+/** An approval's parts as thumb buttons, the same on the unfolded Duo's rail and the folded Duo's strip. */
+export function approvalViews(item: NotifyItem, current: ApprovalPart, select: (part: ApprovalPart) => void): Thumb[] {
+  return approvalParts(item).map(part => ({
+    key: part.id, label: part.title, ...PART_ICONS[part.id], on: part.id === current, badge: part.count, counts: `${part.count} ${part.counts}`,
+    onPress: () => select(part.id),
+  }));
+}
+
+/** A thumb button as the folded Duo's strip draws it. */
+export function StripThumb({ thumb, testID }: { thumb: Thumb; testID: string }) {
+  const { colors } = useTheme();
+  return (
+    <StripButton testID={testID} ios={thumb.on ? filled(thumb.ios) : thumb.ios} android={thumb.android}
+      label={thumb.badge ? `${thumb.label}, ${thumb.counts}` : thumb.label} tint={thumb.on ? colors.accentText : undefined} on={thumb.on} dot={thumb.dot}
+      badge={thumb.badge ? badgeText(thumb.badge) : undefined} onPress={thumb.onPress} />
+  );
+}
 
 /** A badge's count as it fits on a button. */
 export const badgeText = (count: number) => (count > 99 ? '99+' : String(count));
@@ -63,10 +84,7 @@ export function ThumbRail({ inset }: { inset: number }) {
     // With one of its files open, Files is the part it came from.
     const current = duo.item?.kind === 'ref' && !duo.pair ? 'files' : duo.part;
     bottom = [
-      ...(item ? approvalParts(item) : []).map(part => ({
-        key: part.id, label: part.title, ...PART_ICONS[part.id], on: part.id === current, badge: part.count, counts: `${part.count} ${part.counts}`,
-        onPress: set(state => showPart(state, approvalId, part.id)),
-      })),
+      ...(item ? approvalViews(item, current, part => go(state => showPart(state, approvalId, part))) : []),
       { key: 'back', ...BACK[backTarget(duo)], on: false, onPress: set(back) },
     ];
   } else if (session && !duo.full) {
@@ -139,7 +157,7 @@ function Capsule({ thumbs, style, maxHeight }: { thumbs: readonly Thumb[]; style
 }
 
 /** The selected view's symbol is the filled one (HIG, Tab bars). */
-export function filled(ios: Glyph['ios']): Glyph['ios'] {
+function filled(ios: Glyph['ios']): Glyph['ios'] {
   return ({ 'bubble.left': 'bubble.left.fill', folder: 'folder.fill', tray: 'tray.fill', 'questionmark.bubble': 'questionmark.bubble.fill', 'text.book.closed': 'text.book.closed.fill' } as Partial<Record<string, Glyph['ios']>>)[ios] ?? ios;
 }
 
