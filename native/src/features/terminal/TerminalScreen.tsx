@@ -384,7 +384,8 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     return () => back.remove();
   }, [backShrinks, setExpanded]);
   const terminalActive = focusedPanel !== null && tabView(focusedPanel) === 'terminal' && !pausedMarkOf(focusedPanel);
-  const pageActive = focusedPanel !== null && tabView(focusedPanel) === 'browser';
+  // A page in either column of a split counts: the first drag on it lands before it takes the focus.
+  const pageActive = (twoColumns ? [panel, right] : [focusedPanel]).some(tab => tab && tabView(tab) === 'browser');
   const chatId = focusedPanel !== null && tabView(focusedPanel) === 'chat' ? focusedPanel.id : undefined;
   const onCopyReply = chatId ? () => void copyLastReply(chatTabViewerFor(profile.id, chatId, client)) : undefined;
   const title = session ? session.session.name || 'Untitled' : pane.data?.name ?? '';
