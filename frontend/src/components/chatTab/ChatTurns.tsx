@@ -308,7 +308,7 @@ function UserMessage({ turn, actions }: { turn: ChatTurn; actions: ChatTurnActio
   return <div className="chat-user-row" title={messageTime(turn.startedAt)?.full}>
     <div className="chat-user" data-pane-part="chat-message" data-anchor-id={turn.user.id}><UserParts message={turn.user} actions={actions} /></div>
     {userMarkdown(turn) && <div className="chat-message-actions"><ChatCopyButton label="Copy message" text={() => userMarkdown(turn)} /></div>}
-    <TriggerLine text={fromTrigger?.(text)} />
+    <TriggerLine text={fromTrigger?.(text, turn.startedAt)} />
   </div>;
 }
 

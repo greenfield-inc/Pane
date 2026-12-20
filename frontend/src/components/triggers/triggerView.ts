@@ -99,20 +99,31 @@ export function compactText(trigger: SessionTrigger, session: Pick<Orchestration
   return trigger.compactMessage && agentCompactsWithMessage(session.agent) ? `Compacts the conversation first: “${trigger.compactMessage}”` : 'Compacts the conversation first';
 }
 
-/** The line under each chat message a trigger sent: "Trigger, scheduled by you on Wednesday", or "Trigger weekly-notes". */
-function triggerLines(sent: readonly SessionTriggerSent[] | undefined): ((text: string) => string | undefined) | undefined {
+/** How far a chat turn's start may be from when its trigger sent it: the agent may have been busy. */
+const SENT_MATCH_MS = 30 * 60_000;
+
+/**
+ * The line under each chat message a trigger sent: "Trigger, scheduled by you on Wednesday", or "Trigger weekly-notes".
+ * A message matches a note with its text sent nearest its turn's start, so the same text typed or sent another time keeps its own.
+ */
+export function triggerLines(sent: readonly SessionTriggerSent[] | undefined): TriggerLineOf | undefined {
   if (!sent?.length) return undefined;
-  const byText = new Map(sent.map(note => [note.text.trim(), note]));
-  return text => {
-    const note = byText.get(text.trim());
+  return (text, startedAt) => {
+    const started = Date.parse(startedAt ?? '');
+    const candidates = sent.filter(note => note.text.trim() === text.trim());
+    const note = Number.isFinite(started)
+      ? candidates.map(item => ({ item, gap: Math.abs(started - Date.parse(item.at)) })).filter(({ gap }) => gap <= SENT_MATCH_MS).sort((first, second) => first.gap - second.gap)[0]?.item
+      : candidates.at(-1);
     if (!note) return undefined;
     if (note.name) return `Trigger ${note.name}`;
     return `Trigger, scheduled by ${note.setBy === 'agent' ? note.agent ?? 'the agent' : 'you'} ${sessionWhenPast(Date.parse(note.setAt), Date.now())}`;
   };
 }
 
+type TriggerLineOf = (text: string, startedAt?: string) => string | undefined;
+
 /** triggerLines, kept the same while the notes are, so a Session's other changes don't redraw its chat. */
-export function useTriggerLines(sent: readonly SessionTriggerSent[] | undefined): ((text: string) => string | undefined) | undefined {
+export function useTriggerLines(sent: readonly SessionTriggerSent[] | undefined): TriggerLineOf | undefined {
   const key = JSON.stringify(sent ?? []);
   // oxlint-disable-next-line react/exhaustive-deps -- `key` is `sent`'s content.
   return useMemo(() => triggerLines(sent), [key]);
