@@ -2478,6 +2478,11 @@ Version: 57.0.1
 Author: 650 Industries, Inc.
 Homepage: https://github.com/expo/expo/tree/main/packages/expo-image-loader
 
+Package: expo-image-manipulator
+Version: 57.0.23
+Author: 650 Industries, Inc.
+Homepage: https://docs.expo.dev/versions/latest/sdk/imagemanipulator/
+
 Package: expo-image-picker
 Version: 57.0.20
 Author: 650 Industries, Inc.
@@ -33595,7 +33600,7 @@ SOFTWARE.
 ================================================================================
 
 Package: Pane
-Version: 2.4.288
+Version: 2.4.289
 Author: Dcouple Inc
 License: AGPL-3.0
 

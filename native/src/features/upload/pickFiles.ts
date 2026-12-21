@@ -1,4 +1,5 @@
 import { File } from 'expo-file-system';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
 import type { UploadFile } from '@shared/chunkedUpload';
@@ -23,19 +24,50 @@ export async function pickFiles(source: AttachSource): Promise<PickedFile[]> {
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) throw new Error('Allow camera access in Settings to take a photo.');
   }
-  const options: ImagePicker.ImagePickerOptions = {
-    mediaTypes: ['images', 'videos'],
+  const result = source === 'camera'
+    ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+    : await ImagePicker.launchImageLibraryAsync(libraryOptions(['images', 'videos']));
+  if (result.canceled) return [];
+  return (await readablePhotos(result.assets)).map(assetFile);
+}
+
+/** The photo library picker as both pickers open it: several at once, each as stored. */
+export function libraryOptions(mediaTypes: ImagePicker.MediaType[]): ImagePicker.ImagePickerOptions {
+  return {
+    mediaTypes,
     quality: 1,
     allowsMultipleSelection: true,
     selectionLimit: 0,
-    // Agents read JPEG, not HEIC: ask iOS for the compatible version of each photo.
-    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+    // The stored file. 'Compatible' makes iOS re-encode an iPhone's HEVC video to H.264
+    // before the picker returns, which takes minutes with nothing on screen.
+    // Photos it would have made JPEG go through readablePhotos instead.
+    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
+    // A video kept only in iCloud is downloaded rather than failing the pick.
+    shouldDownloadFromNetwork: true,
   };
-  const result = source === 'camera'
-    ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
-    : await ImagePicker.launchImageLibraryAsync(options);
-  if (result.canceled) return [];
-  return result.assets.map(assetFile);
+}
+
+// Image formats agents and the chat read as they are.
+const READABLE_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']);
+
+/**
+ * The picked assets, with each photo stored in a format agents can't read (HEIC, ProRAW, TIFF)
+ * as a JPEG. One at a time: a full-size photo takes about 50 MB to decode.
+ */
+export async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Promise<ImagePicker.ImagePickerAsset[]> {
+  const readable: ImagePicker.ImagePickerAsset[] = [];
+  for (const asset of assets) {
+    const mimeType = asset.mimeType?.toLowerCase();
+    if (asset.type === 'video' || !mimeType?.startsWith('image/') || READABLE_IMAGE_TYPES.has(mimeType)) {
+      readable.push(asset);
+      continue;
+    }
+    const rendered = await ImageManipulator.manipulate(asset.uri).renderAsync();
+    const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
+    const fileName = asset.fileName ? `${asset.fileName.replace(/\.[^.]*$/u, '')}.jpg` : undefined;
+    readable.push({ ...asset, uri: saved.uri, width: saved.width, height: saved.height, mimeType: 'image/jpeg', fileName, fileSize: undefined });
+  }
+  return readable;
 }
 
 /** A photo or video from the library or camera, ready to upload. */
