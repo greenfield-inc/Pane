@@ -918,7 +918,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (nextRecord.move && nextRecord.move.state !== 'moved' && input.archived !== undefined) {
         throw new PaneError('ERR_SESSION_MOVING', `Session ${current.name} is ${nextRecord.move.state === 'arriving' ? `arriving from ${nextRecord.move.machine}` : `moving to ${nextRecord.move.machine}`}, so it can't be archived or restored now.`, 'Wait for the move to finish.');
       }
-      const claimed = input.name !== undefined ? this.claimName(data, nextRecord.name, current.id) : { data, renamed: [] };
+      const unchanged: OrchestrationSessionRecord[] = [];
+      const claimed = input.name !== undefined ? this.claimName(data, nextRecord.name, current.id) : { data, renamed: unchanged };
       this.assertAgentSupported(nextRecord.agent, nextRecord.runtime);
       if (nextRecord.archived === true && nextRecord.agent !== current.agent) {
         throw new Error(`Session ${current.name} is archived; restore it before changing its agent`);
@@ -3033,7 +3034,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    * Names stay unique (D-764): a name an active Session (other than `ownerId`) holds refuses, and an
    * archived Session holding it is renamed “<Name> (archived Dec 21)”, then “… 2”, so the name is free.
    */
-  private claimName(data: OrchestrationSessionStoreData, name: string, ownerId?: string): { data: OrchestrationSessionStoreData; renamed: OrchestrationSessionRecord[] } {
+  private claimName(data: OrchestrationSessionStoreData, name: string, ownerId?: string) {
     const holders = data.sessions.filter(session => session.id !== ownerId && normalizeSessionName(session.name) === normalizeSessionName(name));
     if (holders.some(session => session.archived !== true)) throw new Error(`A Session named ${name} already exists`);
     const taken = new Set([name, ...data.sessions.map(session => session.name)].map(normalizeSessionName));
