@@ -659,7 +659,7 @@ function QuestionCard({
       placeholder={placeholder}
       onSend={sendReply}
       canSend={reply.canSend && !item.unreachable}
-      sendTip={item.unreachable ? unreachableText(item) : reply.canSend ? 'Send reply · Enter' : 'Send reply'}
+      sendTip={item.unreachable ? unreachableText(item) : reply.partial ? `${reply.partial} · Enter` : reply.canSend ? 'Send reply · Enter' : 'Send reply'}
       enterSends
       boxRef={replyField}
       onFieldFocusRequest={onFieldFocusRequest}
@@ -673,7 +673,7 @@ function QuestionCard({
       onClick={() => sendReply()}
       className="h-[30px] rounded-[10px] bg-interactive px-3 text-[12.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50"
     >
-      Send
+      {reply.partial ?? 'Send'}
     </button>
   );
 

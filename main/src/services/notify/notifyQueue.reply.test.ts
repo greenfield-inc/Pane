@@ -86,9 +86,26 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await expect(call).resolves.toEqual({ answer: 'Not yet · Gate each lower PR', answers: ['Not yet', 'Gate each lower PR'] });
   });
 
-  it('refuses picks that leave a question out', () => {
+  it('takes picks that leave a question out, each one left marked not answered', async () => {
+    const queue = queueWith();
+    const call = queue.ask({ question: q20, source: orchestrator, id: 'q20' });
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['', 'One train'] } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(call).resolves.toEqual({ answer: 'Not answered · One train', answers: ['Not answered', 'One train'] });
+    expect(item(queue, 'q20')).toMatchObject({ state: 'answered', answerSummary: 'Not answered · One train' });
+  });
+
+  it('types the partial answer into the asking tab', async () => {
     const queue = restoredQ20();
-    expect(() => queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on'] } })).toThrow(/each of the 2 questions/);
+    queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Yes, turn it on'] } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['orch', 'answer: Q-20 → Yes, turn it on · Not answered (by you)']]);
+  });
+
+  it('refuses picks with nothing picked, or a pick that is not a choice', () => {
+    const queue = restoredQ20();
+    expect(() => queue.run({ type: 'answer', id: 'q20', answer: { picks: ['', ''] } })).toThrow(/at least one of the 2 questions/);
+    expect(() => queue.run({ type: 'answer', id: 'q20', answer: { picks: ['Maybe', 'One train'] } })).toThrow(/at least one of the 2 questions/);
   });
 
   describe('typed words for each question, from a phone before D-653', () => {

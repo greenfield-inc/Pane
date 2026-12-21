@@ -114,22 +114,25 @@ export function answersInPlace(item: NotifyItem): boolean {
   return item.ui === 'options' || item.ui === 'ask' || (item.ui === 'approve' && !item.lease);
 }
 
-/** "2 of 3 answered" until every question is, then what Send does. It waits for `copying`, the files still on their way. */
+/**
+ * What Send does: "0 of 3 answered" until one question of several is, then "Send 1 of 3 answers" until
+ * every one is. It waits for `copying`, the files still on their way.
+ */
 export function sendLabel(questions: readonly Pick<PlacedQuestion, 'answered' | 'byReply'>[], copying: readonly string[] = []): { title: string; ready: boolean } {
   if (copying.length) return { title: `Waiting for ${copying.length === 1 ? copying[0] : `${copying.length} files`}`, ready: false };
   const answered = questions.filter(question => question.answered).length;
-  const ready = answered === questions.length && questions.length > 0;
-  if (!ready && questions.length > 1) return { title: `${answered} of ${questions.length} answered`, ready };
+  const ready = answered > 0;
+  if (questions.length > 1 && answered < questions.length) return { title: ready ? `Send ${answered} of ${questions.length} answers` : `${answered} of ${questions.length} answered`, ready };
   // Questions answered only by words typed elsewhere aren't answers of their own.
   const own = questions.filter(question => !question.byReply).length;
   if (questions.length > 1 && own === 0) return { title: 'Send reply', ready };
   return { title: own > 1 ? `Send ${own} answers` : 'Send answer', ready };
 }
 
-/** The first question still open, and what a tap on an unfinished Send reads out. Null once every question is answered. */
+/** The first question still open, and what a tap on Send with nothing to send reads out. Null once any question is answered. */
 export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuestion[]): { at: number; message: string } | null {
   const left = questions.find(question => !question.answered);
-  if (!left) return null;
+  if (!left || questions.some(question => question.answered)) return null;
   const name = asksSeveral(item) ? questionsOf(item)[left.at].title : item.title;
   return { at: left.at, message: `${LEFT_LINE}: ${name}` };
 }

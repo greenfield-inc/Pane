@@ -1,4 +1,4 @@
-import { canSendReply, notedAnswer, pickedAnswer, standingPicks, withPick, type ApprovalDraft, type ReplyBoxName } from '../../../../shared/approvalReply';
+import { canSendReply, notedAnswer, partialSendLabel, pickedAnswer, standingPicks, withPick, type ApprovalDraft, type ReplyBoxName } from '../../../../shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '../../../../shared/types/notify';
 import { approvalDraft, clearSentDraft, setApprovalDraft, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { useDictationStore } from '../../stores/dictationStore';
@@ -15,6 +15,8 @@ export interface ApprovalReply {
   pick: (at: number, label: string) => void;
   /** Send has something to send, or will once this card's dictated words are in. */
   canSend: boolean;
+  /** "Send 2 of 3 answers" while picks leave some questions unanswered; null otherwise. */
+  partial: string | null;
   /**
    * Send, on a card one of whose boxes is taking dictation: the recording ends and the card's Send is
    * pressed again once the words are in. False when none is, so the caller sends now.
@@ -40,6 +42,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     pick: (at, label) => {
       setApprovalDraft(card, withPick(item, approvalDraft(card), at, label));
     },
+    partial: override ? null : partialSendLabel(item, picks, draft.text),
     canSend: dictating || (override ? notedAnswer(item, picks, draft.text) !== null : canSendReply(item, picks, draft.text)),
     finishDictation: () => {
       const { finishAndSend, ...dictation } = useDictationStore.getState();

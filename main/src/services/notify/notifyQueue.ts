@@ -34,7 +34,7 @@ import type { AppConfig } from '../../types/config';
 import { PaneError } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/autopilotDecision';
-import { answerLine, askerRef, closedLine, idTag, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
+import { answerLine, askerRef, closedLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { datedLinks, withOrigins } from './linkOrigin';
@@ -2817,7 +2817,14 @@ function toResult(item: NotifyItem, given: NotifyAnswer): NotifyResult {
     if (questions.length > 0 && answer.picks.length === questions.length && answer.picks.every((pick, index) => questions[index].choices.some(choice => choice.label === pick))) {
       return questions.length > 1 ? { answer: answer.picks.join(' · '), answers: answer.picks } : { answer: answer.picks[0] };
     }
-    throw new Error(questions.length > 1 ? `Pick one option for each of the ${questions.length} questions, or type a reply.` : `That answer doesn't fit this ${item.ui} question.`);
+    // Several questions, some left unpicked: the asker reads each of those as not answered, and can ask again.
+    const picks = questions.map((_, index) => answer.picks[index] ?? '');
+    const fits = (pick: string, index: number) => !pick || questions[index].choices.some(choice => choice.label === pick);
+    if (questions.length > 1 && answer.picks.length <= questions.length && picks.some(Boolean) && picks.every(fits)) {
+      const answers = picks.map(pick => pick || NOT_ANSWERED);
+      return { answer: answers.join(' · '), answers };
+    }
+    throw new Error(questions.length > 1 ? `Pick one of its options on at least one of the ${questions.length} questions, or type a reply.` : `That answer doesn't fit this ${item.ui} question.`);
   }
   const note = 'note' in answer && answer.note?.trim() ? answer.note.trim() : undefined;
   if (item.ui === 'approve' && 'approved' in answer) return note ? { approved: answer.approved, note } : { approved: answer.approved };
