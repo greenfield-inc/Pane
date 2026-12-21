@@ -302,7 +302,13 @@ let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSear
 let focusQ = DispatchQueue(label: "pane-screen-focus", qos: .utility)
 var focusedText: Bool?
 
+/// Chromium and Electron apps (Chrome, VS Code, Slack) build their Accessibility tree only once a client asks for it.
+var askedPids = Set<pid_t>()
+
 func focusIsText() -> Bool {
+  if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, askedPids.insert(pid).inserted {
+    AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, kCFBooleanTrue)
+  }
   let system = AXUIElementCreateSystemWide()
   // An app that hangs answers nothing; don't wait the default six seconds for it.
   AXUIElementSetMessagingTimeout(system, 0.25)
