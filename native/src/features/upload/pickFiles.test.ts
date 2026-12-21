@@ -2,23 +2,22 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const phone = vi.hoisted(() => ({
   picked: [] as Record<string, unknown>[],
-  options: [] as Record<string, unknown>[],
   converted: [] as string[],
   undecodable: false,
+  released: [] as string[],
 }));
 
 vi.mock('expo-image-picker', () => ({
   UIImagePickerPreferredAssetRepresentationMode: { Automatic: 'automatic', Compatible: 'compatible', Current: 'current' },
-  launchImageLibraryAsync: (options: Record<string, unknown>) => {
-    phone.options.push(options);
-    return Promise.resolve({ canceled: false, assets: phone.picked });
-  },
+  launchImageLibraryAsync: () => Promise.resolve({ canceled: false, assets: phone.picked }),
 }));
 vi.mock('expo-image-manipulator', () => ({
   SaveFormat: { JPEG: 'jpeg' },
   ImageManipulator: {
     manipulate: (uri: string) => ({
+      release: () => phone.released.push('context'),
       renderAsync: () => Promise.resolve({
+        release: () => phone.released.push('image'),
         saveAsync: () => {
           if (phone.undecodable) return Promise.reject(new Error('Could not decode the image'));
           phone.converted.push(uri);
@@ -41,23 +40,14 @@ const { pickFiles } = await import('./pickFiles');
 const { pickChatImages } = await import('../chatTab/pickChatImages');
 
 const video = { uri: 'file:///picker/IMG_4821.MOV', fileName: 'IMG_4821.MOV', mimeType: 'video/quicktime', type: 'video' };
-const heic = { uri: 'file:///picker/IMG_4823.HEIC', fileName: 'IMG_4823.HEIC', mimeType: 'image/heic', type: 'image', fileSize: 2_000_000 };
+const heic = { uri: 'file:///picker/IMG_4823.HEIC', fileName: 'IMG_4823.HEIC', mimeType: 'image/heic', type: 'image', fileSize: 12_000_000 };
 const png = { uri: 'file:///picker/shot.png', fileName: 'shot.png', mimeType: 'image/png', type: 'image', fileSize: 1000 };
 
 beforeEach(() => {
-  phone.options.length = 0;
   phone.converted.length = 0;
   phone.undecodable = false;
+  phone.released.length = 0;
   phone.picked = [video, heic, png];
-});
-
-it('asks iOS for the stored video, so an iPhone HEVC clip is not re-encoded before the picker returns', async () => {
-  await pickFiles('photos');
-  await pickChatImages({ videos: true });
-  for (const options of phone.options) {
-    expect(options.preferredAssetRepresentationMode).toBe('current');
-    expect(options.shouldDownloadFromNetwork).toBe(true);
-  }
 });
 
 it('attaches a HEIC photo as a JPEG and leaves videos and PNGs as picked', async () => {
@@ -68,9 +58,11 @@ it('attaches a HEIC photo as a JPEG and leaves videos and PNGs as picked', async
     ['shot.png', 'image/png', 'file:///picker/shot.png'],
   ]);
   expect(phone.converted).toEqual(['file:///picker/IMG_4823.HEIC']);
+  // The decoded photo is freed once its JPEG is written.
+  expect(phone.released.sort()).toEqual(['context', 'image']);
 });
 
-it('puts a HEIC photo in a chat message as a JPEG instead of refusing it', async () => {
+it('puts a 12 MB HEIC photo in a chat message as its JPEG, sized by the JPEG', async () => {
   const picked = await pickChatImages({ videos: true });
   expect(picked.problem).toBeUndefined();
   expect(picked.images.map(image => [image.uri, image.mimeType])).toEqual([

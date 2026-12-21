@@ -1,9 +1,11 @@
 import { File } from 'expo-file-system';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { ImageManipulator, type ImageRef, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
 import type { UploadFile } from '@shared/chunkedUpload';
 import { bytesToBase64 } from '@shared/utils/base64';
+
+import { CHAT_IMAGE_TYPES } from '../chatTab/chatComposer';
 
 export type AttachSource = 'photos' | 'camera' | 'files';
 
@@ -42,13 +44,11 @@ export function libraryOptions(mediaTypes: ImagePicker.MediaType[]): ImagePicker
     // before the picker returns, which takes minutes with nothing on screen.
     // Photos it would have made JPEG go through readablePhotos instead.
     preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
-    // A video kept only in iCloud is downloaded rather than failing the pick.
-    shouldDownloadFromNetwork: true,
   };
 }
 
 // Image formats agents and the chat read as they are.
-const READABLE_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']);
+const READABLE_IMAGE_TYPES = new Set<string>(CHAT_IMAGE_TYPES);
 
 /**
  * The picked assets, with each photo stored in a format agents can't read (HEIC, ProRAW, TIFF)
@@ -62,14 +62,20 @@ export async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Pr
       readable.push(asset);
       continue;
     }
+    const context = ImageManipulator.manipulate(asset.uri);
+    let rendered: ImageRef | undefined;
     try {
-      const rendered = await ImageManipulator.manipulate(asset.uri).renderAsync();
+      rendered = await context.renderAsync();
       const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
       const fileName = asset.fileName ? `${asset.fileName.replace(/\.[^.]*$/u, '')}.jpg` : undefined;
       readable.push({ ...asset, uri: saved.uri, width: saved.width, height: saved.height, mimeType: 'image/jpeg', fileName, fileSize: undefined });
     } catch {
       // One photo that won't decode still leaves the rest of the pick: it goes as picked.
       readable.push(asset);
+    } finally {
+      // Free the decoded bitmap now rather than whenever Hermes collects it.
+      rendered?.release();
+      context.release();
     }
   }
   return readable;
