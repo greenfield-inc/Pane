@@ -32,7 +32,7 @@ const SESSION_IDS_DRAG_MIME = 'application/x-pane-session-ids';
  * Mark a drag as carrying a Session. Call from the drag source's onDragStart. With `selectedIds`
  * (the row's selection, two or more), the drag carries all of them; tiling still takes only the row.
  */
-export function startSessionDrag(dataTransfer: DataTransfer, sessionId: string, selectedIds: readonly string[] = []): void {
+export function startSessionDrag(dataTransfer: Pick<DataTransfer, 'setData' | 'effectAllowed'>, sessionId: string, selectedIds: readonly string[] = []): void {
   dataTransfer.setData(SESSION_DRAG_MIME, sessionId);
   // Plain text keeps the drag legible to anything outside the app.
   dataTransfer.setData('text/plain', sessionId);
@@ -42,13 +42,13 @@ export function startSessionDrag(dataTransfer: DataTransfer, sessionId: string, 
 }
 
 /** The Session a drop is carrying, or null. Only readable in a drop handler. */
-export function readDraggedSessionId(dataTransfer: DataTransfer): string | null {
+export function readDraggedSessionId(dataTransfer: Pick<DataTransfer, 'getData'>): string | null {
   const value = dataTransfer.getData(SESSION_DRAG_MIME).trim();
   return value.length > 0 ? value : null;
 }
 
 /** Every Session a drop is carrying: the selection dragged together, else the one Session, else none. */
-export function readDraggedSessionIds(dataTransfer: DataTransfer): string[] {
+export function readDraggedSessionIds(dataTransfer: Pick<DataTransfer, 'getData'>): string[] {
   const several = dataTransfer.getData(SESSION_IDS_DRAG_MIME).split('\n').filter(id => id.length > 0);
   if (several.length > 0) return several;
   const one = readDraggedSessionId(dataTransfer);

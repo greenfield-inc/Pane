@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { readDraggedSessionId, readDraggedSessionIds, startSessionDrag } from './sessionDrag';
 
 /** Enough of DataTransfer for a drag that starts and drops. */
-function fakeDataTransfer(): DataTransfer {
+function fakeDataTransfer(): Pick<DataTransfer, 'setData' | 'getData' | 'effectAllowed'> {
   const data = new Map<string, string>();
   return {
-    setData: (type: string, value: string) => { data.set(type, value); },
-    getData: (type: string) => data.get(type) ?? '',
-    get types() { return [...data.keys()]; },
+    setData: (type, value) => { data.set(type, value); },
+    getData: type => data.get(type) ?? '',
     effectAllowed: 'none',
-  } as unknown as DataTransfer;
+  };
 }
 
 describe('Session drag payload', () => {
