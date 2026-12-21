@@ -10,7 +10,7 @@ import { activate, dragSideways, drawn, drawTouchable, finger, slippedTap, tap, 
 const phone = vi.hoisted(() => ({ did: [] as string[], commands: [] as object[], empty: false }));
 
 vi.mock('react-native', async () => ({
-  ActivityIndicator: () => null, Linking: {}, Platform: { OS: 'ios' }, ScrollView: 'RCTView', TextInput: () => null, View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
+  ActivityIndicator: () => null, Keyboard: { dismiss: () => undefined }, Linking: {}, Platform: { OS: 'ios' }, ScrollView: 'RCTView', TextInput: () => null, View: 'RCTView', Pressable: (await import('@/testing/touch')).Pressable,
   StyleSheet: { create: <T>(styles: T) => styles, absoluteFill: {}, hairlineWidth: 1 },
 }));
 // A plan that scrolls sideways: it holds the touch, and says when something takes it.
@@ -60,14 +60,12 @@ vi.mock('./hooks', () => {
   const useCommand = () => ({ isPending: false, isError: false, mutate: sent, mutateAsync: sent });
   return { useNotifyCommand: useCommand, useMachineNotifyCommand: useCommand, useNotifyShared: () => ({}) };
 });
-// The chat box's Send is the library's own button; here it is the phone's Pressable, which that draws too.
 vi.mock('@assistant-ui/react-native', async () => {
   const react = await import('react');
-  const { Pressable } = await import('@/testing/touch');
   const View = ({ children }: { children?: ReactNode }) => react.createElement('RCTView', null, children);
   return {
     AttachmentPrimitive: {},
-    ComposerPrimitive: { Root: View, Input: () => null, AddAttachment: () => null, Send: ({ testID, disabled }: { testID: string; disabled: boolean }) => react.createElement(Pressable, { testID, disabled, onPress: () => void phone.did.push('send') }) },
+    ComposerPrimitive: { Root: View, Input: () => null, AddAttachment: () => null },
     useAuiState: (read: (state: object) => unknown) => read({ composer: { isEmpty: phone.empty, text: '', attachments: [] } }),
   };
 });
@@ -101,7 +99,7 @@ const box = ({ working = false, phase = 'idle' }: { working?: boolean; phase?: '
   };
   return createElement(ChatTabComposer, {
     agent: 'Claude', placeholder: '', disabled: false, pending: false, working, canStop: true, canAttach: true, canConfigure: true, marks: [], voice,
-    onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveImage: () => undefined, onSettings: () => undefined, onSubmit: () => undefined, onSetupVoice: () => undefined,
+    onDraft: () => undefined, onCaret: () => undefined, onAttach: () => undefined, onRemoveImage: () => undefined, onSettings: () => undefined, onSubmit: () => void phone.did.push('send'), onSetupVoice: () => undefined,
     onStop: () => void phone.did.push('stop'), onVoiceOptions: () => void phone.did.push('voice options'),
   });
 };

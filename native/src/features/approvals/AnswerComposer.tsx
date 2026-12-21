@@ -8,6 +8,7 @@ import { dictationPreview } from '@shared/voice/dictationMic';
 
 import { useDaemon } from '@/daemon';
 import { useAutocorrectInputProps } from '@/features/composer/autocorrectPreference';
+import { composerInputStyle } from '@/features/composer/composerInput';
 import { isDemoProfile } from '@/features/demo/demoHost';
 import { DUO_MOTION } from '@/features/duo/duoLayout';
 import { useDuo } from '@/features/duo/duoStore';
@@ -19,7 +20,7 @@ import { DictationKeys } from '@/features/voice/DictationKeys';
 import { DictationMic, RecordingTime } from '@/features/voice/DictationMic';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '@/features/voice/DictationSheets';
 import { VoiceMessage } from '@/features/voice/VoiceMessage';
-import { scaleType, useTheme, withAlpha } from '@/theme';
+import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { CLOSE_BOX, targetLabel, type AnswerTarget } from './answerInPlace';
@@ -110,7 +111,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
         editable={!dictating}
         multiline
         autoFocus={!target.byVoice}
-        style={[scaleType(styles.input, theme.uiScale), { color: dictating ? chat.mutedForeground : chat.foreground }]}
+        style={[...composerInputStyle(theme.uiScale, text === '' && !dictating), { color: dictating ? chat.mutedForeground : chat.foreground }]}
       />
       <View style={styles.actions}>
         {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View> : item.source.paneId ? (
@@ -146,7 +147,6 @@ const styles = StyleSheet.create({
   chip: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', maxWidth: '100%', minHeight: 30, borderRadius: 15, paddingLeft: 12 },
   chipText: { flexShrink: 1, fontWeight: '600' },
   chipClose: { width: 34, minHeight: 30, alignItems: 'center', justifyContent: 'center' },
-  input: { minHeight: 52, maxHeight: 160, paddingHorizontal: 10, paddingVertical: 4, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },

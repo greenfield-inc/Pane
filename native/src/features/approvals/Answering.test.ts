@@ -6,8 +6,19 @@ import { miniReact } from '@/testing/miniReact';
 
 vi.mock('react', async () => (await import('@/testing/miniReact')).miniReact.hooks);
 vi.mock('@/features/hosts/useConnectionPresence', () => ({ useConnectionPresence: () => ({ live: true }) }));
+const keyboard = vi.hoisted(() => ({ dismissed: 0 }));
+vi.mock('react-native', () => ({ Keyboard: { dismiss: () => { keyboard.dismissed += 1; } } }));
 
-const { useRetitled } = await import('./Answering');
+const { AnsweringProvider, useRetitled } = await import('./Answering');
+
+it('puts the keyboard away in the same tap that closes the answer box, not when one opens', () => {
+  // SAFETY: the provider draws its context with the state's setter as a prop.
+  const answering = (miniReact.render(miniReact.create(), () => AnsweringProvider({ children: null })) as { props: { value: { setTarget: (target: object | null) => void } } }).props.value;
+  answering.setTarget({ itemId: 'q-1', at: 0, box: 'reply' });
+  expect(keyboard.dismissed).toBe(0);
+  answering.setTarget(null);
+  expect(keyboard.dismissed).toBe(1);
+});
 
 it('ends the typing when the open question being answered is reworded, not when another is opened', () => {
   const box = miniReact.create();
