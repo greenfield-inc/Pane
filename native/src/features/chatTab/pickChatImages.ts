@@ -1,7 +1,7 @@
 import { File } from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 
-import { assetFile, type PickedFile } from '../upload/pickFiles';
+import { assetFile, libraryOptions, readablePhotos, type PickedFile } from '../upload/pickFiles';
 import { chatImageProblem, type ChatDraftImage } from './chatComposer';
 
 /** Images picked for a chat message, plus why any picked image was left out. */
@@ -17,19 +17,12 @@ export interface PickedChatImages {
  * Resolves to nothing when the person cancels.
  */
 export async function pickChatImages({ videos = false }: { videos?: boolean } = {}): Promise<PickedChatImages> {
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: videos ? ['images', 'videos'] : ['images'],
-    quality: 1,
-    allowsMultipleSelection: true,
-    selectionLimit: 0,
-    // Agents read JPEG, not HEIC: ask iOS for the compatible version of each photo.
-    preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-  });
+  const result = await ImagePicker.launchImageLibraryAsync(libraryOptions(videos ? ['images', 'videos'] : ['images']));
   if (result.canceled) return { images: [] };
   const images: ChatDraftImage[] = [];
   const picked: PickedFile[] = [];
   let problem: string | undefined;
-  for (const [index, asset] of result.assets.entries()) {
+  for (const [index, asset] of (await readablePhotos(result.assets)).entries()) {
     if (asset.type === 'video') {
       picked.push(assetFile(asset));
       continue;
