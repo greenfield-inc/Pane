@@ -536,14 +536,16 @@ export class OrchestrationSessionManager extends EventEmitter {
       const arriving: OrchestrationSessionRecord = clone(record);
       arriving.archived = false;
       delete arriving.archivedAt;
-      const sessions = existing ? data.sessions.map(session => session.id === record.id ? arriving : session) : [...data.sessions, arriving];
-      this.store.write({ ...data, sessions });
+      const claimed = this.claimName(data, record.name, record.id);
+      const sessions = existing ? claimed.data.sessions.map(session => session.id === record.id ? arriving : session) : [...claimed.data.sessions, arriving];
+      this.store.write({ ...claimed.data, sessions });
       if (existing) {
         // The old archived copy's owner Pane comes back with the arriving one.
         const owner = databaseService.getSession(arriving.internalSessionId);
         if (owner?.archived) databaseService.restoreSession(arriving.internalSessionId);
       }
       this.createInternalSession(arriving);
+      for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
       this.emitChanged(arriving, 'created');
       return clone(arriving);
     });
@@ -675,9 +677,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       } else if (input.wslDistribution) throw new Error('A native Session cannot specify a WSL distribution');
       const data = this.store.read();
       const name = input.name.trim();
-      if (data.sessions.some(session => normalizeSessionName(session.name) === normalizeSessionName(name))) {
-        throw new Error(`A Session named ${name} already exists`);
-      }
+      const claimed = this.claimName(data, name);
       const sourcePanel = sourcePanelId ? panelManager.getPanel(sourcePanelId) : undefined;
       const sourcePane = sourcePanel ? this.sessionManager.getSession(sourcePanel.sessionId) : undefined;
       // SAFETY: Terminal panel launch metadata is persisted as TerminalPanelState.
@@ -804,9 +804,9 @@ export class OrchestrationSessionManager extends EventEmitter {
         }
       }
       const next: OrchestrationSessionStoreData = {
-        ...data,
+        ...claimed.data,
         selectedSessionId: record.id,
-        sessions: [...data.sessions, record],
+        sessions: [...claimed.data.sessions, record],
       };
       try {
         if (sourcePanel) {
@@ -830,6 +830,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         this.createInternalSession(record);
         const panel = await this.ensurePanelForAgent(record, terminal(record.agent));
         const view = await this.viewFromRecord(record, panel);
+        for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
         this.emitChanged(record, 'created');
         return view;
       } catch (error) {
@@ -843,6 +844,7 @@ export class OrchestrationSessionManager extends EventEmitter {
           this.store.write(data);
           throw error;
         }
+        for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
         this.emitChanged(record, 'created');
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(`Session “${record.name}” was saved but could not be opened: ${detail}. Reopen it from the Sessions list.`, { cause: error });
@@ -916,9 +918,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (nextRecord.move && nextRecord.move.state !== 'moved' && input.archived !== undefined) {
         throw new PaneError('ERR_SESSION_MOVING', `Session ${current.name} is ${nextRecord.move.state === 'arriving' ? `arriving from ${nextRecord.move.machine}` : `moving to ${nextRecord.move.machine}`}, so it can't be archived or restored now.`, 'Wait for the move to finish.');
       }
-      if (input.name !== undefined && data.sessions.some(session => session.id !== current.id && normalizeSessionName(session.name) === normalizeSessionName(nextRecord.name))) {
-        throw new Error(`A Session named ${nextRecord.name} already exists`);
-      }
+      const claimed = input.name !== undefined ? this.claimName(data, nextRecord.name, current.id) : { data, renamed: [] };
       this.assertAgentSupported(nextRecord.agent, nextRecord.runtime);
       if (nextRecord.archived === true && nextRecord.agent !== current.agent) {
         throw new Error(`Session ${current.name} is archived; restore it before changing its agent`);
@@ -942,7 +942,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (nextRecord.archived !== true) delete nextRecord.archivedAt;
       // Archiving pauses the Session's triggers, and restoring it leaves them paused.
       if (current.archived !== true && nextRecord.archived === true && nextRecord.triggers) nextRecord.triggers = nextRecord.triggers.map(pausedTrigger);
-      const replaced = replaceSession(data, nextRecord);
+      const replaced = replaceSession(claimed.data, nextRecord);
       const isArchiving = current.archived !== true && nextRecord.archived === true;
       const selectedSessionId = isArchiving && data.selectedSessionId === current.id
         ? orderedSessions(replaced).find(session => session.id !== current.id && session.archived !== true)?.id
@@ -954,6 +954,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.store.write(nextData);
       // An archive or restore can come with a report, whose change kind does not re-read the members.
       if ((current.archived === true) !== (nextRecord.archived === true)) this.liveActivity.invalidateMembers();
+      for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
       this.emitChanged(nextRecord, input.report ? 'report' : 'updated', selectedSessionId !== data.selectedSessionId);
       // Every way of archiving (the app, a phone, the CLI, another machine) passes here.
       if (isArchiving) this.emit('archived', nextRecord.id);
@@ -3026,6 +3027,29 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   private trimActivity(record: OrchestrationSessionRecord): void {
     record.activity = record.activity.slice(-resolveSessionRetention(this.configManager.getConfig().retention).sessionActivity);
+  }
+
+  /**
+   * Names stay unique (D-764): a name an active Session (other than `ownerId`) holds refuses, and an
+   * archived Session holding it is renamed “<Name> (archived Dec 21)”, then “… 2”, so the name is free.
+   */
+  private claimName(data: OrchestrationSessionStoreData, name: string, ownerId?: string): { data: OrchestrationSessionStoreData; renamed: OrchestrationSessionRecord[] } {
+    const holders = data.sessions.filter(session => session.id !== ownerId && normalizeSessionName(session.name) === normalizeSessionName(name));
+    if (holders.some(session => session.archived !== true)) throw new Error(`A Session named ${name} already exists`);
+    const taken = new Set([name, ...data.sessions.map(session => session.name)].map(normalizeSessionName));
+    const renamed = holders.map(holder => {
+      const at = new Date(holder.archivedAt ?? holder.updatedAt);
+      const base = `${holder.name} (archived ${at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`;
+      let next = base;
+      for (let count = 2; taken.has(normalizeSessionName(next)); count++) next = `${base} ${count}`;
+      taken.add(normalizeSessionName(next));
+      const now = new Date().toISOString();
+      const record = { ...holder, name: next, revision: holder.revision + 1, updatedAt: now, activity: [...holder.activity, this.activity('updated', `Renamed to “${next}” so a new Session could be named “${name}”.`, 'system')] };
+      delete record.nameIsDefault;
+      this.trimActivity(record);
+      return record;
+    });
+    return { data: renamed.reduce(replaceSession, data), renamed };
   }
 
   /** `paneIds` names the Panes an associate or detach added or removed; the workspace journal records them. */
