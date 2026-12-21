@@ -1244,7 +1244,12 @@ the agent says so in the chat. `runpane sessions get` shows `snooze`,
 
 Session Groups is experimental and off until you turn on **Settings ›
 Advanced › Experimental › Session Groups**. Phones paired to the computer
-follow its switch (a Pane without the switch counts as off). Turning it off
+follow its switch (a Pane without the switch counts as off). The switch
+follows you to your other computers in Pane, as the other Experimental
+switches do except Autopilot, Use this Mac from your phone and Attention
+inbox: the latest change wins, and a Pane too old for it keeps its own. Dragging
+another computer's Session onto a tile while that computer has Session Groups
+off is refused and says so, with nothing changed. Turning it off
 hides the tiles, the group pages and drag onto a group, and keeps every group
 and the Sessions in it; turning it back on shows them again. While it is off,
 `runpane groups` still works, and a grouped Session's agent still reads its

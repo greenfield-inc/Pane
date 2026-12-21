@@ -23,7 +23,7 @@ import { PaneError } from '../../../shared/paneError';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
-import { restampCardsOn, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { restampCardsOn, restampExperimentalSwitches, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
 import {
   boundary,
   decodeBoundary,
@@ -768,6 +768,9 @@ export class ConfigManager extends EventEmitter {
     }
     if (!('machineHealthNotificationsChangedAt' in rawUpdates)) {
       next.machineHealthNotificationsChangedAt = restampHealthNotifications(current, next) ?? next.machineHealthNotificationsChangedAt;
+    }
+    if (!('experimentalSwitchesChangedAt' in rawUpdates)) {
+      next.experimentalSwitchesChangedAt = restampExperimentalSwitches(current, next) ?? next.experimentalSwitchesChangedAt;
     }
     this.validateAppearanceUpdate(updates);
     if (!this.applyKeyboardShortcutOverrides(next.keyboardShortcutOverrides, next)) {

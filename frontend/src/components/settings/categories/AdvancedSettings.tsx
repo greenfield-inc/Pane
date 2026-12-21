@@ -169,7 +169,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental">
+      <SettingsSection title="Experimental" description="Turning a switch here on or off does the same on your other computers in Pane, except Autopilot, Use this Mac from your phone and Attention inbox, which stay as set on each computer.">
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -225,7 +225,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           <SettingRow
             settingId="remote-screen"
             label="Use this Mac from your phone (experimental)"
-            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use."
+            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to your phone."
             saveState={persistence.saveStates['remote-screen']}
           >
             <ImmediateToggle

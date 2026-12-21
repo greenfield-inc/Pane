@@ -461,6 +461,25 @@ describe('MachineConnections', () => {
     expect(machines.answeredWithin('nowhere', 30_000)).toBeNull();
   });
 
+  it('refuses to move a Session into a group on a machine with Session Groups off, saying so instead of "not connected"', async () => {
+    const { machines, client, connect } = setup(['build-box']);
+    connect('build-box');
+    const enabled = { success: true, data: false };
+    client('build-box').invoke.mockImplementation(async channel => (channel === 'session-groups:enabled' ? enabled : { success: true }));
+    const move = () => machines.run('build-box', { type: 'group-session', sessionId: 's-1', groupId: 'g-1' });
+
+    await expect(move()).rejects.toMatchObject({
+      code: 'ERR_SESSION_GROUPS_OFF_THERE',
+      message: 'Session Groups is off on build-box. Nothing was changed.',
+      next: expect.stringContaining('Turn on Session Groups on build-box'),
+    });
+    expect(client('build-box').invoke.mock.calls.map(call => call[0])).toEqual(['session-groups:enabled']);
+
+    enabled.data = true;
+    await move();
+    expect(client('build-box').invoke).toHaveBeenLastCalledWith('session-groups:assign', [{ sessionIds: ['s-1'], group: 'g-1' }]);
+  });
+
   it('refuses a write to an offline machine before sending it', async () => {
     const { machines, client } = setup(['build-box']);
     client('build-box').options.onConnectionStateChange?.('reconnecting');
