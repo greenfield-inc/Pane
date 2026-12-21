@@ -62,10 +62,15 @@ export async function readablePhotos(assets: ImagePicker.ImagePickerAsset[]): Pr
       readable.push(asset);
       continue;
     }
-    const rendered = await ImageManipulator.manipulate(asset.uri).renderAsync();
-    const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
-    const fileName = asset.fileName ? `${asset.fileName.replace(/\.[^.]*$/u, '')}.jpg` : undefined;
-    readable.push({ ...asset, uri: saved.uri, width: saved.width, height: saved.height, mimeType: 'image/jpeg', fileName, fileSize: undefined });
+    try {
+      const rendered = await ImageManipulator.manipulate(asset.uri).renderAsync();
+      const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.8 });
+      const fileName = asset.fileName ? `${asset.fileName.replace(/\.[^.]*$/u, '')}.jpg` : undefined;
+      readable.push({ ...asset, uri: saved.uri, width: saved.width, height: saved.height, mimeType: 'image/jpeg', fileName, fileSize: undefined });
+    } catch {
+      // One photo that won't decode still leaves the rest of the pick: it goes as picked.
+      readable.push(asset);
+    }
   }
   return readable;
 }

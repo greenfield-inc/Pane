@@ -4,6 +4,7 @@ const phone = vi.hoisted(() => ({
   picked: [] as Record<string, unknown>[],
   options: [] as Record<string, unknown>[],
   converted: [] as string[],
+  undecodable: false,
 }));
 
 vi.mock('expo-image-picker', () => ({
@@ -19,6 +20,7 @@ vi.mock('expo-image-manipulator', () => ({
     manipulate: (uri: string) => ({
       renderAsync: () => Promise.resolve({
         saveAsync: () => {
+          if (phone.undecodable) return Promise.reject(new Error('Could not decode the image'));
           phone.converted.push(uri);
           return Promise.resolve({ uri: 'file:///cache/converted.jpg', width: 4032, height: 3024 });
         },
@@ -45,6 +47,7 @@ const png = { uri: 'file:///picker/shot.png', fileName: 'shot.png', mimeType: 'i
 beforeEach(() => {
   phone.options.length = 0;
   phone.converted.length = 0;
+  phone.undecodable = false;
   phone.picked = [video, heic, png];
 });
 
@@ -75,4 +78,14 @@ it('puts a HEIC photo in a chat message as a JPEG instead of refusing it', async
     ['file:///picker/shot.png', 'image/png'],
   ]);
   expect(picked.videos?.map(file => file.name)).toEqual(['IMG_4821.MOV']);
+});
+
+it('sends a photo that will not convert as picked, keeping the rest of the pick', async () => {
+  phone.undecodable = true;
+  const files = await pickFiles('photos');
+  expect(files.map(file => [file.name, file.mimeType])).toEqual([
+    ['IMG_4821.MOV', 'video/quicktime'],
+    ['IMG_4823.HEIC', 'image/heic'],
+    ['shot.png', 'image/png'],
+  ]);
 });
