@@ -12,6 +12,7 @@ import { streamingFetch } from '@/daemon/createClient';
 import { directBase } from '@/daemon/direct/directRoute';
 import { sameNetworkBase } from '@/daemon/direct/sameNetwork';
 import { useDaemon } from '@/daemon';
+import { useKeyboardEnd } from '@/features/layout/useKeyboardEnd';
 import { DictationSheets, useDictationSheets } from '@/features/voice/DictationSheets';
 import { useVoiceDictation } from '@/features/voice/useVoiceDictation';
 import { VoiceAudio } from '@/features/voice/VoiceAudio';
@@ -20,6 +21,7 @@ import { Button, Glass, Icon, pressedOpacity, Text } from '@/ui';
 import { showToast } from '@/ui/toast';
 import { WebView } from '@/ui/WebView';
 
+import type { Modifier } from './screenKeys';
 import type { PageCommand, PageEvent } from './screenPage';
 import { screenHtml } from './screenHtml.generated';
 import {
@@ -29,6 +31,18 @@ import {
 import { useRemoteScreen } from './screenStore';
 
 const MINI_WIDTH = 184;
+const KEY_ROW_HEIGHT = 48;
+const KEY_ROW: Array<{ label: string; code: string; name: string } | { label: string; modifier: Modifier; name: string }> = [
+  { label: 'esc', code: 'Escape', name: 'Escape' },
+  { label: 'tab', code: 'Tab', name: 'Tab' },
+  { label: '⌘', modifier: 'MetaLeft', name: 'Command' },
+  { label: '⌥', modifier: 'AltLeft', name: 'Option' },
+  { label: '⌃', modifier: 'ControlLeft', name: 'Control' },
+  { label: '←', code: 'ArrowLeft', name: 'Left arrow' },
+  { label: '↑', code: 'ArrowUp', name: 'Up arrow' },
+  { label: '↓', code: 'ArrowDown', name: 'Down arrow' },
+  { label: '→', code: 'ArrowRight', name: 'Right arrow' },
+];
 const set = useRemoteScreen.setState;
 
 /**
@@ -46,6 +60,10 @@ export function RemoteScreenLayer() {
   const loaded = useRef(false);
   const lostAt = useRef<number | null>(null);
   const [menu, setMenu] = useState(false);
+  // The typing box in the page has focus (so the phone's keyboard is up, or a paired one types there), and the row's held modifiers.
+  const [typing, setTyping] = useState(false);
+  const [sticky, setSticky] = useState<Modifier[]>([]);
+  const keyboard = useKeyboardEnd();
   const name = profile.label;
   const full = open && mode === 'full';
 
@@ -121,6 +139,8 @@ export function RemoteScreenLayer() {
     }
     const state = useRemoteScreen.getState();
     if (message.t === 'zoom') set({ zoom: message.level });
+    else if (message.t === 'typing') setTyping(message.on);
+    else if (message.t === 'sticky') setSticky(message.modifiers);
     else if (message.t === 'closed') {
       if (state.phase === 'live') {
         lostAt.current = Date.now();
@@ -181,6 +201,12 @@ export function RemoteScreenLayer() {
     : mode === 'mini' ? [styles.mini, { top: insets.top + 8, right: insets.right + 12, width: MINI_WIDTH, height: miniHeight, borderColor: theme.colors.border }]
       : StyleSheet.absoluteFill;
   const showPicture = open && phase !== 'opening' && phase !== 'setup';
+  // The key row rides on the phone's own keyboard; a paired keyboard brings up none, and needs no row.
+  const keyRow = full && showPicture && typing && keyboard > 0;
+  const covered = keyRow ? keyboard + KEY_ROW_HEIGHT : 0;
+  useEffect(() => {
+    if (loaded.current) command({ t: 'covered', bottom: covered });
+  }, [covered]);
 
   return (
     <>
@@ -209,7 +235,7 @@ export function RemoteScreenLayer() {
             bounces={false}
             overScrollMode="never"
             hideKeyboardAccessoryView
-            keyboardDisplayRequiresUserAction
+            keyboardDisplayRequiresUserAction={false}
             allowsLinkPreview={false}
             textInteractionEnabled={false}
             setBuiltInZoomControls={false}
@@ -246,6 +272,13 @@ export function RemoteScreenLayer() {
                         : <Icon ios="ellipsis" android="more_horiz" size={18} />}
                   </Glass>
                 </Pressable>
+                <Pressable testID="screen-keyboard" accessibilityRole="button" accessibilityLabel={typing ? 'Hide the keyboard' : 'Show the keyboard'}
+                  onPress={() => command({ t: 'keyboard', on: !typing })}
+                  style={({ pressed }) => ({ opacity: pressedOpacity(pressed) * (typing ? 1 : 0.7) })}>
+                  <Glass style={styles.faint}>
+                    <Icon ios={typing ? 'keyboard.chevron.compact.down' : 'keyboard'} android={typing ? 'keyboard_hide' : 'keyboard'} size={18} />
+                  </Glass>
+                </Pressable>
                 {listening ? (
                   <Glass style={styles.speaking} testID="screen-speaking">
                     <Icon ios="waveform" android="graphic_eq" size={16} />
@@ -254,6 +287,20 @@ export function RemoteScreenLayer() {
                   </Glass>
                 ) : null}
               </View>
+            </View>
+          ) : null}
+          {keyRow ? (
+            <View testID="screen-key-row" style={[styles.keyRow, { bottom: keyboard, paddingLeft: insets.left + 8, paddingRight: insets.right + 8, backgroundColor: theme.colors.surface, borderColor: theme.colors.border }]}>
+              {KEY_ROW.map(item => {
+                const on = 'modifier' in item && sticky.includes(item.modifier);
+                return (
+                  <Pressable key={item.label} testID={`screen-key-${item.name.toLowerCase().replaceAll(' ', '-')}`} accessibilityRole="button" accessibilityLabel={item.name} accessibilityState={{ selected: on }}
+                    onPress={() => command('modifier' in item ? { t: 'sticky', modifier: item.modifier } : { t: 'press', code: item.code })}
+                    style={({ pressed }) => [styles.key, { backgroundColor: on ? theme.colors.accent : theme.colors.surfaceRaised, opacity: pressedOpacity(pressed) }]}>
+                    <Text variant="callout" style={on ? { color: theme.colors.onAccent } : null}>{item.label}</Text>
+                  </Pressable>
+                );
+              })}
             </View>
           ) : null}
           {full && phase === 'lost' ? (
@@ -329,6 +376,8 @@ const styles = StyleSheet.create({
   miniClose: { position: 'absolute', left: 6, top: 6 },
   miniCloseGlass: { width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   corner: { position: 'absolute', gap: 10 },
+  keyRow: { position: 'absolute', left: 0, right: 0, height: KEY_ROW_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 6, borderTopWidth: StyleSheet.hairlineWidth },
+  key: { flex: 1, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   buttonRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   faint: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   zoomLabel: { fontWeight: '600' },

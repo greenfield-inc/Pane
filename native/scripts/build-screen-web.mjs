@@ -28,12 +28,14 @@ const html = `<!doctype html>
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; -webkit-user-select: none; user-select: none; touch-action: none; outline: none; }
 #screen { position: absolute; left: 0; top: 0; transform-origin: 0 0; image-rendering: auto; }
+#typing { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; font-size: 16px; caret-color: transparent; -webkit-user-select: text; user-select: text; }
 #readout { position: absolute; right: 8px; top: 8px; padding: 3px 7px; border-radius: 6px; background: rgba(0,0,0,0.55); color: #fff; font: 12px ui-monospace, Menlo, monospace; pointer-events: none; }
 </style>
 </head>
 <body tabindex="-1">
 <canvas id="screen"></canvas>
 <div id="readout" hidden></div>
+<textarea id="typing" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the computer"></textarea>
 <script>${script.replaceAll('</script', '<\\/script')}</script>
 </body>
 </html>

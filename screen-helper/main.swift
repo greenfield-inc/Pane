@@ -4,7 +4,7 @@
 //
 // stdin: one JSON command per line (`start`, `ack`, `ping`, `set`, `mouse`, `scroll`, `key`, `text`).
 // stdout: frames of [type u8][length u32 LE][payload]. Type 1 is a JSON line, type 2 a picture
-// (shared/types/remoteScreen.ts has its header).
+// (shared/types/remoteScreen.ts has its header). A `focus` line says whether a text field has focus.
 //
 // `pane-screen check` prints both switches as JSON. `pane-screen request-screen` asks macOS for
 // Screen Recording once, so Pane is listed in System Settings.
@@ -296,6 +296,35 @@ func type(_ text: String) {
   }
 }
 
+// MARK: Focus: whether the focused element takes text, so the phone can bring its keyboard up
+
+let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+let focusQ = DispatchQueue(label: "pane-screen-focus", qos: .utility)
+var focusedText: Bool?
+
+func focusIsText() -> Bool {
+  let system = AXUIElementCreateSystemWide()
+  // An app that hangs answers nothing; don't wait the default six seconds for it.
+  AXUIElementSetMessagingTimeout(system, 0.25)
+  var focused: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+        let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
+  var role: CFTypeRef?
+  AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXRoleAttribute as CFString, &role)
+  return textRoles.contains(role as? String ?? "")
+}
+
+/// Reads the focus four times a second on its own queue, so a slow app never holds up the pointer, and says when it changes.
+let focusTimer: DispatchSourceTimer = {
+  let t = DispatchSource.makeTimerSource(queue: focusQ)
+  t.schedule(deadline: .now() + 0.25, repeating: 0.25)
+  t.setEventHandler {
+    let text = focusIsText()
+    if text != focusedText { focusedText = text; emitJSON(["t": "focus", "text": text]) }
+  }
+  return t
+}()
+
 // MARK: Commands from Pane
 
 let viewer = Viewer()
@@ -349,5 +378,6 @@ NSApp.setActivationPolicy(.prohibited)
 NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { _ in
   end(lidClosed() ? "lid" : "sleep")
 }
+focusTimer.resume()
 Thread.detachNewThread(readCommands)
 NSApp.run()

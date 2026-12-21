@@ -21,6 +21,7 @@ const bounds = boundary.object({ x: boundary.number, y: boundary.number, w: boun
 export const screenHelperLineSchema = boundary.union(
   boundary.object({ t: boundary.literal('hello'), width: boundary.number, height: boundary.number, bounds }),
   boundary.object({ t: boundary.literal('pong'), c: boundary.number, s: boundary.number }),
+  boundary.object({ t: boundary.literal('focus'), text: boundary.boolean }),
   boundary.object({
     t: boundary.literal('ended'),
     reason: boundary.enumeration('stopped', 'replaced', 'sleep', 'lid', 'failed'),
@@ -207,6 +208,8 @@ class ScreenViewer {
       this.say({ t: 'hello', width: line.width, height: line.height });
     } else if (line.t === 'pong') {
       this.say({ t: 'pong', c: line.c, s: line.s });
+    } else if (line.t === 'focus') {
+      this.say({ t: 'focus', text: line.text });
     } else {
       this.end(line.reason, line.message);
     }

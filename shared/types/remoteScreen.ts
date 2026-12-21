@@ -28,10 +28,14 @@ export type RemoteScreenEndReason = 'stopped' | 'replaced' | 'sleep' | 'lid' | '
 /** Lower sharpness is half the width and height. */
 export type RemoteScreenSharpness = 'full' | 'half';
 
-/** JSON lines the computer sends. `hello` comes first, then `status` whenever setup changes. */
+/**
+ * JSON lines the computer sends. `hello` comes first, then `status` whenever setup changes, and `focus`
+ * whenever the Mac's focus moves into or out of a text field, so the phone can bring its keyboard up.
+ */
 export type RemoteScreenHostMessage =
   | { t: 'hello'; width: number; height: number }
   | { t: 'status'; permissions: RemoteScreenPermissions; away: boolean }
+  | { t: 'focus'; text: boolean }
   | { t: 'pong'; c: number; s: number }
   | { t: 'ended'; reason: RemoteScreenEndReason; message?: string };
 
