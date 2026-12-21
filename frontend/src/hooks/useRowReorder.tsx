@@ -96,7 +96,7 @@ export function useRowReorder(announce: (message: string) => void) {
           event.preventDefault();
           origin.current = null;
           setDrop(null);
-          move(list, from.key, event.dataTransfer.getData('text/plain') || label, dropOrder(list.keys, from.key, { targetId: key, edge: dropEdge(event) }));
+          move(list, from.key, event.dataTransfer.getData('text/plain') || label, dropOrder(list.keys, [from.key], { targetId: key, edge: dropEdge(event) }));
         },
       },
       onKeyDown: (event) => {
