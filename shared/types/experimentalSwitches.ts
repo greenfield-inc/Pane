@@ -20,7 +20,9 @@ export interface ExperimentalSwitchState {
 }
 
 /** A host's switches, by key. A host lists only the switches it knows, so one from before a switch never takes it. */
-export type ExperimentalSwitches = Partial<Record<string, ExperimentalSwitchState>>;
+export interface ExperimentalSwitches {
+  [id: string]: ExperimentalSwitchState | undefined;
+}
 
 /**
  * The later change wins. Equal times settle on on: only a value saved before sharing has no time, and
