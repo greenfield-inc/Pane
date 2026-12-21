@@ -1,6 +1,6 @@
 import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react-native';
 import { useState, type ReactNode, type RefObject } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextInput } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextInput } from 'react-native';
 
 import type { ComposerMark } from '@shared/composerMentions';
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -174,10 +174,11 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
             style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
             <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
           </Pressable>
-            : <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} android_ripple={rippleOnTop}
+            // Like a sent text message: the keyboard goes down in the same tap, and the box and the conversation with it.
+            : <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} onPress={() => { onSubmit(); Keyboard.dismiss(); }} android_ripple={rippleOnTop}
               style={({ pressed }) => [styles.target, { opacity: sendDisabled ? 0.5 : pressedOpacity(pressed) }]}>
               <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><SendGlyph queues={working} color={theme.chat.onPrimary} /></View>
-            </ComposerPrimitive.Send>}
+            </Pressable>}
       </RowTouch>
     </View>
   </ComposerPrimitive.Root>;

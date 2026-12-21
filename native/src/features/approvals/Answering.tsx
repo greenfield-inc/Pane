@@ -1,4 +1,5 @@
 import { createContext, use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { Keyboard } from 'react-native';
 
 import type { NotifyItem } from '@shared/types/notify';
 
@@ -30,7 +31,12 @@ const Context = createContext<Answering | null>(null);
  * another one it adds nothing: the Session's screen has one from before the Session is read.
  */
 export function AnsweringProvider({ children }: { children: ReactNode }) {
-  const [target, setTarget] = useState<AnswerTarget | null>(null);
+  const [target, setOpen] = useState<AnswerTarget | null>(null);
+  // The answer box goes when its words are used, sent or put aside, and the keyboard with it in the same tap.
+  const setTarget: Answering['setTarget'] = next => {
+    if (next === null) Keyboard.dismiss();
+    setOpen(next);
+  };
   const { live } = useConnectionPresence();
   const [wanted, setWanted] = useState<Wanted | null>(null);
   const bringIntoView = (itemId: string, at: number) => setWanted(current => ({ itemId, at, tap: (current?.tap ?? 0) + 1 }));

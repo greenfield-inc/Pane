@@ -1,5 +1,5 @@
 import { useState, type RefObject } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { boxText, type ReplyBoxName } from '@shared/approvalReply';
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -86,7 +86,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
           ? <DictationKeys testID={`${testID}-dictation`} onCancel={voice.cancel} onKeep={() => voice.finish()} />
           : <DictationMic testID={`${testID}-mic`} variant="chat" voice={voice} blocked={busy} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
         <Focusable enabled={sendable} onActivate={onSend}>
-          <Pressable testID={`${testID}-send`} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !sendable, busy }} disabled={!sendable} onPress={onSend}
+          <Pressable testID={`${testID}-send`} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !sendable, busy }} disabled={!sendable} onPress={() => { onSend(); Keyboard.dismiss(); }}
             android_ripple={{ color: colors.border, borderless: true, radius: 22, foreground: true }} style={({ pressed }) => [styles.target, { opacity: pressedOpacity(pressed) }]}>
             <View style={[styles.send, { backgroundColor: sendable ? colors.accent : colors.surfacePressed }]}>
               {busy ? <ActivityIndicator size="small" color={colors.textSecondary} /> : <Icon ios="arrow.up" android="arrow_upward" size={16} color={sendable ? colors.onAccent : colors.textMuted} />}
