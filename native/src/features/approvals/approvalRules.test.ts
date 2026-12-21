@@ -21,17 +21,28 @@ describe('questionStep', () => {
     expect(questionStep(asked(true, false, false), 0)).toEqual({ kind: 'go', to: 1, title: 'Next', ready: true });
   });
 
-  it('goes back from the last question to the first still open', () => {
-    expect(questionStep(asked(true, false, true), 2)).toEqual({ kind: 'go', to: 1, title: '2 of 3 answered', ready: false });
+  it('goes back from the last question to the first still open while none is answered', () => {
+    expect(questionStep(asked(false, false, false), 2)).toEqual({ kind: 'go', to: 0, title: '0 of 3 answered', ready: false });
   });
 
-  it('sends only when every question has an answer, from any of them', () => {
+  it('sends from the last question once any is answered, the rest not answered', () => {
+    expect(questionStep(asked(true, false, false), 2)).toEqual({ kind: 'send' });
+    expect(questionStep(asked(true, false, true), 1)).toEqual({ kind: 'go', to: 2, title: 'Next', ready: false });
+  });
+
+  it('sends from any question once every one has an answer', () => {
     expect(questionStep(asked(true, true, true), 0)).toEqual({ kind: 'send' });
     expect(questionStep(asked(false), 0)).toEqual({ kind: 'send' });
   });
 });
 
 describe('sentAnswers', () => {
+  it('shows a question sent without its answer as not answered', () => {
+    expect(sentAnswers(item({ choices: undefined, questions: three, answerSummary: 'Blue · Not answered · Not answered' }))).toEqual([
+      { question: 'Colors', answer: 'Blue' }, { question: 'Previews', answer: 'Not answered' }, { question: 'Names', answer: 'Not answered' },
+    ]);
+  });
+
   it('puts each answer with its question', () => {
     expect(sentAnswers(item({ choices: undefined, questions: three, answerSummary: 'Blue · "four" · Keep' }))).toEqual([
       { question: 'Colors', answer: 'Blue' }, { question: 'Previews', answer: '"four"' }, { question: 'Names', answer: 'Keep' },

@@ -33,6 +33,9 @@ export function answerLine(item: NotifyItem): string {
   return `answer: ${askerRef(item)} → ${item.answerSummary ?? ''}${idTag(item)} (by ${by})`;
 }
 
+/** What an asker reads for a question the person sent their answer without. */
+export const NOT_ANSWERED = 'Not answered';
+
 /** Picks in question order; one left unpicked reads "—", so each pick stays beside its own question. */
 export function picksText(picks: readonly string[]): string {
   return picks.map(pick => pick || '—').join(' · ');

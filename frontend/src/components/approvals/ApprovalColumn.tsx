@@ -554,13 +554,13 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
   const composing = !plain && !ended && waiting && !item.agentPrompt && !item.optionsOnly;
   const hasAnswer = reply.canSend || (attach.attachments.length > 0 && canSendReply(item, picks, replyWithAttachments(text, attach.attachments)));
   const sendDisabled = sending || attach.copying || !hasAnswer || !!item.unreachable;
-  const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
+  const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : reply.partial ?? 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
   // Without a reply box, the row below has a Send button of its own.
   const sendButton = (
     <Tooltip content={sendTip} side="top">
       <button type="button" disabled={sendDisabled} onClick={() => void send()}
         className="inline-flex h-8 shrink-0 items-center rounded-lg bg-interactive px-4 text-[13.5px] font-medium text-text-on-interactive hover:bg-interactive-hover disabled:opacity-50" data-testid="approval-send">
-        Send
+        {reply.partial ?? 'Send'}
       </button>
     </Tooltip>
   );
@@ -738,7 +738,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
             <div className="mt-2 flex items-center gap-3">
               <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
                 {item.agentPrompt ? 'A permission prompt takes one of its options.' : item.optionsOnly ? 'This question takes one of its options.'
-                  : questions.length > 0 ? <><Kbd size="xs">1</Kbd>–<Kbd size="xs">9</Kbd> picks · {sendKeys ? <Kbd size="xs">{formatKeyDisplay(sendKeys)}</Kbd> : 'Send'} sends</>
+                  : questions.length > 0 ? <><Kbd size="xs">1</Kbd>–<Kbd size="xs">9</Kbd> picks · {sendKeys ? <Kbd size="xs">{formatKeyDisplay(sendKeys)}</Kbd> : 'Send'} {reply.partial ? reply.partial.replace(/^Send/, 'sends') : 'sends'}</>
                     : 'Reply in your own words: an answer, or a question about it.'}
               </p>
               {!item.agentPrompt && (

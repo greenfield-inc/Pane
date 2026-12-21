@@ -111,15 +111,26 @@ export function notedAnswer(item: NotifyItem, picks: readonly string[], text = '
   return note ? { choice: pick, note } : { choice: pick };
 }
 
-/** The answer picks and the reply box make, or null while a question is unanswered and nothing is typed. Anything typed is a reply its asker reads. */
+/**
+ * The answer picks and the reply box make, or null while nothing is picked or typed. Some questions of
+ * several may stay unpicked: their asker reads them as not answered. Anything typed is a reply its asker reads.
+ */
 export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswer | null {
   if (item.agentPrompt || (item.optionsOnly && !item.questions?.length)) return notedAnswer(item, picks, text);
   const questions = questionsOf(item);
   const all = questions.map((_, at) => picks[at] ?? '');
   const typed = item.optionsOnly ? '' : text.trim();
   if (typed) return { picks: all, text: typed };
-  if (questions.length === 0 || !all.every(Boolean)) return null;
+  if (!all.some(Boolean)) return null;
   return { picks: all };
+}
+
+/** "Send 2 of 3 answers" while picks alone leave some of several questions unanswered; null otherwise. */
+export function partialSendLabel(item: NotifyItem, picks: readonly string[], text = ''): string | null {
+  const answer = pickedAnswer(item, picks, text);
+  if (!answer || !('picks' in answer) || answer.text) return null;
+  const answered = answer.picks.filter(Boolean).length;
+  return answered < answer.picks.length ? `Send ${answered} of ${answer.picks.length} answers` : null;
 }
 
 /** Whether Send has something to send now: picks and the reply box make an answer while the question waits. */

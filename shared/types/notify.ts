@@ -336,7 +336,8 @@ export interface NotifyCheckResult {
 export type NotifyResultBody =
   /**
    * `answers`: one per question, in order, when the approval asks several: the pick, the person's own
-   * words, or `<pick> — "<words>"`. `answer` joins them with " · ", with words of their own in quotes.
+   * words, `<pick> — "<words>"`, or "Not answered" for one the person sent their answer without.
+   * `answer` joins them with " · ", with words of their own in quotes.
    */
   | { answer: string; note?: string; answers?: string[] }
   /**

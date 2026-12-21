@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
-import { canSendReply, notedAnswer, parseStoredDraft, pickedAnswer, standingPicks, storedDraft, withBoxWords } from '../../../../shared/approvalReply';
+import { canSendReply, notedAnswer, parseStoredDraft, partialSendLabel, pickedAnswer, standingPicks, storedDraft, withBoxWords } from '../../../../shared/approvalReply';
 
 const card = (extra: Partial<NotifyItem>): NotifyItem => ({
   id: 'n-1', ui: 'options', state: 'waiting', createdAt: 0, title: 'Email the print shop?',
@@ -24,9 +24,13 @@ describe('a card never needs a pick (D-643)', () => {
     expect(pickedAnswer(card({ ui: 'approve', choices: undefined }), [], 'Not yet')).toEqual({ picks: [''], text: 'Not yet' });
   });
 
-  it('still needs every pick when nothing is typed', () => {
-    expect(canSendReply(several, ['Monday', ''], '')).toBe(false);
-    expect(canSendReply(several, ['Monday', 'Sales'], '')).toBe(true);
+  it('sends some picks without the rest, and says how many', () => {
+    expect(canSendReply(several, ['', ''], '')).toBe(false);
+    expect(pickedAnswer(several, ['Monday'], '')).toEqual({ picks: ['Monday', ''] });
+    expect(partialSendLabel(several, ['Monday'], '')).toBe('Send 1 of 2 answers');
+    expect(partialSendLabel(several, ['Monday', 'Sales'], '')).toBeNull();
+    expect(partialSendLabel(several, ['Monday'], 'Ask Sales')).toBeNull();
+    expect(partialSendLabel(card({}), ['Send it'], '')).toBeNull();
   });
 });
 

@@ -36,8 +36,8 @@ export type QuestionStep =
   | { kind: 'go'; to: number; title: string; ready: boolean };
 
 /**
- * Send once every question has an answer. Until then: Next, to the next question, or from the last
- * one the first still open.
+ * Send once every question has an answer, and on the last one once any has. Until then: Next, to the
+ * next question, or from the last one the first still open.
  */
 export function questionStep(questions: readonly { name: string; answered: boolean }[], at: number): QuestionStep {
   const answered = questions.filter(question => question.answered).length;
@@ -45,6 +45,7 @@ export function questionStep(questions: readonly { name: string; answered: boole
   const here = questions[at]?.answered === true;
   const next = questions[at + 1];
   if (next) return { kind: 'go', to: at + 1, title: 'Next', ready: here };
+  if (answered > 0) return { kind: 'send' };
   return { kind: 'go', to: questions.findIndex(question => !question.answered), title: `${answered} of ${questions.length} answered`, ready: false };
 }
 
