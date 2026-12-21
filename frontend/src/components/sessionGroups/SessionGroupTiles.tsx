@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { LayoutGrid, MoreHorizontal, Plus } from 'lucide-react';
 import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
-import { carriesMachineSession, carriesSession, readDraggedMachineSession, readDraggedSessionIds } from '../../utils/sessionDrag';
+import { carriesMachineSession, carriesSession, readDraggedMachineSessions, readDraggedSessionIds } from '../../utils/sessionDrag';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
-import { commandOnMachine } from '../../utils/machineRowActions';
 import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../../utils/cn';
 import { GroupIcon } from './GroupIcon';
 import { NewGroupDialog } from './NewGroupDialog';
 import { useGroupCounts } from './useGroupCounts';
+import { groupMachineSessions } from './groupMachineSessions';
 
 const GROUP_DRAG_MIME = 'application/x-pane-session-group';
 const ALL = 'all';
@@ -56,10 +56,13 @@ export function SessionGroupTiles() {
     }
     // Dropping on All takes the Sessions out of their group.
     const groupId = target === ALL ? null : target;
-    const onMachine = readDraggedMachineSession(event.dataTransfer);
+    const onMachines = readDraggedMachineSessions(event.dataTransfer);
+    if (onMachines.length > 0) {
+      void groupMachineSessions(onMachines, groupId).then(failure => { if (failure) setError(failure); });
+      return;
+    }
     const sessionIds = readDraggedSessionIds(event.dataTransfer);
-    const moved = onMachine ? commandOnMachine(onMachine.machineId, { type: 'group-session', sessionId: onMachine.sessionId, groupId }) : sessionIds.length > 0 ? assign(sessionIds, groupId) : null;
-    void moved?.catch(fail('The Session was not moved.'));
+    if (sessionIds.length > 0) void assign(sessionIds, groupId).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
   };
 
   const dropOn = (target: string) => ({

@@ -37,3 +37,24 @@ export function dropOrder(ids: readonly string[], movedIds: readonly string[], d
   const order = [...rest.slice(0, at), ...moved, ...rest.slice(at)];
   return order.every((id, index) => id === ids[index]) ? null : order;
 }
+
+/** Rows picked with Shift- or ⌘-click in one list, to drag together. `anchor` is the last row clicked. */
+export interface RowSelection<List extends string = string> {
+  list: List;
+  ids: string[];
+  anchor: string | null;
+}
+
+/**
+ * The selection after a click on `id` in `list`, whose rows are `ids`: Shift selects from the anchor,
+ * toggle (⌘, or Ctrl off a Mac) adds or takes out one, and a plain click clears it and becomes the anchor.
+ */
+export function clickSelection<List extends string>(current: RowSelection<List>, list: List, ids: readonly string[], id: string, keys: { shift: boolean; toggle: boolean }): RowSelection<List> {
+  const same = current.list === list;
+  if (keys.shift) {
+    const anchor = same ? current.anchor ?? id : id;
+    return { list, ids: rangeSelection(ids, anchor, id), anchor };
+  }
+  if (keys.toggle) return { list, ids: toggleSelection(same ? current.ids : [], id), anchor: id };
+  return { list, ids: [], anchor: id };
+}

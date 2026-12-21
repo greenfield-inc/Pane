@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readDraggedSessionId, readDraggedSessionIds, startSessionDrag } from './sessionDrag';
+import { readDraggedMachineSessions, readDraggedSessionId, readDraggedSessionIds, startMachineSessionDrag, startSessionDrag } from './sessionDrag';
 
 /** Enough of DataTransfer for a drag that starts and drops. */
 function fakeDataTransfer(): Pick<DataTransfer, 'setData' | 'getData' | 'effectAllowed'> {
@@ -23,5 +23,12 @@ describe('Session drag payload', () => {
     const transfer = fakeDataTransfer();
     startSessionDrag(transfer, 'b');
     expect(readDraggedSessionIds(transfer)).toEqual(['b']);
+  });
+
+  it('carries several Sessions of All machines with their machines and names', () => {
+    const transfer = fakeDataTransfer();
+    const sessions = [{ machineId: 'm1', sessionId: 's1', name: 'Garden shop' }, { machineId: 'm2', sessionId: 's2', name: 'Photo move' }];
+    startMachineSessionDrag(transfer, sessions);
+    expect(readDraggedMachineSessions(transfer)).toEqual(sessions);
   });
 });

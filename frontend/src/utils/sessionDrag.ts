@@ -41,6 +41,16 @@ export function startSessionDrag(dataTransfer: Pick<DataTransfer, 'setData' | 'e
   publish(sessionId);
 }
 
+/** The drag picture when several rows move together, such as "3 Sessions". */
+export function showDragCount(dataTransfer: DataTransfer, text: string): void {
+  const ghost = document.createElement('div');
+  ghost.textContent = text;
+  ghost.className = 'fixed left-0 top-[-1000px] rounded-md bg-surface-primary px-2 py-1 text-[13px] text-text-primary shadow ring-1 ring-border-primary';
+  document.body.appendChild(ghost);
+  dataTransfer.setDragImage(ghost, 12, 12);
+  setTimeout(() => ghost.remove(), 0);
+}
+
 /** The Session a drop is carrying, or null. Only readable in a drop handler. */
 export function readDraggedSessionId(dataTransfer: Pick<DataTransfer, 'getData'>): string | null {
   const value = dataTransfer.getData(SESSION_DRAG_MIME).trim();
@@ -89,15 +99,25 @@ export function useDraggedSessionId(): string | null {
  */
 const MACHINE_SESSION_DRAG_MIME = 'application/x-pane-machine-session';
 
-export function startMachineSessionDrag(dataTransfer: DataTransfer, machineId: string, sessionId: string): void {
-  dataTransfer.setData(MACHINE_SESSION_DRAG_MIME, `${machineId}\n${sessionId}`);
+/** A Session of All machines: where it is, and its name for saying it did not move. */
+export interface MachineSessionRef {
+  machineId: string;
+  sessionId: string;
+  name: string;
+}
+
+/** Marks a drag as carrying these Sessions of All machines, one per line. */
+export function startMachineSessionDrag(dataTransfer: Pick<DataTransfer, 'setData'>, sessions: readonly MachineSessionRef[]): void {
+  dataTransfer.setData(MACHINE_SESSION_DRAG_MIME, sessions.map(one => [one.machineId, one.sessionId, one.name].join('\t')).join('\n'));
 }
 
 export function carriesMachineSession(dataTransfer: DataTransfer): boolean {
   return dataTransfer.types.includes(MACHINE_SESSION_DRAG_MIME);
 }
 
-export function readDraggedMachineSession(dataTransfer: DataTransfer): { machineId: string; sessionId: string } | null {
-  const [machineId, sessionId] = dataTransfer.getData(MACHINE_SESSION_DRAG_MIME).split('\n');
-  return machineId && sessionId ? { machineId, sessionId } : null;
+export function readDraggedMachineSessions(dataTransfer: Pick<DataTransfer, 'getData'>): MachineSessionRef[] {
+  return dataTransfer.getData(MACHINE_SESSION_DRAG_MIME).split('\n').flatMap(line => {
+    const [machineId, sessionId, ...name] = line.split('\t');
+    return machineId && sessionId ? [{ machineId, sessionId, name: name.join('\t') }] : [];
+  });
 }

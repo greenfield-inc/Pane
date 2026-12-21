@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropOrder, rangeSelection, stepOrder, toggleSelection } from './sessionReorder';
+import { clickSelection, dropOrder, rangeSelection, stepOrder, toggleSelection, type RowSelection } from './sessionReorder';
 
 describe('dropOrder', () => {
   it('puts the dragged Session before the row it is dropped on', () => {
@@ -56,6 +56,31 @@ describe('toggleSelection', () => {
   it('adds a Session, and takes it out again', () => {
     expect(toggleSelection(['a'], 'c')).toEqual(['a', 'c']);
     expect(toggleSelection(['a', 'c'], 'a')).toEqual(['c']);
+  });
+});
+
+describe('clickSelection', () => {
+  const ids = ['a', 'b', 'c', 'd'];
+  const none: RowSelection = { list: 'sessions', ids: [], anchor: null };
+  const plain = { shift: false, toggle: false }, shift = { shift: true, toggle: false }, toggle = { shift: false, toggle: true };
+
+  it('a plain click selects nothing and becomes the anchor for Shift', () => {
+    const clicked = clickSelection(none, 'sessions', ids, 'b', plain);
+    expect(clicked).toEqual({ list: 'sessions', ids: [], anchor: 'b' });
+    expect(clickSelection(clicked, 'sessions', ids, 'd', shift).ids).toEqual(['b', 'c', 'd']);
+  });
+
+  it('⌘-click adds and takes out one, and a plain click clears them', () => {
+    const one = clickSelection(none, 'sessions', ids, 'a', toggle);
+    const two = clickSelection(one, 'sessions', ids, 'c', toggle);
+    expect(two.ids).toEqual(['a', 'c']);
+    expect(clickSelection(two, 'sessions', ids, 'a', toggle).ids).toEqual(['c']);
+    expect(clickSelection(two, 'sessions', ids, 'd', plain).ids).toEqual([]);
+  });
+
+  it('starts again in another list', () => {
+    const inSessions = clickSelection({ list: 'sessions', ids: ['a', 'b'], anchor: 'a' }, 'pinned', ['p', 'q'], 'q', shift);
+    expect(inSessions).toEqual({ list: 'pinned', ids: ['q'], anchor: 'q' });
   });
 });
 
