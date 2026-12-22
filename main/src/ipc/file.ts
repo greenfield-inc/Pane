@@ -81,7 +81,12 @@ interface FileSearchRequest {
   projectId?: number;
   pattern: string;
   limit?: number;
+  /** `path`: match the whole relative path, fuzzy, by space-separated segments (the Files inspector). */
+  match?: 'path';
 }
+
+/** The most results one `file:search` returns. */
+const SEARCH_LIMIT = 200;
 
 const describeFailure = (cause: unknown) => (cause instanceof PaneError ? paneErrorText(cause) : cause instanceof Error ? cause.message : 'Unknown error');
 /** A file's name in the kept versions, the same on every system. */
@@ -865,8 +870,9 @@ export function registerFileHandlers(
       const pattern = request.pattern.replace(/^@/, '');
       const files = leavesFolder(pattern) ? [] : await fileSearch.search(
         { storedPath: storedDir, pathResolver, commandRunner, walk: !!request.sessionId && isOrchestrationInternalSessionId(request.sessionId) },
-        // The Files tab's search box: names that hold the text, listed fresh each time.
-        pattern, request.limit || 50, { fuzzy: false, fresh: true },
+        // A search box, listed fresh each time. The phone's Files tab gets names that hold the text;
+        // the desktop's Files inspector asks for the whole path, fuzzy, by segments.
+        pattern, Math.min(request.limit || 50, SEARCH_LIMIT), { fuzzy: false, paths: request.match === 'path', fresh: true },
       );
       return { success: true, files: files.map(file => ({ ...file, name: path.posix.basename(file.path) })) };
     } catch (error) {

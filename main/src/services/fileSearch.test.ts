@@ -15,8 +15,8 @@ const write = async (file: string, text = '') => {
   await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
   await fs.writeFile(path.join(root, file), text);
 };
-const find = async (query: string, options: { walk?: boolean; limit?: number; fuzzy?: boolean; fresh?: boolean } = {}) =>
-  (await search.search({ storedPath: root, pathResolver: new PathResolver({ path: root }), commandRunner: new CommandRunner({ path: root }), walk: options.walk }, query, options.limit ?? 80, { fuzzy: options.fuzzy, fresh: options.fresh }))
+const find = async (query: string, options: { walk?: boolean; limit?: number; fuzzy?: boolean; paths?: boolean; fresh?: boolean } = {}) =>
+  (await search.search({ storedPath: root, pathResolver: new PathResolver({ path: root }), commandRunner: new CommandRunner({ path: root }), walk: options.walk }, query, options.limit ?? 80, { fuzzy: options.fuzzy, paths: options.paths, fresh: options.fresh }))
     .map(file => file.isDirectory ? `${file.path}/` : file.path);
 
 beforeEach(async () => {
@@ -86,6 +86,17 @@ describe('a worktree', () => {
     expect(await find('cart', { fuzzy: false, fresh: true })).toEqual(['src/cart.ts']);
     await write('src/cart-new.ts');
     expect(await find('cart', { fuzzy: false, fresh: true })).toEqual(['src/cart.ts', 'src/cart-new.ts']);
+  });
+
+  it('the Files inspector matches whole paths by segments, fuzzy, gitignored files left out', async () => {
+    await write('.gitignore', 'bin/\n');
+    for (const file of ['ProjectA.API/appsettings.json', 'ProjectA.API/appsettings.Development.json', 'ProjectB.Worker/appsettings.json', 'ProjectB.Worker/bin/appsettings.json', 'ProjectB.Worker/Program.cs']) await write(file);
+    const files = (query: string) => find(query, { fuzzy: false, paths: true, fresh: true });
+    expect(await files('appsettings')).toEqual(['ProjectA.API/appsettings.json', 'ProjectB.Worker/appsettings.json', 'ProjectA.API/appsettings.Development.json']);
+    expect(await files('appset')).toHaveLength(3);
+    expect(await files('worker appset')).toEqual(['ProjectB.Worker/appsettings.json']);
+    expect(await files('api appsettings.dev')).toEqual(['ProjectA.API/appsettings.Development.json']);
+    expect(await files('appsettings')).not.toContain('ProjectB.Worker/bin/appsettings.json');
   });
 
   it('answers only the newest of overlapping searches of a folder', async () => {
