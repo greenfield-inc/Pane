@@ -562,15 +562,15 @@ export class OrchestrationSessionManager extends EventEmitter {
   /**
    * Rewrites Pane's section of every open Session folder's AGENTS.md, so a changed setting reaches
    * Sessions already open. Only the marked section changes; the person's own lines stay. `only` picks
-   * which folders by what their AGENTS.md says now.
+   * which folders, by what their AGENTS.md says now and their record.
    */
-  async refreshSessionInstructions(only?: (instructions: string) => boolean): Promise<void> {
+  async refreshSessionInstructions(only?: (instructions: string, record: OrchestrationSessionRecord) => boolean): Promise<void> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       for (const record of this.store.read().sessions) {
         if (record.archived === true) continue;
         try {
-          if (only && !only(sessionInstructionsNow(record.id))) continue;
+          if (only && !only(sessionInstructionsNow(record.id), record)) continue;
           prepareSessionWorkspace(record.id, record.profile, record);
         } catch (error) {
           console.warn(`[Sessions] Could not rewrite the instructions in Session ${record.id}'s folder:`, error);
@@ -762,6 +762,8 @@ export class OrchestrationSessionManager extends EventEmitter {
         instructionMode: input.instructionMode ?? config.defaultSessionInstructionMode,
         profile: input.profile ?? config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
         internalSessionId,
+        // A new Session is taught the workers' commands, and gets events from its first worker on.
+        events: config.sessionWorkersEnabled === true ? true : undefined,
         panelIds: {
           // A promoted terminal keeps its own panel as its agent's orchestrator.
           // SAFETY: built from every configured agent id, so it has exactly the PaneChatAgent keys.
@@ -1637,12 +1639,15 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
-  /** The Session gets events from now on. */
+  /** The Session gets events from now on, and its folder the instructions that go with them. */
   async turnOnEvents(sessionId: string): Promise<void> {
     if (this.store.membership(sessionId)?.events) return;
     await withLock('orchestration-sessions', async () => {
       const data = this.store.read();
-      this.store.write(replaceSession(data, { ...this.findSession(data, { sessionId }), events: true }));
+      const record: OrchestrationSessionRecord = { ...this.findSession(data, { sessionId }), events: true };
+      this.store.write(replaceSession(data, record));
+      try { prepareSessionWorkspace(record.id, record.profile, record); }
+      catch (error) { console.warn(`[Sessions] Could not rewrite the instructions in Session ${record.id}'s folder; Pane tries again when its agent starts:`, error); }
     });
   }
 

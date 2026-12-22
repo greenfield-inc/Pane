@@ -36,6 +36,7 @@ import { getPaneChatPanelId, PANE_CHAT_SESSION_ID, type PaneChatAgent } from '..
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { terminalPanelManager, TerminalPanelManager } from './terminalPanelManager';
 import { sessionWorkspacePath, prepareSessionWorkspace, writeSessionProfile } from './sessionWorkspace';
+import { readSessionWorkersFrom } from './sessionWorkersGuide';
 import { OrchestrationSessionManager } from './orchestrationSessionManager';
 import { normalizeAgentReport } from './agentReport';
 import { serializeJsonTransport } from '../daemon/jsonTransport';
@@ -2668,6 +2669,26 @@ describe('OrchestrationSessionManager', () => {
     const restored = await fixture.manager.setAgent({ sessionId: created.session.id }, 'claude');
     expect(restored.panel.state.customState?.agentSessionId).toBe('22222222-2222-4222-8222-222222222222');
     expect(restored.panel.state.customState?.initialCommand).toContain('claude');
+  });
+
+  it('teaches a new Session the workers\' commands while the setting is on, and an existing one from its first next', async () => {
+    const fixture = createFixture();
+    const config = fixture.configManager.getConfig();
+    readSessionWorkersFrom(() => config);
+    try {
+      const instructions = (cwd: string) => fs.readFileSync(path.join(cwd, 'AGENTS.md'), 'utf8');
+      const existing = await fixture.manager.create({ name: 'Orders' });
+      const before = instructions(existing.cwd);
+      Object.assign(config, { sessionWorkersEnabled: true });
+      const created = await fixture.manager.create({ name: 'Search' });
+      expect(instructions(created.cwd)).toContain('## Pane essentials: running workers');
+      await fixture.manager.refreshSessionInstructions();
+      expect(instructions(existing.cwd)).toBe(before);
+      await fixture.manager.turnOnEvents(existing.session.id);
+      expect(instructions(existing.cwd)).toContain('## Pane essentials: running workers');
+    } finally {
+      readSessionWorkersFrom(() => undefined);
+    }
   });
 
   it('snapshots the instruction mode and switches workflows without losing Session behavior', async () => {

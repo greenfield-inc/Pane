@@ -9,7 +9,8 @@ import { requireTailnet, resolveMachine, workspaceTarget } from './workspace';
 /** `runpane start` and `runpane send`: a Session's workers, started and messaged by name. */
 
 const failureSchema = boundary.optional(boundary.object({ code: boundary.string, message: boundary.string, next: boundary.string }));
-const namedSchema = boundary.object({ name: boundary.string, problem: failureSchema });
+/** `note`: what a worker of this Session is told after its brief. */
+const namedSchema = boundary.object({ name: boundary.string, problem: failureSchema, note: boundary.optional(boundary.string) });
 
 interface StartResult {
   ok: boolean;
@@ -56,7 +57,8 @@ export async function runStart(parsed: ParsedArgs, env: NodeJS.ProcessEnv = proc
 
   // The Session and its names are on this computer, also when the worker runs on another (`runpane workspace <machine> start`).
   const here = { paneDir: parsed.paneDir, thisMachine: true };
-  await invokeDaemon('runpane:sessions:name-worker', [{ sessionId, name }], namedSchema, here);
+  const { note } = await invokeDaemon('runpane:sessions:name-worker', [{ sessionId, name }], namedSchema, here);
+  if (note) tool.initialInput = `${tool.initialInput?.trimEnd() ?? ''}\n\n${note}\n`;
   const machine = routedOtherMachine() ?? undefined;
   const timeoutMs = parsed.timeoutMs ?? START_TIMEOUT_MS;
   const result = await invokeDaemon('runpane:workers:start', [{

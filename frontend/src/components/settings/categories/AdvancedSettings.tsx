@@ -206,7 +206,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         <SettingRow
           settingId="session-workers"
           label="Sessions: Branches and Workers"
-          description="An early look at Sessions that run their branches and workers with Pane's own commands. It is being built, so turning it on changes nothing yet."
+          description="An early look at Sessions that run their branches and workers with Pane's own commands. New Sessions learn them; Sessions you already have keep their instructions."
           saveState={persistence.saveStates['session-workers']}
         >
           <ImmediateToggle

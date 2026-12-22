@@ -2738,6 +2738,20 @@ contract. Cursor uses the shared rule on demand. The Session's own
 `AGENTS.md` directs Standard orchestrators to the full guide. User-selected profiles
 and workflows determine behavior after the user supplies a task.
 
+### Sessions that run their own workers
+
+With Settings > Advanced > Experimental > Sessions: Branches and Workers on, a
+Session that gets [events](AGENT_MESSAGES.md#a-sessions-events) gets one short guide
+instead, whatever its instruction mode: `runpane start`, `send`, `next`, `ask` and
+`workers`, with the same rules about authority and tidying. The text is in
+`main/src/services/sessionWorkersGuide.ts`. Pane also hides `pane-orchestrator`,
+`pane-orchestration`, `runpane` and `orchestrate-sessions` there, makes `/wrap-up`
+point to the guide, and has `runpane start` add how to report to each brief.
+
+Every Session created with the setting on works this way. To switch over one you
+already have, tell it: "Run `runpane next`, then read AGENTS.md again." With the
+setting off, each Session has the instructions of its mode again.
+
 ## Terminal and Files
 
 Each Session has a collapsible **Terminal** dock and a **Files** button beside

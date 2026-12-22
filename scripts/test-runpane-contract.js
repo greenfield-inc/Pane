@@ -8471,6 +8471,8 @@ async function checkStartAndSend() {
     assert.strictEqual(request.tool.command, 'agent-farm run demo/builder');
     assert.strictEqual(request.tool.initialInput, 'Build the search page.');
     assert.strictEqual(request.associateSession, 's-1');
+    const noted = await run(start, { 'runpane:workers:start': started, 'runpane:sessions:name-worker': { note: 'How to report.' } });
+    assert.strictEqual(noted.requests[1][1].tool.initialInput, 'Build the search page.\n\nHow to report.\n');
     const error = { code: 'ERR_WORKER_NOT_BEGUN', message: 'It waits.', next: 'Look.' };
     const kept = await run(start, { 'runpane:workers:start': { ...started, ok: false, error } });
     assert.strictEqual(kept.code, 1);

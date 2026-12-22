@@ -34,6 +34,7 @@ import type { MovedApproval } from '../notify/notifyService';
 import { MoveReceiver, type WriteRequest, type WriteResult } from './transfer';
 import { isRegeneratedSessionFile, isTextFile, isVerbatimSessionFile } from './sessionFolder';
 import { unreadableSnapshots } from '../agentFarm/sessionSnapshot';
+import { usesWorkersGuide } from '../sessionWorkersGuide';
 import { agentFarmProfileOf, movedLine, profileChecks, tabAgentFarmLaunch } from './rules';
 import { MoveLedger, type CommitPlan, type JournalRecord, type LedgerEntry, type LedgerTab, type UndoStep } from './ledger';
 import { windowsProgramToStart } from '../../utils/windowsProgram';
@@ -870,7 +871,7 @@ export class MoveImporter {
     return {
       sessionId: String(manifest.session.id), source: manifest.source.machine, tabs,
       told: tabs.filter(tab => orchestratorPanels.has(tab.id) || tab.working).map(tab => tab.id),
-      movedLine: movedLine(manifest.source.machine, thisMachineName(), job.map!),
+      movedLine: movedLine(manifest.source.machine, thisMachineName(), job.map!, usesWorkersGuide({ events: manifest.session.events === true ? true : undefined })),
       setAside: [...job.setAside], leftovers: job.conversations.flatMap(placed => placed.leftovers),
       approvals: manifest.approvals.length, leftBehind, missingEnv, previewsNotCarried,
       // Shown here only once the move commits, with this machine's paths and bound to the tabs it made:

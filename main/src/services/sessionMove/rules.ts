@@ -20,10 +20,10 @@ export function agentFarmProfileOf(command: string | undefined, links = false): 
   return match ? match[1] : null;
 }
 
-/** The one line the orchestrator and each working tab receive on arrival (Q-373.4). */
-export function movedLine(from: string, here: string, map: PathMap): string {
+/** The one line the orchestrator and each working tab receive on arrival (Q-373.4). `events`: the Session gets events, so it has no watch. */
+export function movedLine(from: string, here: string, map: PathMap, events = false): string {
   const paths = map.entries.slice(0, 6).map(entry => `${entry.from} → ${entry.to}`).join('; ');
-  return `[Pane] This Session just moved from ${from} to ${here}. Paths changed: ${paths} (the full map is in moved.json in the Session folder). Servers, watches and background commands stopped on ${from}: restart the ones you need here, re-arm your runpane watch, and reconcile workers from their status files.`;
+  return `[Pane] This Session just moved from ${from} to ${here}. Paths changed: ${paths} (the full map is in moved.json in the Session folder). Servers, watches and background commands stopped on ${from}: restart the ones you need here${events ? '. An orchestrator checks its workers with runpane workers' : ', re-arm your runpane watch, and reconcile workers from their status files'}.`;
 }
 
 /** A tab as the held-back checks see it: its chat queue length, and whether it is running. */
