@@ -12,7 +12,7 @@ own:
 | Loop | Becomes |
 | --- | --- |
 | Session loop | A repeating trigger on the same Session, with the same schedule and prompt. |
-| Project loop | A new Session named after the loop (`name 2` when the name is taken), with the loop's agent and a repeating trigger on the same schedule. Each run tells the agent to start a worker Pane in the loop's repository to do the loop's prompt. |
+| Project loop | A new Session named after the loop, with the loop's agent (`name 2` when an active Session has the name; a name only an archived Session has is taken over, as when you create a Session) and a repeating trigger on the same schedule. Each run tells the agent to start a worker Pane in the loop's repository to do the loop's prompt. |
 | Project loop with a custom command | The same, but each run tells the agent to run the command in the repository and report what it printed. |
 | Session loop whose Session is gone or archived | A new Session named after the loop, whose trigger sends the loop's prompt. |
 | Paused loop | A paused trigger. |

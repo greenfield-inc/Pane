@@ -53,7 +53,8 @@ import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
 import { EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
 import { useChosenGroupId, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
-import { startMachineSessionDrag } from '../../utils/sessionDrag';
+import { startMachineSessionDrag, type MachineSessionRef } from '../../utils/sessionDrag';
+import { useRowSelection } from '../../hooks/useRowSelection';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
 import { cn } from '../../utils/cn';
 import { moveMarkLabel } from '../../utils/sessionMoveView';
@@ -332,8 +333,8 @@ const barPresence = (outage: OutagePhase | null) => (outage === 'reconnecting' ?
  * on the row's leading edge, and no wash (D-122). Profiles on: the machine mark at the row's end
  * (`MachineLabel`), as in build 19 (T-63, D-526).
  */
-function rowLook(profiles: boolean, active: boolean, machine: MachineRef, outage: OutagePhase | null) {
-  const shade = active ? 'bg-surface-selected' : 'hover:bg-surface-hover';
+function rowLook(profiles: boolean, active: boolean, machine: MachineRef, outage: OutagePhase | null, selected = false) {
+  const shade = selected ? 'bg-surface-navigation-selected' : active ? 'bg-surface-selected' : 'hover:bg-surface-hover';
   return profiles
     ? { className: shade }
     : { style: machineBarStyle(machine.slot), 'data-machine-presence': barPresence(outage), className: cn('pane-machine-bar', shade) };
@@ -398,10 +399,21 @@ function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPan
   );
 }
 
-function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reorder }: {
+/** A listed Session row's part in Shift- and ⌘-click selection. */
+interface RowSelect {
+  selected: boolean;
+  /** Takes a click on the row; true when it only changed the selection. */
+  click: (event: React.MouseEvent) => boolean;
+  /** The Sessions a drag of this row carries: the selection it is part of, or just it. */
+  sessions: MachineSessionRef[];
+  dragEnded: (dataTransfer: DataTransfer) => void;
+}
+
+function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reorder, select }: {
   row: AllMachinesSession;
   /** Absent under an away machine's line, where rows keep the places they had. */
   reorder?: RowReorder;
+  select?: RowSelect;
   active: boolean;
   expanded: boolean;
   onToggle: () => void;
@@ -436,14 +448,18 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
       onClick: open,
     }
     : { className: 'pointer-events-none' };
-  const look = rowLook(profiles, active, machine, row.outage);
+  const look = rowLook(profiles, active, machine, row.outage, select?.selected);
   return (
     <div
       className="relative"
       data-row-key={row.key}
       {...reorder?.drag}
-      // Also carries the Session itself, for a drop on a Session Group's tile.
-      onDragStart={reorder && (event => { reorder.drag.onDragStart(event); startMachineSessionDrag(event.dataTransfer, machine.id, session.id); })}
+      // Also carries the Sessions themselves, for a drop on a Session Group's tile.
+      onDragStart={reorder && (event => {
+        reorder.drag.onDragStart(event);
+        startMachineSessionDrag(event.dataTransfer, select?.sessions ?? [{ machineId: machine.id, sessionId: session.id, name: session.name }]);
+      })}
+      onDragEnd={reorder && (event => { reorder.drag.onDragEnd(event); select?.dragEnded(event.dataTransfer); })}
       onKeyDown={reorder?.onKeyDown}
     >
       <DropLine edge={reorder?.indicator ?? null} />
@@ -465,7 +481,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           data-sidebar-item
           data-sidebar-key={`machine-session-${row.key}`}
           {...sessionCursorAttributes(machine.id, instant ? session.id : undefined)}
-          onClick={open}
+          data-session-selected={select?.selected || undefined}
+          onClick={event => { if (!select?.click(event)) open(); }}
           aria-current={active ? 'page' : undefined}
           aria-disabled={arriving || undefined}
           title={arriving ? `${moveLabel}: it opens once it has arrived` : undefined}
@@ -634,7 +651,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   // Its Panes fold the same way under each project (D-22).
   const { listed, away } = foldAwayRows(inGroup, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
   const folded = new Set(away.map((group) => group.machine.id));
-  const renderSession = (row: AllMachinesSession, reorder?: RowReorder) => (
+  const renderSession = (row: AllMachinesSession, reorder?: RowReorder, select?: RowSelect) => (
     <SessionRow
       key={row.key}
       row={row}
@@ -644,6 +661,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
       onMenu={setMenu}
       renderPane={renderPane}
       reorder={reorder}
+      select={select}
     />
   );
 
@@ -657,6 +675,19 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
     keys: pinned ? sessionGroups.pinned : sessionGroups.rest,
     save: (order) => arrangeSessions(savedOrderAfterMove(layout.sessions, pinned ? [...order, ...sessionGroups.rest] : [...sessionGroups.pinned, ...order])),
   });
+  const selection = useRowSelection<string>('sessions');
+  /** A Pinned or Sessions row: it reorders within its list, and Shift- or ⌘-click selects several to drag together. */
+  const renderListedSession = (row: AllMachinesSession, pinned: boolean) => {
+    const list = sessionList(pinned);
+    const keys = selection.dragged(list.id, list.keys, row.key);
+    const moved = (pinned ? pinnedRows : restRows).filter((one) => keys.includes(one.key));
+    return renderSession(row, reorderRow(list, row.key, row.session.name, { keys, label: `${keys.length} Sessions` }), {
+      selected: selection.isSelected(list.id, row.key),
+      click: (event) => selection.click(event, list.id, list.keys, row.key),
+      sessions: moved.map((one) => ({ machineId: one.machine.id, sessionId: one.session.id, name: one.session.name })),
+      dragEnded: selection.dragEnded,
+    });
+  };
   const paneList = (projectKey: string, panes: AllMachinesPane[], pinned: boolean): ReorderList => {
     const groups = splitPinned(panes, (row) => Boolean(row.pane.isFavorite));
     return {
@@ -709,13 +740,13 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
           {pinnedRows.length > 0 && (
             <>
               <SectionHeader label="Pinned" expanded={pinnedOpen} onToggle={() => toggleOpen(PINNED_CLOSED)} />
-              {pinnedOpen && pinnedRows.map((row) => renderSession(row, reorderRow(sessionList(true), row.key, row.session.name)))}
+              {pinnedOpen && pinnedRows.map((row) => renderListedSession(row, true))}
             </>
           )}
           {restRows.length > 0 && (
             <>
               <SectionHeader label="Sessions" expanded={isOpen('section:sessions')} onToggle={() => toggleOpen('section:sessions')} />
-              {isOpen('section:sessions') && restRows.map((row) => renderSession(row, reorderRow(sessionList(false), row.key, row.session.name)))}
+              {isOpen('section:sessions') && restRows.map((row) => renderListedSession(row, false))}
             </>
           )}
 

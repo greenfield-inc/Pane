@@ -79,7 +79,8 @@ async function moveLoop(host: LoopMoveHost, loop: LoopRow): Promise<Session> {
   const marker = `(loop ${loop.id})`;
   const { agent } = loop;
   const session = own ?? sessions.find(session => session.context.includes(marker)) ?? await host.createSession({
-    name: freeName(loop.name, sessions.map(other => other.name)),
+    // A name only an archived Session holds is free: creating the Session renames the archived one.
+    name: freeName(loop.name, sessions.filter(other => other.archived !== true).map(other => other.name)),
     ...(isConfiguredAgent(agent) && { agent }),
     context: `Made from the loop “${loop.name}” when Loops became Session triggers ${marker}. Its trigger sends what each run of the loop did.`,
   });
@@ -110,7 +111,7 @@ function runMessage(host: LoopMoveHost, loop: LoopRow): string {
   return `Start a new ${agentConfig(agent)?.label ?? agent} worker Pane in ${repo}${branch} (runpane panes create --repo "${project.name}" --agent ${agent})${work}\n\nDon't do the work here. When the worker reports, tell me what it did.`;
 }
 
-/** `name`, or `name 2`, `name 3` … when it is taken (archived Sessions keep their names). */
+/** `name`, or `name 2`, `name 3` … when it is taken. */
 function freeName(name: string, taken: string[], max = Infinity): string {
   const used = new Set(taken.map(other => other.trim().toLocaleLowerCase()));
   for (let number = 1; ; number += 1) {

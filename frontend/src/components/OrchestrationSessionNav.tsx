@@ -35,8 +35,9 @@ import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
 import { SessionActivityDot, SessionActivitySummary, SessionWorkingSpinner } from './SessionActivity';
-import { readDraggedSessionId, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
+import { readDraggedSessionIds, showDragCount, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import { dropOrder, stepOrder, type SessionDropTarget } from '../utils/sessionReorder';
+import { useRowSelection } from '../hooks/useRowSelection';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
 import { MoveSessionToHostDialog } from './MoveSessionToHostDialog';
 import { SessionSwitchMenuItem, SessionSwitchToChatDialog, useSessionSwitchPreview } from './SessionSwitchToChat';
@@ -178,7 +179,8 @@ export function OrchestrationSessionNav({
   // The list a Session drag started in; the drag reorders only that list. A ref, not state:
   // the window's drop listener ends the in-flight drag (and re-renders) before the row's own
   // drop handler runs, so only the drag's own drop or dragend may clear it.
-  const dragOrigin = useRef<{ sessionId: string; list: SessionOrderList } | null>(null);
+  const dragOrigin = useRef<{ ids: string[]; list: SessionOrderList } | null>(null);
+  const selection = useRowSelection<SessionOrderList>('sessions');
   const [drop, setDrop] = useState<SessionListDrop | null>(null);
   const [orderAnnouncement, setOrderAnnouncement] = useState('');
   // The row Alt+Up/Down moved, refocused after the list renders in its new order.
@@ -291,9 +293,11 @@ export function OrchestrationSessionNav({
     list === 'pinned' ? pinnedSessions : activeSessions
   ), [activeSessions, pinnedSessions]);
 
-  const moveSession = useCallback(async (session: OrchestrationSessionSummary, order: string[]) => {
+  /** Saves a new order; `moved` are the Sessions that moved, in list order. */
+  const moveSession = useCallback(async (moved: OrchestrationSessionSummary[], order: string[]) => {
     setActionError(null);
-    setOrderAnnouncement(`Moved ${session.name || 'Pane Chat'} to position ${order.indexOf(session.id) + 1} of ${order.length}`);
+    const what = moved.length === 1 ? moved[0].name || 'Pane Chat' : `${moved.length} Sessions`;
+    setOrderAnnouncement(`Moved ${what} to position ${order.indexOf(moved[0].id) + 1} of ${order.length}`);
     try {
       await reorder(order);
     } catch (cause) {
@@ -310,7 +314,7 @@ export function OrchestrationSessionNav({
       const order = stepOrder(listSessions(list).map(item => item.id), session.id, event.key === 'ArrowUp' ? -1 : 1);
       if (!order) return;
       focusAfterMove.current = sessionTestId(session, list);
-      void moveSession(session, order);
+      void moveSession([session], order);
       return;
     }
     // H snoozes the focused Session.
@@ -336,6 +340,11 @@ export function OrchestrationSessionNav({
     if (row && document.activeElement !== row) row.focus();
   }, [sessions]);
 
+  /** Takes a row click: true when Shift or ⌘ made it a selection, so it opens nothing. */
+  const selectOnClick = (event: ReactMouseEvent, session: OrchestrationSessionSummary, list: SessionOrderList) => (
+    selection.click(event, list, listSessions(list).map(item => item.id), session.id)
+  );
+
   // A drag that ends anywhere, dropped or cancelled, takes its drop line with it.
   useEffect(() => {
     if (draggedSessionId === null) setDrop(null);
@@ -343,21 +352,25 @@ export function OrchestrationSessionNav({
 
   /** Drag handlers for one Session in one list: the row starts the drag, the whole Session takes drops. */
   const sessionDragProps = (session: OrchestrationSessionSummary, list: SessionOrderList) => {
-    // Only a drag that started in this list, over a Session other than the dragged one.
+    // Only a drag that started in this list, over a Session other than the dragged ones.
     const fromThisList = () => {
       const origin = dragOrigin.current;
-      return origin !== null && origin.list === list && origin.sessionId !== session.id ? origin : null;
+      return origin !== null && origin.list === list && !origin.ids.includes(session.id) ? origin : null;
     };
     return {
       source: {
         draggable: true,
         onDragStart: (event: DragEvent<HTMLElement>) => {
-          startSessionDrag(event.dataTransfer, session.id);
-          dragOrigin.current = { sessionId: session.id, list };
+          // Dragging a selected row drags the whole selection, in list order; any other row drags alone.
+          const ids = selection.dragged(list, listSessions(list).map(item => item.id), session.id);
+          startSessionDrag(event.dataTransfer, session.id, ids);
+          if (ids.length > 1) showDragCount(event.dataTransfer, `${ids.length} Sessions`);
+          dragOrigin.current = { ids, list };
         },
-        onDragEnd: () => {
+        onDragEnd: (event: DragEvent<HTMLElement>) => {
           dragOrigin.current = null;
           setDrop(null);
+          selection.dragEnded(event.dataTransfer);
         },
       },
       target: {
@@ -380,12 +393,13 @@ export function OrchestrationSessionNav({
           const origin = fromThisList();
           if (!origin) return;
           event.preventDefault();
-          const movedId = readDraggedSessionId(event.dataTransfer) ?? origin.sessionId;
-          const moved = listSessions(list).find(item => item.id === movedId);
-          const order = moved && dropOrder(listSessions(list).map(item => item.id), movedId, { targetId: session.id, edge: dropEdge(event) });
+          const dragged = readDraggedSessionIds(event.dataTransfer);
+          const movedIds = dragged.length > 0 ? dragged : origin.ids;
+          const moved = listSessions(list).filter(item => movedIds.includes(item.id));
+          const order = dropOrder(listSessions(list).map(item => item.id), movedIds, { targetId: session.id, edge: dropEdge(event) });
           dragOrigin.current = null;
           setDrop(null);
-          if (moved && order) void moveSession(moved, order);
+          if (moved.length > 0 && order) void moveSession(moved, order);
         },
       },
       indicator: drop?.list === list && drop.targetId === session.id ? drop.edge : null,
@@ -483,6 +497,7 @@ export function OrchestrationSessionNav({
     const rowId = sessionTestId(session, placement);
     const panesId = `orchestration-session-panes-${placement}-${session.id}`;
     const isOpen = activeView === 'pane-chat' && session.id === selectedSessionId;
+    const isSelected = selection.isSelected(placement, session.id);
     const drag = sessionDragProps(session, placement);
     // Moving and arriving Sessions say so in place of their activity; an arriving one opens once it has arrived.
     const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
@@ -512,7 +527,8 @@ export function OrchestrationSessionNav({
         // as dragging a tab, or reorders it within its own list. Repository
         // rows carry only text/plain, so the drags never answer each other.
         {...drag.source}
-        onClick={event => { if (arriving) return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
+        data-session-selected={isSelected || undefined}
+        onClick={event => { if (selectOnClick(event, session, placement) || arriving) return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
         onContextMenu={event => handleSessionContextMenu(event, session)}
         onKeyDown={event => handleSessionKeyDown(event, session, placement)}
         className="flex min-w-0 flex-1 items-center gap-2 rounded pl-2 pr-2 py-1 text-left focus:outline-none"
@@ -560,7 +576,7 @@ export function OrchestrationSessionNav({
         )}
         <div data-sidebar-row data-sidebar-selected={isOpen || undefined} className={cn(
           'group/orchestration-row relative mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-md text-[13px] transition-colors',
-          isOpen ? 'bg-surface-selected text-text-primary' : 'text-text-secondary hover:bg-surface-hover',
+          isSelected ? 'bg-surface-navigation-selected text-text-primary' : isOpen ? 'bg-surface-selected text-text-primary' : 'text-text-secondary hover:bg-surface-hover',
         )}>
           {!profiles && (paneRows.length > 0 ? (
             <button type="button" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label} Panes`}
@@ -583,7 +599,9 @@ export function OrchestrationSessionNav({
           {/* Same masked hover slot as Pane rows; it covers the activity summary while shown. */}
           <div className={cn(
             'absolute inset-y-0.5 right-2 z-10 flex items-center bg-surface-secondary pr-0.5 opacity-0 transition-opacity group-hover/orchestration-row:opacity-100 group-focus-within/orchestration-row:opacity-100',
-            isOpen
+            isSelected
+              ? 'bg-[linear-gradient(var(--color-surface-navigation-selected),var(--color-surface-navigation-selected))]'
+              : isOpen
               ? 'bg-[linear-gradient(var(--color-surface-selected),var(--color-surface-selected))]'
               : 'group-hover/orchestration-row:bg-[linear-gradient(var(--color-surface-hover),var(--color-surface-hover))]',
           )}>
@@ -638,6 +656,7 @@ export function OrchestrationSessionNav({
         </div>
         {activeSessions.map(session => {
           const drag = sessionDragProps(session, 'rail');
+          const isSelected = selection.isSelected('rail', session.id);
           return (
           <Tooltip key={session.id} content={session.move && session.move.state !== 'moved' ? `${session.name} · ${moveMarkLabel(session.move)}` : session.paused ? <><p>{session.name}</p><PausedTooltipLines mark={session.paused} /></> : `${session.name} · ${statusLabel(session)}`} side="right">
             <button
@@ -649,12 +668,13 @@ export function OrchestrationSessionNav({
               {...drag.source}
               {...drag.target}
               aria-disabled={session.move?.state === 'arriving' || undefined}
-              onClick={event => { if (session.move?.state === 'arriving') return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
+              data-session-selected={isSelected || undefined}
+              onClick={event => { if (selectOnClick(event, session, 'rail') || session.move?.state === 'arriving') return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
               onContextMenu={event => handleSessionContextMenu(event, session)}
               onKeyDown={event => handleSessionKeyDown(event, session, 'rail')}
               className={cn(
                 'flex h-9 min-h-9 w-9 min-w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-interactive',
-                session.id === selectedSessionId ? 'bg-surface-selected text-text-primary' : 'text-text-tertiary hover:bg-surface-hover hover:text-text-primary',
+                isSelected ? 'bg-surface-navigation-selected text-text-primary' : session.id === selectedSessionId ? 'bg-surface-selected text-text-primary' : 'text-text-tertiary hover:bg-surface-hover hover:text-text-primary',
                 (session.paused || session.move) && 'text-text-disabled',
                 // The drop line is drawn outside the item, so it takes no room and moves nothing.
                 drag.indicator && 'relative before:pointer-events-none before:absolute before:inset-x-1 before:h-0.5 before:rounded-full before:bg-interactive before:content-[""]',

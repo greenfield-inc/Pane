@@ -943,6 +943,12 @@ bottom of the sidebar.
 
 Archiving pauses a Session's triggers (see [Triggers](#triggers)).
 
+Session names are unique, but an archived Session gives its name up: creating
+or renaming a Session to a name only an archived Session holds renames the
+archived one "<Name> (archived Dec 21)" (its archive date, then " 2", " 3" if
+that is taken), and it keeps that name when restored. A name an active Session
+holds is still refused.
+
 The Session update contract accepts `archived: true` or `archived: false`.
 `archived: true` archives the associated Panes on the host, whoever sends it
 (phone, `runpane sessions update`); a Pane with work in progress stays open.

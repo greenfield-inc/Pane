@@ -23,7 +23,10 @@ function fixture(sessions: Session[] = []) {
     db,
     sessions: async () => structuredClone(sessions),
     createSession: async ({ name, agent, context }) => {
-      if (sessions.some(other => other.name.toLowerCase() === name.toLowerCase())) throw new Error(`A Session named ${name} already exists`);
+      // As the real store does: an active Session's name is refused, an archived one gives its name up.
+      const holder = sessions.find(other => other.name.toLowerCase() === name.toLowerCase());
+      if (holder && !holder.archived) throw new Error(`A Session named ${name} already exists`);
+      if (holder) holder.name = `${holder.name} (archived Dec 21)`;
       // SAFETY: the move passes only a configured agent, which is a Session agent.
       const created = session(`new-${++made}`, name, { context, agent: (agent ?? 'claude') as Session['agent'] });
       sessions.push(created);
@@ -102,18 +105,20 @@ describe('moveLoopsToTriggers', () => {
     expect(cards[0].context).toContain('• Nightly → Nightly (paused)');
   });
 
-  it('numbers a new Session whose name is taken, archived ones too, and a trigger name already on the Session', async () => {
+  it('numbers a new Session whose name an active Session has, takes one only an archived Session has, and numbers a taken trigger name', async () => {
     const { db, host, sessions } = fixture([
       session('s1', 'Nightly', { archived: true }),
+      session('s3', 'Support'),
       session('s2', 'Triage', { triggers: [savedTrigger('old', { name: 'Standup', prompt: 'Hi', cron: '0 9 * * *', compact: false, enabled: true }, undefined, session('s2', 'Triage'), Date.now())] }),
     ]);
     addLoop(db, { name: 'Nightly', project: 1, prompt: 'Sweep' });
+    addLoop(db, { name: 'Support', project: 1, prompt: 'Sort the inbox' });
     addLoop(db, { name: 'standup', session: 's2', prompt: 'Post the standup' });
 
     await moveLoopsToTriggers(host);
 
-    expect(sessions.map(item => item.name)).toEqual(['Nightly', 'Triage', 'Nightly 2']);
-    expect(sessions[1].triggers!.map(trigger => trigger.name)).toEqual(['Standup', 'standup 2']);
+    expect(sessions.map(item => item.name)).toEqual(['Nightly (archived Dec 21)', 'Support', 'Triage', 'Nightly', 'Support 2']);
+    expect(sessions[2].triggers!.map(trigger => trigger.name)).toEqual(['Standup', 'standup 2']);
   });
 
   it('makes a new Session for a Session loop whose Session was archived, sending the prompt as it was', async () => {
