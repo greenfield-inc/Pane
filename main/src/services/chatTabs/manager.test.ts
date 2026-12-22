@@ -574,6 +574,21 @@ describe('chat tab manager', () => {
     expect(manager.isRunning('p1')).toBe(false);
   });
 
+  it('offers no sign-in tab for an added account, whether it is refused before the start or by the agent', async () => {
+    const agent = harness(new MemoryStore(), { SCRIPTED_AGENT_SIGNED_OUT: '1' });
+    const resolve = agent.launcher.resolve;
+    agent.launcher.resolve = async (...input) => ({ ...await resolve(...input), addedAccount: true });
+    const refused = harness();
+    refused.launcher.resolve = async () => { throw new PaneError('ACCOUNT_SIGNED_OUT', 'The account isn\'t signed in.', 'Sign in.'); };
+    for (const { manager, store, directory } of [agent, refused]) {
+      store.add('p1', newTab(directory));
+      await expect(manager.ensure('p1')).rejects.toBeDefined();
+      const problem = manager.view('p1').problem;
+      expect(problem).toMatchObject({ code: 'signed-out', next: expect.stringContaining('Settings > Accounts') });
+      expect(problem?.action).toBeUndefined();
+    }
+  });
+
   it('turns a missing agent into the not-installed state', async () => {
     const store = new MemoryStore();
     const directory = mkdtempSync(path.join(tmpdir(), 'pane-chat-manager-'));

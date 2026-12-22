@@ -9,9 +9,25 @@ Until you add another, agents start exactly as before.
 
 ## Add an account
 
-**Add a Claude account** asks for a name and opens a tab running `claude auth login` (`codex login` for
-ChatGPT). The tab closes once the tool says you're signed in. If it fails, the tab stays with the tool's
-own words and **Run again**.
+**Add a Claude account** asks for a name, then signs in in a dialog, with no tab: Pane runs
+`claude auth login` (`codex login` for ChatGPT) for that account's folder, and the tool opens its own page
+in your browser. The dialog says when the tool reports you're signed in, with the email and plan. The same
+dialog opens from **Sign in** on an account, and from a Session or chat that won't start because its account
+is signed out; that one then starts by itself. On a phone the chat says to sign in on the computer instead.
+
+Closing the dialog or quitting Pane ends the sign-in, and so do 10 minutes without an answer. If the browser
+signed in to an account you already have, the dialog says which. The tool has saved that login by then, so
+**Try again** replaces it and **Keep it anyway** uses it. Closing the dialog leaves it saved too, but only **Keep
+it anyway** starts a Session that was stopped; otherwise press **Retry** there.
+
+**Paste a code instead** shows the tool's own prompt. Pane has no field for a code: what you type goes to that
+prompt, and what the prompt prints, its link included, is held in memory until the dialog closes and is never
+logged, saved or sent as an event. On another computer the browser can't come back by itself, so the prompt is
+open from the start: Claude's page shows a code to paste into it, and Codex shows a code to type on its page
+(`codex login --device-auth`).
+
+**Do it in a terminal tab** runs the same command in a tab, which closes once you're signed in. If it fails,
+the tab stays with the tool's own words and **Run again**.
 
 The folder is `<PANE_DIR>/accounts/<vendor>/<name>`, readable only by you. Your own setup is linked into
 it, so an agent works the same on every account: for Claude your settings, instructions, skills, plugins

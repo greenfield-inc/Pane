@@ -138,6 +138,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (scratch) env.PANE_SCRATCH_DIR = scratch;
     const accounts = tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: sessionId });
     const accountVendor = agentAccountVendor(state.agent);
+    const addedAccount = !!accountVendor && !!accounts.ids[accountVendor];
     Object.assign(env, accounts.env);
     const agent = agentConfig(state.agent);
     if (!agent?.chat) return this.registryLaunch(state, env);
@@ -150,19 +151,20 @@ export class AgentChatLauncher implements ChatTabLauncher {
     // Chat tabs always run the person's installed, unmodified CLI.
     if (chat.adapter) env[chat.adapter.executableEnv] = npmShimScript(executable, chat.adapter.npmShimScript) ?? executable;
     // The owner's key is a Pane secret: a tab a teammate opened signs in on its own. It would also replace a chosen account.
-    const key = panel.metadata?.teammate || (accountVendor && accounts.ids[accountVendor]) ? undefined : this.options.secrets.apiKey(state.agent);
+    const key = panel.metadata?.teammate || addedAccount ? undefined : this.options.secrets.apiKey(state.agent);
     if (key) for (const name of chat.apiKeyEnv ?? []) env[name] = key;
     // A chat's agent starts without a shell, so only this environment can bring another login.
     await requireTabAccount(accounts, accountVendor, env, { interactive: false, cwd: state.cwd });
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
       const launch = await this.options.profiles.resolve(panel, state, env);
+      launch.addedAccount = addedAccount;
       launch.meta = withOwnMcpServers(launch.meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
       return launch;
     }
     // The CLI is checked in the folder and environment it will run in (#1236).
     await checkAgentCli(state.agent, executable, { cwd: state.cwd, env });
-    const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env) };
+    const launch: ResolvedLaunch = { command: chatCommand(agent, chat, executable, state, env), addedAccount };
     // Pane's tools over HTTP, for an agent that puts a session server in place of its user-level `pane`. The
     // token goes only into the agent's environment: the request names it as a variable (paneMcpChatServer).
     const paneMcp = chat.paneMcpHttp ? grantPaneMcp({ panelId: panel.id, env: { ...env }, cwd: state.cwd, agentLabel: agent.label }) : undefined;

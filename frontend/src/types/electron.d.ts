@@ -78,7 +78,7 @@ import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, L
 import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
-import type { AccountId, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
+import type { AccountId, AccountSignIn, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -383,6 +383,11 @@ interface ElectronAPI {
     remove: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
     setDefault: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
     signIn: (id: AccountId, paneId?: string) => Promise<IPCResponse<{ paneId: string; panelId: string }>>;
+    startSignIn: (id: AccountId, elsewhere: boolean) => Promise<IPCResponse<AccountSignIn>>;
+    readSignIn: (run: string, from: number) => Promise<IPCResponse<AccountSignIn>>;
+    typeInSignIn: (run: string, data: string) => Promise<IPCResponse<object>>;
+    stopSignIn: (run: string, keep?: boolean) => Promise<IPCResponse<object>>;
+    forTab: (panelId: string) => Promise<IPCResponse<{ id?: AccountId }>>;
   };
 
   // Token usage, cost and rate-limit reporting

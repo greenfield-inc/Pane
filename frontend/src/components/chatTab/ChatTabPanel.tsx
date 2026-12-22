@@ -68,6 +68,9 @@ import './chatTab.css';
 import { noteSendConfirmed, useControllerTarget } from '../../controller/controllerTargets';
 import { isImeComposing } from '../../utils/ime';
 import { reportActionFailure } from '../../stores/errorStore';
+import { startAccountSignIn } from '../../stores/accountsStore';
+import { useCommittedRef } from '../../hooks/useCommittedRef';
+import type { AccountId } from '../../../../shared/types/agentAccounts';
 
 const megabytes = (bytes: number) => `${Math.round(bytes / (1024 * 1024))} MB`;
 
@@ -747,6 +750,18 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     setBusy(true);
     try { await operation(); viewer.setError(undefined); } catch (error) { viewer.setError(ipcErrorMessage(error, 'Pane did not say why.')); } finally { setBusy(false); }
   };
+  // A chat whose account was signed in starts again by itself. One of another computer's has its account there, so it signs in in its own terminal.
+  const canRestart = !readOnly && !(stoppedNotice && stopped);
+  const [signInAccount, setSignInAccount] = useState<AccountId>();
+  const signedOut = view?.problem?.code === 'signed-out';
+  useEffect(() => {
+    if (!signedOut) return;
+    let current = true;
+    void window.electronAPI?.accounts?.forTab?.(panelId).then(answer => { if (current) setSignInAccount(answer.data?.id); }, () => undefined);
+    return () => { current = false; setSignInAccount(undefined); };
+  }, [signedOut, panelId]);
+  const restartSignedIn = useCommittedRef(() => { if (canRestart && connected) void act(() => client.restart(panelId)); });
+  useEffect(() => signInAccount && window.electronAPI?.events?.onAccountsChanged?.(() => restartSignedIn.current()), [signInAccount, restartSignedIn]);
   /** The whole conversation, not only the window on screen. */
   const copyConversation = async () => {
     try {
@@ -856,9 +871,9 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
         </div>
       </div>}
       {view?.problem && stoppedNotice && stopped && !view.problem.action ? stoppedNotice : view?.problem && <ChatProblem problem={view.problem} agent={agentName} busy={busy || !connected || readOnly}
-        restart={!readOnly && !(stoppedNotice && stopped)}
+        restart={canRestart} signsInHere={signInAccount !== undefined}
         onRestart={() => void act(() => client.restart(panelId))}
-        onSignIn={() => void act(() => client.signIn(panelId))}
+        onSignIn={() => { if (signInAccount) startAccountSignIn(signInAccount); else void act(() => client.signIn(panelId)); }}
         onInstall={url => void reportActionFailure('Could not open the link', window.electronAPI?.openExternal(url))}
         onReloadProfile={onReloadProfile ? () => void act(onReloadProfile) : undefined} />}
       {view?.banner && <ChatSwitchBanner banner={view.banner} busy={busy || !connected || readOnly}
