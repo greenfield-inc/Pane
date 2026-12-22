@@ -159,6 +159,14 @@ describe('ApprovalColumn', () => {
   it('No agent can read replies right now', () => {
     expect(text(show({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } }))).toContain('No agent can read replies right now. You can still pick an option.');
   });
+
+  it('no reader banner once an option is picked after an unread reply (#1950)', () => {
+    expect(text(show({ ...q20, state: 'answered', answerSummary: 'Not yet · One train', reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } }))).not.toContain('No agent can read replies');
+  });
+
+  it('no reader banner while a relayed worker card\'s reply is being read (#1950)', () => {
+    expect(text(show({ ...q20, originKind: 'worker', relayedBy: { panelId: 'orch', name: 'the Doozy orchestrator' }, reply: { id: 'r', text: 'why?', at: 1, state: 'reading', reader: { kind: 'orchestrator', name: 'the Doozy orchestrator' } } }))).not.toContain('No agent can read replies');
+  });
 });
 
 describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {

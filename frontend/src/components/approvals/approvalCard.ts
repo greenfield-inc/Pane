@@ -79,8 +79,9 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
       return { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };
     case 'sent':
       return { tone: 'success', text: `Sent to ${reply.reader?.name ?? item.source.agent}` };
+    // Main sets it only when no call or tab can take the reply (#1950); once an option is picked, it no longer matters.
     case 'unread':
-      return { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' };
+      return item.state === 'waiting' ? { tone: 'warning', text: 'No agent can read replies right now. You can still pick an option.' } : null;
   }
 }
 

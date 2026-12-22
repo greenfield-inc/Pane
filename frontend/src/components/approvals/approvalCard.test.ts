@@ -51,6 +51,9 @@ describe('the approval card', () => {
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'question', reader: { kind: 'asker', name: 'doozy-overhaul' } } })).toEqual({ tone: 'warning', text: 'Taken as a question: doozy-overhaul is getting more context…' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'both', at: 1, state: 'sent', reader: { kind: 'asker', name: 'Claude' } } })).toEqual({ tone: 'success', text: 'Sent to Claude' });
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } })?.text).toMatch(/No agent can read replies right now/);
+    // Picked an option after: the pick went out, so nothing is left to warn about (#1950).
+    expect(replyLine({ ...q20, state: 'sent', reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } })).toBeNull();
+    expect(replyLine({ ...q20, state: 'answered', reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } })).toBeNull();
   });
 
   it('chips and pager dots follow the state', () => {

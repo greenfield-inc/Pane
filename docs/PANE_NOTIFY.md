@@ -658,10 +658,16 @@ except on a permission prompt, whose note stays a note.
 **Who reads a reply**, in order:
 
 1. The asker: its open call, else its tab (a busy tab gets it when it's next
-   idle).
-2. For a worker's question an orchestrator relayed, that orchestrator's tab.
-3. None: the approval reads "No agent can read replies right now. You can
-   still pick an option." The reply stays unread, and picks still answer.
+   idle). A worker has no call of its own, so its tab reads first, through its
+   Pane when that is a Session member on another machine.
+2. For a worker's question an orchestrator relayed, that orchestrator: its
+   open `--relays` call (one run outside a Pane tab too), else its tab.
+3. A `runpane notify` or `--relays` call between resume rounds, when no tab
+   could take it: its next `--resume` gets the reply.
+4. None: the approval reads "No agent can read replies right now. You can
+   still pick an option." The reply stays unread, and picks still answer. This
+   is only a card with no call waiting on it whose tabs can't take a reply,
+   such as a worker's question nobody relayed whose tab can't be typed into.
 
 A reader that turns out gone passes the reply to the next one.
 
@@ -726,7 +732,7 @@ before versions were sent.
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator") |
 | Reply delivered | "Taken as your answer" |
 | Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW or REMOVED, and a collapsed **Earlier version**. A new version clears what was picked and keeps what was typed (D-653) |
-| No reader | "No agent can read replies right now. You can still pick an option." |
+| No reader (no call waits on it and no tab can take it) | "No agent can read replies right now. You can still pick an option.", until an option is picked |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |
 | Answered | Answered |
