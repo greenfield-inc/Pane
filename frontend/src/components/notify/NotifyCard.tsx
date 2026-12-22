@@ -647,7 +647,7 @@ function QuestionCard({
     : undefined;
 
   const recommended = choices.findIndex((choice) => choice.recommended);
-  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox');
+  const showContext = Boolean(item.context) && (expanded || item.ui === 'approve' || item.ui === 'secret' || form === 'inbox' || Boolean(item.profileUpdate));
 
   // A permission prompt, or a question that takes only its options, takes a note with its pick, under Details.
   const takesReply = !item.agentPrompt && !item.optionsOnly;
@@ -894,8 +894,8 @@ function QuestionCard({
       <CardHeader item={item} form={form} queue={queue} onCommand={onCommand} menuPlacement={menuPlacement} machineMark={machineMark} />
       <div className={cn(titleClass, !expanded && 'line-clamp-3')} title={item.title}>{item.title}</div>
       {/* An agent prompt's context is a command or a plan: its line breaks carry meaning. */}
-      {/* An agent prompt's context is a command or plan to read whole; any other is clamped with Show more. */}
-      {showContext && item.context && (item.agentPrompt
+      {/* An agent prompt's context is a command or plan, and a profile update's what it can do, to read whole; any other is clamped with Show more. */}
+      {showContext && item.context && (item.agentPrompt || item.profileUpdate
         ? <div className={cn(contextClass, 'max-h-[40vh] overflow-y-auto whitespace-pre-line')}>{item.context}</div>
         : <ClampedText text={item.context} className={contextClass} testId="notify-card-context" />)}
       {form === 'inbox' && (onCancelOverride

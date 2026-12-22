@@ -884,6 +884,11 @@ the agent:
   credentials (`PANE_APNS_*` or the shared ones for iPhone, FCM for Android;
   see [NATIVE_MOBILE.md](NATIVE_MOBILE.md)); without them nothing is sent and
   the question still waits on every screen.
+- **A gallery profile's update that can do more**
+  ([the profile gallery](CHAT_TABS.md#the-profile-gallery)) is accepted only in a Pane
+  window, on its computer or another paired one of yours. A phone, an agent, or an older Pane
+  passing an answer on is refused with `ERR_NOTIFY_NEEDS_WINDOW`; Not now and Pin work from
+  any screen.
 - **A headless host** (`runpane install daemon`, remote setup, workspace
   hosts) has no screen of its own: it creates no round window, tray icon or
   shortcut, and its questions show on every desktop that has it saved and on

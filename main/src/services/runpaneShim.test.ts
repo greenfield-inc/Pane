@@ -175,6 +175,14 @@ describe('the agent-farm shim', () => {
     expect(agentFarm(state, ['run', 'greenfield/planner', '--', '--resume', 'x']).stdout.trim()).toBe(`AF run|greenfield/planner|--config-root|${configRoot}|--|--resume|x NODE=1`);
   });
 
+  it.skipIf(process.platform === 'win32')('refuses to accept what a gallery profile can do from a terminal', () => {
+    const state = installWithAgentFarm();
+    const refused = agentFarm(state, ['update', '@night-owls/night-shift', '--accept', 'f2']);
+    expect(refused).toMatchObject({ status: 2, stdout: '' });
+    expect(refused.stderr).toContain('accepted in Pane, not in a terminal');
+    expect(agentFarm(state, ['update', '@night-owls/night-shift']).stdout).toContain('AF update|@night-owls/night-shift');
+  });
+
   // T-83 P3: Agent Farm prints child launches with argv[1] as the CLI, so it must be the shim, not Electron's cli.js.
   it.skipIf(process.platform === 'win32')('names the agent-farm shim as the CLI Agent Farm prints in child launches', () => {
     fs.writeFileSync(entry, 'console.log(process.argv[1]);\n');

@@ -178,6 +178,15 @@ interface ElectronAPI {
     dismissRecovery: (id: string) => Promise<IPCResponse<void>>;
     /** Opens the folder a saved-aside plugin is in. */
     openRecovery: (id: string) => Promise<IPCResponse<void>>;
+    galleryState: () => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryState>>;
+    gallerySearch: (query: string, offset: number) => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryListed[]>>;
+    galleryPage: (profile: string) => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryPage>>;
+    /** What the newest version can do; the one version `galleryAccept` then takes. */
+    galleryPreview: (profile: string) => Promise<IPCResponse<import('../../../shared/types/profileGallery').GalleryPreview>>;
+    galleryAccept: (command: 'install' | 'subscribe' | 'update', profile: string, fingerprint: string) => Promise<IPCResponse<void>>;
+    galleryChange: (change: 'pin' | 'unpin' | 'remove' | 'put-off', profile: string) => Promise<IPCResponse<void>>;
+    /** Asks an agent to merge an update with your edits; answers its Session. */
+    galleryMerge: (profile: string) => Promise<IPCResponse<{ sessionId?: string }>>;
     /** How each of your other computers stands with this one's profiles (T-63 PR 6). */
     syncStatus: () => Promise<IPCResponse<import('../../../shared/types/profileSync').ProfileSyncStatus>>;
     /** Sync now: sends every profile to every computer again. */

@@ -1,3 +1,4 @@
+import { visibleText } from '../../../../shared/visibleText';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { agentLabel } from '../../../../shared/agents';
 import type { ProfileSubagentNode, ProfileSummary, ProfileTreeNode } from '../../../../shared/types/profileEditor';
@@ -224,8 +225,10 @@ function LinkedAgentFacts({ subagent, onOpenTab }: {
  * The cover Pane makes when a profile or subagent has no cover file: its title, description,
  * agent and model, what its identity says, and its subagents, skills and references.
  */
-export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOpenTab }: {
+export function GeneratedCover({ plugin, plain, profile, subagent, onOpenSubagent, onOpenTab }: {
   plugin: string;
+  /** Shows the identity as text: it is a stranger's (a gallery profile). */
+  plain: boolean;
   profile: ProfileSummary;
   /** The subagent this cover is for; absent for the profile itself. */
   subagent?: ProfileSubagentNode;
@@ -266,7 +269,7 @@ export function GeneratedCover({ plugin, profile, subagent, onOpenSubagent, onOp
       )}
       {body && (
         <CoverSection title="What it does">
-          <MarkdownPreview content={body} />
+          {plain ? <p className="whitespace-pre-wrap text-[13.5px] text-text-primary">{visibleText(body, true)}</p> : <MarkdownPreview content={body} />}
         </CoverSection>
       )}
       {facts.subagents.length > 0 && (

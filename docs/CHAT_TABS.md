@@ -971,6 +971,34 @@ Pane's version everywhere. The calls answer only your own machines, never a
 teammate on a shared tailnet. Two dev instances on one computer sync through
 `PANE_MOVE_TEST_PEERS`, as a Session move does (CONTRIBUTING.md).
 
+### The profile gallery
+
+Profiles other people published. It shows only while `<PANE_DIR>/agent-farm/settings.json`
+names a registry (`"registry": {"url", "public_key"}`, Agent Farm's CONFIGURATION.md);
+Pane has no default address, and without one nothing here runs. It needs an Agent Farm with
+`--preview --json` and `installed --json`. Pane reads the registry's public answers only to
+browse. The bundled Agent Farm does the rest (`ProfileGallery` in
+`main/src/services/agentFarm/profileGallery.ts`): `subscribe`, `install`, `update`, `pin`,
+`unpin` and `remove`, and it decides what a version can do and what waits.
+
+- **The yes.** Before an install, the window lists everything the version can do. The yes
+  sends the fingerprint that was shown, main refuses any other, and Agent Farm installs
+  exactly that version (`--accept`). The `profiles:gallery-*` channels are the window's own,
+  not daemon commands, so an agent, a phone or a web page can't call them, and `agent-farm`
+  in Pane's terminals refuses `--accept`. An agent runs as you, though: one that starts
+  Agent Farm's own files outside that command is not stopped.
+- **Updates.** Agent Farm looks for them at launches, at most daily, and takes one a day
+  after its release by itself unless it can do more or clashes with your edits. Pane adds no
+  clock: it watches `.plugins`, and an update that waits raises one approval card
+  (`galleryCards.ts`; [PANE_NOTIFY.md](PANE_NOTIFY.md#other-screens-and-your-phone) says who
+  can accept it). Not now is kept per version in the `profile_gallery_put_off` preference.
+- **A stranger's text.** Every word is shown as text, with hidden and lookalike characters
+  written out (`shared/visibleText.ts`); a gallery profile's files have no HTML or Markdown
+  preview, so no link or picture in one loads. It goes by its name, not the title or picture
+  it came with, unless you set your own.
+- **Your other computers.** Profile sync skips a gallery profile: each computer installs its
+  own.
+
 ### A Session's Agent Farm profile
 
 With [Profiles](#profiles-switch) on, a Session's orchestrator chat runs an Agent

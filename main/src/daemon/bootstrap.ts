@@ -44,6 +44,7 @@ import { SessionSnapshotService } from '../services/sessionSnapshots';
 import { hostSnapshotSources } from '../services/sessionSnapshotSources';
 import { TaskQueue } from '../services/taskQueue';
 import { registerIpcHandlers } from '../ipc';
+import { startGalleryCards } from '../ipc/profiles';
 import { isLockOwnerLive } from '../ipc/runpane';
 import { isPaneDaemonListening, PaneDaemonServer } from './server';
 import { decideInstanceDuties, type InstanceDuties } from './instanceDuties';
@@ -1156,6 +1157,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (snapshot) healthCards.onFinished(list, snapshot);
     });
   }
+  const stopGalleryCards = duties.housekeeping ? startGalleryCards() : undefined;
   finishedPanes.on('finished', list => getPaneEventSink().send(MACHINE_HEALTH_FINISHED_CHANGED_EVENT, list));
   machineHealth.start();
   // Delete archived folders past their retention, keeping their agent logs; deferred so startup stays fast.
@@ -1214,6 +1216,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       autoPauser.stop();
       clearTimeout(archiveExpiryTimer);
       stopArchiveExpiry?.();
+      stopGalleryCards?.();
       await archiveCleanupManager.stop();
       // Before terminals stop: their exits during shutdown must not release locks.
       namedLockService.dispose();

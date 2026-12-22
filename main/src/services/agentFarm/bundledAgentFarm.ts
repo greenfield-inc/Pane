@@ -10,7 +10,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } fro
 import { hashDirectory } from '../skillCacheManager';
 import { syncedPluginEdits } from './profileSyncFile';
 import { writeRecoveryNote } from './agentFarmRecovery';
-import { linkedAgentRefs, panePluginFiles, panePluginInstalled, parseProfileListJson, profileListEntries, writePanePluginSource } from './agentFarmProfiles';
+import { linkedAgentRefs, panePluginFiles, panePluginInstalled, parseProfileListJson, profileListEntries, withGalleryNames, writePanePluginSource } from './agentFarmProfiles';
 import { PANE_PROFILE_PLUGIN } from '../../../../shared/agentProfiles';
 import type { AgentFarmProfileList } from '../../../../shared/types/agentFarmProfiles';
 import { parseSnapshotCreated, type SessionSnapshot } from './sessionSnapshot';
@@ -142,7 +142,7 @@ export async function listPaneAgentFarmProfiles(paneDir: string, env: NodeJS.Pro
   const agentFarm = paneAgentFarmProcess(paneDir, ['profiles', 'list', '--json'], { env, profiles: true });
   if (!agentFarm) return { profiles: [], error: `This Pane build does not include ${AGENT_FARM_PACKAGE}, so it has no Agent Farm profiles. Reinstall Pane from runpane.com.` };
   try {
-    const listed = parseProfileListJson(await run(agentFarm));
+    const listed = await withGalleryNames(agentFarmConfigRoot(paneDir), parseProfileListJson(await run(agentFarm)));
     return { profiles: profileListEntries(listed), linked: linkedAgentRefs(listed) };
   } catch (error) {
     const reason = decodeOptionalBoundary(error, boundary.object({ stderr: boundary.string }))?.stderr.trim().split('\n').at(-1) || reasonOf(error);

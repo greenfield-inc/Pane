@@ -1,9 +1,10 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { configuredAgent } from '../../../../shared/agents';
 import { PROFILE_REF_PATTERN } from '../../../../shared/types/agentFarmProfiles';
-import { linkedAgentRefs, panePluginFiles, parseProfileListJson, profileListEntries } from './agentFarmProfiles';
+import { linkedAgentRefs, panePluginFiles, parseProfileListJson, profileListEntries, withGalleryNames } from './agentFarmProfiles';
 import { plainProfileAgent, plainProfileAgents, plainProfileRef } from '../../../../shared/agentProfiles';
 
 // `agent-farm profiles list --json` as Agent Farm 0.3.0 prints it (CONFIGURATION.md), trimmed.
@@ -103,5 +104,19 @@ describe('PROFILE_REF_PATTERN', () => {
   it('takes plugin/profile with an optional variant', () => {
     expect(['greenfield/orchestrator', 'pane/claude', 'greenfield/orchestrator:codex'].every(ref => PROFILE_REF_PATTERN.test(ref))).toBe(true);
     expect(['orchestrator', 'a/b/c', '../x', 'Greenfield/x', 'a/b:'].some(ref => PROFILE_REF_PATTERN.test(ref))).toBe(false);
+  });
+});
+
+describe('a gallery profile in the lists', () => {
+  it('goes by its name, not the title or picture its publisher gave it, unless they are yours', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-gallery-names-'));
+    fs.mkdirSync(path.join(root, '.plugins'));
+    const listed = parseProfileListJson(LIST);
+    expect((await withGalleryNames(root, listed))[0]).toMatchObject({ title: 'Orchestrator', photo: expect.any(String) });
+    fs.writeFileSync(path.join(root, '.plugins', 'greenfield.json'), JSON.stringify({ gallery: { profile: '@night-owls/greenfield' } }));
+    expect((await withGalleryNames(root, listed))[0]).toMatchObject({ title: undefined, photo: undefined });
+    const mine = listed.map(profile => ({ ...profile, title: 'Mine', sources: { title: 'override', photo: 'plugin' } }));
+    expect((await withGalleryNames(root, mine))[0]).toMatchObject({ title: 'Mine', photo: undefined });
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });

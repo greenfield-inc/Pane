@@ -282,6 +282,10 @@ function agentFarmLauncher(target: AgentFarmShimTarget, launchAs: string): strin
     "  const command = first ? `agent-farm ${first}` : 'agent-farm with no command';",
     "  process.stderr.write(`agent-farm: ${command} only works on ~/.config/agent-farm, and Pane's Agent Farm keeps its profiles in ${configRoot}. Nothing was run. Run agent-farm help to see the commands, which use Pane's folder.\\n`);",
     '  process.exitCode = 2;',
+    // Accepting what a gallery profile can do is the person's, in Pane's window; an agent's terminal can't.
+    "} else if (options.some(arg => arg === '--accept' || arg.startsWith('--accept='))) {",
+    "  process.stderr.write('agent-farm: What a gallery profile can do is accepted in Pane, not in a terminal. Nothing was changed. The person can open Profiles in Pane, read what it can do, and accept it there.\\n');",
+    '  process.exitCode = 2;',
     '} else {',
     "  const asTyped = (args.length === 1 && ['version', '--version', '-v'].includes(first)) || first === 'help'",
     "    || options.some(arg => arg === '--help' || arg === '-h' || arg === '--config-root' || arg.startsWith('--config-root='));",
