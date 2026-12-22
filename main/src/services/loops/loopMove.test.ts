@@ -60,7 +60,7 @@ describe('moveLoopsToTriggers', () => {
     expect(sessions[0].triggers).toEqual([expect.objectContaining({ name: 'Morning triage', prompt: 'Triage the new issues', cron: '0 9 * * 1-5', enabled: true })]);
     expect(db.prepare('SELECT moved_to_session FROM loops WHERE id = ?').get(id)).toEqual({ moved_to_session: 's1' });
     expect(cards).toHaveLength(1);
-    expect(cards[0]).toMatchObject({ ui: 'info', title: 'Your Loop is now a Session with a trigger', links: [{ label: 'Triage', pane: 's1-pane', panel: 's1-claude' }] });
+    expect(cards[0]).toMatchObject({ ui: 'options', choices: [{ label: 'Got it' }], title: 'Your Loop is now a Session with a trigger', links: [{ label: 'Triage', pane: 's1-pane', panel: 's1-claude' }] });
   });
 
   it('gives a project loop a new Session named after it, whose trigger tells the agent to start a worker in the repo', async () => {

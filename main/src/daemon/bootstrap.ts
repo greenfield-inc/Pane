@@ -886,14 +886,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   gitStatusManager.startPolling();
   sessionPrMonitor.start();
-  // Loops became Session triggers: each loop not yet moved becomes one, once, and an info card says where.
+  // Loops became Session triggers: each loop not yet moved becomes one, once, and a card in Approvals says where.
   void moveLoopsToTriggers({
     db: databaseService.getDb(),
     sessions: async () => (await orchestrationSessionManager.list()).sessions,
     createSession: async input => (await orchestrationSessionManager.create(input)).session,
     saveTrigger: async (sessionId, input) => { await orchestrationSessionManager.saveTrigger({ sessionId }, input, 'system'); },
     project: id => databaseService.getProject(id),
-    // Not awaited: an info card stays until the person dismisses it.
+    // Not awaited: the card waits in Approvals until the person answers it.
     tell: async question => {
       void services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' } })
         .catch(error => logger.warn("[Loops] The card about moved loops wasn't shown", error instanceof Error ? error : undefined));

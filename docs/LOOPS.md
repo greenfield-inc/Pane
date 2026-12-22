@@ -17,9 +17,10 @@ own:
 | Session loop whose Session is gone or archived | A new Session named after the loop, whose trigger sends the loop's prompt. |
 | Paused loop | A paused trigger. |
 
-A Session made from a loop says so in its context. Pane then shows one info
-card in Approvals, "Your N Loops are now Sessions with triggers", listing each
-loop and linking its Session. With no loops, nothing is shown.
+A Session made from a loop says so in its context. Pane then puts one card in
+Approvals, "Your N Loops are now Sessions with triggers", listing each loop and
+linking its Session; it waits there until you click **Got it**. With no loops,
+nothing is shown.
 
 The loops' rows stay in Pane's database, each marked with the Session it
 moved to, so the move never runs twice and nothing is deleted. A loop that

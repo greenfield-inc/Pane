@@ -23,7 +23,7 @@ export interface LoopMoveHost {
   createSession(input: { name: string; agent?: Session['agent']; context: string }): Promise<Session>;
   saveTrigger(sessionId: string, input: SessionTriggerInput): Promise<void>;
   project(id: number): { name: string; path: string } | undefined;
-  /** Posts the info card that says where the loops went. */
+  /** Posts the card that says where the loops went. */
   tell(question: NotifyQuestion): Promise<void>;
 }
 
@@ -132,9 +132,11 @@ function movedCard({ moved, failed }: LoopMoveResult): NotifyQuestion {
   ].join('\n\n');
   const links = moved.slice(0, NOTIFY_LINKS_MAX).map(({ session }) => tabLink(session.name, session.internalSessionId, session.panelIds[session.agent]));
   return {
-    ui: 'info',
+    // A card that waits: an info card is gone in seconds, likely before anyone looks after an update.
+    ui: 'options',
     title: count === 0 ? `${failed.length === 1 ? 'Your Loop' : `${failed.length} Loops`} could not move to Session triggers` : title,
     context,
+    choices: [{ label: 'Got it', recommended: true }],
     ...(links.length > 0 && { links }),
   };
 }
