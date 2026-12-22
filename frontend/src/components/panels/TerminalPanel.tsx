@@ -2243,6 +2243,12 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   }
 
   // Always render the terminal div to keep XTerm instance alive
+  const retryInit = () => setInitAttempt(attempt => attempt + 1);
+  const initFailure = <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-text-secondary">
+    <p role="alert">Terminal could not load: {initError}</p>
+    <button type="button" className="rounded bg-surface-secondary px-3 py-2 text-text-primary" onClick={retryInit}>Retry</button>
+  </div>;
+
   return (
     <div
       ref={setTerminalSurfaceRef}
@@ -2357,10 +2363,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       {(overlayVisible || initError) && (
         // The terminal's own background, so lifting the mask changes nothing but the text.
         <div className={`absolute inset-0 z-10 bg-[var(--color-terminal-bg)]${maskFading ? ' skeleton-fade-out' : ''}`} data-testid="terminal-activation-mask" role={initError ? undefined : 'status'} aria-label={initError ? undefined : 'Loading terminal'}>
-          {initError && signedOut ? <AccountSignedOutCard panel={panel} onRetry={() => setInitAttempt(attempt => attempt + 1)} /> : initError ? <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-text-secondary">
-            <p role="alert">Terminal could not load: {initError}</p>
-            <button type="button" className="rounded bg-surface-secondary px-3 py-2 text-text-primary" onClick={() => setInitAttempt(attempt => attempt + 1)}>Retry</button>
-          </div> : !revealed && (firstLoad.holding || skeletonSeen) && <TerminalSkeleton chain={panel.sessionId} />}
+          {initError && signedOut ? <AccountSignedOutCard panel={panel} fallback={initFailure} onRetry={retryInit} /> : initError ? initFailure : !revealed && (firstLoad.holding || skeletonSeen) && <TerminalSkeleton chain={panel.sessionId} />}
         </div>
       )}
 

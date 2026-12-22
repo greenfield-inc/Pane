@@ -20,7 +20,7 @@ const PROMPT = `Opening browser to sign in…\r\nIf the browser didn't open, vis
 declare global {
   interface Window {
     /** The mock's running sign-in: a test sets what the tool does next and reads what reached it. */
-    signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; changed: () => void };
+    signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; changed: () => void; refusesTab?: boolean };
     letItStart?: () => void;
   }
 }
@@ -60,8 +60,8 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
         return answer({ run, state: 'starting', ...mock.next, output: output.slice(from), next: output.length });
       },
       typeInSignIn: (_run: string, data: string) => { mock.typed += data; return answer({}); },
-      stopSignIn: (run: string) => { mock.stopped.push(run); return answer({}); },
-      forTab: () => answer({ id: 'claude/side' }),
+      stopSignIn: (run: string, keep?: boolean) => { mock.stopped.push(`${run}${keep ? ' keep' : ''}`); return answer({}); },
+      forTab: () => mock.refusesTab ? Promise.resolve({ success: false, error: 'Only this computer\'s owner can see its accounts.' }) : answer({ id: 'claude/side' }),
     }, openExternal: (url: string) => { mock.opened.push(url); return answer(true); } });
     const { events } = window.electronAPI;
     // The mock answers every event name itself, so a plain assignment to it would never be read.
@@ -310,17 +310,30 @@ test('on a linked computer the prompt is open from the start, and the page opens
   expect(await page.evaluate(() => window.signInMock.opened)).toEqual([LINK]);
 });
 
-test('a Session whose account is signed out says so, signs in over it and starts by itself', async ({ page }) => {
-  await page.addInitScript(() => {
-    let signedIn = false;
-    window.letItStart = () => { signedIn = true; };
-    document.addEventListener('DOMContentLoaded', () => {
-      const invoke = window.electronAPI.invoke;
-      window.electronAPI.invoke = (channel, ...args) => channel === 'panels:initialize' && !signedIn
-        ? Promise.reject(new Error('Error invoking remote method \'daemon:invoke\': Error [ACCOUNT_SIGNED_OUT]: The account isn\'t signed in.'))
-        : invoke(channel, ...args);
-    });
+const refuseToStart = (page: Page) => page.addInitScript(() => {
+  let signedIn = false;
+  window.letItStart = () => { signedIn = true; };
+  document.addEventListener('DOMContentLoaded', () => {
+    const invoke = window.electronAPI.invoke;
+    window.electronAPI.invoke = (channel, ...args) => channel === 'panels:initialize' && !signedIn
+      ? Promise.reject(new Error('Error invoking remote method \'daemon:invoke\': Error [ACCOUNT_SIGNED_OUT]: The account isn\'t signed in.'))
+      : invoke(channel, ...args);
   });
+});
+
+test('a Session whose account can\'t be read keeps the reason and Retry', async ({ page }) => {
+  await refuseToStart(page);
+  await open(page, SIDE);
+  await page.evaluate(() => { window.signInMock.refusesTab = true; });
+  await page.getByTestId('orchestration-session-shop').click();
+  await expect(page.getByText('Terminal could not load: The account isn\'t signed in.')).toBeVisible();
+  await page.evaluate(() => window.letItStart?.());
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('Terminal could not load')).toHaveCount(0);
+});
+
+test('a Session whose account is signed out says so, signs in over it and starts by itself', async ({ page }) => {
+  await refuseToStart(page);
   await open(page, SIDE, 'light-rounded', undefined, {}, { accounts: { claude: 'claude/side' } });
   await page.getByTestId('orchestration-session-shop').click();
   const card = page.getByTestId('account-signed-out');

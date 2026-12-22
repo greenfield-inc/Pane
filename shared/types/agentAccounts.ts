@@ -127,7 +127,7 @@ export interface AgentAccountStatus {
 /** A sign-in the dialog runs (services/accountSignIn.ts), as the dialog that asked sees it. Nobody else gets it. */
 export interface AccountSignIn {
   run: string;
-  state: 'starting' | 'waiting' | 'checking' | 'done' | 'same-login' | 'too-long' | 'failed' | 'not-installed';
+  state: 'starting' | 'waiting' | 'checking' | 'done' | 'same-login' | 'too-long' | 'failed' | 'unchecked' | 'not-installed';
   /** The vendor's page, as its tool printed it. */
   link?: string;
   /** The account was signed in here before. */
@@ -136,7 +136,7 @@ export interface AccountSignIn {
   status?: AgentAccountStatus;
   /** With `same-login`: the account that already uses this login. */
   sameAs?: AccountId;
-  /** With `failed`: why, where Pane knows. */
+  /** With `failed` and `unchecked` (the tool finished, but Pane couldn't ask it who is signed in): why, where Pane knows. */
   detail?: string;
   /** What the tool printed since the `from` that was asked for, and the next `from`. */
   output: string;

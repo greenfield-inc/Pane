@@ -107,14 +107,38 @@ describe.skipIf(process.platform === 'win32')('signing in to an account from the
     expect(changed).toHaveBeenCalledOnce();
   });
 
-  it('says when it is the login another account has, and tells nobody until the person keeps it', async () => {
+  it('says when it is the login another account has, and tells nobody unless the person keeps it', async () => {
     await until(await signIn(WORK, 'sam@work.example/one'), 'done');
     changed.mockReset();
-    const run = await signIn(SIDE, 'Sam@work.example/one');
-    expect((await until(run, 'same-login')).sameAs).toBe(WORK);
+    const wrong = async () => {
+      const run = await signIn(SIDE, 'Sam@work.example/one');
+      expect((await until(run, 'same-login')).sameAs).toBe(WORK);
+      return run;
+    };
+    await wrong();
+    // Try again: the next run ends this one. Then the dialog is closed.
+    signIns.stop(await wrong());
     expect(changed).not.toHaveBeenCalled();
-    signIns.stop(run);
+    signIns.stop(await wrong(), true);
     expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('says it could not check when the tool finished but will not say who is signed in', async () => {
+    const { run } = start(SIDE);
+    await until(run, 'waiting');
+    fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/bash\necho nonsense\n', { mode: 0o700 });
+    signIns.type(run, 'sam@side.example\r');
+    await until(run, 'unchecked');
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('ends what the tool started too, even when that ignores the polite stop', async () => {
+    fs.writeFileSync(path.join(bin, 'claude'), CLAUDE.replace('echo $$ > "$dir/pid"', '(trap "" TERM HUP; while :; do sleep 1; done) & echo $! > "$dir/pid"'), { mode: 0o700 });
+    const { run } = start(SIDE);
+    await until(run, 'waiting');
+    const child = Number(fs.readFileSync(inFolder(SIDE, 'pid'), 'utf8'));
+    signIns.stop(run);
+    await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow(), { timeout: 6_000 });
   });
 
   it('takes the same email in another organization as another subscription', async () => {

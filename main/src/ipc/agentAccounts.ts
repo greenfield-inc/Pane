@@ -52,11 +52,11 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
     last = shown(config);
     changed();
   });
-  const register = (channel: typeof CHANNELS[number], handler: (input: PaneCommandValue) => object | Promise<object>) => {
-    commandRegistry.register(channel, async (input: PaneCommandValue) => {
+  const register = (channel: typeof CHANNELS[number], handler: (input: PaneCommandValue, data?: PaneCommandValue) => object | Promise<object>) => {
+    commandRegistry.register(channel, async (input: PaneCommandValue, data?: PaneCommandValue) => {
       try {
         if (teammatePaneCaller()) throw new PaneError('ERR_ACCOUNTS_OWNER_REQUIRED', 'Only this computer\'s owner can see or change its accounts, so nothing was read or changed.', 'Ask the owner.');
-        return { success: true, data: await handler(input) };
+        return { success: true, data: await handler(input, data) };
       } catch (error) {
         return { success: false, error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) };
       }
@@ -124,12 +124,13 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
   const runSchema = boundary.object({ run: boundary.nonEmptyString });
   register('accounts:sign-in-start', input => signIns.start(idOf(input), decodeBoundary(input, boundary.object({ elsewhere: boundary.boolean })).elsewhere));
   register('accounts:sign-in-read', input => signIns.read(decodeBoundary(input, runSchema).run, decodeBoundary(input, boundary.object({ from: boundary.number })).from));
-  register('accounts:sign-in-type', input => {
-    signIns.type(decodeBoundary(input, runSchema).run, decodeBoundary(input, boundary.object({ data: boundary.string })).data);
+  // Shaped like `terminal:input`, so a linked computer gets the keys in order (shared/remoteInputQueue.ts).
+  register('accounts:sign-in-type', (run, data) => {
+    signIns.type(decodeBoundary(run, boundary.nonEmptyString), decodeBoundary(data, boundary.string));
     return {};
   });
   register('accounts:sign-in-stop', input => {
-    signIns.stop(decodeBoundary(input, runSchema).run);
+    signIns.stop(decodeBoundary(input, runSchema).run, decodeBoundary(input, boundary.object({ keep: boundary.optional(boundary.boolean) })).keep);
     return {};
   });
   /** The account a tab's agent starts on; none for an agent that has no accounts in Pane. */

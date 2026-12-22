@@ -621,8 +621,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     signIn: (id: AccountId, paneId?: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in', paneId ? { id, paneId } : { id }),
     startSignIn: (id: AccountId, elsewhere: boolean): Promise<IPCResponse> => invokeIpc('accounts:sign-in-start', { id, elsewhere }),
     readSignIn: (run: string, from: number): Promise<IPCResponse> => invokeIpc('accounts:sign-in-read', { run, from }),
-    typeInSignIn: (run: string, data: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in-type', { run, data }),
-    stopSignIn: (run: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in-stop', { run }),
+    typeInSignIn: (run: string, data: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in-type', run, data),
+    stopSignIn: (run: string, keep = false): Promise<IPCResponse> => invokeIpc('accounts:sign-in-stop', { run, keep }),
     forTab: (panelId: string): Promise<IPCResponse> => invokeIpc('accounts:for-tab', { panelId }),
   },
 

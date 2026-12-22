@@ -19,7 +19,6 @@ import { QueuedBodies } from './queuedBodies';
 import { SentMessages } from './sentMessages';
 import { agentContent, contentTexts, promptContent, type PromptBody } from './skillDispatch';
 import { RISKY_AGENT_MODES, agentConfig, agentLabel } from '../../../../shared/agents';
-import { agentAccountVendor } from '../../../../shared/types/agentAccounts';
 import { arrangeComposerControls, isRiskyMode, paneFullAccessOn } from '../../../../shared/chatComposerControls';
 import type { SessionAgentChoices } from '../../../../shared/types/orchestrationSession';
 import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfiles';
@@ -1859,7 +1858,6 @@ function fullAccessControl(state: ChatPanelState): AgentChatConfigOption[] {
 }
 
 function signedOut(agent: ChatPanelState['agent'], name: (agent: string) => string): ChatTabProblem {
-  if (agentAccountVendor(agent)) return { code: 'signed-out', message: `${name(agent)} is not signed in on this machine.`, next: 'Press Sign in. The chat starts again once you are signed in.', action: 'sign-in' };
   const config = agentConfig(agent);
   const command = config?.chat ? ` (\`${[config.executables[0], ...config.signIn].join(' ')}\`)` : '';
   return { code: 'signed-out', message: `${name(agent)} is not signed in on this machine.`, next: `Press Sign in to sign in${command} in a terminal tab, then press Retry.`, action: 'sign-in' };
@@ -1868,7 +1866,8 @@ function signedOut(agent: ChatPanelState['agent'], name: (agent: string) => stri
 function problemFrom(error: PaneError, state: Pick<ChatPanelState, 'agent' | 'orchestrationSessionId'>, name: (agent: string) => string): ChatTabProblem {
   const { agent } = state;
   if (isAuthRequired(error)) return signedOut(agent, name);
-  if (error.code === 'ACCOUNT_SIGNED_OUT') return { code: 'signed-out', message: error.message, next: error.next ?? 'Press Sign in.', action: 'sign-in' };
+  // No action: a tab for its sign-in would be refused the same way. A desktop offers its sign-in dialog instead.
+  if (error.code === 'ACCOUNT_SIGNED_OUT') return { code: 'signed-out', message: error.message, next: 'On that computer, sign in to it in Pane\'s Settings > Accounts, then press Retry.' };
   // T-110 (D-3): only a Session's own tab can reload its profile, which takes a new snapshot.
   if (error.code === 'CHAT_PROFILE_SNAPSHOT_UNREADABLE' || error.code === 'CHAT_PROFILE_SNAPSHOT_FAILED') {
     return state.orchestrationSessionId

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronsUpDown, LogIn } from 'lucide-react';
 import { ACCOUNT_VENDOR_INFO, accountVendor, type AccountId } from '../../../../shared/types/agentAccounts';
 import type { ToolPanel } from '../../../../shared/types/panels';
@@ -10,20 +10,20 @@ import { AccountMark } from '../ui/AccountMark';
 import { Button } from '../ui/Button';
 import { Dropdown, type DropdownItem } from '../ui/Dropdown';
 
-/** In place of an agent that wasn't started because its account is signed out. The agent starts by itself once that changes. */
-export function AccountSignedOutCard({ panel, onRetry }: { panel: ToolPanel; onRetry: () => void }) {
+/** In place of an agent that wasn't started because its account is signed out. The agent starts by itself once that changes. `fallback` shows when Pane can't tell which account it is. */
+export function AccountSignedOutCard({ panel, fallback, onRetry }: { panel: ToolPanel; fallback: ReactNode; onRetry: () => void }) {
   const accounts = useAccountsStore(state => state.accounts);
   const session = useOrchestrationSessionStore(state => state.sessions.find(item => item.internalSessionId === panel.sessionId));
   const thisComputer = useThisComputer();
-  const [id, setId] = useState<AccountId>();
+  const [id, setId] = useState<AccountId | null>();
   useEffect(() => {
     let current = true;
-    void orShowFailure('Could not read this tab\'s account', accountsAnswer(window.electronAPI?.accounts?.forTab(panel.id)).then(answer => { if (current) setId(answer.id); }));
+    void accountsAnswer(window.electronAPI?.accounts?.forTab(panel.id)).then(answer => answer.id ?? null, () => null).then(found => { if (current) setId(found); });
     return () => { current = false; };
   }, [panel.id]);
   const retry = useCommittedRef(onRetry);
   useEffect(() => window.electronAPI?.events?.onAccountsChanged?.(() => retry.current()), [retry]);
-  if (!id) return null;
+  if (!id) return id === null ? fallback : null;
   const vendor = accountVendor(id);
   const { tool } = ACCOUNT_VENDOR_INFO[vendor];
   const manage: DropdownItem = { id: 'manage', label: 'Manage accounts…', separatorBefore: true, onClick: () => requestOpenSettings({ category: 'accounts' }) };
@@ -44,6 +44,7 @@ export function AccountSignedOutCard({ panel, onRetry }: { panel: ToolPanel; onR
           <div className="mt-4 flex flex-wrap gap-2">
             <Button type="button" onClick={() => startAccountSignIn(id)}><LogIn className="mr-1.5 h-3.5 w-3.5" />Sign in…</Button>
             {session ? <Dropdown trigger={another} items={[...others, manage]} position="bottom-left" /> : another}
+            <Button type="button" variant="ghost" onClick={onRetry}>Retry</Button>
           </div>
         </div>
       </section>

@@ -105,7 +105,7 @@ export class AccountSignIns {
       forgetAccountStatus(run.id);
       const status = await readAccountLogin(run.id);
       if (status.state === 'other-login') outcome.detail = `${ACCOUNT_VENDOR_INFO[accountVendor(run.id)].tool} uses ${status.detail}, not this login.`;
-      else if (status.state === 'unknown') outcome.detail = status.detail;
+      else if (status.state === 'unknown') Object.assign(outcome, { detail: status.detail, state: succeeded ? 'unchecked' : 'failed' });
       // It can fail while an earlier login still works: that is not this sign-in's doing.
       else if (succeeded && status.state === 'signed-in') {
         const sameAs = status.login && await accountWithLogin(run.id, status.login);
@@ -113,7 +113,7 @@ export class AccountSignIns {
       }
     } catch {
       // The reason could quote what the tool printed.
-      outcome.detail = 'Pane could not check whether it worked.';
+      if (succeeded) outcome.state = 'unchecked';
     }
     Object.assign(view, outcome);
     if (view.state === 'done') this.changed();
@@ -136,16 +136,18 @@ export class AccountSignIns {
     this.required(run).terminal?.write(data);
   }
 
-  /** The dialog closed. A sign-in that hasn't finished ends with it, and the account stays as it was. */
-  stop(run: string): void {
+  /**
+   * The dialog closed. A sign-in that hasn't finished ends with it, and the account stays as it was. `keep`: the
+   * person chose to keep a login another account has too. Nothing else says so, or a stopped Session would start on it.
+   */
+  stop(run: string, keep = false): void {
     const found = this.runs.get(run);
     if (!found) return;
     this.runs.delete(run);
     clearTimeout(found.limit);
     clearTimeout(found.silence);
     if (found.terminal) endProcess(found.terminal);
-    // The person kept a login another account has too.
-    if (found.view.state === 'same-login') this.changed();
+    if (keep && found.view.state === 'same-login') this.changed();
   }
 }
 
@@ -162,7 +164,7 @@ function endProcess(terminal: pty.IPty): void {
       // Already gone.
     }
   };
-  const force = setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS);
-  terminal.onExit(() => clearTimeout(force));
+  // Even once the shell is gone: what it started can outlive it.
+  setTimeout(() => signal('SIGKILL'), KILL_AFTER_MS);
   signal('SIGTERM');
 }

@@ -386,7 +386,7 @@ interface ElectronAPI {
     startSignIn: (id: AccountId, elsewhere: boolean) => Promise<IPCResponse<AccountSignIn>>;
     readSignIn: (run: string, from: number) => Promise<IPCResponse<AccountSignIn>>;
     typeInSignIn: (run: string, data: string) => Promise<IPCResponse<object>>;
-    stopSignIn: (run: string) => Promise<IPCResponse<object>>;
+    stopSignIn: (run: string, keep?: boolean) => Promise<IPCResponse<object>>;
     forTab: (panelId: string) => Promise<IPCResponse<{ id?: AccountId }>>;
   };
 

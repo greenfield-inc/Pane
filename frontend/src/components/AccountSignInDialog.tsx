@@ -39,11 +39,13 @@ function useSignIn(id: AccountId, elsewhere: boolean) {
   useEffect(() => {
     const api = window.electronAPI?.accounts;
     let closed = false;
+    let running = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const show = (answer: AccountSignIn) => {
       if (closed) return;
       setView(current => ({ ...answer, output: (current?.run === answer.run ? current.output : '') + answer.output }));
-      if (['starting', 'waiting', 'checking'].includes(answer.state)) timer = setTimeout(() => void ask(answer), ASK_EVERY_MS);
+      running = ['starting', 'waiting', 'checking'].includes(answer.state);
+      if (running) timer = setTimeout(() => void ask(answer), ASK_EVERY_MS);
       // The tool has ended; the page underneath shows what it says now.
       else void useAccountsStore.getState().loadStatuses();
     };
@@ -63,7 +65,12 @@ function useSignIn(id: AccountId, elsewhere: boolean) {
     return () => {
       closed = true;
       clearTimeout(timer);
-      void started.then(answer => answer && api?.stopSignIn(answer.run)).catch(() => undefined);
+      void started.then(async answer => {
+        if (!answer) return;
+        await api?.stopSignIn(answer.run);
+        // It may have finished just before it was cancelled.
+        if (running) await useAccountsStore.getState().loadStatuses(accountVendor(id));
+      }).catch(() => undefined);
     };
   }, [id, elsewhere]);
   return { view, failure };
@@ -88,6 +95,11 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
   const account = accounts.find(item => item.id === id);
 
   const close = () => useAccountsStore.setState({ signingIn: null, cancelled: running ? id : null });
+  /** Says the accounts changed, so a Session stopped for this account starts on the login. Closing in any other way doesn't. */
+  const keep = () => {
+    void orShowFailure('Could not use this login', accountsAnswer(window.electronAPI?.accounts?.stopSignIn(view?.run ?? '', true)));
+    close();
+  };
   const inTab = () => {
     close();
     afterLeavingSettings(() => void orShowFailure('Could not open the sign-in', openAccountSignIn(id)));
@@ -119,6 +131,7 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
       }
       case 'too-long': return { tone: 'warning', icon: <Clock className="h-4 w-4" />, title: 'No answer from your browser for 10 minutes', text: `Pane stopped ${tool}'s sign-in. Nothing changed for ${label}.` };
       case 'not-installed': return { tone: 'error', icon: <CircleAlert className="h-4 w-4" />, title: `Pane signs in through ${tool} itself, and can't find it`, text: `Install ${tool} from ${company}, then check again. Pane looked in the same PATH your terminal tabs use.` };
+      case 'unchecked': return { tone: 'warning', icon: <AlertTriangle className="h-4 w-4" />, title: `Pane couldn't check ${label}`, text: `${tool} finished, but Pane couldn't ask it who is signed in${view?.detail ? `: ${view.detail}` : '.'}` };
       case 'failed': return { tone: 'error', icon: <CircleAlert className="h-4 w-4" />, title: `${tool} didn't sign in`, text: failure ?? view?.detail ?? `It stopped before it was done. What it said is below.` };
     }
   })();
@@ -159,7 +172,7 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
         {state === 'done' && !account?.isDefault && <Button type="button" variant="secondary" onClick={() => { close(); void orShowFailure('Could not change the default account', accountsAnswer(window.electronAPI?.accounts?.setDefault(id))); }}>Make it {linked ? `${linked}'s` : `${here}'s`} default</Button>}
         {state === 'done' && <Button type="button" onClick={close}>Done</Button>}
         {!running && state !== 'done' && <>
-          <Button type="button" variant="secondary" onClick={close}>{state === 'same-login' ? 'Keep it anyway' : 'Close'}</Button>
+          <Button type="button" variant="secondary" onClick={state === 'same-login' ? keep : close}>{state === 'same-login' ? 'Keep it anyway' : 'Close'}</Button>
           <Button type="button" onClick={onAgain}>{state === 'not-installed' ? 'Check again' : 'Try again'}</Button>
         </>}
       </ModalFooter>
