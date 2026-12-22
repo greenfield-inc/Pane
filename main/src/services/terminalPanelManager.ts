@@ -3610,7 +3610,7 @@ export class TerminalPanelManager extends EventEmitter {
     if (!terminal || terminal.destroying) return { absent: this.launchedPanels.has(panelId) ? undefined : 'restarted' };
     const snapshot = this.getTerminalSnapshot(panelId);
     const writtenAt = terminal.launchCommandWrittenAt;
-    const foreground = this.getForegroundProcess(panelId);
+    const atShell = await this.isOwnShellInForeground(terminal);
     const launching = terminal.heldInitialInput !== undefined
       || (snapshot?.isCliPanel === true && snapshot.isCliReady !== true)
       || (writtenAt !== undefined && Date.now() - writtenAt < LAUNCH_EXIT_GRACE_MS);
@@ -3621,9 +3621,9 @@ export class TerminalPanelManager extends EventEmitter {
       screenText: snapshot?.screenText ?? '',
       rests: this.restsWithBackgroundWork(panelId),
       inputBox: this.showsInputBox(terminal),
-      // An agent the person started by hand has no launch command to have ended.
-      exited: await this.hasLaunchCommandExited(panelId) || (foreground?.isShell === true && !launching),
-      programRuns: foreground?.isShell === false,
+      // By process group, never by name: an agent run by a shell script shows as a shell while it works.
+      exited: writtenAt === undefined ? atShell && !launching : await this.hasLaunchCommandExited(panelId),
+      programRuns: !atShell && this.getForegroundProcess(panelId) !== undefined,
       launching,
     } };
   }
