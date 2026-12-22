@@ -45,7 +45,7 @@ import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { profileDisplayName } from '../../../../shared/profileAvatar';
 import { defaultLaunch } from '../CreateOrchestrationSessionDialog';
 import { chosenTo, createBlockedReason, launchAgent, recentSessions, sessionCreateInput, sessionLaunch } from '../../../../shared/newSession/newSession';
-import { rememberedLaunchDefaults, settingsResume } from '../../../../shared/newSession/sessionResume';
+import { settingsResume } from '../../../../shared/newSession/sessionResume';
 import { CreatePaneForm, type CreatePaneFooterState } from '../CreateSessionDialog';
 import type { NewDialogProps } from '../NewDialog';
 import { SessionLaunchFields } from '../SessionLaunchFields';
@@ -417,13 +417,9 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       const view = await store.create({ ...input, name: sessionName, nameFromFirstMessage: !typedName });
       rememberNewMachine(machine.id);
       rememberTo(to.key);
-      // As the old dialog did: an agent picked on its own, and launch settings you changed, become the defaults.
-      const defaults: Partial<AppConfig> = {};
-      if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) defaults.defaultOrchestratorAgent = input.agent;
-      // The command and the template it started with are saved together (#1762 F-1).
-      const launch = launchEdited.current ? rememberedLaunchDefaults(config, settings.launchCommand, input.customResume ?? null) : null;
-      if (launch) Object.assign(defaults, launch);
-      if (Object.keys(defaults).length > 0) void updateConfig(defaults).catch(() => undefined);
+      // As the old dialog does: an agent picked on its own becomes the default. Launch settings changed
+      // in More options are this Session's only: the default command and resume change in Settings (#2023).
+      if (!to.profileRef && input.agent && config?.defaultOrchestratorAgent !== input.agent) void updateConfig({ defaultOrchestratorAgent: input.agent }).catch(() => undefined);
       if (sendImages) {
         const chat = window.electronAPI.chatTab;
         try {

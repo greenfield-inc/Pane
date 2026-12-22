@@ -1265,16 +1265,13 @@ test('Create New has no resume options: Pane resumes chat Sessions itself, and a
   await dialog(page).getByTestId('create-new-submit').click();
   await expect(dialog(page)).toHaveCount(0);
   expect((await createInputs(page))[1]).toMatchObject({ launchCommand: 'typed-agent --x', customResume: null });
-  // A command is remembered with its own template (#1762 F-1): the Settings template is never written alone.
+  // Neither command becomes the default: that changes in Settings only (#2023).
   const configUpdates = await page.evaluate(() => {
     // SAFETY: installElectronApiMock installs this controller before the app loads.
     const mockWindow = window as typeof window & { __paneTestElectronMock: { getConfigUpdates: () => JsonObject[] } };
     return mockWindow.__paneTestElectronMock.getConfigUpdates();
   });
-  expect(configUpdates.filter(update => 'defaultSessionResume' in update)).toEqual([
-    expect.objectContaining({ defaultSessionCommand: 'saved-agent', defaultSessionResume: SAVED_RESUME }),
-    expect.objectContaining({ defaultSessionCommand: 'typed-agent --x', defaultSessionResume: null }),
-  ]);
+  expect(configUpdates.filter(update => 'defaultSessionCommand' in update || 'defaultSessionResume' in update)).toEqual([]);
 });
 
 test('with Profiles off, the Create Session dialog keeps its resume options', async ({ page }) => {
