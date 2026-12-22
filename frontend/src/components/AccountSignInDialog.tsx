@@ -138,7 +138,7 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="secondary" size="sm" onClick={() => { open(view.link!); usePrintedLink(); }}><ArrowUpRight className="mr-1.5 h-3.5 w-3.5" />{linked ? 'Open sign-in in this browser' : 'Open browser again'}</Button>
               <Button type="button" variant="secondary" size="sm" onClick={() => { void orShowFailure('Could not copy the link', copyLink()); usePrintedLink(); }}><Copy className="mr-1.5 h-3.5 w-3.5" />{copied ? 'Copied' : 'Copy sign-in link'}</Button>
-              {!terminalShown && <Button type="button" variant="ghost" size="sm" onClick={() => setOpened(true)}><SquareTerminal className="mr-1.5 h-3.5 w-3.5" />{vendor === 'claude' ? 'Paste a code instead' : 'Show what Codex says'}</Button>}
+              {!terminalShown && <Button type="button" variant="ghost" size="sm" className="-ml-3" onClick={() => setOpened(true)}><SquareTerminal className="mr-1.5 h-3.5 w-3.5" />{vendor === 'claude' ? 'Paste a code instead' : 'Show what Codex says'}</Button>}
             </div>
           )}
           {state === 'same-login' && <Button type="button" variant="secondary" size="sm" onClick={() => open(`https://${site}`)}><ArrowUpRight className="mr-1.5 h-3.5 w-3.5" />Open {site} to sign out</Button>}
@@ -153,8 +153,8 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
         </div>
       </ModalBody>
       <ModalFooter>
-        {(running || state === 'too-long' || state === 'failed') && <Button type="button" variant="ghost" size="sm" className="mr-auto" onClick={inTab}>Do it in a terminal tab</Button>}
-        {state === 'not-installed' && <Button type="button" variant="ghost" size="sm" className="mr-auto" onClick={() => open(agentConfig(vendor)?.install.url ?? '')}>Open {company}'s install guide</Button>}
+        {(running || state === 'too-long' || state === 'failed') && <Button type="button" variant="ghost" size="sm" className="-ml-3 mr-auto" onClick={inTab}>Do it in a terminal tab</Button>}
+        {state === 'not-installed' && <Button type="button" variant="ghost" size="sm" className="-ml-3 mr-auto" onClick={() => open(agentConfig(vendor)?.install.url ?? '')}>Open {company}'s install guide</Button>}
         {running && <Button type="button" variant="secondary" onClick={close}>Cancel</Button>}
         {state === 'done' && !account?.isDefault && <Button type="button" variant="secondary" onClick={() => { close(); void orShowFailure('Could not change the default account', accountsAnswer(window.electronAPI?.accounts?.setDefault(id))); }}>Make it {linked ? `${linked}'s` : `${here}'s`} default</Button>}
         {state === 'done' && <Button type="button" onClick={close}>Done</Button>}
@@ -202,5 +202,5 @@ function SignInTerminal({ run, output, live, label }: { run: string; output: str
     return () => { terminal.current = null; screen.dispose(); };
   }, [run, fontFamily, theme, label, keyboard, typing]);
   useEffect(() => terminal.current?.write(output));
-  return <div ref={container} className="bg-[var(--color-terminal-bg)] p-3" data-testid="account-sign-in-terminal" />;
+  return <div ref={container} className="bg-[var(--color-terminal-bg)] p-1" data-testid="account-sign-in-terminal" />;
 }

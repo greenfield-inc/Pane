@@ -570,7 +570,7 @@ describe('chat tab manager', () => {
     const view = manager.view('p1');
     expect(view.status).toBe('stopped');
     expect(view.problem).toMatchObject({ code: 'signed-out', action: 'sign-in' });
-    expect(view.problem?.next).toMatch(/claude auth login/);
+    expect(view.problem?.next).toMatch(/^Press Sign in\./);
     expect(manager.isRunning('p1')).toBe(false);
   });
 

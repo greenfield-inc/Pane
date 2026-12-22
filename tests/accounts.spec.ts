@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AccountSignIn, AgentAccount, AgentAccountStatus } from '../shared/types/agentAccounts';
+import { normalizeRemoteDaemonConfig } from '../shared/types/remoteDaemon';
 import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, sessionFixture } from './orchestrationSessionsFixture';
 
@@ -22,8 +23,8 @@ declare global {
   }
 }
 
-async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}) {
-  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme } });
+async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}, config: object = {}) {
+  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme, ...config } });
   await page.addInitScript(({ list, statuses }) => {
     let current = list;
     const listeners = new Set<() => void>();
@@ -195,6 +196,20 @@ test('each way a sign-in can end offers the next step', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Do it in a terminal tab' }).click();
   await expect.poll(() => page.evaluate(() => window.signInMock.tabs)).toEqual(['claude/side']);
   expect(await page.evaluate(() => window.signInMock.stopped.length)).toBe(5);
+});
+
+test('on a linked computer the prompt is open from the start, and the page opens in this browser', async ({ page }) => {
+  const remoteDaemon = normalizeRemoteDaemonConfig({ client: { mode: 'remote', activeProfileId: 'studio', profiles: [], computers: [{ id: 'studio', label: 'studio-mac', routes: [{ id: 'lan:studio', kind: 'lan', source: 'link', baseUrl: 'http://192.0.2.7:42137', token: 'made-up' }] }] } });
+  await open(page, SIDE, 'light-rounded', {}, { remoteDaemon });
+  await page.keyboard.press('ControlOrMeta+Comma');
+  await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+  await next(page, { state: 'waiting', link: LINK, output: PROMPT });
+  await page.locator('[data-account="claude/side"]').getByRole('button', { name: /^Sign in on/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code: side project on studio-mac' });
+  await expect(dialog.getByTestId('account-sign-in-terminal')).toContainText('Paste code here');
+  expect(await page.evaluate(() => window.signInMock.started)).toEqual(['claude/side elsewhere']);
+  await dialog.getByRole('button', { name: 'Open sign-in in this browser' }).click();
+  expect(await page.evaluate(() => window.signInMock.opened)).toEqual([LINK]);
 });
 
 test('a Session whose account is signed out says so, signs in over it and starts by itself', async ({ page }) => {
