@@ -47,7 +47,7 @@ export const AGENTS_CONFIG = {
           "npmShimScript": "@anthropic-ai/claude-code/cli.js",
           "sessionFolderSettingsMeta": "claudeCode"
         },
-        "minimumVersion": "2.1.316",
+        "minimumVersion": "2.1.355",
         "apiKeyEnv": [
           "ANTHROPIC_API_KEY"
         ],
@@ -65,7 +65,7 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "claude-acp"
         ],
-        "profileModel": "claude-opus-5-5",
+        "profileModel": "claude-opus-5-6",
         "provider": "Anthropic",
         "profileSwitchKeepsConversation": true
       },
@@ -155,7 +155,7 @@ export const AGENTS_CONFIG = {
           "package": "@agentclientprotocol/codex-acp",
           "executableEnv": "CODEX_PATH"
         },
-        "minimumVersion": "0.165.0",
+        "minimumVersion": "0.179.0",
         "apiKeyEnv": [
           "OPENAI_API_KEY",
           "CODEX_API_KEY"
@@ -172,7 +172,7 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "codex-acp"
         ],
-        "profileModel": "gpt-6-astra",
+        "profileModel": "gpt-6.3-astra",
         "provider": "OpenAI"
       },
       "models": {
