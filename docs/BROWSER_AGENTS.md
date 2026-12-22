@@ -243,6 +243,11 @@ the phone app show each tab as their own copy of the page, with their own sign-i
 page or dev server (`file://`, `localhost`, `127.0.0.1`, `[::1]`, `*.localhost`) loads through the
 host's file and port routes, and loads again when an agent reopens it (`runpane panels open` on the
 same page).
+A host file page loads only files in its own folder and the folders inside it there. When
+`runpane panels open` (or the `panels_open` tool) opens an HTML page that references local files
+outside its folder, the tab still opens and the result lists them in a warning with code
+`OUTSIDE_PAGE_FOLDER` (a `Warning:` line on stderr without `--json`): copy them into the page's
+folder or put them inline.
 
 When an agent acts on the tab (a click, typing, navigation or any other action; `browser_snapshot`,
 `browser_screenshot` and `browser_wait` don't count), the screen switches to a live stream of the

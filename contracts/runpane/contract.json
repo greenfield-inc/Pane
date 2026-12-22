@@ -10489,7 +10489,7 @@
       "`runpane panes archive` refreshes the configured upstream, reports exact unpushed commit evidence, and refuses unsafe archive operations unless `--force` is used. A branch whose upstream is gone counts as pushed when a merged GitHub pull request has HEAD as its head (`safetyCheck.mergedViaPr`). Add `--dry-run` to inspect the same evidence without archiving. `--remove-worktree` applies the same check and removal to an adopted worktree; local branches are always kept. Successful archives report `worktreeCleanup: completed` once the worktree is gone from its path and from git; `trashDeletion: pending` means its files are still being deleted in the background. When the folder could not be removed, the result says so: `ok: false`, `worktreeCleanup: failed`, with `cleanupError` (why) and `remainingPath` (what is still on disk); Pane keeps the cleanup: Retry cleanup on the Pane's row behind the archive icon at the bottom of the sidebar runs it again, and when something held a file open Pane also retries once when it next starts. `runpane panes archive --session <id|name> --merged` archives every Session Pane that is clean and pushed or merged, and reports a reason for each skipped Pane. Archive refuses a Pane with an agent mid-turn or waiting for an answer (`agent-busy`, listed in `safetyCheck.busyAgents`), or with a tab holding unsent composer text or unsaved editor edits (`unsent-input`, listed in `safetyCheck.unsentInput`), unless `--force` is used, and the Session sweep skips it. Add `--closed` to the sweep to also archive Panes whose PR closed without merging.",
       "`runpane panes rename` trims and updates a Pane's display name without changing its worktree, branch, panels, or focus, and returns the updated pane summary.",
       "`runpane panes focus` raises the Pane window and selects a Pane (and optionally one of its panels) exactly like clicking it in the UI. Because it steals the user's window focus, run it only on an explicit user request to open, focus, show, or switch to a Pane; never focus a Pane proactively, the same doctrine that keeps `panes create` background/no-focus for `--source agent`.",
-      "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. Given a `pane://open?pane=<id>&panel=<id>` link as `--url`, it brings that tab forward in its own Pane and opens nothing. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane.",
+      "`runpane panels open` opens a URL or a file from the Pane worktree as a tab in an existing Pane (default: the calling panel's Pane from `PANE_SESSION_ID`), in split view beside the agent unless `--tab` is passed. Files open in an editor tab with read-only previews for supported formats, and HTML opens as editable source; an existing tab showing the same target is reused. Given a `pane://open?pane=<id>&panel=<id>` link as `--url`, it brings that tab forward in its own Pane and opens nothing. It brings the tab forward for clients already showing that Pane, and never raises or focuses the Pane window or switches anyone's Pane. A host file page loads, on a connected desktop, only files in its own folder and the folders inside it, so when an opened HTML page references local files outside that folder the tab still opens and the result carries `warnings: [{code: \"OUTSIDE_PAGE_FOLDER\", files, fix}]` (a `Warning:` line on stderr without --json).",
       "`runpane panels close --panel <panel-id>` closes a tab exactly like closing it in Pane (a terminal tab's process stops) and never archives the Pane or touches its worktree. Only a tab an agent opened with `--source agent` can close; Pane records that opener, and `panels list` shows it as `openedBy`. It refuses, without closing, the person's tabs and every tab from before Pane recorded openers (`opened-by-user`), permanent tabs (`permanent`), an agent mid-turn or waiting for an answer (`agent-busy`), unsent composer text or unsaved editor edits (`unsent-input`), and a live tab whose input Pane cannot read, such as agents other than Claude and Codex or chat tabs (`input-unknown`). A refusal prints `{ ok: false, closed: false, refused: { code, message, next } }` and exits 1. A tab id that no longer exists returns `alreadyClosed: true`. `--dry-run` reports `wouldClose` and any refusal without closing. `--force` closes the tab anyway, as its close button does, for a stuck tab or one the person asked to close (`forced: true`); only a permanent tab still stays.",
       "`runpane panels list` lists tool panels inside one Pane session. A chat tab carries `chat`, its composer settings as its settings row shows them: `fullAccess` (Pane's Full access switch is on, or the agent is in a permission mode that never asks) and, while its agent runs, the current `mode`, `model` and `effort`. Each panel with a saved agent session ID reports it as `resumeId`, with `resumeSource` (`agent-farm`, `configured`, or `agent`) naming the rule that reopens the conversation.",
       "`runpane panels output` reads bounded recent terminal output from one panel and strips common terminal control noise for agent use.",
@@ -18157,6 +18157,36 @@
         },
         "reused": {
           "type": "boolean"
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Present when the opened host HTML page references local files a connected desktop won't load. The tab opens either way.",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "files",
+              "fix"
+            ],
+            "properties": {
+              "code": {
+                "enum": [
+                  "OUTSIDE_PAGE_FOLDER"
+                ]
+              },
+              "files": {
+                "type": "array",
+                "description": "Host paths of the referenced files outside the page's folder.",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fix": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false
@@ -26782,6 +26812,7 @@
           "It shows the user a page, plan, report, or dev server as a tab beside the agent, where they are already working.",
           "Write plans and reports as self-contained HTML files. Use --url with a file URL to render a page in a live browser, or --file to open its editable source; reopening the same target reuses its tab.",
           "When the user views Pane from another computer, a file page loads only files in its own folder and the folders inside it. Keep the page's CSS, scripts and images there, put them inline, or serve the folder over HTTP and open its localhost URL. Give file URLs as the host sees them, not as the other computer would.",
+          "Before it answers, Pane reads an opened HTML page (and the local stylesheets it links, one level deep) for local files it names outside its own folder: `src`, `href`, `srcset`, `poster` and CSS `url()` and `@import` in style attributes and `<style>` blocks. Remote URLs (http, https, data:, blob:) and anchors are skipped. Any it finds come back as `warnings: [{code: \"OUTSIDE_PAGE_FOLDER\", files, fix}]` (a `Warning:` line on stderr without --json); the tab still opens.",
           "Opening a tab does not steal window focus; use `panes focus` only on explicit user request.",
           "With `--source agent`, Pane records this tab as opened by an agent (and by the calling tab from PANE_PANEL_ID), so `panels close` can close it later."
         ]

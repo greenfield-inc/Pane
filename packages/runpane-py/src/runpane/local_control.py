@@ -1230,7 +1230,23 @@ def run_panels_open(parsed: Any) -> int:
         target = result.get("url") or result.get("filePath") or result.get("title")
         action = "Reused" if result.get("reused") else "Opened"
         print(f"{action} {result.get('type')} panel {result.get('panelId')} in pane {result.get('paneId')} ({result.get('placement')}): {target}")
+        for line in panel_open_warning_lines(result.get("warnings")):
+            print(line, file=sys.stderr)
     return 0
+
+
+def panel_open_warning_lines(warnings: Any) -> List[str]:
+    """A readable stderr line for each warning `panels open` returns."""
+    lines: List[str] = []
+    for warning in warnings or []:
+        files = [str(item) for item in warning.get("files") or []]
+        fix = warning.get("fix") or ""
+        if warning.get("code") == "OUTSIDE_PAGE_FOLDER":
+            count = "a file" if len(files) == 1 else f"{len(files)} files"
+            lines.append(f"Warning: the page references {count} outside its folder, which won't load on a connected desktop: {', '.join(files)}. Fix: {fix}.")
+        else:
+            lines.append(f"Warning: {warning.get('code')}: {', '.join(files)}. Fix: {fix}.")
+    return lines
 
 
 def run_panels_close(parsed: Any) -> int:
