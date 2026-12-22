@@ -667,6 +667,14 @@ interface PanelOpenResult {
   placement: 'split' | 'tab';
   active: boolean;
   reused: boolean;
+  /** `OUTSIDE_PAGE_FOLDER`: the page names local files a connected desktop won't load. */
+  warnings?: PanelOpenWarning[];
+}
+
+interface PanelOpenWarning {
+  code: string;
+  files: string[];
+  fix: string;
 }
 
 interface PanelCloseRequest {
@@ -2085,6 +2093,11 @@ const panelOpenResultSchema: BoundarySchema<PanelOpenResult> = boundary.object({
   placement: boundary.enumeration('split', 'tab'),
   active: boundary.boolean,
   reused: boundary.boolean,
+  warnings: boundary.optional(boundary.array(boundary.object({
+    code: boundary.string,
+    files: boundary.array(boundary.string),
+    fix: boundary.string,
+  }))),
 });
 const panelCloseResultSchema: BoundarySchema<PanelCloseResult> = boundary.object({
   ok: boundary.boolean,
@@ -3577,9 +3590,17 @@ export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
   } else {
     const target = result.url ?? result.filePath ?? result.title;
     console.log(`${result.reused ? 'Reused' : 'Opened'} ${result.type} panel ${result.panelId} in pane ${result.paneId} (${result.placement}): ${target}`);
+    for (const line of panelOpenWarningLines(result.warnings)) console.error(line);
   }
 
   return 0;
+}
+
+/** A readable stderr line for each warning `panels open` returns. */
+function panelOpenWarningLines(warnings: readonly PanelOpenWarning[] | undefined): string[] {
+  return (warnings ?? []).map(warning => warning.code === 'OUTSIDE_PAGE_FOLDER'
+    ? `Warning: the page references ${warning.files.length === 1 ? 'a file' : `${warning.files.length} files`} outside its folder, which won't load on a connected desktop: ${warning.files.join(', ')}. Fix: ${warning.fix}.`
+    : `Warning: ${warning.code}: ${warning.files.join(', ')}. Fix: ${warning.fix}.`);
 }
 
 export async function runPanelsClose(parsed: ParsedArgs): Promise<number> {

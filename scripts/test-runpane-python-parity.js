@@ -246,6 +246,31 @@ for delivery in json.load(sys.stdin):
   });
 }
 
+test('Python and Node print the same panels open warning for files outside the page folder', () => {
+  const result = { ok: true, paneId: 'p1', panelId: 't1', type: 'browser', title: 'index.html', url: 'file:///work/page/index.html', placement: 'split', active: true, reused: false, warnings: [{ code: 'OUTSIDE_PAGE_FOLDER', files: ['/work/shared/a.png', '/work/shared/app.js'], fix: "copy them into the page's folder or inline them" }] };
+  const args = ['panels', 'open', '--pane', 'p1', '--url', 'file:///work/page/index.html', '--yes'];
+  const python = runPython(`
+import contextlib, json, sys
+import runpane.local_control as local
+from runpane.cli import main
+result = json.load(sys.stdin)
+local.invoke_daemon = lambda *args, **kwargs: result
+with contextlib.redirect_stderr(sys.stdout):
+    assert main(${JSON.stringify(args)}) == 0
+`, result);
+  const node = spawnSync(process.execPath, ['-e', `
+    const daemon = require('./packages/runpane/dist/daemonClient');
+    const { main } = require('./packages/runpane/dist/cli');
+    daemon.invokeDaemon = async () => (${JSON.stringify(result)});
+    main(${JSON.stringify(args)}).then(code => { process.exitCode = code; }, error => { console.error(error); process.exitCode = 1; });
+  `], { cwd: root, encoding: 'utf8', timeout: 10000, env: { ...process.env, RUNPANE_TELEMETRY_DISABLED: '1' } });
+  assert.equal(node.status, 0, node.stderr);
+  const warning = "Warning: the page references 2 files outside its folder, which won't load on a connected desktop: /work/shared/a.png, /work/shared/app.js. Fix: copy them into the page's folder or inline them.";
+  assert.equal(node.stderr.trim(), warning);
+  assert.ok(python.split('\n').includes(warning), python);
+  assert.ok(!node.stdout.includes('Warning:'));
+});
+
 test('Python forwards update installer options so the shared preflight can reject unsupported choices', () => {
   const argv = JSON.parse(runPython(`
 import json

@@ -11436,6 +11436,22 @@ describe('runpane IPC handlers', () => {
       expect(result).toMatchObject({ ok: true, type: 'editor', filePath: 'plan.html', placement: 'split', reused: false, active: true });
     });
 
+    it('opens a page that names files outside its folder, with an OUTSIDE_PAGE_FOLDER warning (#1894)', async () => {
+      const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
+      fs.mkdirSync(path.join(worktree, 'report'));
+      fs.writeFileSync(path.join(worktree, 'report', 'index.html'), '<img src="../src/chart.png"><img src="ok.png"><a href="#top">top</a><script src="https://cdn.example.com/x.js"></script>');
+
+      const byUrl = await registry.invoke('runpane:panels:open', [{ paneId: session.id, url: pathToFileURL(path.join(worktree, 'report', 'index.html')).href, source: 'agent' }]);
+      const outside = { code: 'OUTSIDE_PAGE_FOLDER', files: [path.join(worktree, 'src', 'chart.png')], fix: "copy them into the page's folder or inline them" };
+      expect(byUrl).toMatchObject({ ok: true, type: 'browser', warnings: [outside] });
+
+      const byFile = await registry.invoke('runpane:panels:open', [{ paneId: session.id, filePath: 'report/index.html', source: 'agent' }]);
+      expect(byFile).toMatchObject({ ok: true, type: 'editor', warnings: [outside] });
+
+      const clean = await registry.invoke('runpane:panels:open', [{ paneId: session.id, filePath: 'plan.html', source: 'agent' }]);
+      expect(clean).not.toHaveProperty('warnings');
+    });
+
     it('records an agent as the opener, and keeps the first opener when a tab is reopened', async () => {
       const registry = createRegistry(openServices({ ...session, worktreePath: worktree }));
 
