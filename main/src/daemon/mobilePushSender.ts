@@ -841,7 +841,7 @@ function androidQuestionMessage(token: string, drawsButtons: boolean, question: 
 function notifyAlertText(item: NotifyItem, buttons: NotifyAlertButtons): NotifyAlertText {
   const compact = compactText(item);
   const lines = [compact.subhead?.text];
-  if (!buttons.category && compact.open) lines.push(compact.open);
+  if (compact.open && !buttons.category) lines.push(compact.open);
   return {
     title: compact.headline.text,
     subtitle: item.source.name.trim() || 'Pane',
@@ -852,7 +852,8 @@ function notifyAlertText(item: NotifyItem, buttons: NotifyAlertButtons): NotifyA
 /**
  * The buttons an alert offers: Approve and Deny, Reply, or up to three choices by their button
  * words (D-28), recommended first. A word answers for its choice (S-4: `choiceForButton`), so an
- * installed phone that sends back the text on its button answers correctly. Anything else opens the
+ * installed phone that sends back the text on its button answers correctly. A choice that needs the
+ * person's words gets no button, and the alert then ends with the Open label. Anything else opens the
  * sheet. A secret gets none: the system's reply field isn't a secure field, so a tap opens the app's sheet.
  */
 function notifyButtons(item: NotifyItem): NotifyAlertButtons {

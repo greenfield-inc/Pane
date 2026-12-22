@@ -9,10 +9,9 @@ export {
   type RemoteDaemonTransport,
   type RemoteFetch,
   type RemoteRequestContext,
-  type RemoteSchedule,
-  type RemoteTimer,
   type RemoteWakeTiming,
 } from './remoteDaemonClient';
+export type { RemoteSchedule, RemoteTimer } from './connectionLifecycle';
 export {
   CONNECTION_GRACE_MS,
   connectionNotice,
@@ -33,6 +32,7 @@ export {
   linkWithSavedRelayComputers,
   parseRelayPairingLink,
   relayAsleepSince,
+  relayStatus,
   relayComputerAddress,
   relayComputerOf,
   relayKeyMatchesId,
@@ -50,4 +50,4 @@ export {
   saveRemoteProfiles,
   type RemoteKeyValueStorage,
 } from './storage';
-export { terminalSnapshotText, type HostTerminalSnapshot } from './terminalSnapshot';
+export { readSettledSnapshot, terminalSnapshotText, type HostTerminalSnapshot } from './terminalSnapshot';

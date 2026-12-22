@@ -23,7 +23,9 @@ import type { ChatTabLauncher, ResolvedLaunch } from './manager';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
 import type { ResolvedProjectEnv } from '../projectEnvVars';
-import { clearSessionProfile, sessionGitCeiling } from '../sessionWorkspace';
+import { clearSessionProfile, prepareSessionWorkspace, sessionGitCeiling } from '../sessionWorkspace';
+import { readSessionForLaunch } from '../orchestrationSessionStore';
+import { withLock } from '../../utils/mutex';
 import { windowsLookupGuardEnv } from '../../utils/windowsProgram';
 import { plainProfileAgent } from '../../../../shared/agentProfiles';
 import { profilesOn } from '../agentFarm/profilesFeature';
@@ -61,8 +63,6 @@ export function chatTabEnv(panel: ToolPanel, state: ChatPanelState, projectEnv: 
   delete inherited[PANE_MCP_URL_ENV];
   delete inherited[PANE_MCP_TOKEN_ENV];
   delete inherited.PANE_SCRATCH_DIR;
-  delete inherited.PANE_AUTOPILOT_RUN_ID;
-  delete inherited.PANE_AUTOPILOT_DIR;
   const config = getRuntimeConfigManager().getConfig();
   const env = {
     ...inherited,
@@ -86,8 +86,6 @@ export function chatTabEnv(panel: ToolPanel, state: ChatPanelState, projectEnv: 
     session.GIT_CEILING_DIRECTORIES = sessionGitCeiling();
   }
   if (state.sessionFolder) session.PANE_SESSION_DIR = state.sessionFolder;
-  // Autopilot's tab: its run folder, for its documents (D-67). Never a Session (D-69).
-  if (state.autopilotRunId) { session.PANE_AUTOPILOT_RUN_ID = state.autopilotRunId; session.PANE_AUTOPILOT_DIR = state.cwd; }
   // T-110 (D-4): the snapshot the tab resolves from, so an agent-farm command its agent runs reads the same files.
   const snapshot = state.launch.kind === 'profile' && state.launch.snapshot ? state.launch.snapshot : state.agentFarmSnapshot;
   return withRunpaneBinOnPath(withSnapshotEnv({ ...env, ...session }, snapshot, profilesOn()));
@@ -115,6 +113,14 @@ export class AgentChatLauncher implements ChatTabLauncher {
   async resolve(panel: ToolPanel, saved: ChatPanelState): Promise<ResolvedLaunch> {
     const on = this.options.profilesOn ?? profilesOn;
     const state = withoutPaneProfile(saved, on);
+    const sessionId = state.orchestrationSessionId;
+    if (sessionId && state.sessionFolder) {
+      // A Session update can start this chat before it saves the new behavior.
+      await withLock('orchestration-sessions', () => {
+        const record = readSessionForLaunch(sessionId);
+        if (record && record.internalSessionId === panel.sessionId) prepareSessionWorkspace(record.id, record.profile, record);
+      });
+    }
     // A Session's agent that starts without Agent Farm writing its profile (Profiles off, a direct
     // agent such as OpenCode) starts without the profile an earlier start left in its folder (review F-2).
     if (state.orchestrationSessionId && state.sessionFolder && !(state.launch.kind === 'profile' && (on() || state.launch.keepsAgentFarm))) {
@@ -303,6 +309,8 @@ export interface SessionChatInput {
   resume?: string;
   /** The Session continues a conversation promoted from a terminal. */
   promoted?: boolean;
+  /** Its lead already runs in a chat tab (Switch to chat), so the terminal conversation lives there now. */
+  inChat?: boolean;
 }
 
 /**
@@ -314,10 +322,13 @@ export function sessionChatLaunch(input: SessionChatInput): { launch: ChatTabLau
   const { agent } = input;
   if (!agentConfig(agent)?.chat) return { terminalReason: `Chat tabs don't run ${agentLabel(agent)} yet.` };
   if (input.runtime === 'wsl') return { terminalReason: 'Chat tabs don\'t run in WSL.' };
-  if (input.resume || input.promoted) return { terminalReason: 'This Session continues a terminal conversation.' };
+  const continued = !!input.resume || !!input.promoted;
+  if (continued && !input.inChat) return { terminalReason: 'This Session continues a terminal conversation.' };
   if (input.customResume && !isStandardCustomResume(input.customResume)) return { terminalReason: 'Its launch settings use a custom resume command, which only a terminal can run.' };
   const command = input.launchCommand?.trim();
-  const launch = chatLaunchFromCommand(command, agent);
+  // The terminal it continues became this chat through Switch to chat, which took the command's --model as the chat's own setting.
+  const converted = continued ? chatLaunchForTerminal(command, agent) : undefined;
+  const launch = converted ? 'launch' in converted && converted.launch : chatLaunchFromCommand(command, agent);
   return launch ? { launch } : { terminalReason: `A chat can't run its launch command the same way: ${command}.` };
 }
 

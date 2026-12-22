@@ -1,4 +1,4 @@
-import { leadingQn } from '@shared/autopilotDecision';
+import { leadingQn } from '@shared/leadingQn';
 import { EMPTY_TODO_SCOPE, inTodoScope, todoApprovalScope, type TodoApprovalScope } from '@shared/sessionTodos';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { TodosSnapshot } from '@shared/types/todos';
@@ -31,7 +31,7 @@ export function sessionTodoScope(todos: TodosSnapshot | undefined, sessionId: st
  * own, and those of the to-dos it requested (`todos`), which name the to-do or its hidden Session
  * and not this one.
  */
-function countsFor(item: NotifyItem, sessionId: string, todos: TodoApprovalScope): boolean {
+export function countsFor(item: NotifyItem, sessionId: string, todos: TodoApprovalScope): boolean {
   return inSession(item, sessionId) || (summaryItemId(item) !== null && inTodoScope(item, todos));
 }
 
@@ -43,12 +43,17 @@ const newestFirst = (a: NotifyItem, b: NotifyItem) => b.createdAt - a.createdAt 
  * stays, as on Home's list.
  */
 export function sessionApprovalOrder(state: NotifySharedState | undefined, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): string[] {
-  return approvalItems(state).filter(item => countsFor(item, sessionId, todos) && !isWithAgent(item)).sort(newestFirst).map(item => item.id);
+  return sessionOpenApprovals(state, sessionId, todos).filter(item => !isWithAgent(item)).map(item => item.id);
+}
+
+/** Every approval still open in a Session, its to-dos' and the ones its agents are reading a reply to among them: what its board reads. */
+export function sessionOpenApprovals(state: NotifySharedState | undefined, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): NotifyItem[] {
+  return approvalItems(state).filter(item => countsFor(item, sessionId, todos)).sort(newestFirst);
 }
 
 /** A Session's approvals that wait on the person, its to-dos' among them, newest first: what its header pill counts. */
 export function sessionWaitingApprovals(state: NotifySharedState | undefined, sessionId: string, todos: TodoApprovalScope = EMPTY_TODO_SCOPE): NotifyItem[] {
-  return approvalItems(state).filter(item => item.state === 'waiting' && countsFor(item, sessionId, todos) && !isWithAgent(item)).sort(newestFirst);
+  return sessionOpenApprovals(state, sessionId, todos).filter(item => item.state === 'waiting' && !isWithAgent(item));
 }
 
 /**

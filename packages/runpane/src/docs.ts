@@ -1,5 +1,5 @@
+import { resolvePaneDir } from './env';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
@@ -20,11 +20,11 @@ const DEFAULT_LIMIT = 5;
 const EXCERPT_CHARS = 240;
 
 /**
- * Everything `docs search` covers: docs/*.md (indexed at build time next to this file),
+ * Everything `docs search` covers: the docs folder's Markdown and HTML (indexed at build time next to this file),
  * runpane help topics and per-command context from the contract, and the Pane Chat
  * skills the Pane app installed in its data directory.
  */
-export function loadDocs(paneDir: string | undefined, todos = todosOn(paneDir)): DocEntry[] {
+export function loadDocs(paneDir: string | undefined, todos = todosOn()): DocEntry[] {
   const entries: DocEntry[] = [];
   const indexFile = path.join(__dirname, 'docs-index.json');
   const bundledIndex = process.env.RUNPANE_BUNDLED_DOCS_INDEX;
@@ -51,7 +51,7 @@ export function loadDocs(paneDir: string | undefined, todos = todosOn(paneDir)):
     ].join('\n');
     entries.push({ path: `command/${command.name}`, title: `runpane ${command.name}`, kind: 'command', text });
   }
-  const skillsDir = path.join(paneDir ?? process.env.PANE_DIR ?? path.join(os.homedir(), '.pane'), 'skills', 'pane-chat');
+  const skillsDir = path.join(resolvePaneDir(paneDir), 'skills', 'pane-chat');
   for (const [dir, prefix] of [[path.join(skillsDir, 'skills'), 'skills'], [skillsDir, 'skills']] as const) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir).sort()) {
@@ -90,7 +90,7 @@ export function runDocsSearch(parsed: ParsedArgs): number {
 export function runDocsRead(parsed: ParsedArgs): number {
   const wanted = parsed.doc?.trim().replace(/^\/+/, '');
   if (!wanted) throw new Error('runpane docs read requires --doc.');
-  const todos = todosOn(parsed.paneDir);
+  const todos = todosOn();
   if (!todos && (isTodoDoc(wanted) || /^(help|command)\/todos\b/.test(wanted))) throw todosDisabledError();
   const doc = loadDocs(parsed.paneDir, todos).find((entry) => entry.path === wanted);
   if (!doc) {
@@ -129,7 +129,7 @@ function excerpt(text: string, terms: string[]): string {
   return `${start > 0 ? '…' : ''}${slice}${start + EXCERPT_CHARS < text.length ? '…' : ''}`;
 }
 
-/** docs/TODOS.md, the To-dos guide, which only reads while To-dos is on. */
+/** docs/TODOS.md, the note that To-dos was removed: not an agent's guide, so it isn't served. */
 function isTodoDoc(docPath: string): boolean {
   return /(^|\/)TODOS\.md$/i.test(docPath);
 }

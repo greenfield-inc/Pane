@@ -18,6 +18,10 @@ const SILENCE_TIMEOUT: Duration = Duration::from_secs(75);
 const SLOW_CONN_DELAY: Duration = Duration::from_secs(1);
 /// A Public CA API call that takes longer fails, so a stalled mint never holds a computer's key.
 const EAB_TIMEOUT: Duration = Duration::from_secs(15);
+const OUTBOUND_QUEUE_CAP: usize = 2048;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+const WRITER_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 enum ReadError {
     Closed,
@@ -48,6 +52,19 @@ async fn write_line<W: AsyncWrite + Unpin>(w: &mut W, line: &str) -> std::io::Re
     w.write_all(line.as_bytes()).await?;
     w.write_all(b"\n").await?;
     w.flush().await
+}
+
+async fn write_line_timed<W: AsyncWrite + Unpin>(w: &mut W, line: &str, timeout: Duration) -> bool {
+    matches!(
+        tokio::time::timeout(timeout, write_line(w, line)).await,
+        Ok(Ok(()))
+    )
+}
+
+fn queue_out(tx: &mpsc::Sender<Out>, done: &CancellationToken, out: Out) {
+    if tx.try_send(out).is_err() {
+        done.cancel();
+    }
 }
 
 fn error(code: &str, message: &str) -> String {
@@ -81,8 +98,8 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
         Level::Over => {
             let message = "Too many control connections from this address; try again in a minute.";
             tracing::info!(%peer, "control connection refused: too many this minute");
-            let _ = write_line(&mut wr, &error("over-limit", message)).await;
-            let _ = wr.shutdown().await;
+            let _ = write_line_timed(&mut wr, &error("over-limit", message), WRITE_TIMEOUT).await;
+            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, wr.shutdown()).await;
             return;
         }
         Level::Slow => tokio::time::sleep(SLOW_CONN_DELAY).await,
@@ -90,9 +107,12 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
     }
 
     let nonce = random_b64url::<32>();
-    if write_line(&mut wr, &frame(json!({"t": "challenge", "nonce": nonce})))
-        .await
-        .is_err()
+    if !write_line_timed(
+        &mut wr,
+        &frame(json!({"t": "challenge", "nonce": nonce})),
+        WRITE_TIMEOUT,
+    )
+    .await
     {
         return;
     }
@@ -115,8 +135,8 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
         Ok(id) => id,
         Err((code, message)) => {
             tracing::info!(%peer, code, "control connection refused");
-            let _ = write_line(&mut wr, &error(code, message)).await;
-            let _ = wr.shutdown().await;
+            let _ = write_line_timed(&mut wr, &error(code, message), WRITE_TIMEOUT).await;
+            let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, wr.shutdown()).await;
             return;
         }
     };
@@ -144,8 +164,8 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
     };
     if let Some((code, message)) = refusal {
         tracing::info!(id, %peer, code, "control connection refused");
-        let _ = write_line(&mut wr, &error(code, message)).await;
-        let _ = wr.shutdown().await;
+        let _ = write_line_timed(&mut wr, &error(code, message), WRITE_TIMEOUT).await;
+        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, wr.shutdown()).await;
         return;
     }
     let name: String = hello["name"]
@@ -158,16 +178,16 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
 
     let welcome =
         json!({"t": "welcome", "id": id, "domain": state.domain, "region": state.cfg.region});
-    if write_line(&mut wr, &frame(welcome)).await.is_err() {
+    if !write_line_timed(&mut wr, &frame(welcome), WRITE_TIMEOUT).await {
         return;
     }
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    let handle = state.register_agent(&id, tx.clone());
+    let (tx, mut rx) = mpsc::channel(OUTBOUND_QUEUE_CAP);
+    let done = CancellationToken::new();
+    let handle = state.register_agent(&id, tx.clone(), done.clone());
     let _ = state.publish(&id, local.clone(), None, true).await;
     tracing::info!(id, %peer, name_len = name.len(), "computer connected");
 
     // The writer drains queued frames; a Close frame is written last and ends the session.
-    let done = CancellationToken::new();
     let writer = {
         let done = done.clone();
         tokio::spawn(async move {
@@ -178,18 +198,28 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
                 };
                 match out {
                     Some(Out::Frame(line)) => {
-                        if write_line(&mut wr, &line).await.is_err() {
+                        let ok = tokio::select! {
+                            _ = done.cancelled() => false,
+                            res = write_line_timed(&mut wr, &line, WRITE_TIMEOUT) => res,
+                        };
+                        if !ok {
                             break;
                         }
                     }
                     Some(Out::Close(line)) => {
-                        let _ = write_line(&mut wr, &line).await;
+                        let _ = tokio::select! {
+                            _ = done.cancelled() => false,
+                            res = write_line_timed(&mut wr, &line, WRITE_TIMEOUT) => res,
+                        };
                         break;
                     }
                     None => break,
                 }
             }
-            let _ = wr.shutdown().await;
+            tokio::select! {
+                _ = done.cancelled() => {},
+                _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, wr.shutdown()) => {},
+            };
             done.cancel();
         })
     };
@@ -198,8 +228,9 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
         let read = tokio::select! {
             _ = done.cancelled() => break "closed by relay",
             _ = state.shutdown.cancelled() => {
-                let _ = tx.send(crate::state::close_frame("shutdown", "The relay is restarting."));
-                let _ = tokio::time::timeout(Duration::from_secs(2), done.cancelled()).await;
+                if tx.try_send(crate::state::close_frame("shutdown", "The relay is restarting.")).is_ok() {
+                    let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, done.cancelled()).await;
+                }
                 break "shutdown";
             }
             r = tokio::time::timeout(SILENCE_TIMEOUT, read_frame(&mut rd)) => r,
@@ -217,7 +248,7 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
         let req = v.get("req").cloned().unwrap_or(Value::Null);
         match v["t"].as_str().unwrap_or("") {
             "ping" => {
-                let _ = tx.send(Out::Frame(frame(json!({"t": "pong"}))));
+                queue_out(&tx, &done, Out::Frame(frame(json!({"t": "pong"}))));
             }
             "local" => {
                 local = parse_local(&v["local"]);
@@ -243,7 +274,7 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
                     _ => json!({"t": "error", "req": req, "code": "bad-request",
                         "message": "values must be at most 2 strings of at most 64 bytes"}),
                 };
-                let _ = tx.send(Out::Frame(frame(answer)));
+                queue_out(&tx, &done, Out::Frame(frame(answer)));
             }
             "eab" => {
                 let staging = v["staging"].as_bool().unwrap_or(false);
@@ -268,10 +299,10 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
                     None
                 };
                 if let Some(refusal) = refusal {
-                    let _ = tx.send(Out::Frame(frame(refusal)));
+                    queue_out(&tx, &done, Out::Frame(frame(refusal)));
                     continue;
                 }
-                let (state, tx, id) = (state.clone(), tx.clone(), id.clone());
+                let (state, tx, done, id) = (state.clone(), tx.clone(), done.clone(), id.clone());
                 tokio::spawn(async move {
                     let minted = tokio::time::timeout(EAB_TIMEOUT, state.eab.mint(staging))
                         .await
@@ -294,11 +325,11 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
                                 "message": format!("The relay could not get a Google Trust Services key: {e}")})
                         }
                     };
-                    let _ = tx.send(Out::Frame(frame(answer)));
+                    queue_out(&tx, &done, Out::Frame(frame(answer)));
                 });
             }
             "alert" | "grant" => {
-                let (state, tx, id) = (state.clone(), tx.clone(), id.clone());
+                let (state, tx, done, id) = (state.clone(), tx.clone(), done.clone(), id.clone());
                 tokio::spawn(async move {
                     let mut answer = if v["t"] == "alert" {
                         state.alerts.deliver(&id, &v).await
@@ -306,16 +337,86 @@ pub async fn run(state: Arc<State>, stream: BoxStream, peer: IpAddr) {
                         state.alerts.send_grant(&id, &v).await
                     };
                     answer["req"] = req;
-                    let _ = tx.send(Out::Frame(frame(answer)));
+                    queue_out(&tx, &done, Out::Frame(frame(answer)));
                 });
             }
             _ => {}
         }
     };
     done.cancel();
-    let _ = writer.await;
+    let mut writer = writer;
+    if tokio::time::timeout(WRITER_JOIN_TIMEOUT, &mut writer)
+        .await
+        .is_err()
+    {
+        writer.abort();
+    }
     if state.unregister_agent(&id, handle.session) {
         let _ = state.publish(&id, local, None, false).await;
     }
     tracing::info!(id, %peer, reason, "computer disconnected");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::id::{b64url, id_from_spki};
+    use p256::ecdsa::{DerSignature, SigningKey, signature::Signer};
+    use p256::pkcs8::EncodePublicKey;
+
+    #[tokio::test]
+    async fn paused_peer_socket_still_unregisters_agent_promptly() {
+        let state = Arc::new(State::for_tests());
+        // Small buffer so outbound frames quickly hit backpressure when peer stops reading.
+        let (peer, server) = tokio::io::duplex(256);
+        let (peer_rd, mut peer_wr) = tokio::io::split(peer);
+        let mut peer_rd = BufReader::new(peer_rd);
+
+        let agent_task = tokio::spawn(run(
+            state.clone(),
+            Box::new(server),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        ));
+
+        let challenge = read_frame(&mut peer_rd).await.ok().unwrap();
+        let nonce = challenge["nonce"].as_str().unwrap();
+
+        let key = SigningKey::from_bytes(&[7u8; 32].into()).unwrap();
+        let spki = key.verifying_key().to_public_key_der().unwrap();
+        let sig: DerSignature = key.sign(format!("pane-relay-v1:{nonce}").as_bytes());
+        let id = id_from_spki(spki.as_bytes());
+
+        let hello = json!({
+            "t": "hello",
+            "v": 1,
+            "spki": b64url(spki.as_bytes()),
+            "sig": b64url(sig.as_bytes()),
+            "name": "test-host",
+            "local": [],
+        });
+        write_line(&mut peer_wr, &frame(hello)).await.unwrap();
+        let welcome = read_frame(&mut peer_rd).await.ok().unwrap();
+        assert_eq!(welcome["t"], "welcome");
+
+        // Stop reading from `peer_rd` while flooding outbound frames into the writer so its
+        // `write_line` blocks on the full duplex buffer.
+        let handle = state.agent(&id).expect("agent registered");
+        let payload = "x".repeat(512);
+        for _ in 0..8 {
+            let _ = handle.tx.try_send(Out::Frame(payload.clone()));
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        // Close the peer's write half while keeping `peer_rd` alive and unread (simulating
+        // a backpressured/stalled TCP send buffer during teardown).
+        peer_wr.shutdown().await.unwrap();
+
+        let done = tokio::time::timeout(Duration::from_secs(2), agent_task).await;
+        assert!(
+            done.is_ok(),
+            "agent::run deadlocked waiting for blocked writer"
+        );
+        assert!(state.agent(&id).is_none(), "agent was not unregistered");
+        drop(peer_rd);
+    }
 }

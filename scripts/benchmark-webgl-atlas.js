@@ -153,8 +153,12 @@ function median(values) {
 
 process.on('unhandledRejection', (error) => { console.error(error); app.exit(1); });
 
+// Never takes focus from the app the person is in.
+if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 1200, height: 800, webPreferences: { backgroundThrottling: false } });
+  const win = new BrowserWindow({ width: 1200, height: 800, show: false, webPreferences: { backgroundThrottling: false } });
+  win.showInactive();
   win.webContents.on('console-message', (event) => console.log('[page]', event.message));
   await win.loadURL('data:text/html,<body style="margin:0;background:black"><div id="term"></div></body>');
   const css = fs.readFileSync(path.join(XTERM_DIR, 'xterm/css/xterm.css'), 'utf8');

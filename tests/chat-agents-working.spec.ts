@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
-// D-276: "N working" above the chat box counts the Session's agents actively working, nothing else;
+// D-276: "N working" under the chat box counts the Session's agents actively working, nothing else;
 // clicking it lists each one with its tab, and a row opens that tab.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
 const shots = process.env.PANE_VERIFY_DIR;

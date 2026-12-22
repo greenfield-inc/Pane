@@ -13,6 +13,7 @@
 import { create } from 'zustand';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useProfilesStore } from '../stores/profilesStore';
+import { allowPageFocus } from './pageFocusGuard';
 import { holdCursorThroughSwitch, machineSwitchInFlight, releaseSwitchCursorHold } from './switchCursorHold';
 import {
   SESSION_CURSOR_ATTRIBUTE,
@@ -111,7 +112,7 @@ function collectFocusStops(): FocusStop<HTMLElement>[] {
     stops.push(asStop(group, 'group', group.getAttribute('data-group-focused') === 'true'));
   }
   if (groups.length === 0) {
-    // A view without splits (Home, the main-repo Pane, Loops) is one stop.
+    // A view without splits (Home, the main-repo Pane) is one stop.
     const outermost = mains.find(main => !mains.some(other => other !== main && other.contains(main)));
     if (outermost) stops.push(asStop(outermost, 'main'));
   }
@@ -180,6 +181,8 @@ function focusInside(container: HTMLElement): boolean {
   for (const selector of FOCUS_TARGETS) {
     const target = Array.from(scope.querySelectorAll<HTMLElement>(selector)).find(isShown);
     if (target) {
+      // The person moves into a page with these keys: it may keep the focus.
+      if (target.tagName === 'WEBVIEW') allowPageFocus(target);
       target.focus({ preventScroll: true });
       // A focused <webview> is the document's active element too.
       if (document.activeElement === target) return true;
@@ -337,9 +340,9 @@ export function approvalColumnTabCount(column: HTMLElement): number {
 
 /**
  * The tab keys (next, previous, a number) show another of the column's tabs:
- * Decide, Summary, the references, the origin chat. Focus stays
+ * Decide, Explainer, the references, the origin chat. Focus stays
  * in the column; if it was in the tab that went away, it lands on the tab
- * just shown, so the next tab key still reaches Pane (a Summary frame or a
+ * just shown, so the next tab key still reaches Pane (an Explainer frame or a
  * page would keep it).
  */
 export function showApprovalColumnTab(column: HTMLElement, pick: (current: number, count: number) => number): void {

@@ -12,7 +12,7 @@ import { Icon, ListRow, ListSection, Screen } from '@/ui';
 const TITLES: Record<AppearanceSlot, string> = { theme: 'Theme', light: 'Light theme', dark: 'Dark theme' };
 
 /**
- * Settings › Display › a theme: the desktop's 27 themes, in its order and groups. Picking one
+ * Settings › Display › a theme: the desktop's 28 themes, in its order and groups. Picking one
  * draws the app in it at once when its slot is the one showing; the screen stays open to compare.
  */
 export default function ThemeSettingsScreen() {

@@ -26,9 +26,18 @@ function screenLines(text: string): string[] {
   return text.split(/\r?\n/u).map(line => line.trim());
 }
 
+// Claude can draw a label into its box's border (`──── 1 task running ──`, a queued-message hint),
+// so a rule is a run of `─` that may carry a label after a space, with the line still beginning or
+// ending in the run. It always sits directly above or below the `❯` line, which keeps a stray
+// transcript rule from reading as a box.
+const RULE = /^(?:─{3,}|─{2,}\s.*\s─{2,}|─{3,}\s.*|.*\s─{3,})$/u;
+
 function isRule(line: string | undefined): boolean {
-  return line !== undefined && /^─{3,}$/u.test(line);
+  return line !== undefined && RULE.test(line);
 }
+
+// Hints Claude draws inside an empty composer; they are not input.
+const CLAUDE_COMPOSER_HINT = /^(?:press up to edit queued messages|paste again to expand)\b/iu;
 
 interface ClaudeComposerBox {
   composer: AgentComposerState;
@@ -48,7 +57,7 @@ function findClaudeComposerBox(lines: readonly string[]): ClaudeComposerBox | un
 
     const closingRule = lines.findIndex((line, lineIndex) => lineIndex > index && isRule(line));
     const end = closingRule < 0 ? lines.length : closingRule;
-    const held = [match[1] ?? '', ...lines.slice(index + 1, end)];
+    const held = [match[1] ?? '', ...lines.slice(index + 1, end)].filter(line => !CLAUDE_COMPOSER_HINT.test(line));
     return {
       composer: { isPresent: true, hasUndeliveredText: held.some(line => line.length > 0) },
       closed: closingRule >= 0,
@@ -142,6 +151,46 @@ export function readAgentComposerText(
   const prompt = findCodexPrompt(lines);
   if (prompt) return prompt.heldText || undefined;
   return text.match(CODEX_PASTED_CONTENT)?.[0];
+}
+
+/** The agents whose composer readComposerFor can read. */
+const READABLE_COMPOSERS: ReadonlySet<string> = new Set(['claude', 'codex']);
+
+export function hasReadableComposer(agent: string): boolean {
+  return READABLE_COMPOSERS.has(agent);
+}
+
+const PASTE_MARKER = /^\[Pasted (?:text #\d+(?: \+\d+ lines)?|Content \d+ chars)\]$/iu;
+const lettersAndDigits = (text: string): string => text.replace(/[^\p{L}\p{N}]+/gu, '');
+
+/**
+ * Whether a Claude or Codex composer is empty, holds exactly `message` however it wraps, or shows
+ * anything else: other text, a menu, or no composer at all. `justTyped` also takes the agent's paste
+ * marker for `message`, which only the one who just typed into an empty composer can know.
+ */
+export function readComposerFor(
+  message: string | undefined,
+  text: string,
+  agentType: CliAgentType | undefined,
+  layers: ComposerScreenLayers,
+  justTyped: boolean,
+): 'empty' | 'holds' | 'other' {
+  const composer = detectAgentComposer(text, agentType, layers);
+  if (!composer.isPresent) return 'other';
+  if (!composer.hasUndeliveredText) return 'empty';
+  const lines = screenLines(layers.typedText ?? text);
+  let held = '';
+  if (agentType === 'claude') held = findClaudeComposerBox(lines)?.heldText ?? '';
+  else {
+    const prompt = findCodexPrompt(lines);
+    if (!prompt) return 'other';
+    // Codex wraps held text onto the rows below its prompt, up to the next empty one or its frame.
+    const after = lines.slice(prompt.row + 1);
+    const end = after.findIndex(line => line.length === 0 || isRule(line));
+    held = [prompt.heldText, ...(end < 0 ? after : after.slice(0, end))].join('\n');
+  }
+  if (message === undefined) return 'other';
+  return (justTyped && PASTE_MARKER.test(held.trim())) || lettersAndDigits(held) === lettersAndDigits(message) ? 'holds' : 'other';
 }
 
 // Claude 2.1 lists queued messages above its composer with a `ctrl+x ctrl+s to

@@ -1,0 +1,8 @@
+{
+  "name": "pane-glass",
+  "version": "0.1.0",
+  "private": true,
+  "description": "System glass (Liquid Glass, or a system blur on older iOS) behind Pane's floating surfaces",
+  "license": "Apache-2.0",
+  "main": "index.ts"
+}

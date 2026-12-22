@@ -13,7 +13,7 @@ const KEPT_ATTRIBUTE = 'data-expand-kept';
 
 /**
  * Something in a tab that can expand to fill Pane's main content (T-161): a page or file shown in an
- * approval, a to-do's attachment, or the Autopilot stack. Expanded, this same element turns
+ * approval, or a to-do's attachment. Expanded, this same element turns
  * `position: fixed` over its view's main content (expandedArea: the sidebars stay), with a bar naming
  * it and a Collapse button; collapsed, it fills its place again. Its children are never moved or
  * remounted, so a <webview> inside keeps its page, sign-ins and scroll.
@@ -25,13 +25,13 @@ export function ExpandableRegion({ id, label, children }: { id: string; label: s
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => registerExpandTarget(id, { root: () => ref.current }), [id]);
-  // Scroll in Pane's own DOM (a text file, the Summary's frame, an image at actual size): noted
+  // Scroll in Pane's own DOM (a text file, the Explainer's frame, an image at actual size): noted
   // while still in place, put back after collapsing when the bigger size moved it (F-3).
   const saved = useRef<SavedScroll[]>([]);
   useEffect(() => registerExpandPreparer(id, async () => {
     saved.current = ref.current ? saveScroll(ref.current) : [];
   }), [id]);
-  // The Summary's frame keeps Pane's Expand key and Esc (F-4).
+  // The Explainer's frame keeps Pane's Expand key and Esc (F-4).
   useEffect(() => (ref.current ? relayFrameKeys(ref.current) : undefined), []);
   // Gone (another tab picked, the approval closed): nothing is left expanded.
   useEffect(() => () => { if (isExpandedTab(id)) collapseExpandedTab(); }, [id]);

@@ -17,7 +17,7 @@ store — can no longer occur.
 globally installed `claude`:
 
 - npm/pnpm bin stubs are shell scripts on Windows, so `node-pty` cannot execute them
-  directly (error code 193). The proactive Node.js fallback in `AbstractCliManager.ts`
+  directly (error code 193). The proactive Node.js fallback in `claudeCodeManager.ts`
   handles this.
 - Those stubs resolve their target through `$basedir`-relative paths, which break when the
   process is spawned with a worktree as `cwd`. `findCliNodeScript()` in `nodeFinder.ts`
@@ -38,9 +38,9 @@ Claude Code was failing to spawn properly on Windows when Pane runs it in a work
 
 **Cause:** Error code 193 on Windows means "not a valid Win32 application". This occurs when trying to execute a shell script (like npm bin stubs) directly via `node-pty` instead of through a shell or Node.js.
 
-**Fix Applied:** The PTY host classifies the spawn failure as `E193` (`classifySpawnError()` in `main/src/ptyHost/ptyHostMain.ts`). `AbstractCliManager.ts` matches the error message (`error code: 193` or `not a valid Win32 application`) and retries with the Node.js fallback.
+**Fix Applied:** The PTY host classifies the spawn failure as `E193` (`classifySpawnError()` in `main/src/ptyHost/ptyHostMain.ts`). `claudeCodeManager.ts` matches the error message (`error code: 193` or `not a valid Win32 application`) and retries with the Node.js fallback.
 
-**Location:** `main/src/ptyHost/ptyHostMain.ts` and `main/src/services/panels/cli/AbstractCliManager.ts`
+**Location:** `main/src/ptyHost/ptyHostMain.ts` and `main/src/services/panels/claude/claudeCodeManager.ts`
 
 ### Issue 2: Module Not Found (Fixed)
 
@@ -58,17 +58,9 @@ When the `cwd` is set to the worktree directory, the relative path resolves inco
 
 ## Solution Applied
 
-### Fix 1: Proactive Windows Node.js Fallback
+### Fix 1: Windows runs Claude Code through Node.js
 
-On Windows, we now proactively use the Node.js fallback instead of waiting for failures:
-
-```typescript
-// In spawnPtyProcess() at main/src/services/panels/cli/AbstractCliManager.ts
-if (os.platform() === 'win32') {
-  this.logger?.verbose(`[${this.getCliToolName()}] Windows detected, using Node.js fallback proactively`);
-  nodeFallbackTools.add(needsNodeFallbackKey);
-}
-```
+On Windows, `spawnPtyProcess()` in `main/src/services/panels/claude/claudeCodeManager.ts` always runs the CLI through Node.js. macOS and Linux run it under `/bin/sh -c 'exec …'` and never use this path.
 
 This bypasses the problematic shell script execution entirely.
 
@@ -94,20 +86,18 @@ The file at `Pane/node_modules/.bin/claude` is a shell script that:
 
 The `$basedir` is the directory containing the script, but when node-pty spawns with a different `cwd`, the relative path resolution breaks.
 
-### Why the Proactive Approach?
+### Why always, and not only after a failure?
 
-The reactive fallback (catching error code 193) wasn't enough because:
+Retrying through Node.js after error code 193 wasn't enough because:
 - The spawn could "succeed" from node-pty's perspective
 - But the process would exit immediately with code 1 (MODULE_NOT_FOUND)
 - By the time we knew it failed, it was too late to retry
 
-By proactively using Node.js on Windows, we avoid the shell script entirely and directly invoke the CLI script with the correct absolute path.
+By always using Node.js on Windows, we avoid the shell script entirely and directly invoke the CLI script with the correct absolute path.
 
 ## Files Modified
 
-1. `main/src/services/panels/cli/AbstractCliManager.ts` - Added:
-   - Proactive Windows Node.js fallback detection
-   - Error code 193 message matching (reactive fallback)
+1. `main/src/services/panels/claude/claudeCodeManager.ts` - Windows runs the CLI through Node.js
 2. `main/src/ptyHost/ptyHostMain.ts` - `classifySpawnError()` reports error 193 as `E193`
 3. `main/src/utils/nodeFinder.ts` - Enhanced `findCliNodeScript()` with:
    - pnpm structure detection
@@ -118,7 +108,7 @@ By proactively using Node.js on Windows, we avoid the shell script entirely and 
 ## Debug Logs to Check
 
 - `backend-debug.log` - Look for:
-  - `Windows detected, using Node.js fallback proactively`
+  - `Windows detected, running through Node.js`
   - `Detected pnpm structure`
   - `Found pnpm CLI script at:`
   - `Using Node.js:`

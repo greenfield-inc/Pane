@@ -4,16 +4,17 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../../shared/types/notify';
+import { ORIGINAL_IMAGE_ATTRIBUTE } from '../../../../shared/types/approvalPage';
 import { conditionWrap, cssReferences } from './css';
-import { attributeText, htmlParts, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from './html';
-import { imageSize } from './imageSize';
+import { attributeText, htmlParts, MAX_HTML_TAGS, srcsetCandidates, validSrcsetDescriptors, type HtmlAttribute } from '../../../../shared/utils/html';
+import { imageSize } from '../../../../shared/utils/imageSize';
 import { nativeImageResizer, withTimeout, type ImageResizer } from './resize';
 import { inside, probe, readInside, type Probe, type ReadHooks } from './safeRead';
 
 /**
- * A card's linked page and Summary page are read on the machine that holds the approval and sent
+ * A card's linked page and Explainer page are read on the machine that holds the approval and sent
  * to the viewing screen as HTML text, which other machines, the web app and the phone show in a
- * srcdoc frame (the Summary under NOTIFY_SUMMARY_CSP, which loads data: only). Files beside the page
+ * srcdoc frame (the Explainer under NOTIFY_SUMMARY_CSP, which loads data: only). Files beside the page
  * don't travel, so the holding machine puts the page's images, stylesheets and fonts inline as
  * data: URIs when it serves the page. Nothing is stored: it runs on each read, cached while every
  * file it looked at is unchanged.
@@ -41,8 +42,6 @@ const DOWNSCALE_WIDTH = 1600;
 const MAX_OMISSIONS = 50;
 /** Per pass: CSS tokens read, references looked at, distinct paths probed, remote references named. */
 const MAX_CSS_TOKENS = 1_000_000;
-/** Start tags read in one page, before any reference is looked at. */
-const MAX_HTML_TAGS = 100_000;
 const MAX_REFERENCES = 5_000;
 const MAX_PROBES = 1_000;
 const MAX_REMOTE = 50;
@@ -97,7 +96,7 @@ export interface InlineResult {
   /** References sent smaller than they are. */
   downscaled: string[];
   placeholders: Placeholder[];
-  /** Remote http(s) and protocol-relative references: left alone, and blocked in a Summary. At most MAX_REMOTE, then a count. */
+  /** Remote http(s) and protocol-relative references: left alone, and blocked in an Explainer. At most MAX_REMOTE, then a count. */
   remote: string[];
   remoteMore: number;
   /** Even with every image a placeholder the page passed its budget, so it was sent as written. */
@@ -141,7 +140,8 @@ interface Asset {
 type Part = TextPart | AssetPart | SheetPart;
 interface TextPart { text: string }
 const text = (value: string): TextPart => ({ text: value });
-interface AssetPart { asset: Asset; suffix: string; css: boolean }
+/** `original`: an `<img src>`'s reference as the page wrote it; marked on the tag when the image goes shrunk (D-680). */
+interface AssetPart { asset: Asset; suffix: string; css: boolean; original?: string }
 interface SheetPart { sheet: Sheet; open: string; close: string; fallback: string }
 interface Sheet { ref: string; parts: Part[]; omitted?: boolean }
 
@@ -550,7 +550,7 @@ async function tagParts(html: string, tag: { name: string; start: number; end: n
       }
       const sheet = await sheetFor(href.value, base, [], 0, pass);
       if (!sheet) return undefined;
-      // A stylesheet becomes a <style>: the Summary's policy allows inline styles only.
+      // A stylesheet becomes a <style>: the Explainer's policy allows inline styles only.
       const open = `<style${media?.value ? ` media="${attributeText(media.value)}"` : ''}>`;
       return [{ sheet, open, close: '</style>', fallback: html.slice(tag.start, tag.end) }];
     }
@@ -567,7 +567,7 @@ async function tagParts(html: string, tag: { name: string; start: number; end: n
     let value: Part[] | undefined;
     if (isAsset) {
       const part = await assetPart(entry.value, base, pass, false);
-      if (part) value = [part];
+      if (part) value = [tag.name === 'img' && entry.name === 'src' ? { ...part, original: entry.value } : part];
     } else if (entry.name === 'srcset') {
       // Parsed only as far as the page's reference budget reaches (#1905 review F-2): a huge list
       // is never built in memory, and what's past the cap stays as written.
@@ -721,7 +721,7 @@ function measure(parts: Part[], memo: Map<Sheet, number>): number {
   let size = 0;
   for (const part of parts) {
     if ('text' in part) size += Buffer.byteLength(part.text);
-    else if ('asset' in part) size += assetCost(part.asset) + Buffer.byteLength(part.suffix) + (part.css ? 5 : 0);
+    else if ('asset' in part) size += assetCost(part.asset) + Buffer.byteLength(part.suffix) + (part.css ? 5 : 0) + Buffer.byteLength(originalMark(part));
     else if (part.sheet.omitted) size += Buffer.byteLength(part.fallback);
     else {
       let inner = memo.get(part.sheet);
@@ -883,13 +883,23 @@ function uriOf(asset: Asset, machine: string): string {
   return asset.uri;
 }
 
+/**
+ * After a shrunk `<img src>`'s value: closes it and names the file the page used, so a screen can ask
+ * this machine for the original (PAGE_IMAGE_CHANNEL). Only an image sent shrunk, never a placeholder.
+ */
+function originalMark(part: AssetPart): string {
+  const { asset, original } = part;
+  if (original === undefined || !asset.downscaled || asset.placeholder || asset.dropped) return '';
+  return `" ${ORIGINAL_IMAGE_ATTRIBUTE}="${attributeText(original)}`;
+}
+
 function render(doc: Part[], machine: string): string {
   const memo = new Map<Sheet, string>();
   const emit = (parts: Part[]): string => {
     let out = '';
     for (const part of parts) {
       if ('text' in part) out += part.text;
-      else if ('asset' in part) out += part.css ? `url(${uriOf(part.asset, machine)}${part.suffix})` : `${uriOf(part.asset, machine)}${part.suffix}`;
+      else if ('asset' in part) out += part.css ? `url(${uriOf(part.asset, machine)}${part.suffix})` : `${uriOf(part.asset, machine)}${part.suffix}${originalMark(part)}`;
       else if (part.sheet.omitted) out += part.fallback;
       else {
         let inner = memo.get(part.sheet);

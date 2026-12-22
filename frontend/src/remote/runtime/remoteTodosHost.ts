@@ -1,8 +1,6 @@
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyCommand, type NotifyRemoteCommand, type NotifySharedState, type NotifySnapshot } from '../../../../shared/types/notify';
-import type { AutopilotDocument } from '../../../../shared/types/autopilot';
-import type { TodoActionResult, TodoDetail, TodoRecord, TodosSnapshot } from '../../../../shared/types/todos';
+import type { DictationTransport } from '../../stores/dictationStore';
 import { installNotifyApi, subscribeNotify, useNotifyStore, type NotifyApi } from '../../stores/notifyStore';
-import { installTodosApi, resetTodos, watchTodos, type TodosAnswer, type TodosApi } from '../../stores/todosStore';
 import type { RemoteRuntimeAdapter } from './remoteRuntimeAdapter';
 
 /** Where a shared state sits in the host's order: a new epoch is a restarted host. */
@@ -69,34 +67,6 @@ export function remoteNotifyCommand(command: NotifyCommand): NotifyRemoteCommand
   }
 }
 
-async function answer<T>(work: () => Promise<T>): Promise<TodosAnswer<T>> {
-  try {
-    return { success: true, data: await work() };
-  } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-/** The to-do screens' API over the daemon connection: the host's `todos:*` channels and its events. */
-function remoteTodosApi(adapter: RemoteRuntimeAdapter): TodosApi {
-  return {
-    snapshot: () => answer(() => adapter.invoke<TodosSnapshot>('todos:snapshot')),
-    detail: (number) => answer(() => adapter.invoke<TodoDetail>('todos:detail', [number])),
-    create: (input) => answer(() => adapter.invoke<TodoRecord>('todos:create', [input])),
-    act: (action) => answer(() => adapter.invoke<TodoActionResult>('todos:act', [action])),
-    onChanged: (listener) => {
-      const stopEvents = adapter.onEvent((event) => { if (event.channel === 'todos:changed') listener(); });
-      // Events missed while the connection was down: read again once it is back.
-      const stopStatus = adapter.onStatus((state) => { if (state.status === 'connected') listener(); });
-      return () => { stopEvents(); stopStatus(); };
-    },
-    // Inline: an HTML page comes as its text, since the computer's file URL means nothing here.
-    readDoc: (path, options) => adapter.invoke<AutopilotDocument>('autopilot:read-doc', [path, options?.bytes ? { inline: true, bytes: true } : { inline: true }]),
-    openUrl: (url) => { window.open(url, '_blank', 'noopener,noreferrer'); },
-    hostIsHere: false,
-  };
-}
-
 /** Approvals over the daemon connection, as the phone app reads and answers them. */
 function remoteNotifyApi(adapter: RemoteRuntimeAdapter): NotifyApi {
   let shown: SharedStateMark | null = null;
@@ -126,7 +96,11 @@ function remoteNotifyApi(adapter: RemoteRuntimeAdapter): NotifyApi {
       // The event carries the state too; reading it back keeps one typed path, as the phone app does.
       const stopEvents = adapter.onEvent((event) => { if (event.channel === 'notify:shared-changed') reread(listener); });
       // Changes missed while the connection was down: read again once it is back.
-      const stopStatus = adapter.onStatus((state) => { if (state.status === 'connected') reread(listener); });
+      let previousStatus = adapter.getStatus().status;
+      const stopStatus = adapter.onStatus((state) => {
+        if (state.status === 'connected' && previousStatus !== 'connected') reread(listener);
+        previousStatus = state.status;
+      });
       return () => { stopEvents(); stopStatus(); publish = null; };
     },
     run: async (command) => {
@@ -146,21 +120,27 @@ function remoteNotifyApi(adapter: RemoteRuntimeAdapter): NotifyApi {
   };
 }
 
+/** Dictation in the browser: the host turns the speech into text, as it does for its own window. */
+export function remoteDictation(adapter: RemoteRuntimeAdapter): DictationTransport {
+  return {
+    affordances: () => adapter.getPwaAffordances(),
+    transcribe: (request) => adapter.transcribeVoice(request),
+    openStream: () => adapter.createDeepgramStreamingSocket(),
+    finalize: (request) => adapter.finalizeStreamingVoice(request),
+    opensSettings: false,
+  };
+}
+
 /**
- * Gives the web app To-dos and approvals on `adapter`'s host (P7): installs both APIs, reads them
- * and follows the host's events. Returns the stop, which forgets that host's to-dos and approvals.
+ * Gives the web app approvals on `adapter`'s host (P7): installs the API, reads them and follows the
+ * host's events. Returns the stop, which forgets that host's approvals.
  */
-export function startRemoteTodos(adapter: RemoteRuntimeAdapter): () => void {
-  installTodosApi(remoteTodosApi(adapter));
+export function startRemoteApprovals(adapter: RemoteRuntimeAdapter): () => void {
   installNotifyApi(remoteNotifyApi(adapter));
   const stopNotify = subscribeNotify();
-  const stopTodos = watchTodos();
   return () => {
-    stopTodos();
     stopNotify();
-    installTodosApi(null);
     installNotifyApi(null);
-    resetTodos();
     useNotifyStore.setState({ snapshot: null });
   };
 }

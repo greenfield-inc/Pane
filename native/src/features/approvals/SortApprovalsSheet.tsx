@@ -15,7 +15,7 @@ const ICONS: Record<ApprovalSort, Pick<IconProps, 'ios' | 'android'>> = {
   project: { ios: 'folder', android: 'folder' },
 };
 
-/** Home's sort sheet: the three ways Needs you lists, each saying what it does. Picking one closes it. */
+/** Approvals' sort sheet: the three ways it lists, each saying what it does. Picking one closes it. */
 export function SortApprovalsSheet() {
   const theme = useTheme();
   const sort = useApprovalSort(state => state.sort);

@@ -155,7 +155,7 @@ headless daemon has no display, so it counts as automated.
 
 Renderer settings updates must deep-merge analytics config instead of replacing
 it. In particular, do not drop the identity fields in `analytics`
-(`main/src/types/config.ts`):
+(`shared/types/config.ts`):
 
 - `installId`
 - `distinctId`

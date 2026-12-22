@@ -2,11 +2,14 @@ import { spawn, type ChildProcess } from 'child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { ChatPanelState } from '../../../../shared/types/chatTab';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../../core/runtime';
+import { withLock } from '../../utils/mutex';
 import { ConfigManager } from '../configManager';
+import { prepareSessionWorkspace } from '../sessionWorkspace';
+import { OrchestrationSessionStore } from '../orchestrationSessionStore';
 
 import { PaneMcpEndpoint, setPaneMcpEndpoint } from '../paneMcpEndpoint';
 import { TabListener } from '../tabListener';
@@ -137,6 +140,33 @@ describe.skipIf(process.platform === 'win32')("a Session's chat that starts with
     profilesOn: () => on, clearSessionProfile: folder => cleared.push(folder),
   });
   const sessionState = (agent: string, launch: ChatPanelState['launch']): ChatPanelState => ({ agent, launch, cwd: bin, status: 'starting', orchestrationSessionId: 'o-1', sessionFolder: bin });
+
+  it('reads the committed workflow when a chat launches during a Session update', async () => {
+    const root = path.join(bin, 'restart');
+    vi.stubEnv('PANE_DIR', root);
+    try {
+      const cwd = prepareSessionWorkspace('o-1', 'Old behavior');
+      const store = new OrchestrationSessionStore(path.join(root, 'orchestration-sessions.json'));
+      const launch = await withLock('orchestration-sessions', () => {
+        // An agent change starts its new chat before the Session manager commits the update.
+        const starting = sessionLauncher(false, []).resolve(panel, { ...sessionState('claude', { kind: 'agent' }), cwd, sessionFolder: cwd });
+        store.write({ version: 1, sessions: [{
+          id: 'o-1', name: 'Restart', agent: 'claude', internalSessionId: panel.sessionId,
+          panelIds: { claude: panel.id, codex: 'codex', cursor: 'cursor', opencode: 'opencode', pi: 'pi', agy: 'agy' },
+          instructionMode: 'custom', profile: 'Follow the release guide',
+          goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+          associations: [], activity: [], revision: 2, createdAt: '2026-10-01', updatedAt: '2026-10-02',
+        }] });
+        return { starting };
+      });
+      await launch.starting;
+      const text = readFileSync(path.join(cwd, 'AGENTS.md'), 'utf8');
+      expect(text).toContain('Follow the release guide');
+      expect(text).not.toContain('pane-orchestrator');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("starts a named-profile Session's agent directly and takes its profile out of the folder once Profiles is off", async () => {
     const cleared: string[] = [];

@@ -168,6 +168,14 @@ describe('buildMachineList', () => {
     });
   });
 
+  it('shows a computer kept only because it is turned off as not linked, and by Tailscale alone when that still reaches it', () => {
+    const off: RemoteComputer = { id: 'off', label: 'Off', mineOverride: false, routes: [{ ...relay('off'), token: '' }] };
+    const both: RemoteComputer = { ...off, id: 'both', label: 'travel-laptop', routes: [tailscale('travel-laptop'), { ...relay('both'), token: '' }] };
+    const list = buildMachineList(input({ computers: [off, both] }));
+    expect(byName(list, 'Off')).toMatchObject({ routes: [], needsLink: true, action: 'none', stateText: 'Not linked' });
+    expect(byName(list, 'travel-laptop')).toMatchObject({ routes: [{ kind: 'tailscale' }], needsLink: false });
+  });
+
   it('asks for the password of a machine that wants one, saved or not', () => {
     const list = buildMachineList(input({
       tailnet: listing([

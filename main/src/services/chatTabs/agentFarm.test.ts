@@ -162,6 +162,13 @@ describe('Agent Farm profiles in chat tabs', () => {
     ]);
   });
 
+  it('blames the snapshot for a profile that can\'t resolve from it, not for a missing agent CLI', async () => {
+    const profiles = new AgentFarmProfiles({ ...PROFILES_ON, sessionProfile: async () => undefined, bundled, adapter: async () => '/adapter.js', checkCli: async () => undefined });
+    const start = (profile: string) => profiles.print(profile, {}, 'claude', scratch(), { PATH: process.env.PATH ?? '' }, undefined, '/s/.agent-farm/snapshots/d1');
+    await expect(start('missing/profile')).rejects.toMatchObject({ code: 'CHAT_PROFILE_SNAPSHOT_FAILED' });
+    await expect(start('no/cli')).rejects.toMatchObject({ code: 'CHAT_PROFILE_FAILED', message: expect.stringContaining('Missing native harness: claude') });
+  });
+
   it('says Reload profile is the way on when Agent Farm refuses an unreadable snapshot', async () => {
     const profiles = new AgentFarmProfiles({ ...PROFILES_ON, sessionProfile: async () => undefined, bundled, adapter: async () => '/adapter.js', checkCli: async () => undefined });
     await expect(profiles.print('greenfield/orchestrator', {}, 'claude', scratch(), { PATH: process.env.PATH ?? '' }, undefined, '/s/.agent-farm/snapshots/gone'))

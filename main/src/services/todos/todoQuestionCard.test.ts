@@ -15,7 +15,7 @@ const CHOICES = [
 ];
 
 describe('to-do question cards (T-147)', () => {
-  it('turns a bare escalation into a short title, a short subtitle and the full text in the Summary', () => {
+  it('turns a bare escalation into a short title, a short subtitle and the full text in the Explainer', () => {
     const card = todoQuestionCard({ question: QUESTION, escalation: { by: 'Pane Development orchestrator', text: ESCALATION }, files: NO_FILES });
     expect(card.title).toBe('Scope/approach finding from the Codex review of #1740 (T-83 P1, F-2, Must-Fix)');
     expect([...card.title].length).toBeLessThanOrEqual(100);
@@ -30,7 +30,7 @@ describe('to-do question cards (T-147)', () => {
     expect(card.warnings).toEqual([expect.stringContaining('Pass --title, --context and --choices')]);
   });
 
-  it('makes the escalation’s own fields the card, with its buttons, and still puts the full text in the Summary', () => {
+  it('makes the escalation’s own fields the card, with its buttons, and still puts the full text in the Explainer', () => {
     const card = { title: 'Ship Agent Farm 0.3.0 to everyone, breaking old profile names with Profiles off?', context: 'Old names fail on 0.3.0, which bends D-474 (off = main).', choices: CHOICES };
     const built = todoQuestionCard({ question: QUESTION, card, escalation: { by: 'Pane Development orchestrator', text: ESCALATION }, files: NO_FILES });
     expect(built).toMatchObject({ title: card.title, context: card.context, choices: CHOICES });
@@ -64,7 +64,7 @@ describe('to-do question cards (T-147)', () => {
     ]);
   });
 
-  it('asks a short question as it is, with no Summary sections, and says why it comes to you', () => {
+  it('asks a short question as it is, with no Explainer sections, and says why it comes to you', () => {
     const card = todoQuestionCard({ question: 'Which currency?', fallbackContext: 'Billing rewrite orchestrator is gone, so this comes to you.', files: NO_FILES });
     expect(card).toMatchObject({ title: 'Which currency?', context: 'Billing rewrite orchestrator is gone, so this comes to you.', summarySections: [] });
   });

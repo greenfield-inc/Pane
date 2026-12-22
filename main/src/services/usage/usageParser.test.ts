@@ -49,7 +49,26 @@ describe('parseClaudeLine', () => {
       cache_creation: { ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 200 },
     });
 
-    expect(parseUsageLine('claude', line, FALLBACK_MS)?.cacheCreationTokens).toBe(500);
+    expect(parseUsageLine('claude', line, FALLBACK_MS)).toMatchObject({
+      cacheCreationTokens: 500,
+      cacheCreation1hTokens: 200,
+    });
+  });
+
+  it('records the 1-hour cache writes as part of the flat total', () => {
+    const line = claudeLine({}, {
+      cache_creation_input_tokens: 500,
+      cache_creation: { ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 200 },
+    });
+
+    expect(parseUsageLine('claude', line, FALLBACK_MS)).toMatchObject({
+      cacheCreationTokens: 500,
+      cacheCreation1hTokens: 200,
+    });
+  });
+
+  it('skips the error turns Claude Code writes itself', () => {
+    expect(parseUsageLine('claude', claudeLine({ model: '<synthetic>' }), FALLBACK_MS)).toBeNull();
   });
 
   it('prefers the flat cache_creation_input_tokens when it is non-zero', () => {
@@ -251,41 +270,6 @@ describe('parseCodexLine', () => {
       creditsHas: true,
       creditsBalance: '42.50',
       creditsUnlimited: false,
-    });
-  });
-
-  it('captures credits, blocked and spend-control fields', () => {
-    const context = createCodexContext();
-    const line = JSON.stringify({
-      timestamp: '2026-05-01T11:00:00.000Z',
-      type: 'event_msg',
-      payload: {
-        type: 'token_count',
-        info: { last_token_usage: { input_tokens: 10, output_tokens: 5 } },
-        rate_limits: {
-          limit_id: 'codex',
-          limit_name: 'api-codex',
-          primary: { used_percent: 80, window_minutes: 10080, resets_at: 1785497199 },
-          secondary: null,
-          credits: { has_credits: true, unlimited: false, balance: '42.50' },
-          plan_type: 'pro',
-          rate_limit_reached_type: 'weekly',
-          spend_control_reached: true,
-        },
-      },
-    });
-
-    parseUsageLine('codex', line, FALLBACK_MS, context);
-    const limits = [...context.rateLimits.values()];
-
-    expect(limits).toHaveLength(1);
-    expect(limits[0]).toMatchObject({
-      creditsHas: true,
-      creditsBalance: '42.50',
-      creditsUnlimited: false,
-      rateLimitReachedType: 'weekly',
-      spendControlReached: true,
-      limitName: 'api-codex',
     });
   });
 

@@ -156,6 +156,8 @@ final class PaneWatchDelegate: NSObject, WKApplicationDelegate, WCSessionDelegat
   static func answer(question: String, value: String) async -> WatchAnswerOutcome {
     WatchLog.note("send: checking the link")
     guard await linkReady() else { return .unreachable }
+    // The buttons go away with old data, but a dimmed screen may still show them.
+    guard value == "open" || WatchSnapshotStore.load().canAnswer(now: Date()) else { return .outdated }
     let session = WCSession.default
     let message: [String: Any] = ["answer": ["token": UUID().uuidString, "question": question, "value": value]]
     WatchLog.note("send: handed to the iPhone, waiting for its reply")

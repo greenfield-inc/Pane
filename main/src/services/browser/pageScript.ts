@@ -31,7 +31,7 @@ function pageScript(limit: number) {
   // Ref numbers count up for the life of the document and are never reused, so a ref from an
   // older snapshot (another agent's, or one before a takeover) can only miss, never hit another element.
   let counter = 0;
-  /** Pane filled a saved login in this document: nothing here reads a field's value, or a copy of one, again. */
+  /** Pane filled a secret in this document: nothing here reads a field's value, or a copy of one, again. */
   let filled = false;
 
   /** Whether the page's copy of a filled login shows as dots here (loginScript.ts marks it so). */
@@ -377,7 +377,8 @@ function pageScript(limit: number) {
       const label = el instanceof HTMLInputElement && Array.from(el.labels ?? []).some(candidate => composedContains(candidate, hit));
       if (!label) return { wait: `${ref} is covered by another element (${hit.tagName.toLowerCase()}).` };
     }
-    return { x, y };
+    // From the corner of what shows: on a zoomed page that is a part of its viewport.
+    return { x: x - (visualViewport?.offsetLeft ?? 0), y: y - (visualViewport?.offsetTop ?? 0) };
   }
 
   function focus(ref: string, clear: boolean): true | { stale: string } | { wait: string } {
@@ -456,7 +457,7 @@ function pageScript(limit: number) {
     return true;
   }
 
-  /** Pane is about to fill a saved login in this document. */
+  /** Pane is about to fill a secret in this document. */
   function holdLogin(): true {
     filled = true;
     return true;
@@ -497,8 +498,14 @@ function pageScript(limit: number) {
     }
   }
 
-  /** The text the person selected, to put on their own clipboard; never a password field's. */
-  function selection(): string {
+  /** The text the person selected, to put on their own clipboard; never a password field's. `cut` deletes it here. */
+  function selection(cut = false): string {
+    const text = selectedText();
+    if (cut && text) document.execCommand('delete');
+    return text;
+  }
+
+  function selectedText(): string {
     let active = document.activeElement;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
     if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
@@ -509,10 +516,44 @@ function pageScript(limit: number) {
     return (window.getSelection()?.toString() ?? '').slice(0, 100_000);
   }
 
-  return { snapshot, point, focus, select, mark, scrollBy, check, revoke, focusedField, selection, holdLogin, holdsLogin };
+  /** The editing chord sent last: settles once the page heard it and its command ran. */
+  let chord: Promise<void> = Promise.resolve();
+
+  /**
+   * An editing chord (Meta+A) is about to be sent: once the page has heard the key, run its command
+   * here unless the page handled it. Chromium's own ways to run one (the debugger's key event,
+   * webContents.selectAll) act on whatever has the window's focus, the person's chat included.
+   * `native`: the page's own key handling runs the command, as Ctrl chords do off macOS.
+   */
+  function armChord(key: string, command: string, native: boolean): true {
+    let doc = document;
+    for (let frame = doc.activeElement; frame instanceof HTMLIFrameElement && frame.contentDocument; frame = doc.activeElement) doc = frame.contentDocument;
+    const target = doc.defaultView ?? window;
+    chord = new Promise(resolve => {
+      const heard = (event: KeyboardEvent) => {
+        if (event.key.toLowerCase() !== key) return;
+        stop();
+        // After every listener of the page's.
+        setTimeout(() => {
+          if (!event.defaultPrevented && !native) doc.execCommand(command);
+          resolve();
+        }, 0);
+      };
+      const timer = setTimeout(() => { stop(); resolve(); }, 1_000);
+      const stop = () => { clearTimeout(timer); target.removeEventListener('keydown', heard, true); };
+      target.addEventListener('keydown', heard, true);
+    });
+    return true;
+  }
+
+  function chordDone(): Promise<true> {
+    return chord.then(() => true);
+  }
+
+  return { armChord, chordDone, snapshot, point, focus, select, mark, scrollBy, check, revoke, focusedField, selection, holdLogin, holdsLogin };
 }
 
 /** One call on the page script, with JSON arguments; the first call in a document defines it. */
-export function pageCall(method: 'snapshot' | 'point' | 'focus' | 'select' | 'mark' | 'scrollBy' | 'check' | 'revoke' | 'focusedField' | 'selection' | 'holdLogin' | 'holdsLogin', ...args: PageArgument[]): string {
+export function pageCall(method: 'armChord' | 'chordDone' | 'snapshot' | 'point' | 'focus' | 'select' | 'mark' | 'scrollBy' | 'check' | 'revoke' | 'focusedField' | 'selection' | 'holdLogin' | 'holdsLogin', ...args: PageArgument[]): string {
   return `(globalThis.__paneBrowser ??= (${pageScript.toString()})(${SNAPSHOT_CHAR_LIMIT})).${method}(${args.map(arg => JSON.stringify(arg ?? null)).join(', ')})`;
 }

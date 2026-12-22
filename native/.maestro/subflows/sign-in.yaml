@@ -1,4 +1,4 @@
-# Pairs with the host in CONNECTION_CODE and waits for the pane list.
+# Pairs with the host in CONNECTION_CODE and waits for Home.
 appId: com.dcouple.pane.mobile
 ---
 # The connect screen opens on the PWA's first-run menu.
@@ -34,5 +34,5 @@ appId: com.dcouple.pane.mobile
           id: connect-submit
 - extendedWaitUntil:
     visible:
-      id: panes-list
+      id: sessions-list
     timeout: 30000

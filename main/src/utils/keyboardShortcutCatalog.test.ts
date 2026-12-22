@@ -5,6 +5,7 @@ import {
   getCatalogEntry,
   KEYBOARD_SHORTCUT_CATALOG,
   scopesOverlap,
+  TERMINAL_ACTION_IDS,
 } from '../../../shared/constants/keyboardShortcuts';
 
 describe('keyboard shortcut catalog', () => {
@@ -33,7 +34,10 @@ describe('keyboard shortcut catalog', () => {
       for (let right = left + 1; right < KEYBOARD_SHORTCUT_CATALOG.length; right += 1) {
         const a = KEYBOARD_SHORTCUT_CATALOG[left];
         const b = KEYBOARD_SHORTCUT_CATALOG[right];
-        if (a.defaultChord && (a.defaultChord === b.defaultChord || a.defaultChord.split(' ')[0] === b.defaultChord?.split(' ')[0] && a.defaultChord.split(' ').length !== b.defaultChord.split(' ').length)) {
+        // A terminal action may be the first step of a two-step key (⌘K beside ⌘K ⌘S): the terminal waits for the second step.
+        const terminalAction = a.scope === 'terminal' || b.scope === 'terminal';
+        const prefix = a.defaultChord?.split(' ')[0] === b.defaultChord?.split(' ')[0] && a.defaultChord?.split(' ').length !== b.defaultChord?.split(' ').length;
+        if (a.defaultChord && (a.defaultChord === b.defaultChord || (prefix && !terminalAction))) {
           expect(scopesOverlap(a.scope, b.scope), `${a.id}/${b.id}`).toBe(false);
         }
       }
@@ -89,11 +93,18 @@ describe('keyboard shortcut catalog', () => {
   });
 
   it('pins interception flags', () => {
-    const notReleasedFromTerminal = KEYBOARD_SHORTCUT_CATALOG
+    // The terminal's own actions are run by the terminal key policy, so they are in no interception set.
+    const paneCommands = KEYBOARD_SHORTCUT_CATALOG.filter(entry => entry.scope !== 'terminal');
+    const terminalActions = KEYBOARD_SHORTCUT_CATALOG.filter(entry => entry.scope === 'terminal');
+    expect(terminalActions.map(entry => entry.id)).toEqual([...TERMINAL_ACTION_IDS]);
+    for (const entry of terminalActions) {
+      expect([entry.releaseFromTerminal, entry.releaseInTui, entry.forwardFromWebview], entry.id).toEqual([false, false, false]);
+    }
+    const notReleasedFromTerminal = paneCommands
       .filter(entry => !entry.releaseFromTerminal)
       .map(entry => entry.id);
     expect(notReleasedFromTerminal).toEqual(['toggle-expand-tab', 'send-approval', 'usage-share']);
-    const notForwarded = KEYBOARD_SHORTCUT_CATALOG.filter(entry => !entry.forwardFromWebview).map(entry => entry.id).sort();
+    const notForwarded = paneCommands.filter(entry => !entry.forwardFromWebview).map(entry => entry.id).sort();
     expect(notForwarded).toEqual(['dictate-hold', 'find-in-tab', 'find-next', 'find-previous', 'send-approval', 'show-keyboard-shortcuts', 'split-down', 'split-right', 'usage-download', 'usage-share']);
     const releasedInTui = KEYBOARD_SHORTCUT_CATALOG
       .filter(entry => entry.releaseInTui)

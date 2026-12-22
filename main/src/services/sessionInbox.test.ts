@@ -47,6 +47,19 @@ describe('SessionInbox', () => {
     expect(reopened.list('session-b')).toEqual([]);
   });
 
+  it('keeps when an update was told across a restart, without announcing a change', () => {
+    const inbox = open();
+    journal.append(entry('agent.report', 'pane-1', { report: { state: 'ready', reportedAt: '2026-10-15T10:00:00.000Z' } }));
+    const [item] = inbox.list('session-a');
+    let changes = 0;
+    inbox.subscribe(() => { changes += 1; });
+    inbox.markTold([item.id], '2026-10-15T10:01:00.000Z');
+    expect(changes).toBe(0);
+    expect(inbox.untold('session-a')).toEqual([]);
+    inbox.dispose();
+    expect(open().list('session-a')).toEqual([{ ...item, toldAt: '2026-10-15T10:01:00.000Z' }]);
+  });
+
   it('a moved Session\'s question leaves one inbox without ending it, and the other machine acks it with its decision (T-44)', () => {
     const inbox = open();
     const ended: string[] = [];

@@ -7,7 +7,7 @@ import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import { ControllerSettingsSection } from '../../../controller/ControllerSettings';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { TerminalShortcut, UpdateConfigRequest } from '../../../types/config';
+import type { TerminalShortcut, UpdateConfigRequest } from '../../../../../shared/types/config';
 import type { KeyboardShortcutOverrides } from '../../../../../shared/utils/keyboardBindings';
 import { formatKeyDisplay } from '../../../utils/hotkeyUtils';
 import { buildShortcutMap, resolveShortcutEnvironment } from '../../../utils/shortcutMap';

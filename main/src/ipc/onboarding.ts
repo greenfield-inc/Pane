@@ -360,7 +360,7 @@ async function openGitHubAuthTerminal(command: string): Promise<boolean> {
 
 function starPaneRepo(): boolean {
   try {
-    execSync(`gh api -X PUT /user/starred/${PANE_REPO}`, shellExecOpts({ stdio: 'ignore', timeout: 15000 }));
+    execSync(`gh api -X PUT /user/starred/${PANE_REPO}`, shellExecOpts({ stdio: 'ignore', timeout: 15000, windowsHide: true }));
     return true;
   } catch {
     return false;
@@ -369,7 +369,7 @@ function starPaneRepo(): boolean {
 
 function followSupportUser(): boolean {
   try {
-    execSync(`gh api -X PUT /user/following/${SUPPORT_GITHUB_USER}`, shellExecOpts({ stdio: 'ignore', timeout: 15000 }));
+    execSync(`gh api -X PUT /user/following/${SUPPORT_GITHUB_USER}`, shellExecOpts({ stdio: 'ignore', timeout: 15000, windowsHide: true }));
     return true;
   } catch {
     return false;
@@ -653,7 +653,7 @@ export function registerOnboardingHandlers(ipcMain: IpcMain, services: AppServic
                 const jqFilter = `.[] | select(.parent.nameWithOwner == \\"${PANE_REPO}\\") | .nameWithOwner`;
                 const forkName = execSync(
                   `gh repo list --fork --limit 1000 --json nameWithOwner,parent --jq "${jqFilter}"`,
-                  shellExecOpts({ encoding: 'utf-8', timeout: 30000 } satisfies ExecSyncOptionsWithStringEncoding)
+                  shellExecOpts({ encoding: 'utf-8', timeout: 30000, windowsHide: true } satisfies ExecSyncOptionsWithStringEncoding)
                 ).trim();
 
                 if (forkName) {
