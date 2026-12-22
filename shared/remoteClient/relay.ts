@@ -316,13 +316,18 @@ const statusSchema = boundary.object({
   since: boundary.nullable(boundary.string),
 });
 
-/** When the relay says the computer told it it went to sleep, that time; otherwise null. */
-export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<string | null> {
+/** Whether the relay last heard from the computer, heard it go to sleep, or lost it, and since when; null when the relay can't say. */
+export async function relayStatus(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<{ state: 'online' | 'asleep' | 'offline'; since: string | null } | null> {
   try {
     const response = await fetchWithin(fetch, `https://${profile.relay.domain}/v1/status/${profile.relay.computerId}`, { cache: 'no-store', signal });
-    const status = decodeOptionalBoundary(response.body, statusSchema);
-    return status?.state === 'asleep' ? status.since : null;
+    return decodeOptionalBoundary(response.body, statusSchema) ?? null;
   } catch {
     return null;
   }
+}
+
+/** When the relay says the computer told it it went to sleep, that time; otherwise null. */
+export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<string | null> {
+  const status = await relayStatus(fetch, profile, signal);
+  return status?.state === 'asleep' ? status.since : null;
 }

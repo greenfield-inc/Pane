@@ -28,6 +28,8 @@ export type { WorkspaceAccessPolicy } from './auth';
 import { isPaneDaemonEventChannel } from './server';
 import { readingMachines } from './readingMachines';
 import { remoteEventStreams } from './remoteEventStreams';
+import { getRemoteScreenHost } from '../services/remoteScreen/remoteScreenHost';
+import { REMOTE_SCREEN_COMMANDS, REMOTE_SCREEN_PATH } from '../../../shared/types/remoteScreen';
 import { mayInvoke, mayReceive, readableEvent, readableResult, readOnlyAnswer, readOnlyRefusal, type CallerAccess } from './accessLevel';
 import {
   glassesKeyInput, glassesSubmitInput,
@@ -379,6 +381,8 @@ export class PaneRemoteHttpApiServer {
   private portStreamWss: WebSocketServer | null = null;
   /** Open port and glasses voice streams and who opened them; each one closes when its caller loses access. */
   private readonly admittedSockets = new Map<WebSocket, AdmittedIdentity>();
+  /** Who each unused screen ticket was given to, so the stream it opens closes when they lose access. */
+  private readonly screenTicketOwners = new Map<string, AdmittedIdentity>();
   private admittedSocketCheckTimer: NodeJS.Timeout | null = null;
   private readonly eventClients = new Map<string, ConnectedRemoteEventClient>();
   /** Per remote client/runtime visibility map: clientPrefix -> viewerId -> visible panel IDs. */
@@ -658,6 +662,10 @@ export class PaneRemoteHttpApiServer {
       writeRawHttpError(socket, 403, 'Glasses reach only the voice stream, with a device token.', 'ERR_GLASSES_ENDPOINT_REFUSED');
       return;
     }
+    if (url.pathname === REMOTE_SCREEN_PATH && !glasses) {
+      this.handleScreenUpgrade(request, socket, head, url);
+      return;
+    }
     const portMatch = PORT_STREAM_PATH.exec(url.pathname);
     if (portMatch) {
       void this.handlePortStreamUpgrade(request, socket, head, Number(portMatch[1]), url).catch(error => {
@@ -766,6 +774,59 @@ export class PaneRemoteHttpApiServer {
       });
       client.once('close', () => upstream.destroy());
     });
+  }
+
+  /**
+   * A phone's screen stream. The WebSocket carries a single-use ticket from `remote-screen:open`
+   * instead of the phone's token, which a web view can't put in a header.
+   */
+  private handleScreenUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
+    const ticket = url.searchParams.get('ticket');
+    const owner = ticket ? this.screenTicketOwners.get(ticket) : undefined;
+    if (ticket) this.screenTicketOwners.delete(ticket);
+    const host = getRemoteScreenHost();
+    const phone = host?.redeem(ticket);
+    const wss = this.portStreamWss;
+    if (!host || !phone || !owner || !wss || !this.isStillAdmitted(owner)) {
+      writeRawHttpError(socket, 403, 'This screen link is used or too old. Open the screen again from the phone.', 'ERR_REMOTE_SCREEN_TICKET');
+      return;
+    }
+    wss.handleUpgrade(request, socket, head, (client) => {
+      this.trackAdmittedSocket(client, owner);
+      host.attach(client, phone);
+    });
+  }
+
+  /** `remote-screen:open`: a phone with full access gets a ticket for its screen stream. */
+  private async openRemoteScreen(request: IncomingMessage, response: ServerResponse, auth: Extract<RemoteRequestAuthResult, { ok: true }>): Promise<void> {
+    const host = getRemoteScreenHost();
+    // 409, not 403: clients take a 403 on /invoke to mean their sign-in was rejected.
+    if (accessOf(auth) !== 'full') {
+      this.writeJson(response, 409, { ok: false, error: readOnlyRefusal('this computer\'s screen') } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    // Only a phone paired with its own token: not a linked computer, glasses, or a caller with no client record
+    // (the Tailscale workspace listener admits other computers and, with tailnet visibility, other people).
+    if (!auth.client || auth.client.kind !== undefined) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_PHONES_ONLY', message: 'Only a phone shows this computer\'s screen; a linked computer can\'t.', next: 'Open it from the Pane app on your phone.' } } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    if (!host) {
+      this.writeJson(response, 200, { ok: true, result: { ok: false, reason: 'unsupported', message: 'Showing this computer’s screen on a phone works on a Mac for now.' } } satisfies RemoteInvokeSuccessPayload);
+      return;
+    }
+    if (!host.enabled) {
+      this.writeJson(response, 409, { ok: false, error: { code: 'ERR_REMOTE_SCREEN_OFF', message: 'Using this Mac from a phone is turned off on it.', next: 'On the Mac, turn on Settings › Advanced › Use this Mac from your phone.' } } satisfies RemoteInvokeErrorPayload);
+      return;
+    }
+    const result = await host.open(auth.client.label ?? 'Your phone');
+    if (result.ok) {
+      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
+      this.screenTicketOwners.set(result.ticket, this.admittedIdentity(request, auth, url));
+      // An unused ticket is forgotten with the host's own (30 s).
+      setTimeout(() => this.screenTicketOwners.delete(result.ticket), 60_000).unref();
+    }
+    this.writeJson(response, 200, { ok: true, result } satisfies RemoteInvokeSuccessPayload);
   }
 
   private refuseReadOnlyUpgrade(socket: Duplex, what: string): void {
@@ -1029,6 +1090,10 @@ export class PaneRemoteHttpApiServer {
 
     if (!auth.ok) {
       this.writeJson(response, auth.statusCode, auth);
+      return;
+    }
+    if (invokeRequest.channel === REMOTE_SCREEN_COMMANDS.open) {
+      await this.openRemoteScreen(request, response, auth);
       return;
     }
     // A computer linked with full access (QR pairing) is the owner's own device, so it runs machine commands as

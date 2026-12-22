@@ -942,6 +942,12 @@ conversation, and a Session restored later shows its agent paused until you
 resume it. Restore the Session, and its Panes, from the archive icon at the
 bottom of the sidebar.
 
+Session names are unique, but an archived Session gives its name up: creating
+or renaming a Session to a name only an archived Session holds renames the
+archived one "<Name> (archived Dec 21)" (its archive date, then " 2", " 3" if
+that is taken), and it keeps that name when restored. A name an active Session
+holds is still refused.
+
 A Session that loops send to asks about the loops first: **Keep the loops
 running** pauses only the Session's own Pane instead of archiving it (it leaves
 the list, its agent stops, each run starts it again, and its other Panes keep

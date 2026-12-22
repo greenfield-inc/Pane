@@ -145,6 +145,7 @@ export type SettingsSettingId =
   | 'autopilot-instructions'
   | 'notes'
   | 'session-groups'
+  | 'remote-screen'
   | 'auto-continue'
   | 'profiles'
   | 'usage-leaderboard';

@@ -1,6 +1,7 @@
 /// <reference types="electron" />
 import type { DeviceCapture, DeviceControls, DeviceInput, DeviceLogPage, DeviceRecording, DeviceSettings, DeviceSettingsView } from '../../../shared/types/devices';
 import type { PreferencesApi } from '../../../shared/types/preferences';
+import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../../shared/types/remoteScreenNotice';
 import type { VoiceKeyCheck } from '../../../shared/voice/voiceKeys';
 import type { DictationStreamApi } from '../utils/dictationStreamSocket';
 // Type definitions for Electron preload API
@@ -947,6 +948,13 @@ interface ElectronAPI {
     onNavigate: (callback: (target: NotifyNavigateTarget) => void) => () => void;
     /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize) => void;
+  };
+
+  /** The notice on this Mac while a phone shows its screen (screen.html only). */
+  remoteScreenNotice?: {
+    getState: () => Promise<RemoteScreenNoticeState | null>;
+    onState: (callback: (state: RemoteScreenNoticeState) => void) => () => void;
+    act: (action: RemoteScreenNoticeAction) => void;
   };
 
   // Every machine the desktop knows, addressed by id: LOCAL_MACHINE_ID for this computer, else a saved profile id

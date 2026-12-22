@@ -1,15 +1,16 @@
 import { AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState } from '@assistant-ui/react-native';
 import { useState, type ReactNode, type RefObject } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextInput } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text as RNText, View, type TextInput } from 'react-native';
 
 import type { ComposerMark } from '@shared/composerMentions';
 import { dictationPreview } from '@shared/voice/dictationMic';
 
 import { RowTouch } from '@/features/panes/RowTouch';
-import { scaleType, useTheme } from '@/theme';
+import { useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { useAutocorrectInputProps } from '../composer/autocorrectPreference';
+import { composerInputStyle } from '../composer/composerInput';
 import { useHardwareKeyboard } from '../composer/useHardwareKeyboard';
 import { DictationKeys } from '../voice/DictationKeys';
 import { DictationMic, RecordingTime } from '../voice/DictationMic';
@@ -124,7 +125,6 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
   // keyboard up (a hardware keyboard), Return sends and Shift+Return adds a line (P-17).
   const keyboard = useHardwareKeyboard();
   // The preview replaces what the input shows and ignores keys, so the runtime's text stays the draft.
-  const oneLine = styles.input.lineHeight * theme.uiScale + 2 * styles.input.paddingVertical;
   const shown = previewing
     ? { value: dictationPreview(text, voice.preview), children: undefined, onChangeText: () => undefined }
     : marks.length ? { value: undefined, children: markedText(text, marks, theme.chat.border) } : undefined;
@@ -138,9 +138,7 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
       onChange={event => { if (!previewing) onDraft(event.nativeEvent.text); }}
       onSelectionChange={event => { if (!previewing) onCaret(event.nativeEvent.selection.start, event.nativeEvent.selection.end); }}
       selection={caret === undefined || previewing ? undefined : { start: caret, end: caret }}
-      editable={!previewing} multiline style={[scaleType(styles.input, theme.uiScale), { minHeight: oneLine, color: previewing ? theme.chat.mutedForeground : theme.chat.foreground },
-        // iOS keeps a multiline box's last height when a send clears it: an empty box is one line again.
-        text === '' && !previewing ? { height: oneLine } : null]}
+      editable={!previewing} multiline style={[...composerInputStyle(theme.uiScale, text === '' && !previewing), { color: previewing ? theme.chat.mutedForeground : theme.chat.foreground }]}
       {...shown} />
     <View style={styles.actions}>
       {recording ? <View style={styles.time}><RecordingTime startedAt={voice.startedAt} /></View>
@@ -176,10 +174,11 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
             style={({ pressed }) => [styles.target, { opacity: canStop ? pressedOpacity(pressed) : 0.5 }]}>
             <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><Icon ios="stop.fill" android="stop" size={14} color={theme.chat.onPrimary} /></View>
           </Pressable>
-            : <ComposerPrimitive.Send testID="chat-send" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} android_ripple={rippleOnTop}
+            // Like a sent text message: the keyboard goes down in the same tap, and the box and the conversation with it.
+            : <Pressable testID="chat-send" accessibilityRole="button" accessibilityLabel={working ? 'Queue message' : 'Send message'} disabled={sendDisabled} onPress={() => { onSubmit(); Keyboard.dismiss(); }} android_ripple={rippleOnTop}
               style={({ pressed }) => [styles.target, { opacity: sendDisabled ? 0.5 : pressedOpacity(pressed) }]}>
               <View style={[styles.send, { backgroundColor: theme.chat.primary }]}><SendGlyph queues={working} color={theme.chat.onPrimary} /></View>
-            </ComposerPrimitive.Send>}
+            </Pressable>}
       </RowTouch>
     </View>
   </ComposerPrimitive.Root>;
@@ -187,7 +186,6 @@ export function ChatTabComposer({ box, agent, placeholder, disabled, pending, st
 
 const styles = StyleSheet.create({
   composer: { borderWidth: 1, borderRadius: 24, paddingHorizontal: 8, paddingTop: 10, paddingBottom: 4, gap: 2 },
-  input: { maxHeight: 160, paddingHorizontal: 10, paddingVertical: 2, fontSize: 16, lineHeight: 22, textAlignVertical: 'top' },
   actions: { flexDirection: 'row', alignItems: 'center' },
   spacer: { flex: 1 },
   time: { height: 44, justifyContent: 'center', paddingHorizontal: 10 },

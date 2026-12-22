@@ -21,10 +21,15 @@ describe('several questions', () => {
     expect(draftAnswer(several, ['Message', 'Row'], { text: '' })).toEqual({ picks: ['Message', 'Row'] });
   });
 
-  it('is not ready while a question is open and nothing is typed', () => {
+  it('sends some of the answers, the rest left for the asker as not answered', () => {
     const questions = placedQuestions(several, ['Message'], { text: '' });
-    expect(sendLabel(questions)).toEqual({ title: '1 of 2 answered', ready: false });
-    expect(draftAnswer(several, ['Message'], { text: '' })).toBeNull();
+    expect(sendLabel(questions)).toEqual({ title: 'Send 1 of 2 answers', ready: true });
+    expect(draftAnswer(several, ['Message'], { text: '' })).toEqual({ picks: ['Message', ''] });
+  });
+
+  it('is not ready while nothing is picked or typed', () => {
+    expect(sendLabel(placedQuestions(several, [], { text: '' }))).toEqual({ title: '0 of 2 answered', ready: false });
+    expect(draftAnswer(several, [], { text: '' })).toBeNull();
   });
 
   it('takes one reply for the card, with any picks beside it (D-653)', () => {
@@ -55,10 +60,13 @@ describe('several questions', () => {
 describe('an unfinished Send', () => {
   const left = (item: NotifyItem, picks: string[], draft: { text: string } = { text: '' }) => stillToAnswer(item, placedQuestions(item, picks, draft));
 
-  it('names the first question still open', () => {
+  it('names the first question while none is answered', () => {
     expect(left(several, [])).toEqual({ at: 0, message: 'Still to answer: Where?' });
-    expect(left(several, ['Message'])).toEqual({ at: 1, message: 'Still to answer: Previews' });
     expect(left(one, [])).toEqual({ at: 0, message: 'Still to answer: Ship it?' });
+  });
+
+  it('sends once one question is answered', () => {
+    expect(left(several, ['Message'])).toBeNull();
   });
 
   it('asks for no words with a pick an older agent marked needsText (D-653)', () => {

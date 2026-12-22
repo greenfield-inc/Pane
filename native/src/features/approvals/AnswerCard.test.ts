@@ -87,19 +87,20 @@ it('shows all of the command an approval would run, however long', () => {
   expect(find(`answer-command-${item.id}`)?.props.numberOfLines).toBeUndefined();
 });
 
-it('says which question is left above its options, then sends once all are answered', () => {
-  press('answer-option-0-0');
+it('says which question is left above its options while none is answered', () => {
   press(`answer-send-${item.id}`);
-  expect(phone.said).toEqual(['Still to answer: Announce it?']);
+  expect(phone.said).toEqual(['Still to answer: Merge?']);
   const shown = card().map(element => element.props.testID);
-  expect(words('answer-left-1')).toBe('Still to answer');
-  expect(shown.indexOf('answer-left-1')).toBeLessThan(shown.indexOf('answer-option-1-0'));
-  expect(find('answer-left-0')).toBeUndefined();
+  expect(words('answer-left-0')).toBe('Still to answer');
+  expect(shown.indexOf('answer-left-0')).toBeLessThan(shown.indexOf('answer-option-0-0'));
   expect(phone.sent).toEqual([]);
-  press('answer-option-1-1');
-  expect(find('answer-left-1')).toBeUndefined();
+});
+
+it('sends some of the answers once one question is answered, then all of them', () => {
+  press('answer-option-0-0');
+  expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toBe('Send 1 of 2 answers');
   press(`answer-send-${item.id}`);
-  expect(phone.sent).toEqual([{ picks: ['Merge', 'No'] }]);
+  expect(phone.sent).toEqual([{ picks: ['Merge', ''] }]);
 });
 
 it('cannot send while a file is on its way', () => {

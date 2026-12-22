@@ -64,6 +64,7 @@
         "src/main.tsx!",
         "src/remote/main.tsx!",
         "src/notifyWindow.tsx!",
+        "src/screenWindow.tsx!",
         "src/**/*.test.{ts,tsx}",
         "vite.config.ts!"
       ],

@@ -397,6 +397,8 @@ export interface RemotePwaAffordances {
   pinnedProfiles?: string[];
   /** New Sessions start pinned unless the person says otherwise (Settings). Omitted as `pinnedProfiles` is. */
   defaultSessionPinned?: boolean;
+  /** Present, and true, only when a phone may show this Mac's screen (Settings › Advanced, off by default). */
+  remoteScreen?: true;
 }
 
 export interface RemotePaneConnectionState {

@@ -18,6 +18,7 @@ import { screenId, useOpenFromHome, useWideLayout } from '@/features/layout/wide
 import type { SidebarSection } from '@/features/panes/paneList';
 import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { usePaneActions } from '@/features/panes/usePaneActions';
+import { ScreenButton } from '@/features/remoteScreen/ScreenButton';
 import { DragGhost, DragToGroup, type Reorder } from '@/features/sessionGroups/DragToGroup';
 import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme, withAlpha } from '@/theme';
@@ -111,6 +112,7 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
           <Text variant="callout" tone="secondary" numberOfLines={1} style={styles.shrink}>{all ? 'All computers' : current?.name ?? here.profile.label}</Text>
           <Icon ios="chevron.down" android="expand_more" size={12} color={colors.textSecondary} />
         </Pressable>
+        {all ? null : <ScreenButton name={current?.name ?? here.profile.label} />}
         <Pressable testID="duo-approvals" accessibilityRole="button" accessibilityLabel={`Approvals, ${waiting} waiting`}
           onPress={() => go(() => open({ pathname: '/approvals', params: {} }))}
           style={({ pressed }) => [styles.approvals, { backgroundColor: withAlpha(colors.warning, 0.13), opacity: pressedOpacity(pressed) }]}>
