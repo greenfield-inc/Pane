@@ -238,16 +238,13 @@ describe('syncExperimentalSwitches', () => {
   });
 
   it.each([
-    ['first', [{ on: true, changedAt: 0 }, { on: false, changedAt: 0 }]],
-    ['last', [{ on: false, changedAt: 0 }, { on: true, changedAt: 0 }]],
-  ])('settles a switch nobody changed since sharing on on (on host %s), so a switch turned on before this version spreads', async (_position, values) => {
-    const [one, two] = values.map(state => switchesHost({ sessionGroupsEnabled: state }));
+    ['first', [{ on: false, changedAt: 0 }, { on: true, changedAt: 0 }]],
+    ['last', [{ on: true, changedAt: 0 }, { on: false, changedAt: 0 }]],
+  ])('never moves a switch nobody changed: off@0 and on@0 each stay (off host %s)', async (_position, values) => {
+    const hosts = values.map(state => switchesHost({ sessionGroupsEnabled: state }));
 
-    await syncExperimentalSwitches([one.endpoint, two.endpoint]);
-    await syncExperimentalSwitches([two.endpoint, one.endpoint]);
-
-    expect(one.current().sessionGroupsEnabled).toEqual({ on: true, changedAt: 0 });
-    expect(two.current().sessionGroupsEnabled).toEqual({ on: true, changedAt: 0 });
+    expect(await syncExperimentalSwitches(hosts.map(host => host.endpoint))).toEqual({ reached: 2, updated: 0 });
+    expect(hosts.map(host => host.current().sessionGroupsEnabled)).toEqual(values);
   });
 
   it('sends nothing to a host that already agrees, or that does not know the newer switch', async () => {
@@ -501,10 +498,12 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(peer.calls('notify:switch:apply')).toEqual([]);
   });
 
-  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone', async () => {
-    const hostFor = async () => {
+  /** Two real machines, each with its own config (as saved before this version when given), syncing with each other. */
+  async function pairedMachines(aConfig?: Partial<AppConfig>, bConfig?: Partial<AppConfig>) {
+    const hostFor = async (config?: Partial<AppConfig>) => {
       const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-switch-sync-'));
       dirs.push(dir);
+      if (config) await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify(config));
       vi.stubEnv('PANE_DIR', dir);
       const configManager = new ConfigManager();
       await configManager.initialize();
@@ -514,8 +513,8 @@ describe('SharedCredentialSync and the Approvals switch', () => {
       registerSharedCredentialHandlers({ configManager } as AppServices, registry, secrets);
       return { configManager, registry };
     };
-    const a = await hostFor();
-    const b = await hostFor();
+    const a = await hostFor(aConfig);
+    const b = await hostFor(bConfig);
     const reaching = (other: typeof a) => ({
       subscribe: () => () => undefined,
       remotes: () => [{
@@ -530,22 +529,54 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     running.push(...syncs);
     syncs.forEach(sync => sync.start());
     await settled();
+    return { a: a.configManager, b: b.configManager };
+  }
 
-    await a.configManager.updateConfig({ sessionGroupsEnabled: true });
+  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone', async () => {
+    const { a, b } = await pairedMachines();
+
+    await a.updateConfig({ sessionGroupsEnabled: true });
     await settled();
-    expect(b.configManager.getConfig().sessionGroupsEnabled).toBe(true);
-    expect(b.configManager.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled).toBe(a.configManager.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled);
+    expect(b.getConfig().sessionGroupsEnabled).toBe(true);
+    expect(b.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled).toBe(a.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled);
 
     // The other way, and off: the later change wins.
-    await b.configManager.updateConfig({ sessionGroupsEnabled: false, notesEnabled: true });
+    await b.updateConfig({ sessionGroupsEnabled: false, notesEnabled: true });
     await settled();
-    expect(a.configManager.getConfig().sessionGroupsEnabled).toBe(false);
-    expect(a.configManager.getConfig().notesEnabled).toBe(true);
+    expect(a.getConfig().sessionGroupsEnabled).toBe(false);
+    expect(a.getConfig().notesEnabled).toBe(true);
 
-    await a.configManager.updateConfig({ remoteScreenEnabled: true });
+    await a.updateConfig({ remoteScreenEnabled: true });
     await settled();
-    expect(b.configManager.getConfig().remoteScreenEnabled).toBe(false);
-    expect(a.configManager.getConfig().remoteScreenEnabled).toBe(true);
+    expect(b.getConfig().remoteScreenEnabled).toBe(false);
+    expect(a.getConfig().remoteScreenEnabled).toBe(true);
+  });
+
+  it('leaves Auto-continue Sessions on each computer: on from before the upgrade, or turned on now, it starts nothing on the other', async () => {
+    const { a, b } = await pairedMachines({ autoContinueSessions: true });
+    expect(b.getConfig().autoContinueSessions).not.toBe(true);
+
+    await a.updateConfig({ autoContinueSessions: false });
+    await b.updateConfig({ autoContinueSessions: true });
+    await settled();
+    expect(a.getConfig().autoContinueSessions).toBe(false);
+    expect(b.getConfig().autoContinueSessions).toBe(true);
+  });
+
+  it('changes nothing anywhere when a fresh install joins: switches nobody changed since the upgrade stay as each computer has them', async () => {
+    // Profiles turned off and Session Groups turned on before this version: no times.
+    const { a, b } = await pairedMachines(undefined, { sessionProfilesEnabled: false, profilesTurnedOnOnce: true, sessionGroupsEnabled: true });
+
+    expect(a.getConfig().sessionProfilesEnabled).toBe(true);
+    expect(a.getConfig().sessionGroupsEnabled).toBe(false);
+    expect(b.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(b.getConfig().sessionGroupsEnabled).toBe(true);
+
+    // The first click on either is a change, and it travels.
+    await b.updateConfig({ sessionGroupsEnabled: false });
+    await b.updateConfig({ sessionGroupsEnabled: true });
+    await settled();
+    expect(a.getConfig().sessionGroupsEnabled).toBe(true);
   });
 
   it('catches up when a saved machine reconnects', async () => {

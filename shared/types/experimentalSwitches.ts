@@ -1,13 +1,13 @@
 /**
  * The Settings › Advanced › Experimental switches that follow the person to their other computers,
  * by their key in config. Left out: "Use this Mac from your phone" (`remoteScreenEnabled`), which hands
- * control of one Mac to phones, and Autopilot, which runs an agent on that computer's plan.
+ * control of one Mac to phones, and Autopilot and Auto-continue Sessions, which start agents' turns on
+ * that computer's plan.
  */
 export const SYNCED_EXPERIMENTAL_SWITCHES = [
   'missionControlEnabled',
   'notesEnabled',
   'sessionGroupsEnabled',
-  'autoContinueSessions',
   'sessionProfilesEnabled',
 ] as const;
 
@@ -25,13 +25,15 @@ export interface ExperimentalSwitches {
 }
 
 /**
- * The later change wins. Equal times settle on on: only a value saved before sharing has no time, and
- * these are all off until somebody turns them on. The rule looks only at the values, so every host
- * picks the same one whatever order it reads them in.
+ * The later change wins. Only a switch the person changed travels: a value with no time (a default, a
+ * migration, or a choice saved before sharing) never replaces another computer's, so upgrading or a
+ * fresh install changes nothing anywhere. Equal times settle on on, so every host picks the same one
+ * whatever order it reads them in.
  */
 function isNewer(candidate: ExperimentalSwitchState | undefined, current: ExperimentalSwitchState | undefined): boolean {
   if (!candidate) return false;
   if (!current) return true;
+  if (candidate.changedAt === 0) return false;
   if (candidate.changedAt !== current.changedAt) return candidate.changedAt > current.changedAt;
   return candidate.on && !current.on;
 }
