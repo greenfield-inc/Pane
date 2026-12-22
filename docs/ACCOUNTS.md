@@ -28,10 +28,10 @@ the others, it asks. Codex keeps its trusted folders in `config.toml`, which is 
 
 ## Which account an agent uses
 
-1. The Session's account, from **Account** in its menu, for its orchestrator, every other tab in the
+1. The Session's account, chosen in New Session or from **Account** in its menu, for its orchestrator, every other tab in the
    Session and every agent in its Panes.
-   The title bar shows it while it differs from this computer's default. (Linux has no title
-   bar; the Session's menu names it.)
+   The title bar shows it while it differs from this computer's default, and in amber once it is
+   nearly out. (Linux has no title bar; the Session's menu names it.)
 2. Otherwise this computer's default for that vendor, set in Settings → Accounts.
 
 A change takes effect as each agent starts. Running agents keep the account they started on.
@@ -42,9 +42,27 @@ comes before the account's login: an API key in your shell or in Claude's settin
 included (`ANTHROPIC_API_KEY`, `apiKeyHelper`), or a shell file that sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Pane names it, never its
 value.
 
-Status and what's left of the week come from the tools (`claude auth status`, `claude -p /usage`,
-`codex login status` and Codex's own usage answer), asked when the page or menu opens and at most every
-five minutes for usage. An answer Pane doesn't recognise shows no number.
+Status and what's left of the 5 hours and the week come from the tools (`claude auth status`,
+`claude -p /usage`, `codex login status` and Codex's own usage answer), asked when New Session, the
+Account menu or the Settings page opens and at most every five minutes for usage. An answer Pane doesn't
+recognise shows no number, a limit that has reset since shows as unknown, and an answer over ten minutes
+old says when it is from.
+
+## Which account to use
+
+With more than one account for an agent, New Session names the one it will use (this computer's default)
+and what is left of it. When the account in use has under 10% of its week left, or its 5 hours are used up,
+one line in New Session and in the Session's Account menu says so, and offers the signed-in account of the
+same vendor with the most of its week left (`shared/accountLimits.ts`). An account that is signed out, out
+of its 5 hours, or known only from an old answer is never offered. The Session's title-bar chip turns amber
+then, also on the default. It uses the last answers and asks for none, so it can only warn once one of the
+places above has asked.
+
+You choose: Pane never switches or retries on another account by itself.
+
+New Session on a linked computer uses that computer's accounts and limits. An older Pane there shows what
+it knows, and starts on its default until it is updated (`accountChoice` in
+`orchestration-sessions:runtimes` says it takes a choice).
 
 ## Your other computers
 

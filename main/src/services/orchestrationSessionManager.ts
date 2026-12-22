@@ -754,6 +754,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         isPinned: input.isPinned ?? false,
         todoNumber: input.todoNumber,
         groupId: input.groupId,
+        accounts: input.accounts,
         agent: sessionAgent,
         launchCommand: sessionLaunchCommand,
         customResume: sessionResume,

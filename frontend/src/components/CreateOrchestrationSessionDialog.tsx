@@ -15,6 +15,7 @@ import { Button } from './ui/Button';
 import { Input, Textarea } from './ui/Input';
 import { Toggle } from './ui/Toggle';
 import { SessionLaunchFields } from './SessionLaunchFields';
+import { NewSessionAccountField, useNewSessionAccount } from './accounts/NewSessionAccount';
 import { SessionModelMenu } from './createNew/SessionModelMenu';
 import { modelMenu } from '../../../shared/newSession/modelPick';
 import './agentChat/agentChat.css';
@@ -179,6 +180,9 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     wsl: !!wslDistribution, agent, profile: false, launchCommand, customResume,
   }, pickedModels[agent]);
 
+  // Only another machine's form is given its own way to read runtimes.
+  const account = useNewSessionAccount({ agent, wsl: !!wslDistribution, other: readRuntimes && machineId ? { id: machineId, name: machineName ?? 'the other computer' } : undefined, runtimes });
+
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isSubmitting) return;
@@ -199,6 +203,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
         goal: goal.trim() || undefined,
         ...(hasMentions && (customResume ? { context: prompt } : { openingPrompt: `${PANE_ONE_TIME_PROMPT_OPENING} when this Session was created. The user entered:\n\n${prompt}` })),
         ...(model && 'model' in model && { model: model.model }),
+        ...(account?.choices && { accounts: account.choices }),
         launchCommand,
         profile,
         instructionMode,
@@ -274,6 +279,12 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
             <div className="agent-chat flex items-center justify-between !bg-transparent">
               <span className="text-label font-medium text-text-primary">Model</span>
               <SessionModelMenu menu={model} disabled={isSubmitting} onPick={value => setPickedModels(current => ({ ...current, [agent]: value }))} />
+            </div>
+          )}
+          {account && (
+            <div className="space-y-2">
+              <span className="block text-label font-medium text-text-primary">Account</span>
+              <NewSessionAccountField account={account} disabled={isSubmitting} />
             </div>
           )}
           {distributions.length > 0 && (
