@@ -10,7 +10,7 @@ import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyH
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { panelManager as panelManagerMock } from '../test/setup';
 import type { AppConfig } from '../types/config';
-import { accountEnv, accountFolder, accountShellPrefix, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount } from './agentAccounts';
+import { accountEnv, accountFolder, accountShellPrefix, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
 import { ConfigManager } from './configManager';
@@ -173,6 +173,14 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
 
     await expect(startTerminal('worker-pane', { agentType: 'claude', initialCommand: 'claude' })).rejects.toMatchObject({ code, message: expect.stringMatching(message) });
     expect(ptyHost.spawnOptions).toEqual([]);
+  });
+
+  it('names the account an orchestrator needs signed in, and none when it is or when it uses the default login', async () => {
+    saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: SIDE } });
+    expect(await signedOutAccount({ paneId: 'worker-pane', orchestrationSessionId: 'launch' }, 'claude')).toBe('Claude · side project');
+    saveSession({ id: 'signed-in', accounts: { claude: WORK } });
+    expect(await signedOutAccount({ paneId: 'signed-in-internal', orchestrationSessionId: 'signed-in' }, 'claude')).toBeUndefined();
+    expect(await signedOutAccount({ paneId: 'elsewhere' }, 'claude')).toBeUndefined();
   });
 
   describe('another tab in the Session\'s own Pane', () => {

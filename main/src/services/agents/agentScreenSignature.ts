@@ -267,27 +267,29 @@ export function detectAgentBackgroundWork(text: string, agentType: CliAgentType 
 
 // Each agent's folder-trust prompt names the agent and offers its own answer,
 // so a wrapper that starts the agent in an untrusted folder is identified there.
-const CLAUDE_TRUST_PROMPT = /Claude\s+Code'll\s+be\s+able\s+to\s+read[\s\S]*Yes,\s+I\s+trust\s+this\s+folder/u;
+const CLAUDE_TRUST_PROMPT = /(?:Claude\s+Code'll\s+be\s+able\s+to\s+read|Trust\s+this\s+(?:folder|repository)\?[\s\S]*Files\s+here\s+can\s+run\s+code)[\s\S]*Yes,\s+I\s+trust\s+this\s+(?:folder|repository)/u;
 const CODEX_TRUST_PROMPT = /Codex\s+can\s+read,\s+edit,\s+and\s+run\s+files\s+here[\s\S]*Trust\s+and\s+continue/u;
 
 /**
- * The folder Claude's trust menu names under "Accessing workspace:", rows joined
- * as Claude wrapped them. Undefined unless it is certain: every row starts with
- * the menu's indent and holds no whitespace, and every row but the last reaches
- * the wrap edge, so no space can hide at a line break.
+ * The folder Claude's trust menu names under "Accessing workspace:", or since
+ * 2.1.354 under "Trust this folder?" with a bar before each row of a wrapped path,
+ * rows joined as Claude wrapped them. Undefined unless it is certain: every row
+ * starts with the menu's indent and holds no whitespace, and every row but the last
+ * reaches the wrap edge, so no space can hide at a line break.
  */
 function claudeTrustMenuFolder(text: string, columns: number): string | undefined {
   const lines = text.split('\n');
-  const header = lines.findIndex(line => /^\s*Accessing workspace:\s*$/u.test(line));
+  const header = lines.findIndex(line => /^\s*(?:Accessing workspace:|Trust this folder\?)\s*$/u.test(line));
   if (header < 0) return undefined;
-  const indent = /^[ ]*/u.exec(lines[header])?.[0] ?? '';
+  const margin = /^[ ]*/u.exec(lines[header])?.[0] ?? '';
   const rest = lines.slice(header + 1);
   const start = rest.findIndex(line => line.trim());
   const end = rest.findIndex((line, index) => index > start && !line.trim());
   if (start < 0 || end < 0) return undefined;
   const rows = rest.slice(start, end);
-  // Claude keeps the menu's indent as a margin on both sides.
-  const edge = columns - indent.length;
+  const indent = rows[0].startsWith(`${margin}│ `) ? `${margin}│ ` : margin;
+  // Claude keeps the menu's margin on both sides.
+  const edge = columns - margin.length;
   const certain = rows.every((row, index) => row.startsWith(indent)
     && /^\S+$/u.test(row.slice(indent.length))
     && (index === rows.length - 1 ? row.length < edge : row.length === edge));

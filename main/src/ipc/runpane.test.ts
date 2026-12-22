@@ -5514,6 +5514,7 @@ describe('runpane IPC handlers', () => {
 
   it.each([
     ['claude', 'Quick safety check\nDo you trust this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit', '1'],
+    ['claude', 'Trust this repository?\n ❯ No, exit\n   Yes, I trust this repository', 'down'],
     ['codex', 'Cannot use the background server\n  1. Retry\n› 2. Run without daemon this time\n  3. Exit', '2'],
   ] as const)('identifies %s first-run choices from the live screen', async (agent, text, key) => {
     vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(text, 'idle', agent));

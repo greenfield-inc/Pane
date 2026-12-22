@@ -1,0 +1,13 @@
+
+────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /Users/Shared/pcr/my shop folder with spaces in its name
+ │ that is long enough to wrap
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

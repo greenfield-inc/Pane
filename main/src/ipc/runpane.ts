@@ -4776,8 +4776,8 @@ function detectPanelBlocker(
       suggestedCommand: `runpane panels input --panel ${panelId} --keys ${daemonChoice[1]},enter --yes --json`,
     };
   }
-  const trustChoice = text.match(/^\s*([›❯>])?\s*(?:(\d+)\.\s*)?(?:Trust and continue|Yes, I trust this folder)\s*$/im);
-  if (trustChoice && /(?:trust this folder|folder access|quick safety check)/i.test(text)) {
+  const trustChoice = text.match(/^\s*([›❯>])?\s*(?:(\d+)\.\s*)?(?:Trust and continue|Yes, I trust this (?:folder|repository))\s*$/im);
+  if (trustChoice && /(?:trust this (?:folder|repository)|folder access|quick safety check)/i.test(text)) {
     // Claude's unnumbered menu defaults to No. Never suggest Enter on that option.
     const keys = trustChoice[2] ? `${trustChoice[2]},enter`
       : trustChoice[1] ? 'enter'

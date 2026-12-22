@@ -462,6 +462,16 @@ export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVe
   if (status.state === 'signed-in') signedIn.set(key, Date.now() + SIGNED_IN_TTL_MS);
 }
 
+/** The name of the added account a tab's agent waits on, when it isn't signed in. */
+export async function signedOutAccount(tab: { paneId: string; orchestrationSessionId?: string }, vendor: AccountVendor | undefined): Promise<string | undefined> {
+  const accounts = tabAccounts(tab);
+  const id = vendor && accounts.ids[vendor];
+  const config = getRuntimeConfigManager().getConfig();
+  if (!id || !isKept(config, id)) return undefined;
+  const status = await askStatus(id, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accounts.env }, true, os.homedir());
+  return status.state === 'signed-out' ? title(config, id) : undefined;
+}
+
 /** For a tab whose agent runs where this computer's accounts can't reach. */
 export function refuseUnreachableAccount(accounts: TabAccounts, vendor: AccountVendor | undefined, where: string): void {
   const id = vendor && accounts.ids[vendor];
