@@ -115,6 +115,8 @@ export function htmlParts(html: string, tagLimit = Number.POSITIVE_INFINITY): Ht
         const bodyEnd = found ? found.index : html.length;
         next = found ? html.indexOf('>', found.index) + 1 || html.length : html.length;
         if (tag.name === 'style') parts.push({ kind: 'style', start: index, end: next, bodyStart: tag.end, bodyEnd, attributes: tag.attributes });
+        // A <script src> or <iframe src> names a file in its start tag; its body is never read.
+        else if (tag.attributes.some(attribute => REFERENCE_ATTRIBUTES.has(attribute.name))) parts.push({ kind: 'tag', name: tag.name, start: index, end: tag.end, attributes: tag.attributes });
       } else if (tag.attributes.some(attribute => REFERENCE_ATTRIBUTES.has(attribute.name))) {
         parts.push({ kind: 'tag', name: tag.name, start: index, end: tag.end, attributes: tag.attributes });
       }
