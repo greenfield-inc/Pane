@@ -140,6 +140,7 @@ export function RemoteScreenLayer() {
     const state = useRemoteScreen.getState();
     if (message.t === 'zoom') set({ zoom: message.level });
     else if (message.t === 'typing') setTyping(message.on);
+    else if (message.t === 'focus') command({ t: 'keyboard', on: message.text });
     else if (message.t === 'sticky') setSticky(message.modifiers);
     else if (message.t === 'closed') {
       if (state.phase === 'live') {

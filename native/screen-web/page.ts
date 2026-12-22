@@ -202,9 +202,10 @@ function onLine(text: string): void {
     offset = pings.reduce((best, ping) => (ping.rtt < best.rtt ? ping : best)).offset;
     return;
   }
-  // The Mac's focus went into a text field, or out of one: the keyboard follows, unless minimized.
+  // The Mac's focus went into a text field, or out of one: the keyboard follows, unless minimized. The app sends it
+  // back as `keyboard`: iOS raises the keyboard for a focus that comes from the app, not from a socket message.
   if (line.t === 'focus') {
-    if (!mini) showKeyboard(line.text === true);
+    if (!mini) post({ t: 'focus', text: line.text === true });
     return;
   }
   post({ t: 'line', line });
