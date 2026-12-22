@@ -182,7 +182,7 @@ FLAG_OWNERS = {
     "--expect-revision": ("sessions switch-profile",),
     "--relays": ("notify", "ask"),
     "--questions": ("notify", "ask", "report", "todos ask", "todos comment"),
-    "--hard-to-undo": ("notify",),
+    "--hard-to-undo": ("notify", "ask"),
     "--took": ("notify",),
     "--took-as": ("notify",),
     "--close": ("notify",),
@@ -1110,7 +1110,7 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
         elif parsed.command == "notify" and arg == "--check":
             # `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
             parsed.notify_check = True
-        elif parsed.command == "notify" and arg == "--hard-to-undo":
+        elif is_local_command and arg == "--hard-to-undo":
             parsed.notify_hard_to_undo = True
         elif parsed.command == "notify" and arg == "--took":
             # `notify --took <id|Q-n> answer|question`: the word after the id says how the reply was taken.

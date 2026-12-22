@@ -680,16 +680,20 @@ column has a box with **Comment** (or ↩) and, under it, **Submit** (or ⌘↩)
   the card; `--update` gives it back to the person. `--update` with only
   `--what-changed` replies in words and makes no new version.
 - On a card that is hard to undo (`--hard-to-undo`, or a merge, release, publish,
-  deploy, migration, payment or deletion named in its title or an option), the
+  deploy, migration, payment, refund, purchase or deletion named in its title or an option), the
   line says not to act on the pick, and `--took` is refused
   (`ERR_NOTIFY_REPLY_FIRST`) until the words are answered. The person then
   submits again.
+- `--took` finishes the card only when the submission was the last thing the
+  person said. With more said since, the card stays open for that.
 - When the agent's turn ends (at rest for 20 seconds after it read the words)
-  with neither command, a safe pick goes to Done with "didn't confirm", and
+  with neither command, a safe pick with nothing said after it goes to Done with "didn't confirm", and
   anything else goes back to the person, saying the agent didn't answer. At its
   usage limit even a safe pick goes back. Where Pane can't see the agent, 15
   minutes after delivery stands for the end of its turn. A late `--took` or
   `--update` still works, once.
+- Words no agent has read when the card's Session or tab goes are kept on it as
+  an answer that wasn't delivered.
 
 The words live in the card's saved `talk`. Claude's own questions, permission
 prompts, secrets, the round and the phone keep their one Send, which means what

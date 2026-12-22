@@ -30,7 +30,7 @@ export function submitsAnswer(item: NotifyItem, text: string): boolean {
   return !text.trim() && openWords(item).length === 0;
 }
 
-const HARD_TO_UNDO = /\b(merge|release|publish|deploy|migrate|pay|buy|purchase|delete|force[- ]push)\b/iu;
+const HARD_TO_UNDO = /\b(merg(?:e|es|ed|ing)|releas(?:e|es|ed|ing)|publish\w*|deploy\w*|migrat\w+|pay(?:s|ing|ments?)?|paid|refund\w*|buy(?:ing)?|purchas\w+|delet\w+|force[- ]push\w*)\b/iu;
 
 /** The asker marked it, or its title or an option names something that can't be taken back. */
 export function isHardToUndo(item: Pick<NotifyItem, 'hardToUndo' | 'title' | 'choices' | 'questions'>): boolean {
@@ -45,12 +45,17 @@ export function joinedWords(words: readonly NotifyTalkEntry[]): string {
   return words.map(said => said.text).filter(Boolean).join('\n');
 }
 
+/** What the person last typed, for picks sent after words that are answered since. */
+function lastWords(item: NotifyItem): string {
+  return (item.talk ?? []).filter(said => said.by === undefined && said.text).at(-1)?.text ?? '';
+}
+
 /**
  * A submission as the card's `reply`. In state `question` it reads "is getting more context" on every
  * version of Pane, which keeps the card with the agent there too.
  */
 export function submissionReply(item: NotifyItem, said: NotifyTalkEntry): NotifyReply {
-  const reply: NotifyReply = { id: said.id, text: said.text || joinedWords(unansweredWords(item)), at: said.at, state: 'question' };
+  const reply: NotifyReply = { id: said.id, text: said.text || joinedWords(unansweredWords(item)) || lastWords(item), at: said.at, state: 'question' };
   if (said.picks) reply.picks = said.picks;
   if (said.reader) reply.reader = said.reader;
   if (said.deliveredAt !== undefined) reply.deliveredAt = said.deliveredAt;

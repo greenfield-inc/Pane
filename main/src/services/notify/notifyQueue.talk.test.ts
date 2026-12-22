@@ -276,6 +276,108 @@ describe('NotifyQueue: comment, or submit and move on', () => {
     });
   });
 
+  describe('more said after a submission', () => {
+    /** Grid is submitted and read; then the agent is busy while the person says more. */
+    const workingOnGrid = async (more: (queue: NotifyQueue) => void) => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      tabs.set('orch', 'busy');
+      more(queue);
+      await settle();
+      return queue;
+    };
+
+    it('a comment keeps the card open past --took, and still reaches the agent', async () => {
+      const queue = await workingOnGrid(open => comment(open, 'Wait. Is it safe?'));
+      expect(queue.took({ panelId: 'orch' }, 'Q-20', 'answer').next).toContain('stays open');
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ ended: 'answered' }, { text: 'Wait. Is it safe?', state: 'sending' }] });
+      expect(card(queue).reply).toBeUndefined();
+      tabs.clear();
+      queue.flushTabMessages();
+      await settle();
+      expect(typed.at(-1)?.[1]).toContain('comment: Q-20 → "Wait. Is it safe?"');
+      await reply(queue, 'Yes, it can be undone.');
+      expect(card(queue)).toMatchObject({ state: 'waiting', readyAgain: expect.any(Number) });
+    });
+
+    it.each(['Changed my mind', ''])('a different pick replaces the first (note: "%s")', async (note) => {
+      const queue = await workingOnGrid(open => submit(open, note, ['List']));
+      queue.took({ panelId: 'orch' }, 'Q-20', 'answer');
+      expect(card(queue)).toMatchObject({ state: 'waiting', reply: { picks: ['List'] } });
+      tabs.clear();
+      queue.flushTabMessages();
+      await settle();
+      expect(typed.at(-1)?.[1]).toContain('(picked: List)');
+      queue.took({ panelId: 'orch' }, 'Q-20', 'answer');
+      expect(card(queue)).toMatchObject({ state: 'answered', reply: { state: 'answer', picks: ['List'], text: note || 'Only for new accounts' } });
+    });
+
+    it('read with it, and left with neither command, gives the card back', async () => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      comment(queue, 'Wait. Is it safe?');
+      await settle();
+      await turnEnds(queue);
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ ended: 'silent' }, { ended: 'silent' }] });
+      expect(card(queue).reply).toBeUndefined();
+      expect(card(queue).unconfirmed).toBeUndefined();
+    });
+  });
+
+  it.each(['Send the $4,000 payment to the printer?', 'Start deploying the shop?', 'Run the migration?', 'Refund the order?', 'Ready for merging?'])('holds a pick sent with words on "%s"', async (title) => {
+    const queue = posted({ ...layout, title: `Q-20: ${title}` });
+    submit(queue, 'Did you check?', ['Grid']);
+    await settle();
+    expect(typed[0][1]).toContain("don't act on the pick");
+  });
+
+  it.each(['How big is the payload?', 'Which emerging layout?'])('does not hold "%s"', async (title) => {
+    const queue = posted({ ...layout, title: `Q-20: ${title}` });
+    submit(queue, 'Only for new accounts', ['Grid']);
+    await settle();
+    expect(typed[0][1]).toContain('when done');
+  });
+
+  it.each([['a submission', true], ['a comment', false]])('%s nobody has read is kept when its tab closes', async (_what, submitted) => {
+    tabs.set('orch', 'busy');
+    let gone: string | undefined;
+    const queue = posted(layout, orchestrator, { askerGone: () => gone });
+    if (submitted) submit(queue, 'Only for new accounts', ['Grid']);
+    else comment(queue, 'Only for new accounts');
+    await settle();
+    gone = 'Session archived';
+    queue.sweep();
+    expect(card(queue)).toMatchObject({ state: 'answered', undelivered: { reason: 'Session archived' }, reply: { text: 'Only for new accounts', ...(submitted && { picks: ['Grid'] }) } });
+    tabs.clear();
+    queue.flushTabMessages();
+    await settle();
+    expect(typed).toEqual([]);
+  });
+
+  it('closed and reopened, a submission starts clean', async () => {
+    const queue = posted();
+    submit(queue, 'Only for new accounts', ['Grid']);
+    await settle();
+    queue.run({ type: 'close', id: 'c1' });
+    expect(card(queue)).toMatchObject({ state: 'expired', closed: { by: 'you' } });
+    queue.run({ type: 'reopen', id: 'c1' });
+    await turnEnds(queue);
+    expect(card(queue).state).toBe('waiting');
+    expect(card(queue).reply).toBeUndefined();
+  });
+
+  it('asked from outside Pane, a pick its agent never confirms is done, not expired', async () => {
+    const queue = queueWith();
+    const call = queue.ask({ question: layout, source: outside, id: 'c1' });
+    submit(queue, 'Only for new accounts', ['Grid']);
+    await call;
+    await vi.advanceTimersByTimeAsync(15 * MINUTE + 2_000);
+    queue.noteAgent('c1', undefined);
+    expect(card(queue)).toMatchObject({ state: 'answered', unconfirmed: true, reply: { picks: ['Grid'] } });
+  });
+
   it('the new setup: an event its orchestrator has not printed is not read', async () => {
     let unread = true;
     const queue = posted(layout, orchestrator, { eventUnread: () => unread });

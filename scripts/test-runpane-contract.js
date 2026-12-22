@@ -8435,13 +8435,14 @@ async function checkNextAndAsk() {
     assert.deepStrictEqual(waited.requests, [['runpane:next', { wait: true, timeoutMs: 1_800_000 }]]);
 
     const choices = [{ label: 'Search' }, { label: 'Cart' }];
-    const asked = await run(['ask', '--title', 'Which page first?', '--choices', JSON.stringify(choices), '--json'], { 'runpane:ask': { id: 'card-1', ref: 'Q-4' } });
+    const asked = await run(['ask', '--title', 'Which page first?', '--choices', JSON.stringify(choices), '--hard-to-undo', '--json'], { 'runpane:ask': { id: 'card-1', ref: 'Q-4' } });
     assert.strictEqual(asked.code, 0, asked.stderr);
     assert.deepStrictEqual(JSON.parse(asked.stdout), { ok: true, id: 'card-1', ref: 'Q-4' });
     const [channel, request] = asked.requests[0];
     assert.strictEqual(channel, 'runpane:ask');
     assert.strictEqual(request.ui, 'options');
     assert.deepStrictEqual(request.choices, choices);
+    assert.strictEqual(request.hardToUndo, true);
     const neither = await run(['ask', '--json']);
     assert.strictEqual(neither.code, 1);
     assert.match(neither.stdout + neither.stderr, /--agent to ask an agent, or --title to ask the person/u);
