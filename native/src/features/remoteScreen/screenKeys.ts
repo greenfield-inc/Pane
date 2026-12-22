@@ -67,7 +67,14 @@ export function typed(inputType: string, data: string | null, modifiers: readonl
   return [{ t: 'text', text: data }];
 }
 
-/** A key from a keyboard (paired, or the phone's own) that the typing box should get as text instead: a plain character. */
+/** Keys a keyboard names rather than types. */
+const NAMED_KEYS = new Set(['Backspace', 'Enter', 'Tab', 'Escape', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+  'Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Shift', 'Meta', 'Alt', 'Control', 'CapsLock', 'Fn', 'ContextMenu', 'Dead', 'Unidentified']);
+
+/**
+ * A key from a keyboard (paired, or the phone's own) that the typing box should get as text instead: anything that isn't
+ * a named key, so a character, an emoji of several parts, or a whole swiped word.
+ */
 export function typesText(key: string, modifiers: { meta: boolean; ctrl: boolean; alt: boolean }): boolean {
-  return [...key].length === 1 && !modifiers.meta && !modifiers.ctrl && !modifiers.alt;
+  return key.length > 0 && !NAMED_KEYS.has(key) && !/^F\d{1,2}$/.test(key) && !modifiers.meta && !modifiers.ctrl && !modifiers.alt;
 }

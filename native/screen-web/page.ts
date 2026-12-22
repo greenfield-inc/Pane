@@ -38,8 +38,8 @@ let lastZoom = 1;
 let covered = 0;
 /** ⌘ ⌥ ⌃ tapped on the key row, held for the next key. */
 let sticky: Modifier[] = [];
-/** Keys a sticky modifier already pressed and let go of, whose own key-up is then nothing to send. */
-const pressed = new Set<string>();
+/** Keys whose key-down went to the computer and whose key-up hasn't yet: only these get a key-up. */
+const held = new Set<string>();
 // Clock: the Mac's host ms minus ours, from the fastest ping of the last 30 s.
 let offset: number | null = null;
 let pings: Array<{ at: number; rtt: number; offset: number }> = [];
@@ -228,7 +228,7 @@ function close(): void {
   pings = [];
   offset = null;
   typing.blur();
-  pressed.clear();
+  held.clear();
   setSticky([]);
 }
 
@@ -276,7 +276,10 @@ window.paneScreen = (command) => {
     case 'whole': setView(fit()); break;
     case 'mini':
       mini = command.on;
-      if (mini) typing.blur();
+      if (mini) {
+        typing.blur();
+        gesture.cancel();
+      }
       readout.hidden = !debug || mini;
       setView(fit());
       break;
@@ -324,23 +327,35 @@ typing.addEventListener('compositionend', (event) => {
   resetTyping();
 });
 typing.addEventListener('focus', () => post({ t: 'typing', on: true }));
-typing.addEventListener('blur', () => post({ t: 'typing', on: false }));
+typing.addEventListener('blur', () => {
+  // A held ⌘ ⌥ ⌃ goes with the keyboard, so a paired key later can't become a shortcut nobody sees coming.
+  setSticky([]);
+  post({ t: 'typing', on: false });
+});
 
 const key = (down: boolean) => (event: KeyboardEvent) => {
   if (event.isComposing || event.keyCode === 229) return;
+  const code = codeOf(event.code, event.key);
+  if (!down) {
+    // Only a key whose key-down went gets a key-up, even when ⌘ lifted first and it would now read as text.
+    if (code && held.delete(code)) {
+      event.preventDefault();
+      send({ t: 'key', code, down: false });
+    }
+    return;
+  }
   // A plain character in the typing box goes as text (beforeinput above); everything else is a key.
   if (event.target === typing && typesText(event.key, { meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey })) return;
   event.preventDefault();
-  const code = codeOf(event.code, event.key);
   if (!code) return;
-  if (down && sticky.length) {
+  // Shift joins a held ⌘ ⌥ ⌃ (⌘⇧Z) rather than being the key they wait for.
+  if (sticky.length && !code.startsWith('Shift')) {
     sendAll(press(code, sticky));
-    pressed.add(code);
     setSticky([]);
     return;
   }
-  if (!down && pressed.delete(code)) return;
-  send({ t: 'key', code, down });
+  held.add(code);
+  send({ t: 'key', code, down: true });
 };
 window.addEventListener('keydown', key(true));
 window.addEventListener('keyup', key(false));

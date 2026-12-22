@@ -34,7 +34,8 @@ const TWO_TAP_SLOP = 20;
 type Phase =
   | { kind: 'idle' }
   | { kind: 'one'; id: number; startX: number; startY: number; at: number; lastX: number; lastY: number; moved: boolean; dragging: boolean; panning: boolean }
-  | { kind: 'two'; d0: number; midX: number; midY: number; view: View; at: number; moved: boolean }
+  /** `rest`: where the last finger was when the other lifted first, as real fingers do in a two-finger tap. */
+  | { kind: 'two'; d0: number; midX: number; midY: number; view: View; at: number; moved: boolean; rest?: { x: number; y: number } }
   /** Fingers left over from a two-finger gesture; nothing happens until every one lifts. */
   | { kind: 'done' };
 
@@ -88,8 +89,15 @@ export function createScreenGestures(host: GestureHost, now: () => number = Date
         const d = Math.hypot(a.x - b.x, a.y - b.y);
         const midX = (a.x + b.x) / 2;
         const midY = (a.y + b.y) / 2;
+        // A second finger ends a drag: the button comes up where the first finger is.
+        if (phase.kind === 'one' && phase.dragging) {
+          host.out({ t: 'up', ...at(phase.lastX, phase.lastY), button: 'left' });
+          phase = { kind: 'done' };
+          return;
+        }
         if (phase.kind === 'idle' || (phase.kind === 'one' && !phase.dragging)) {
-          phase = { kind: 'two', d0: d, midX, midY, view: host.view(), at: time, moved: false };
+          // A finger that already slid (scrolling, panning) makes this a pinch at most, never a two-finger tap.
+          phase = { kind: 'two', d0: d, midX, midY, view: host.view(), at: time, moved: phase.kind === 'one' && phase.moved };
           return;
         }
         if (phase.kind !== 'two') return;
@@ -106,6 +114,12 @@ export function createScreenGestures(host: GestureHost, now: () => number = Date
       }
 
       const [touch] = touches;
+      if (phase.kind === 'two' && !phase.moved) {
+        // One finger of a two-finger tap lifted first: still a tap, unless the other then slides.
+        if (!phase.rest) phase.rest = { x: touch.x, y: touch.y };
+        else if (Math.hypot(touch.x - phase.rest.x, touch.y - phase.rest.y) > TWO_TAP_SLOP) phase = { kind: 'done' };
+        return;
+      }
       if (phase.kind === 'two' || phase.kind === 'done') {
         phase = { kind: 'done' };
         return;
@@ -132,6 +146,12 @@ export function createScreenGestures(host: GestureHost, now: () => number = Date
       }
       phase.lastX = touch.x;
       phase.lastY = touch.y;
+    },
+
+    /** Lets go of a drag in progress, for when the picture goes away under the finger (Minimize). */
+    cancel() {
+      if (phase.kind === 'one' && phase.dragging) host.out({ t: 'up', ...at(phase.lastX, phase.lastY), button: 'left' });
+      phase = { kind: 'idle' };
     },
 
     /** Right-click from the menu: where the last touch landed. */

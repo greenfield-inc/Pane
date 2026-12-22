@@ -45,5 +45,9 @@ describe('the phone keyboard on the computer’s screen', () => {
     expect(typesText('👍', { meta: false, ctrl: false, alt: false })).toBe(true);
     expect(typesText('a', { meta: true, ctrl: false, alt: false })).toBe(false);
     expect(typesText('ArrowLeft', { meta: false, ctrl: false, alt: false })).toBe(false);
+    expect(typesText('Shift', { meta: false, ctrl: false, alt: false })).toBe(false);
+    expect(typesText('F5', { meta: false, ctrl: false, alt: false })).toBe(false);
+    // Emoji of several parts and a whole swiped word come as one key, and still go as text.
+    for (const key of ['❤️', '👍🏽', '🇯🇵', '👨‍👩‍👧', 'hello', 'Hello']) expect(typesText(key, { meta: false, ctrl: false, alt: false })).toBe(true);
   });
 });

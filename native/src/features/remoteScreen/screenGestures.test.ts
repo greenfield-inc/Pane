@@ -103,6 +103,74 @@ describe('screen gestures, like a touchscreen', () => {
     expect(t.sent).toEqual([]);
   });
 
+  it('right-clicks on a two-finger tap whose fingers lift 100 ms apart, unless the last one slides first', () => {
+    const t = setup();
+    t.touch([200, 100], [300, 100]);
+    t.at(60);
+    t.touch([300, 100]);
+    t.at(160);
+    t.touch();
+    expect(t.sent).toEqual([{ t: 'click', x: 0.5, y: 0.4, button: 'right', count: 1 }]);
+    t.sent.length = 0;
+    t.at(1000);
+    t.touch([200, 100], [300, 100]);
+    t.at(1060);
+    t.touch([300, 100]);
+    t.touch([300, 160]);
+    t.at(1100);
+    t.touch();
+    expect(t.sent).toEqual([]);
+  });
+
+  it('never clicks after a pinch, even when its fingers lift apart', () => {
+    const t = setup();
+    t.touch([200, 100], [300, 100]);
+    t.touch([150, 100], [350, 100]);
+    t.touch([350, 100]);
+    t.touch();
+    expect(t.sent).toEqual([]);
+  });
+
+  it('never right-clicks when a second finger brushes the screen during a scroll', () => {
+    const t = setup();
+    t.touch([150, 100]);
+    t.touch([150, 120]);
+    t.touch([150, 120], [200, 120]);
+    t.at(30);
+    t.touch();
+    expect(t.sent.filter(message => message.t === 'click')).toEqual([]);
+  });
+
+  it('lets the button up when a second finger lands mid-drag, and sends nothing after', () => {
+    const t = setup();
+    t.touch([100, 100]);
+    t.at(HOLD_MS);
+    t.touch([150, 100]);
+    t.touch([150, 100], [300, 100]);
+    t.touch([300, 100]);
+    t.touch([300, 150]);
+    t.touch();
+    expect(t.sent).toEqual([
+      { t: 'down', x: 0.2, y: 0.4, button: 'left' },
+      { t: 'move', x: 0.3, y: 0.4 },
+      { t: 'up', x: 0.3, y: 0.4, button: 'left' },
+    ]);
+  });
+
+  it('lets the button up when the drag is cancelled (Minimize)', () => {
+    const t = setup();
+    t.touch([100, 100]);
+    t.at(HOLD_MS);
+    t.touch([150, 100]);
+    t.gestures.cancel();
+    t.touch();
+    expect(t.sent).toEqual([
+      { t: 'down', x: 0.2, y: 0.4, button: 'left' },
+      { t: 'move', x: 0.3, y: 0.4 },
+      { t: 'up', x: 0.3, y: 0.4, button: 'left' },
+    ]);
+  });
+
   it('zooms around the fingers, never below the whole screen, and sends nothing to the computer', () => {
     const t = setup();
     t.touch([200, 100], [300, 100]);
