@@ -48,7 +48,8 @@ export function registerSessionEventHandlers(services: AppServices, commandRegis
     const { wait, timeoutMs } = decodeBoundary(value, boundary.object({ wait: boundary.boolean, timeoutMs: boundary.optional(boundary.number) }));
     const signal = paneCommandSignal();
     const waitMs = wait ? Math.min(timeoutMs || MAX_WAIT_MS, MAX_WAIT_MS) : 0;
-    return { ok: true, events: await events().next(await requireEventSession(services, true), waitMs, signal) };
+    const { events: unread, waiting } = await events().next(await requireEventSession(services, true), waitMs, signal);
+    return waiting > 0 ? { ok: true, events: unread, waiting } : { ok: true, events: unread };
   });
 
   // `runpane ask` with a card: what `notify` takes, posted, and its answer comes as an event.

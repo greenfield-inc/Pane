@@ -17,6 +17,8 @@ export interface SessionEvent {
 export interface SessionNextResult {
   ok: true;
   events: SessionEvent[];
+  /** How many more are unread and did not fit; the next call has them. */
+  waiting?: number;
 }
 
 /** `runpane ask` with a card. An update for the person (ui info) has no id: nothing answers it. */

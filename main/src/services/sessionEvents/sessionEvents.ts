@@ -14,12 +14,19 @@ export const HANDED_MS = 10_000;
  * marker that says nothing about it. This fits any tab, and is known again after a failed Enter.
  */
 export const NOTICE = '[From Pane] New events: run runpane next';
+/** One event's text, as `next` prints it. */
+const MAX_TEXT = 2_000;
+/**
+ * What one `next` prints at most, in bytes. Claude Code 2.1 shows a command's output whole up to about
+ * 30,000 bytes, and of a longer one only the first 2,000 or so. The largest event is about half of this.
+ */
+export const MAX_BYTES = 24_000;
 const MAX_TRIES = 3;
 /** How long after a try the next one comes, when nothing new happened. */
 export const AGAIN_MS = 30_000;
 /** After the last try, how often it is tried again; `next` has the events meanwhile. */
 const RETRY_MS = 10 * 60_000;
-/** An orchestrator that isn't working, but whose box stays taken (a draft, a menu) this long, is the person's to look at. */
+/** An orchestrator that isn't working, but whose box stays taken (a draft, say) this long, is the person's to look at. */
 export const TAKEN_MS = 5 * 60_000;
 /** A report with the words of a reply this recent repeats it. */
 const REPEAT_MS = 10 * 60_000;
@@ -113,13 +120,23 @@ export class SessionEvents {
       && message.receiver.sessionId === sessionId && message.receiver.orchestrator && this.now() - message.createdAt < REPEAT_MS && message.body.trim() === text.trim());
   }
 
-  /** The Session's unread events, or the next ones within `waitMs`. They stay unread until `confirm`. */
-  async next(sessionId: string, waitMs: number, signal?: AbortSignal): Promise<SessionEvent[]> {
+  /** The Session's unread events that fit one print, or the next ones within `waitMs`, and how many more wait. They stay unread until `confirm`. */
+  async next(sessionId: string, waitMs: number, signal?: AbortSignal): Promise<{ events: SessionEvent[]; waiting: number }> {
     if (this.owed(sessionId).length === 0 && waitMs > 0) await this.arrival(sessionId, waitMs, signal);
-    if (signal?.aborted) return [];
+    if (signal?.aborted) return { events: [], waiting: 0 };
     const due = this.owed(sessionId);
     for (const { number } of due) this.handed.set(number, this.now() + HANDED_MS);
-    return Promise.all(due.map(message => this.describe(message)));
+    const all = await Promise.all(due.map(async message => ({ number: message.number, event: await this.describe(message) })));
+    const taken = new Set<number>();
+    let size = 0;
+    // The person's answers get their room first, so none is left behind long reports; what is printed stays in order.
+    for (const { number, event } of [...all.filter(({ event }) => event.kind === 'answer'), ...all.filter(({ event }) => event.kind !== 'answer')]) {
+      size += printedBytes(event);
+      if (taken.size > 0 && size > MAX_BYTES) break;
+      taken.add(number);
+    }
+    for (const { number } of all) if (!taken.has(number)) this.handed.delete(number);
+    return { events: all.filter(({ number }) => taken.has(number)).map(({ event }) => event), waiting: all.length - taken.size };
   }
 
   confirm(sessionId: string, numbers: readonly number[]): void {
@@ -251,7 +268,7 @@ export class SessionEvents {
   private async describe(message: StoredMessage): Promise<SessionEvent> {
     const kind = message.kind === 'reply' ? 'reply' : kindOf(message);
     const worker = message.sender.paneId === null || !message.receiver.sessionId ? undefined : await this.host.workerName(message.receiver.sessionId, message.sender);
-    const event: SessionEvent = { id: messageRef(message.number), kind, at: new Date(message.createdAt).toISOString(), text: message.body };
+    const event: SessionEvent = { id: messageRef(message.number), kind, at: new Date(message.createdAt).toISOString(), text: shortened(message) };
     const from = worker ?? (kind === 'answer' ? undefined : message.sender.name);
     if (from) event.from = from;
     if (message.replyTo !== null) event.replyTo = messageRef(message.replyTo);
@@ -267,6 +284,16 @@ export class SessionEvents {
     }
     this.changed();
   }
+}
+
+/** With `--json`, since `messages show` otherwise prints a message's first line only. */
+function shortened({ number, body }: StoredMessage): string {
+  return body.length > MAX_TEXT ? `${body.slice(0, MAX_TEXT)}… (cut; all of it: runpane messages show ${messageRef(number)} --json)` : body;
+}
+
+/** At least what an event takes as text, where each line break becomes five bytes, and as `--json`, where it becomes two. */
+function printedBytes(event: SessionEvent): number {
+  return Buffer.byteLength(JSON.stringify([[event]], null, 2)) + 3 * (event.text.match(/[\n\r\u2028\u2029]/gu)?.length ?? 0);
 }
 
 function kindOf({ operationId }: StoredMessage): SessionEventKind {

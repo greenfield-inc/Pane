@@ -19585,6 +19585,10 @@ const CONTRACT_SECTION_16 = {
             }
           }
         }
+      },
+      "waiting": {
+        "type": "integer",
+        "description": "How many more events are unread and did not fit this call; the next one has them."
       }
     }
   },

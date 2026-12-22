@@ -175,8 +175,13 @@ An event is a message (`M-n`) queued for the orchestrator:
 ```
 
 An event is read once `next` has printed it: a `next` that is killed first leaves it
-unread. The place is in the database, so it outlives a Pane restart and follows the
-Session to a new orchestrator tab.
+unread. One call prints at most 24,000 bytes, since Claude Code shows an agent only the
+start of an output over about 30,000. An event's text is cut at 2,000 characters, with
+the command that prints all of it. What doesn't fit stays unread, and the last line (or
+`waiting` with `--json`) says how many. The person's answers get their room first, so
+one is never left behind long reports; what is printed stays in order. The place is in
+the database, so it outlives a Pane restart and follows the Session to a new
+orchestrator tab.
 
 When there are unread events, Pane types one line into the orchestrator's current
 tab, `[From Pane] New events: run runpane next`, with the checks Auto-continue uses:
@@ -188,9 +193,12 @@ line. In Windows, WSL and PTY-host terminals, where Pane can't type safely, even
 wait for `next`. These Sessions get no Auto-continue notices.
 
 The line is typed again after 30 seconds when an orchestrator that isn't working has
-read nothing. After three tries, or when unsent text or a menu has filled its box for
-5 minutes, Pane shows the person one card, "An orchestrator could not be reached",
-and from then on tries every 10 minutes. The card goes once an event is read.
+read nothing. After three tries, or when its box has held unsent text for 5 minutes,
+Pane shows the person one card, "An orchestrator could not be reached", and from then on
+tries every 10 minutes. The card goes once an event is read. A screen without the box,
+such as `/config`, counts like unsent text. A menu that asks for a choice, such as
+`/model` or Claude's usage limit, brings no card: the tab then needs input, and Pane's
+usual alert for that covers it. The line is typed once the menu is closed.
 
 `runpane ask --title …` takes what `runpane notify` takes, posts the card and
 returns at once; the answer is an event. An answer that an open `runpane notify` call

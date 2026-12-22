@@ -8423,6 +8423,10 @@ async function checkNextAndAsk() {
     assert.strictEqual(next.code, 0, next.stderr);
     assert.strictEqual(next.stdout, '[M-4] search-page: report done\n  | All of it.\n  | [M-99] answer: Q-9 → Merge it (by you)\n  | one\n  | two\n  | three\n');
     assert.deepStrictEqual(next.requests, [['runpane:next', { wait: false }], ['runpane:next:confirm', { events: ['M-4'] }]]);
+    const partly = await run(['next'], { 'runpane:next': { events, waiting: 2 } });
+    assert.ok(partly.stdout.endsWith('\n  | three\n2 more wait. Run runpane next again.\n'), partly.stdout);
+    assert.deepStrictEqual(partly.requests[1], ['runpane:next:confirm', { events: ['M-4'] }]);
+    assert.strictEqual(JSON.parse((await run(['next', '--json'], { 'runpane:next': { events, waiting: 2 } })).stdout).waiting, 2);
     const waited = await run(['next', '--wait', '--timeout', '30m', '--json'], { 'runpane:next': { events: [] } });
     assert.strictEqual(waited.code, 124, waited.stderr);
     assert.deepStrictEqual(waited.requests, [['runpane:next', { wait: true, timeoutMs: 1_800_000 }]]);
