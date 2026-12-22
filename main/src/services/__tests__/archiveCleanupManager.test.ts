@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'child_process';
 import { once } from 'events';
 import { createRequire } from 'module';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync, realpathSync } from 'fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, renameSync, existsSync, rmSync, realpathSync, symlinkSync, lstatSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -644,6 +644,66 @@ describe('durable archive cleanup', { timeout: 15000 }, () => {
     expect(f.progress.getActiveTasks()[0]).toMatchObject({ status: 'failed', remainingPath: f.source });
     expect(existsSync(path.join(f.source, 'keep.txt'))).toBe(true);
   });
+
+  it('removes pasted folders, files and links of the Pane, without following a link', async () => {
+    const f = fixture();
+    const images = path.join(f.root, 'data', 'images');
+    const files = path.join(f.root, 'data', 'files');
+    const folder = path.join(files, `${f.session.id}_upload`);
+    mkdirSync(path.join(folder, 'nested', 'deeper'), { recursive: true });
+    writeFileSync(path.join(folder, 'top.txt'), 'x');
+    writeFileSync(path.join(folder, 'nested', 'deeper', 'leaf.txt'), 'x');
+    mkdirSync(images, { recursive: true });
+    writeFileSync(path.join(images, `${f.session.id}_pasted.png`), 'x');
+    const outside = path.join(f.root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(path.join(outside, 'kept.txt'), 'kept');
+    symlinkSync(outside, path.join(images, `${f.session.id}_link`), 'dir');
+    writeFileSync(path.join(images, 'other-pane_pasted.png'), 'x');
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    f.restart();
+    await settled(f, 'completed');
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(path.join(images, `${f.session.id}_pasted.png`))).toBe(false);
+    expect(() => lstatSync(path.join(images, `${f.session.id}_link`))).toThrow(/ENOENT/);
+    expect(readFileSync(path.join(outside, 'kept.txt'), 'utf8')).toBe('kept');
+    expect(existsSync(path.join(images, 'other-pane_pasted.png'))).toBe(true);
+  });
+
+  it('resumes a pasted folder purge that yields across batches', async () => {
+    const f = fixture();
+    const folder = path.join(f.root, 'data', 'files', `${f.session.id}_tree`);
+    let deepest = folder;
+    for (let depth = 0; depth < 300; depth++) deepest = path.join(deepest, 'd');
+    mkdirSync(deepest, { recursive: true });
+    writeFileSync(path.join(deepest, 'leaf.txt'), 'x');
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    f.restart();
+    await settled(f, 'completed');
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it('reports a pasted entry it cannot remove with the step to take', async () => {
+    const f = fixture();
+    const images = path.join(f.root, 'data', 'images');
+    mkdirSync(images, { recursive: true });
+    writeFileSync(path.join(images, `${f.session.id}_pasted.png`), 'x');
+    const job = await f.manager.prepare(f.session, true, false);
+    f.db.archiveSession(f.session.id, job);
+    const unlink = archiveFs.unlink.bind(archiveFs);
+    vi.spyOn(archiveFs, 'unlink').mockImplementation(async target => {
+      if (String(target).endsWith('_pasted.png')) throw Object.assign(new Error('EIO: i/o error, unlink'), { code: 'EIO' });
+      return unlink(target);
+    });
+    f.manager.enqueue(job, () => Promise.resolve());
+    await settled(f, 'failed');
+    const failed = f.db.getArchiveCleanupJobs()[0];
+    expect(failed).toMatchObject({ phase: 'artifacts', errorCode: 'ERR_ARCHIVE_ARTIFACT_NOT_REMOVED' });
+    expect(failed.error).toContain(`Could not remove ${path.join(images, `${f.session.id}_pasted.png`)}: EIO: i/o error, unlink`);
+    expect(failed.error).toContain('Next: Check that path, then choose Retry cleanup.');
+  }, 20000);
 
   it('does not blame the worktree folder for a file held open after the worktree was removed', async () => {
     const f = fixture();
