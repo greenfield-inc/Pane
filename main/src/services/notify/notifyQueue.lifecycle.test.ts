@@ -255,6 +255,22 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, 'in-1')?.decision).toBe('D-147');
   });
 
+  it('a card posted without waiting returns its id at once, and its answer and a relayed one reach an orchestrator that gets events', async () => {
+    const collected: string[] = [];
+    const queue = queueWith({ takesEvents: panelId => panelId === 'orch', answerCollected: id => collected.push(id) });
+    const posted = await queue.ask({ question: ask('Q-40: ship?'), source: orchestrator, returnAfterMs: 0 });
+    expect(posted).toMatchObject({ waiting: true });
+    const id = 'id' in posted ? posted.id : '';
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+    expect(await queue.ask({ relays: 'in-1', question: ask('Q-39: run the script?'), source: orchestrator, returnAfterMs: 0 })).toMatchObject({ waiting: true, id: 'in-1' });
+    queue.run({ type: 'answer', id, answer: { text: 'yes' } });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'run' } });
+    await vi.advanceTimersByTimeAsync(3_010);
+    expect(typed.sort()).toEqual([['orch', 'answer: Q-39 → run (by you)'], ['orch', 'answer: Q-40 → yes (by you)'], ['w1', 'answer: Q-39 → run (by you)']]);
+    await queue.ask({ resume: id, source: orchestrator });
+    expect(collected).toEqual([id]);
+  });
+
   it("a relay call that ends lets go of the worker's card, which keeps waiting and still answers the worker", async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });

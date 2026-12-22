@@ -229,7 +229,11 @@ export interface NotifyQueueEnvironment {
    * more. `unsupported`: Pane can't see what runs in that terminal (Windows, WSL, the PTY host).
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
    */
-  typeIntoTab?: (panelId: string, text: string, paneId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
+  typeIntoTab?: (panelId: string, text: string, paneId?: string, itemId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
+  /** Whether this is the tab of an orchestrator that gets events: typeIntoTab puts the line in its Session's events. */
+  takesEvents?: (panelId: string) => boolean;
+  /** A call took the card's answer, so an event with it is no longer needed. */
+  answerCollected?: (itemId: string) => void;
   /** Whether the asking tab is being closed, or its Pane is archived: its agent is ending, so an open call's answer would be lost. */
   askerClosing?: (item: NotifyItem) => boolean;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
@@ -1023,10 +1027,11 @@ export class NotifyQueue extends EventEmitter {
     const result: NotifyResult = reply.picks?.length ? { answer: picksText(reply.picks), answers: reply.picks, note: reply.text } : { answer: reply.text };
     // A call between resume rounds gets it on its next --resume, unless that call read the reply itself.
     const callRead = reply.reader !== undefined && !reply.reader.panelId;
+    const called = entry.waiter !== undefined;
     if (entry.waiter) entry.waiter.resolve(result);
     // A tab's card keeps it for a later --resume too, as it does a picked answer (F-1).
     else if ((entry.resumeLoop || outlivesCall(item)) && !callRead) entry.pending = result;
-    if (reply.reader?.kind !== 'orchestrator') this.correctRelay(item);
+    if (reply.reader?.kind !== 'orchestrator') this.correctRelay(item, called);
     if (reply.reader?.kind !== 'asker' && item.source.panelId && !this.env.askerGone?.(item)) this.enqueueTabMessage(item, answerLine(item), true);
     this.save(entry);
     this.trimHistory();
@@ -1322,7 +1327,7 @@ export class NotifyQueue extends EventEmitter {
     else entry.pending = result;
     if (outlivesCall(item) && (item.originKind === 'worker' || !waiting)) this.enqueueTabMessage(item, answerLine(item), true);
     else if (waiting) item.delivered = { via: 'call', at: Date.now() };
-    this.correctRelay(item);
+    this.correctRelay(item, waiting);
     this.save(entry);
   }
 
@@ -1338,6 +1343,7 @@ export class NotifyQueue extends EventEmitter {
    */
   private collectedByCall(entry: Entry): void {
     const { item } = entry;
+    this.env.answerCollected?.(item.id);
     if (item.state !== 'answered' || item.delivered || item.originKind === 'worker') return;
     this.tabMessages = this.tabMessages.filter(message => message.itemId !== item.id || !message.answer || this.messagesTyping.has(message));
     if ([...this.messagesTyping].some(message => message.itemId === item.id && message.answer)) return;
@@ -1354,11 +1360,16 @@ export class NotifyQueue extends EventEmitter {
 
   /**
    * A relayed worker card answered after the worker updated it: the relay had ended (the worker's
-   * --update call took its place), so the orchestrator's recorded answer gets corrected.
+   * --update call took its place), so the orchestrator's recorded answer gets corrected. One relayed
+   * with no call left open (`runpane ask --relays`) reaches an orchestrator that gets events as one.
    */
-  private correctRelay(item: NotifyItem): void {
+  private correctRelay(item: NotifyItem, called: boolean): void {
     // The orchestrator made the new version itself, so its own call gets the answer.
-    if (item.originKind !== 'worker' || !item.relayedBy || !item.revision || item.revision.by === item.relayedBy.name) return;
+    if (item.originKind !== 'worker' || !item.relayedBy) return;
+    if (!item.revision || item.revision.by === item.relayedBy.name) {
+      if (!called && this.env.takesEvents?.(item.relayedBy.panelId)) this.enqueueTabMessage(item, answerLine(item), false, { panelId: item.relayedBy.panelId });
+      return;
+    }
     this.enqueueTabMessage(item, answerLine(item).replace(/^answer:/u, 'correction:'), false, { panelId: item.relayedBy.panelId });
   }
 
@@ -1402,7 +1413,7 @@ export class NotifyQueue extends EventEmitter {
       const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId && other.closed?.tail === message.closed?.tail) : [message];
       const text = batch.length > 1 && message.closed ? closedLine(batch.map(other => other.closed?.ref ?? ''), message.closed.tail) : message.text;
       let again = false;
-      void type(message.panelId, text, message.paneId).then((outcome) => {
+      void type(message.panelId, text, message.paneId, message.itemId).then((outcome) => {
         if (outcome === 'busy') return;
         again = true;
         this.tabMessages = this.tabMessages.filter(other => !batch.includes(other));
@@ -2007,6 +2018,8 @@ export class NotifyQueue extends EventEmitter {
     // One call waits per question: an overlapping resume takes over, and the older call returns.
     entry.waiter?.resolve(unavailable('Another notify call is now waiting on this question.'));
     if (this.callIsEnding(entry.item)) return Promise.resolve(closingResult());
+    // `runpane ask` posts and returns: its answer is typed, or an event.
+    if (returnAfterMs === 0) return Promise.resolve(waitingResult(entry.item));
     return new Promise((resolve) => {
       let returnTimer: Timer | undefined;
       const onAbort = () => {

@@ -127,6 +127,8 @@ export interface NotifyServiceDependencies {
   onAskersChanged?: (listener: () => void) => () => void;
   /** Types into an asker's tab once an agent is at its prompt; outcomes as NotifyQueueEnvironment's. */
   typeIntoTab?: NotifyQueueEnvironment['typeIntoTab'];
+  takesEvents?: NotifyQueueEnvironment['takesEvents'];
+  answerCollected?: NotifyQueueEnvironment['answerCollected'];
   /** Seconds since the person last used this computer; Infinity while its screen is locked. Absent: in use. */
   idleSeconds?: () => number;
   /**
@@ -210,6 +212,8 @@ export class NotifyService {
       inUse: deps.idleSeconds ? () => (deps.idleSeconds?.() ?? 0) < IN_USE_SECONDS : undefined,
       cardsOn: deps.cardsOn,
       typeIntoTab: deps.typeIntoTab,
+      takesEvents: deps.takesEvents,
+      answerCollected: deps.answerCollected,
       tabAlive: deps.tabAlive,
       workerQuestionGone: (inboxId) => {
         try {

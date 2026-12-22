@@ -1637,6 +1637,44 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** The Session gets events from now on. */
+  async turnOnEvents(sessionId: string): Promise<void> {
+    if (this.store.membership(sessionId)?.events) return;
+    await withLock('orchestration-sessions', async () => {
+      const data = this.store.read();
+      this.store.write(replaceSession(data, { ...this.findSession(data, { sessionId }), events: true }));
+    });
+  }
+
+  /** Open Sessions that get events, with their orchestrator's tab. Reads the in-memory store without the lock. */
+  eventSessions(): Array<{ id: string; orchestratorPanelId: string | null }> {
+    return this.store.memberships().filter(session => session.events && !session.archived)
+      .map(session => ({ id: session.id, orchestratorPanelId: session.agentPanelId }));
+  }
+
+  /** The name `runpane send` takes for a tab, or for a Pane's first worker; one that has none yet gets one. */
+  async workerName(sessionId: string, paneId: string, panelId?: string): Promise<string | undefined> {
+    const find = () => {
+      const record = this.store.read().sessions.find(session => session.id === sessionId);
+      const tabs = panelId ? [panelId] : record?.associations.find(association => association.paneId === paneId)?.workerTabs
+        ?? panelManager.getPanelsForSession(paneId).map(panel => panel.id);
+      return tabs.flatMap(tab => record?.workerNames?.[tab] ?? [])[0];
+    };
+    return find() ?? await this.workers({ sessionId }).then(find, () => undefined);
+  }
+
+  /** Sessions a Pane works for, or that a tab of it does. */
+  workedForBy(paneId: string, panelId?: string): string[] {
+    if (panelId) return this.memberSessionIds(paneId, panelId);
+    return this.store.memberships().filter(session => session.associations.some(association => association.paneId === paneId)).map(session => session.id);
+  }
+
+  /** What a tab of this computer is doing, as `runpane workers` says it. */
+  async workerStatusOf(panelId: string): Promise<WorkerStatus | undefined> {
+    const panel = panelManager.getPanel(panelId);
+    return panel && this.workerStatus(panel, this.journalOf?.(panel.sessionId) ?? []);
+  }
+
   /** Never fails what replaced the tab: a name that can't be moved is only given again. */
   private moveWorkerName(data: OrchestrationSessionStoreData, fromPanelId: string, toPanelId: string): void {
     const paneId = panelManager.getPanel(toPanelId)?.sessionId;

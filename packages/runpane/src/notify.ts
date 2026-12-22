@@ -199,7 +199,7 @@ function invalid(field: string, problem: string, next = `Fix ${field} and call n
  * terminal's environment; `runpane mcp` adds the client's name and, for clients whose tool calls
  * time out, how soon to return `waiting`.
  */
-function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: string): NotifyRequest {
+export function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: string): NotifyRequest {
   const given: NotifyQuestionFlags = {
     ui: parsed.notifyUi,
     title: parsed.title,
@@ -725,7 +725,7 @@ const checkedCardSchema = boundary.object({
  * Pane's card check without posting: a refusal throws before anything is shown. Undefined when no
  * Pane is listening or it is older than the check, so asking goes on as before.
  */
-async function checkNotifyCard(request: NotifyRequest, paneDir: string | undefined): Promise<NotifyCheckResult | undefined> {
+export async function checkNotifyCard(request: NotifyRequest, paneDir: string | undefined): Promise<NotifyCheckResult | undefined> {
   try {
     return await invokeDaemon('runpane:notify:check', [request], notifyCheckSchema, { paneDir });
   } catch (error) {

@@ -46,6 +46,7 @@ import { registerExportHandlers } from './export';
 import { registerSetupHandlers } from './setup';
 import { registerTodoHandlers } from './todos';
 import { registerProfileHandlers } from './profiles';
+import { registerSessionEventHandlers } from './sessionEvents';
 import { registerAgentMessageHandlers } from './agentMessages';
 import { registerMissionControlHandlers } from './missionControl';
 import { createDaemonBridgeRouter, registerDaemonBridgeHandlers } from './daemon';
@@ -221,6 +222,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerTodoHandlers(ipcMain, services, commandRegistry);
   registerProfileHandlers(ipcMain, services, undefined, commandRegistry);
   registerAgentMessageHandlers(ipcMain, services, commandRegistry);
+  registerSessionEventHandlers(services, commandRegistry, notify);
   registerMissionControlHandlers(ipcMain, services, commandRegistry);
   registerOnboardingHandlers(ipcMain, services);
   registerDaemonBridgeHandlers(ipcMain, bridgeRouter);

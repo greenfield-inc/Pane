@@ -25,7 +25,7 @@ const callerInvocation = new AsyncLocalStorage<PaneDaemonCaller>();
  * Calls that hold the caller until something else happens (`runpane watch`, `panels wait`,
  * `notify`): while one is open, its tab is waiting, not mid-turn (agentStatus/midTurn.ts).
  */
-const RUNPANE_WAITING_CHANNELS = new Set(['runpane:workspace:wait', 'runpane:panels:wait', 'runpane:notify', 'runpane:messages:wait']);
+const RUNPANE_WAITING_CHANNELS = new Set(['runpane:workspace:wait', 'runpane:panels:wait', 'runpane:notify', 'runpane:messages:wait', 'runpane:next']);
 
 /** The agent's Pane and tab that sent the current request over the control socket; undefined for Pane's own UI. */
 export function paneCommandCaller(): PaneDaemonCaller | undefined {
@@ -144,7 +144,7 @@ export class PaneCommandRegistry {
     }
 
     // A notify call waits for a person for hours; an update ends it like any other disconnect.
-    const mutation = !REMOTE_READ_CHANNELS.has(channel) && !channel.startsWith('runpane:update:') && channel !== 'runpane:notify' && channel !== 'runpane:messages:wait';
+    const mutation = !REMOTE_READ_CHANNELS.has(channel) && !channel.startsWith('runpane:update:') && channel !== 'runpane:notify' && channel !== 'runpane:messages:wait' && channel !== 'runpane:next';
     if (mutation && this.updateQuiescing) throw new PaneError('ERR_UPDATE_QUIESCING', 'Pane is saving this workspace for an update. The action was not sent.', 'Wait for the update to reconnect before submitting it.');
     const result = Promise.resolve(handler(...args));
     if (mutation) this.mutations.add(result);

@@ -143,6 +143,56 @@ that reply while it is still `queued` for the tab. While a tab waits, Pane
 counts it as waiting rather than working, as it does for `runpane notify`.
 `--await-reply` can't be combined with `--wait`.
 
+## A Session's events
+
+With Settings > Advanced > Experimental > Sessions: Branches and Workers on, a
+Session's orchestrator can get everything that happened in its Session as one
+ordered list. The first `runpane next` or `runpane ask --title …` it runs turns
+this on for that Session. In every other Session nothing changes.
+
+An event is a message (`M-n`) queued for the orchestrator:
+
+| Kind | What happened |
+| --- | --- |
+| `report` | A worker ran `runpane report`. A blocked one names its inbox item, for `runpane ask --relays <item>`. One that repeats a reply the worker sent in the last 10 minutes is left out. |
+| `no-report` | A worker that owed a report ended its turn, or its agent, without one. It carries what the worker last showed. |
+| `reply` | An agent ran `runpane reply`. |
+| `answer` | The person answered a card, or closed or corrected one. |
+| `blocked` | A worker has waited at a prompt for 30 seconds, or is at its usage limit. |
+| `exited` | A worker's agent ended, or did not come back within a minute of a Pane restart, with work owed. |
+| `pr` | A pull request was merged, or closed without merging. |
+
+Pane types them into the orchestrator's current tab with the checks Auto-continue
+uses: only at an empty prompt, never over what the person is typing, never into a
+tab they paused. Events within 3 seconds of each other go as one message. Text
+over 2,000 characters is cut, with the command that reads the rest. These Sessions
+get no Auto-continue notices.
+
+```text
+[From Pane] 2 events. Act on each once, by its id.
+[M-41] search-page: report done, PR #12
+  | The search page works.
+[M-42] answer: Q-4 → Cart page (by you)
+```
+
+`runpane next` prints the unread ones instead, and `--wait` waits for one. An event
+is read once it was typed, or once `next` has printed it: a `next` that is killed
+first leaves it unread. The place is in the database, so it outlives a Pane restart
+and follows the Session to a new orchestrator tab. If Pane stops between typing an
+event and saving that, it types the same `M-n` again. In Windows, WSL and PTY-host
+terminals, where Pane can't type safely, events wait for `next`.
+
+`runpane ask --title …` takes what `runpane notify` takes, posts the card and
+returns at once; the answer is an event. An answer that an open `runpane notify` call
+returned is not also an event.
+
+A worker on another computer sends its reports, prompts and exits. Its missing
+reports and usage limits don't reach this list.
+
+The code is in `main/src/services/sessionEvents/`: the queue, the recorder that
+reads the watch journal, and the host. `main/src/ipc/sessionEvents.ts` holds the
+daemon channels (`runpane:next`, `runpane:next:confirm`, `runpane:ask`).
+
 ## Reading messages
 
 `runpane messages list` lists the calling tab's messages, sent and received,
@@ -162,8 +212,8 @@ this computer, and `--limit` caps the count (default 50).
 | `replyTo` | The message a reply answers (`M-12`); `null` for a message |
 | `sender`, `receiver` | `{ panelId, paneId, sessionId, name, orchestrator }`. `name` is what Pane shows ("the "Omni Chat" Session orchestrator", a Pane's name, or "the person" for a reply typed outside any tab). |
 | `text` | The sender's text, without the reply line Pane added |
-| `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply waiting for its tab), `undelivered` |
-| `deliveredVia` | `tab` for a reply typed into its tab; `null` until then. A waiting call only reads a reply, so it never sets this. |
+| `state` | `sending` (being typed), `delivered`, `answered` (a message with a reply), `queued` (a reply or an event waiting for its tab), `undelivered` |
+| `deliveredVia` | `tab` for a reply typed into its tab; `null` until then, and for an event `runpane next` handed over. A waiting call only reads a reply, so it never sets this. |
 | `undeliveredReason` | Why it can't arrive: `its tab closed`, `it would not restart`, … |
 | `replies` | The ids of its replies, oldest first |
 | `createdAt`, `deliveredAt`, `answeredAt` | ISO 8601 times |

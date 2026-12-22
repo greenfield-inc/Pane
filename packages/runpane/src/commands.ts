@@ -361,15 +361,15 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--variant', ['sessions switch-profile']],
   ['--new-conversation', ['sessions switch-profile']],
   ['--expect-revision', ['sessions switch-profile']],
-  ['--relays', ['notify']],
-  ['--questions', ['notify', 'report', 'todos ask', 'todos comment']],
+  ['--relays', ['notify', 'ask']],
+  ['--questions', ['notify', 'ask', 'report', 'todos ask', 'todos comment']],
   ['--took', ['notify']],
   ['--took-as', ['notify']],
   ['--close', ['notify']],
   ['--status', ['notify', 'update', 'todos list']],
-  ['--update', ['notify']],
-  ['--asked', ['notify']],
-  ['--what-changed', ['notify']],
+  ['--update', ['notify', 'ask']],
+  ['--asked', ['notify', 'ask']],
+  ['--what-changed', ['notify', 'ask']],
   ['--decision', ['inbox ack']],
   ['--reason', ['secrets request', 'secrets lease', 'todos drop']],
   ['--id', ['secrets lease end']],
@@ -408,7 +408,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--position', ['groups move']],
   ['--instructions', ['groups show']],
   ['--remind-me', ['todos snooze']],
-  ['--todo', ['notify', 'report', 'agents start']],
+  ['--todo', ['notify', 'ask', 'report', 'agents start']],
   ['--conversation', ['panels conversation']],
   ['--hook', ['panels conversation']],
   ['--web', ['links create']],
@@ -591,7 +591,7 @@ function invalidAgentError(value: string): Error {
 }
 
 /** The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end. */
-const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['panels submit', 'panels create', 'panes create', 'run']);
+const WAIT_FOR_RESULT_COMMANDS: ReadonlySet<string> = new Set(['next', 'panels submit', 'panels create', 'panes create', 'run']);
 
 function validateWaitForResultArgs(parsed: ParsedArgs): void {
   // `ask` bounds its one agent turn with --timeout.
@@ -602,7 +602,7 @@ function validateWaitForResultArgs(parsed: ParsedArgs): void {
   if (parsed.waitTimeoutMs !== undefined && !parsed.waitForResult && !parsed.awaitReply && parsed.command !== 'ask' && parsed.command !== 'messages wait') {
     throw new Error('--timeout only applies with --wait or --await-reply.');
   }
-  if (!parsed.waitForResult || parsed.command === 'run') return;
+  if (!parsed.waitForResult || parsed.command === 'run' || parsed.command === 'next') return;
   if (parsed.expectReport === false) {
     throw new Error('--wait waits for the worker\'s report, so it cannot be combined with --no-expect-report.');
   }

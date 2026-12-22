@@ -23,6 +23,8 @@ export interface AgentMessageHost {
   hasUnsentText(panelId: string): Promise<boolean>;
   /** Types into a tab only at a live agent's prompt (typeIntoLocalTab). */
   typeIntoTab(panelId: string, text: string): Promise<MessageTypeResult>;
+  /** Whether this Session's orchestrator gets replies as events (SessionEvents types them), so this service leaves them queued. */
+  getsEvents?(sessionId: string): boolean;
   log(message: string, error?: Error | string): void;
 }
 
@@ -78,7 +80,7 @@ export class AgentMessageService extends EventEmitter {
   /** Queues replies a restart left waiting, and drops messages past their keep time. */
   start(): void {
     this.store.prune(this.now() - AGENT_MESSAGE_RETENTION_MS);
-    for (const reply of this.store.queued()) if (!this.outbox.includes(reply.number)) this.outbox.push(reply.number);
+    for (const reply of this.store.queued()) if (reply.kind === 'reply' && !this.outbox.includes(reply.number)) this.outbox.push(reply.number);
     void this.flush();
   }
 
@@ -242,6 +244,7 @@ export class AgentMessageService extends EventEmitter {
         this.dropFromOutbox(number);
         continue;
       }
+      if (reply.receiver.orchestrator && reply.receiver.sessionId && this.host.getsEvents?.(reply.receiver.sessionId)) continue;
       const target = this.targetOf(reply);
       if (!target) {
         this.settleUndelivered(reply, 'its tab closed');
