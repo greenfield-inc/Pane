@@ -11,9 +11,6 @@ import { PaneError } from '../../../shared/paneError';
 import { CommandRunner } from '../utils/commandRunner';
 import { sendToWorker, startWorker, type WorkerCommandHost, type WorkerStartRequest } from './runpaneWorkers';
 
-const requireTabAccount = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock('../services/agentAccounts', async original => ({ ...await original<object>(), tabAccounts: () => ({ ids: {}, env: {} }), requireTabAccount }));
-
 let parent: string;
 let repo: Project;
 beforeEach(() => {
@@ -93,6 +90,7 @@ function setup({ state = 'busy', answers = {}, place, gh, composer = 'empty', ow
     // SAFETY: This double answers the commands under test with their documented results.
     commands: { invoke } as never,
     branchPlace: async () => place,
+    checkAccount: async () => undefined,
     agentOf: () => 'claude',
     composerFor: () => composer,
     pausedMark: () => pausedBy && { at: '2026-12-21T10:00:00.000Z', by: pausedBy },
@@ -148,7 +146,7 @@ describe('runpane start', () => {
 
   it('makes nothing when the worker\'s account can\'t be used', async () => {
     const { host, sessions, called } = setup({ place: { worktreePath: path.join(parent, 'search'), pane: { id: 'pane-1', name: 'Search' } } });
-    requireTabAccount.mockRejectedValueOnce(new PaneError('ACCOUNT_SIGNED_OUT', 'It isn\'t signed in.', 'Sign in.'));
+    host.checkAccount = async () => { throw new PaneError('ACCOUNT_SIGNED_OUT', 'It isn\'t signed in.', 'Sign in.'); };
     await expect(startWorker(host, repo, request())).rejects.toMatchObject({ code: 'ACCOUNT_SIGNED_OUT' });
     expect(called()).toEqual([]);
     expect(sessions.associate).not.toHaveBeenCalled();
