@@ -721,7 +721,9 @@ export class NotifyQueue extends EventEmitter {
         if (entry.item.reply?.state !== reply.state) dirty = true;
       }
       // A reopened item counts from the person's Reopen, or it would go straight back to Stale (F-4).
-      if (item.staleSince === undefined && now - (item.reopened?.at ?? item.createdAt) >= staleAfter && !item.summaryOf) {
+      // An updated one counts from its update (#2223), or the next sweep would mark it stale again.
+      const freshSince = Math.max(item.createdAt, item.reopened?.at ?? 0, item.revision?.at ?? 0);
+      if (item.staleSince === undefined && now - freshSince >= staleAfter && !item.summaryOf) {
         item.staleSince = now;
         clearTimeout(entry.ringTimer);
         this.save(entry);
