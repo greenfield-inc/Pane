@@ -11,6 +11,7 @@ const nextResultSchema = boundary.object({
   events: boundary.array(boundary.object({
     id: boundary.string, kind: boundary.string, at: boundary.string, from: boundary.optional(boundary.string), replyTo: boundary.optional(boundary.string), text: boundary.string,
   })),
+  waiting: boundary.optional(boundary.number),
 });
 const confirmedSchema = boundary.object({ ok: boundary.literal(true) });
 const askCardResultSchema = boundary.object({
@@ -24,9 +25,10 @@ const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/u;
 export async function runNext(parsed: ParsedArgs): Promise<number> {
   const request = { wait: parsed.waitForResult === true, timeoutMs: parsed.waitTimeoutMs };
   const result = await invokeDaemon('runpane:next', [request], nextResultSchema, { paneDir: parsed.paneDir, timeoutMs: Infinity });
-  const { events } = result;
-  const shown = parsed.json ? JSON.stringify(result, null, 2)
-    : events.map(event => `[${event.id}] ${event.from ? `${event.from}${event.replyTo ? ` replied to ${event.replyTo}` : ''}: ` : ''}${event.text.split(LINE_BREAK).join('\n  | ')}`).join('\n') || 'Nothing new.';
+  const { events, waiting = 0 } = result;
+  const lines = events.map(event => `[${event.id}] ${event.from ? `${event.from}${event.replyTo ? ` replied to ${event.replyTo}` : ''}: ` : ''}${event.text.split(LINE_BREAK).join('\n  | ')}`);
+  if (waiting > 0) lines.push(`${waiting} more ${waiting === 1 ? 'waits' : 'wait'}. Run runpane next again.`);
+  const shown = parsed.json ? JSON.stringify(result, null, 2) : lines.join('\n') || 'Nothing new.';
   await printed(`${shown}\n`);
   // Read only once printed: a command killed before this leaves them unread.
   if (events.length > 0) await invokeDaemon('runpane:next:confirm', [{ events: events.map(event => event.id) }], confirmedSchema, { paneDir: parsed.paneDir });

@@ -1208,6 +1208,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       clearInterval(agentMessageTimer);
       // Before terminals stop: their exits during shutdown are no events.
       eventRecorder?.dispose();
+      sessionEvents.dispose();
       machineHealth.stop();
       finishedPanes.stop();
       autoPauser.stop();

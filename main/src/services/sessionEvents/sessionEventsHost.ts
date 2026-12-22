@@ -6,7 +6,7 @@ import { readPanelAgentReport } from '../agentReport';
 import type { SessionWakerHost } from '../autoContinue/sessionWaker';
 import type { OrchestrationSessionManager } from '../orchestrationSessionManager';
 import { panelManager } from '../panelManager';
-import { heldByPerson, promptTyping } from '../promptTyping';
+import { askToRetry, heldByPerson, promptTyping } from '../promptTyping';
 import type { SessionEventRecorderHost } from './sessionEventRecorder';
 import type { SessionEventsHost } from './sessionEvents';
 
@@ -38,6 +38,7 @@ export function createSessionEventsHost(services: AppServices, commandRegistry: 
       return heldByPerson(panel && (pausedMarkOf(panel) ?? chatPausedMarkOf(panel)));
     },
     ...promptTyping(commandRegistry, tabs),
+    askToRetry: (sessionId, why, signal) => askToRetry(services, sessionId, why, 'Session events', signal),
     workerName: async (sessionId, sender) => sender.paneId === null || sender.sessionId !== sessionId || sender.orchestrator ? undefined
       : manager.workerName(sessionId, sender.paneId, sender.panelId ?? undefined),
     log: tabs.log,
