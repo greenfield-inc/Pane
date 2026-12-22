@@ -81,6 +81,7 @@ import { useWindowActive } from './hooks/useWindowActive';
 import { ContextMenuProvider } from './contexts/ContextMenuContext';
 
 import { CommandPalette } from './components/CommandPalette';
+import { AccountSignInDialog } from './components/AccountSignInDialog';
 import { SessionArchiveConfirmDialog } from './components/SessionArchiveConfirmDialog';
 import { ArchiveConfirmDialog } from './components/ArchiveConfirmDialog';
 import { Settings } from './components/Settings';
@@ -1208,6 +1209,7 @@ function App() {
           onNewPane={handleNewPaneInProject}
         />
         <SessionArchiveConfirmDialog />
+        <AccountSignInDialog />
         <ControllerLayer />
         <ArchiveConfirmDialog />
         {showCreateSessionDialog && activeProject && (

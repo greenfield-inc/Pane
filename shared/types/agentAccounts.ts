@@ -8,9 +8,9 @@ export const ACCOUNT_VENDORS = ['claude', 'codex'] as const;
 export type AccountVendor = typeof ACCOUNT_VENDORS[number];
 
 export const ACCOUNT_VENDOR_INFO = {
-  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login' },
-  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login' },
-} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string }>;
+  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login', company: 'Anthropic', site: 'claude.ai' },
+  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login', company: 'OpenAI', site: 'chatgpt.com' },
+} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string; company: string; site: string }>;
 
 /** `<vendor>/<slug>`: which account, and its folder under `<Pane's folder>/accounts`. */
 export type AccountId = `${AccountVendor}/${string}`;
@@ -100,9 +100,33 @@ export interface AgentAccountStatus {
   /** With `other-login`: what the tool uses instead of the account, such as "an API key (ANTHROPIC_API_KEY)". With `unknown`: why. */
   detail?: string;
   plan?: string;
+  /** Who it is signed in as, where the tool says. */
+  login?: { email: string; organization?: string };
   /** This week's usage; absent when the tool doesn't report one Pane can read. */
   week?: { leftPercent: number; resets?: string };
 }
+
+/** A sign-in the dialog runs (services/accountSignIn.ts), as the dialog that asked sees it. Nobody else gets it. */
+export interface AccountSignIn {
+  run: string;
+  state: 'starting' | 'waiting' | 'checking' | 'done' | 'same-login' | 'too-long' | 'failed' | 'not-installed';
+  /** The vendor's page, as its tool printed it. */
+  link?: string;
+  /** The account was signed in here before. */
+  earlier?: { email?: string };
+  /** With `done` and `same-login`: what the tool says now. */
+  status?: AgentAccountStatus;
+  /** With `same-login`: the account that already uses this login. */
+  sameAs?: AccountId;
+  /** With `failed`: why, where Pane knows. */
+  detail?: string;
+  /** What the tool printed since the `from` that was asked for, and the next `from`. */
+  output: string;
+  next: number;
+}
+
+/** The size of the dialog's terminal. */
+export const SIGN_IN_TERMINAL = { cols: 60, rows: 11 } as const;
 
 /** `accounts:changed`: read the accounts again. Carries nothing. */
 export const ACCOUNTS_CHANGED_EVENT = 'accounts:changed';

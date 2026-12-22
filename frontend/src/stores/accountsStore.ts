@@ -19,6 +19,9 @@ interface AccountsState {
   /** What each account's tool last said; absent until it has answered. */
   statuses: Partial<Record<AccountId, AgentAccountStatus>>;
   error: string | null;
+  /** The account the sign-in dialog is open for, and the last one it was cancelled for. */
+  signingIn: AccountId | null;
+  cancelled: AccountId | null;
   load: () => Promise<void>;
   /** Asks every tool again. Only a page or menu that shows the answers calls it. */
   loadStatuses: () => Promise<void>;
@@ -46,6 +49,8 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
   loaded: false,
   statuses: {},
   error: null,
+  signingIn: null,
+  cancelled: null,
   load: async () => {
     try {
       set({ accounts: await accountsAnswer(window.electronAPI?.accounts?.list()), loaded: true, error: null });
@@ -70,7 +75,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
 export function useAccountsRefresh(): void {
   const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
   useEffect(() => {
-    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {} });
+    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, signingIn: null, cancelled: null });
     void useAccountsStore.getState().load();
     return window.electronAPI?.events?.onAccountsChanged?.(() => void useAccountsStore.getState().load());
   }, [hostId]);
@@ -80,6 +85,19 @@ export function useAccountsRefresh(): void {
 export function useThisComputer(): 'this Mac' | 'this computer' {
   const here = useConfigStore(state => !state.config || getActiveRemoteHostId(state.config.remoteDaemon) === null);
   return here && isMac() ? 'this Mac' : 'this computer';
+}
+
+/** The linked computer this window shows, by name; null while it shows the one the person sits at. */
+export function useLinkedComputer(): string | null {
+  return useConfigStore(state => {
+    const id = state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : null;
+    return id && (state.config?.remoteDaemon?.client.computers.find(computer => computer.id === id)?.label ?? 'the other computer');
+  });
+}
+
+/** Opens the sign-in dialog over whatever the person is looking at. */
+export function startAccountSignIn(id: AccountId): void {
+  useAccountsStore.setState({ signingIn: id, cancelled: null });
 }
 
 export function defaultAccount(accounts: readonly AgentAccount[], vendor: AccountVendor): AccountId {

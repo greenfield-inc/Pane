@@ -26,7 +26,7 @@ import { findExecutableInPath, getShellPath } from '../utils/shellPath';
 import { LOOKUP_GUARD } from '../utils/windowsProgram';
 import { getRuntimeConfigManager } from '../core/runtime';
 import { hostCommand } from './agentChat/hostCommand';
-import { agentUsageService } from './agentUsageService';
+import { agentUsageService, probeCodexUsage } from './agentUsageService';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { ensurePrivateFolder } from './privateFolder';
@@ -318,6 +318,8 @@ const claudeStatusSchema = boundary.object({
   apiKeySource: boundary.optional(boundary.nullable(boundary.string)),
   configDirectory: boundary.optional(boundary.string),
   subscriptionType: boundary.optional(boundary.nullable(boundary.string)),
+  email: boundary.optional(boundary.nullable(boundary.string)),
+  orgId: boundary.optional(boundary.nullable(boundary.string)),
 });
 
 function sameFolder(left: string, right: string): boolean {
@@ -346,7 +348,10 @@ export function readClaudeStatus(output: string, folder: string): AgentAccountSt
     case 'third_party': return { state: 'other-login', detail: 'the cloud provider set in your shell or Claude\'s settings' };
   }
   if (!answer.loggedIn) return { state: 'signed-out' };
-  return answer.subscriptionType ? { state: 'signed-in', plan: capitalized(answer.subscriptionType) } : { state: 'signed-in' };
+  const status: AgentAccountStatus = { state: 'signed-in' };
+  if (answer.subscriptionType) status.plan = capitalized(answer.subscriptionType);
+  if (answer.email) status.login = answer.orgId ? { email: answer.email, organization: answer.orgId } : { email: answer.email };
+  return status;
 }
 
 /** `codex login status`, one line of words, then the folder the shell left it with. */
@@ -421,10 +426,47 @@ async function askStatus(id: AccountId, env: Record<string, string>, interactive
   return readCodexStatus((await askInShell(posix ? 'codex login status; echo "PANE_CODEX_HOME=$CODEX_HOME"' : 'codex login status', env, interactive, cwd)).output, folder);
 }
 
+function askAccount(id: AccountId): Promise<AgentAccountStatus> {
+  prepareAccountFolder(id);
+  return askStatus(id, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, true, os.homedir());
+}
+
+const codexAccountSchema = boundary.object({
+  account: boundary.nullable(boundary.object({ email: boundary.optional(boundary.nullable(boundary.string)), planType: boundary.optional(boundary.nullable(boundary.string)) })),
+});
+
+/** Whether an account is signed in now and as whom, without its usage. Codex names the person only through its app server. */
+export async function readAccountLogin(id: AccountId): Promise<AgentAccountStatus> {
+  const status = await askAccount(id);
+  if (status.state !== 'signed-in' || accountVendor(id) === 'claude') return status;
+  const answer = await probeCodexUsage({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) }).catch(() => undefined);
+  const account = decodeOptionalBoundary(answer?.account, codexAccountSchema)?.account;
+  if (account?.email) status.login = { email: account.email };
+  if (account?.planType) status.plan = capitalized(account.planType);
+  return status;
+}
+
+/** Another of the person's accounts that is signed in as `login`. The same email in another organization is another subscription. */
+export async function accountWithLogin(id: AccountId, login: NonNullable<AgentAccountStatus['login']>): Promise<AccountId | undefined> {
+  const others = listAccounts(getRuntimeConfigManager().getConfig()).filter(account => account.vendor === accountVendor(id) && account.id !== id && !account.removed);
+  const statuses = await Promise.all(others.map(async other => ({ id: other.id, login: (await readAccountLogin(other.id)).login })));
+  return statuses.find(other => other.login?.email.toLowerCase() === login.email.toLowerCase()
+    && (!other.login.organization || !login.organization || other.login.organization === login.organization))?.id;
+}
+
+const claudeProfileSchema = boundary.object({ oauthAccount: boundary.object({ emailAddress: boundary.optional(boundary.nullable(boundary.string)) }) });
+
+/** Whether the account was signed in here before, and as whom where Claude Code still says so. The login itself is not opened. */
+export function earlierLogin(id: AccountId): { email?: string } | undefined {
+  if (accountVendor(id) === 'codex') return fs.existsSync(path.join(accountFolder(id), 'auth.json')) ? {} : undefined;
+  const profile = decodeOptionalBoundary(readClaudeState(isOriginalAccount(id) ? originalClaudeState() : path.join(accountFolder(id), '.claude.json')), claudeProfileSchema);
+  if (!profile) return undefined;
+  return profile.oauthAccount.emailAddress ? { email: profile.oauthAccount.emailAddress } : {};
+}
+
 /** What the vendor's tool says about an account now. Its usage is asked for at most every five minutes. */
 export async function readAccountStatus(id: AccountId): Promise<AgentAccountStatus> {
-  prepareAccountFolder(id);
-  const status = await askStatus(id, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, true, os.homedir());
+  const status = await askAccount(id);
   if (status.state !== 'signed-in') return status;
   let asked = usage.get(id);
   if (!asked || Date.now() - asked.at > USAGE_TTL_MS) {
