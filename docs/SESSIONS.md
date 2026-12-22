@@ -1732,12 +1732,15 @@ command names. The Session keeps them until its chat is made, so a create cut
 short still starts on them. A Session that starts in a terminal takes only
 `model`, which Pane adds to Claude's or Codex's own launch command
 (`claude --dangerously-skip-permissions --model sonnet`), so a restart or resume
-runs it again; with an effort or a launch command of the caller's it is refused.
+runs it again. There it may hold only letters, digits and `. _ : / - [ ]`; with
+an effort or a launch command of the caller's it is refused.
 `orchestration-sessions:runtimes` answers `chatChoices`, each chat agent's Model
 and Effort as its newest chat tab there last showed them, also after Pane
-restarts; an agent that hasn't run a chat has none. New Session on the desktop
-(model only) and the phone lists them. The phone sends a model only
-to a computer that answers `chatChoices`, checked again before each try.
+restarts. Until an agent has run a chat there, the list comes from its installed
+CLI, without a sign-in: Claude Code's short names (`opus`, `sonnet`…, from
+`claude --help`) or `codex debug models`. An agent that can't say has none. New
+Session on the desktop (model only) and the phone list them. The phone sends a
+model only to a computer that answers `chatChoices`, checked again before each try.
 
 `orchestration-sessions:list`, `:select` and `:reorder` take `{ summary: true }`
 as their last argument. The answer then leaves each Session's `activity` log and

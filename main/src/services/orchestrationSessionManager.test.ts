@@ -379,6 +379,9 @@ describe('OrchestrationSessionManager', () => {
       .toContain('codex --yolo -c agents.x=1 --model gpt-6-sol resume "saved-codex-thread"');
 
     // The person's own command wins: Pane adds nothing to it.
+    for (const model of ['$(touch /tmp/x)', '`id`', 'opus"; id; "', 'opus\nid', 'a b', '%PATH%', '--help']) {
+      await expect(fixture.manager.create({ name: 'Not a model', agent: 'claude', model })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES', message: expect.stringContaining('is not a model name') });
+    }
     await expect(fixture.manager.create({ name: 'Own command', agent: 'claude', model: 'opus', launchCommand: 'claude --model sonnet' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
   });
 

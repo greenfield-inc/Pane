@@ -3315,15 +3315,20 @@ function commandWithModel({ agent, launchCommand, customResume }: Pick<Orchestra
   const own = agentTerminalCommand(agent);
   if (!model || customResume || !agentConfig(agent)?.chat?.profileModel || (launchCommand?.trim() || own) !== own) return undefined;
   if (model === 'default') return launchCommand ?? '';
-  // Quoted for the shell: Claude's long-context models end in [1m].
-  return `${own} --model ${/^[\w.:/-]+$/.test(model) ? model : `"${model}"`}`;
+  // It goes on a shell's command line, so only what model names are made of, never $(…) or a backtick.
+  if (!/^\w[\w.:/[\]-]*$/.test(model)) {
+    throw new PaneError('ERR_SESSION_CHOICES', `${JSON.stringify(model)} is not a model name Pane can put on a launch command. No Session was created.`,
+      'Use only letters, digits and . _ : / - [ ] in the model name.');
+  }
+  // Quoted because the shell reads brackets: Claude's long-context models end in [1m].
+  return `${own} --model ${/[[\]]/.test(model) ? `"${model}"` : model}`;
 }
 
 /** What `commandWithModel` added to the agent's own command; undefined for any other command. */
 function pickedModel(command: string, agent: PaneChatAgent): string | undefined {
   const own = agentTerminalCommand(agent);
   const added = command.startsWith(own) ? command.slice(own.length) : undefined;
-  return added !== undefined && /^ --model (?:"[^"]+"|[\w.:/-]+)$/.test(added) ? added : undefined;
+  return added !== undefined && /^ --model (?:"[\w.:/[\]-]+"|[\w.:/-]+)$/.test(added) ? added : undefined;
 }
 
 function launchAgent(command: string, resume?: CustomCommandResume | null): PaneChatAgent | undefined {

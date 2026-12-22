@@ -29,6 +29,7 @@ import { promptForAgent } from '../../../../shared/types/paneChat';
 import { CHAT_STALL_MS, chatMidTurn, isRunpaneWait } from '../agentStatus/midTurn';
 import type { ChatWorkerEvidence } from '../sessionWorkers';
 import { transcriptMarkdown, transcriptPrompt, writeTranscriptFile } from './transcriptFile';
+import { shortNameOption } from './startingModels';
 import { profilesOn } from '../agentFarm/profilesFeature';
 
 /** Everything the agent process needs, rebuilt at every start. Never saved. */
@@ -352,7 +353,7 @@ export class ChatTabManager {
   /**
    * The model and effort each agent offers, as its newest tab this run showed them, for a new Session's
    * picker; for an agent with none this run, as its newest saved tab last did. An agent that never ran
-   * a chat has none: what it offers is known only once it runs.
+   * a chat has none (`withStartingModels` fills those in).
    */
   agentChoices(): Partial<Record<string, SessionAgentChoices>> {
     const newest = new Map<string, { at: number; choices: SessionAgentChoices }>();
@@ -1347,7 +1348,8 @@ export class ChatTabManager {
       if (wanted === undefined) continue;
       // Read again for each: a model offers its own efforts.
       const control = arrangeComposerControls(runtime.controls())[role];
-      const choice = control?.options.find(option => option.value === wanted) ?? control?.options.find(option => option.name.toLowerCase() === wanted.toLowerCase());
+      const choice = control?.options.find(option => option.value === wanted) ?? control?.options.find(option => option.name.toLowerCase() === wanted.toLowerCase())
+        ?? (role === 'model' ? shortNameOption(agent, wanted, control?.options ?? []) : undefined);
       if (!control || !choice) {
         throw new PaneError('CHAT_SETTING_UNAVAILABLE', `${this.name(agent)} offers no ${role} "${wanted}", so the tab stopped before its first message was sent.`,
           control ? `Close the tab and create it again with one of: ${control.options.map(option => option.value).join(', ')}.` : `Close the tab and create it again without --${role}.`);
