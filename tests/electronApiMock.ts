@@ -26,7 +26,7 @@ import type { PaneSecretEdit, PaneSecretsOverview, PaneSecretWebsite, SecretLeas
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { RelayPairingInfo, RelayStatus } from '../shared/types/relay';
 import type { ComputerRoute, ComputerRoutesReport, RemoteComputer } from '../shared/types/remoteComputers';
-import type { AutopilotDocument } from '../shared/types/autopilot';
+import type { LinkedDocument } from '../shared/types/linkedDocument';
 import type { TodoAction, TodoActivity, TodoAttachment, TodoCreateInput, TodoDetail, TodoSnooze, TodoStatus, TodosSnapshot } from '../shared/types/todos';
 
 type MockEventValue = JsonValue | object | undefined;
@@ -43,8 +43,8 @@ export interface TodosMockOptions {
   details: Record<number, TodoDetail>;
   /** todos:create answers with this fixture to-do (its `details` entry), as if it had just been made. Absent: create is refused. */
   createdNumber?: number;
-  /** autopilot.readDoc answers by path; any other path reads as the text `Contents of <path>`. */
-  docs?: Record<string, AutopilotDocument>;
+  /** documents.readDoc answers by path; any other path reads as the text `Contents of <path>`. */
+  docs?: Record<string, LinkedDocument>;
   /** readDoc answers an image path (png, jpg, gif, webp, svg) not in `docs` as this image (round 8, T-5). */
   imageDataUrl?: string;
   /**
@@ -84,8 +84,6 @@ export type ElectronApiMockOptions = {
   notificationsSupported?: boolean;
   mainAnalyticsEvents?: AnalyticsMainEvent[];
   initialProjects?: JsonObject[];
-  /** autopilot:snapshot answer; absent: no Autopilot API, as in a build without it. */
-  autopilotSnapshot?: JsonObject;
   initialSessions?: JsonObject[];
   /** The host runs an older Pane with no Pane order commands: they fail as the remote client says. */
   paneOrderUnsupported?: boolean;
@@ -219,7 +217,7 @@ export type ElectronApiMockOptions = {
   /**
    * Serves window.electronAPI.todos from these to-dos; absent, the API is too. Every todos:act is recorded
    * (getInvokeCalls('todos:act')), attach and detach change the fixture, and todos:changed follows each act.
-   * Without autopilotSnapshot it also serves a quiet Autopilot API whose readDoc answers from `docs`.
+   * It also serves electronAPI.documents, whose readDoc answers from `docs`.
    */
   todos?: TodosMockOptions;
   /** What dialog.openFile picks; absent: nothing (null). */
@@ -1379,41 +1377,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return success({ todo: clone(detail.todo) });
       },
     } : undefined;
-    const readTodoDoc = (path: string): Promise<AutopilotDocument> =>
+    const readTodoDoc = (path: string): Promise<LinkedDocument> =>
       Promise.resolve(clone(mockOptions.todos?.docs?.[path] ?? mockTodoImage(path) ?? { kind: 'text', path, text: `Contents of ${path}` }));
-    function mockTodoImage(path: string): AutopilotDocument | undefined {
+    function mockTodoImage(path: string): LinkedDocument | undefined {
       const dataUrl = mockOptions.todos?.imageDataUrl;
       return dataUrl && /\.(png|jpe?g|gif|webp|svg)$/i.test(path) ? { kind: 'image', path, dataUrl } : undefined;
     }
-    // A to-do's files read through Autopilot's readDoc; the rest of Autopilot never answers, so it stays quiet.
-    const quietAutopilotApi = () => new Proxy({ readDoc: readTodoDoc, onChanged: () => unsubscribe }, {
-      get(target, prop: string | symbol) {
-        if (prop in target) return Object.getOwnPropertyDescriptor(target, prop)?.value;
-        return () => new Promise(() => undefined);
-      },
-    });
-    const autopilotSnapshot = mockOptions.autopilotSnapshot;
-    // Settings › Autopilot (D-196): the file's text, saved as main would (trimmed; applied at once while it runs).
-    let autopilotInstructions = '';
-    const autopilotSaves: string[] = [];
-    const instructionsView = () => ({
-      text: autopilotInstructions,
-      path: '/Users/demo/.pane/autopilot/instructions.md',
-      builtIn: '# Pane Autopilot\n\nYou are Autopilot: one always-running agent above the person\'s Pane Sessions.\n\n## Never\n- Never answer an approval, a question card or a permission prompt.',
-      status: !autopilotInstructions ? 'none' : autopilotSnapshot?.state === 'stopped' ? 'next-start' : 'applied',
-    });
-    const autopilotApi = autopilotSnapshot ? {
-      instructions: () => Promise.resolve(instructionsView()),
-      setInstructions: (text: string) => {
-        autopilotSaves.push(text);
-        autopilotInstructions = text.trim();
-        return Promise.resolve(instructionsView());
-      },
-      snapshot: () => Promise.resolve(clone(autopilotSnapshot)),
-      opened: () => Promise.resolve(clone(autopilotSnapshot)),
-      onChanged: () => unsubscribe,
-      readDoc: readTodoDoc,
-    } : todosApi ? quietAutopilotApi() : undefined;
+    // A to-do's files read through the linked-file read.
+    const documentsApi = todosApi ? { readDoc: readTodoDoc } : undefined;
     // window.electronAPI.chatTab, served when a fixture panel is a chat tab: an idle Claude chat with no messages.
     const chatTabApi = mockPanels.some((panel) => panel.type === 'chat') ? (() => {
       const messagesOf = (panelId: string) => (mockOptions.chatMessages?.[panelId] ?? [])
@@ -1679,7 +1650,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const electronAPI = {
       // Absent without the option, so the Profiles row stays hidden in other specs.
       profiles: recordedProfilesApi,
-      autopilot: autopilotApi,
+      documents: documentsApi,
       todos: todosApi,
       chatTab: chatTabWithProfiles,
       notify: notifyApi,
@@ -2631,9 +2602,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         getChatSends() {
           return clone(chatSends);
-        },
-        getAutopilotInstructionSaves() {
-          return clone(autopilotSaves);
         },
         getPreferences() {
           return clone(preferences);

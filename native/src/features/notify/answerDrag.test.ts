@@ -2,7 +2,7 @@ import { createElement, useState, type ComponentProps, type ReactNode } from 're
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentChatPermission } from '@shared/types/agentChat';
-import type { NotifyItem, NotifyRemoteCommand } from '@shared/types/notify';
+import type { NotifyRemoteCommand } from '@shared/types/notify';
 
 import { activate, dragSideways, drawn, drawTouchable, finger, slippedTap, tap, touch } from '@/testing/touch';
 
@@ -73,22 +73,14 @@ vi.mock('@/features/composer/autocorrectPreference', () => ({ useAutocorrectInpu
 vi.mock('@/features/composer/useHardwareKeyboard', () => ({ useHardwareKeyboard: () => ({ hardware: false, inputProps: {} }) }));
 const { ApprovalCard, QuestionCard } = await import('@/features/chatTab/ChatTabDock');
 const { ChatTabComposer } = await import('@/features/chatTab/ChatTabComposer');
-const { DecisionCard, useDecisionAnswer } = await import('@/features/autopilot/DecisionCard');
 const { PermissionSheet } = await import('@/features/panes/PermissionSheet');
 
-let asked = 0;
-const ask = (more: Partial<NotifyItem> = {}): NotifyItem => ({ id: `q${++asked}`, ui: 'options', title: 'Merge it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Merge' }, { label: 'Wait' }], ...more });
-function Decision({ item }: { item: NotifyItem }) {
-  return createElement(DecisionCard, { notifyId: item.id, item, variant: 'full', answer: useDecisionAnswer(item.id, item) });
-}
-const decision = (item: NotifyItem) => createElement(Decision, { item });
 const permission = (rawInput: object): AgentChatPermission => ({ id: 'a1', generation: 1, title: 'Run it', toolCall: { rawInput } as AgentChatPermission['toolCall'], options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }] });
 const prompt = (input: object) => createElement(ApprovalCard, { permission: permission(input), agent: 'Claude', disabled: false, onAnswer: option => void phone.did.push(option) });
 const question = (titles: string[]) => createElement(QuestionCard, {
   question: { id: 'f1', generation: 1, message: 'Before I start', schema: { properties: Object.fromEntries(titles.map(title => [title, { title, type: 'string', enum: [`${title}-yes`, `${title}-no`] }])), required: titles } },
   disabled: false, onAnswer: answer => void phone.did.push(answer.action),
 });
-const secret = { ui: 'secret', choices: undefined, secret: { project: 'web', name: 'API_KEY' } } as const;
 /** The chat's box: with words in it, with the agent working on an empty box, or while it records. */
 const box = ({ working = false, phase = 'idle' }: { working?: boolean; phase?: 'idle' | 'listening' }) => {
   phone.empty = working;
@@ -115,8 +107,6 @@ describe.each([
   { where: 'Skip on an agent’s question in a chat', button: 'chat-question-skip', show: () => question(['Deploy?']), does: 'decline' },
   { where: 'Allow on the permission sheet', button: 'permission-allow', show: () => createElement(PermissionSheet, { paneId: 'p1' }), does: 'allow' },
   { where: 'Deny on the permission sheet', button: 'permission-deny', show: () => createElement(PermissionSheet, { paneId: 'p1' }), does: 'deny' },
-  { where: 'Decline on Autopilot’s card', button: 'notify-decline', show: () => decision(ask(secret)), does: 'answer' },
-  { where: 'Undo on Autopilot’s card', button: 'decision-undo', show: () => decision(ask({ state: 'sent', answerSummary: 'Merge' })), does: 'undo' },
 ])('$where', ({ button, show, does }) => {
   it('does nothing on a sideways drag, and works on a tap or one that slips a few points', () => {
     drawTouchable(show());
@@ -135,27 +125,6 @@ describe.each([
     activate(button);
     expect(phone.did).toEqual([does, does]);
   });
-});
-
-it('takes an option and Send on Autopilot’s card by a tap, never by a sideways drag', async () => {
-  drawTouchable(decision(ask()));
-  dragSideways('notify-choice-0');
-  await redraw();
-  tap('notify-reply-send');
-  expect(phone.did).toEqual([]);
-  slippedTap('notify-choice-0');
-  await redraw();
-  dragSideways('notify-reply-send');
-  await redraw();
-  expect(phone.did).toEqual([]);
-  tap('notify-reply-send');
-  expect(phone.did).toEqual(['answer']);
-});
-
-it('says which version of the question Autopilot’s card showed', () => {
-  drawTouchable(decision(ask({ ...secret, id: 'updated', version: 2 })));
-  tap('notify-decline');
-  expect(phone.commands).toEqual([{ type: 'answer', id: 'updated', answer: { approved: false }, version: 2 }]);
 });
 
 it('takes an agent’s questions step by step on taps, never on a sideways drag', async () => {

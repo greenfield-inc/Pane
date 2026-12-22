@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import path from 'node:path';
 
-// D-120: in a narrow column (Autopilot's, a chat tab's, the PWA's) the composer row never
+// D-120: in a narrow column (a chat tab's, the PWA's) the composer row never
 // overflows: + and send stay inside the box.
 const fixture = path.resolve('tests/fixtures/chat-tab-composer.tsx');
 

@@ -1853,12 +1853,6 @@ export class OrchestrationSessionManager extends EventEmitter {
     return member ? { sessionId: member.id, sessionName: member.name, orchestrator: false, ownPane: false, agent: member.agent } : undefined;
   }
 
-  approvalSessionsById(): Map<string, NotifySession> {
-    return new Map(this.store.memberships()
-      .filter(session => !session.archived)
-      .map(session => [session.id, { id: session.id, name: session.name, paneId: session.internalSessionId }]));
-  }
-
   /**
    * The Session's current members, for a Session-scoped `runpane watch`. The journal calls this on
    * every read, so it reads the in-memory store without taking the Session lock.

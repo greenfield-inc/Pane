@@ -21,7 +21,6 @@ const BROWSER_SPECS = [
   'approval-copy-text.spec.ts',
   'approvals-system.spec.ts',
   'archive-cleanup.spec.ts',
-  'autopilot-settings.spec.ts',
   'browser-ports.spec.ts',
   'browser-saved-logins.spec.ts',
   'changes-list-perf.spec.ts',

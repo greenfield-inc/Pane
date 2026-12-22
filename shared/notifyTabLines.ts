@@ -1,4 +1,4 @@
-import { leadingQn } from './autopilotDecision';
+import { leadingQn } from './leadingQn';
 import type { NotifyItem, NotifyReply } from './types/notify';
 
 /**

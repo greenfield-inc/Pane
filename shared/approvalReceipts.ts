@@ -1,5 +1,5 @@
 import type { NotifyItem } from './types/notify';
-import { leadingQn } from './autopilotDecision';
+import { leadingQn } from './leadingQn';
 
 /**
  * The text every surface shows on an approval: where it came from and who acted on it. Pure, so

@@ -71,9 +71,6 @@ const UI_TOKENS = {
   glassControl: '--color-card-bg',
   // Reduce transparency: the scrim over a screen that steps back, at 92% of the page.
   scrimSolid: '--color-bg-primary',
-  // Autopilot's violet: its row, its own items, the walk's current Session.
-  autopilot: '--color-autopilot',
-  autopilotText: '--color-autopilot-on-tint',
   // A phone's bezel and dark screen in a device tab: black hardware in every theme.
   deviceBezel: '--color-device-bezel',
   deviceScreen: '--color-device-screen',
@@ -332,17 +329,6 @@ export function contrast(text: string, surface: string, page = '#ffffff'): numbe
   const front = over(parseColor(text), back);
   const [lighter, darker] = [luminance(front), luminance(back)].sort((a, b) => b - a);
   return (lighter + 0.05) / (darker + 0.05);
-}
-
-/** The least contrast a symbol needs on its fill (WCAG 1.4.11, non-text). */
-export const MIN_SYMBOL_CONTRAST = 3;
-
-/**
- * The colour of a symbol drawn on a solid `fill` (Autopilot's button): white, as the system draws a
- * symbol on a tinted fill, wherever white reads on it; black on a fill too light for white.
- */
-export function symbolOn(fill: string): string {
-  return contrast('#ffffff', fill) >= MIN_SYMBOL_CONTRAST ? '#ffffff' : '#000000';
 }
 
 /**

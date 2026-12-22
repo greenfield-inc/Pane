@@ -24,7 +24,7 @@ export type ChatRow =
   | { key: string; kind: 'worker'; note: WorkerNote }
   /** When the latest turn finished, with no activity row to say it (D-202). */
   | { key: string; kind: 'time'; short: string; full: string }
-  /** A fenced block in a language the screen draws itself (Autopilot's `autopilot-items`). */
+  /** A fenced block in a language the screen draws itself. */
   | { key: string; kind: 'block'; language: string; content: string }
   /** A person's message the screen shows as a short notice instead ("You pressed Start"). */
   | { key: string; kind: 'notice'; text: string }

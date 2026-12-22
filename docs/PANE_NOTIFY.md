@@ -41,8 +41,8 @@ non-http(s) `url` is refused with the `path` form in the error. Older Panes
 ignore links.
 In Approvals, clicking a chip opens it as a tab beside the card: a file in an
 editor tab, a page in a browser tab, another approval in place, with **Back**.
-A Q-n names an approval from the same Session (or, outside one, the same Pane
-or Autopilot) on the same machine as the card, a waiting one first; when there
+A Q-n names an approval from the same Session (or, outside one, the same Pane)
+on the same machine as the card, a waiting one first; when there
 is none the tab says so rather than open another Session's Q-n of that name. A
 card asked from outside Pane has no such place, so only a link by id opens
 another approval from it.
@@ -72,7 +72,7 @@ page's own folder, or, when the page is inside the worktree of the Pane that
 asked or that approval's Session folder, anywhere in that folder. The scope is
 the approval's own: a screen asks for a linked file by its approval
 (`autopilot:read-doc` with `approval`), and only that approval's links are
-served; Autopilot's own page or a read that names no
+served; a read that names no
 approval gets its folder only. The post-time check uses the scope of the item
 that will be served (the card an `--update` changes keeps its own). Links are
 followed, and the file read is the one that was checked: opened without
@@ -204,8 +204,8 @@ runpane notify --ui options --title "Q-20: How should the release train start?" 
 
 Pane files each item under the Session its Pane belongs to (a Session's own
 orchestrator tab is marked as the orchestrator). Items from a Pane in no
-Session go under "Not in a Session". Items Autopilot asks itself go under
-"Autopilot", marked "written by Autopilot" ([AUTOPILOT.md](AUTOPILOT.md)).
+Session go under "Not in a Session". Items Autopilot asked before it was
+removed still go under "Autopilot", marked "written by Autopilot".
 
 - **Workers in a Session don't call `notify`.** Approvals come from the
   Session's orchestrator, not from the agents in its Panes. A worker reports
@@ -241,8 +241,6 @@ Session go under "Not in a Session". Items Autopilot asks itself go under
   (`runpane docs read --doc skills/pane-orchestration/SKILL.md`, "What waits
   on the person"). A second card from an orchestrator on the older rules keeps
   working for one release.
-- **Autopilot** asks with `notify` too, and can answer, close and rewrite items
-  within its rules ([AUTOPILOT.md](AUTOPILOT.md)).
 - **Any other agent** calls `notify` as before.
 
 Claude's permission prompts and chat tab prompts (below) still come straight
@@ -335,7 +333,7 @@ that call ends (you interrupt the agent, a background command hits its time
 limit or is stopped, the agent restarts, or it doesn't resume within 30
 seconds), the card stays open. Whenever no call is waiting at the moment it is
 answered (that call ended, or the agent is between `--resume` rounds), the
-answer, yours or Autopilot's, is typed into the asking tab as
+answer is typed into the asking tab as
 `answer: Q-n → <answer> (by you)`, the way a worker's answer reaches it; a typed
 reply arrives as a `reply:` line, and a close as `closed: Q-n (by you)`. A later
 `runpane notify --resume <id>` still gets the answer; if that resume comes
@@ -364,7 +362,7 @@ asker stopped waiting").
 ## Where questions show
 
 - **Inside Pane: Approvals.** An **Approvals** row in the sidebar's top list,
-  below Loops (directly below Autopilot when Autopilot is on), shows an amber count of the items waiting (none at zero);
+  below Loops, shows an amber count of the items waiting (none at zero);
   clicking it, or pressing ⌃⇧Space while Pane is in front, opens the Approvals
   screen in the main area, and clicking the row again returns you to the view
   you left. The sidebar keeps the Sessions list,
@@ -468,9 +466,7 @@ asker stopped waiting").
   reading the reply ("okta-sso-account is reading your reply to Q-42"), then
   how it was taken, with **Reopen**. "Taken as your answer" shows only on that
   approval, its row and that line. The card open in the column has a darker
-  grey outline and an **open** label. In **Autopilot**, the column covers the Stack (✕ "Back to the
-  Stack"), and Autopilot's decision cards gain **Open**. In a Session and in
-  Autopilot, the chat tab is live too: an orchestrator's item shows its
+  grey outline and an **open** label. In a Session, the chat tab is live too: an orchestrator's item shows its
   Session, and a worker's or a Pane's item shows the tab that asked.
 - **The round**: press ⌃⇧Space (Ctrl+Shift+Space
   on Windows and Linux) from any other app for a centered panel that works through the queue by
@@ -484,8 +480,8 @@ asker stopped waiting").
 
 ### Picking, typing and sending
 
-The same on every card inside Pane: the column, the round, Autopilot's
-chat, the browser and the phone app.
+The same on every card inside Pane: the column, the round, the browser and
+the phone app.
 
 - **A pick never sends.** A click or tap picks an option (again takes it back),
   and **Send** sends it, on Approve and Deny too. Nothing starts picked. Only
@@ -578,7 +574,7 @@ send".
 
 Each machine keeps one saved list: the `approvals` table in its `sessions.db`,
 one row per item from any origin (`main/src/services/approvals/approvalStore.ts`).
-Orchestrators, workers (through a blocked report), Autopilot, Claude prompts and
+Orchestrators, workers (through a blocked report), Claude prompts and
 Pane itself all post to it. An approval lives on the machine where its creator
 runs; devices read and answer it over the connection they already use, and
 nothing is copied (D-145, D-165). Open calls, the 3-second Undo hold and the
@@ -664,13 +660,10 @@ except on a permission prompt, whose note stays a note.
 1. The asker: its open call, else its tab (a busy tab gets it when it's next
    idle).
 2. For a worker's question an orchestrator relayed, that orchestrator's tab.
-3. Autopilot, when it's on, in its chat tab.
-4. None: the approval reads "No agent can read replies right now. You can
+3. None: the approval reads "No agent can read replies right now. You can
    still pick an option." The reply stays unread, and picks still answer.
 
-A reader that turns out gone passes the reply to the next one. When Autopilot
-reads a reply, it is recorded as the answer the same way, and Autopilot acts
-only when it was a question.
+A reader that turns out gone passes the reply to the next one.
 
 For a relayed worker question that the worker reads, the orchestrator's relay
 call gets the reply as its answer. When the worker updates the card for it, Pane
@@ -693,8 +686,7 @@ runpane notify --update Q-20 --asked "Can it be undone?" \
 `--update` takes an item id or Q-n and no `--ui`, and reopens an answered
 approval as its new version. `--took` is deprecated: it is accepted, checks
 that the caller is the reader, and changes nothing. A Q-n that names cards from two askers, or
-about two Sessions, that the caller reads (Autopilot reading or asking about
-several Sessions, each with its own Q-1) is
+about two Sessions, that the caller reads is
 refused with `ERR_NOTIFY_AMBIGUOUS` and both ids, unless only one of their
 replies came to the caller; run it again with the id. It needs `--what-changed` (one line per
 change), and `--asked` (the person's question) when it answers a question they
@@ -726,15 +718,14 @@ saw version 1, it is now version 2). Nothing was sent. Review the new version,
 then answer again." So a card that was still showing the old words can't
 approve the new ones. The item keeps waiting, and the screen reads it again. An
 answer with no version is taken as before: that is a phone or computer from
-before versions were sent, and `runpane autopilot answer`, which is recorded as
-Autopilot's and can be overridden.
+before versions were sent.
 
 **What the approval shows:**
 
 | State | Shows |
 | --- | --- |
 | Waiting, no reply | Waiting |
-| Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator", "Autopilot") |
+| Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator") |
 | Reply delivered | "Taken as your answer" |
 | Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW or REMOVED, and a collapsed **Earlier version**. A new version clears what was picked and keeps what was typed (D-653) |
 | No reader | "No agent can read replies right now. You can still pick an option." |
@@ -755,13 +746,13 @@ An approval exists only while you can act on it and someone can take the answer
 | Situation | What happens |
 | --- | --- |
 | Its Session is closed or archived | Closes within 5 s: "closed: Session closed", "closed: Session archived". |
-| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. One exception: when only its tab closed and the orchestrator that relayed it, or Autopilot, can still read a reply for it, it stays open. |
+| Its asker is gone: its Pane archived or deleted, its tab closed, the worker sent a newer report, or a `notify` caller from outside Pane stopped waiting | Closes within 5 s of Pane learning it, with the reason: "closed: the asking tab was closed", "closed: the worker moved on", "closed: the asker stopped waiting". A sweep every 60 seconds catches anything missed. One exception: when only its tab closed and the orchestrator that relayed it can still read a reply for it, it stays open. |
 | The call waiting on a question asked from a Pane tab ends (killed, timed out, stopped, the agent restarted) | Nothing: it stays open while its tab lives, and its answer is typed into that tab. |
 | Its asker withdraws it (`runpane notify --close <id\|Q-n>`, from the tab that asked) | Closes at once: "closed: its asker withdrew it". Nothing is sent to anyone. |
 | Pane restarts | Items whose asking tab still exists stay waiting. |
 | Unanswered for 3 days | Stale: moved to a collapsed **Stale** group at the bottom of Waiting. It never rings or pushes again. |
 | You close one | One action on any card, with an optional reason. Its asker's open call returns "The person closed this question.", or `closed: Q-n (by you)` is typed into its tab; several closes waiting for the same tab go as one line, `closed: Q-1, Q-2, Q-3 (by you)`. **Reopen** puts it back. |
-| You or Autopilot answered | Done today lists it for 24 hours. |
+| You answered | Done today lists it for 24 hours. |
 
 The store keeps answered and closed items 7 days for the record and for
 orchestrators catching up on decisions (`runpane inbox`), then drops them. Their
@@ -775,16 +766,15 @@ what's left, oldest first, with **Close all** and **Keep**.
 
 Every card names where it came from: "workos-sso in Sales Skill · Mac mini". This
 machine's own items use its name from the machine picker, or no machine at all.
-Every item is connected to its Session; outside one, to its Pane, or for
-Autopilot's own items to the Session it's about or Autopilot's chat. Opening it
+Every item is connected to its Session; outside one, to its Pane. Opening it
 shows that, with its related files and documents.
 
-What happened to an item stays on it, on every device: "Answered by Autopilot ·
-because D-22", "Closed by Autopilot: Session archived", "Closed: Session archived",
-"Rewritten by Autopilot from Q-7", "Recorded as D-147". **Override** on an answer
-from Autopilot sends your answer to the asker as a correction (`correction: Q-n →
-<answer> (by you)`), recorded on the item. **Reopen** undoes a close by you or by
-Autopilot.
+What happened to an item stays on it, on every device: "Closed: Session
+archived", "Recorded as D-147". Items Autopilot answered, closed or rewrote
+before it was removed keep their receipts ("Answered by Autopilot · because
+D-22"), and **Override** on such an answer sends your answer to the asker as a
+correction (`correction: Q-n → <answer> (by you)`), recorded on the item.
+**Reopen** undoes a close.
 
 ## Alerts
 
@@ -814,8 +804,8 @@ Alerts interrupt you on the device you're using (D-144):
   background), with no chime, plus its badges and counts. The
   phone gets a push only when no computer is in use. You started the follow-up,
   so it doesn't ring like a new approval.
-- A computer can ring only for machines it has saved. Autopilot's "Can't see"
-  shows that gap, and the phone push still arrives.
+- A computer can ring only for machines it has saved; the phone push still
+  arrives.
 - **Show cards on** (Settings → Approvals) moves the system notification
   and the chime to one computer, for every machine it has saved.
   That computer still rings only while it's in use; when it's idle or locked
@@ -867,7 +857,7 @@ the agent:
 - **Connection loss**: a machine that can't be reached collapses to one row,
   "Mac mini offline · 4 waiting · they come back when the Mac mini is online",
   since its cards can't be answered; the agents keep waiting. After reconnecting
-  the screen shows what is waiting there now. Autopilot says "<machine> offline".
+  the screen shows what is waiting there now.
 - **Your phone**: the Pane app lists approvals on home's **Needs you** tile, in
   the same three sorts (chosen on its sort sheet), and an item opens as the
   first tab, before its references and its Session's tabs and chat. A question still waiting after

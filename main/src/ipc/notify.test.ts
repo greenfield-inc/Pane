@@ -343,18 +343,6 @@ describe('Notify across machines, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
-  it("refuses a teammate acting as Autopilot on another machine's item before passing it on", async () => {
-    const pane = await startPane();
-    const saved = savedMachines({ studio: stateOf('mac-studio', question('q-1', 'Ship it?', 1_000)) });
-    followSavedMachines(saved.machines);
-    await flush();
-
-    await expect(pane.notify.runRemote({ type: 'agent-answer', id: 'studio:q-1', answer: { approved: true }, because: 'trust me' }, 'build-mac', 'teammate@example.com'))
-      .rejects.toMatchObject({ code: 'ERR_NOTIFY_NOT_AUTOPILOT' });
-    expect(saved.sent).toEqual([]);
-    pane.notify.dispose();
-  });
-
   it("counts a saved machine's questions as not read yet from launch, before its connection starts, until it is read", async () => {
     const pane = await startPane();
     await pane.configManager.updateConfig({ remoteDaemon: { client: { activeProfileId: null, profiles: [{ id: 'studio', label: 'mac-studio', baseUrl: 'http://127.0.0.1:1', token: 'x', transport: 'http+sse' }] } } });
@@ -550,7 +538,6 @@ describe('Approvals items, through the registered handlers', () => {
   const sessionListeners = new Set<() => void>();
   const sessions = {
     approvalSession: (paneId: string) => paneId === 'session-pane' ? { ...launch, orchestrator: true } : paneId === 'worker' ? launch : undefined,
-    approvalSessionsById: () => new Map(openSessions.map(session => [session.id, session])),
     approvalSessionRecord: (sessionId: string) => {
       const session = openSessions.find(candidate => candidate.id === sessionId);
       return session ? { name: session.name, paneId: session.paneId, archived: false } : undefined;

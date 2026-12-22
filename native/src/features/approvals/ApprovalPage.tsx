@@ -228,8 +228,7 @@ function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine:
   const origin = `${from} · ${where}`;
   const openOrigin = target && (() => {
     if (target.kind === 'session') router.push({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
-    else if (target.kind === 'pane') router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
-    else router.dismissTo('/autopilot');
+    else router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
   });
   return (
     <View style={styles.head}>

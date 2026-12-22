@@ -66,7 +66,7 @@ describe('phone chat rows', () => {
     expect(rows.some(row => row.kind === 'fold' && row.summary.includes('worker'))).toBe(false);
   });
 
-  it('draws registered fenced blocks itself and shows control lines as notices (Autopilot)', () => {
+  it('draws registered fenced blocks itself and shows control lines as notices', () => {
     const autopilot: AgentChatMessage[] = [
       { id: 'u1', role: 'user', parts: [{ type: 'text', text: '[Pane · Start] Read every Session.' }] },
       { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: 'Pane Fixes: 4 things for you.\n\n```autopilot-items\nq14\n```\n\nTap an option to answer.' }] },

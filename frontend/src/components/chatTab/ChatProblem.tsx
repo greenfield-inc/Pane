@@ -2,7 +2,7 @@ import type { ChatTabProblem } from '../../../../shared/types/chatTab';
 
 /**
  * Why a chat tab stopped and the one action that gets it going again. It never retries by itself.
- * `restart: false` leaves restarting to the tab's owner (Autopilot's Start), keeping the reason.
+ * `restart: false` leaves restarting to the tab's owner, keeping the reason.
  */
 export function ChatProblem({ problem, agent, busy, restart = true, onRestart, onSignIn, onInstall, onReloadProfile }: {
   problem: ChatTabProblem;

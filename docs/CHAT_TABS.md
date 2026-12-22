@@ -224,7 +224,7 @@ on desktop, the web app and the phone, and a pick goes into the text.
   the client, and only lists one inside the tab's Pane. In a git worktree git says what is
   there, so gitignored files stay out. Nested repositories, links that leave the folder and
   names a reference could not hold (a double quote, a line break) stay out too. A Session's
-  chat lists its Session folder without hidden names. Autopilot's chat lists no files.
+  chat lists its Session folder without hidden names.
   Files come from the computer that runs the tab. Read-only and glasses devices cannot call it.
 - **Which skills**: Claude and Codex say which of their entries are skills
   (`chat.skills` in the agents config). For other agents `$` opens nothing and `/` lists
@@ -250,8 +250,7 @@ the queue, since they were written for the current conversation (remove them or
 let them send first). Pane lists up to the newest 2,000 conversations of a
 folder; past that the picker says older ones aren't shown. A conversation running
 outside Pane (a plain shell `claude`) can't be detected and is listed like any
-other. The picker works in the desktop chat tab, the Autopilot view and the
-remote web app.
+other. The picker works in the desktop chat tab and the remote web app.
 
 ## Where the agent runs, and sign-in
 
@@ -346,15 +345,16 @@ composer marks it in amber like a mode that never asks.
   sender, not the person's 'You' bubble: another agent's message
   ([AGENT_MESSAGES.md](AGENT_MESSAGES.md)) with its avatar, name, kind
   ("Session orchestrator"), `M-n` and time; Pane's `[From Pane, To-dos]` lines
-  and Autopilot's `[From Autopilot]` lines with their own icon. The `[From …]`
+  with their own icon, as are `[From Autopilot]` lines left from before
+  Autopilot was removed. The `[From …]`
   prefix and the reply line are left off; Copy message copies the text as it
   was typed. A message waiting for an answer says *Waiting for reply*; once
   answered, the reply fills the card's lower half with *Answered*. The sending
   tab shows what its agent sent as the same card, at the end of the turn that
   sent it ("Sent to Billing"), and the reply fills in there too; the `reply:
   M-n →` line that brought it shows as one line that jumps up to the card.
-  The person's words passed on by Autopilot or To-dos (`[From the person, via
-  Autopilot]`) stay the 'You' bubble, captioned *You, via Autopilot*. A
+  The person's words passed on by To-dos (`[From the person, via To-dos
+  T-n]`) stay the 'You' bubble, captioned *You, via To-dos T-n*. A
   message sent as a file pointer is a card whose text is its
   `Read and follow <file>` line. A reply shows its own delivery (*Reply
   queued*, *Not delivered: its tab closed*), and a reply to a reply sits under
@@ -388,7 +388,7 @@ composer marks it in amber like a mode that never asks.
   collapses it again and returns focus to the row, and the tab remembers each card's choice
   across reloads. A jump up to a collapsed card opens it. The Session comes
   from the message's record (each end's Session and whether it was the
-  orchestrator), never from the text. Messages from other Sessions, Autopilot,
+  orchestrator), never from the text. Messages from other Sessions,
   To-dos and the person's relayed words start open, and so does everything in
   a worker's own chat. A send that failed and was sent again with the same
   text to the same tab shows no card of its own: the retry's card notes
@@ -448,7 +448,7 @@ composer marks it in amber like a mode that never asks.
   to fill in the draft. Edit it or send it when ready. **Esc** dismisses the
   suggestion for this turn. Typing, attaching a file or dictating hides it.
   Pane saves a suggestion as a draft only after you accept it, and adds it to
-  the conversation only when you send it. Autopilot offers none.
+  the conversation only when you send it.
 - The context ring, the model and effort, dictation and the send button sit
   on the right. **Send** becomes **Stop** during a turn, then **Queue** as
   soon as you type or attach something. The Queue tooltip shows the keys to
@@ -497,9 +497,8 @@ composer marks it in amber like a mode that never asks.
 - **Status row** (D-222, D-253, D-276, D-32): the row under the composer. It
   says what is going on, each item there only when there is something to say and
   opening what it names; with none of them there is no row:
-  - **Agents working** ("3 working"), in a Session orchestrator's chat and in
-    Autopilot's: how many of the Session's agents are working right now (for
-    Autopilot, across every Session it walks), counted from the Session
+  - **Agents working** ("3 working"), in a Session orchestrator's chat: how
+    many of the Session's agents are working right now, counted from the Session
     overview: one per tab whose agent is working, so a Pane with an implementer
     and a reviewer both working counts two. Tabs waiting, idle or finished
     don't count, and the item is hidden when none is working. A change re-reads
@@ -544,8 +543,7 @@ composer marks it in amber like a mode that never asks.
   conversation in the same tab, with the same agent, launch and settings
   (`chat-tab:clear`). It asks first while a turn runs; a turn cut off this way is
   marked failed. Queued messages are kept and go to the new conversation, which
-  starts with a "Cleared · 2:04 PM" divider. A stopped tab refuses it, and
-  Autopilot's chat does not offer it (its conversation holds what Start told it).
+  starts with a "Cleared · 2:04 PM" divider. A stopped tab refuses it.
 - **Context and background work**: the view carries the adapter's last
   `usage_update` (`context: { used, size }`, from any agent that sends it) and the
   background tasks it runs (`tasks`, Claude's background shells and subagents;

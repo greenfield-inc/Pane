@@ -176,8 +176,7 @@ async function openSettings(page: Page, options: Parameters<typeof installElectr
 }
 
 // Usage & Limits is a regular Settings category: the full usage dashboard,
-// including the provider limits Codex writes into its transcripts. Autopilot is
-// off here, so its category stays hidden.
+// including the provider limits Codex writes into its transcripts.
 const SETTINGS_CATEGORY_COUNT = 20;
 
 async function capture(page: Page, testInfo: TestInfo, filename: string): Promise<void> {

@@ -70,7 +70,6 @@ def build_notify_request(parsed: Any, env: Mapping[str, str], cwd: str) -> Dict[
     }
     others = {
         "relays": parsed.notify_relays,
-        "aboutSession": parsed.notify_about_session,
         "took": parsed.notify_took,
         "tookAs": parsed.notify_took_as,
         "status": parsed.notify_status,
@@ -112,10 +111,6 @@ def build_notify_request(parsed: Any, env: Mapping[str, str], cwd: str) -> Dict[
         if not others["relays"].strip():
             raise invalid("relays", "relays must be the id of a waiting item from runpane inbox.")
         request["relays"] = others["relays"]
-    if others["aboutSession"] is not None:
-        if not others["aboutSession"].strip():
-            raise invalid("aboutSession", "aboutSession must be a Session id or name.")
-        request["aboutSession"] = others["aboutSession"]
     return request
 
 
@@ -188,7 +183,7 @@ def compact_of(given: Mapping[str, Optional[str]]) -> Optional[Dict[str, str]]:
 
 
 def parse_notify_question(given: Mapping[str, Optional[str]]) -> Dict[str, Any]:
-    """Checks a question's fields, for notify and for Autopilot's rewrite of an item. Fields left out read as not given."""
+    """Checks a question's fields for notify. Fields left out read as not given."""
     given = {field: given.get(field) for field in QUESTION_FIELDS}
     ui = given["ui"]
     if ui is None:

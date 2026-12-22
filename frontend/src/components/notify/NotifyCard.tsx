@@ -641,7 +641,7 @@ function QuestionCard({
     }
     return false;
   });
-  // Autopilot's own items live in its hidden owner Pane; only a surface that knows where Autopilot is offers to open it.
+  // Items Autopilot asked (before it was removed) live in its hidden owner Pane, so only a surface given onOpenInPane offers to open one.
   const openInPane = item.source.paneId && !item.elsewhere && !item.source.autopilot && form === 'strip'
     ? () => onCommand({ type: 'open-in-pane', id: item.id })
     : undefined;

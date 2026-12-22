@@ -65,7 +65,7 @@ const api = {
     retry: async () => undefined,
   },
   // A linked file reads as a short markdown page.
-  autopilot: { readDoc: async (path: string) => ({ kind: 'text', path, text: `# ${path.split('/').pop() ?? path}\n\nThe plan: ship the reply box as the chat composer.` }) },
+  documents: { readDoc: async (path: string) => ({ kind: 'text', path, text: `# ${path.split('/').pop() ?? path}\n\nThe plan: ship the reply box as the chat composer.` }) },
   customTheme: { get: async () => null },
   openExternal: async (url: string) => { invokes.push({ channel: 'openExternal', args: [url] }); },
 };

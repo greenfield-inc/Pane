@@ -7,11 +7,9 @@ import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { autoContinueEnabled } from '../../../../../shared/autoContinue';
-import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
+import { isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
-import { useAutopilotStore } from '../../../stores/autopilotStore';
-import { showActionError } from '../../../stores/errorStore';
 
 const JOURNEY_LABELS = {
   app_launch: 'App launch',
@@ -30,7 +28,6 @@ interface AdvancedSettingsProps {
 
 export function AdvancedSettings({ persistence, platform, onDirtyChange }: AdvancedSettingsProps) {
   const config = persistence.config!;
-  const autopilot = useAutopilotStore((state) => state.snapshot);
   const persistedPaths = config.additionalPaths ?? [];
   const persistedPathsKey = JSON.stringify(persistedPaths);
   const [pathsText, setPathsText] = useState(persistedPaths.join('\n'));
@@ -169,7 +166,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Autopilot, Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -180,21 +177,6 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             label="Mission Control"
             value={isMissionControlEnabled(config)}
             onSave={(value) => persistence.saveConfig('mission-control', { missionControlEnabled: value })}
-          />
-        </SettingRow>
-        <SettingRow
-          settingId="autopilot"
-          label="Autopilot"
-          description={autopilotDescription(isChatTabsEnabled(config), autopilot?.entitlement, autopilot?.enabled === true, (autopilot?.state ?? 'stopped') !== 'stopped')}
-          disabled={!autopilot?.enabled && (!isChatTabsEnabled(config) || autopilot?.entitlement.entitled === false)}
-        >
-          <ImmediateToggle
-            label="Autopilot"
-            value={autopilot?.enabled ?? config.autopilotEnabled === true}
-            disabled={!autopilot || (!autopilot.enabled && (!isChatTabsEnabled(config) || !autopilot.entitlement.entitled))}
-            onSave={(value) => window.electronAPI.autopilot.setEnabled(value)
-              .then((snapshot) => { useAutopilotStore.setState({ snapshot }); return true; })
-              .catch((error: Error) => { showActionError(value ? 'Could not turn Autopilot on' : 'Could not turn Autopilot off', error); return false; })}
           />
         </SettingRow>
         <SettingRow
@@ -274,13 +256,4 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
       </SettingsSection>
     </SettingsPage>
   );
-}
-
-/** What the switch does, or why it can't be turned on (chat tabs off, or not entitled: D-65). */
-function autopilotDescription(chatTabs: boolean, entitlement: { entitled: boolean; reason?: string; next?: string } | undefined, on: boolean, running: boolean): string {
-  if (entitlement && !entitlement.entitled) return `${entitlement.reason ?? 'Autopilot is not available.'} ${entitlement.next ?? ''}`.trim();
-  if (!chatTabs && on && running) return 'Autopilot runs as a chat tab, and Chat tabs are off: it keeps running, but once it stops it can\'t start again until Chat tabs are back on. Turning it off stops it and keeps its Autopilot Session.';
-  if (!chatTabs && on) return 'Autopilot runs as a chat tab, and Chat tabs are off: it can\'t start until Chat tabs are back on. Turning it off keeps its Autopilot Session.';
-  if (!chatTabs) return 'Autopilot runs as a chat tab: turn on Chat tabs in Settings › AI & Agents first.';
-  return 'Add Autopilot above Sessions: one agent, on your own installed claude, that walks your Sessions from the top and puts what waits on you in front of you with its documents. It can answer and close approvals when the way is clear or you tell it to, with a receipt you can override; permission prompts stay yours. Turning it off stops it and keeps its Autopilot Session.';
 }

@@ -319,7 +319,7 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-switch-banner-body code { padding:1px 4px; border-radius:4px; background:color-mix(in oklab,var(--chat-muted) 80%,transparent); font:12px/1.4 var(--font-mono,ui-monospace,monospace); color:var(--chat-foreground); }
 .chat-switch-banner-pick { grid-area:pick; justify-self:start; }
 .chat-switch-banner-close { grid-area:close; width:24px; height:24px; }
-/* A narrow chat (Autopilot's column, the phone) puts Pick another under the text. */
+/* A narrow chat (a split column, the phone) puts Pick another under the text. */
 @container (max-width:480px) { .chat-switch-banner { grid-template-columns:20px minmax(0,1fr) 24px; grid-template-areas:'icon text close' '. pick .'; } }
 
 /* "Continue a past conversation" (D-277): a card over the chat, opened by /resume or Pick another. */

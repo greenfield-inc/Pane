@@ -24,7 +24,7 @@ import { listSessionFiles } from '../services/sessionFiles';
 import { readSessionStatusFile } from '../services/sessionStatusFile';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { activeTodoService } from '../services/todos/todosFeature';
-import { itemLinkPaths } from './autopilot';
+import { itemLinkPaths } from './linkedFiles';
 import { paneFileOpener, previewOrchestrationSessionArchive, refuseProfileChangeUnlessOwner, updateOrchestrationSession } from './runpane';
 import { clientShowsChatTab, panelsForClient, storedPanelLayout } from './panels';
 import {

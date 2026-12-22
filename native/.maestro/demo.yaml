@@ -14,10 +14,8 @@ name: Try the demo
     id: home-machines
 - extendedWaitUntil:
     visible:
-      id: autopilot-row
+      id: open-panes
     timeout: 10000
-- assertVisible:
-    id: open-panes
 - assertVisible:
     id: open-history
 - scrollUntilVisible:

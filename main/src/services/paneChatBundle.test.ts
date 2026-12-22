@@ -165,25 +165,6 @@ describe('Pane Chat skill bundle', () => {
     expect(text).not.toMatch(/\]\(\.{0,2}\//);
   });
 
-  it('teaches Autopilot its rules for approvals, with permission prompts left to the person', async () => {
-    const guide = (await fs.readFile(path.join(bundleRoot, 'skills', 'pane-autopilot', 'SKILL.md'), 'utf8')).replace(/\s+/g, ' ');
-    for (const command of ['runpane autopilot close <id> --reason', 'runpane autopilot rewrite <id>', 'runpane autopilot answer <id>', '--because "<D-n, document or their words>"']) {
-      expect(guide).toContain(command);
-    }
-    expect(guide).toContain('the way forward is clear **and** the item relates to what you are working on with the person, or when the person told you to handle approvals');
-    expect(guide).toContain('**Never** a permission prompt');
-    expect(guide).toContain('`runpane autopilot waiting --json` **is** your queue');
-    expect(guide).toContain('bring one group at a time');
-    expect(guide).toContain('"Can\'t see: <machine>"');
-    expect(guide).toContain('"<machine> offline"');
-    expect(guide).not.toContain('D-66');
-    // Autopilot reads the replies their asker can't, and updates instead of re-asking.
-    expect(guide).toContain('**Read replies their asker can\'t.**');
-    expect(guide).not.toContain('--took');
-    expect(guide).toContain('Never post a second approval for it.');
-    expect(guide).not.toMatch(/never answers? an approval/i);
-  });
-
   it('gives each helper subagent a bundled skill', async () => {
     for (const agent of await fs.readdir(path.join(bundleRoot, 'agents'))) {
       const text = await fs.readFile(path.join(bundleRoot, 'agents', agent), 'utf8');

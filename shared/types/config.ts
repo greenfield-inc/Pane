@@ -74,8 +74,6 @@ export interface AppConfig {
   devices?: Partial<DeviceSettings>;
   /** Settings > Browser. */
   browser?: Partial<BrowserSettings>;
-  /** Experimental: Autopilot, one always-running agent above every Session (needs chat tabs). */
-  autopilotEnabled?: boolean;
   verbose?: boolean;
   anthropicApiKey?: string;
   openaiApiKey?: string;
@@ -302,7 +300,6 @@ export interface UpdateConfigRequest {
   defaultOrchestratorAgent?: PaneChatAgent;
   chatTabsEnabled?: boolean;
   chatPromptSuggestions?: boolean;
-  autopilotEnabled?: boolean;
   autoCheckUpdates?: boolean;
   autoStartOnBoot?: boolean;
   quitBehavior?: QuitBehavior;

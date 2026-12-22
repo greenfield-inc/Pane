@@ -111,22 +111,22 @@ export function FileDoc({ onZoomed, offline = false, viewer, ...source }: DocSou
   let content: ReactNode = null;
   const away = offline && !source.machine && !read;
   if (away) content = <OfflineDoc computer={machine.label} />;
-  else if (doc.isError) content = <ErrorState title={`Couldn’t open ${name}${source.machine ? ` on ${source.machine.label}` : ''}`} error={doc.error} onRetry={() => void doc.refetch()} testID="autopilot-doc-error" />;
-  else if (read?.kind === 'missing') content = <StateScreen testID="autopilot-doc-missing" icon={{ ios: 'doc.questionmark', android: 'draft' }} title={`Can’t open ${name}`} message={read.message.replaceAll(path, name)} />;
+  else if (doc.isError) content = <ErrorState title={`Couldn’t open ${name}${source.machine ? ` on ${source.machine.label}` : ''}`} error={doc.error} onRetry={() => void doc.refetch()} testID="linked-doc-error" />;
+  else if (read?.kind === 'missing') content = <StateScreen testID="linked-doc-missing" icon={{ ios: 'doc.questionmark', android: 'draft' }} title={`Can’t open ${name}`} message={read.message.replaceAll(path, name)} />;
   // The computer streams audio and video only to its own desktop.
-  else if (read?.kind === 'media') content = <StateScreen testID="autopilot-doc-media" icon={read.mediaKind === 'audio' ? { ios: 'waveform', android: 'audio_file' } : { ios: 'film', android: 'video_file' }} title={`${name} is ${mediaFileWords(read.mediaKind)}`} message={`Play it in Pane on ${machine.label}.`} />;
+  else if (read?.kind === 'media') content = <StateScreen testID="linked-doc-media" icon={read.mediaKind === 'audio' ? { ios: 'waveform', android: 'audio_file' } : { ios: 'film', android: 'video_file' }} title={`${name} is ${mediaFileWords(read.mediaKind)}`} message={`Play it in Pane on ${machine.label}.`} />;
   else if (read?.kind === 'pdf') {
     content = read.data === undefined
       // Over the limit: the computer says what it is and keeps the bytes.
-      ? <FileCard testID="autopilot-doc-pdf-large" source={source} size={read.size} canHandOver={false} note={tooBigMessage(read.size, machine.label)} />
+      ? <FileCard testID="linked-doc-pdf-large" source={source} size={read.size} canHandOver={false} note={tooBigMessage(read.size, machine.label)} />
       : <PdfDoc key={read.data.length} source={source} data={read.data} size={read.size} />;
   }
   else if (read?.kind === 'file') content = <FileCard source={source} size={read.size} />;
-  else if (read && isPdfSentAsText(read)) content = <StateScreen testID="autopilot-doc-update" icon={{ ios: 'arrow.down.circle', android: 'system_update' }} title="Update Pane on the computer" message={`${machine.label}’s Pane is too old to send this PDF to the phone. Update it, or open the PDF in Pane there.`} />;
+  else if (read && isPdfSentAsText(read)) content = <StateScreen testID="linked-doc-update" icon={{ ios: 'arrow.down.circle', android: 'system_update' }} title="Update Pane on the computer" message={`${machine.label}’s Pane is too old to send this PDF to the phone. Update it, or open the PDF in Pane there.`} />;
   else if (read?.kind === 'image') {
     content = (
       <>
-        <ZoomableImage testID="autopilot-doc-image" uri={read.dataUrl} label={name} onZoomed={onZoomed} onTap={() => setViewing(true)} />
+        <ZoomableImage testID="linked-doc-image" uri={read.dataUrl} label={name} onZoomed={onZoomed} onTap={() => setViewing(true)} />
         <PictureViewer pictures={[{ src: read.dataUrl, label: name }]} open={viewing ? 0 : null} onClose={() => setViewing(false)} />
       </>
     );
@@ -134,12 +134,12 @@ export function FileDoc({ onZoomed, offline = false, viewer, ...source }: DocSou
   else if (read?.kind === 'html') {
     content = read.html === undefined
       // A computer from before the phone could read pages inline sends only its file URL.
-      ? <StateScreen testID="autopilot-doc-update" icon={{ ios: 'arrow.down.circle', android: 'system_update' }} title="Update Pane on the computer" message={`${machine.label}’s Pane is too old to send this page to the phone. Update it, or open the page in Pane there.`} />
-      : <StaticPage testID="autopilot-doc-page" html={withSummaryPolicy(read.html)} source={source.approval ? { approval: source.approval, page: { kind: 'link', path }, machine: source.machine } : undefined} />;
+      ? <StateScreen testID="linked-doc-update" icon={{ ios: 'arrow.down.circle', android: 'system_update' }} title="Update Pane on the computer" message={`${machine.label}’s Pane is too old to send this page to the phone. Update it, or open the page in Pane there.`} />
+      : <StaticPage testID="linked-doc-page" html={withSummaryPolicy(read.html)} source={source.approval ? { approval: source.approval, page: { kind: 'link', path }, machine: source.machine } : undefined} />;
   }
   else if (read?.kind === 'text') {
     content = /\.(?:md|markdown)$/iu.test(path) ? <MarkdownView linked content={read.text} /> : (
-      <ScrollView testID="autopilot-doc-text" style={styles.fill} contentContainerStyle={styles.text}>
+      <ScrollView testID="linked-doc-text" style={styles.fill} contentContainerStyle={styles.text}>
         <Text variant="footnote" selectable style={{ fontFamily: monoFontFamily, color: colors.text }}>{read.text}</Text>
       </ScrollView>
     );
@@ -159,7 +159,7 @@ export function UrlDoc({ url, offline = false }: { url: string; offline?: boolea
   const { profile } = useDaemon();
   const page = browserPage(url, usePorts(), 'autopilot');
   if (opensInGitHubApp(url)) {
-    return <StateScreen testID="autopilot-doc-github" icon={{ ios: 'arrow.up.forward.app', android: 'open_in_new' }} title="Opens in GitHub" message="GitHub pages open in the GitHub app, or in the browser without it."
+    return <StateScreen testID="linked-doc-github" icon={{ ios: 'arrow.up.forward.app', android: 'open_in_new' }} title="Opens in GitHub" message="GitHub pages open in the GitHub app, or in the browser without it."
       actions={<Button title="Open in GitHub" variant="secondary" onPress={() => openOutside(url)} />} />;
   }
   if (page.kind === 'loading' && offline) return <OfflineDoc computer={profile.label} />;
@@ -177,7 +177,7 @@ function UrlDocBody({ url, page }: { url: string; page: ReturnType<typeof browse
   if (page.kind === 'refused') message = `Nothing is listening on port ${page.port} on the computer right now.`;
   else if (page.kind === 'pages-off') message = page.reason;
   else if (page.kind === 'update') message = 'The computer’s Pane is too old to share its pages with the phone.';
-  return <StateScreen testID="autopilot-doc-unavailable" icon={{ ios: 'globe', android: 'language' }} title={`Can’t open ${page.address || url}`} message={message}
+  return <StateScreen testID="linked-doc-unavailable" icon={{ ios: 'globe', android: 'language' }} title={`Can’t open ${page.address || url}`} message={message}
     actions={/^https?:/i.test(url) ? <Button title="Open in the browser" variant="secondary" onPress={() => void Linking.openURL(url)} /> : undefined} />;
 }
 
@@ -189,7 +189,7 @@ function UrlDocPage({ src }: { src: string }) {
     <View style={styles.fill}>
       <GoogleSignInLine url={at} />
       {/* As the page tabs do: every scheme stays in the view, and a link that asks for a new window opens here. */}
-      <WebView testID="autopilot-doc-page" source={{ uri: src }} originWhitelist={['*']} setSupportMultipleWindows={false}
+      <WebView testID="linked-doc-page" source={{ uri: src }} originWhitelist={['*']} setSupportMultipleWindows={false}
         onNavigationStateChange={state => setAt(state.url)} style={styles.fill} />
     </View>
   );

@@ -1,4 +1,4 @@
-import { leadingQn } from '@shared/autopilotDecision';
+import { leadingQn } from '@shared/leadingQn';
 import { EMPTY_TODO_SCOPE, inTodoScope, todoApprovalScope, type TodoApprovalScope } from '@shared/sessionTodos';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { TodosSnapshot } from '@shared/types/todos';

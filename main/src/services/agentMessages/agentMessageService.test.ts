@@ -163,14 +163,6 @@ describe('AgentMessageService', () => {
     expect(service.show(1).message).toMatchObject({ state: 'undelivered', undeliveredReason: 'the composer was not found' });
   });
 
-  // Codex review of #1736, Must-Fix 1: the person's words relayed by Autopilot keep the person's origin.
-
-  it("sends the person's words an agent passes on as the person's: --for-person, or Autopilot's relay prefix", () => {
-    expect(service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: 'Ship it', personWords: true })).toBeUndefined();
-    expect(service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: '[From the person, via Autopilot] Ship it' })).toBeUndefined();
-    expect(service.beginMessage({ callerPanelId: 'a', receiverPanelId: 'b', body: '[From Autopilot] Where does T-3 stand?' })?.ref).toBe('M-1');
-  });
-
   // Must-Fix 3: the Session's current orchestrator tab wins, even while the old tab still exists.
 
   it("sends a reply to the Session's current orchestrator tab while the old one still exists", async () => {

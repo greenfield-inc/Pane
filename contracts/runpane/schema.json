@@ -1148,14 +1148,6 @@
         "notify",
         "inbox",
         "inbox ack",
-        "autopilot",
-        "autopilot status",
-        "autopilot waiting",
-        "autopilot stack",
-        "autopilot stack push",
-        "autopilot answer",
-        "autopilot close",
-        "autopilot rewrite",
         "sessions",
         "sessions list",
         "sessions create",
@@ -1596,30 +1588,6 @@
           "$ref": "#/$defs/helpLines"
         },
         "inbox ack": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot status": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot waiting": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack push": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot answer": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot close": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot rewrite": {
           "$ref": "#/$defs/helpLines"
         },
         "sessions": {

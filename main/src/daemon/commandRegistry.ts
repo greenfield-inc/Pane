@@ -32,9 +32,6 @@ export function paneCommandCaller(): PaneDaemonCaller | undefined {
   return callerInvocation.getStore();
 }
 
-/** Runs before every command; throws to refuse it (Autopilot's D-66 refusal). */
-export type PaneCommandGuard = (channel: string, args: readonly PaneCommandValue[], caller: PaneDaemonCaller | undefined) => void;
-
 export function isRemotePaneCommand(): boolean {
   return remoteInvocation.getStore() !== undefined;
 }
@@ -111,13 +108,6 @@ export class PaneCommandRegistry {
   cancelUpdateQuiescence(): void { this.updateQuiescing = false; }
 
   private readonly handlers = new Map<string, RegisteredPaneCommandHandler>();
-  private readonly guards: PaneCommandGuard[] = [];
-
-  /** Adds a check every command passes first, whatever route it came by. */
-  addGuard(guard: PaneCommandGuard): () => void {
-    this.guards.push(guard);
-    return () => { const index = this.guards.indexOf(guard); if (index >= 0) this.guards.splice(index, 1); };
-  }
   private readonly boundChannels = new Set<string>();
 
   register<TArgs extends PaneCommandValue[], TResult extends PaneCommandValue>(
@@ -152,8 +142,6 @@ export class PaneCommandRegistry {
         'Update Pane with `runpane update`, then restart it.',
       );
     }
-
-    for (const guard of this.guards) guard(channel, args, callerInvocation.getStore());
 
     // A notify call waits for a person for hours; an update ends it like any other disconnect.
     const mutation = !REMOTE_READ_CHANNELS.has(channel) && !channel.startsWith('runpane:update:') && channel !== 'runpane:notify' && channel !== 'runpane:messages:wait';

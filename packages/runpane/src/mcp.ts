@@ -97,7 +97,7 @@ interface McpServerOptions {
 }
 
 /** Toolsets older Panes served. A saved `--toolsets` that names one still starts, and serves nothing for it. */
-const RETIRED_TOOLSETS = ['profiles'];
+const RETIRED_TOOLSETS = ['profiles', 'autopilot'];
 
 /** The tools a `--toolsets` / `--read-only` selection serves. `all` and `read` are built in. */
 function selectTools(tools: readonly McpTool[], options: McpServerOptions, every: readonly McpTool[] = tools): McpTool[] {

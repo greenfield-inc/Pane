@@ -24,7 +24,6 @@ import { BROWSER_VERBS, runBrowser } from './browser';
 import { runDevicesAct, runDevicesClose, runDevicesFree, runDevicesList, runDevicesOpen, runDevicesRun, runDevicesScreenshot, runDevicesUsage } from './devices';
 import { runThemeRead, runThemeReset, runThemeSet } from './theme';
 import { runMachineCleanup, runMachineHealth } from './machine';
-import { runAutopilotAnswer, runAutopilotClose, runAutopilotRewrite, runAutopilotStack, runAutopilotStackPush, runAutopilotStatus, runAutopilotWaiting } from './autopilot';
 import { helpText, isRunArgv, parseRunpaneArgs, splitWorkspacePassThrough, wantsJsonOutput, type ParsedArgs, type RunpaneCommand } from './commands';
 import { PaneDaemonClientError, resolvePaneDirectory, routeDaemonCallsTo, routedOtherMachine, withRoutedMachine } from './daemonClient';
 import { paneIntro, renderPaneIntro } from './paneIntro';
@@ -492,13 +491,6 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'notify': async (parsed) => runNotify(parsed),
   'inbox': async (parsed) => runInbox(parsed),
   'inbox ack': async (parsed) => runInboxAck(parsed),
-  'autopilot status': async (parsed) => runAutopilotStatus(parsed),
-  'autopilot waiting': async (parsed) => runAutopilotWaiting(parsed),
-  'autopilot stack': async (parsed) => runAutopilotStack(parsed),
-  'autopilot stack push': async (parsed) => runAutopilotStackPush(parsed),
-  'autopilot answer': async (parsed) => runAutopilotAnswer(parsed),
-  'autopilot close': async (parsed) => runAutopilotClose(parsed),
-  'autopilot rewrite': async (parsed) => runAutopilotRewrite(parsed),
   'agents doctor': async (parsed, _telemetryContext) => {
     return runAgentsDoctor(parsed);
   },
