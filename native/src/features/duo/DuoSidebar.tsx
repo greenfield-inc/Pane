@@ -12,12 +12,14 @@ import { useHomeFeeds } from '@/features/home/useHomeData';
 import { useHomeView } from '@/features/home/homeView';
 import { filterSessions, homeSessions, type SessionRow } from '@/features/home/homeSessions';
 import { WorkingRing } from '@/features/home/SessionRows';
+import { useReorderRows } from '@/features/home/useReorderRows';
 import { initials } from '@/features/layout/railRecent';
 import { screenId, useOpenFromHome, useWideLayout } from '@/features/layout/wideLayout';
 import type { SidebarSection } from '@/features/panes/paneList';
 import { useSidebarSections } from '@/features/panes/sidebarSections';
 import { usePaneActions } from '@/features/panes/usePaneActions';
 import { ScreenButton } from '@/features/remoteScreen/ScreenButton';
+import { DragGhost, DragToGroup, type Reorder } from '@/features/sessionGroups/DragToGroup';
 import { useReadAhead } from '@/features/sessions/useReadAhead';
 import { useTheme, withAlpha } from '@/theme';
 import { Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
@@ -63,6 +65,8 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
   }, [shown]);
   const foot = useAnimatedStyle(() => ({ transform: [{ translateY: -keyboard.value }] }));
   const currentKey = here.profile.id;
+  const scope = peek ? 'duo-peek' : 'duo-sidebar';
+  const reorderOf = useReorderRows(scope);
 
   // A search that matches nothing says so, as Home's does.
   const searching = query.trim() !== '';
@@ -129,7 +133,8 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
         ListEmptyComponent={noMatches ? <Empty testID="sessions-no-results" title="No matches" message="Try a Session’s name or words from its chat." /> : null}
         renderItem={({ item }) => (item.kind === 'head'
           ? <SectionHead item={item} />
-          : <SideRow row={item.row} machine={chipMachines.find(machine => machine.key === item.row.machineKey)} selected={item.row.machineKey === currentKey && item.row.session.id === openId} onPress={() => openRow(item.row)} />)}
+          : <SidebarSession row={item.row} machine={chipMachines.find(machine => machine.key === item.row.machineKey)} selected={item.row.machineKey === currentKey && item.row.session.id === openId} onPress={() => openRow(item.row)}
+              reorder={item.row.machineKey === currentKey && !item.row.stale ? reorderOf(rows, item.row) : undefined} />)}
       />
       <Animated.View style={[styles.foot, { backgroundColor: colors.sidebar }, foot]}>
         <Round testID="duo-settings" label="Settings" ios="gearshape" android="settings" bordered onPress={() => go(() => router.push('/settings'))} />
@@ -141,8 +146,15 @@ export function DuoSidebar({ peek = false }: { peek?: boolean }) {
         </View>
         <Round testID="home-new" label="New Session" ios="square.and.pencil" android="edit_square" filled onPress={() => go(() => router.push({ pathname: '/new', params: { kind: 'session' } }))} />
       </Animated.View>
+      <DragGhost scope={scope} />
     </View>
   );
+}
+
+/** A sidebar row; on the machine the phone is on, hold and drag it up or down its section to reorder it. */
+function SidebarSession({ reorder, ...props }: Parameters<typeof SideRow>[0] & { reorder?: Reorder }) {
+  const row = <SideRow {...props} />;
+  return <DragToGroup name={props.row.session.name} enabled={reorder !== undefined} reorder={reorder} lifted={row}>{row}</DragToGroup>;
 }
 
 /**
