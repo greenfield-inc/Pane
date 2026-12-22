@@ -23,7 +23,7 @@ describe('sessionChoices', () => {
 
   it('says what each choice runs', () => {
     const choices = sessionChoices({ agents: ['claude', 'codex', 'cursor'], profiles: PROFILES });
-    expect(choices.find(choice => choice.label === 'Claude')?.detail).toBe('Opus 5.5 · nothing added');
+    expect(choices.find(choice => choice.label === 'Claude')?.detail).toBe('Opus 5.6 · nothing added');
     expect(choices.find(choice => choice.label === 'Greenfield seo')?.detail).toBe('greenfield/seo · Codex');
     expect(choices.find(choice => choice.label === 'Cursor')?.detail).toBe('Starts directly · no profiles or Agent Farm');
   });
