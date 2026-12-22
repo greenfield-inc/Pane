@@ -399,9 +399,12 @@ startup; no transcript or workspace files are deleted by this migration.
 
 Sessions use the same built-in launch presets and saved custom commands as
 ordinary project/worktree panels, including custom arguments. The application
-default seeds new Sessions. Creating a Session remembers its launch command and
-arguments for the next creation; cancelling, or a create Pane refuses, leaves that default unchanged.
-Selecting the agent default clears the remembered custom command. Each Session saves its own launch configuration
+default (**Settings › AI Agents › Session defaults**) seeds new Sessions, and
+only Settings changes it: a launch command or resume template edited while
+creating a Session is that Session's alone. The default is one command, not one
+per agent, so creation offers it only to the agent whose executable it runs; any
+other agent starts with its own default command. A wrapper such as `agent-farm`
+names no agent and is offered to every agent that accepts wrappers (OpenCode does not). Each Session saves its own launch configuration
 and behavior. Changing defaults does not overwrite existing Sessions.
 Launch changes take effect on the next explicit restart.
 Use **Edit behavior…** during creation or in Session settings to open the
