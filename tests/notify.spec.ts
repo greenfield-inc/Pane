@@ -175,7 +175,7 @@ test.describe('Approvals in the main window', () => {
     await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="approval-column"]')))).toBe(true);
   });
 
-  test("an Autopilot answer is overridden with a pick and Send, and its notes don't hide Send behind Details", async ({ page }) => {
+  test("an answer Autopilot gave before it was removed is overridden with a pick and Send, and its notes don't hide Send behind Details", async ({ page }) => {
     const fixture = notifyFixture();
     const [options] = fixture.items;
     await boot(page, {

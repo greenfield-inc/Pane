@@ -10,8 +10,6 @@ import { ScreenFocus } from '@/daemon';
 import { feedsAnswered, recentlyOpened } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, openWaitingRow } from '@/features/allMachines/AllMachinesRows';
 import { useTodosRead } from '@/features/approvals/useSessionTodoScope';
-import { autopilotEntries } from '@/features/autopilot/autopilot';
-import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useFocusList } from '@/features/controller/useFocusList';
@@ -51,6 +49,7 @@ import { useBoard } from './useBoard';
 import { useHomeFeeds } from './useHomeData';
 import { useHomePlace } from './useHomePlace';
 import { useOpenedOnPhone } from './useOpenedOnPhone';
+import { useReorderRows } from './useReorderRows';
 
 /**
  * Home: every Session, newest first, on the machines its menu picks (all of them, or the one the
@@ -98,6 +97,7 @@ export function HomeScreen() {
   const chosenGroup = useChosenGroup();
   const group = chosenGroup?.id ?? null;
   const assignGroup = useAssignGroup();
+  const reorderOf = useReorderRows('home');
   const { wake } = useSnooze();
   const [snoozedOpen, setSnoozedOpen] = useState(true);
   const rows = listedRows(filterSessions(sessions, filter, query), group);
@@ -171,14 +171,11 @@ export function HomeScreen() {
   const place = `${all ? 'all' : currentKey}:${filter}`;
   const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused, steppedBack });
 
-  // The rail's counts, Autopilot and recent rows are read only while it shows.
-  const autopilot = useAutopilot();
-  const otherAutopilots = useOtherAutopilots(all ? home.saved.flatMap(machine => (machine.profile && !machine.current ? [machine.profile] : [])) : [], all && rail);
+  // The rail's counts and recent rows are read only while it shows.
   const openedOnPhone = useOpenedOnPhone(state => state.opened);
   if (rail) {
     const answered = feedsAnswered(feeds);
     const tally = railCounts(board, held, sessions);
-    const firstAutopilot = autopilotEntries([{ key: currentKey, snapshot: autopilot.data }, ...otherAutopilots], currentKey)[0];
     return (
       <HomeRail
         counts={answered.lists ? { ...tally, needs: answered.approvals ? tally.needs : undefined } : undefined}
@@ -199,9 +196,6 @@ export function HomeScreen() {
           setCollapsed(false);
         }}
         onSearch={() => setCollapsed(false, { search: true })}
-        onAutopilot={firstAutopilot ? () => (firstAutopilot.here
-          ? open({ pathname: '/autopilot', params: {} })
-          : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined}
         canCreate={canCreate}
       />
     );
@@ -314,6 +308,7 @@ export function HomeScreen() {
                       snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
                     } : undefined}
                     onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
+                    reorder={onCurrent ? reorderOf(rows, row) : undefined}
                   />
                 </OpenMark>
               );
@@ -323,7 +318,7 @@ export function HomeScreen() {
       </SkeletonSwap>
       {folded ? null : <HomeBottomBar query={query} onQuery={setQuery} waiting={waiting} canCreate={canCreate && !strip} searchable={sessions.length > 0 || loading} />}
       </View>
-      <DragGhost />
+      <DragGhost scope="home" />
       <ControlStrip group={[
         folded && (sessions.length > 0 || loading) ? <StripButton key="search" testID="home-search" ios="magnifyingglass" android="search" label="Search Sessions" onPress={() => { setSearchOpen(true); useWideLayout.getState().requestSearch(); }} /> : null,
         canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session', groupId: chosenGroup?.id } })} /> : null,

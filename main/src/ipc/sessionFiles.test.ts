@@ -18,7 +18,7 @@ import { TodoStore } from '../services/todos/todoStore';
 import { FakeHost } from '../services/todos/todoTestHost';
 import { createFilePreviews } from '../services/filePreviews/filePreviews';
 import { PathResolver } from '../utils/pathResolver';
-import { registerReadDoc } from './autopilot';
+import { registerReadDoc } from './linkedFiles';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 
 const SESSION = 'sA';
@@ -80,7 +80,7 @@ describe('orchestration-sessions:files', () => {
     // SAFETY: The handlers only call ipcMain.handle, and the files channel reads only the services above.
     registerOrchestrationSessionHandlers({ handle: () => undefined } as IpcMain, services as never, registry);
     // SAFETY: the read asks the queue only for its items.
-    registerReadDoc(registry, { manager: { snapshot: () => ({ stack: { entries: [] }, run: null }) as never }, queue: queue as never, attachedFiles: () => todos.attachedFiles(), scopes: { paneWorktree: () => undefined }, previews: createFilePreviews({ draw }) });
+    registerReadDoc(registry, { queue: queue as never, attachedFiles: () => todos.attachedFiles(), scopes: { paneWorktree: () => undefined }, previews: createFilePreviews({ draw }) });
   });
 
   afterEach(() => {
@@ -231,21 +231,6 @@ describe('orchestration-sessions:files', () => {
     // The worker's own update is still the worker's.
     void queue.update({ panelId: 'worker-tab' }, 'in-1', { asked: '', whatChanged: 'and one', links: [...links, { label: 'again', path: again }] });
     expect((await added()).sort()[0]).toEqual(['again', 'planner', true]);
-    queue.dispose();
-  });
-
-  it('keeps the date and the name of a worker\'s link through Autopilot\'s rewrite of its card', async () => {
-    const own = write(worktree, 'own.html');
-    const added = write(worktree, 'added.html');
-    const hourAgo = Date.now() - 60 * 60_000;
-    const queue = realQueue();
-    queue.addWorkerQuestion({ id: 'in-3', question: 'Q-3: go?', source: { name: 'planner', agent: 'Claude', paneId: 'worker', panelId: 'worker-tab', session: ship }, at: hourAgo, links: [{ label: 'own', path: own }] });
-    const before = Date.now();
-    queue.agentAct({ type: 'agent-rewrite', id: 'in-3', question: { ui: 'ask', title: 'Q-3: Ship it?', links: [{ label: 'own', path: own }, { label: 'added', path: added }] } });
-    const files = await list();
-    expect(files.map(file => [file.label, file.addedBy])).toEqual([['added', 'Autopilot'], ['own', 'planner']]);
-    expect(files[0].addedAt).toBeGreaterThanOrEqual(before);
-    expect(files[1].addedAt).toBe(hourAgo);
     queue.dispose();
   });
 

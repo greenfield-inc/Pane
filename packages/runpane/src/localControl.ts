@@ -1009,8 +1009,6 @@ interface PanelInputRequest {
   agentOnly?: boolean;
   /** panels submit `--await-reply`: Pane holds the reply for this call from before the message is typed. */
   awaitReply?: boolean;
-  /** panels submit `--for-person`: the person's own words, passed on; no reply line. */
-  personWords?: boolean;
 }
 
 interface PanelInputResult {
@@ -1181,12 +1179,7 @@ type WorkspaceEntryKind =
   | 'pr.comment'
   | 'pr.stopped'
   | 'github.unavailable'
-  | 'github.recovered'
-  | 'item.created'
-  | 'item.answered'
-  | 'session.created'
-  | 'session.archived'
-  | 'orchestrator.turn_ended';
+  | 'github.recovered';
 
 interface WorkspacePanelSummary {
   panelId: string;
@@ -1234,7 +1227,6 @@ interface WorkspaceEntry {
   lastOutputSource?: 'transcript' | 'screen';
   expectedSince?: string;
   screenLines?: string[];
-  itemId?: string;
   /** A remote Session member's entry: the saved machine it came from, and its epoch and generation there. */
   machine?: { id: string; label: string; epoch: string; gen: number };
 }
@@ -2329,11 +2321,6 @@ const workspaceEntryKindSchema = boundary.enumeration(
   'github.recovered',
   'agent.report',
   'agent.report.missing',
-  'item.created',
-  'item.answered',
-  'session.created',
-  'session.archived',
-  'orchestrator.turn_ended',
 );
 const agentStateSchema = boundary.enumeration('blocked', 'working', 'idle', 'unknown');
 const workspacePanelSummarySchema: BoundarySchema<WorkspacePanelSummary> = boundary.object({
@@ -2381,7 +2368,6 @@ const workspaceEntrySchema: BoundarySchema<WorkspaceEntry> = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   expectedSince: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
-  itemId: boundary.optional(boundary.string),
   machine: boundary.optional(boundary.object({ id: boundary.string, label: boundary.string, epoch: boundary.string, gen: boundary.number })),
 });
 export const workspaceStateResultSchema: BoundarySchema<WorkspaceStateResult> = boundary.object({
@@ -4500,7 +4486,6 @@ export function buildPanelInputRequest(parsed: ParsedArgs, command: 'input' | 's
     interrupt: parsed.interrupt || undefined,
     source: parsed.source === 'user' || parsed.source === 'agent' ? parsed.source : undefined,
     expectReport: command === 'submit' ? parsed.expectReport : undefined,
-    personWords: command === 'submit' && parsed.forPerson ? true : undefined,
   };
 }
 
@@ -5174,11 +5159,6 @@ function workspaceLabel(kind: WorkspaceEntryKind): string {
     'github.recovered': 'GITHUB.RECOVERED',
     'agent.report': 'REPORT',
     'agent.report.missing': 'MISSING REPORT',
-    'item.created': 'ITEM',
-    'item.answered': 'ANSWERED',
-    'session.created': 'SESSION NEW',
-    'session.archived': 'SESSION ARCHIVED',
-    'orchestrator.turn_ended': 'TURN ENDED',
   } satisfies Record<WorkspaceEntryKind, string>;
   return labels[kind];
 }

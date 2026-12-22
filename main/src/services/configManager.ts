@@ -23,7 +23,7 @@ import { PaneError } from '../../../shared/paneError';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
-import { restampCardsOn, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { restampCardsOn, restampExperimentalSwitches, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
 import {
   boundary,
   decodeBoundary,
@@ -205,7 +205,6 @@ export class ConfigManager extends EventEmitter {
       defaultOrchestratorAgent: DEFAULT_PANE_CHAT_AGENT,
       // A fresh install opens agents as chat tabs (D-329).
       chatTabsEnabled: true,
-      autopilotEnabled: false,
       notesEnabled: false,
       sessionGroupsEnabled: false,
       remoteScreenEnabled: false,
@@ -768,6 +767,9 @@ export class ConfigManager extends EventEmitter {
     }
     if (!('machineHealthNotificationsChangedAt' in rawUpdates)) {
       next.machineHealthNotificationsChangedAt = restampHealthNotifications(current, next) ?? next.machineHealthNotificationsChangedAt;
+    }
+    if (!('experimentalSwitchesChangedAt' in rawUpdates)) {
+      next.experimentalSwitchesChangedAt = restampExperimentalSwitches(current, next) ?? next.experimentalSwitchesChangedAt;
     }
     this.validateAppearanceUpdate(updates);
     if (!this.applyKeyboardShortcutOverrides(next.keyboardShortcutOverrides, next)) {

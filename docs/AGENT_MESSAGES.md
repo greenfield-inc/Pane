@@ -8,8 +8,8 @@ message an id, `M-n`, and ends it with a reply line. The receiver answers with
 
 ## What counts as an agent's message
 
-`runpane panels submit` (which `agents send`, Session-to-Session messages and
-Autopilot's `[From Autopilot]` lines all go through) records a message when all
+`runpane panels submit` (which `agents send` and Session-to-Session messages
+go through) records a message when all
 of these hold:
 
 - the request comes from a Pane tab: the CLI or MCP server sends the caller's
@@ -19,13 +19,7 @@ of these hold:
   Someone typing `runpane panels submit` in a plain shell tab is the person;
 - it isn't `--source user`, and it isn't a tab writing to itself;
 - it isn't one of Pane's own lines. Owed answers and replies set
-  `fromPane` on the submit and go as typed;
-- it isn't the person's own words passed on by an agent. Autopilot relays the
-  person's question or instruction with `--for-person` (request field
-  `personWords`), and any text that starts with
-  `[From the person, via Autopilot]` counts the same, so the receiver answers
-  in its chat, where Autopilot reads it. Autopilot's own lines
-  (`[From Autopilot] …`) do get a reply line.
+  `fromPane` on the submit and go as typed.
 
 A replayed submit, one with the same `operationId` and the same request
 (text, `--as-file-pointer` and attachments) sent after a lost response, gets

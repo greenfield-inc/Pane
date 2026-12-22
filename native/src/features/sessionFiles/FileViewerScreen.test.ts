@@ -85,13 +85,13 @@ it('says an unread file needs the computer while it is away, under a dark strip'
   }
   // One already read stays.
   phone.doc = { kind: 'text', text: 'hi' };
-  expect(textOf(byId(viewer(file()), 'autopilot-doc-text'))).toBe('hi');
+  expect(textOf(byId(viewer(file()), 'linked-doc-text'))).toBe('hi');
 });
 
 it('shows no folder, Share or Ask for a file that is gone', () => {
   phone.doc = { kind: 'missing', path: file().path, message: `There is no file at ${file().path} any more.` };
   const drawn = viewer(file());
-  expect(textOf(byId(drawn, 'autopilot-doc-missing'))).toContain('There is no file at plan.html any more.');
+  expect(textOf(byId(drawn, 'linked-doc-missing'))).toContain('There is no file at plan.html any more.');
   expect(byId(drawn, 'viewer-share')).toBeUndefined();
   expect(byId(drawn, 'viewer-ask')).toBeUndefined();
   expect(byId(drawn, 'viewer-full')).toBeDefined();

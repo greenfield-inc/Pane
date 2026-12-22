@@ -1297,59 +1297,6 @@
       "--json"
     ],
     [
-      "autopilot",
-      "status",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "waiting"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--item",
-      "n-1",
-      "--note",
-      "Needs a go",
-      "--next",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--file",
-      "/tmp/plan.html",
-      "--title",
-      "Plan",
-      "--tab",
-      "https://localhost:5173",
-      "--tab=/tmp/notes.md"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--session",
-      "Release"
-    ],
-    [
-      "watch",
-      "--as",
-      "autopilot",
-      "--kinds",
-      "item.created,item.answered,session.created,session.archived,orchestrator.turn_ended",
-      "--until-event",
-      "--json"
-    ],
-    [
       "inbox",
       "ack",
       "in-1a2b3c4d",
@@ -1365,73 +1312,6 @@
       "ask",
       "--title",
       "Q-39: Run it?"
-    ],
-    [
-      "notify",
-      "--ui",
-      "ask",
-      "--title",
-      "Which?",
-      "--about-session=Release",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--choice",
-      "Yes",
-      "--note",
-      "Go",
-      "--because",
-      "D-22",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--approve",
-      "--because=The person said so"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--deny",
-      "--because",
-      "D-23"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--text",
-      "main",
-      "--because",
-      "D-24"
-    ],
-    [
-      "autopilot",
-      "close",
-      "n-1",
-      "--reason",
-      "The PR merged",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "rewrite",
-      "n-1",
-      "--ui",
-      "options",
-      "--title",
-      "Q-3: Which?",
-      "--context",
-      "Why",
-      "--choices=[{\"label\":\"A\"}]",
-      "--links=[{\"label\":\"Notes\",\"url\":\"https://example.com\"}]",
-      "--json"
     ],
     [
       "notify",

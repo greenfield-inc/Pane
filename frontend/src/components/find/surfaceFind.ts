@@ -55,7 +55,7 @@ const readyWebviews = new WeakSet<Element>();
 export function guestId(webview: Element | null): number | null {
   if (!webview || !readyWebviews.has(webview)) return null;
   try {
-    // SAFETY: elements marked data-find-webview are Electron <webview> tags (AutopilotWebPage).
+    // SAFETY: elements marked data-find-webview are Electron <webview> tags (WebPage).
     return (webview as Electron.WebviewTag).getWebContentsId();
   } catch {
     return null;
@@ -71,7 +71,7 @@ function createSurfaceFindAdapter(findId: string, getRoot: () => HTMLElement | n
   const frame = createPageTextAdapter(findId, () => frameBody(getRoot()));
   const webviewOf = () => {
     const root = getRoot();
-    // Elements marked data-find-webview are Electron <webview> tags (AutopilotWebPage).
+    // Elements marked data-find-webview are Electron <webview> tags (WebPage).
     return root ? shown<Electron.WebviewTag>(root, FIND_WEBVIEW_ATTRIBUTE) : null;
   };
   const web = createBrowserFindAdapter({

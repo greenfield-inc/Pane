@@ -286,8 +286,7 @@ export function receiptLines(item: NotifyItem): string[] {
 /** What to open from an item's connected row. Null: there's nothing on the phone to open. */
 export type ConnectedTarget =
   | { kind: 'session'; sessionId: string }
-  | { kind: 'pane'; paneId: string }
-  | { kind: 'autopilot' };
+  | { kind: 'pane'; paneId: string };
 
 export interface ConnectedLink {
   kind: 'session' | 'pane' | 'autopilot' | 'machine';
@@ -297,7 +296,7 @@ export interface ConnectedLink {
 
 /**
  * What an opened item is connected to (D-168, J32): its Session, its Pane outside a Session,
- * Autopilot, or just the machine. `machine` is the phone's saved name for the item's machine, also
+ * Autopilot (removed; its old items open nothing), or just the machine. `machine` is the phone's saved name for the item's machine, also
  * used instead of the name the host gave a machine-level item. An older machine sends no
  * `connected`, so it is read from the item's source.
  */
@@ -305,7 +304,7 @@ export function connectedLink(item: NotifyItem, machine: string): ConnectedLink 
   const connected = item.connected;
   const session = connected?.kind === 'session' ? connected : connected ? undefined : item.source.session;
   if (session) return { kind: 'session', text: `Session · ${session.name || 'Untitled'} · ${machine}`, target: { kind: 'session', sessionId: session.id } };
-  if (connected?.kind === 'autopilot' || (!connected && item.source.autopilot)) return { kind: 'autopilot', text: `Autopilot · ${machine}`, target: { kind: 'autopilot' } };
+  if (connected?.kind === 'autopilot' || (!connected && item.source.autopilot)) return { kind: 'autopilot', text: `Autopilot · ${machine}`, target: null };
   const pane = connected?.kind === 'pane' ? connected : !connected && item.source.paneId ? { id: item.source.paneId, name: item.source.name } : undefined;
   if (pane) return { kind: 'pane', text: `Pane · ${pane.name} · ${machine}`, target: { kind: 'pane', paneId: pane.id } };
   return { kind: 'machine', text: machine, target: null };

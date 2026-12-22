@@ -1394,20 +1394,12 @@ for (const scheme of ['light', 'dark'] as const) test(`the machine menu marks Al
   await page.screenshot({ path: testInfo.outputPath(`all-machines-menu-${scheme}.png`) });
 });
 
-// D-198: All machines has the same top list as one machine: Loops, Autopilot, then Approvals (D-117).
-const autopilotSnapshot: JsonObject = {
-  enabled: true, chatTabsEnabled: true, entitlement: { entitled: true }, run: null, panelId: null, ownerPaneId: null,
-  state: 'stopped', sentinel: false, stack: { entries: [], shownId: null }, walk: { sessions: [] },
-};
-for (const scheme of ['light', 'dark'] as const) test(`All machines shows the Autopilot row above Approvals, and it opens Autopilot (${scheme})`, async ({ page }, testInfo) => {
-  await openAllMachines(page, scheme, { extra: { autopilotSnapshot, notifySnapshot: notifyFixture() } });
+// D-770: Autopilot was removed, so All machines has no Autopilot row.
+for (const scheme of ['light', 'dark'] as const) test(`All machines has Approvals and no Autopilot row (${scheme})`, async ({ page }) => {
+  await openAllMachines(page, scheme, { extra: { notifySnapshot: notifyFixture() } });
   const sidebar = page.getByTestId('all-machines-sidebar');
-  await expect(sidebar.locator('[data-testid="autopilot-nav"] + [data-testid="approvals-nav"]')).toHaveCount(1);
-  await expect(sidebar.getByTestId('autopilot-nav-state')).toHaveText('Start');
-  await page.screenshot({ path: testInfo.outputPath(`all-machines-autopilot-row-${scheme}.png`) });
-  await sidebar.getByTestId('autopilot-nav').click();
-  await expect(sidebar.getByTestId('autopilot-nav')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('all-machines-sidebar')).toBeVisible();
+  await expect(sidebar.getByTestId('approvals-nav')).toBeVisible();
+  await expect(sidebar.getByTestId('autopilot-nav')).toHaveCount(0);
 });
 
 // P6, journey 10, D-41/D-42, D-122: in All machines a row shows its machine as a faint bar, with no mark taking its width.

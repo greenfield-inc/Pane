@@ -1,7 +1,7 @@
 /**
  * Did a terminal Session agent's turn end with a message the person can read? (T-117 D-1.) Only
  * such a turn makes its Session unread, whatever started it: the person, a worker report, a
- * `[From Pane …]`, watcher or Autopilot line. Chat tabs answer this themselves at the turn's end
+ * `[From Pane …]` or watcher line. Chat tabs answer this themselves at the turn's end
  * (ChatTranscript.endTurn); this probe is for terminal tabs.
  *
  * - Claude and Codex: the agent's own transcript, split into turns at its own prompt rows

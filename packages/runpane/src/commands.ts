@@ -204,18 +204,6 @@ export interface ParsedArgs {
   inboxIds?: string[];
   /** inbox ack `--decision`: the D-n to record on each item. */
   inboxDecision?: string;
-  /** autopilot stack push `--item`, or the `<id>` of autopilot answer, close and rewrite. */
-  item?: string;
-  /** autopilot answer: exactly one way of answering, checked when it runs. */
-  answerChoice?: string;
-  answerApprove?: boolean;
-  answerDeny?: boolean;
-  /** autopilot answer `--because`, autopilot close `--reason`: why, recorded on the item. */
-  because?: string;
-  /** autopilot stack push `--tab`, repeatable: extra tabs, each a file path or an http(s) URL. */
-  stackTabs?: string[];
-  /** autopilot stack push `--next`: right after the entry on screen, so it comes up next. */
-  stackNext?: boolean;
   lockTtlMs?: number;
   lockWaitMs?: number;
   note?: string;
@@ -254,8 +242,6 @@ export interface ParsedArgs {
   messageArgs?: string[];
   /** panels submit `--await-reply`: wait for the receiving agent's `runpane reply` and print it. */
   awaitReply?: boolean;
-  /** panels submit `--for-person`: the text is the person's own words this agent passes on (Autopilot's relay). */
-  forPerson?: boolean;
   /** todos create|update `--done-when`, repeatable; a JSON array of lines also works (the MCP tool's input). */
   doneWhen?: string[];
   /** todos create `--parent <T-n>`. */
@@ -352,15 +338,13 @@ const formatSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.artifactForm
 const channelSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.channels);
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/u;
-const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'todos', 'messages', 'secrets', 'autopilot', 'devices', 'browser']);
+const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'todos', 'messages', 'secrets', 'devices', 'browser']);
 const LOCK_DURATION_PATTERN = /^(\d+)(ms|s|m|h)?$/u;
 const LOCK_DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
 const MAX_LOCK_DURATION_MS = 86_400_000;
 
 const REMOTE_VALUE_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteValue.map((flag) => flag.name));
 const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolean.map((flag) => flag.name));
-/** Autopilot's commands that take a waiting item's id as their first word. */
-const AUTOPILOT_ITEM_COMMANDS = new Set(['autopilot answer', 'autopilot close', 'autopilot rewrite']);
 /** sessions send-later's and groups' value options, and where each is kept. */
 const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger'>([
   ['--at', 'at'], ['--why', 'why'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
@@ -374,7 +358,6 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--new-conversation', ['sessions switch-profile']],
   ['--expect-revision', ['sessions switch-profile']],
   ['--relays', ['notify']],
-  ['--about-session', ['notify']],
   ['--questions', ['notify', 'report', 'todos ask', 'todos comment']],
   ['--took', ['notify']],
   ['--took-as', ['notify']],
@@ -384,11 +367,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--asked', ['notify']],
   ['--what-changed', ['notify']],
   ['--decision', ['inbox ack']],
-  ['--choice', ['autopilot answer']],
-  ['--approve', ['autopilot answer']],
-  ['--deny', ['autopilot answer']],
-  ['--because', ['autopilot answer']],
-  ['--reason', ['secrets request', 'secrets lease', 'autopilot close', 'todos drop']],
+  ['--reason', ['secrets request', 'secrets lease', 'todos drop']],
   ['--id', ['secrets lease end']],
   ['--site', ['secrets set']],
   ['--platform', ['devices open', 'devices screenshot', 'devices act', 'devices run', 'devices close']],
@@ -409,7 +388,6 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--no-start', ['todos create']],
   ['--escalate', ['todos comment']],
   ['--await-reply', ['panels submit']],
-  ['--for-person', ['panels submit']],
   ['--no-attachments', ['todos review']],
   ['--person-said', ['todos done']],
   ['--until', ['todos snooze', 'sessions snooze']],
@@ -488,6 +466,7 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
 
   if (first === 'help') {
     args.shift();
+    if (args[0] === 'autopilot') throw autopilotRemovedError();
     return {
       command: 'help',
       helpTopic: args.join(' ') || undefined,
@@ -506,6 +485,7 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
     };
   }
 
+  if (first === 'autopilot') throw autopilotRemovedError();
   const workspaceMachine = takeWorkspaceMachine(args);
   const matched = matchCommand(args);
   if (!matched) {
@@ -594,8 +574,12 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
   if (parsed.command === 'inbox ack' && parsed.all && parsed.inboxIds?.length) {
     throw new Error('runpane inbox ack accepts either item ids or --all, not both.');
   }
-  if (parsed.command === 'autopilot stack push') validateStackPushArgs(parsed);
   return parsed;
+}
+
+/** `runpane autopilot …`: Autopilot was removed from Pane; its commands say so instead of "Unknown command". */
+function autopilotRemovedError(): RunpaneError {
+  return new RunpaneError('ERR_AUTOPILOT_REMOVED', 'Autopilot was removed from Pane, so runpane autopilot no longer exists. Nothing was run.', 'Answer approvals in Pane\'s Approvals, or ask a Session\'s orchestrator.');
 }
 
 function invalidAgentError(value: string): Error {
@@ -681,15 +665,12 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
   return args.splice(1, 1)[0];
 }
 
-/** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; Autopilot's answer, close and rewrite take one; link takes the link; profiles show and launch take the profile's name. */
-function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'item' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs'> {
+/** `--` (or else the first word after exec's options) takes the rest of the line for workspace and secrets exec; relay takes all of it; read and write take one path; inbox ack takes item ids; secrets lease takes secret names; link takes the link; profiles show and launch take the profile's name. */
+function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs'> {
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
   if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
   if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
   if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
-  if (AUTOPILOT_ITEM_COMMANDS.has(command)) {
-    return args[0] !== undefined && !args[0].startsWith('-') ? { item: args.shift() ?? '' } : {};
-  }
   if (command === 'inbox ack') {
     const ids: string[] = [];
     while (args[0] !== undefined && !args[0].startsWith('-')) ids.push(args.shift() ?? '');
@@ -830,13 +811,6 @@ export function missingConversationError(): RunpaneError {
   );
 }
 
-function validateStackPushArgs(parsed: ParsedArgs): void {
-  const given = [parsed.item, parsed.file, parsed.url, parsed.sessionId].filter(value => value !== undefined).length;
-  if (given !== 1) {
-    throw new Error('runpane autopilot stack push needs exactly one of --item <id>, --file <path>, --url <url>, or --session <id|name>.');
-  }
-}
-
 function validatePanesArchiveArgs(parsed: ParsedArgs): void {
   if (parsed.paneId && parsed.sessionId) {
     throw new Error('runpane panes archive accepts either --pane or --session, not both.');
@@ -924,13 +898,6 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       index += 1;
       if (index >= args.length || (!literalValues.has(index) && /^--[a-z]/.test(args[index]))) throw new Error(`${arg} requires a value.`);
       setBrowserFlag(request, arg, args[index]);
-      continue;
-    }
-    // `--tab` places a new panel elsewhere; on `autopilot stack push` it takes a file or URL.
-    if (parsed.command === 'autopilot stack push' && (arg === '--tab' || arg.startsWith('--tab='))) {
-      const value = arg === '--tab' ? readValue(args, ++index, arg, literalValues) : arg.slice('--tab='.length);
-      if (!value.trim()) throw new Error('--tab requires a value.');
-      (parsed.stackTabs ??= []).push(value);
       continue;
     }
     // `lock acquire --wait <ms>` takes a value; on these commands `--wait` is a switch.
@@ -1222,10 +1189,6 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     parsed.awaitReply = true;
     return;
   }
-  if (flag === '--for-person') {
-    parsed.forPerson = true;
-    return;
-  }
   if (flag === '--escalate') {
     parsed.escalate = true;
     return;
@@ -1236,19 +1199,6 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
   }
   if (flag === '--instructions') {
     (parsed.groupFlags ??= {}).instructions = true;
-    return;
-  }
-  if (flag === '--next') {
-    if (parsed.command !== 'autopilot stack push') throw new Error('--next is only valid with runpane autopilot stack push.');
-    parsed.stackNext = true;
-    return;
-  }
-  if (flag === '--approve') {
-    parsed.answerApprove = true;
-    return;
-  }
-  if (flag === '--deny') {
-    parsed.answerDeny = true;
     return;
   }
 
@@ -1816,10 +1766,6 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.notifyRelays = value;
     return;
   }
-  if (flag === '--about-session') {
-    parsed.notifyAboutSession = value;
-    return;
-  }
   if (flag === '--questions') {
     parsed.notifyQuestions = value;
     return;
@@ -1852,20 +1798,8 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.inboxDecision = value;
     return;
   }
-  if (flag === '--choice') {
-    parsed.answerChoice = value;
-    return;
-  }
-  if (flag === '--because') {
-    parsed.because = value;
-    return;
-  }
   if (flag === '--cron') {
     parsed.cron = value;
-    return;
-  }
-  if (flag === '--item') {
-    parsed.item = value;
     return;
   }
 
@@ -1992,7 +1926,7 @@ function readValue(args: string[], index: number, flag: string, literalValues: S
   const clearable = REPO_SETTING_FLAGS.includes(flag);
   if (clearable && value === '') return value;
   const freeText = (clearable && !/^--[a-z][a-z-]*$/.test(value ?? ''))
-    || ['--text', '--content', '--prompt', '--initial-input', '--title', '--name', '--name-contains', '--because', '--reason', '--choice', '--asked', '--what-changed', '--done-when', '--no-attachments', '--person-said'].includes(flag);
+    || ['--text', '--content', '--prompt', '--initial-input', '--title', '--name', '--name-contains', '--reason', '--asked', '--what-changed', '--done-when', '--no-attachments', '--person-said'].includes(flag);
   if (!value || (!freeText && value.startsWith('-') && value !== '-')) {
     throw new Error(`${flag} requires a value.`);
   }

@@ -7,7 +7,6 @@ export type OuterPanelSurface =
   | 'rightTerminal'
   | 'bottomDetail'
   | 'approvalsList'
-  | 'autopilotChat'
   | 'todoDetails'
   | 'todoSplit';
 
@@ -123,18 +122,6 @@ export const OUTER_PANEL_CONFIGS = {
     legacyDefault: 400,
     defaultPx: () => 400,
     bounds: splitBounds(260, 360, 1200),
-  },
-  // Autopilot: its chat on the left, the stack on the right taking the rest.
-  autopilotChat: {
-    axis: 'width',
-    edge: 'start',
-    storageKey: 'pane-autopilot-chat-width:v2',
-    legacyKey: 'pane-autopilot-chat-width',
-    legacyMin: 380,
-    legacyMax: 1600,
-    legacyDefault: 560,
-    defaultPx: (width) => clamp(Math.round(width * 0.44), 380, 720),
-    bounds: splitBounds(380, 300, 1600),
   },
   // A to-do's details sidebar, on the right edge; closed by default, its width remembered.
   todoDetails: {

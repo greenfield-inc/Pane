@@ -260,7 +260,7 @@ test('another machine\'s approval: its pages run walled off, and every image ope
 
       // The linked image file opens the viewer too.
       await B.page.getByRole('tab', { name: /^Shot/ }).click();
-      await B.page.getByTestId('autopilot-image-doc').getByRole('button').click();
+      await B.page.getByTestId('linked-image-doc').getByRole('button').click();
       await expect(B.page.getByTestId('approval-image-caption')).toHaveText('Shot · Shot');
       await B.page.keyboard.press('Escape');
     } finally {

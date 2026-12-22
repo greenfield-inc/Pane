@@ -98,10 +98,8 @@ describe('chat-tab:files', () => {
     expect(await files('state')).toEqual([]);
   });
 
-  it('refuses Autopilot\'s tab and lists nothing for a Pane with no project', async () => {
+  it('lists nothing for a Pane with no project', async () => {
     tab.sessionId = 'unknown';
     expect(await files('')).toEqual([]);
-    tab.state.autopilotRunId = 'run-1';
-    await expect(registry.invoke('chat-tab:files', ['chat-1', ''])).rejects.toThrow('Autopilot\'s chat does not list files.');
   });
 });

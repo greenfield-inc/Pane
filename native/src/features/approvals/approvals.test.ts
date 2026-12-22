@@ -335,9 +335,9 @@ describe('what an opened item is connected to (J32)', () => {
     expect(connectedLink(inPane, 'Mac mini')).toEqual({ kind: 'pane', text: 'Pane · api-fix · Mac mini', target: { kind: 'pane', paneId: 'p1' } });
   });
 
-  it('shows Autopilot for its own item about no Session, and the Session for one about a Session', () => {
+  it('names Autopilot on its old item about no Session, which opens nothing now, and the Session for one about a Session (D-770)', () => {
     const own = item('a', 1, { source: { ...source, autopilot: true }, connected: { kind: 'autopilot', id: 'autopilot', name: 'Autopilot' } });
-    expect(connectedLink(own, 'Mac mini')).toEqual({ kind: 'autopilot', text: 'Autopilot · Mac mini', target: { kind: 'autopilot' } });
+    expect(connectedLink(own, 'Mac mini')).toEqual({ kind: 'autopilot', text: 'Autopilot · Mac mini', target: null });
     const about = item('b', 1, { source: { ...source, autopilot: true }, connected: { kind: 'session', id: 's2', name: 'Infra', paneId: 'ws2' } });
     expect(connectedLink(about, 'Mac mini').target).toEqual({ kind: 'session', sessionId: 's2' });
   });

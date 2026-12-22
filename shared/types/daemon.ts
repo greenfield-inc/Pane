@@ -10,7 +10,7 @@ export type {
 /**
  * The Pane and tab whose agent sent a request, as runpane reads them from its environment
  * (PANE_SESSION_ID, PANE_PANEL_ID). Absent for Pane's own UI. Used to refuse what an agent
- * may not do, such as Autopilot answering an approval (D-66); never to grant anything.
+ * may not do, such as closing another tab's approval; never to grant anything.
  */
 export interface PaneDaemonCaller {
   paneId?: string;
@@ -104,6 +104,7 @@ const daemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
 export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'agent-messages:',
   'agent-usage:',
+  // Only `autopilot:read-doc` and `autopilot:doc-preview` are left: linked files, named for older phones and machines.
   'autopilot:',
   'folders:',
   'logs:',
@@ -155,6 +156,8 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'credentials:shared:apply',
   'notify:switch:get',
   'notify:switch:apply',
+  'experimental:switches:get',
+  'experimental:switches:apply',
   // A desktop pushes, ends and lists secret leases on the machines it saved.
   'secrets:lease:push',
   'secrets:lease:end',

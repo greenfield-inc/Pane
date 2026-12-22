@@ -298,8 +298,6 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   whatChanged?: string;
   /** A Session orchestrator improves this waiting item (a worker's question) instead of posting a second card. */
   relays?: string;
-  /** Autopilot's own item: the Session it is about (an id or name). Absent: it links to Autopilot's chat. */
-  aboutSession?: string;
   /** Return `waiting` after this long, for clients whose tool calls time out (Cursor's CLI). */
   returnAfterMs?: number;
   /** To-dos (D-408): `--todo T-n`, as typed; Pane resolves it to `todo` on the question. */
@@ -717,16 +715,7 @@ export type NotifyRemoteCommand =
   /** The person corrects an answer already sent. */
   | { type: 'override'; id: string; answer: NotifyAnswer }
   /** The person fixes how a reply was taken. A machine too old for it refuses it. */
-  | NotifyFixCommand
-  /** Autopilot on any machine acts on this machine's item, recorded as "by Autopilot" here. */
-  | NotifyAgentAction;
-
-/** What Autopilot does to an item, applied by the machine that holds it (D-165). */
-export type NotifyAgentAction =
-  | { type: 'agent-answer'; id: string; answer: NotifyAnswer; because: string; machine?: string }
-  | { type: 'agent-close'; id: string; reason: string; machine?: string }
-  /** `newId` names the rewrite, so the machine asking knows it without a reply. */
-  | { type: 'agent-rewrite'; id: string; question: NotifyQuestion; reason?: string; machine?: string; newId?: string };
+  | NotifyFixCommand;
 
 export interface NotifyRemoteOpenLink {
   type: 'open-link';

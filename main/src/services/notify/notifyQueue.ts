@@ -2,7 +2,6 @@ import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import type {
   NotifyActor,
-  NotifyAgentAction,
   NotifyAnswer,
   NotifyAnswerCommand,
   NotifyCardsOnStatus,
@@ -33,11 +32,11 @@ import type { MachineState } from '../../../../shared/types/machineConnections';
 import type { AppConfig } from '../../types/config';
 import { PaneError } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
-import { leadingQn } from '../../../../shared/autopilotDecision';
+import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine } from '../../../../shared/notifyTabLines';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
-import { datedLinks, withOrigins } from './linkOrigin';
+import { withOrigins } from './linkOrigin';
 import { APPROVAL_RETENTION_MS, connectedOf, originOf, type ApprovalStore } from '../approvals/approvalStore';
 
 /** Pane holds an answer this long so Undo can take it back. */
@@ -82,7 +81,7 @@ function forSecret(result: NotifyResult): NotifyResult {
 }
 
 const ASKER_STOPPED = 'the asker stopped waiting';
-/** Why an item's asker is gone when only its tab closed: a relaying orchestrator or Autopilot can still read for it. */
+/** Why an item's asker is gone when only its tab closed: a relaying orchestrator can still read for it. */
 export const ASKING_TAB_CLOSED = 'the asking tab was closed';
 /** `askerGone` reasons that mean the asking tab itself is gone; any other is shown as it is. */
 const TAB_GONE_REASONS = new Set([ASKING_TAB_CLOSED, 'Pane archived', 'Pane deleted']);
@@ -155,11 +154,6 @@ export interface MoveStayed {
 export interface MoveTaken {
   carried: NotifyItem[];
   stayed: MoveStayed[];
-}
-
-/** Which item Autopilot's action left in place: for a rewrite, the new one. */
-export interface NotifyAgentActed {
-  id: string;
 }
 
 /** A worker's blocked question, as the inbox reports it. */
@@ -240,8 +234,6 @@ export interface NotifyQueueEnvironment {
   askerClosing?: (item: NotifyItem) => boolean;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
   tabAlive?: (panelId: string) => boolean;
-  /** Autopilot's chat tab, while Autopilot is on; it reads replies no one else can (D-258). */
-  autopilotReader?: () => { panelId: string } | undefined;
 }
 
 /**
@@ -513,7 +505,7 @@ export class NotifyQueue extends EventEmitter {
       // An older screen's "It was my answer" / "It was a question": nothing to fix any more.
       case 'fix-reply': break;
       case 'undo': this.undo(command.id); break;
-      case 'close': this.closeBy(command.id, 'you', command.reason ?? ''); break;
+      case 'close': this.closeBy(command.id, command.reason ?? ''); break;
       case 'reopen': this.reopenClosed(command.id); break;
       case 'override': this.override(command.id, command.answer, 'you'); break;
       case 'dismiss': this.hide(command.id); break;
@@ -564,22 +556,15 @@ export class NotifyQueue extends EventEmitter {
     if (!entry) {
       throw new PaneError('ERR_NOTIFY_GONE', `That question is no longer on ${this.machine()}: it finished earlier. Nothing was sent.`, 'Nothing to do: the agent is no longer waiting on it.');
     }
-    // Only the person's own machines pass on Autopilot's calls; a teammate would be recorded as Autopilot (F-8).
-    if (teammate && command.type.startsWith('agent-')) {
-      throw new PaneError('ERR_NOTIFY_NOT_AUTOPILOT', `${teammate} can't act as Autopilot on ${this.machine()}. Nothing was changed.`, 'Answer or close it as yourself instead.');
-    }
     if (teammate && (entry.item.ui === 'secret' || entry.item.lease) && command.type !== 'dismiss' && command.type !== 'skip' && command.type !== 'remind') {
       const card = entry.item.lease ? 'a lease card' : 'a secret card';
       throw teammateSecretRefusal(teammate, command.type === 'answer' ? `answer ${card}` : `${command.type} ${card}`);
     }
     switch (command.type) {
-      case 'close': this.closeBy(command.id, 'you', command.reason ?? '', device); return;
+      case 'close': this.closeBy(command.id, command.reason ?? '', device); return;
       case 'reopen': this.reopenClosed(command.id, device); return;
       case 'override': this.override(command.id, command.answer, 'you'); return;
       case 'fix-reply': return;
-      case 'agent-answer':
-      case 'agent-close':
-      case 'agent-rewrite': this.agentAct(command); return;
       default:
     }
     const needs = command.type === 'answer' ? 'waiting' : command.type === 'undo' ? 'sent' : 'queued';
@@ -685,45 +670,6 @@ export class NotifyQueue extends EventEmitter {
     this.save(entry);
     this.changed();
     return true;
-  }
-
-  /**
-   * Autopilot acts on this machine's item (D-149, D-150, D-152), recorded on it and delivered at
-   * once. Permission prompts stay the person's: they grant an agent power.
-   */
-  agentAct(action: NotifyAgentAction): NotifyAgentActed {
-    this.refuseWhileTodosOff(action.id);
-    const entry = this.entries.get(action.id);
-    if (!entry) throw new PaneError('ERR_NOTIFY_GONE', `That item is no longer on ${this.machine()}. Nothing was changed.`, 'List what waits again with runpane autopilot waiting --json.');
-    if (entry.item.agentPrompt) {
-      throw new PaneError('AUTOPILOT_CANNOT_ANSWER', `Autopilot can't answer or close the permission prompt "${entry.item.title}": permission prompts grant an agent power, so they stay the person's (D-149). Nothing was changed; it still waits.`, 'Point the person to the buttons on its card.');
-    }
-    if (entry.item.lease && action.type !== 'agent-close') {
-      // Only the person grants access to their 1Password, on their computer (D-130).
-      throw new PaneError('AUTOPILOT_CANNOT_ANSWER', `Autopilot can't answer or rewrite the lease card "${entry.item.title}": only the person starts a lease, on their computer. Nothing was changed; it still waits.`, 'Point the person to the card.');
-    }
-    if (entry.item.ui === 'secret' && action.type !== 'agent-close') {
-      // A secret's value goes only to the secret store, from the person (#1014); Autopilot has none to give.
-      throw new PaneError('AUTOPILOT_CANNOT_ANSWER', `Autopilot can't answer or rewrite the secret card "${entry.item.title}": only the person types a secret, into its masked field. Nothing was changed; it still waits.`, 'Point the person to the card.');
-    }
-    if (action.type === 'agent-close' && entry.item.closed?.reason === ASKER_STOPPED && entry.item.closed.by === 'pane') {
-      // The asker left moments before: nobody is left to tell, and the record names Autopilot's decision on every device (D-181).
-      entry.item.closed = { by: 'autopilot', reason: action.reason, at: Date.now() };
-      entry.item.answeredOn = action.machine;
-      this.save(entry);
-      this.changed();
-      return { id: action.id };
-    }
-    if (entry.item.state !== 'waiting') throw this.alreadyEnded(entry.item);
-    if (action.type === 'agent-answer') {
-      this.answerAtOnce(entry, action.answer, { by: 'autopilot', because: action.because }, action.machine);
-      return { id: action.id };
-    }
-    if (action.type === 'agent-close') {
-      this.closeBy(action.id, 'autopilot', action.reason, action.machine);
-      return { id: action.id };
-    }
-    return { id: this.rewrite(entry, action.question, action.machine, action.newId) };
   }
 
   /** A close or answer lost the race, or came too late: says who got there first. */
@@ -926,26 +872,6 @@ export class NotifyQueue extends EventEmitter {
     return undefined;
   }
 
-  /** An answer that doesn't wait: Autopilot's are delivered at once, with Override for a correction (D-150). */
-  private answerAtOnce(entry: Entry, answer: NotifyAnswer, receipt: NonNullable<NotifyItem['answeredBy']>, machine?: string): void {
-    const result = toResult(entry.item, answer);
-    const before = { ...entry.item };
-    entry.item.state = 'answered';
-    entry.item.resolvedAt = Date.now();
-    entry.item.answerSummary = summarize(entry.item, result);
-    entry.item.answeredBy = receipt;
-    entry.item.answeredOn = machine;
-    entry.item.quiet = undefined;
-    entry.item.readyAgain = undefined;
-    if (!this.claimRow(entry, before)) throw this.alreadyEnded(entry.item);
-    this.queue = this.queue.filter(other => other !== entry.item.id);
-    this.hidden.delete(entry.item.id);
-    clearEntryTimers(entry);
-    this.handOverAnswer(entry, result);
-    this.trimHistory();
-    this.changed();
-  }
-
   /** One conditional row write: false means another answer or close got there first, and the row's version is back in memory. */
   private claimRow(entry: Entry, _before: NotifyItem): boolean {
     const { store } = this.env;
@@ -966,48 +892,6 @@ export class NotifyQueue extends EventEmitter {
     }
     entry.item = row;
     return false;
-  }
-
-  /** Autopilot's rewrite (D-151): the old item closes, linked to a new one on this machine with the same asker (D-165). */
-  private rewrite(entry: Entry, question: NotifyQuestion, machine?: string, newId?: string): string {
-    const old = entry.item;
-    const fresh: Entry = {
-      resumeLoop: entry.resumeLoop,
-      restored: entry.restored,
-      item: {
-        ...question,
-        ...(question.links && { links: withOrigins({ links: datedLinks(old) }, question.links, 'Autopilot') }),
-        id: newId ?? randomUUID(),
-        source: old.source,
-        state: 'waiting',
-        createdAt: Date.now(),
-        originKind: old.originKind,
-        connected: old.connected,
-        rewrittenFrom: { id: old.id, title: old.title },
-      },
-    };
-    const qn = leadingQn(old.title);
-    if (qn && fresh.item.rewrittenFrom) fresh.item.rewrittenFrom.qn = qn;
-    // Its call now waits on the rewrite, so the answer still reaches it.
-    fresh.waiter = entry.waiter;
-    entry.waiter = undefined;
-    fresh.pending = entry.pending;
-    const before = { ...old };
-    old.rewrittenAs = { id: fresh.item.id, title: fresh.item.title };
-    old.state = 'expired';
-    old.resolvedAt = Date.now();
-    old.closed = { by: 'autopilot', reason: `rewritten as ${fresh.item.title}`, at: old.resolvedAt };
-    old.answeredOn = machine;
-    old.quiet = undefined;
-    if (!this.claimRow(entry, before)) throw this.alreadyEnded(entry.item);
-    clearEntryTimers(entry);
-    this.queue = this.queue.map(other => (other === old.id ? fresh.item.id : other));
-    this.hidden.delete(old.id);
-    this.entries.set(fresh.item.id, fresh);
-    if (this.unannounced.has(old.id)) this.unannounced.add(fresh.item.id);
-    this.save(fresh);
-    this.changed();
-    return fresh.item.id;
   }
 
   /**
@@ -1048,7 +932,7 @@ export class NotifyQueue extends EventEmitter {
     this.deliverReply(entry, reader);
   }
 
-  /** The reader order (D-258): the asker (its call, else its tab), the orchestrator that relayed it, then Autopilot. */
+  /** The reader order (D-258): the asker (its call, else its tab), then the orchestrator that relayed it. */
   private firstReader(entry: Entry, tried: Set<string>): NotifyReplyReader | undefined {
     const { item } = entry;
     // Between resume rounds a tab's asker may never call again (F-1), so its tab reads the reply instead.
@@ -1061,13 +945,11 @@ export class NotifyQueue extends EventEmitter {
     return this.fallbackReader(item, tried);
   }
 
-  /** A reader other than the asker: the relaying orchestrator's tab, then Autopilot's. */
+  /** A reader other than the asker: the relaying orchestrator's tab. */
   private fallbackReader(item: NotifyItem, tried: Set<string>): NotifyReplyReader | undefined {
     if (!this.env.typeIntoTab) return undefined;
     const relayed = item.relayedBy;
     if (relayed && !tried.has(relayed.panelId) && (this.env.tabAlive?.(relayed.panelId) ?? true)) return { kind: 'orchestrator', panelId: relayed.panelId, name: relayed.name };
-    const autopilot = this.env.autopilotReader?.();
-    if (autopilot && !tried.has(autopilot.panelId)) return { kind: 'autopilot', panelId: autopilot.panelId, name: 'Autopilot' };
     return undefined;
   }
 
@@ -1228,12 +1110,11 @@ export class NotifyQueue extends EventEmitter {
     return result.then(body => ({ ...body, warnings: [...body.warnings ?? [], warning] }));
   }
 
-  /** Who is updating a card when it isn't its asker: the orchestrator that relayed it, or Autopilot. */
+  /** Who is updating a card when it isn't its asker: the orchestrator that relayed it. */
   private updaterOtherThanAsker(item: NotifyItem, caller: NotifyReaderCaller): string | undefined {
     if (caller.panelId) {
       if (caller.panelId === item.source.panelId) return undefined;
       if (caller.panelId === item.relayedBy?.panelId) return item.relayedBy.name;
-      if (caller.panelId === this.env.autopilotReader?.()?.panelId) return 'Autopilot';
     }
     const reader = item.reply?.reader;
     return reader && reader.kind !== 'asker' ? reader.name : undefined;
@@ -1309,7 +1190,7 @@ export class NotifyQueue extends EventEmitter {
 
   /**
    * The item `ref` (an id or Q-n) names, for a reader's `--took` or `--update`. Only its reader may:
-   * the asker, the orchestrator that relayed it, or Autopilot (D-258).
+   * the asker or the orchestrator that relayed it (D-258).
    */
   private forReader(caller: NotifyReaderCaller, ref: string, what: 'took' | 'update'): Entry {
     const wanted = ref.trim();
@@ -1336,7 +1217,7 @@ export class NotifyQueue extends EventEmitter {
     const panelId = caller.panelId;
     if (!panelId) return false;
     if (reader?.panelId) return reader.panelId === panelId || panelId === item.source.panelId;
-    return panelId === item.source.panelId || panelId === item.relayedBy?.panelId || panelId === this.env.autopilotReader?.()?.panelId;
+    return panelId === item.source.panelId || panelId === item.relayedBy?.panelId;
   }
 
   /** Each pick must be one of its question's choices; `partial` allows unanswered questions (''). */
@@ -1350,23 +1231,22 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /** Close: the item ends with a reason, and an asker who can still hear is told (J24). */
-  private closeBy(id: string, by: NotifyActor, reason: string, device?: string): void {
+  private closeBy(id: string, reason: string, device?: string): void {
     const entry = this.entries.get(id);
     if (!entry) return;
     if (entry.item.state !== 'waiting' && entry.item.state !== 'sent') {
-      if (by === 'you' && entry.item.state === 'info') return;
+      if (entry.item.state === 'info') return;
       throw this.alreadyEnded(entry.item);
     }
     if (entry.item.agentPrompt) {
       throw new PaneError('ERR_NOTIFY_IN_TERMINAL', `"${entry.item.title}" is a permission prompt, so closing it wouldn't end it: ${entry.item.source.agent} still waits for its answer. Nothing was changed.`, 'Answer it, on its card or in its terminal.');
     }
     entry.item.answeredOn = device;
-    const who = by === 'autopilot' ? 'Autopilot' : 'The person';
     // Between resume rounds a tab's asker may never call again, so its tab hears it too.
     const heardOnCall = entry.waiter !== undefined || (entry.resumeLoop && !outlivesCall(entry.item));
-    this.closeOpen(entry, { by, reason }, closedResult(`${who} closed this question${reason ? `: ${reason}` : ''}.`));
+    this.closeOpen(entry, { by: 'you', reason }, closedResult(`The person closed this question${reason ? `: ${reason}` : ''}.`));
     if (!heardOnCall && entry.item.source.panelId) {
-      const tail = `(by ${by === 'autopilot' ? 'Autopilot' : 'you'})${reason ? `: ${reason}` : ''}`;
+      const tail = `(by you)${reason ? `: ${reason}` : ''}`;
       this.enqueueTabMessage(entry.item, closedLine([askerRef(entry.item)], tail), false, undefined, { ref: askerRef(entry.item), tail });
     }
   }
@@ -1423,7 +1303,7 @@ export class NotifyQueue extends EventEmitter {
   }
 
   /**
-   * The one handoff for every answer, the person's or Autopilot's. A call waiting on it gets it. With
+   * The one handoff for every answer. A call waiting on it gets it. With
    * none waiting it is kept for a later `--resume`, and a card asked from a Pane tab is also typed into
    * that tab, since its asker may never call again (between resume rounds, or its call ended). A
    * worker's goes to its tab, since the call open on it is its orchestrator's relay. Delivery by call
@@ -1487,7 +1367,7 @@ export class NotifyQueue extends EventEmitter {
     if (!('answer' in result) || result.answer !== 'Close all') return;
     for (const id of item.summaryOf ?? []) {
       const listed = this.entries.get(id);
-      if (listed?.item.state === 'waiting') this.closeBy(id, 'you', 'closed from the upgrade summary');
+      if (listed?.item.state === 'waiting') this.closeBy(id, 'closed from the upgrade summary');
     }
   }
 
@@ -2714,7 +2594,7 @@ function replyNext(item: NotifyItem, replyId: string): string {
 /**
  * The card `wanted` names among those the caller reads: by id or continuation exactly; by Q-n, one
  * asker's card about one Session (`pickOwn`). Cards from two askers or about two Sessions share a
- * Q-n when a reader reads or asks about several Sessions (Autopilot): the one whose reply came to
+ * Q-n when a reader reads or asks about several Sessions: the one whose reply came to
  * the caller wins, and if that leaves two, Pane refuses with their ids rather than guess.
  */
 function pickNamed(own: Entry[], caller: NotifyReaderCaller, wanted: string, what: 'took' | 'update'): Entry {
@@ -2734,8 +2614,7 @@ function pickNamed(own: Entry[], caller: NotifyReaderCaller, wanted: string, wha
 
 /**
  * How many askers, each in one Session (or Pane), these cards have: one asker's cards about one
- * Session share a Q-n only when it asked again. Autopilot asks from one tab about several Sessions
- * (`connected`), so its Session counts as well as its tab.
+ * Session share a Q-n only when it asked again. A card's `connected` Session counts as well as its tab.
  */
 function askerCount(entries: readonly Entry[]): number {
   return new Set(entries.map(({ item }) => {

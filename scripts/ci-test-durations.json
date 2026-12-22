@@ -14,7 +14,6 @@
     "tests/approval-pages-cross-machine.spec.ts": 39.3,
     "tests/approvals-system.spec.ts": 9.9,
     "tests/archive-cleanup.spec.ts": 7.6,
-    "tests/autopilot-settings.spec.ts": 9.2,
     "tests/browser-agents.spec.ts": 23.2,
     "tests/browser-auth-persistence.spec.ts": 12.4,
     "tests/browser-ports.spec.ts": 1.9,

@@ -3714,15 +3714,8 @@ describe('runpane IPC handlers', () => {
       expect(await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'from the app', expectReport: false }])).not.toHaveProperty('messageId');
       expect(messages.list({ limit: 10 }).map(message => message.ref)).toEqual(['M-1']);
 
-      // Autopilot's relay of the person's words stays the person's (--for-person, or its relay prefix); its own lines get an id.
-      for (const input of [
-        { panelId: terminalPanel.id, input: 'Ship it', personWords: true, source: 'agent', expectReport: false },
-        { panelId: terminalPanel.id, input: '[From the person, via Autopilot] Ship it', source: 'agent', expectReport: false },
-      ]) {
-        expect(await fromAgent(input)).not.toHaveProperty('messageId');
-        expect(terminalPanelManager.writeToTerminal).toHaveBeenLastCalledWith(terminalPanel.id, `${input.input}\r`);
-      }
-      expect(await fromAgent({ panelId: terminalPanel.id, input: '[From Autopilot] Where does T-3 stand?', source: 'agent', expectReport: false })).toMatchObject({ messageId: 'M-2' });
+      // An agent's line that starts like an old Autopilot relay is an agent message like any other.
+      expect(await fromAgent({ panelId: terminalPanel.id, input: '[From the person, via Autopilot] Ship it', source: 'agent', expectReport: false })).toMatchObject({ messageId: 'M-2' });
 
       // A replayed submit (same operation id) types the same message with the same reply line.
       const first = await fromAgent({ panelId: terminalPanel.id, input: 'Retry me', operationId: 'op-1', expectReport: false });

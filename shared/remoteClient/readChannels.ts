@@ -21,8 +21,7 @@ export const REMOTE_READ_CHANNELS = new Set([
   // Lists the folder's past conversations for the picker; nothing on the host changes.
   'chat-tab:conversations',
   'chat-tab:files',
-  // Autopilot's state and its documents; nothing on the host changes.
-  'autopilot:snapshot',
+  // Linked files and their pictures (channel names kept from Autopilot); nothing on the host changes.
   'autopilot:read-doc',
   'autopilot:doc-preview',
   // An approval's Explainer page, read or written from its card; nothing on the host changes.

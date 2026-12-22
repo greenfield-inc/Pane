@@ -127,14 +127,14 @@ everywhere. The other four are scoped:
   `windowsProgram.ts`, and the scripts run from a developer's own checkout.
 - `pane/require-pane-error` is on in the folders of `main/src` where every
   throw is a `PaneError`: `ptyHost` and, under `services`, `agentChat`,
-  `agentFarm`, `autopilot`, `browser`, `loops`, `machineHealth`,
+  `agentFarm`, `browser`, `loops`, `machineHealth`,
   `restartToUpdate` and `sessionImport`. To add a folder, convert its bare
   throws and add its glob to the override.
 
-Five calls carry
+Four calls carry
 `// oxlint-disable-next-line pane/no-file-url-open-external -- <reason>`: the
 "Open with the system app" and "Open its folder" buttons in
-`frontend/src/components/autopilot` and the file case of
+`frontend/src/components/documents` and the file case of
 `openAttachmentOutside` in `TodoAttach.tsx`. Main refuses their `file:` URLs,
 and no IPC opens a file with its own app yet. Each now shows the refusal
 through `reportActionFailure`.

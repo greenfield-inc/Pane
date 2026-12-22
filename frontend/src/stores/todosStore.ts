@@ -18,7 +18,7 @@ import { showActionError } from './errorStore';
 import { selectNotifyItems, sessionTodoApprovals, useNotifyStore } from './notifyStore';
 import { useNavigationStore } from './navigationStore';
 import type { NotifyItem, NotifySnapshot } from '../../../shared/types/notify';
-import type { AutopilotDocument } from '../../../shared/types/autopilot';
+import type { LinkedDocument } from '../../../shared/types/linkedDocument';
 
 /** What one to-do channel answers: the IPC envelope `todos:*` replies in. */
 export interface TodosAnswer<T> {
@@ -57,7 +57,7 @@ export interface TodosApi {
    * An attached file or a description's image, read from the to-do's machine (an HTML page as its text where the app can't load a file URL).
    * `bytes` asks the web app's host for a non-text file's bytes too, to download or share; the desktop opens the file itself and ignores it.
    */
-  readDoc: (path: string, options?: { bytes?: boolean }) => Promise<AutopilotDocument>;
+  readDoc: (path: string, options?: { bytes?: boolean }) => Promise<LinkedDocument>;
   /** A web address, outside the app. */
   openUrl: (url: string) => void;
   /** Absent where the app can't pick or save a file (the web app): 📎 then stays out of the composer. */
@@ -78,7 +78,7 @@ function electronTodosApi(): TodosApi | null {
     create: (input) => api.todos.create(input),
     act: (action) => api.todos.act(action),
     onChanged: (listener) => api.events.onTodosChanged(listener),
-    readDoc: (path) => api.autopilot.readDoc(path),
+    readDoc: (path) => api.documents.readDoc(path),
     openUrl: (url) => { void api.openExternal(url); },
     // A read-only computer takes no files, so nothing picks, pastes or drops one.
     files: isReadOnlyHost() ? undefined : {

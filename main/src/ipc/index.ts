@@ -27,7 +27,7 @@ import { registerSpotlightHandlers } from './spotlight';
 import { registerRemoteDaemonHandlers } from './remoteDaemon';
 import { registerRunpaneHandlers } from './runpane';
 import { registerNotifyHandlers } from './notify';
-import { registerAutopilotHandlers } from './autopilot';
+import { registerLinkedFileHandlers } from './linkedFiles';
 import { registerDesktopAlertHandlers } from './desktopAlerts';
 import { registerResourceMonitorHandlers } from './resourceMonitor';
 import { registerOnboardingHandlers } from './onboarding';
@@ -214,7 +214,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerSshRouteHandlers(ipcMain, services, commandRegistry);
   registerOrchestrationSessionHandlers(ipcMain, services, commandRegistry);
   registerSessionGroupHandlers(ipcMain, services, commandRegistry);
-  registerAutopilotHandlers(services, commandRegistry, notify);
+  registerLinkedFileHandlers(services, commandRegistry, notify);
   registerUsageHandlers(ipcMain, commandRegistry);
   registerSessionImportHandlers(ipcMain, services, commandRegistry);
   registerSessionMoveHandlers(ipcMain, services, commandRegistry);

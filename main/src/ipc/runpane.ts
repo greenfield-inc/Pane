@@ -1940,7 +1940,7 @@ export function registerRunpaneHandlers(
       const messages = services.agentMessageService;
       const callerPanelId = paneCommandCaller()?.panelId;
       const isMessage = !normalized.fromPane && messages?.isAgentMessage({
-        callerPanelId, receiverPanelId: panel.id, body: normalized.input, source: normalized.source, personWords: normalized.personWords,
+        callerPanelId, receiverPanelId: panel.id, body: normalized.input, source: normalized.source,
       }) === true;
       // A file-pointer message writes its prompt file first, so the line the tab shows (`Read and follow <path>`)
       // is the message, and carries its id and reply route like any other.
@@ -1966,7 +1966,7 @@ export function registerRunpaneHandlers(
         }
         outgoing = isMessage ? messages?.beginMessage({
           callerPanelId, receiverPanelId: panel.id, body: toSend.input, source: normalized.source,
-          personWords: normalized.personWords, operationId: normalized.operationId, requestKey,
+          operationId: normalized.operationId, requestKey,
           pointer: pointerFields.promptFile ? { promptFile: pointerFields.promptFile, attachments: pointerFields.attachments ?? [] } : undefined,
         }) : undefined;
       } finally {
@@ -5685,11 +5685,6 @@ const workspaceEntryKindSchema = boundary.enumeration(
   'github.recovered',
   'agent.report',
   'agent.report.missing',
-  'item.created',
-  'item.answered',
-  'session.created',
-  'session.archived',
-  'orchestrator.turn_ended',
 );
 
 function parseWorkspaceKinds(value: PaneCommandValue): RunpaneWorkspaceEntryKind[] | undefined {
@@ -6347,7 +6342,6 @@ function parsePanelSubmitRequest(value: PaneCommandValue): RunpanePanelSubmitReq
     expectReport: optionalBoolean(value.expectReport),
     agentOnly: optionalBoolean(value.agentOnly),
     fromPane: optionalBoolean(value.fromPane),
-    personWords: optionalBoolean(value.personWords),
   };
 }
 

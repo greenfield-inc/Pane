@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
-import type { AutopilotDocument } from '../../../../shared/types/autopilot';
+import type { LinkedDocument } from '../../../../shared/types/linkedDocument';
 import type { SessionFilePreview } from '../../../../shared/types/sessionFiles';
 import { checkUnlessHung, readUnlessHung } from '../../utils/hungPath';
 import { imageSize } from '../../../../shared/utils/imageSize';
@@ -54,7 +54,7 @@ interface FilePreviewOptions {
   answerMs?: number;
 }
 
-export type FilePreviews = (file: string, read: () => Promise<AutopilotDocument>, dark: boolean) => Promise<SessionFilePreview>;
+export type FilePreviews = (file: string, read: () => Promise<LinkedDocument>, dark: boolean) => Promise<SessionFilePreview>;
 
 /**
  * Small pictures of files, each made only from what `read` (`autopilot:read-doc`'s own read) answers for it. A picture
@@ -106,7 +106,7 @@ export function createFilePreviews({ draw = drawPage, shrink = shrinkImage, kept
     return picture && picture.length <= PREVIEW_LIMIT_BYTES ? `data:image/jpeg;base64,${picture.toString('base64')}` : undefined;
   }
 
-  async function preview(file: string, read: () => Promise<AutopilotDocument>, dark: boolean): Promise<SessionFilePreview> {
+  async function preview(file: string, read: () => Promise<LinkedDocument>, dark: boolean): Promise<SessionFilePreview> {
     const folder = path.dirname(file);
     const there = await checkUnlessHung(folder, () => fs.stat(file).then(stat => stat.isFile()));
     if (there !== true) return there === false ? NONE : BUSY;

@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 
-import type { AutopilotDocument } from '@shared/types/autopilot';
+import type { LinkedDocument } from '@shared/types/linkedDocument';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
 import { invokeChannel, useDaemon } from '@/daemon';
@@ -34,19 +34,19 @@ export function useDocMachine(source: DocSource): RemotePaneConnectionProfile {
 
 /** A document, read for showing: pages, text and pictures whole, another file only named. */
 export function useDoc(source: DocSource, enabled = true) {
-  return useMachineQuery<AutopilotDocument>(useDocMachine(source), READ_DOC, docArgs(source), { enabled, gcTime: DOC_KEPT_MS, retry: false, timeoutMs: FAR_DOC_TIMEOUT_MS });
+  return useMachineQuery<LinkedDocument>(useDocMachine(source), READ_DOC, docArgs(source), { enabled, gcTime: DOC_KEPT_MS, retry: false, timeoutMs: FAR_DOC_TIMEOUT_MS });
 }
 
 /** Reads a document for handing on. What the phone already shows is used as it is; another file is read with its bytes. */
-export function useReadDocBytes(): (source: DocSource) => Promise<AutopilotDocument> {
+export function useReadDocBytes(): (source: DocSource) => Promise<LinkedDocument> {
   const queryClient = useQueryClient();
   const { client, profile } = useDaemon();
   return async source => {
     const machine = source.machine ?? profile;
-    const shown = queryClient.getQueryData<AutopilotDocument>([machine.id, READ_DOC, ...docArgs(source)]);
+    const shown = queryClient.getQueryData<LinkedDocument>([machine.id, READ_DOC, ...docArgs(source)]);
     if (shown && shown.kind !== 'file' && shown.kind !== 'missing') return shown;
     const args = docArgs(source, true);
-    if (machine.id === profile.id) return invokeChannel<AutopilotDocument>(client, READ_DOC, args);
-    return withMachineClient(machine, other => readChannel<AutopilotDocument>(other, READ_DOC, args, FAR_DOC_TIMEOUT_MS));
+    if (machine.id === profile.id) return invokeChannel<LinkedDocument>(client, READ_DOC, args);
+    return withMachineClient(machine, other => readChannel<LinkedDocument>(other, READ_DOC, args, FAR_DOC_TIMEOUT_MS));
   };
 }

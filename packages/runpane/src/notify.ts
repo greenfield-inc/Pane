@@ -46,7 +46,7 @@ interface NotifyCaller { paneId?: string; panelId?: string; cwd?: string; agent?
 
 type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string } | { label: string; panel: string; pane?: string };
 
-export interface NotifyQuestion {
+interface NotifyQuestion {
   ui: NotifyUi;
   title: string;
   context?: string;
@@ -94,7 +94,6 @@ export interface NotifyRequest extends Partial<Omit<NotifyQuestion, 'ui'>> {
   asked?: string;
   whatChanged?: string;
   relays?: string;
-  aboutSession?: string;
   returnAfterMs?: number;
   /** `--todo <T-n>`: the to-do this card is about. */
   todo?: string;
@@ -217,7 +216,6 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
   };
   const others: NotifyOtherFlags = {
     relays: parsed.notifyRelays,
-    aboutSession: parsed.notifyAboutSession,
     took: parsed.notifyTook,
     tookAs: parsed.notifyTookAs,
     status: parsed.notifyStatus,
@@ -257,17 +255,12 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
     if (!others.relays.trim()) throw invalid('relays', 'relays must be the id of a waiting item from runpane inbox.');
     request.relays = others.relays;
   }
-  if (others.aboutSession !== undefined) {
-    if (!others.aboutSession.trim()) throw invalid('aboutSession', 'aboutSession must be a Session id or name.');
-    request.aboutSession = others.aboutSession;
-  }
   return request;
 }
 
 /** The notify flags besides the question's own fields, as given. */
 interface NotifyOtherFlags {
   relays?: string;
-  aboutSession?: string;
   took?: string;
   tookAs?: string;
   status?: string;
@@ -330,8 +323,8 @@ function compactOf(given: Pick<NotifyQuestionFlags, 'headline' | 'subhead'>): No
   return compact;
 }
 
-/** Checks a question's fields, for notify and for Autopilot's rewrite of an item. */
-export function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion {
+/** Checks a question's fields for notify. */
+function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion {
   const ui = UIS.find((candidate) => candidate === given.ui);
   if (given.ui === undefined) throw invalid('ui', 'ui is required: options, approve, ask, or info.');
   if (!ui) throw invalid('ui', `ui must be options, approve, ask, or info; got "${given.ui}".`);

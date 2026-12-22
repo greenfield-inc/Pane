@@ -10,15 +10,6 @@ import sys
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar
 
 from .agent_context import run_agent_context
-from .autopilot import (
-    run_autopilot_answer,
-    run_autopilot_close,
-    run_autopilot_rewrite,
-    run_autopilot_stack,
-    run_autopilot_stack_push,
-    run_autopilot_status,
-    run_autopilot_waiting,
-)
 from .daemon_actions import contract_command, run_daemon_action, run_links_create
 from .doctor import run_doctor
 from .download import download_artifact
@@ -136,7 +127,6 @@ COMMAND_GROUP_HELP_TOPICS.add("machine")
 COMMAND_GROUP_HELP_TOPICS.add("todos")
 COMMAND_GROUP_HELP_TOPICS.add("messages")
 COMMAND_GROUP_HELP_TOPICS.add("secrets")
-COMMAND_GROUP_HELP_TOPICS.add("autopilot")
 COMMAND_GROUP_HELP_TOPICS.add("devices")
 COMMAND_GROUP_HELP_TOPICS.add("browser")
 COMMAND_GROUP_HELP_TOPICS.add("groups")
@@ -176,7 +166,6 @@ NOTIFY_VALUE_FLAGS = {
     "--action": "notify_action",
     "--links": "notify_links",
     "--relays": "notify_relays",
-    "--about-session": "notify_about_session",
     "--questions": "notify_questions",
     "--status": "notify_status",
     "--update": "notify_update",
@@ -184,8 +173,6 @@ NOTIFY_VALUE_FLAGS = {
     "--what-changed": "notify_what_changed",
     "--close": "notify_close",
 }
-# Autopilot's commands that take a waiting item's id as their first word.
-AUTOPILOT_ITEM_COMMANDS = {"autopilot answer", "autopilot close", "autopilot rewrite"}
 # Flags one command owns; on any other they are refused rather than ignored.
 # Flags only some commands own; on any other they are refused rather than ignored.
 FLAG_OWNERS = {
@@ -194,7 +181,6 @@ FLAG_OWNERS = {
     "--new-conversation": ("sessions switch-profile",),
     "--expect-revision": ("sessions switch-profile",),
     "--relays": ("notify",),
-    "--about-session": ("notify",),
     "--questions": ("notify", "report", "todos ask", "todos comment"),
     "--took": ("notify",),
     "--took-as": ("notify",),
@@ -204,11 +190,7 @@ FLAG_OWNERS = {
     "--asked": ("notify",),
     "--what-changed": ("notify",),
     "--decision": ("inbox ack",),
-    "--choice": ("autopilot answer",),
-    "--approve": ("autopilot answer",),
-    "--deny": ("autopilot answer",),
-    "--because": ("autopilot answer",),
-    "--reason": ("secrets request", "secrets lease", "autopilot close", "todos drop"),
+    "--reason": ("secrets request", "secrets lease", "todos drop"),
     "--id": ("secrets lease end",),
     "--site": ("secrets set",),
     "--kind": ("machine cleanup", "todos attach"),
@@ -220,7 +202,6 @@ FLAG_OWNERS = {
     "--no-start": ("todos create",),
     "--escalate": ("todos comment",),
     "--await-reply": ("panels submit",),
-    "--for-person": ("panels submit",),
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
     "--until": ("todos snooze", "sessions snooze"),
@@ -410,17 +391,6 @@ class ParsedArgs:
     pairing_link: Optional[str] = None
     # inbox ack --decision: the D-n to record on each item.
     inbox_decision: Optional[str] = None
-    # autopilot stack push: --item, the repeatable --tab <path-or-url>, and --next.
-    # --item is also the <id> of autopilot answer, close and rewrite.
-    item: Optional[str] = None
-    # autopilot answer: exactly one way of answering, checked when it runs.
-    answer_choice: Optional[str] = None
-    answer_approve: bool = False
-    answer_deny: bool = False
-    # autopilot answer --because, autopilot close --reason: why, recorded on the item.
-    because: Optional[str] = None
-    stack_tabs: List[str] = field(default_factory=list)
-    stack_next: bool = False
     lock_ttl_ms: Optional[int] = None
     lock_wait_ms: Optional[int] = None
     note: Optional[str] = None
@@ -441,7 +411,6 @@ class ParsedArgs:
     # `notify --check`: check the card and print it as Pane would post it, posting nothing.
     notify_check: Optional[bool] = None
     notify_relays: Optional[str] = None
-    notify_about_session: Optional[str] = None
     notify_questions: Optional[str] = None
     # `notify --took <id|Q-n> answer|question`: the approval, and the word after it (or `--took-as`).
     notify_took: Optional[str] = None
@@ -458,7 +427,6 @@ class ParsedArgs:
     # `runpane reply` and `runpane messages <verb>`: the message id, then reply's text.
     message_args: List[str] = field(default_factory=list)
     await_reply: bool = False
-    for_person: bool = False
     # todos create|update --done-when, repeatable; a JSON array of lines also works (the MCP tool's input).
     done_when: Optional[List[str]] = None
     todo_parent: Optional[str] = None
@@ -756,6 +724,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         return ParsedArgs(command="version")
     if first == "help":
         args.pop(0)
+        if args and args[0] == "autopilot":
+            raise autopilot_removed_error()
         return ParsedArgs(command="help", help_topic=" ".join(args) or None)
 
     if first == "loops":
@@ -765,6 +735,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     if group_help_topic:
         return ParsedArgs(command="help", help_topic=group_help_topic)
 
+    if first == "autopilot":
+        raise autopilot_removed_error()
     matched = match_command(args)
     if not matched:
         raise ValueError(f"Unknown command: {first}\n\n{help_text(None, todos_on())}")
@@ -791,8 +763,6 @@ def parse_args(argv: List[str]) -> ParsedArgs:
     if parsed.command == "inbox ack":
         while args and not args[0].startswith("-"):
             parsed.inbox_ids.append(args.pop(0))
-    if parsed.command in AUTOPILOT_ITEM_COMMANDS and args and not args[0].startswith("-"):
-        parsed.item = args.pop(0)
     if parsed.command == "install" and args and not args[0].startswith("-"):
         target = args.pop(0)
         if target not in TARGETS:
@@ -843,8 +813,6 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         raise ValueError("runpane inbox ack needs the item ids to clear, or --all --session <id|name>.")
     if parsed.command == "inbox ack" and parsed.all and parsed.inbox_ids:
         raise ValueError("runpane inbox ack accepts either item ids or --all, not both.")
-    if parsed.command == "autopilot stack push":
-        validate_stack_push_args(parsed)
     return parsed
 
 
@@ -905,12 +873,6 @@ def take_exec_command(args: List[str], command_name: str) -> Optional[List[str]]
     command = args[start:]
     del args[start:]
     return command
-
-
-def validate_stack_push_args(parsed: ParsedArgs) -> None:
-    given = [value for value in (parsed.item, parsed.file, parsed.url, parsed.session_id) if value is not None]
-    if len(given) != 1:
-        raise ValueError("runpane autopilot stack push needs exactly one of --item <id>, --file <path>, --url <url>, or --session <id|name>.")
 
 
 # The commands whose `--wait` is a switch: wait for the worker's report or, on `run`, for the command to end.
@@ -994,6 +956,15 @@ def validate_report_args(parsed: ParsedArgs) -> None:
         raise ValueError("runpane report takes --headline and --subhead only with --state blocked: they are the small text of its question card.")
     if parsed.report_state != "blocked" and parsed.report_act_in is not None:
         raise ValueError("runpane report takes --act-in only with --state blocked: it is the tab the person must act in to answer its question.")
+
+
+def autopilot_removed_error() -> RunpaneError:
+    """`runpane autopilot ...`: Autopilot was removed from Pane; its commands say so instead of "Unknown command"."""
+    return RunpaneError(
+        "ERR_AUTOPILOT_REMOVED",
+        "Autopilot was removed from Pane, so runpane autopilot no longer exists. Nothing was run.",
+        "Answer approvals in Pane's Approvals, or ask a Session's orchestrator.",
+    )
 
 
 def validate_conversation_args(parsed: ParsedArgs) -> None:
@@ -1129,16 +1100,6 @@ def parse_flags(raw_args: List[str], parsed: ParsedArgs) -> None:
             # Offline commands accept --pane-dir and ignore it, so one --pane-dir works for every command.
             index += 1
             parsed.pane_dir = read_value(args, index, arg, literal_values)
-        elif parsed.command == "autopilot stack push" and (arg == "--tab" or arg.startswith("--tab=")):
-            # `--tab` places a new panel elsewhere; on `autopilot stack push` it takes a file or URL.
-            if arg == "--tab":
-                index += 1
-                value = read_value(args, index, arg, literal_values)
-            else:
-                value = arg[len("--tab="):]
-            if not value.strip():
-                raise ValueError("--tab requires a value.")
-            parsed.stack_tabs.append(value)
         elif is_local_command and arg == "--wait" and parsed.command in WAIT_FOR_RESULT_COMMANDS:
             # `lock acquire --wait <ms>` takes a value; on these commands `--wait` is a switch.
             parsed.wait_for_result = True
@@ -1332,25 +1293,11 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--await-reply":
         parsed.await_reply = True
         return
-    if flag == "--for-person":
-        parsed.for_person = True
-        return
     if flag == "--remind-me":
         parsed.remind_me = True
         return
     if flag == "--instructions":
         parsed.group_flags["instructions"] = True
-        return
-    if flag == "--next":
-        if parsed.command != "autopilot stack push":
-            raise ValueError("--next is only valid with runpane autopilot stack push.")
-        parsed.stack_next = True
-        return
-    if flag == "--approve":
-        parsed.answer_approve = True
-        return
-    if flag == "--deny":
-        parsed.answer_deny = True
         return
     raise ValueError(f"Unknown option for {parsed.command}: {flag}")
 
@@ -1752,17 +1699,8 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--cron":
         parsed.cron = value
         return
-    if flag == "--item":
-        parsed.item = value
-        return
     if flag == "--decision":
         parsed.inbox_decision = value
-        return
-    if flag == "--choice":
-        parsed.answer_choice = value
-        return
-    if flag == "--because":
-        parsed.because = value
         return
     raise ValueError(f"Unknown option for {parsed.command}: {flag}")
 
@@ -1824,7 +1762,7 @@ def read_value(args: List[str], index: int, flag: str, literal_values: Set[int])
     if clearable and index < len(args) and args[index] == "":
         return ""
     bare_flag = index < len(args) and re.fullmatch(r"--[a-z][a-z-]*", args[index]) is not None
-    free_text = (clearable and not bare_flag) or flag in {"--text", "--prompt", "--initial-input", "--title", "--name", "--name-contains", "--because", "--reason", "--choice", "--asked", "--what-changed", "--done-when", "--no-attachments", "--person-said"}
+    free_text = (clearable and not bare_flag) or flag in {"--text", "--prompt", "--initial-input", "--title", "--name", "--name-contains", "--reason", "--asked", "--what-changed", "--done-when", "--no-attachments", "--person-said"}
     if index >= len(args) or not args[index] or (not free_text and args[index].startswith("-") and args[index] != "-"):
         raise ValueError(f"{flag} requires a value.")
     return args[index]
@@ -2193,13 +2131,6 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "notify": lambda parsed, context: run_notify(parsed),
     "inbox": lambda parsed, context: run_inbox(parsed),
     "inbox ack": lambda parsed, context: run_inbox_ack(parsed),
-    "autopilot status": lambda parsed, context: run_autopilot_status(parsed),
-    "autopilot waiting": lambda parsed, context: run_autopilot_waiting(parsed),
-    "autopilot stack": lambda parsed, context: run_autopilot_stack(parsed),
-    "autopilot stack push": lambda parsed, context: run_autopilot_stack_push(parsed),
-    "autopilot answer": lambda parsed, context: run_autopilot_answer(parsed),
-    "autopilot close": lambda parsed, context: run_autopilot_close(parsed),
-    "autopilot rewrite": lambda parsed, context: run_autopilot_rewrite(parsed),
     "agents doctor": lambda parsed, context: run_agents_doctor(parsed),
     "panes adopt": lambda parsed, context: run_panes_adopt(parsed),
     "help": lambda parsed, context: print_help(parsed),

@@ -1,5 +1,5 @@
 import type { NotifyItem } from '../../../../../shared/types/notify';
-import { leadingQn } from '../../../../../shared/autopilotDecision';
+import { leadingQn } from '../../../../../shared/leadingQn';
 
 type ApprovalCardState = 'waiting' | 'answered' | 'closed';
 

@@ -7,7 +7,7 @@ import type { RemotePwaAffordances, RemotePwaTerminalShortcut } from '@shared/ty
 import type { RunpanePaneCreateRequest, RunpanePaneCreateResult, RunpanePauseResult, RunpanePauseScope, RunpaneWorkspaceStateResult } from '@shared/types/runpaneOrchestration';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
-import { DEMO_CHAT_CONTROLS, DemoAutopilot, demoAutopilotItems } from './demoAutopilot';
+import { DEMO_CHAT_CONTROLS, demoDocPreview, demoReadDoc, demoSessionItems } from './demoDocs';
 import { demoChanges, demoFileDiff, demoFileText, demoFolder, demoLogs, demoSearch } from './demoFiles';
 import { demoPageHtml } from './demoPages';
 import { demoSessionFiles } from './demoSessionFiles';
@@ -75,7 +75,6 @@ export class DemoWorkspace {
   private shortcuts = SHORTCUTS;
   private sessions: OrchestrationSessionRecord[];
   private readonly epoch: string;
-  private readonly autopilot: DemoAutopilot;
 
   constructor(readonly startedAt: number = Date.now()) {
     this.epoch = `demo-${startedAt}`;
@@ -87,19 +86,18 @@ export class DemoWorkspace {
     for (const [paneId, minutesAgo] of [[this.sessions[0].internalSessionId, 3], ['demo-fix-checkout-race', 8], ['demo-rate-limit', 20], ['demo-dark-mode', 35], ['demo-copy-review', 60]] as const) {
       this.pane(paneId).lastViewedAt = sqliteTime(startedAt - minutesAgo * MINUTE);
     }
-    // Autopilot walks the sample Session: its planner's two approvals and one of its own.
-    const session = { id: DEMO_SESSION.id, name: DEMO_SESSION.name, paneId: this.sessions[0].internalSessionId };
-    this.notify.push(...demoAutopilotItems(startedAt, session));
-    this.autopilot = new DemoAutopilot(session, () => this.notify, (channel, ...args) => this.emit(channel, ...args), startedAt);
+    // The sample Session's planner asks two questions.
+    this.notify.push(...demoSessionItems(startedAt, { id: DEMO_SESSION.id, name: DEMO_SESSION.name, paneId: this.sessions[0].internalSessionId }));
     // One agent finishes soon after you arrive, so its Pane shows Ready.
     this.later(FINISH_AFTER_MS, () => this.setState('demo-react-19', 'demo-react-19-agent', 'idle'));
   }
 
   async invoke(channel: string, args: unknown[]): Promise<JsonValue> {
     const [first, second] = args;
-    const autopilot = channel.startsWith('autopilot:') || channel.startsWith('chat-tab:') ? this.autopilot.invoke(channel, args) : undefined;
-    if (autopilot !== undefined) return autopilot;
     switch (channel) {
+      // Linked files keep the channel names Autopilot gave them.
+      case 'autopilot:read-doc': return toJson(demoReadDoc(String(first), typeof second === 'object' && second !== null && 'bytes' in second && second.bytes === true));
+      case 'autopilot:doc-preview': return toJson(demoDocPreview(String(first)));
       case 'sessions:get-all-with-projects': return this.projects(pane => !pane.archived);
       case 'sessions:get-archived-with-projects': return this.projects(pane => pane.archived).filter(project => project.sessions.length > 0);
       case 'sessions:mark-viewed':
@@ -535,7 +533,6 @@ export class DemoWorkspace {
     const reply = { ...item.reply, state: 'answer' as const, deliveredAt: Date.now() };
     this.replaceNotify({ ...item, state: 'answered', resolvedAt: Date.now(), answerSummary: summarize(item, { picks: reply.picks ?? [], text: reply.text }), reply });
     this.notifyChanged();
-    this.autopilot.answered(id);
   }
 
   private nextAnswerGeneration(id: string): number {
@@ -550,7 +547,6 @@ export class DemoWorkspace {
     if (item?.state !== 'sent' || this.answerGeneration.get(id) !== generation) return;
     this.replaceNotify({ ...item, state: 'answered', resolvedAt: Date.now() });
     this.notifyChanged();
-    this.autopilot.answered(id);
     // The question outlives its Pane when you delete the Pane first; then there is no agent to show.
     const { paneId, panelId } = item.source;
     const panel = this.panes.find(pane => pane.id === paneId)?.panels.find(candidate => candidate.id === panelId);

@@ -31,7 +31,6 @@ import { usePanelStore } from '../stores/panelStore';
 import { useAttentionInboxStore } from '../stores/attentionInboxStore';
 import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
 import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
-import { AutopilotNavRow } from './autopilot/AutopilotNavRow';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { confirmPaneArchive } from './archiveConfirm';
 import { useSshHostsStore } from '../stores/sshHostsStore';
@@ -459,8 +458,6 @@ export function ProjectSessionList({
           </button>
         ) : null}
 
-        {/* Approvals sits right under Autopilot, which answers them for you (D-117). */}
-        <AutopilotNavRow />
         <ApprovalsNavRow />
         <TodosNavRow />
         <ProfilesNavRow />

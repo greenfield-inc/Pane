@@ -19,7 +19,6 @@ const SAVED_CHANNELS = new Set([
   'permission:getPending',
   'notify:remote-snapshot',
   'orchestration-sessions:list',
-  'autopilot:snapshot',
   // The machine's lists as All reads them while the phone is on another machine.
   'all-machines:snapshot',
 ]);

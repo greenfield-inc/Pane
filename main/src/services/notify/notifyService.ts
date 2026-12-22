@@ -1,9 +1,7 @@
 import fs from 'fs';
 import { app, BrowserWindow, globalShortcut } from 'electron';
 import { raiseWindow } from '../../utils/windowActivation';
-import { AUTOPILOT_OWNER_PANE_PREFIX } from '../../../../shared/types/autopilot';
 import type { LinksOpenIn } from '../../../../shared/types/browser';
-import { randomUUID } from 'crypto';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import type { ConfigManager } from '../configManager';
@@ -13,9 +11,7 @@ import {
   DEFAULT_NOTIFY_SETTINGS,
   isTabLink,
   type NotifyCaller,
-  type NotifyAgentAction,
   type NotifyCommand,
-  type NotifyConnected,
   type NotifyInstructionsFile,
   type NotifyItem,
   type NotifyLeaseGranted,
@@ -33,7 +29,7 @@ import {
   type NotifyTodoLink,
 } from '../../../../shared/types/notify';
 import type { CardFields } from './cardCheck';
-import { type NotifyQueueEnvironment, NotifyQueue, type NotifyAgentActed, type MoveStayed } from './notifyQueue';
+import { type NotifyQueueEnvironment, NotifyQueue, type MoveStayed } from './notifyQueue';
 import { PaneError, paneErrorText, reasonOf } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { canFloatOverOtherApps, NotifyWindows } from './notifyWindows';
@@ -101,8 +97,6 @@ export interface NotifyServiceDependencies {
   sessionOf?: (paneId: string, panelId?: string) => NotifySession | undefined;
   /** The project a Pane belongs to. */
   projectOf?: (paneId: string) => string | undefined;
-  /** Every open Session by id, read once per fallback refresh. */
-  sessionsById?: () => Map<string, NotifySession>;
   /** A Session's name and state, archived too; undefined once it's gone. */
   sessionRecord?: (sessionId: string) => { name: string; paneId: string; archived: boolean } | undefined;
   /** The saved machine a Session member's Pane runs on, when it isn't this computer. */
@@ -190,8 +184,6 @@ export class NotifyService {
   private readonly timers: Array<ReturnType<typeof setInterval>> = [];
   private sweepTimer?: ReturnType<typeof setTimeout>;
   private inUseTimer?: ReturnType<typeof setInterval>;
-  /** Autopilot's chat tab while it's on (set once Autopilot starts): it reads replies no one else can. */
-  private autopilotReader?: () => { panelId: string } | undefined;
   /** When each item last came back ready again, as the phone was last told. */
   private readyAgainSeen = new Map<string, number>();
 
@@ -219,7 +211,6 @@ export class NotifyService {
       cardsOn: deps.cardsOn,
       typeIntoTab: deps.typeIntoTab,
       tabAlive: deps.tabAlive,
-      autopilotReader: () => this.autopilotReader?.(),
       workerQuestionGone: (inboxId) => {
         try {
           deps.inbox?.ack?.([inboxId]);
@@ -447,14 +438,9 @@ export class NotifyService {
     return notifySettings(this.deps.configManager.getConfig());
   }
 
-  /** Autopilot tells Notify where it reads replies, once it's set up. */
-  setAutopilotReader(reader: () => { panelId: string } | undefined): void {
-    this.autopilotReader = reader;
-  }
-
   /** The `runpane:notify` daemon command. */
   ask(request: NotifyRequest, signal?: AbortSignal): Promise<NotifyResult> {
-    const { resume, relays, aboutSession, returnAfterMs, caller, took, tookAs, close, status: _status, update, asked, whatChanged, todoRef, ...question } = request;
+    const { resume, relays, returnAfterMs, caller, took, tookAs, close, status: _status, update, asked, whatChanged, todoRef, ...question } = request;
     const source = this.describeSource(caller);
     if (!resume && took === undefined && update === undefined && close === undefined) {
       const todo = this.deps.todoOf?.(source.panelId, todoRef);
@@ -485,7 +471,6 @@ export class NotifyService {
       relays,
       returnAfterMs,
       source,
-      connected: source.autopilot ? this.aboutSession(aboutSession) : undefined,
     }, signal);
   }
 
@@ -509,44 +494,11 @@ export class NotifyService {
       ? this.queue.storedItem({ update: request.update, reader: { paneId: source.paneId, panelId: source.panelId } })
       : request.relays ? this.queue.storedItem({ relays: request.relays }) : undefined;
     if (stored) return stored;
-    return { source: this.queue.filedSource(source), connected: source.autopilot ? this.aboutSession(request.aboutSession) : undefined };
-  }
-
-  /** Autopilot's own item links to the Session it's about, or to its chat (D-168). */
-  private aboutSession(about: string | undefined): NotifyConnected | undefined {
-    const wanted = about?.trim();
-    if (!wanted) return undefined;
-    for (const session of this.deps.sessionsById?.().values() ?? []) {
-      if (session.id === wanted || session.name === wanted) return { kind: 'session', id: session.id, name: session.name, paneId: session.paneId };
-    }
-    throw new PaneError('ERR_NOTIFY_INVALID', `Pane can't link this notify call to the Session "${wanted}": no open Session has that id or name. Nothing was shown.`, 'Pass a Session from runpane sessions list, or leave aboutSession out.');
+    return { source: this.queue.filedSource(source) };
   }
 
   snapshot(): NotifySnapshot {
     return this.queue.snapshot();
-  }
-
-  /**
-   * Autopilot acts on an item, wherever it lives (D-165): this machine's it applies here; another
-   * machine's goes there, which applies it and records "by Autopilot". Nothing is queued.
-   */
-  async agentAct(action: NotifyAgentAction): Promise<NotifyAgentActed & { machine?: string }> {
-    const target = this.queue.remoteTarget(action.id);
-    if (!target) return this.queue.agentAct({ ...action, machine: this.deps.machine });
-    if (!target.online) {
-      throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `${target.machine} is offline, so Autopilot can't change its items. Nothing was sent.`, `Try again when ${target.machine} is back; its items return by themselves.`);
-    }
-    const sent: NotifyAgentAction = action.type === 'agent-rewrite' ? { ...action, newId: randomUUID() } : action;
-    try {
-      await this.deps.sendToMachine(target.machineId, { ...sent, id: target.id, machine: this.deps.machine });
-    } catch (error) {
-      void this.deps.refreshMachine(target.machineId);
-      const code = error instanceof Error && 'code' in error ? String(error.code) : '';
-      if (code.startsWith('ERR_NOTIFY') || code.startsWith('AUTOPILOT') || UNREACHABLE_CODES.has(code)) throw error;
-      // A machine too old for these commands refuses them when it decodes them.
-      throw new PaneError('ERR_APPROVALS_OWNER_TOO_OLD', `${target.machine} refused this (${error instanceof Error ? error.message : String(error)}). It may run an older Pane that can't take Autopilot's answers. Nothing was changed there.`, `Update Pane on ${target.machine}.`);
-    }
-    return { id: sent.type === 'agent-rewrite' && sent.newId ? `${target.machineId}:${sent.newId}` : action.id, machine: target.machine };
   }
 
   /** Lease cards whose Start lease is waiting on 1Password here. */
@@ -606,14 +558,10 @@ export class NotifyService {
       await this.openLink(command.id, command.index, command.paneId);
       return;
     }
-    // A phone on Autopilot's machine answers an item another machine holds (D-165): this machine passes it on.
+    // A phone answers an item another machine holds (D-165): this machine passes it on.
     const target = this.queue.remoteTarget(command.id);
     if (target) {
-      // The other machine sees this one as the sender, so a teammate's answer to a secret card stops here,
-      // and so does a teammate acting as Autopilot, which it would record as Autopilot's (F-8).
-      if (teammate && command.type.startsWith('agent-')) {
-        throw new PaneError('ERR_NOTIFY_NOT_AUTOPILOT', `${teammate} can't act as Autopilot on ${target.machine}. Nothing was sent.`, 'Answer or close it as yourself instead.');
-      }
+      // The other machine sees this one as the sender, so a teammate's answer to a secret card stops here.
       if (teammate && target.ui === 'secret') throw teammateSecretRefusal(teammate, 'answer a secret card');
       if (!target.online) throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `${target.machine} is offline, so this item can't change. Nothing was sent.`, `Try again when ${target.machine} is back.`);
       await this.deps.sendToMachine(target.machineId, { ...command, id: target.id });
@@ -929,7 +877,6 @@ export class NotifyService {
     if (pane) {
       const source: NotifySource = { paneId: pane.paneId, name: pane.name, agent };
       if (pane.panelId) source.panelId = pane.panelId;
-      if (pane.paneId.startsWith(AUTOPILOT_OWNER_PANE_PREFIX)) { source.autopilot = true; source.name = 'Autopilot'; }
       return source;
     }
     return { name: caller.cwd ? path.basename(caller.cwd) : 'Outside Pane', agent };

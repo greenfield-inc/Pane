@@ -701,7 +701,7 @@ workspace still tiles it.
 A Session's name is bold while its agent has a message you haven't read: its
 own agent finished a turn with text you can read, after you last opened the
 Session. That counts whatever started the turn (you, a worker's report, a
-`[From Pane …]`, watcher or Autopilot line). A turn that ends with no message
+`[From Pane …]` or watcher line). A turn that ends with no message
 (tool calls only, progress text followed by a tool call, or an empty reply to a
 watcher wake) does not bold it. Pane lines (status, approvals,
 `[From Pane …]` messages), worker tabs and your own messages never bold it by
@@ -1244,7 +1244,14 @@ the agent says so in the chat. `runpane sessions get` shows `snooze`,
 
 Session Groups is experimental and off until you turn on **Settings ›
 Advanced › Experimental › Session Groups**. Phones paired to the computer
-follow its switch (a Pane without the switch counts as off). Turning it off
+follow its switch (a Pane without the switch counts as off). The switch
+follows you to your other computers in Pane, as the other Experimental
+switches do except Auto-continue Sessions, Use this Mac from your
+phone and Attention inbox: the latest change wins, and a Pane too old for it
+keeps its own. Only a change you make travels, so a switch left as it was
+before this sync existed stays as it is on each computer until you change it. Dragging
+another computer's Session onto a tile while that computer has Session Groups
+off is refused and says so, with nothing changed. Turning it off
 hides the tiles, the group pages and drag onto a group, and keeps every group
 and the Sessions in it; turning it back on shows them again. While it is off,
 `runpane groups` still works, and a grouped Session's agent still reads its
@@ -2077,7 +2084,8 @@ after the next release. The sections below are the reference for each piece.
 ## Auto-continue
 
 Auto-continue Sessions is an experimental switch in Settings > Advanced >
-Experimental (`autoContinueSessions` in `config.json`), off by default. With it
+Experimental (`autoContinueSessions` in `config.json`), off by default. It is
+set on each computer and never syncs to your others, since it starts turns. With it
 off, an orchestrator waits with its own watch, as the next section says, and
 nothing in this section applies.
 
@@ -2528,32 +2536,6 @@ Like
 Session scope alone does not deliver it), and it skips the `--min-interval`
 batch. The tracker is `main/src/services/expectedReports.ts`.
 
-### Autopilot's kinds
-
-Autopilot (experimental) waits with `runpane watch --as autopilot --kinds
-item.created,item.answered,session.created,session.archived,orchestrator.turn_ended
---until-event --json`. These kinds reach only watchers that list them in
-`--kinds` (a Session scope alone does not deliver them), so orchestrators'
-watches never see them. `item.created` and `item.answered` (ITEM / ANSWERED)
-mark an approval or question starting or stopping waiting on the person; the
-entry carries `itemId` and the title in `reason`, after why it's news: "No
-answer (the asker stopped waiting): " when its asker left, its receipt when it
-closed ("Closed by Autopilot: <why>: ", "Closed: Session archived: "), or
-"Reopened by you, after …: " when the person brought it back. Its `paneId` is the
-asking Pane. `session.created` and `session.archived` (SESSION NEW / SESSION
-ARCHIVED) carry the Session and its own workspace Pane as `paneId`.
-`orchestrator.turn_ended` (TURN ENDED) marks a Session orchestrator going from
-working to idle, chat tabs included. They come from
-`main/src/services/autopilot/autopilotEvents.ts`.
-
-Every Session's fixed capability text has one rule for Autopilot: a message
-that starts with `[From the person, via Autopilot]` carries the person's own
-question or instruction (a `/wrap-up` request included), and is never an
-answer to an approval or a worker's question. A message that starts with
-`[From Autopilot]` is Autopilot's own; the orchestrator replies to whoever
-asked ("To Autopilot:"), and anything the person must decide still goes to
-them as an approval. See [AUTOPILOT.md](AUTOPILOT.md).
-
 ### Questions on screen
 
 Pane's status detection (`main/src/services/agentStatus/manifests.ts`)
@@ -2657,7 +2639,7 @@ default), a Session has one voice to the person: its orchestrator.
   call's `{reply, picks?, id, replyId, next}` result, whose `replyId` the
   reader passes to `--update`). A worker's question's reply goes
   to the worker's tab; when the worker can't read it, to the orchestrator that
-  relayed it; else to Autopilot. Pane records it as the answer once its reader
+  relayed it. Pane records it as the answer once its reader
   gets it. When it asks a question instead, the reader runs
   `runpane notify --update <id|Q-n> --asked "<their question>" --what-changed
   "<one line per change>"` with any changed fields. That saves a new version of

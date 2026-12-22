@@ -4,7 +4,7 @@ import { APPROVAL_PAGE_HOST_CHANNEL, APPROVAL_PAGE_PARTITION, isImageDataUrl, ty
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { SUMMARY_FRAME_SANDBOX, withSummaryPolicy, withoutSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { AutopilotWebPage } from '../autopilot/AutopilotDocument';
+import { WebPage } from '../documents/DocumentView';
 import { FIND_FRAME_ATTRIBUTE } from '../find/surfaceFind';
 import { openLink } from '../../utils/openLink';
 import { noteShownPage, openImageViewer } from './imageViewer/imageViewerStore';
@@ -108,7 +108,7 @@ function WalledOffPage({ item, html, title, tabKey, testId }: { item: ApprovalPa
   };
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col" data-testid={testId} data-page="walled-off">
-      {url && <AutopilotWebPage key={url} src={url} title={title} partition={APPROVAL_PAGE_PARTITION} onGuestMessage={onGuestMessage} />}
+      {url && <WebPage key={url} src={url} title={title} partition={APPROVAL_PAGE_PARTITION} onGuestMessage={onGuestMessage} />}
     </div>
   );
 }
