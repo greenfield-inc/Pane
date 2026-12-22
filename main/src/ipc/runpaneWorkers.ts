@@ -7,15 +7,18 @@ import type { RunpaneDelivery, RunpaneToolSpec } from '../../../shared/types/run
 import type { TerminalPausedMark } from '../../../shared/types/panels';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { agentAccountVendor, refuseUnreachableAccount, requireTabAccount, tabAccounts } from '../services/agentAccounts';
 import { explainPaneAgentFarmLaunch } from '../services/agentFarm/bundledAgentFarm';
 import { profilesOn } from '../services/agentFarm/profilesFeature';
 import { snapshotLocation } from '../services/agentFarm/sessionSnapshot';
-import { tokenizeShellCommand, type CliAgentType } from '../services/agents/agentIdentity';
+import { resolveAgentTypeFromCommand, tokenizeShellCommand, type CliAgentType } from '../services/agents/agentIdentity';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { requestedBranchExists } from '../services/worktreeManager';
 import { getAppDirectory } from '../utils/appDirectory';
+import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { withLock } from '../utils/mutex';
 import { PathResolver } from '../utils/pathResolver';
+import { getShellPath } from '../utils/shellPath';
 
 /**
  * `runpane start` and `runpane send`: a worker started, or messaged, in one call. Both go through the
@@ -150,6 +153,7 @@ export async function startWorker(host: WorkerCommandHost, repo: Project, reques
   const warnings = await refuseOthersBranch(repo, branch, run);
 
   const place = await host.branchPlace(repo, branch);
+  await checkAccount(request, repo, place?.pane?.id);
   const common = { waitReady: true, readyTimeoutMs: READY_TIMEOUT_MS, noFocus: true, source: 'agent' as const, callerPanelId };
   const made: Made = { sessionId: associateSession, joined: associateSession !== undefined };
   let created: Created;
@@ -326,6 +330,14 @@ async function checkLaunch(command: string, repo: Project, run: CommandRunner, s
     const found = shell !== undefined && await run.execFile(shell, ['-ilc', lookup], repo.path, { silent: true, timeout: 10_000 }).then(() => true, () => false);
     if (!found) throw refuse(`${program} was not found`);
   }
+}
+
+/** Refuses a worker its tab would refuse for its account (terminalPanelManager.ts), before anything is made. */
+async function checkAccount({ tool, command, associateSession }: WorkerStartRequest, repo: Project, paneId = ''): Promise<void> {
+  const accounts = tabAccounts({ paneId, orchestrationSessionId: associateSession });
+  const vendor = agentAccountVendor(('agent' in tool ? tool.agent : tool.agentType) ?? resolveAgentTypeFromCommand(command));
+  if (new PathResolver(repo).environment === 'wsl') return refuseUnreachableAccount(accounts, vendor, 'WSL');
+  await requireTabAccount(accounts, vendor, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accounts.env }, { interactive: true, cwd: repo.path });
 }
 
 const pullRequestsSchema = boundary.array(boundary.object({

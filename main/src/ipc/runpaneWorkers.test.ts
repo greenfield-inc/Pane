@@ -11,6 +11,9 @@ import { PaneError } from '../../../shared/paneError';
 import { CommandRunner } from '../utils/commandRunner';
 import { sendToWorker, startWorker, type WorkerCommandHost, type WorkerStartRequest } from './runpaneWorkers';
 
+const requireTabAccount = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('../services/agentAccounts', async original => ({ ...await original<object>(), tabAccounts: () => ({ ids: {}, env: {} }), requireTabAccount }));
+
 let parent: string;
 let repo: Project;
 beforeEach(() => {
@@ -141,6 +144,14 @@ describe('runpane start', () => {
     const { host, called } = setup({});
     await expect(startWorker(host, repo, request({ command: 'no-such-agent-xyz --fast' }))).rejects.toMatchObject({ code: 'ERR_WORKER_LAUNCH', message: expect.stringContaining('no-such-agent-xyz was not found') });
     expect(called()).toEqual([]);
+  });
+
+  it('makes nothing when the worker\'s account can\'t be used', async () => {
+    const { host, sessions, called } = setup({ place: { worktreePath: path.join(parent, 'search'), pane: { id: 'pane-1', name: 'Search' } } });
+    requireTabAccount.mockRejectedValueOnce(new PaneError('ACCOUNT_SIGNED_OUT', 'It isn\'t signed in.', 'Sign in.'));
+    await expect(startWorker(host, repo, request())).rejects.toMatchObject({ code: 'ACCOUNT_SIGNED_OUT' });
+    expect(called()).toEqual([]);
+    expect(sessions.associate).not.toHaveBeenCalled();
   });
 
   it('refuses a branch with another person\'s PR, but not one of your own or a fork\'s', async () => {
