@@ -24,5 +24,5 @@ export function OptionPicture({ path, approval, label, testID }: { path: string;
 }
 
 const styles = StyleSheet.create({
-  box: { width: 96, height: 64, marginTop: 13, marginRight: 14, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth * 2, overflow: 'hidden' },
+  box: { width: 96, height: 64, marginVertical: 13, marginRight: 14, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth * 2, overflow: 'hidden' },
 });
