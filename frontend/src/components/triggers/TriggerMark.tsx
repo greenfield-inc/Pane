@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Zap } from 'lucide-react';
+import { Zap, ZapOff } from 'lucide-react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import { TRIGGER_KEPT_RUNS, triggerFailed, triggerUnseen, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
+import { TRIGGER_KEPT_RUNS, triggerFailed, triggerUnseen, triggersPaused, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
 import { sessionWhenExact, sessionWhenIn, sessionWhenPast } from '../../../../shared/utils/sessionWhen';
 import { cn } from '../../utils/cn';
+import { PopoverButton } from '../terminal/TerminalPopover';
 import { Tooltip } from '../ui/Tooltip';
 import { RUN_CLASS, compactText, deleteTrigger, runTrigger, seeTrigger, setTriggerOn, useTriggerSheet, waitingText, type TriggerPlace } from './triggerView';
 
@@ -22,14 +23,18 @@ function boltItems(session: OrchestrationSessionSummary): BoltItem[] {
   return items.sort((first, second) => first.at - second.at);
 }
 
+/** What a click on the bolt opens: its lead trigger. A one-time one has nothing more to show than its card, so the click changes it. */
+function openLead(place: TriggerPlace, lead: BoltItem) {
+  if (lead.kind === 'trigger') useTriggerSheet.getState().open({ ...place, triggerId: lead.trigger.id, editing: lead.trigger.at !== undefined });
+}
+
 /**
- * The one bolt after a Session's name while something will reach it at a time: its triggers, its Claude
- * checking back. Gray while waiting, amber when a trigger didn't run, solid blue for one an
- * agent set until the person points at it. Hover for the card; click to open the lead trigger. `covered`
- * is the copy a Session row's hover buttons hide once the row has focus, so Tab skips it for the one that
- * shows. `machineId` names the Session's computer in All machines.
+ * The one bolt on a Session's row while something will reach it at a time: its triggers, its Claude
+ * checking back. Gray while waiting, slashed while every trigger is paused, amber when a trigger didn't run, solid blue for one an
+ * agent set until the person points at it. Hover for the card; click to open the lead trigger. Where
+ * the row's "…" takes its place, TriggerMenuItem has the same card. `machineId` names the Session's computer in All machines.
  */
-export function TriggerMark({ session, machineId, className, covered = false }: { session: OrchestrationSessionSummary; machineId?: string; className?: string; covered?: boolean }) {
+export function TriggerMark({ session, machineId, className }: { session: OrchestrationSessionSummary; machineId?: string; className?: string }) {
   const items = boltItems(session);
   const lead = items[0];
   if (!lead) return null;
@@ -37,30 +42,28 @@ export function TriggerMark({ session, machineId, className, covered = false }: 
   const triggers = session.triggers ?? [];
   const failed = triggers.some(triggerFailed);
   const unseen = triggers.some(trigger => triggerUnseen(trigger, session.openedAt));
+  const paused = triggersPaused(session);
+  const Bolt = paused ? ZapOff : Zap;
   const leadTrigger = lead.kind === 'trigger' ? lead.trigger : undefined;
   const label = !leadTrigger ? 'Claude checks back'
     : triggerFailed(leadTrigger) ? `Trigger ${leadTrigger.name} did not run`
       : `Trigger ${leadTrigger.name}: ${leadTrigger.nextRunAt ? sessionWhenExact(Date.parse(leadTrigger.nextRunAt), Date.now()) : 'paused'}`;
-  const open = () => {
-    if (!leadTrigger) return;
-    // A one-time trigger has nothing more to show than its card: the click changes it.
-    useTriggerSheet.getState().open({ ...place, triggerId: leadTrigger.id, editing: leadTrigger.at !== undefined });
-  };
   return (
     <Tooltip content={<BoltCard session={session} place={place} items={items} />} side="bottom" interactive>
       {/* A span: the row around it is a button. Its Enter and Space stay here too. */}
       <span
         role="button"
-        tabIndex={covered ? -1 : 0}
+        tabIndex={0}
         data-testid="session-trigger"
         data-state={failed ? 'failed' : unseen ? 'new' : 'waiting'}
+        data-paused={paused || undefined}
         aria-label={unseen ? `${label}, set by the agent` : label}
-        onClick={event => { event.stopPropagation(); open(); }}
+        onClick={event => { event.stopPropagation(); openLead(place, lead); }}
         onKeyDown={event => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           event.stopPropagation();
-          open();
+          openLead(place, lead);
         }}
         className={cn(
           'inline-flex h-4 w-4 flex-shrink-0 cursor-pointer items-center justify-center rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive',
@@ -68,8 +71,25 @@ export function TriggerMark({ session, machineId, className, covered = false }: 
           className,
         )}
       >
-        <Zap className={cn('h-3.5 w-3.5', unseen && !failed && 'fill-current')} aria-hidden="true" />
+        <Bolt className={cn('h-3.5 w-3.5', unseen && !failed && 'fill-current')} aria-hidden="true" />
       </span>
+    </Tooltip>
+  );
+}
+
+/** The bolt in the row's menu, while the row has one: its card beside the item, and its click. */
+export function TriggerMenuItem({ session, machineId, onClose }: { session: OrchestrationSessionSummary; machineId?: string; onClose: () => void }) {
+  const place: TriggerPlace = { sessionId: session.id, machineId };
+  const items = boltItems(session);
+  // Edit… and Change… in the card open the dialog, which takes over from the menu.
+  useEffect(() => useTriggerSheet.subscribe(state => { if (state.request) onClose(); }), [onClose]);
+  if (items.length === 0) return null;
+  const Bolt = triggersPaused(session) ? ZapOff : Zap;
+  return (
+    <Tooltip content={<BoltCard session={session} place={place} items={items} />} side="right" interactive>
+      <PopoverButton role="menuitem" onClick={() => openLead(place, items[0])}>
+        <span className="flex items-center gap-2"><Bolt className="h-4 w-4" />Triggers</span>
+      </PopoverButton>
     </Tooltip>
   );
 }
@@ -88,7 +108,7 @@ function BoltCard({ session, place, items }: { session: OrchestrationSessionSumm
     for (const id of unseenIds.split(',')) void seeTrigger(place, id);
   }, [unseenIds, place.sessionId, place.machineId]); // oxlint-disable-line react-hooks/exhaustive-deps -- `place` is rebuilt each render.
   return (
-    <div className="flex max-h-[70vh] w-[280px] flex-col gap-3 overflow-y-auto py-1 text-left" data-testid="session-trigger-card" role="presentation" onClick={event => event.stopPropagation()}>
+    <div className="flex max-h-[70vh] w-[280px] flex-col gap-3 overflow-y-auto py-1 text-left" data-testid="session-trigger-card" data-terminal-popover-submenu role="presentation" onClick={event => event.stopPropagation()}>
       {items.map((item, position) => (
         <div key={item.kind === 'trigger' ? item.trigger.id : item.kind} className={position > 0 ? 'border-t border-border-primary pt-3' : undefined}>
           {item.kind === 'trigger'

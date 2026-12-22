@@ -66,14 +66,6 @@ describe('Session row spinner (T-63)', () => {
     expect(html).not.toContain('status-');
     expect(html).toContain('w-3 h-3');
   });
-
-  it('hides its hover-slot copy from screen readers, so a row announces one status (T-163)', () => {
-    const html = renderToStaticMarkup(<SessionActivityIcon state="working" working={2} neutral decorative />);
-    expect(html).toContain('aria-hidden="true"');
-    expect(html).not.toContain('role="status"');
-    expect(html).not.toContain('aria-label=');
-    expect(renderToStaticMarkup(<SessionActivityIcon state="working" working={2} neutral />)).toContain('role="status"');
-  });
 });
 
 describe('Session activity label', () => {

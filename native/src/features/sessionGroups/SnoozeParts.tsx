@@ -8,17 +8,17 @@ import { Icon, Text } from '@/ui';
 
 import { sessionClock } from './sessionGroups';
 
-/** The bolt beside a Session's time: when its next trigger runs or its agent checks back. Blue for one an agent set, until the Session is opened. */
+/** The bolt beside a Session's time: when its next trigger runs or its agent checks back. Blue for one an agent set, until the Session is opened; slashed while every trigger is paused. */
 export function SessionClock({ session, now }: { session: Pick<OrchestrationSessionRecord, 'id' | 'triggers' | 'checkBack' | 'openedAt'>; now: number }) {
   const theme = useTheme();
   const mark = sessionClock(session, now);
   if (!mark) return null;
-  const when = mark.failed ? 'Didn’t run' : sessionWhenShort(mark.at, now);
-  const what = mark.failed ? 'Trigger didn’t run' : mark.kind === 'trigger' ? `Trigger runs ${when}` : `Claude checks back ${when}`;
+  const when = mark.failed ? 'Didn’t run' : mark.paused ? 'Paused' : sessionWhenShort(mark.at, now);
+  const what = mark.failed ? 'Trigger didn’t run' : mark.paused ? 'Triggers paused' : mark.kind === 'trigger' ? `Trigger runs ${when}` : `Claude checks back ${when}`;
   const label = `${mark.agent ? 'Set by the agent. ' : ''}${mark.text ? `${what}: ${mark.text}` : what}`;
   return (
     <View testID={`session-clock-${session.id}`} accessible accessibilityLabel={label} style={styles.clock}>
-      <Icon ios={mark.agent ? 'bolt.fill' : 'bolt'} android="bolt" size={11} color={mark.failed ? theme.colors.warning : mark.agent ? theme.colors.accentText : theme.colors.textMuted} />
+      <Icon ios={mark.paused ? 'bolt.slash' : mark.agent ? 'bolt.fill' : 'bolt'} android={mark.paused ? 'flash_off' : 'bolt'} size={11} color={mark.failed ? theme.colors.warning : mark.agent ? theme.colors.accentText : theme.colors.textMuted} />
       <Text variant="rowDetail" tone={mark.failed ? 'warning' : 'muted'} maxScale={1.5} numberOfLines={1}>{when}</Text>
     </View>
   );

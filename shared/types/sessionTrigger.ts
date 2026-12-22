@@ -108,6 +108,11 @@ export function triggerFailed(trigger: Pick<SessionTrigger, 'runs' | 'waiting' |
   return trigger.at === undefined || Date.parse(trigger.countedTo) >= Date.parse(trigger.at);
 }
 
+/** Every trigger is paused and nothing else will reach the Session: no run on its way, no Claude check-back. The bolt is slashed. */
+export function triggersPaused({ triggers = [], checkBack }: { triggers?: ReadonlyArray<Pick<SessionTrigger, 'enabled' | 'waiting'>>; checkBack?: object }): boolean {
+  return triggers.length > 0 && !checkBack && triggers.every(trigger => !trigger.enabled && !trigger.waiting);
+}
+
 /** Set by an agent and not yet seen: the bolt is solid blue. Opening the Session after it was set counts as seeing it. */
 export function triggerUnseen(trigger: Pick<SessionTrigger, 'setBy'>, openedAt?: string): boolean {
   const setBy = trigger.setBy;

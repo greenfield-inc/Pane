@@ -1,5 +1,5 @@
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
-import { triggerFailed, triggerUnseen } from '@shared/types/sessionTrigger';
+import { triggerFailed, triggerUnseen, triggersPaused } from '@shared/types/sessionTrigger';
 
 /**
  * Session Groups, Snooze and the clock on the phone, without React Native: Home and (later) the
@@ -44,11 +44,14 @@ export interface SessionClockMark {
   failed?: true;
   /** An agent set a trigger the person hasn't seen: blue until they open the Session. */
   agent?: true;
+  /** Every trigger is paused: a slashed bolt, and no time. */
+  paused?: true;
 }
 
 export function sessionClock(session: Pick<OrchestrationSessionRecord, 'triggers' | 'checkBack' | 'openedAt'>, now: number): SessionClockMark | null {
   const failed = session.triggers?.find(triggerFailed);
   if (failed) return { kind: 'trigger', at: Date.parse(failed.runs[0].at), text: failed.name, failed: true };
+  if (triggersPaused(session)) return { kind: 'trigger', at: now, paused: true };
   const agent = session.triggers?.some(trigger => triggerUnseen(trigger, session.openedAt)) === true;
   const marks: SessionClockMark[] = [
     ...(session.triggers ?? []).map(trigger => ({ kind: 'trigger' as const, at: Date.parse(trigger.nextRunAt ?? ''), text: trigger.name })),
