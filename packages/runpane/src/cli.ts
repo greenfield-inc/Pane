@@ -74,6 +74,7 @@ import {
   runSessionsGet,
   runSessionsList,
   runSessionsOverview,
+  runWorkers,
   runLockAcquire,
   runLockList,
   runLockRelease,
@@ -260,6 +261,9 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   },
   'agents send': async (parsed, _telemetryContext) => {
     return runAgentsSend(parsed);
+  },
+  'workers': async (parsed, _telemetryContext) => {
+    return runWorkers(parsed);
   },
   'repos list': async (parsed, _telemetryContext) => {
     return runReposList(parsed);

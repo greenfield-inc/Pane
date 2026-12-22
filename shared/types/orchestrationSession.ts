@@ -74,6 +74,8 @@ export interface OrchestrationAssociation {
   machine?: OrchestrationMemberMachine;
   /** A remote Pane's name when it joined; a local Pane's name is read from this computer. */
   name?: string;
+  /** Agent tab id to its short name, unique in the Session (`runpane workers`). A Pane from before it drops them; they are given again. */
+  workerNames?: Record<string, string>;
 }
 
 export interface OrchestrationMemberMachine {
@@ -390,6 +392,41 @@ export interface OrchestrationPanelOverview {
   missing?: boolean;
   /** This panel's latest `runpane report`. */
   report?: OrchestrationPanelReport;
+  /** What this agent tab is doing, for `runpane workers`; only in `runpane:panes:overview`, and absent on a tab with no agent. */
+  worker?: WorkerStatus;
+}
+
+export const WORKER_STATES = ['starting', 'busy', 'idle', 'waiting', 'usage-limit', 'exited', 'done', 'unknown'] as const;
+export type WorkerState = typeof WORKER_STATES[number];
+
+/** What an agent tab is doing. `since`: when Pane last saw the state change, absent when it didn't. */
+export interface WorkerStatus {
+  state: WorkerState;
+  since?: string;
+  /** Why, in a few words: the vendor's usage-limit notice, or how the agent ended. */
+  detail?: string;
+}
+
+/** One worker of a Session, as `runpane workers` lists it. */
+export interface SessionWorker {
+  name: string;
+  state: WorkerState;
+  since: string | null;
+  detail?: string;
+  agent?: string;
+  branch?: string;
+  pr?: { number: number; url?: string; state?: string };
+  /** The computer it runs on, when not this one. */
+  machine?: string;
+  paneId: string;
+  panelId: string;
+}
+
+export interface SessionWorkers {
+  session: { id: string; name: string };
+  workers: SessionWorker[];
+  /** Panes on other computers that could not be read, each as a sentence. */
+  problems: string[];
 }
 
 /**

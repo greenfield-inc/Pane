@@ -2161,6 +2161,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "agents start": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents status": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents send": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "workers": lambda parsed, context: run_unsupported_contract(parsed, context),
 }
 _contract_commands = {command["name"] for command in RUNPANE_CONTRACT["commands"]}
 _missing_handlers = _contract_commands - COMMAND_HANDLERS.keys()

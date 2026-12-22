@@ -35,6 +35,8 @@ export interface SessionChatTabs {
   ensure(panelId: string): Promise<void>;
   isRunning(panelId: string): boolean;
   agentState(panelId: string): AgentState;
+  /** What the tab's agent is doing (`runpane workers`), without starting it. */
+  workerEvidence(panelId: string): Omit<ChatWorkerEvidence, 'report'> | undefined;
   /** Saves the Session's folder on its chat, which a chat that came from a terminal lacks. */
   setSessionFolder(panelId: string, folder: string): void;
   /** Reload or Switch profile: restart on a new launch once the agent's reply ends (T-63). */
@@ -94,7 +96,7 @@ import type { Session } from '../types/session';
 import type { SkillCacheManager } from './skillCacheManager';
 import type { PaneChatManager } from './paneChatManager';
 import type { GitStatusManager } from './gitStatusManager';
-import type { TerminalAgentReport, ToolPanel, TerminalPanelState, TerminalPausedMark, TerminalRelaunchFailure, TerminalRelaunchRequest, TerminalRelaunchRollback } from '../../../shared/types/panels';
+import { pausedMarkOf, type TerminalAgentReport, type ToolPanel, type TerminalPanelState, type TerminalPausedMark, type TerminalRelaunchFailure, type TerminalRelaunchRequest, type TerminalRelaunchRollback } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import {
   LEGACY_ORCHESTRATION_SESSION_ID,
@@ -129,6 +131,9 @@ import {
   type OrchestrationSessionUpdateInput,
   type OrchestrationSessionView,
   type SessionEffectiveProfile,
+  type SessionWorker,
+  type SessionWorkers,
+  type WorkerStatus,
 } from '../../../shared/types/orchestrationSession';
 import {
   DEFAULT_PANE_CHAT_AGENT,
@@ -144,6 +149,8 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { OrchestrationSessionStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
 import { SessionActivityService, type SessionActivityMembers } from './sessionActivity';
 import type { WorkspaceSessionMembership } from './workspaceJournal';
+import { chatWorkerStatus, moveWorker, nameWorkers, terminalWorkerStatus, type ChatWorkerEvidence } from './sessionWorkers';
+import type { RunpaneWorkspaceEntry } from '../../../shared/types/runpaneOrchestration';
 import { agentReportData, readPanelAgentReport } from './agentReport';
 import { paneChatFirstPrompt } from './paneChatMigrateOffer';
 import { readOnlyPaneCaller } from '../daemon/commandRegistry';
@@ -199,6 +206,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     },
   });
   private remoteMachines: RemoteMachineAccess | undefined;
+  private journalOf: ((paneId: string) => readonly RunpaneWorkspaceEntry[]) | undefined;
   private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
   /** When each Session was open before the visit it is on now, by its chat Pane's id. */
   private readonly previousVisits = new Map<string, string>();
@@ -1545,7 +1553,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const record = data.sessions.find(session => session.panelIds[session.agent] === fromPanelId);
-      if (!record) return { owner: 'chat' };
+      if (!record) {
+        this.moveWorkerName(data, fromPanelId, toPanelId);
+        return { owner: 'chat' };
+      }
       const target = panelManager.getPanel(toPanelId);
       if (!target) return { owner: 'terminal', chatReleased: true, reason: `chat tab ${toPanelId} is missing` };
       const release = async (reason: string): Promise<SessionAdoption> => {
@@ -1580,6 +1591,27 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** A handoff opened tab `toPanelId` to take over from `fromPanelId`: it is the worker of that name now. */
+  async replaceWorkerTab(fromPanelId: string, toPanelId: string): Promise<void> {
+    await withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      this.moveWorkerName(this.store.read(), fromPanelId, toPanelId);
+    });
+  }
+
+  /** Never fails what replaced the tab: a name that can't be moved is only given again. */
+  private moveWorkerName(data: OrchestrationSessionStoreData, fromPanelId: string, toPanelId: string): void {
+    const paneId = panelManager.getPanel(toPanelId)?.sessionId;
+    if (!paneId || panelManager.getPanel(fromPanelId)?.sessionId !== paneId) return;
+    const record = data.sessions.find(session => session.associations.some(association => association.paneId === paneId));
+    if (!record) return;
+    try {
+      this.store.write(replaceSession(data, { ...record, associations: record.associations.map(association => association.paneId === paneId ? moveWorker(association, fromPanelId, toPanelId) : association) }));
+    } catch (error) {
+      console.warn(`[OrchestrationSessionManager] Tab ${toPanelId} did not take over the worker name of ${fromPanelId}: ${reasonOf(error)}`);
+    }
+  }
+
   /** The launch a Session saved for its agent tab `panelId` (its template's when none was set); undefined for any other tab. */
   agentLaunchCommand(panelId: string): string | undefined {
     const record = this.store.read().sessions.find(session => session.panelIds[session.agent] === panelId);
@@ -1611,11 +1643,13 @@ export class OrchestrationSessionManager extends EventEmitter {
           );
         }
       }
-      const joined = !current.associations.some(item => item.paneId === input.paneId);
+      const linked = current.associations.find(item => item.paneId === input.paneId);
+      const joined = !linked;
       const association: OrchestrationAssociation = {
         paneId: input.paneId,
         panelIds,
         attachedAt: new Date().toISOString(),
+        workerNames: linked?.workerNames,
       };
       const nextRecord = {
         ...current,
@@ -1658,13 +1692,15 @@ export class OrchestrationSessionManager extends EventEmitter {
           `Pane ${member.name} on ${member.machine.label} is already associated with Session ${owner.name}`,
           `It stays with ${owner.name}. To move it, detach it there first with \`runpane sessions detach --session ${owner.id} --pane ${member.paneId}\`, then associate it.`);
       }
-      const joined = !current.associations.some(item => item.paneId === member.paneId);
+      const linked = current.associations.find(item => item.paneId === member.paneId);
+      const joined = !linked;
       const association: OrchestrationAssociation = {
         paneId: member.paneId,
         panelIds: [...new Set(member.panelIds ?? [])],
         attachedAt: new Date().toISOString(),
         machine: { id: member.machine.id, label: member.machine.label },
         name: member.name,
+        workerNames: linked?.workerNames,
       };
       const nextRecord = {
         ...current,
@@ -1732,6 +1768,11 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** Reads a Pane's entries in the watch journal; set once the journal exists. */
+  setJournal(journalOf: (paneId: string) => readonly RunpaneWorkspaceEntry[]): void {
+    this.journalOf = journalOf;
+  }
+
   /** Reads a member Pane's pull request; set once the PR watch exists. */
   setPullRequests(pullRequestOf: (paneId: string) => OrchestrationPanePr | undefined): void {
     this.pullRequestOf = pullRequestOf;
@@ -1787,6 +1828,49 @@ export class OrchestrationSessionManager extends EventEmitter {
     const terminalReason = this.terminalReason(record);
     if (terminalReason) result.terminalReason = terminalReason;
     return result;
+  }
+
+  /** `runpane workers`: the Session's agent tabs by name, each with what it is doing. A tab without a name gets one here. */
+  async workers(selector: OrchestrationSessionSelector): Promise<SessionWorkers> {
+    const record = await withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      return clone(this.findSession(this.store.read(), selector));
+    });
+    const read = await Promise.all(record.associations.map(association => this.readPaneOverview(association, true)));
+    const panes = read.filter(pane => !pane.archived && !pane.missing).map(pane => ({
+      pane,
+      reached: !pane.machine || pane.machine.state === 'online',
+      // A computer with a Pane from before this one lists its agent tabs without what they are doing.
+      tabs: pane.panels.filter(panel => panel.worker !== undefined || (pane.machine !== undefined && panel.agentType !== undefined)),
+    }));
+    const associations = await withLock('orchestration-sessions', async () => {
+      const data = this.store.read();
+      const current = this.findSession(data, { sessionId: record.id });
+      const named = nameWorkers(current.associations, panes.map(({ pane, reached, tabs }) => ({ paneId: pane.paneId, name: pane.name, tabs, complete: reached })));
+      if (named !== current.associations) this.store.write(replaceSession(data, { ...current, associations: named }));
+      return named;
+    });
+    const workers: SessionWorker[] = [];
+    const problems: string[] = [];
+    for (const { pane, reached, tabs } of panes) {
+      const names = associations.find(association => association.paneId === pane.paneId)?.workerNames ?? {};
+      const older = `Pane on ${pane.machine?.label} is older and can't say; update it there`;
+      const unread = pane.machine?.state === 'older-pane' ? older : `${pane.machine?.label} can't be reached`;
+      if (!reached) problems.push(`Pane ${pane.name} was not read: ${unread}.`);
+      const pr = pane.pr ?? (pane.git?.prNumber === undefined ? undefined : { number: pane.git.prNumber, url: pane.git.prUrl, state: pane.git.prState });
+      for (const panelId of reached ? tabs.map(tab => tab.panelId) : Object.keys(names)) {
+        const name = names[panelId];
+        if (!name) continue;
+        const tab = tabs.find(candidate => candidate.panelId === panelId);
+        const status: WorkerStatus = tab?.worker ?? { state: 'unknown', detail: reached ? older : unread };
+        workers.push({
+          name, state: status.state, since: status.since ?? null, detail: status.detail, agent: tab?.agentType, branch: pane.branch,
+          pr: pr && { number: pr.number, url: pr.url, state: pr.state },
+          machine: pane.machine?.label, paneId: pane.paneId, panelId,
+        });
+      }
+    }
+    return { session: { id: record.id, name: record.name }, workers, problems };
   }
 
   /**
@@ -2885,7 +2969,21 @@ export class OrchestrationSessionManager extends EventEmitter {
     };
   }
 
-  private async readPaneOverview(association: OrchestrationAssociation): Promise<OrchestrationPaneOverview> {
+  /** What an agent tab is doing; undefined for a tab with no agent. */
+  private async workerStatus(panel: ToolPanel, journal: readonly RunpaneWorkspaceEntry[]): Promise<WorkerStatus | undefined> {
+    const report = readPanelAgentReport(panel);
+    if (panel.type === 'chat') {
+      const evidence = this.chatTabs().workerEvidence(panel.id);
+      return evidence ? chatWorkerStatus({ ...evidence, report }) : { state: 'unknown' };
+    }
+    if (panel.type !== 'terminal') return undefined;
+    // SAFETY: terminal panels persist TerminalPanelState as their custom state.
+    const state = (panel.state.customState ?? {}) as TerminalPanelState;
+    if (!state.isCliPanel && !isAgentFarmLaunchCommand(state.initialCommand)) return undefined;
+    return terminalWorkerStatus(panel.id, { terminal: await terminalPanelManager.workerEvidence(panel.id), paused: pausedMarkOf(panel) !== undefined, report, journal });
+  }
+
+  private async readPaneOverview(association: OrchestrationAssociation, withWorkers = false): Promise<OrchestrationPaneOverview> {
     if (association.machine) return this.readRemotePaneOverview(association, association.machine);
     const pane = this.sessionManager.getSession(association.paneId);
     if (!pane) {
@@ -2924,6 +3022,10 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (report) overview.report = report;
       return overview;
     });
+    if (withWorkers) {
+      const journal = this.journalOf?.(pane.id) ?? [];
+      await Promise.all(allPanels.map(async (panel, index) => { panels[index].worker = await this.workerStatus(panel, journal); }));
+    }
     const panelIds = new Set(allPanels.map(panel => panel.id));
     for (const panelId of association.panelIds) {
       if (!panelIds.has(panelId)) panels.push(missingPanel(panelId));
@@ -2959,7 +3061,7 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   /** A Pane's own row, as its machine reports it to a Session on another computer. */
   async paneOverview(paneId: string): Promise<OrchestrationPaneOverview> {
-    return this.readPaneOverview({ paneId, panelIds: [], attachedAt: new Date().toISOString() });
+    return this.readPaneOverview({ paneId, panelIds: [], attachedAt: new Date().toISOString() }, true);
   }
 
   private async readRemotePaneOverview(association: OrchestrationAssociation, machine: OrchestrationMemberMachine): Promise<OrchestrationPaneOverview> {

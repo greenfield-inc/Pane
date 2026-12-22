@@ -411,7 +411,7 @@ describe('OrchestrationSessionStore', () => {
 
   it('keeps a remote member through a reload, out of the file an older Pane reads', () => {
     const filePath = createStorePath();
-    const local = { paneId: 'pane-local', panelIds: [], attachedAt: '2026-09-16T12:00:00.000Z' };
+    const local = { paneId: 'pane-local', panelIds: [], attachedAt: '2026-09-16T12:00:00.000Z', workerNames: { tab: 'search-page' } };
     const remote = { ...local, paneId: 'pane-devbox', machine: { id: 'tailnet-devbox', label: 'parsa-devbox' }, name: 'Windows build' };
     new OrchestrationSessionStore(filePath).write({ version: ORCHESTRATION_SESSION_STORE_VERSION, sessions: [createRecord({ associations: [local, remote] })] });
 

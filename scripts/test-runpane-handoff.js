@@ -179,12 +179,13 @@ test('receiver starts at immutable sender commit and uses selected local Pane di
 
 test('a handoff on this machine from inside a Pane opens the receiver as a tab in that Pane, not a new Pane', (t) => {
   const f=fixture(t); fs.writeFileSync(path.join(f.root,'note.md'),filled());
-  const calls=receiver(f); f.env.PANE_SESSION_ID='sender-pane';
+  const calls=receiver(f); f.env.PANE_SESSION_ID='sender-pane'; f.env.PANE_PANEL_ID='sender-panel';
   const result=f.run();
   assert.equal(result.status,0,result.stderr);
   assert.equal(calls().some(a=>a.channel==='runpane:panes:create'),false);
   const tab=calls().find(a=>a.channel==='runpane:panels:create');
   assert.equal(tab.args[0].paneId,'sender-pane');
+  assert.equal(tab.args[0].replacesPanelId,'sender-panel','the new tab takes over the sender\'s worker name');
   assert.match(tab.args[0].tool.initialInput,/^Read the handoff note at .* and continue the work it describes/);
   assert.equal(JSON.parse(result.stdout).receiver.route,'tab');
 });

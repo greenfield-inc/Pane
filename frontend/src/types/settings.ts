@@ -142,6 +142,7 @@ export type SettingsSettingId =
   | 'chat-prompt-suggestions'
   | 'notes'
   | 'session-groups'
+  | 'session-workers'
   | 'remote-screen'
   | 'auto-continue'
   | 'profiles'

@@ -27,6 +27,7 @@ import type { AgentChatConfigOption } from '../../../../shared/types/agentChat';
 import { sessionMovingError } from '../../../../shared/types/sessionMove';
 import { promptForAgent } from '../../../../shared/types/paneChat';
 import { CHAT_STALL_MS, chatMidTurn, isRunpaneWait } from '../agentStatus/midTurn';
+import type { ChatWorkerEvidence } from '../sessionWorkers';
 import { transcriptMarkdown, transcriptPrompt, writeTranscriptFile } from './transcriptFile';
 import { profilesOn } from '../agentFarm/profilesFeature';
 
@@ -298,6 +299,23 @@ export class ChatTabManager {
     if (!state || this.isClosing(panelId)) return 'unknown';
     const tab = this.tab(panelId);
     return publishedState(this.snapshot(panelId, state, tab, 0), tab);
+  }
+
+  /** What the tab's agent is doing, for `runpane workers`, without starting it. */
+  workerEvidence(panelId: string): Omit<ChatWorkerEvidence, 'report'> | undefined {
+    const state = this.options.store.state(panelId);
+    if (!state) return undefined;
+    const receipt = state.receipts?.at(-1);
+    const reply = this.lastMessage(panelId)?.parts.map(part => part.type === 'text' ? part.text : '').join('');
+    return {
+      status: this.status(state, this.tab(panelId)),
+      running: this.isRunning(panelId),
+      paused: state.paused !== undefined,
+      problem: state.problem?.message,
+      lastText: receipt?.state === 'failed' ? receipt.error : reply,
+      turnStartedAt: state.turn?.startedAt,
+      turns: state.turnTimes?.turns ?? [],
+    };
   }
 
   /**

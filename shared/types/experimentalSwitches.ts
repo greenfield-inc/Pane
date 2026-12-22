@@ -9,6 +9,7 @@ export const SYNCED_EXPERIMENTAL_SWITCHES = [
   'notesEnabled',
   'sessionGroupsEnabled',
   'sessionProfilesEnabled',
+  'sessionWorkersEnabled',
 ] as const;
 
 export type SyncedExperimentalSwitch = typeof SYNCED_EXPERIMENTAL_SWITCHES[number];

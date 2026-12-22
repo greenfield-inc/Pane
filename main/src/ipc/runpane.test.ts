@@ -3213,6 +3213,18 @@ describe('runpane IPC handlers', () => {
     expect(services.expectedReportTracker?.expectation('panel-farm')).toBeUndefined();
   });
 
+  it('gives the tab a handoff opens the worker name of the tab it takes over from', async () => {
+    vi.mocked(panelManager.createPanel).mockResolvedValue({ ...terminalPanel, id: 'panel-receiver' });
+    const replaceWorkerTab = vi.fn(async () => undefined);
+    // SAFETY: a terminal tab's create reads only these two from the Session manager.
+    const manager = { replaceWorkerTab, approvalSession: () => undefined } as never;
+    const registry = createRegistry(createServices({ orchestrationSessionManager: manager }));
+
+    await registry.invoke('runpane:panels:create', [{ paneId: session.id, tool: { command: 'codex' }, noFocus: true, replacesPanelId: 'panel-sender' }]);
+
+    expect(replaceWorkerTab).toHaveBeenCalledWith('panel-sender', 'panel-receiver');
+  });
+
   it('opens a tab that resumes a native session id, recording it as the tab\'s id', async () => {
     vi.mocked(panelManager.createPanel).mockResolvedValue(terminalPanel);
     await createRegistry(createServices()).invoke('runpane:panels:create', [{

@@ -1183,6 +1183,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
       source: 'agent', noFocus: true, focus: false, waitReady: true, yes: true,
     });
     if (resumedId) panelRequest.resume = resumedId;
+    panelRequest.replacesPanelId = noteOrigin.originPanel;
     try {
       const panel = await invokeDaemon('runpane:panels:create', [panelRequest], panelCreateResultSchema, {
         paneDir: parsed.paneDir,

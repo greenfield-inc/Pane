@@ -2667,6 +2667,17 @@
       "otherMachines": true
     },
     {
+      "name": "workers",
+      "summary": "List a Session's workers by name, each with its branch, PR and what it is doing.",
+      "usage": [
+        "runpane workers [--session <id|name>] [--json] [--pane-dir <path>]"
+      ],
+      "wrappers": [
+        "npm"
+      ],
+      "localControl": true
+    },
+    {
       "name": "report",
       "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
       "usage": [
@@ -6037,6 +6048,19 @@
         "  --json                          Print machine-readable output.",
         "  --pane-dir <path>               Connect to a specific Pane data directory."
       ],
+      "workers": [
+        "Usage:",
+        "  runpane workers [--session <id|name>] [--json] [--pane-dir <path>]",
+        "",
+        "List a Session's workers by name, each with its branch, PR and what it is doing.",
+        "",
+        "States: starting, busy, idle, waiting (on a prompt), usage-limit, exited, done, or unknown when Pane can't tell.",
+        "",
+        "Options:",
+        "  --session <id|name>             Session id or name; defaults to the one this terminal orchestrates.",
+        "  --json                          Print machine-readable output.",
+        "  --pane-dir <path>               Connect to a specific Pane data directory."
+      ],
       "sessions": [
         "Usage:",
         "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger> [options]",
@@ -8970,6 +8994,13 @@
         "",
         "`runpane agents send` ships in the npm package and the Pane app, not in the Python package.",
         "Run it with Node instead: npx --yes runpane@latest agents send"
+      ],
+      "workers": [
+        "Usage:",
+        "  runpane workers [--session <id|name>] [--json] [--pane-dir <path>]",
+        "",
+        "`runpane workers` ships in the npm package and the Pane app, not in the Python package.",
+        "Run it with Node instead: npx --yes runpane@latest workers"
       ],
       "sessions": [
         "Usage:",
@@ -19074,6 +19105,119 @@
       },
       "additionalProperties": false
     },
+    "sessionWorkersResult": {
+      "type": "object",
+      "required": [
+        "ok",
+        "session",
+        "workers",
+        "problems"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "session": {
+          "type": "object",
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "workers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "state",
+              "since",
+              "paneId",
+              "panelId"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Unique in the Session, and kept when its tab is replaced."
+              },
+              "state": {
+                "enum": [
+                  "starting",
+                  "busy",
+                  "idle",
+                  "waiting",
+                  "usage-limit",
+                  "exited",
+                  "done",
+                  "unknown"
+                ]
+              },
+              "since": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "detail": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "branch": {
+                "type": "string"
+              },
+              "pr": {
+                "type": "object",
+                "required": [
+                  "number"
+                ],
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "machine": {
+                "type": "string",
+                "description": "The computer it runs on, when not this one."
+              },
+              "paneId": {
+                "type": "string"
+              },
+              "panelId": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Panes on other computers that could not be read."
+        }
+      }
+    },
     "agentSendResult": {
       "type": "object",
       "required": [
@@ -28112,6 +28256,41 @@
           "`delivered` is true when the agent took the message or queued it for after its current turn; `delivery` says which (`taken` or `queued`) and how Pane knows (`transcript` or `screen`). Never resend a delivered message.",
           "It types the text, then queues with Tab when Codex is working or submits with Enter when ready. It is for messages, not keys. To answer a menu, use `runpane panels input --panel <panel-id> --keys down,enter --yes`, then check the screen with `runpane agents status`.",
           "`--as-file-pointer` writes the text to a prompt file readable only by you, inside the Pane's git worktree at `.pane/prompts/` (hidden by the repository's `.git/info/exclude`, never committed) when it has one, otherwise under `<pane-dir>/prompts/<pane-id>/`, so an agent limited to its working directories reads it without a permission prompt, and sends the one line `Read and follow <path>`, with the path relative to the worktree (where the agent starts) when the file is inside it; the result's `promptFile` is always absolute. Prefer it for long prompts."
+        ]
+      },
+      "workers": {
+        "name": "workers",
+        "summary": "List a Session's workers by name, each with its branch, PR and what it is doing.",
+        "details": "Experimental. Read-only for the workers: Pane answers from what it already sees, and never asks an agent.",
+        "requiresPaneDaemon": true,
+        "mutates": false,
+        "arguments": [
+          {
+            "name": "--session",
+            "value": "<id|name>",
+            "required": false,
+            "description": "Session id or name; defaults to the one this terminal orchestrates."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane workers --session <id|name> --json"
+        ],
+        "jsonSchemas": [
+          "sessionWorkersResult"
+        ],
+        "notes": [
+          "`since` is when Pane last saw the state change, and null when it did not see it. `unknown` means Pane can't tell."
         ]
       },
       "report": {

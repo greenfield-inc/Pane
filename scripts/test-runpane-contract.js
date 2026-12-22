@@ -8368,6 +8368,45 @@ async function checkPaneCreateResultFields() {
   }
 }
 
+/** `runpane workers`: npm only, the Session it orchestrates by default, one object with --json, and exit 1 when it can't answer. */
+async function checkWorkers() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-workers-'));
+  try {
+    const result = {
+      ok: true, session: { id: 's-1', name: 'Shop' }, problems: ["Pane Build was not read: devbox can't be reached."],
+      workers: [
+        { name: 'search-page', state: 'busy', since: '2026-12-21T10:00:00.000Z', agent: 'claude', branch: 'search', pr: { number: 12, url: 'https://example.test/12', state: 'open' }, paneId: 'pane-1', panelId: 'tab-1' },
+        { name: 'build', state: 'unknown', since: null, detail: "devbox can't be reached", machine: 'devbox', paneId: 'pane-2', panelId: 'tab-2' },
+      ],
+    };
+    const requests = [];
+    const run = (args, env, response = { result }) => withFakeDaemon(paneDir, () => response,
+      () => runCliOnce('npm', ['workers', ...args], paneDir, 20_000, { PANE_ORCHESTRATION_SESSION_ID: '', ...env }),
+      (frame) => { if (frame.type === 'request' && frame.channel === 'runpane:sessions:workers') requests.push(frame.args); });
+
+    const json = await run(['--json'], { PANE_ORCHESTRATION_SESSION_ID: 's-1' });
+    assert.strictEqual(json.code, 0, json.stderr);
+    assert.deepStrictEqual(JSON.parse(json.stdout), result);
+    const table = await run(['--session', 'Shop']);
+    assert.deepStrictEqual(requests, [[{ sessionId: 's-1' }], [{ sessionId: 'Shop' }]]);
+    const lines = lf(table.stdout).trimEnd().split('\n');
+    assert.match(lines[0], /^NAME +STATE +SINCE +BRANCH +PR$/);
+    assert.match(lines[1], /^search-page +busy +2026-12-2\d \d\d:\d\d:\d\d +search +#12$/);
+    assert.match(lines[2], /^build \(devbox\) +unknown +- +- +- +devbox can't be reached$/);
+    assert.strictEqual(lf(table.stderr).trim(), result.problems[0]);
+
+    const refused = await run(['--session', 'Nope', '--json'], {}, { error: { code: 'ERR_SESSION_NOT_FOUND', message: 'Session Nope not found' } });
+    assert.strictEqual(refused.code, 1);
+    assert.strictEqual(JSON.parse(refused.stdout).error.code, 'ERR_SESSION_NOT_FOUND');
+    const none = await run(['--json']);
+    assert.strictEqual(none.code, 1);
+    assert.strictEqual(JSON.parse(none.stdout).error.code, 'ERR_WORKERS_SESSION_REQUIRED');
+    assert.strictEqual((await runCliOnce('pip', ['workers', '--session', 'Shop'], paneDir)).code, 2);
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 /** Autopilot was removed (D-770): `runpane autopilot …` is refused alike by npm and pip, and its old answers still read in the inbox. */
 async function checkAutopilotRemoved() {
   const removed = {
@@ -8524,6 +8563,7 @@ function runPythonParityTests() {
 const checks = [
   checkWatchStreamParity,
   checkAutopilotRemoved,
+  checkWorkers,
   checkPanelsConversation,
   checkRunCommand,
   checkRunWaitExits,

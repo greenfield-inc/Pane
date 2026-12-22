@@ -53,6 +53,7 @@ import { sharedEmulatorThread, type RemoteTerminalEmulator, type TerminalEmulato
 import type { ScreenState } from './terminalEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
 import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
+import type { TerminalWorkerEvidence } from './sessionWorkers';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
@@ -3567,6 +3568,27 @@ export class TerminalPanelManager extends EventEmitter {
     if (!terminal || terminal.destroying || !terminal.lastStatusScan) return false;
     const { detection, screen } = terminal.lastStatusScan;
     return terminalRestsWithBackgroundWork({ screenText: screen.screenText, agentType: terminal.agentType, detection, screenChangedAt: terminal.screenChangedAt }, now);
+  }
+
+  /** What a running agent tab shows, for `runpane workers`; undefined when its terminal isn't running. */
+  async workerEvidence(panelId: string): Promise<TerminalWorkerEvidence['terminal']> {
+    const terminal = this.terminals.get(panelId);
+    if (!terminal || terminal.destroying) return undefined;
+    const snapshot = this.getTerminalSnapshot(panelId);
+    const writtenAt = terminal.launchCommandWrittenAt;
+    return {
+      agentType: snapshot?.agentType,
+      status: this.getAgentStatus(panelId),
+      detection: terminal.lastStatusScan?.detection,
+      screenText: snapshot?.screenText ?? '',
+      rests: this.restsWithBackgroundWork(panelId),
+      inputBox: this.showsInputBox(terminal),
+      exited: await this.hasLaunchCommandExited(panelId),
+      programRuns: this.getForegroundProcess(panelId) !== undefined,
+      launching: terminal.heldInitialInput !== undefined
+        || (snapshot?.isCliPanel === true && snapshot.isCliReady !== true)
+        || (writtenAt !== undefined && Date.now() - writtenAt < LAUNCH_EXIT_GRACE_MS),
+    };
   }
 
   private emitActivityStatus(terminal: TerminalProcess): void {

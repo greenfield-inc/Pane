@@ -71,6 +71,7 @@ const associationSchema: BoundarySchema<OrchestrationAssociation> = boundary.obj
   attachedAt: timestampSchema,
   machine: boundary.optional(boundary.object({ id: boundary.nonEmptyString, label: boundary.nonEmptyString })),
   name: boundary.optional(boundary.nonEmptyString),
+  workerNames: boundary.optional(boundary.record(boundary.nonEmptyString)),
 });
 
 /** Remote members by Session id, in their own file so a Pane from before remote members never reads or rewrites them. */

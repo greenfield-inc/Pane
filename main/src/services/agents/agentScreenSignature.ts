@@ -322,3 +322,37 @@ export function detectAgentFromScreen(text: string | undefined): CliAgentType | 
   if (CODEX_TRUST_PROMPT.test(text)) return 'codex';
   return undefined;
 }
+
+// What each vendor prints when a turn stops at a usage limit, as Claude Code 2.1 and Codex 0.166 draw it.
+const CLAUDE_LIMIT_MENU = /^\s*(?:❯\s*)?\d+\.\s+Stop and wait for limit to reset\s*$/u;
+const CLAUDE_LIMIT_NOTICE = /^\s*⎿\s+(You['’]ve hit your (?:[\w-]+ )*limit\b.*)$/u;
+const CODEX_LIMIT_NOTICE = /^■\s+(You['’]ve hit your usage limit\b.*)$/u;
+/** Anything the agent or the person said after the notice: the notice is history then. */
+const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ \S)/u;
+const CODEX_LATER = /^• /u;
+
+/** The vendor's own usage-limit notice when it is the last thing on the screen; undefined otherwise. */
+export function usageLimitNotice(screenText: string, agentType: CliAgentType | undefined): string | undefined {
+  // Indents kept: an agent's own words are indented under its bullet, and a vendor's notice isn't.
+  const lines = screenText.trimEnd().split(/\r?\n/u).map(line => line.trimEnd());
+  if (agentType === 'codex') return lastNotice(lines, CODEX_LIMIT_NOTICE, CODEX_LATER);
+  if (agentType !== 'claude') return undefined;
+  if (lines.at(-1)?.trim() === 'Enter to confirm · Esc to cancel') {
+    // The menu itself, open now. The notice above it can be off a short screen.
+    const menu = lines.map(line => /^▔{10,}$/u.test(line)).lastIndexOf(true);
+    if (!lines.slice(menu + 1).some(line => CLAUDE_LIMIT_MENU.test(line))) return undefined;
+    return lastNotice(lines.slice(0, Math.max(menu, 0)), CLAUDE_LIMIT_NOTICE, CLAUDE_LATER) ?? 'You\'ve hit your usage limit';
+  }
+  // Otherwise its input box is back below the notice, and may hold unsent text.
+  const box = findClaudeComposerBox(lines.map(line => line.trim()));
+  return box && lastNotice(lines.slice(0, box.rows.start - 1), CLAUDE_LIMIT_NOTICE, CLAUDE_LATER);
+}
+
+function lastNotice(lines: readonly string[], notice: RegExp, later: RegExp): string | undefined {
+  const index = lines.map(line => notice.test(line)).lastIndexOf(true);
+  if (index < 0 || lines.slice(index + 1).some(line => later.test(line))) return undefined;
+  // The first `⎿` under a `⏺ Bash(…)` call is that command's output.
+  const above = lines.slice(0, index).reverse().find(line => /^(?:\S|\s*⎿|$)/u.test(line));
+  if (above && /^⏺ [\w ]+\(/u.test(above)) return undefined;
+  return notice.exec(lines[index])?.[1];
+}

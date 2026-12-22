@@ -203,6 +203,18 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             onSave={(value) => persistence.saveConfig('session-groups', { sessionGroupsEnabled: value })}
           />
         </SettingRow>
+        <SettingRow
+          settingId="session-workers"
+          label="Sessions: Branches and Workers"
+          description="An early look at Sessions that run their branches and workers with Pane's own commands. It is being built, so turning it on changes nothing yet."
+          saveState={persistence.saveStates['session-workers']}
+        >
+          <ImmediateToggle
+            label="Sessions: Branches and Workers"
+            value={config.sessionWorkersEnabled === true}
+            onSave={(value) => persistence.saveConfig('session-workers', { sessionWorkersEnabled: value })}
+          />
+        </SettingRow>
         {platform === 'darwin' && (
           <SettingRow
             settingId="remote-screen"
