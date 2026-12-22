@@ -124,6 +124,18 @@ plain terminal can report the command that resumes it after a restart
 (OSC 7577, `main/src/services/programResume/`,
 [PROGRAM_RESUME.md](PROGRAM_RESUME.md)).
 
+## File search
+
+The Files inspector's search box (`FileEditor.tsx`) searches the whole
+worktree, not only open folders: it sends `file:search` with `match: 'path'`,
+and `main/src/services/fileSearch.ts` ranks what git lists there, gitignored
+files left out, with `shared/pathSearch.ts`. Space-separated segments must all
+match somewhere in the relative path, as text or as letters in order
+(`api appset` finds `ProjectA.API/appsettings.json`). Matches in the file name
+rank before path-only ones, earlier and shorter first; at most 100 come back,
+each shown with its folder. The phone's Files tab and the chat `@` menu use the
+same service with their own matching.
+
 ## File previews
 
 `FileEditorView.tsx` routes editor tabs from the Files inspector, terminal links,
