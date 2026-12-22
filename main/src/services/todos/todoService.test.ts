@@ -492,7 +492,7 @@ describe('TodoService', () => {
       expect(host.cards).toHaveLength(0);
     });
 
-    it('raises a long question for you with a short title when you are the requester, keeping it whole in the Summary (T-147)', async () => {
+    it('raises a long question for you with a short title when you are the requester, keeping it whole in the Explainer (T-147)', async () => {
       const todo = await service.create({ title: 'Mine' }, person);
       const question = `Should the export include archived rows? ${'They matter for audits but double the file size. '.repeat(12)}`;
       const result = await service.ask(todo.number, question, { kind: 'agent', panelId: 's1-orch' });

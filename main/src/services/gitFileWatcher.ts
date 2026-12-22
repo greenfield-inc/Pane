@@ -41,6 +41,7 @@ const IGNORED_FILE_PATTERNS: RegExp[] = [
   /~$/,
   /^\.#/,
   /^#.+#$/,
+  /^\.pane-save-/, // a save in progress (services/textFiles)
 ];
 
 // The four ways a session's worktree can be watched. `native` is the
@@ -87,6 +88,8 @@ export class GitFileWatcher extends EventEmitter {
   private pendingStarts = new Map<string, symbol>();
   private gitignoreRequests = new Map<string, Promise<Set<string>>>();
   private refreshDebounceTimers: Map<string, NodeJS.Timeout> = new Map();
+  /** Files that changed since the last `files-changed`; null when some have no known name. */
+  private changedFiles = new Map<string, Set<string> | null>();
   private readonly DEBOUNCE_MS = 1500; // 1.5 second debounce for file changes
 
   // Gitignore-derived ignored-dir set, cached per watchPath on the INSTANCE
@@ -96,6 +99,8 @@ export class GitFileWatcher extends EventEmitter {
   private static readonly GITIGNORE_CACHE_TTL_MS = 5 * 60_000;
   private static readonly POLL_INTERVAL_MS = 5_000;
   private static readonly SELF_HEAL_INTERVAL_MS = 60_000;
+  private static readonly FILES_CHANGED_MS = 100;
+  private static readonly MAX_NAMED_FILES = 100;
 
   constructor(
     private logger?: Logger,
@@ -364,6 +369,10 @@ export class GitFileWatcher extends EventEmitter {
       for (const line of lines) {
         const changed = line.trim();
         if (!changed) continue;
+        if (changed === '__PANE_WSL_POLL__') {
+          this.handleFileChange(sessionId, '', 'change');
+          continue;
+        }
         // Absolute paths and ./.git/ are the git dir: only its index, HEAD and FETCH_HEAD matter.
         if (changed.startsWith('/') || changed.startsWith('./.git/')) {
           const name = changed.slice(changed.lastIndexOf('/') + 1);
@@ -472,9 +481,10 @@ export class GitFileWatcher extends EventEmitter {
   /**
    * Handle a file change event
    */
-  private handleFileChange(sessionId: string, _filename: string, _eventType: string): void {
+  private handleFileChange(sessionId: string, filename: string, _eventType: string): void {
     const session = this.watchedSessions.get(sessionId);
     if (!session) return;
+    if (!/(^|[\\/])\.git[\\/]/u.test(filename)) this.noteChangedFile(sessionId, filename || null);
 
     // Update last modified time
     session.lastModified = Date.now();
@@ -482,6 +492,21 @@ export class GitFileWatcher extends EventEmitter {
 
     // Debounce the refresh to batch rapid changes
     this.scheduleRefreshCheck(sessionId);
+  }
+
+  /** Open editors hear about a changed file sooner than a git status would tell them, and by name. */
+  private noteChangedFile(sessionId: string, filename: string | null): void {
+    const waiting = this.changedFiles.get(sessionId);
+    if (waiting === undefined) {
+      setTimeout(() => {
+        const paths = this.changedFiles.get(sessionId);
+        this.changedFiles.delete(sessionId);
+        this.emit('files-changed', sessionId, paths ? [...paths] : null);
+      }, GitFileWatcher.FILES_CHANGED_MS).unref();
+    }
+    const names = waiting === undefined ? new Set<string>() : waiting;
+    if (filename === null || !names || names.size === GitFileWatcher.MAX_NAMED_FILES) this.changedFiles.set(sessionId, null);
+    else this.changedFiles.set(sessionId, names.add(filename.replace(/\\/gu, '/').replace(/^\.\//u, '')));
   }
 
   /**
@@ -647,6 +672,7 @@ export class GitFileWatcher extends EventEmitter {
       );
       if (this.watchedSessions.get(sessionId) !== session) return;
       if (session.lastStatusSnapshot !== undefined && snapshot !== session.lastStatusSnapshot) {
+        this.noteChangedFile(sessionId, null);
         this.emit('needs-refresh', sessionId);
       }
       session.lastStatusSnapshot = snapshot;

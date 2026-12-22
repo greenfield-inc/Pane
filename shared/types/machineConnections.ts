@@ -1,8 +1,9 @@
 import type { ReadOnlyMark } from './accessLevel';
-import type { JsonObject } from '../validation/boundaryDecoder';
+import type { JsonObject, JsonValue } from '../validation/boundaryDecoder';
 import type { TodoAction, TodoCreateInput } from './todos';
 import type { NotifyRemoteCommand } from './notify';
-import type { OrchestrationSessionCreateInput } from './orchestrationSession';
+import type { OrchestrationSessionCreateInput, OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest } from './orchestrationSession';
+import type { SessionTriggerInput } from './sessionTrigger';
 import type { PanePermissionResponse } from './permissions';
 
 /**
@@ -38,6 +39,14 @@ export interface MachineState {
   routeId?: string;
   /** Whether the machine's Pane sends its Session members' reports; absent until it first answers. */
   workspaceEntries?: boolean;
+  /**
+   * Whether the machine lets this computer change its Sessions' profiles, as it said when it last
+   * connected: false when it doesn't know this computer as its owner's; absent before it first
+   * answers and from an older Pane, which lets no other computer.
+   */
+  profileChanges?: boolean;
+  /** With `profileChanges` false: it knows the person's Tailscale login, but a computer saved there is turned off. */
+  profileChangesLoginOff?: boolean;
   /** "read" when this computer only watches the machine (its saved token says so); absent for full access. */
   access?: ReadOnlyMark;
   /**
@@ -67,7 +76,10 @@ export const MACHINE_READ_CHANNELS = [
   'todos:snapshot',
   'todos:detail',
   'autopilot:read-doc',
+  'autopilot:doc-preview',
   'notify:summary-page',
+  // The original of an image an approval's page shows shrunk to send (D-680).
+  'notify:page-image',
   'panels:agent-statuses',
   'orchestration-sessions:activity-list',
   // Host snapshots (T-116): the owner's other machines keep each chat Session ready ahead of opening.
@@ -120,6 +132,8 @@ export const MACHINE_EVENT_CHANNELS = [
   'permission:resolved',
   'notify:shared-changed',
   'remote:settings-changed',
+  // Its Session Groups changed, so this desktop syncs them again.
+  'session-groups:changed',
   // A profile changed there (a save, or one that arrived), so this desktop syncs again (T-63 PR 6).
   'profiles:changed',
   'workspace:entry',
@@ -149,15 +163,38 @@ export type MachineCommand =
   /** What switching a Session's terminal agent tabs to chat would do, then doing it to the confirmed `panelIds`. */
   | { type: 'preview-switch-to-chat'; sessionId: string }
   | { type: 'switch-to-chat'; sessionId: string; panelIds: string[] }
+  /** Switch and Reload profile, as the person chose them; another machine takes them only with `MachineState.profileChanges`. */
+  | { type: 'switch-profile'; sessionId: string; request: OrchestrationSessionProfileSwitchRequest }
+  | { type: 'reload-profile'; sessionId: string; request: OrchestrationSessionProfileReloadRequest }
   /** Sends `input` to an agent tab as the person's message (`runpane panels submit`); Move to machine… uses it. */
   | { type: 'submit-to-agent'; panelId: string; input: string }
   /** The Move dialog's calls on the machine the Session lives on (`SESSION_MOVE_CHANNELS`). */
   | { type: 'move-session'; channel: string; request: JsonObject }
+  /** Snooze and triggers on a Session there: the same calls the Session's own menu makes (`SESSION_TIMER_ACTIONS`). */
+  | ({ type: 'session-timer'; sessionId: string } & SessionTimerCall)
+  /** Moves a Session into a Session Group (out of any other), or out of all with null. */
+  | { type: 'group-session'; sessionId: string; groupId: string | null }
+  /** One call of the chunked file copy (`uploadToHost`) to that machine: a file attached to a reply to one of its approvals. */
+  | { type: 'upload'; channel: MachineUploadChannel; args: JsonValue[] }
   /** Machine health on that machine, through its own engine and protections. */
   | { type: 'machine-health'; action: MachineHealthAction; request: object }
   /** To-dos (D-409): the person's action on that machine's to-do (Stop, Resume, Start anyway…), or a new to-do there. */
   | { type: 'todo-act'; action: TodoAction }
   | { type: 'todo-create'; input: TodoCreateInput };
+
+/** What All machines can do to a Session's snooze and triggers on another machine; each is `orchestration-sessions:<action>` there. */
+export const SESSION_TIMER_ACTIONS = ['snooze', 'wake', 'save-trigger', 'delete-trigger', 'run-trigger', 'see-trigger'] as const;
+export type SessionTimerAction = typeof SESSION_TIMER_ACTIONS[number];
+/** One snooze or trigger call, each action with its own request. */
+export type SessionTimerCall =
+  | { action: 'snooze'; request: { until: number; message?: string } }
+  | { action: 'wake'; request: Record<string, never> }
+  | { action: 'save-trigger'; request: SessionTriggerInput & { id?: string } }
+  | { action: 'delete-trigger' | 'run-trigger' | 'see-trigger'; request: { id: string } };
+
+/** The calls `uploadToHost` makes, which `machines:run` carries to another machine for a reply's attachments. */
+export const MACHINE_UPLOAD_CHANNELS = ['terminal:upload-start', 'terminal:upload-chunk', 'terminal:upload-commit', 'terminal:upload-cancel', 'terminal:paste-file'] as const;
+export type MachineUploadChannel = typeof MACHINE_UPLOAD_CHANNELS[number];
 
 /** What Resources and its cards can ask another machine to do, each through that machine's own checks. */
 export const MACHINE_HEALTH_ACTIONS = ['cleanup', 'pause-idle', 'archive-finished', 'stop-processes', 'restart-process', 'ignore-leak', 'stop-app'] as const;

@@ -1,5 +1,5 @@
-import type { AutopilotDocument } from '../../../../../shared/types/autopilot';
-import { base64ToBytes, isPdfSentAsText } from '../../autopilot/documentFiles';
+import type { LinkedDocument } from '../../../../../shared/types/linkedDocument';
+import { base64ToBytes, isPdfSentAsText } from '../../documents/documentFiles';
 
 /**
  * The frame flags an attached page gets wherever Pane shows one (the phone's Files tab, another
@@ -27,7 +27,7 @@ export function attachmentWrapperPage(html: string, title: string): string {
 }
 
 /** A read document as a file a browser tab can show on its own, or null when it has none. */
-function attachmentDocAsPage(doc: AutopilotDocument, title: string): Blob | null {
+function attachmentDocAsPage(doc: LinkedDocument, title: string): Blob | null {
   if (doc.kind === 'html' && doc.html !== undefined) return new Blob([attachmentWrapperPage(doc.html, title)], { type: 'text/html' });
   // A PDF an older Pane read as text is not text: there is nothing to show.
   if (doc.kind === 'text') return isPdfSentAsText(doc.text) ? null : new Blob([doc.text], { type: 'text/plain' });
@@ -44,7 +44,7 @@ function attachmentDocAsPage(doc: AutopilotDocument, title: string): Blob | null
  * `noopener` can't be passed to `window.open` here, since it returns no tab to fill; clearing the
  * tab's `opener` before anything loads severs the same link.
  */
-export function openAttachmentCopy(read: () => Promise<AutopilotDocument>, title: string): void {
+export function openAttachmentCopy(read: () => Promise<LinkedDocument>, title: string): void {
   const tab = window.open('', '_blank');
   if (tab) tab.opener = null;
   void read().then((doc) => {

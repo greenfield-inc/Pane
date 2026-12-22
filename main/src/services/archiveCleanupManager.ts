@@ -207,7 +207,7 @@ export class ArchiveCleanupManager {
     else this.enqueue(job, async () => {});
   }
 
-  /** Hides finished rows from Archive Tasks: one session's, or all. Failed and unfinished jobs stay; the archived Pane is untouched. */
+  /** Deletes finished job rows: one session's, or all (older clients' Clear completed). Failed and unfinished jobs stay; the archived Pane is untouched. */
   dismissCompleted(sessionId?: string): void {
     this.db.deleteCompletedArchiveCleanupJobs(sessionId);
     for (const job of [...this.jobs.values()]) {

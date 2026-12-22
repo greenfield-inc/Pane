@@ -6,7 +6,7 @@ import { loadDocs } from './docs';
 import { splitWorkspacePassThrough } from './commands';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { buildMcpTools, buildToolArgv, CONFIRM_FLAG, mcpContractWithoutTodos, type McpTool } from './mcpTools';
-import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
+import { isTodoCommand, todosDisabledError } from './todosFeature';
 import { ProtocolError, ProtocolErrorCode, Server, serveStdio, StdioServerTransport, type AuthInfo, type JSONRPCMessage, type McpRequestContext } from './mcpSdk';
 import { getWrapperVersion } from './version';
 import type { RunpaneFailure } from './errors';
@@ -56,8 +56,7 @@ const INSTRUCTIONS_BESIDE_CLAUDE_MD = TOOL_GUIDE.join('\n');
 // client named after Claude Code or Codex holds a call open.
 const CLAUDE_CODE = /^(claude-code|claude)$/i;
 
-// The lists change with a new runpane version, which restarts this server, and with the To-dos
-// setting (T-39), which a client caching the list sees within this hour or on its next start.
+// The lists change only with a new runpane version, which restarts this server.
 const LIST_CACHE = { ttlMs: 3_600_000, cacheScope: 'public' } as const;
 
 // A call that waits on the person reports progress this often, which keeps Claude Code's
@@ -98,7 +97,7 @@ interface McpServerOptions {
 }
 
 /** Toolsets older Panes served. A saved `--toolsets` that names one still starts, and serves nothing for it. */
-const RETIRED_TOOLSETS = ['profiles'];
+const RETIRED_TOOLSETS = ['profiles', 'autopilot'];
 
 /** The tools a `--toolsets` / `--read-only` selection serves. `all` and `read` are built in. */
 function selectTools(tools: readonly McpTool[], options: McpServerOptions, every: readonly McpTool[] = tools): McpTool[] {
@@ -132,12 +131,6 @@ export interface PaneMcpServerOptions extends McpServerOptions {
    * with `env` (the agent's environment) when given, else this server's own.
    */
   clientFor?: (auth: AuthInfo | undefined) => { name: string; waitsLong: boolean; env?: NodeJS.ProcessEnv } | undefined;
-  /**
-   * Whether To-dos is on (T-39), asked on every tools/list, tools/call and resources request so a
-   * flip in Settings shows on the client's next list. Defaults to `todosEnabled` in the config of
-   * PANE_DIR (else ~/.pane); Pane's own endpoint passes its data directory's setting.
-   */
-  todosEnabled?: () => boolean;
 }
 
 /**
@@ -173,20 +166,15 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<numb
  * agents it starts (mcpHttp.ts). Throws when a toolset name is unknown.
  */
 export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: McpRequestContext) => Server {
-  const todosEnabled = options.todosEnabled ?? (() => todosOn());
-  // Both views are built up front (a toolset name that is unknown throws here), then each request
-  // serves the one the To-dos setting picks.
+  // To-dos is removed, so its tools aren't served; `allTools` still names them, so an old prompt's call gets a refusal.
+  // A toolset name that is unknown throws here.
   const allTools = buildMcpTools();
-  const views = new Map([true, false].map((todos) => [todos, toolView(todos ? allTools : buildMcpTools(mcpContractWithoutTodos()), options, allTools)]));
-  const view = () => views.get(todosEnabled()) ?? toolView(allTools, options, allTools);
-  // The docs ship with this build, so one read per To-dos setting serves every request (Pane's endpoint serves many agents).
-  const docs = new Map<boolean, ReturnType<typeof loadDocs>>();
-  const bundledDocs = () => {
-    const todos = todosEnabled();
-    const loaded = docs.get(todos) ?? loadDocs(undefined, todos);
-    docs.set(todos, loaded);
-    return loaded;
-  };
+  const { toolsByName, rewrite, allTools: servedTools, listResult } = toolView(buildMcpTools(mcpContractWithoutTodos()), options, allTools);
+  // The tools that took a `todo` input before To-dos was removed: an agent that read the old list may still send it.
+  const tookTodo = new Set(allTools.filter((tool) => !isTodoCommand(tool.command) && tool.parameters.some((parameter) => parameter.flag === '--todo')).map((tool) => tool.name));
+  // The docs ship with this build, so one read serves every request (Pane's endpoint serves many agents).
+  let docs: ReturnType<typeof loadDocs> | undefined;
+  const bundledDocs = () => (docs ??= loadDocs(undefined));
 
   return (context) => {
     const client = options.clientFor?.(context?.authInfo);
@@ -198,11 +186,10 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
         cacheHints: { 'tools/list': LIST_CACHE, 'resources/list': LIST_CACHE },
       },
     );
-    server.setRequestHandler('tools/list', () => view().listResult);
+    server.setRequestHandler('tools/list', () => listResult);
     server.setRequestHandler('tools/call', (request, ctx) => {
-      const { toolsByName, rewrite, allTools: servedTools } = view();
       const tool = toolsByName.get(request.params.name);
-      if (!tool && !todosEnabled() && allTools.some((candidate) => candidate.name === request.params.name && isTodoCommand(candidate.command))) {
+      if (!tool && allTools.some((candidate) => candidate.name === request.params.name && isTodoCommand(candidate.command))) {
         const refusal = todosDisabledError();
         return errorResult(`${refusal.message}\nNext: ${refusal.next ?? ''}\nCode: ${refusal.code}`);
       }
@@ -220,6 +207,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
       } catch (error) {
         return errorResult(`Invalid arguments for ${tool.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
+      if (tookTodo.has(tool.name)) delete input.todo;
       const named = decodeBoundary(ctx.mcpReq.envelope, clientInfoEnvelope)?.['io.modelcontextprotocol/clientInfo']?.name
         ?? server.getClientVersion()?.name;
       const client = named ? { name: named, waitsLong: LONG_WAIT_CLIENTS.test(named) } : options.clientFor?.(context?.authInfo) ?? { name: '', waitsLong: false };
@@ -236,7 +224,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
         uri: docUri(doc.path),
         name: doc.path,
         title: doc.title,
-        mimeType: 'text/markdown',
+        mimeType: docMimeType(doc.path),
       })),
     }));
     server.setRequestHandler('resources/read', (request) => {
@@ -244,7 +232,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
       if (!doc) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `No Pane doc at ${request.params.uri}. List them with resources/list, or search with docs_search.`);
       }
-      return { contents: [{ uri: request.params.uri, mimeType: 'text/markdown', text: doc.text }] };
+      return { contents: [{ uri: request.params.uri, mimeType: docMimeType(doc.path), text: doc.text }] };
     });
     return server;
   };
@@ -275,6 +263,11 @@ function notifyEnv(client: { name: string; waitsLong: boolean }): NodeJS.Process
   if (agent) env.RUNPANE_NOTIFY_AGENT = agent;
   if (!client.waitsLong) env.RUNPANE_NOTIFY_RETURN_AFTER_MS = String(NOTIFY_RETURN_AFTER_MS);
   return env;
+}
+
+/** Docs are Markdown, except the few that are a page to copy. */
+function docMimeType(docPath: string): string {
+  return docPath.endsWith('.html') ? 'text/html' : 'text/markdown';
 }
 
 function docUri(docPath: string): string {
@@ -323,11 +316,13 @@ async function callTool(
     return errorResult(`Invalid arguments for ${tool.name}: ${error instanceof Error ? error.message : String(error)}`);
   }
   const { code, stdout, stderr } = await runCli(argv, signal, env);
-  // Docs come back as written; everything else speaks in tool names. Workspace results carry file
-  // contents and command output, which come back verbatim; only their errors are translated.
+  // Docs come back as written; everything else speaks in tool names. Workspace and
+  // panels_run results carry file contents and command output, which come back verbatim; only
+  // their errors are translated.
   const asWritten = (text: string) => text;
   const translate = tool.toolsets.includes('docs') ? asWritten : rewrite;
-  const translateOutput = tool.toolsets.includes('workspace') ? asWritten : (text: string) => translateJsonStrings(text, translate);
+  const isCommandResult = tool.toolsets.includes('workspace') || tool.name === 'panels_run';
+  const translateOutput = isCommandResult ? asWritten : (text: string) => translateJsonStrings(text, translate);
   const failure = code !== 0 ? decodeFailure(stdout) : undefined;
   const text = failure
     ? translate([failure.message, ...(failure.next ? [`Next: ${failure.next}`] : []), `Code: ${failure.code}`].join('\n'))

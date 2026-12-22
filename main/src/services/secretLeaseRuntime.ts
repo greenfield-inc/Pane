@@ -3,7 +3,8 @@ import type { NotifyQueue } from './notify/notifyQueue';
 import type { ConfigManager } from './configManager';
 import type { MachineConnections } from './machineConnections';
 import { onePassword } from './onePassword';
-import { localHostLabel, paneSecretStore, secretLeaseStore } from './paneSecrets';
+import { paneSecretStore, secretLeaseStore } from './paneSecrets';
+import { localHostLabel } from '../utils/computerName';
 import { SecretLeaseService, type LeaseMachineLink } from './secretLeaseService';
 
 let service: SecretLeaseService | null = null;

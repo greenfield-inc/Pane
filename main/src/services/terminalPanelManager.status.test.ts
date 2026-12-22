@@ -391,7 +391,7 @@ describe('terminal status events', () => {
     ]);
   });
 
-  it.each(['deleted', 'replaced'] as const)('does not persist a delayed worker snapshot after its panel is %s', async action => {
+  it.each(['deleted', 'listed again'] as const)('persists a delayed worker snapshot only while its tab exists (%s)', async action => {
     const fixture = attach('codex');
     const panel = {
       id: 'p', sessionId: 's', type: 'terminal' as const, title: 'Codex',
@@ -415,7 +415,11 @@ describe('terminal status events', () => {
     panelManager.getPanel.mockReturnValue(action === 'deleted' ? undefined : { ...panel, state: { isActive: false } });
     release();
     await saving;
-    expect(panelManager.updatePanel).not.toHaveBeenCalled();
+    // Listing a Pane's tabs gives the tab a new record; its terminal, and so its output, is the same.
+    if (action === 'deleted') expect(panelManager.updatePanel).not.toHaveBeenCalled();
+    else expect(panelManager.updatePanel).toHaveBeenCalledWith('p', { state: expect.objectContaining({
+      isActive: false, customState: expect.objectContaining({ scrollbackBuffer: expect.stringContaining('old terminal output') }),
+    }) });
     expect(panel.state).toEqual({ isActive: true });
   });
 

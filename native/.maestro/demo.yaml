@@ -8,43 +8,65 @@ name: Try the demo
     id: demo-badge
 - assertNotVisible: "Allow.*Notifications.*"
 
-# Autopilot's bar is on Home whichever tile is selected: the first launch is on All panes.
-- assertVisible:
-    id: autopilot-row
-
-# A waiting question: open its Cover sheet, then pick a choice on its approval tab; once the agent
-# has it, the screen steps to the next one and the question leaves home's Needs you.
+# Home lists the sample Session; its machine menu leads to everything that isn't one.
+- assertVisible: "Spring sale launch, .*"
 - tapOn:
-    id: home-tile-needs
+    id: home-machines
+- extendedWaitUntil:
+    visible:
+      id: open-panes
+    timeout: 10000
+- assertVisible:
+    id: open-history
+- scrollUntilVisible:
+    element:
+      id: open-settings
+    timeout: 10000
+- assertVisible:
+    id: open-add-computer
+- waitForAnimationToEnd
+- tapOn:
+    id: open-history
+- extendedWaitUntil:
+    visible:
+      id: history-list
+    timeout: 10000
+- runFlow: subflows/go-back.yaml
+
+# A waiting question: open its Cover sheet from Files, then pick a choice; the page then shows what
+# was sent, and the question leaves Waiting.
+- tapOn:
+    id: home-approvals
 # By Session lists the sample Session's questions first.
 - scrollUntilVisible:
-    element: "add-dark-mode.*Which colors.*"
+    element: ".*Which colors.*"
     timeout: 10000
-- tapOn: "add-dark-mode.*Which colors.*"
+- tapOn: "Which colors.*"
 - extendedWaitUntil:
     visible:
       id: approval-card
     timeout: 10000
 # Its place depends on the sort sheet (By Session by default).
 - assertVisible: "[0-9] of 5"
-# Its Cover sheet opens as a tab beside the approval, drawn as its page; the Approval tab answers.
+- tapOn:
+    id: approval-part-files
 - tapOn:
     id: approval-link-0
 - extendedWaitUntil:
     visible:
-      id: autopilot-doc-page
+      id: viewer-title
     timeout: 10000
-- assertVisible:
-    id: "panel-tab-link:0"
 - tapOn:
-    id: panel-tab-approval
+    id: viewer-back
+- tapOn:
+    id: approval-part-questions
 - tapOn:
     id: notify-choice-0
+- tapOn:
+    id: notify-reply-send
 - assertVisible:
     id: notify-sent
-- extendedWaitUntil:
-    visible: "[0-9] of 4"
-    timeout: 15000
+- assertVisible: "Next approval.*4 left"
 - tapOn:
     id: approval-back
 - extendedWaitUntil:
@@ -52,9 +74,9 @@ name: Try the demo
     timeout: 15000
 
 # A live terminal: the agent streams, and what you send shows up.
-- waitForAnimationToEnd
+- runFlow: subflows/go-back.yaml
 - runFlow:
-    file: subflows/home-search.yaml
+    file: subflows/panes-search.yaml
     env:
       QUERY: fix-checkout
 - tapOn:
@@ -96,6 +118,8 @@ name: Try the demo
     timeout: 5000
 - tapOn:
     id: terminal-back
+- waitForAnimationToEnd
+- runFlow: subflows/go-back.yaml
 
 # Every other screen renders with sample data.
 - runFlow:
@@ -110,19 +134,17 @@ name: Try the demo
       id: terminal-screen
       text: "(?s).*Two decisions are yours.*"
     timeout: 20000
+- waitForAnimationToEnd
 - tapOn:
     id: terminal-back
+- waitForAnimationToEnd
 - tapOn:
     id: home-new
 - tapOn:
-    id: panes-new
+    id: new-kind-pane
 - extendedWaitUntil:
     visible:
       id: new-pane-sheet
-    timeout: 10000
-- scrollUntilVisible:
-    element:
-      id: new-pane-create
     timeout: 10000
 - tapOn:
     id: new-pane-create
@@ -131,18 +153,20 @@ name: Try the demo
       id: terminal-screen
       text: "(?s).*Starting claude.*"
     timeout: 20000
+- waitForAnimationToEnd
 - tapOn:
     id: terminal-back
+- waitForAnimationToEnd
 - runFlow:
-    file: subflows/home-search.yaml
+    file: subflows/panes-search.yaml
     env:
       QUERY: acme
 - scrollUntilVisible:
     element:
       id: "pane-row-demo-new-.*"
     timeout: 10000
-- tapOn:
-    id: open-settings
+- runFlow: subflows/go-back.yaml
+- runFlow: subflows/open-settings.yaml
 # The current machine on top, and another sample machine under Switch to.
 - assertVisible:
     id: settings-current-host
@@ -152,6 +176,16 @@ name: Try the demo
     element:
       id: settings-privacy
     timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: settings-add-machine
+    direction: UP
+    timeout: 10000
+# The row can count as visible while the header still covers it, so go on to the top.
+- swipe:
+    direction: DOWN
+# A tap while the list still glides only stops it.
+- waitForAnimationToEnd
 - tapOn:
     id: settings-add-machine
 - assertVisible:

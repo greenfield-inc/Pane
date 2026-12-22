@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TerminalSettings } from './TerminalSettings';
-import { SETTINGS_CATEGORIES, settingDomId } from '../catalog';
+import { SETTINGS_CATEGORIES, settingDomId, terminalSettingsFor } from '../catalog';
 import type { SettingsPersistence } from '../useSettingsPersistence';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
-import type { AppConfig } from '../../../types/config';
+import type { AppConfig } from '../../../../../shared/types/config';
 import { createDefaultRemoteDaemonConfig } from '../../../../../shared/types/remoteDaemon';
 
 function createPersistence(config: AppConfig = {}): SettingsPersistence {
@@ -63,6 +63,135 @@ describe('TerminalSettings Copy on select', () => {
     expect(toggle).toContain('aria-checked="true"');
     expect(toggle).toContain('disabled=""');
     expect(markup).toContain('Always on while connected to a remote Pane');
+  });
+});
+
+describe('TerminalSettings Option as Meta', () => {
+  const renderOn = (platform: 'mac' | 'windows' | 'linux', config: AppConfig = {}) =>
+    renderToStaticMarkup(<TerminalSettings persistence={createPersistence(config)} systemMonoFonts={[]} platform={platform} />);
+  const checked = (markup: string) => {
+    const group = markup.match(/role="radiogroup" aria-label="Option as Meta"[^>]*>(.*?)<\/div>/)?.[1] ?? '';
+    return (group.match(/<button[^>]*aria-checked="true"[^>]*>([^<]*)</) ?? [])[1];
+  };
+
+  it('is in the Terminal category and its search words on macOS only', () => {
+    const mac = terminalSettingsFor('mac');
+    expect(mac.settingIds).toContain('terminal-option-as-meta');
+    expect(mac.aliases).toEqual(expect.arrayContaining(['option', 'meta', 'alt']));
+    for (const platform of ['windows', 'linux'] as const) {
+      const other = terminalSettingsFor(platform);
+      expect(other.settingIds).not.toContain('terminal-option-as-meta');
+      for (const word of ['option', 'meta', 'alt']) expect(other.aliases).not.toContain(word);
+    }
+  });
+
+  it('treats a saved value outside the four as Off', () => {
+    // SAFETY: a hand-edited settings file can hold any string here.
+    const edited = { terminalOptionAsMeta: 'on' as AppConfig['terminalOptionAsMeta'] };
+    expect(checked(renderOn('mac', edited))).toBe('Off');
+  });
+
+  it('is shown on macOS, off when absent', () => {
+    const markup = renderOn('mac');
+    expect(markup).toContain(`id="${settingDomId('terminal-option-as-meta')}"`);
+    expect(checked(markup)).toBe('Off');
+    for (const label of ['Off', 'Both', 'Left only', 'Right only']) expect(markup).toContain(`>${label}</button>`);
+  });
+
+  it('shows the saved choice', () => {
+    expect(checked(renderOn('mac', { terminalOptionAsMeta: 'left' }))).toBe('Left only');
+    expect(checked(renderOn('mac', { terminalOptionAsMeta: 'both' }))).toBe('Both');
+  });
+
+  it.each(['windows', 'linux'] as const)('is not shown on %s, even with a value carried from a Mac', (platform) => {
+    const markup = renderOn(platform, { terminalOptionAsMeta: 'both' });
+    expect(markup).not.toContain(settingDomId('terminal-option-as-meta'));
+    expect(markup).not.toContain('Option as Meta');
+  });
+});
+
+describe('TerminalSettings Ctrl+C copies selected text', () => {
+  const renderOn = (platform: 'mac' | 'windows' | 'linux', config: AppConfig = {}) =>
+    renderToStaticMarkup(<TerminalSettings persistence={createPersistence(config)} systemMonoFonts={[]} platform={platform} />);
+
+  it('is in the Terminal category and its search words on Windows only', () => {
+    const windows = terminalSettingsFor('windows');
+    expect(windows.settingIds).toContain('terminal-ctrl-c-copies-selection');
+    expect(windows.aliases).toEqual(expect.arrayContaining(['ctrl+c', 'interrupt']));
+    for (const platform of ['mac', 'linux'] as const) {
+      const other = terminalSettingsFor(platform);
+      expect(other.settingIds).not.toContain('terminal-ctrl-c-copies-selection');
+      for (const word of ['ctrl+c', 'interrupt']) expect(other.aliases).not.toContain(word);
+    }
+  });
+
+  it('is shown on Windows, on when absent', () => {
+    const markup = renderOn('windows');
+    expect(markup).toContain(`id="${settingDomId('terminal-ctrl-c-copies-selection')}"`);
+    expect(toggle(markup, 'Ctrl\\+C copies selected text')).toContain('aria-checked="true"');
+  });
+
+  it('shows the saved choice', () => {
+    expect(toggle(renderOn('windows', { terminalCtrlCCopiesSelection: false }), 'Ctrl\\+C copies selected text')).toContain('aria-checked="false"');
+  });
+
+  it.each(['mac', 'linux'] as const)('is not shown on %s', (platform) => {
+    const markup = renderOn(platform, { terminalCtrlCCopiesSelection: true });
+    expect(markup).not.toContain(settingDomId('terminal-ctrl-c-copies-selection'));
+    expect(markup).not.toContain('copies selected text');
+  });
+});
+
+describe('TerminalSettings keys Pane takes from the terminal', () => {
+  const renderOn = (platform: 'mac' | 'windows' | 'linux', config: AppConfig = {}) =>
+    renderToStaticMarkup(<TerminalSettings persistence={createPersistence(config)} systemMonoFonts={[]} platform={platform} />);
+  const takenRow = (markup: string, id: string) => markup.match(new RegExp(`<li[^>]*data-taken-key="${id}"[^>]*>.*?</li>`))?.[0];
+  const givenBackRow = (markup: string, id: string) => markup.match(new RegExp(`<li[^>]*data-given-back-key="${id}"[^>]*>.*?</li>`))?.[0];
+
+  it('registers terminal-taken-keys under Terminal on every platform', () => {
+    for (const platform of ['mac', 'windows', 'linux'] as const) {
+      const terminal = terminalSettingsFor(platform);
+      expect(terminal.settingIds).toContain('terminal-taken-keys');
+      expect(terminal.aliases).toEqual(expect.arrayContaining(['keyboard', 'keys']));
+    }
+  });
+
+  it.each(['mac', 'windows', 'linux'] as const)('%s: lists each key with its command and a Give back button', (platform) => {
+    const markup = renderOn(platform);
+    expect(markup).toContain(`id="${settingDomId('terminal-taken-keys')}"`);
+    const row = takenRow(markup, 'toggle-sidebar');
+    expect(row).toContain('Toggle Sidebar');
+    expect(row).toContain(platform === 'mac' ? '\u2318B' : 'Ctrl+B');
+    expect(row).toContain('Give back');
+  });
+
+  it('lists the terminal\'s own keys, and leaves out commands that never leave a terminal', () => {
+    const markup = renderOn('windows');
+    expect(takenRow(markup, 'terminal-copy')).toContain('Give back');
+    expect(takenRow(markup, 'terminal-paste')).toContain('also in full-screen programs');
+    expect(takenRow(markup, 'toggle-expand-tab')).toBeUndefined();
+  });
+
+  it('moves a key given back to its own list, with Restore', () => {
+    const markup = renderOn('windows', { keyboardShortcutOverrides: { 'toggle-sidebar': null } });
+    expect(takenRow(markup, 'toggle-sidebar')).toBeUndefined();
+    const row = givenBackRow(markup, 'toggle-sidebar');
+    expect(row).toContain('Toggle Sidebar');
+    expect(row).toContain('Ctrl+B');
+    expect(row).toContain('Restore');
+  });
+
+  it('with Pane shortcuts off, lists copy and paste, and the Search key if that was left on', () => {
+    const searchOn = renderOn('windows', { keyboardShortcutsEnabled: false });
+    expect(takenRow(searchOn, 'toggle-sidebar')).toBeUndefined();
+    expect(takenRow(searchOn, 'terminal-clear')).toBeUndefined();
+    expect(takenRow(searchOn, 'open-command-palette')).toBeDefined();
+    expect(takenRow(searchOn, 'terminal-paste')).toBeDefined();
+    expect(searchOn).toContain('Pane keyboard shortcuts are off');
+
+    const searchOff = renderOn('windows', { keyboardShortcutsEnabled: false, commandPaletteShortcutEnabled: false });
+    expect(takenRow(searchOff, 'open-command-palette')).toBeUndefined();
+    expect(takenRow(searchOff, 'terminal-copy')).toBeDefined();
   });
 });
 

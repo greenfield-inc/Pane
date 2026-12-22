@@ -37,6 +37,7 @@
  * terminals Pane did not open, such as when recovering from a failed update.
  * WSL appends the Windows PATH, so that covers WSL shells too.
  */
+import { getAppExecutablePath, isOsIntegrationDisabled } from '../utils/env';
 import { execFile } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -744,7 +745,7 @@ export function getRunpaneShimState(): RunpaneShimState | null {
 export function installRunpaneShimBestEffort(appDirectory: string, openLinksIn: LinksOpenIn, agentFarm?: AgentFarmShimTarget): RunpaneShimState | null {
   try {
     // An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file.
-    const state = installRunpaneShim({ appDirectory, bundledCliPath: defaultBundledRunpaneCliPath(), execPath: process.env.APPIMAGE || process.execPath, openLinksIn, agentFarm });
+    const state = installRunpaneShim({ appDirectory, bundledCliPath: defaultBundledRunpaneCliPath(), execPath: getAppExecutablePath(), openLinksIn, agentFarm });
     if (!state) console.warn('[runpane] Bundled CLI unavailable; terminals will use runpane from PATH if installed');
     return state;
   } catch (error) {
@@ -979,7 +980,7 @@ function readUserPathRecord(file: string): string[] {
  */
 export async function addRunpaneToUserPath(options: AddRunpaneToUserPathOptions): Promise<string[]> {
   const env = options.env ?? process.env;
-  if (env.PANE_DISABLE_OS_INTEGRATION === '1' || !(options.installed ?? isPackagedOnDefaultDirectory())) return [];
+  if (isOsIntegrationDisabled(env) || !(options.installed ?? isPackagedOnDefaultDirectory())) return [];
   const platform = options.platform ?? process.platform;
   const home = options.home ?? os.homedir();
   const recordFile = path.join(options.binDir, USER_PATH_RECORD);

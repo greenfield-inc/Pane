@@ -3,10 +3,10 @@ import { Pin } from 'lucide-react';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_OPENING, type PaneChatAgent } from '../../../shared/types/paneChat';
-import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
+import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../shared/types/sessionProfile';
 import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import { useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { cn } from '../utils/cn';
@@ -20,6 +20,7 @@ import { ChatComposerMenu } from './chatTab/ChatComposerMenu';
 import { ComposerHighlight } from './chatTab/ComposerHighlight';
 import { preventComposerMenuEscape, useComposerMenu } from './chatTab/useComposerMenu';
 import './chatTab/chatTab.css';
+import { isImeComposing } from '../utils/ime';
 
 const SESSION_AGENT_OPTIONS: ReadonlyArray<{ id: PaneChatAgent; label: string }> = CONFIGURED_AGENT_IDS.map(id => ({ id, label: PANE_CHAT_AGENT_LABELS[id] }));
 
@@ -73,6 +74,7 @@ interface SessionCreationForm {
   launchCommand: string;
   customResume: CustomCommandResume | null;
   profile: string;
+  instructionMode: SessionInstructionMode;
   startPinned: boolean;
   error: string | null;
 }
@@ -89,6 +91,7 @@ function initialSessionCreationForm(config: AppConfig | null, environment?: Proj
     goal: '',
     ...defaultLaunch(config, agent),
     profile: config?.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
+    instructionMode: config?.defaultSessionInstructionMode ?? 'standard',
     startPinned: config?.defaultSessionPinned ?? false,
     error: null,
   };
@@ -118,7 +121,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [isOpen, readRuntimes]);
-  const [{ agent, name, goal, launchCommand, customResume, profile, startPinned, error }, dispatch] = useReducer(sessionCreationReducer, null, config => initialSessionCreationForm(config, environment));
+  const [{ agent, name, goal, launchCommand, customResume, profile, instructionMode, startPinned, error }, dispatch] = useReducer(sessionCreationReducer, null, config => initialSessionCreationForm(config, environment));
   const goalInput = useRef<HTMLTextAreaElement>(null);
   const setGoal = (text: string) => dispatch({ type: 'update', values: { goal: text } });
   const composer = useComposerMenu({ draft: goal, input: goalInput, setText: setGoal, sessions: isOpen, hostId: machineId });
@@ -152,6 +155,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
           dispatch({ type: 'update', values: {
             ...defaultLaunch(nextConfig, supportedSessionAgent(nextConfig.defaultOrchestratorAgent, environment)),
             profile: nextConfig.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
+            instructionMode: nextConfig.defaultSessionInstructionMode ?? 'standard',
           } });
         }
       }).catch(() => undefined);
@@ -185,6 +189,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
         ...(hasMentions && (customResume ? { context: prompt } : { openingPrompt: `${PANE_ONE_TIME_PROMPT_OPENING} when this Session was created. The user entered:\n\n${prompt}` })),
         launchCommand,
         profile,
+        instructionMode,
         customResume,
         runtime: wslDistribution ? 'wsl' : undefined,
         wslDistribution: wslDistribution || undefined,
@@ -213,7 +218,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
                 onChange={event => { composer.changed(event.currentTarget, 'inputType' in event.nativeEvent && event.nativeEvent.inputType === 'insertFromPaste'); setGoal(event.currentTarget.value); }}
                 onSelect={event => composer.caretMoved(event.currentTarget)}
                 onBlur={() => composer.dismiss()}
-                onKeyDown={event => { if (!event.nativeEvent.isComposing) composer.keyDown(event); }} />
+                onKeyDown={event => { if (!isImeComposing(event)) composer.keyDown(event); }} />
               {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
             </div>
           </div>
@@ -291,9 +296,10 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
               onResumeChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { customResume: value } }); }}
               command={launchCommand}
               profile={profile}
+              instructionMode={instructionMode}
               customCommands={config?.customCommands}
               onCommandChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { launchCommand: value } }); }}
-              onProfileChange={value => { userEditedLaunch.current = true; dispatch({ type: 'update', values: { profile: value } }); }}
+              onProfileChange={values => { userEditedLaunch.current = true; dispatch({ type: 'update', values }); }}
             />
           </details>
           {error && <p role="alert" className="text-sm text-status-error">{error}</p>}

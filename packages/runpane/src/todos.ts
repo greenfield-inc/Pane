@@ -1,3 +1,4 @@
+import { getPanePanelId } from './env';
 import path from 'node:path';
 import { boundary, type BoundarySchema } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
@@ -278,7 +279,7 @@ function todoRefFrom(parsed: ParsedArgs, extra: 'none' | 'text' | 'one'): string
 
 /** The tab this CLI runs in ($PANE_PANEL_ID). */
 function callerPanelId(): string | undefined {
-  return process.env.PANE_PANEL_ID?.trim() || undefined;
+  return getPanePanelId();
 }
 
 function withCaller<Request extends TodoCaller>(request: Request): Request {

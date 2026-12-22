@@ -6,7 +6,7 @@ import { onPendingShareChange, shareDestination, takePendingShare } from './pend
 /**
  * The Pane or Session a screen shows, by id, for the message boxes inside it:
  * a share goes only to a box in the one the person picked. Null where nothing
- * can be shared to (Autopilot's chat).
+ * can be shared to.
  */
 export const ShareDestination = createContext<string | null>(null);
 

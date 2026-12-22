@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { PreferredShell } from '../types/config';
+import type { PreferredShell } from '../../../shared/types/config';
 
 interface AvailableShell {
   id: PreferredShell;

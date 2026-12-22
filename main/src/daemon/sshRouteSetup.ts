@@ -175,16 +175,36 @@ export async function connectSshRoute(host: string, dependencies: ConnectSshRout
 async function hostAnswers(baseUrl: string, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    const remainingMs = Math.max(1, deadline - Date.now());
+    const probeTimeoutMs = Math.min(5_000, remainingMs);
     const answered = await new Promise<boolean>((resolve) => {
-      const request = http.get(new URL('health', `${baseUrl}/`), { timeout: 5_000 }, (response) => {
+      let settled = false;
+      const settle = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const request = http.get(new URL('health', `${baseUrl}/`), { timeout: probeTimeoutMs }, (response) => {
         response.resume();
-        resolve(true);
+        settle(true);
       });
-      request.once('timeout', () => request.destroy());
-      request.once('error', () => resolve(false));
+      const timer = setTimeout(() => {
+        request.destroy(new Error('health probe timed out'));
+        settle(false);
+      }, probeTimeoutMs);
+      timer.unref?.();
+      request.once('timeout', () => {
+        request.destroy(new Error('health probe timed out'));
+        settle(false);
+      });
+      request.on('error', () => settle(false));
+      request.once('close', () => settle(false));
     });
     if (answered) return true;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    const sleepMs = Math.min(500, Math.max(0, deadline - Date.now()));
+    if (sleepMs <= 0) break;
+    await new Promise((resolve) => setTimeout(resolve, sleepMs));
   }
   return false;
 }

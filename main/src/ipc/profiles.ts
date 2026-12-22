@@ -13,6 +13,7 @@ import type { MachineConnections } from '../services/machineConnections';
 import { resolvePeer, testPeers } from '../services/sessionMove/peer';
 import { getAppDirectory } from '../utils/appDirectory';
 import { computerName } from '../utils/computerName';
+import { withTimeoutFallback } from '../utils/withTimeout';
 import type { AppServices } from './types';
 import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 
@@ -54,13 +55,12 @@ export function profileSync(): ProfileSyncService | null {
 
 /** Waits for `work` at most `ms`, then goes on; the work carries on in the background. */
 async function atMost(work: Promise<void>, ms: number): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  await Promise.race([work, new Promise<void>(resolve => { timer = setTimeout(resolve, ms); })]);
-  clearTimeout(timer);
+  await withTimeoutFallback(work, ms, undefined);
 }
 
 /**
- * The Profiles tab (T-63 PR 5): renderer-only channels on this computer's own Agent Farm folder.
+ * The Profiles tab (T-63 PR 5): renderer-only channels on this computer's own Agent Farm folder, except
+ * that paired devices read the pictures (`profiles:photos`).
  * Every file Pane writes stays inside `<PANE_DIR>/agent-farm/{plugins,drafts}` (ProfileEditor's
  * path checks). After a change, Sessions using the plugin are re-checked so they show the changed dot,
  * and the change is synced to your other computers (PR 6). `runpane profiles` (PR 7) reuses both.
@@ -195,6 +195,11 @@ export function registerProfileHandlers(ipcMain: Pick<IpcMain, 'handle'>, servic
     respond(() => editor.newFile(decodeBoundary(plugin, text), decodeBoundary(profile, text), decodeBoundary(kind, kindSchema), decodeBoundary(name, text))));
   ipcMain.handle('profiles:restore', (_event, plugin: PaneCommandValue) => respond(() => editor.restore(decodeBoundary(plugin, text))));
   ipcMain.handle('profiles:photos', () => respond(() => editor.photos()));
+  // A paired phone's New Session shows the same pictures. It gets the pictures alone: titles come with
+  // `chat-tab:profiles`, and where a picture came from is the Profiles tab's. Read-only devices and
+  // glasses are refused before this runs (daemon/accessLevel.ts, glassesAccess.ts). It asks once and
+  // keeps the answer, so a listing that fails is an error here, not "no pictures".
+  commandRegistry?.register('profiles:photos', () => respond(async () => ({ profiles: (await editor.photos(true)).profiles })));
   // The photo is an SVG's text (T-83); Agent Farm checks it and keeps it as its own display override.
   ipcMain.handle('profiles:set-photo', (_event, ref: PaneCommandValue, svg: PaneCommandValue) => respond(() => editor.setPhoto(decodeBoundary(ref, text), decodeBoundary(svg, text))));
   ipcMain.handle('profiles:set-details', (_event, plugin: PaneCommandValue, profile: PaneCommandValue, details: PaneCommandValue) =>

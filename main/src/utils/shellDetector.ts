@@ -15,6 +15,23 @@ interface ShellCommand {
   args: string[];
 }
 
+interface TabCommand {
+  shell: string;
+  name: string;
+  /** A string is cmd.exe's raw command line. */
+  args: string[] | string;
+}
+
+/**
+ * Ends a PowerShell line with its own status. `$LASTEXITCODE` keeps the last program's status, which
+ * may be older than the failure, so it counts only when the last statement (`[-2]`: this one is last)
+ * runs a program: a call by expression, a script, a function, or a name that resolves to one.
+ */
+const POWERSHELL_EXIT = "if ($?) { exit 0 } elseif ($LASTEXITCODE -and @($MyInvocation.MyCommand.ScriptBlock.Ast.EndBlock.Statements[-2]"
+  + ".FindAll({ $args[0] -is [Management.Automation.Language.CommandAst] }, $true)).Where({ -not $_.GetCommandName() "
+  + "-or (Get-Command $_.GetCommandName() -ErrorAction Ignore).CommandType -match 'Application|Script|Function' }))"
+  + " { exit $LASTEXITCODE } else { exit 1 }";
+
 /**
  * Detects the user's default shell in a robust, cross-platform way
  */
@@ -239,6 +256,24 @@ export class ShellDetector {
       default:
         // Unix shells
         return { shell: shellInfo.path, args: ['-c', command] };
+    }
+  }
+
+  /**
+   * How a terminal tab runs one command as its own program (`runpane run`): the tab's shell, ending
+   * with the command's own exit status. PowerShell's `-Command` turns most failures into 1, so its
+   * line passes the program's status on (POWERSHELL_EXIT); cmd.exe needs its line unescaped, so its arguments are raw.
+   */
+  static getTabCommand(command: string, preferredShell?: string): TabCommand {
+    const shell = this.getDefaultShell(preferredShell);
+    switch (shell.name) {
+      case 'cmd':
+        return { shell: shell.path, name: shell.name, args: `/s /c "${command}"` };
+      case 'powershell':
+      case 'pwsh':
+        return { shell: shell.path, name: shell.name, args: ['-Command', `${command}\n${POWERSHELL_EXIT}`] };
+      default:
+        return { shell: shell.path, name: shell.name, args: ['-c', command] };
     }
   }
 

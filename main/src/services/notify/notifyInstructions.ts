@@ -53,7 +53,7 @@ function renderBlock(options: NotifyInstructionsOptions, fallback: string): stri
     agentsIntroForInstructions(),
     `- ${scratchRule()}`,
     options.homeSkill
-      ? 'When PANE_SESSION_ID is set, you are in a Pane terminal: load the `pane` skill before using Pane (worktrees, Panes, Sessions, asking the person).'
+      ? 'When PANE_SESSION_ID is set, load the `pane` skill before using Pane unless this Session has a Pane essentials section in AGENTS.md. In that case use those instructions.'
       : 'When PANE_SESSION_ID is set, you are in a Pane terminal: `runpane agent-context --json` lists what you can do with Pane (worktrees, Panes, Sessions, asking the person).',
     fallback,
     '',

@@ -22,14 +22,14 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { useNavigationStore } from '../stores/navigationStore';
 import { useConfigStore } from '../stores/configStore';
 import { linkDestination, openLink } from '../utils/openLink';
-import { showActionError } from '../stores/errorStore';
+import { reportActionFailure, showActionError } from '../stores/errorStore';
 import { usePanelStore } from '../stores/panelStore';
 import type { PanelStore } from '../types/panelStore';
-import { rollupAgentState, toAgentDisplayStatus } from '../utils/agentStatus';
+import { rollupAgentState, toAgentDisplayStatus } from '../../../shared/utils/agentStatus';
 import { afterLeavingSettings } from '../utils/settingsExit';
 import type { AgentDisplayStatus, AgentState } from '../../../shared/types/agentStatus';
 import { formatKeyDisplay } from '../utils/hotkeyUtils';
-import { formatTimeAgo } from '../utils/timestampUtils';
+import { formatTimeAgo } from '../../../shared/utils/timestampUtils';
 import { API } from '../utils/api';
 import { cn } from '../utils/cn';
 import { MachineRowMark, machineMarkTitle } from './machines/MachineMark';
@@ -40,11 +40,9 @@ import { confirmMachineArchive } from './archiveConfirm';
 import type { MachineRef } from '../utils/allMachinesTree';
 import {
   buildMachineSearchItems, buildSearchItems, matchedRanges, searchItems, SEARCH_FILTERS,
-  type SearchFilter, type SearchItem, type SearchSection, type TodoSearchRef,
+  type SearchFilter, type SearchItem, type SearchSection,
 } from '../utils/spotlightSearch';
 import type { Project } from '../types/project';
-import { useTodosEnabled, useTodosStore } from '../stores/todosStore';
-import { openTodo } from './todos/todosNavigation';
 import { isReadOnlyHost } from '../stores/readOnlyHostStore';
 
 interface CommandPaletteProps {
@@ -127,15 +125,6 @@ function openSession(sessionId: string) {
   useOrchestrationSessionStore.getState().select({ sessionId }).catch(() => {});
 }
 
-async function reportFailure(title: string, request: Promise<{ success: boolean; error?: string }>) {
-  try {
-    const response = await request;
-    if (!response.success) showActionError(title, response.error);
-  } catch (cause) {
-    showActionError(title, cause);
-  }
-}
-
 const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set(['open', 'open-session', 'copy-path', 'pr']);
 
 function machineOpenOnly(item: SearchItem, machine: MachineRef): LauncherAction[] {
@@ -192,7 +181,7 @@ function hostActionsFor(item: SearchItem, context: ActionContext): LauncherActio
         { id: 'open', label: 'Open Pane', icon: SquareArrowOutUpRight, run: () => afterLeavingSettings(() => void openPane(pane.id)) },
         ...(context.isRemote ? [] : [{
           id: 'ide', label: 'Open in IDE', icon: Code,
-          run: () => void reportFailure('Could not open the IDE', API.sessions.openIDE(pane.id)),
+          run: () => void reportActionFailure('Could not open the IDE', API.sessions.openIDE(pane.id)),
         }]),
         {
           id: 'copy-path', label: 'Copy worktree path', icon: Copy,
@@ -203,11 +192,11 @@ function hostActionsFor(item: SearchItem, context: ActionContext): LauncherActio
           // A Pane tab opens in that Pane, so the Pane comes forward with it (Settings > Links).
           run: () => linkDestination(prUrl, { paneId: pane.id, openIn: useConfigStore.getState().config?.browser?.openLinksIn }) === 'pane'
             ? afterLeavingSettings(() => void openPane(pane.id).then(() => openLink(prUrl, pane.id)))
-            : void reportFailure('Could not open the pull request', window.electronAPI.openExternal(prUrl)),
+            : void reportActionFailure('Could not open the pull request', window.electronAPI.openExternal(prUrl)),
         }] : []),
         {
           id: 'pin', label: pane.isFavorite ? 'Unpin' : 'Pin', icon: pane.isFavorite ? PinOff : Pin,
-          run: () => void reportFailure('Could not pin or unpin the Pane', API.sessions.toggleFavorite(pane.id)),
+          run: () => void reportActionFailure('Could not pin or unpin the Pane', API.sessions.toggleFavorite(pane.id)),
         },
         {
           id: 'archive', label: 'Archive', icon: Archive,
@@ -220,15 +209,8 @@ function hostActionsFor(item: SearchItem, context: ActionContext): LauncherActio
       ];
     }
     case 'session': {
-      const { session, todoNumber } = item;
+      const { session } = item;
       const fail = (title: string) => (cause: unknown) => showActionError(title, cause);
-      // A to-do's own Session opens its to-do's page (D-409); its Session is one click on from there.
-      if (todoNumber !== undefined) {
-        return [
-          { id: 'open', label: 'Open To-do', icon: SquareArrowOutUpRight, run: () => afterLeavingSettings(() => openTodo(todoNumber)) },
-          { id: 'open-session', label: 'Open Session', icon: MessageSquare, run: () => afterLeavingSettings(() => openSession(session.id)) },
-        ];
-      }
       return [
         { id: 'open', label: 'Open Session', icon: SquareArrowOutUpRight, run: () => afterLeavingSettings(() => openSession(session.id)) },
         {
@@ -385,32 +367,19 @@ export function CommandPalette({ isOpen, onClose, projects, onNewPane }: Command
   const allMachines = useAllMachinesStore(isAllMachinesOn);
   const { views: machineViews } = useAllMachinesTree();
 
-  const todoSnapshot = useTodosStore(s => s.snapshot);
-  const todoSessions = useMemo(() => {
-    const bySession = new Map<string, TodoSearchRef>();
-    for (const { todo } of todoSnapshot?.rows ?? []) {
-      if (todo.sessionId && todo.parentNumber === null) bySession.set(todo.sessionId, { number: todo.number, title: todo.title });
-    }
-    return bySession;
-  }, [todoSnapshot]);
-  // To-dos off (T-39): a to-do's own Session stays out of search, as it stays out of the sidebar.
-  const todosOn = useTodosEnabled();
-  const searchedSessions = useMemo(() => (todosOn ? sessions : sessions.filter(session => session.todoNumber == null)), [todosOn, sessions]);
-
   // Rebuilt when the launcher opens or its sources change, never per keystroke.
   const localItems = useMemo(() => isOpen
     ? buildSearchItems({
       panes,
-      sessions: searchedSessions,
+      sessions,
       projects,
       commands: useHotkeyStore.getState().getAll({ paletteOnly: true }),
       activePaneId,
       selectedSessionId,
-      todoSessions,
     })
     : [],
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- getAll reads the hotkeys registry
-  [isOpen, panes, searchedSessions, projects, hotkeys, activePaneId, selectedSessionId, todoSessions]);
+  // oxlint-disable-next-line react/exhaustive-deps -- getAll reads the hotkeys registry
+  [isOpen, panes, sessions, projects, hotkeys, activePaneId, selectedSessionId]);
   const items = useMemo(() => isOpen && allMachines
     ? [...buildMachineSearchItems(machineViews), ...localItems.filter(item => item.kind === 'command')]
     : localItems,

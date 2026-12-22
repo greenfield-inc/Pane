@@ -3,8 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { activeSlot, activeTheme, DEFAULT_PHONE_APPEARANCE, parsePhoneAppearance } from './appearance';
 
 describe('parsePhoneAppearance', () => {
-  it('starts on the desktop defaults: Folio in light, Dusk (OLED) in dark, following the system', () => {
-    expect(parsePhoneAppearance(null)).toEqual({ mode: 'system', theme: 'folio', light: 'folio', dark: 'dusk-oled' });
+  it('starts on Folio in light and Graphite in dark, following the system', () => {
+    expect(parsePhoneAppearance(null)).toEqual({ mode: 'system', theme: 'folio', light: 'folio', dark: 'graphite' });
+  });
+
+  it('keeps the dark theme a phone saved while Dusk (OLED) was the default', () => {
+    const saved = { mode: 'system', theme: 'folio', light: 'haar', dark: 'dusk-oled' };
+    expect(parsePhoneAppearance(JSON.stringify(saved))).toEqual(saved);
   });
 
   it('reads a saved choice', () => {

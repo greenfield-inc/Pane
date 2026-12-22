@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import uuid
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -502,243 +503,6 @@ def format_lock_line(lock: Dict[str, Any]) -> str:
         f"{lock.get('name')} [{scope}] held by {format_lock_owner(lock.get('owner') or {})} "
         f"until {lock.get('expiresAt')}{note}"
     )
-
-
-LOOP_AGENTS = ("claude", "codex", "cursor")
-
-
-LOOP_KEYS = ("id", "name", "cron", "enabled", "createdAtMs", "nextRunAtMs", "scheduleText", "runs")
-LOOP_OPTIONAL_KEYS = ("projectId", "orchestrationSessionId", "agent", "toolCommand", "initialInput", "worktreeTemplate")
-LOOP_RUN_KEYS = ("id", "loopId", "slotAtMs", "trigger", "status", "error", "sessionId")
-
-
-def _loop_json(loop: Dict[str, Any]) -> Dict[str, Any]:
-    """A loop in the npm CLI's field order, set optional fields last, so --json output matches it."""
-    result = {key: loop.get(key) for key in LOOP_KEYS}
-    result["runs"] = [{key: run.get(key) for key in LOOP_RUN_KEYS} for run in loop.get("runs") or []]
-    result.update({key: loop[key] for key in LOOP_OPTIONAL_KEYS if loop.get(key)})
-    return result
-
-
-def _list_loops(parsed: Any) -> List[Dict[str, Any]]:
-    return [_loop_json(loop) for loop in invoke_daemon("runpane:loops:list", [], pane_dir=parsed.pane_dir).get("loops") or []]
-
-
-def _invoke_loop(parsed: Any, channel: str, request: Dict[str, Any]) -> Dict[str, Any]:
-    return _loop_json(invoke_daemon(channel, [request], pane_dir=parsed.pane_dir)["loop"])
-
-
-def run_loops_list(parsed: Any) -> int:
-    loops = _list_loops(parsed)
-    if parsed.json:
-        print_json({"ok": True, "loops": loops})
-        return 0
-    if not loops:
-        print("No loops. Create one with `runpane loops create`.")
-        return 0
-    repo_names: Dict[Any, Any] = {}
-    if any(loop.get("projectId") for loop in loops):
-        repos = invoke_daemon("runpane:repos:list", [], pane_dir=parsed.pane_dir).get("repos") or []
-        repo_names = {repo.get("id"): repo.get("name") for repo in repos}
-    session_names = _loop_session_names(parsed) if any(loop.get("orchestrationSessionId") for loop in loops) else {}
-    for loop in loops:
-        if loop.get("orchestrationSessionId"):
-            target = _describe_loop_session(session_names, loop["orchestrationSessionId"])
-        else:
-            target = repo_names.get(loop.get("projectId")) or f"repo {loop.get('projectId')}"
-        runs = loop.get("runs") or []
-        last = f" · last {_describe_loop_run_status(runs[0])} {format_loop_time(runs[0].get('slotAtMs'))}" if runs else ""
-        print(f"{loop.get('name')} ({loop.get('id')}) · {target} · {loop.get('scheduleText')} · {describe_next_run(loop)}{last}")
-    return 0
-
-
-def _loop_session_names(parsed: Any) -> Dict[Any, Any]:
-    """Session names by id, for naming a Session loop's target."""
-    sessions = invoke_daemon("runpane:sessions:list", [], pane_dir=parsed.pane_dir).get("sessions") or []
-    return {session.get("id"): session.get("name") for session in sessions}
-
-
-def _describe_loop_session(session_names: Dict[Any, Any], session_id: str) -> str:
-    return f"Session {session_names.get(session_id) or session_id}"
-
-
-def run_loops_save(parsed: Any) -> int:
-    loop_input = merge_loop_update(parsed) if parsed.command == "loops update" else build_loop_create(parsed)
-    if parsed.dry_run:
-        preview = invoke_daemon("runpane:loops:preview", [{"cron": loop_input["cron"]}], pane_dir=parsed.pane_dir)
-        if not preview.get("ok"):
-            raise PaneDaemonClientError(
-                f"{preview.get('error')} Nothing was saved.",
-                "ERR_RUNPANE_LOOP_CRON",
-                'Pass a five-field cron such as "0 3 * * *" with --cron.',
-            )
-        result = {"ok": True, "dryRun": True, "input": loop_input, "scheduleText": preview.get("scheduleText"), "nextRunAtMs": preview.get("nextRunAtMs")}
-        if parsed.json:
-            print_json(result)
-        else:
-            paused = "" if loop_input["enabled"] else " (paused)"
-            print(f"Would save loop {loop_input['name']}: {preview.get('scheduleText')}, next run {format_loop_time(preview.get('nextRunAtMs'))}{paused}.")
-        return 0
-    confirm_mutation(parsed)
-    loop = _invoke_loop(parsed, "runpane:loops:save", loop_input)
-    if parsed.json:
-        print_json({"ok": True, "loop": loop})
-    else:
-        print(f"Saved loop {loop.get('name')} ({loop.get('id')}): {loop.get('scheduleText')}, {describe_next_run(loop)}.")
-    return 0
-
-
-def _describe_loop_run_status(run: Dict[str, Any]) -> str:
-    """A started run with a warning needs the person, as the app shows it."""
-    return "needs attention" if run.get("status") == "started" and run.get("error") else str(run.get("status"))
-
-
-def run_loops_run(parsed: Any) -> int:
-    loop_id = _require_loop_id(parsed)
-    confirm_mutation(parsed)
-    loop = _invoke_loop(parsed, "runpane:loops:run-now", {"loopId": loop_id})
-    runs = loop.get("runs") or []
-    run = runs[0] if runs else {}
-    failed = run.get("status") == "failed"
-    if parsed.json:
-        print_json({"ok": True, "loop": loop})
-    elif failed:
-        print(f"Run of {loop.get('name')} failed: {run.get('error') or 'unknown error'}")
-    else:
-        if loop.get("orchestrationSessionId"):
-            session = _describe_loop_session(_loop_session_names(parsed), loop["orchestrationSessionId"])
-            # A Session run with a warning was held, so it was not sent.
-            started = f"Started a run of {loop.get('name')} for {session}" if run.get("error") else f"Sent a run of {loop.get('name')} to {session}"
-        else:
-            where = f" in Pane {run.get('sessionId')}" if run.get("sessionId") else ""
-            started = f"Started a run of {loop.get('name')}{where}"
-        print(f"{started}; it needs attention: {run.get('error')}" if run.get("error") else f"{started}.")
-    return 1 if failed else 0
-
-
-def run_loops_set_enabled(parsed: Any, enabled: bool) -> int:
-    loop_id = _require_loop_id(parsed)
-    confirm_mutation(parsed)
-    loop = _invoke_loop(parsed, "runpane:loops:set-enabled", {"loopId": loop_id, "enabled": enabled})
-    if parsed.json:
-        print_json({"ok": True, "loop": loop})
-    elif enabled:
-        print(f"Resumed loop {loop.get('name')}: {describe_next_run(loop)}.")
-    else:
-        print(f"Paused loop {loop.get('name')}.")
-    return 0
-
-
-def run_loops_delete(parsed: Any) -> int:
-    loop_id = _require_loop_id(parsed)
-    confirm_mutation(parsed)
-    invoke_daemon("runpane:loops:delete", [{"loopId": loop_id}], pane_dir=parsed.pane_dir)
-    if parsed.json:
-        print_json({"ok": True, "deleted": loop_id})
-    else:
-        print(f"Deleted loop {loop_id}.")
-    return 0
-
-
-def _require_loop_id(parsed: Any) -> str:
-    loop_id = (parsed.loop_id or "").strip()
-    if not loop_id:
-        raise ValueError(f"runpane {parsed.command} requires --loop <id>. See ids with `runpane loops list`.")
-    return loop_id
-
-
-def _loop_agent(parsed: Any) -> Optional[str]:
-    if parsed.agent is None or parsed.agent in LOOP_AGENTS:
-        return parsed.agent
-    raise ValueError(f"Loops run {', '.join(LOOP_AGENTS)}, or any command with --tool-command; got --agent {parsed.agent}.")
-
-
-def _resolve_loop_project_id(parsed: Any, repo: str) -> int:
-    """The project id --repo names, resolved by the daemon exactly as `panes list --repo` resolves it."""
-    result = invoke_daemon("runpane:panes:list", [{"repo": repo}], pane_dir=parsed.pane_dir)
-    if not result.get("repo"):
-        raise ValueError(f"No Pane repo matches --repo {repo}. See saved repos with `runpane repos list`.")
-    return result["repo"]["id"]
-
-
-def build_loop_create(parsed: Any) -> Dict[str, Any]:
-    name = (parsed.name or "").strip()
-    session = (parsed.session_id or "").strip()
-    if parsed.repo and session:
-        raise ValueError("runpane loops create takes either --repo or --session, not both.")
-    if (not parsed.repo and not session) or not name or not parsed.cron:
-        raise ValueError("runpane loops create requires --repo <selector> or --session <id|name|new>, --name <name>, and --cron <expr>.")
-    agent = _loop_agent(parsed)
-    if agent and parsed.tool_command:
-        raise ValueError("runpane loops create takes either --agent or --tool-command, not both.")
-    if not agent and not parsed.tool_command:
-        raise ValueError("runpane loops create requires either --agent or --tool-command.")
-    return _without_empty_loop_fields({
-        "name": name,
-        "projectId": _resolve_loop_project_id(parsed, parsed.repo) if parsed.repo else None,
-        "orchestrationSessionId": session,
-        "cron": parsed.cron,
-        "agent": agent,
-        "toolCommand": parsed.tool_command,
-        "initialInput": resolve_initial_input(parsed),
-        "worktreeTemplate": parsed.worktree_name,
-        "enabled": not parsed.paused,
-    })
-
-
-def merge_loop_update(parsed: Any) -> Dict[str, Any]:
-    """Reads the loop and replaces the fields the flags name; --agent and --tool-command replace each other, as do --repo and --session."""
-    loop_id = _require_loop_id(parsed)
-    if parsed.paused:
-        raise ValueError("runpane loops update does not take --paused. Use `runpane loops pause --loop <id>`.")
-    agent = _loop_agent(parsed)
-    if agent and parsed.tool_command:
-        raise ValueError("Pass either --agent or --tool-command, not both.")
-    session = (parsed.session_id or "").strip()
-    if parsed.repo and session:
-        raise ValueError("Pass either --repo or --session, not both.")
-    loops = _list_loops(parsed)
-    loop = next((candidate for candidate in loops if candidate.get("id") == loop_id), None)
-    if loop is None:
-        raise PaneDaemonClientError(
-            f"No loop found with id {loop_id}. Nothing was changed.",
-            "ERR_RUNPANE_LOOP_NOT_FOUND",
-            "See loop ids with `runpane loops list`.",
-        )
-    replaces_tool = bool(agent or parsed.tool_command)
-    replaces_target = bool(parsed.repo or session)
-    initial_input = resolve_initial_input(parsed)
-    return _without_empty_loop_fields({
-        "id": loop_id,
-        "name": (parsed.name or "").strip() or loop.get("name"),
-        "projectId": _resolve_loop_project_id(parsed, parsed.repo) if parsed.repo else None if replaces_target else loop.get("projectId"),
-        "orchestrationSessionId": session if replaces_target else loop.get("orchestrationSessionId"),
-        "cron": parsed.cron if parsed.cron is not None else loop.get("cron"),
-        "agent": agent if replaces_tool else loop.get("agent"),
-        "toolCommand": parsed.tool_command if replaces_tool else loop.get("toolCommand"),
-        "initialInput": initial_input if initial_input is not None else loop.get("initialInput"),
-        "worktreeTemplate": parsed.worktree_name if parsed.worktree_name is not None else loop.get("worktreeTemplate"),
-        "enabled": loop.get("enabled"),
-    })
-
-
-def _without_empty_loop_fields(loop_input: Dict[str, Any]) -> Dict[str, Any]:
-    """Drops blank optional fields and puts the set ones last, in the npm CLI's order."""
-    result = {key: value for key, value in loop_input.items() if key not in LOOP_OPTIONAL_KEYS}
-    result.update({key: loop_input[key] for key in LOOP_OPTIONAL_KEYS if loop_input.get(key) and str(loop_input[key]).strip()})
-    return result
-
-
-def describe_next_run(loop: Dict[str, Any]) -> str:
-    if not loop.get("enabled"):
-        return "paused"
-    next_run = loop.get("nextRunAtMs")
-    return "no next run" if next_run is None else f"next run {format_loop_time(next_run)}"
-
-
-def format_loop_time(ms: Any) -> str:
-    """Local time as YYYY-MM-DD HH:MM, matching the loop's local-time cron."""
-    return datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%d %H:%M")
 
 
 def _session_selector(parsed: Any) -> Dict[str, str]:
@@ -1434,7 +1198,11 @@ def run_panels_create(parsed: Any) -> int:
 
 
 def run_panels_open(parsed: Any) -> int:
-    pane_id = parsed.pane_id or os.environ.get("PANE_SESSION_ID")
+    # A pane:// link to a tab names its own Pane.
+    linked_pane = None
+    if parsed.url and parsed.url.lower().startswith("pane:"):
+        linked_pane = (urllib.parse.parse_qs(parsed.url.partition("?")[2]).get("pane") or [None])[0]
+    pane_id = parsed.pane_id or linked_pane or os.environ.get("PANE_SESSION_ID")
     if not pane_id:
         raise ValueError("runpane panels open requires --pane (or PANE_SESSION_ID from a Pane terminal).")
     if bool(parsed.url) == bool(parsed.file):
@@ -1750,7 +1518,7 @@ def run_report(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
     identity = resolve_report_identity(parsed, env)
     summary = strip_utf8_bom(read_input_source(parsed.summary_file)) if parsed.summary_file is not None else parsed.summary
     summary_path = os.path.abspath(parsed.summary_file) if parsed.summary_file not in (None, "-") else None
-    options = parse_report_options(parsed.question or "", parsed.notify_choices, parsed.notify_questions, {"headline": parsed.notify_headline, "subhead": parsed.notify_subhead})
+    options = parse_report_options(parsed.question or "", parsed.notify_choices, parsed.notify_questions, {"headline": parsed.notify_headline, "subhead": parsed.notify_subhead}, parsed.report_act_in)
     request: Dict[str, Any] = {
         **identity,
         "state": parsed.report_state,
@@ -1873,6 +1641,10 @@ def run_inbox_ack(parsed: Any, env: Optional[Dict[str, str]] = None) -> int:
         unknown = result.get("unknown") or []
         if unknown:
             print(f"Not found (already acknowledged?): {', '.join(unknown)}")
+        # One line per answer that has not reached its worker's tab, with the command that passes it on.
+        for answer in result.get("undelivered") or []:
+            why = answer.get("undelivered") or "not typed into its tab"
+            print(f"Not delivered to {answer.get('worker')}: \"{answer.get('answer')}\" ({why}). Pass it on: runpane panels submit --panel {answer.get('panelId') or '<panel-id>'} --text \"answer: {answer.get('answer')}\" --yes")
     return 0
 
 
@@ -2236,7 +2008,6 @@ def build_panel_input_request(parsed: Any, command: str = "input") -> Dict[str, 
         **optional_value("interrupt", True if parsed.interrupt else None),
         **optional_value("source", parsed.source),
         **optional_value("expectReport", parsed.expect_report if command == "submit" else None),
-        **optional_value("personWords", True if command == "submit" and getattr(parsed, "for_person", False) else None),
     }
 
 
@@ -2778,13 +2549,6 @@ def format_workspace_entry_line(entry: Dict[str, Any]) -> Optional[str]:
         return f"REPORT {name} {pane}{panel} {describe_report(report) if report else 'unknown'}"
     if kind == "agent.report.missing":
         return f"MISSING REPORT {name} {pane}{panel} {sanitize_watch_value(entry.get('reason') or 'ready')}"
-    if kind in {"item.created", "item.answered"}:
-        reason = ": " + sanitize_watch_value(entry["reason"]) if entry.get("reason") else ""
-        return f"{workspace_label(kind)} {name} {pane}{panel} {sanitize_watch_value(entry.get('itemId') or '?')}{reason}"
-    if kind in {"session.created", "session.archived"}:
-        return f"{workspace_label(kind)} {name} {pane} session {sanitize_watch_value(entry.get('sessionId') or '')}"
-    if kind == "orchestrator.turn_ended":
-        return f"TURN ENDED {name} {pane}{panel} session {sanitize_watch_value(entry.get('sessionId') or '')}"
     return f"{workspace_label(kind)} {name} {pane}{panel}"
 
 
@@ -2866,11 +2630,6 @@ def workspace_label(kind: Any) -> str:
         "pr.merged": "PR MERGED",
         "agent.report": "REPORT",
         "agent.report.missing": "MISSING REPORT",
-        "item.created": "ITEM",
-        "item.answered": "ANSWERED",
-        "session.created": "SESSION NEW",
-        "session.archived": "SESSION ARCHIVED",
-        "orchestrator.turn_ended": "TURN ENDED",
     }.get(kind, str(kind).upper())
 
 
@@ -2999,7 +2758,7 @@ def print_pane_archive_result(result: Dict[str, Any]) -> None:
         print(f"Archived pane {result.get('paneId')}{forced}, but {left}.", file=sys.stderr)
         if result.get("cleanupError"):
             print(result.get("cleanupError"), file=sys.stderr)
-        print("Next: choose Retry cleanup on the Pane's row under Archive Tasks in Pane.", file=sys.stderr)
+        print("Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.", file=sys.stderr)
     else:
         print(f"Archived pane {result.get('paneId')}{forced}. Worktree cleanup: {result.get('worktreeCleanup')}{trash}.")
     print_archive_skip_reason(result.get("safetyCheck") or {})
@@ -3145,6 +2904,13 @@ def print_initial_input_delivery(initial_input: Optional[Dict[str, Any]], prefix
         print(f"{prefix}Initial input error: {initial_input['error']['message']}")
 
 
+def describe_panel_command(command: Dict[str, Any]) -> str:
+    """`running`, `exited with status 2`, or why a command has no exit status."""
+    if command.get("state") == "exited":
+        return f"exited with status {command.get('exitCode')}"
+    return f"{command.get('state')} ({command['reason']})" if command.get("reason") else str(command.get("state"))
+
+
 def print_panel_wait_result(result: Dict[str, Any]) -> None:
     condition = result.get("condition")
     panel_id = result.get("panelId")
@@ -3161,6 +2927,8 @@ def print_panel_wait_result(result: Dict[str, Any]) -> None:
         print(f"Did not match {condition} for panel {panel_id}.")
     if result.get("reason"):
         print(f"Why: {result['reason'].get('message')}")
+    if result.get("command"):
+        print(f"Command: {describe_panel_command(result['command'])}")
 
     state = result.get("state") or {}
     status_parts = [
@@ -3207,6 +2975,8 @@ def print_panel_list_result(result: Dict[str, Any]) -> None:
             initialized += " paused"
         elif panel.get("running") is False:
             initialized += " stopped"
+        if panel.get("command"):
+            initialized = f" command {describe_panel_command(panel['command'])}"
         agent = f" {panel.get('agentType')}" if panel.get("agentType") else ""
         detection = panel.get("agentDetection")
         detection_label = f" ({detection})" if detection and detection != "command" else ""

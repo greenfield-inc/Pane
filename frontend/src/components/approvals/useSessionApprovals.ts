@@ -5,12 +5,12 @@ import { openSessionApproval, useApprovalColumnStore } from '../../stores/approv
 import { bridgedFrom, firstToOpen, sessionApprovals } from './approvalCard';
 import { sessionTodoScope, useSessionTodoScope } from '../../stores/todosStore';
 
-/** A Session's waiting approvals, newest first, as its pager walks them (J14, T-88). */
-export function useSessionApprovals(sessionId: string, machineId?: string): NotifyItem[] {
+/** A Session's waiting approvals, newest first, as its pager walks them (J14, T-88); `held` as in `sessionApprovals`. */
+export function useSessionApprovals(sessionId: string, machineId?: string, held = false): NotifyItem[] {
   const items = useNotifyStore(selectNotifyItems);
   // With its to-dos' approvals, their own hidden Sessions' included (T-22).
   const todos = useSessionTodoScope(sessionId, machineId);
-  return useMemo(() => sessionApprovals(items, sessionId, todos), [items, sessionId, todos]);
+  return useMemo(() => sessionApprovals(items, sessionId, todos, held), [items, sessionId, todos, held]);
 }
 
 /**

@@ -7,9 +7,9 @@ import { useEffect } from 'react';
 import { useHotkey } from '../../hooks/useHotkey';
 import { usePanelStore } from '../../stores/panelStore';
 import { useSessionStore } from '../../stores/sessionStore';
-import { getFindBar, getFindTarget, getFindTargets, openFind, refreshFind, stepFind } from './findController';
+import { closeFind, getFindBar, getFindTarget, getFindTargets, openFind, refreshFind, stepFind } from './findController';
 import { isTypingTarget } from '../../utils/typingTarget';
-import { FIND_FRAME_ATTRIBUTE, FIND_WEBVIEW_ATTRIBUTE, markWebviewReady, prepareFindFrame } from './surfaceFind';
+import { FIND_FRAME_ATTRIBUTE, FIND_WEBVIEW_ATTRIBUTE, guestId, markWebviewReady, prepareFindFrame } from './surfaceFind';
 
 export interface FindRouteInput<N> {
   /** The element with keyboard focus; null when focus is on the page body. */
@@ -18,7 +18,8 @@ export interface FindRouteInput<N> {
   activeIsEditable: boolean;
   /** Focus is in a widget with its own Cmd+F (Monaco, the Files tree filter). */
   activeOwnsFind: boolean;
-  targets: Array<{ id: string; root: { contains(other: N): boolean } | null; visible: boolean }>;
+  /** `area`: how much of the window the root covers, for the last fallback. */
+  targets: Array<{ id: string; root: { contains(other: N): boolean } | null; visible: boolean; area?: number }>;
   /** The searchable tab last clicked or focused, if any. */
   lastInteractedId: string | null;
   /** The focused group's active tab. */
@@ -38,10 +39,24 @@ export function resolveFindPanelId<N>(input: FindRouteInput<N>): string | null {
   const isShown = (id: string | null) => id !== null && shown.some(target => target.id === id);
   if (isShown(input.lastInteractedId)) return input.lastInteractedId;
   if (isShown(input.fallbackId)) return input.fallbackId;
-  return null;
+  // Focus is on the sidebar or the body (Approvals just opened, the window brought up from a
+  // notification) and no tab is on screen: search the biggest surface that is.
+  let biggest: (typeof shown)[number] | null = null;
+  for (const target of shown) {
+    if (!biggest || (target.area ?? 0) > (biggest.area ?? 0)) biggest = target;
+  }
+  return biggest?.id ?? null;
 }
 
 let lastInteractedId: string | null = null;
+
+/**
+ * A surface the person just opened counts as the last one they used: an approval column opened
+ * from a card in a chat takes ⌘F, although the last click was on the chat's Open button.
+ */
+export function noteFindInteraction(id: string): void {
+  lastInteractedId = id;
+}
 
 interface Nested {
   parentNode: Nested | null;
@@ -87,6 +102,11 @@ export function isFindRootShown<N extends LaidOut<N>>(element: N | null, hit: (x
 
 const hitTest = (x: number, y: number): Element | null => document.elementFromPoint(x, y);
 
+function areaOf(root: Element | null): number {
+  const rect = root?.getBoundingClientRect();
+  return rect ? rect.width * rect.height : 0;
+}
+
 function targetsInnermostFirst() {
   return innermostFirst(Array.from(getFindTargets(), ([id, target]) => ({ id, target, root: target.root() })));
 }
@@ -117,7 +137,7 @@ function resolveFocusedFindPanelId(): string | null {
     activeIsEditable: isTypingTarget(active, { frames: true, terminals: false }),
     // Monaco has its own find; the Files tree uses Cmd/Ctrl+F as its filter.
     activeOwnsFind: !!active?.closest('.monaco-editor, [data-native-find]'),
-    targets: targetsInnermostFirst().map(({ id: targetId, root }) => ({ id: targetId, root, visible: isFindRootShown(root, hitTest) })),
+    targets: targetsInnermostFirst().map(({ id: targetId, root }) => ({ id: targetId, root, visible: isFindRootShown(root, hitTest), area: areaOf(root) })),
     lastInteractedId,
     fallbackId: focusedGroupActivePanelId(),
   });
@@ -139,18 +159,27 @@ export function useFindHotkeys(): void {
     const remember = (event: Event) => {
       lastInteractedId = targetIdContaining(event.target);
     };
-    // Summary frames and reference pages load on their own time; an open
+    // Explainer frames and reference pages load on their own time; an open
     // search runs again on the new page. None of these events bubble, so they
     // are caught on the way down.
     const onLoad = (event: Event) => {
       const target = event.target;
       if (!(target instanceof HTMLIFrameElement) || !target.hasAttribute(FIND_FRAME_ATTRIBUTE)) return;
-      prepareFindFrame(target);
+      prepareFindFrame(target, () => {
+        const id = targetIdContaining(target);
+        if (!id || !getFindBar(id).open) return false;
+        closeFind(id);
+        return true;
+      });
       const id = targetIdContaining(target);
       if (id) refreshFind(id);
     };
     const onWebviewReady = (event: Event) => {
-      if (event.target instanceof Element && event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) markWebviewReady(event.target);
+      if (!(event.target instanceof Element) || !event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) return;
+      markWebviewReady(event.target);
+      // Only a page inside a searchable surface gives Pane its find keys; any other keeps its own.
+      const id = guestId(event.target);
+      if (id !== null && targetIdContaining(event.target)) void window.electronAPI?.invoke('browser-panel:set-pane-find', id);
     };
     const onWebviewLoaded = (event: Event) => {
       if (!(event.target instanceof Element) || !event.target.hasAttribute(FIND_WEBVIEW_ATTRIBUTE)) return;

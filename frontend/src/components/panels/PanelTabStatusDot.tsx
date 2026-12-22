@@ -6,6 +6,8 @@ interface PanelTabStatusDotProps {
   panelId: string;
   sessionId: string;
   paused?: boolean;
+  /** Its one command finished, so nothing in the tab is live. */
+  ended?: boolean;
 }
 
 /**
@@ -14,12 +16,12 @@ interface PanelTabStatusDotProps {
  * otherwise. `unknown` only occurs before the first status emission, so it
  * renders an inert placeholder that just holds the dot's footprint.
  */
-export const PanelTabStatusDot: React.FC<PanelTabStatusDotProps> = ({ panelId, sessionId, paused }) => {
+export const PanelTabStatusDot: React.FC<PanelTabStatusDotProps> = ({ panelId, sessionId, paused, ended }) => {
   const displayStatus = usePanelAgentDisplayStatus(panelId, sessionId);
 
   if (paused) return <PausedGlyph size="sm" className="flex-shrink-0" />;
 
-  if (displayStatus === 'unknown') {
+  if (ended || displayStatus === 'unknown') {
     return <AgentActivityDot active={false} size="sm" className="flex-shrink-0" />;
   }
 

@@ -6,11 +6,10 @@ import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
 import { ImmediateToggle } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import { isChatTabsEnabled, isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isTodosEnabled } from '../../../stores/configStore';
+import { autoContinueEnabled } from '../../../../../shared/autoContinue';
+import { isMissionControlEnabled, isNotesEnabled, isProfilesEnabled, isSessionGroupsEnabled } from '../../../stores/configStore';
 import type { Journey, JourneyTimingSummary } from '../../../../../shared/types/journeyTimings';
 import type { IPCResponse } from '../../../utils/api';
-import { useAutopilotStore } from '../../../stores/autopilotStore';
-import { showActionError } from '../../../stores/errorStore';
 
 const JOURNEY_LABELS = {
   app_launch: 'App launch',
@@ -29,7 +28,6 @@ interface AdvancedSettingsProps {
 
 export function AdvancedSettings({ persistence, platform, onDirtyChange }: AdvancedSettingsProps) {
   const config = persistence.config!;
-  const autopilot = useAutopilotStore((state) => state.snapshot);
   const persistedPaths = config.additionalPaths ?? [];
   const persistedPathsKey = JSON.stringify(persistedPaths);
   const [pathsText, setPathsText] = useState(persistedPaths.join('\n'));
@@ -66,18 +64,6 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             label="Verbose logging"
             value={config.verbose === true}
             onSave={(value) => persistence.saveConfig('verbose-logging', { verbose: value })}
-          />
-        </SettingRow>
-        <SettingRow
-          settingId="developer-mode"
-          label="Developer mode"
-          description="Show raw agent JSON messages in an additional pane tab."
-          saveState={persistence.saveStates['developer-mode']}
-        >
-          <ImmediateToggle
-            label="Developer mode"
-            value={config.devMode === true}
-            onSave={(value) => persistence.saveConfig('developer-mode', { devMode: value })}
           />
         </SettingRow>
         <SettingRow
@@ -180,7 +166,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental">
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -191,21 +177,6 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
             label="Mission Control"
             value={isMissionControlEnabled(config)}
             onSave={(value) => persistence.saveConfig('mission-control', { missionControlEnabled: value })}
-          />
-        </SettingRow>
-        <SettingRow
-          settingId="autopilot"
-          label="Autopilot"
-          description={autopilotDescription(isChatTabsEnabled(config), autopilot?.entitlement, autopilot?.enabled === true, (autopilot?.state ?? 'stopped') !== 'stopped')}
-          disabled={!autopilot?.enabled && (!isChatTabsEnabled(config) || autopilot?.entitlement.entitled === false)}
-        >
-          <ImmediateToggle
-            label="Autopilot"
-            value={autopilot?.enabled ?? config.autopilotEnabled === true}
-            disabled={!autopilot || (!autopilot.enabled && (!isChatTabsEnabled(config) || !autopilot.entitlement.entitled))}
-            onSave={(value) => window.electronAPI.autopilot.setEnabled(value)
-              .then((snapshot) => { useAutopilotStore.setState({ snapshot }); return true; })
-              .catch((error: Error) => { showActionError(value ? 'Could not turn Autopilot on' : 'Could not turn Autopilot off', error); return false; })}
           />
         </SettingRow>
         <SettingRow
@@ -221,15 +192,41 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           />
         </SettingRow>
         <SettingRow
-          settingId="todos"
-          label="To-dos"
-          description="Add To-dos: the work list Pane keeps moving, with its page, each Session's To-dos tab, to-do approvals, and runpane todos for agents. Turning it off hides it and stops its reminders; every saved to-do and its Session is kept. New Sessions and agents pick up the change."
-          saveState={persistence.saveStates.todos}
+          settingId="session-groups"
+          label="Session Groups"
+          description="Show group tiles above your Sessions, on this computer and on phones paired to it: filter by group, drag Sessions onto a group, and give each group instructions for its agents. Turning it off hides groups and keeps them, with the Sessions in them."
+          saveState={persistence.saveStates['session-groups']}
         >
           <ImmediateToggle
-            label="To-dos"
-            value={isTodosEnabled(config)}
-            onSave={(value) => persistence.saveConfig('todos', { todosEnabled: value })}
+            label="Session Groups"
+            value={isSessionGroupsEnabled(config)}
+            onSave={(value) => persistence.saveConfig('session-groups', { sessionGroupsEnabled: value })}
+          />
+        </SettingRow>
+        {platform === 'darwin' && (
+          <SettingRow
+            settingId="remote-screen"
+            label="Use this Mac from your phone (experimental)"
+            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to your phone."
+            saveState={persistence.saveStates['remote-screen']}
+          >
+            <ImmediateToggle
+              label="Use this Mac from your phone"
+              value={config.remoteScreenEnabled === true}
+              onSave={(value) => persistence.saveConfig('remote-screen', { remoteScreenEnabled: value })}
+            />
+          </SettingRow>
+        )}
+        <SettingRow
+          settingId="auto-continue"
+          label="Auto-continue Sessions"
+          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. It applies to the Sessions on this computer whose orchestrator is in a chat tab, or is Claude Code or Codex in a terminal, and stays as set on this computer, never on your other computers, since it starts turns here.${platform === 'win32' ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
+          saveState={persistence.saveStates['auto-continue']}
+        >
+          <ImmediateToggle
+            label="Auto-continue Sessions"
+            value={autoContinueEnabled(config)}
+            onSave={(value) => persistence.saveConfig('auto-continue', { autoContinueSessions: value })}
           />
         </SettingRow>
         <SettingRow
@@ -259,13 +256,4 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
       </SettingsSection>
     </SettingsPage>
   );
-}
-
-/** What the switch does, or why it can't be turned on (chat tabs off, or not entitled: D-65). */
-function autopilotDescription(chatTabs: boolean, entitlement: { entitled: boolean; reason?: string; next?: string } | undefined, on: boolean, running: boolean): string {
-  if (entitlement && !entitlement.entitled) return `${entitlement.reason ?? 'Autopilot is not available.'} ${entitlement.next ?? ''}`.trim();
-  if (!chatTabs && on && running) return 'Autopilot runs as a chat tab, and Chat tabs are off: it keeps running, but once it stops it can\'t start again until Chat tabs are back on. Turning it off stops it and keeps its Autopilot Session.';
-  if (!chatTabs && on) return 'Autopilot runs as a chat tab, and Chat tabs are off: it can\'t start until Chat tabs are back on. Turning it off keeps its Autopilot Session.';
-  if (!chatTabs) return 'Autopilot runs as a chat tab: turn on Chat tabs in Settings › AI & Agents first.';
-  return 'Add Autopilot above Sessions: one agent, on your own installed claude, that walks your Sessions from the top and puts what waits on you in front of you with its documents. It can answer and close approvals when the way is clear or you tell it to, with a receipt you can override; permission prompts stay yours. Turning it off stops it and keeps its Autopilot Session.';
 }

@@ -1,3 +1,4 @@
+import { getAppExecutablePath } from '../../utils/env';
 import { execFile } from 'child_process';
 import { readdir, readlink, stat } from 'fs/promises';
 import * as os from 'os';
@@ -101,5 +102,5 @@ export function installPathOf(execPath: string, packaged: boolean, platform: Nod
     const bundle = execPath.split(`${path.sep}Contents${path.sep}MacOS${path.sep}`)[0];
     return bundle.endsWith('.app') ? bundle : null;
   }
-  return process.env.APPIMAGE ?? path.dirname(execPath);
+  return getAppExecutablePath(path.dirname(execPath));
 }

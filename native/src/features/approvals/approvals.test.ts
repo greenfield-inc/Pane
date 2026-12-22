@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
+import { tabLink, type NotifyItem, type NotifySharedState } from '@shared/types/notify';
 
 import {
   answeredItems,
@@ -10,8 +10,6 @@ import {
   approvalListOrder,
   approvalOrder,
   approvalParams,
-  approvalNeighbours,
-  approvalPager,
   approvalPosition,
   approvalWorkspace,
   askerLine,
@@ -20,17 +18,14 @@ import {
   isStale,
   isWithAgent,
   itemEntry,
-  flickAllowed,
-  flickOutcome,
   linkIcon,
-  machineOfflineLine,
+  tabLinkOpen,
   NO_PROJECT,
   NOT_IN_A_SESSION,
   parseApprovalList,
   parseApprovalSort,
   questionDetail,
   receiptLines,
-  resolveSelection,
   sessionKey,
   sessionsByPane,
   questionSubtitle,
@@ -185,59 +180,6 @@ describe('the approval screen', () => {
     expect(approvalPosition(order, 'gone')).toBeNull();
   });
 
-  it('steps to the card before and after, and stops at both ends', () => {
-    expect(approvalNeighbours(order, 'held')).toEqual({ previous: null, next: 'relay' });
-    expect(approvalNeighbours(order, 'later')).toEqual({ previous: 'relay', next: 'orch' });
-    expect(approvalNeighbours(order, 'loose')).toEqual({ previous: 'worker', next: null });
-    expect(approvalNeighbours(['only'], 'only')).toEqual({ previous: null, next: null });
-    expect(approvalNeighbours(order, 'gone')).toEqual({ previous: null, next: null });
-  });
-
-  it('counts the card in the bottom bar and names the list it steps through', () => {
-    expect(approvalPager(order, 'later', 'waiting')).toEqual({ count: '3 of 6', list: 'waiting', spoken: 'Approvals, 3 of 6 waiting. Back' });
-    expect(approvalPager(['a', 'b'], 'b', 'agent')).toMatchObject({ count: '2 of 2', list: 'with the agent' });
-    expect(approvalPager(['a'], 'a', 'stale')).toMatchObject({ list: 'stale' });
-    expect(approvalPager(['a'], 'a', 'answered')).toMatchObject({ list: 'answered' });
-    expect(approvalPager(order, 'gone', 'waiting')).toBeNull();
-  });
-
-  it('flips on a sideways flick: left for the next card, right for the one before', () => {
-    const both = { previous: 'a', next: 'c' };
-    // A drag past a quarter of the card, however slow.
-    expect(flickOutcome({ dx: -120, vx: 0, width: 400 }, both)).toBe('next');
-    expect(flickOutcome({ dx: 120, vx: 0, width: 400 }, both)).toBe('previous');
-    // A short, fast flick.
-    expect(flickOutcome({ dx: -40, vx: -900, width: 400 }, both)).toBe('next');
-    expect(flickOutcome({ dx: 40, vx: 900, width: 400 }, both)).toBe('previous');
-    // Too short and too slow: the card springs back.
-    expect(flickOutcome({ dx: -40, vx: -100, width: 400 }, both)).toBe('stay');
-    // A fast flick back against the drag doesn't flip.
-    expect(flickOutcome({ dx: -40, vx: 900, width: 400 }, both)).toBe('stay');
-  });
-
-  it('needs a quarter of a narrow card, and at least 24 points however fast', () => {
-    const both = { previous: 'a', next: 'c' };
-    // A 200-wide card flips at 50; a 400-wide one needs 96, not 100.
-    expect(flickOutcome({ dx: -50, vx: 0, width: 200 }, both)).toBe('next');
-    expect(flickOutcome({ dx: -49, vx: 0, width: 200 }, both)).toBe('stay');
-    expect(flickOutcome({ dx: -96, vx: 0, width: 400 }, both)).toBe('next');
-    expect(flickOutcome({ dx: -95, vx: 0, width: 400 }, both)).toBe('stay');
-    // A brush: fast, but under the minimum.
-    expect(flickOutcome({ dx: -10, vx: -900, width: 400 }, both)).toBe('stay');
-    expect(flickOutcome({ dx: -24, vx: -900, width: 400 }, both)).toBe('next');
-  });
-
-  it('does not flip while the keyboard is up, when a drag is the reply box’s caret', () => {
-    expect(flickAllowed({ keyboardVisible: true })).toBe(false);
-    expect(flickAllowed({ keyboardVisible: false })).toBe(true);
-  });
-
-  it('refuses a flick past the first or last card', () => {
-    expect(flickOutcome({ dx: 120, vx: 0, width: 400 }, { previous: null, next: 'b' })).toBe('refused');
-    expect(flickOutcome({ dx: -120, vx: 0, width: 400 }, { previous: 'a', next: null })).toBe('refused');
-    expect(flickOutcome({ dx: -20, vx: 0, width: 400 }, { previous: 'a', next: null })).toBe('stay');
-  });
-
   it('follows the sort home shows, group by group', () => {
     const shown = (sort: ApprovalSort) => groupApprovals(approvalItems(state).map(entry => itemEntry(entry, 'mac')), sort).flatMap(group => group.entries.map(entry => entry.item.id));
     for (const sort of ['recent', 'session', 'project'] as const) {
@@ -245,20 +187,6 @@ describe('the approval screen', () => {
       expect(approvalListOrder(state, 'waiting', 0, sort)).toEqual(shown(sort));
     }
     expect(approvalOrder(state, 'session')).toEqual(['held', 'loose', 'relay', 'orch', 'later', 'worker']);
-  });
-
-  it('moves to the next item when its item is answered elsewhere, then back home when none is left', () => {
-    expect(resolveSelection(order, 'orch', order)).toEqual({ kind: 'show', id: 'orch' });
-    const answeredOnDesktop = order.filter(id => id !== 'orch');
-    expect(resolveSelection(answeredOnDesktop, 'orch', order)).toEqual({ kind: 'move', id: 'worker' });
-    // The last one goes: step back to the one before it.
-    expect(resolveSelection(['worker'], 'held', ['worker', 'held'])).toEqual({ kind: 'move', id: 'worker' });
-    expect(resolveSelection([], 'held', ['held'])).toEqual({ kind: 'home' });
-  });
-
-  it('opens an old alert\'s item on the first one waiting, or says nothing is', () => {
-    expect(resolveSelection(order, 'stale', [])).toEqual({ kind: 'move', id: 'held' });
-    expect(resolveSelection([], 'stale', [])).toEqual({ kind: 'gone' });
   });
 
   it('shows an orchestrator\'s item or a fallback above its Session, and any other above the Pane that asked', () => {
@@ -394,12 +322,6 @@ describe('a card\'s receipts (J12, J14)', () => {
   });
 });
 
-describe('an offline machine (J20)', () => {
-  it('says how many wait and when they come back', () => {
-    expect(machineOfflineLine('Mac mini', 4)).toBe('Mac mini offline · 4 waiting · they come back when Mac mini is online');
-  });
-});
-
 describe('what an opened item is connected to (J32)', () => {
   const source = { name: 'api-fix', agent: 'Claude' };
 
@@ -413,9 +335,9 @@ describe('what an opened item is connected to (J32)', () => {
     expect(connectedLink(inPane, 'Mac mini')).toEqual({ kind: 'pane', text: 'Pane · api-fix · Mac mini', target: { kind: 'pane', paneId: 'p1' } });
   });
 
-  it('shows Autopilot for its own item about no Session, and the Session for one about a Session', () => {
+  it('names Autopilot on its old item about no Session, which opens nothing now, and the Session for one about a Session (D-770)', () => {
     const own = item('a', 1, { source: { ...source, autopilot: true }, connected: { kind: 'autopilot', id: 'autopilot', name: 'Autopilot' } });
-    expect(connectedLink(own, 'Mac mini')).toEqual({ kind: 'autopilot', text: 'Autopilot · Mac mini', target: { kind: 'autopilot' } });
+    expect(connectedLink(own, 'Mac mini')).toEqual({ kind: 'autopilot', text: 'Autopilot · Mac mini', target: null });
     const about = item('b', 1, { source: { ...source, autopilot: true }, connected: { kind: 'session', id: 's2', name: 'Infra', paneId: 'ws2' } });
     expect(connectedLink(about, 'Mac mini').target).toEqual({ kind: 'session', sessionId: 's2' });
   });
@@ -454,6 +376,20 @@ describe('a link to another approval', () => {
     expect(linkIcon({ label: 'Q-19', approval: 'Q-19' }).ios).toBe('checkmark.circle');
     expect(linkIcon({ label: 'Build', url: 'http://localhost:5173/' }).ios).toBe('globe');
     expect(linkIcon({ label: 'plan.md', path: '/repo/plan.md' }).ios).toBe('doc.text');
+    // A Pane tab carries a pane:// address for older apps, and is still a tab, not a page.
+    expect(linkIcon(tabLink('Sign-in tab', 'pane-api', 'signin-tab')).ios).toBe('macwindow');
+  });
+
+  it('opens a link to a Pane tab beside the approval, on its own Pane, or says which machine has it (#1975)', () => {
+    const asked = item('q', 1, { source: { name: 'api', agent: 'Claude', paneId: 'pane-api' } });
+    // The approval already shows the asking Pane's tabs: the tab is picked there.
+    expect(tabLinkOpen(asked, tabLink('Sign-in tab', 'pane-api', 'signin-tab'))).toEqual({ kind: 'tab', panelId: 'signin-tab' });
+    // A tab of another Pane, or under a Session's workspace tabs, opens on its Pane's screen.
+    expect(tabLinkOpen(asked, tabLink('Logs', 'pane-web', 'logs-tab'))).toEqual({ kind: 'pane', paneId: 'pane-web', panelId: 'logs-tab' });
+    const relayed = { ...asked, relay: { inboxItemId: 'inbox-1', worker: 'api', question: 'Signed in?' }, source: { ...asked.source, session: { id: 'sess-fixes', name: 'Fixes', paneId: 'ws-fixes' } } };
+    expect(tabLinkOpen(relayed, tabLink('Sign-in tab', 'pane-api', 'signin-tab'))).toEqual({ kind: 'pane', paneId: 'pane-api', panelId: 'signin-tab' });
+    // A card the connected machine shows from another saved machine: its tabs aren't on this connection.
+    expect(tabLinkOpen({ ...asked, machineId: 'studio', machine: 'mac-studio' }, tabLink('Sign-in tab', 'pane-api', 'signin-tab'))).toEqual({ kind: 'elsewhere', machine: 'mac-studio' });
   });
 });
 
@@ -494,17 +430,16 @@ describe('Waiting on you and With the agent (P7)', () => {
   });
 });
 
-describe('the subtitle and the Summary (P4)', () => {
+describe('the subtitle and the Explainer (P4)', () => {
   it('shows the card\'s context as a row\'s subtitle, and nothing for a blank one', () => {
     expect(questionSubtitle(item('a', 1, { context: '  Okta signs people out of every app at once.  ' }))).toBe('Okta signs people out of every app at once.');
     expect(questionSubtitle(item('b', 1, { context: '   ' }))).toBeUndefined();
     expect(questionSubtitle(item('c', 1))).toBeUndefined();
   });
 
-  it('asks this machine for the Summary of its own approvals only', () => {
+  it('asks this machine for the Explainer of its own approvals only', () => {
     expect(summaryItemId(item('q1', 1))).toBe('q1');
     expect(summaryItemId(item('q1', 1, { machineId: 'local' }))).toBe('q1');
     expect(summaryItemId(item('studio:q1', 1, { machineId: 'studio' }))).toBeNull();
   });
-
 });

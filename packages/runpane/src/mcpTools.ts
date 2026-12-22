@@ -128,7 +128,7 @@ type ContractFlag = McpToolContract['flags'][string][number];
 let bundledContractWithoutTodos: McpToolContract | undefined;
 
 /**
- * The contract as MCP serves it while To-dos is off (T-39): no todos commands, no `--todo` input
+ * The contract as MCP serves it, now that To-dos is removed: no todos commands, no `--todo` input
  * on notify, report and agents start, and no to-do flag descriptions. For the bundled contract it
  * returns the same frozen object every time, so `buildMcpTools` shares the tools built from it.
  */
