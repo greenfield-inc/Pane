@@ -75,7 +75,7 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
-import type { LoopSchedulePreview } from '../../../shared/types/loop';
+import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
@@ -252,6 +252,15 @@ interface ElectronAPI {
   getVersionInfo: () => Promise<IPCResponse>;
   
   // Auto-updater
+  /** The one-time dialog about loops that became Session triggers. */
+  movedLoops?: {
+    /** Null with nothing to tell, or once the person was told. */
+    get: () => Promise<IPCResponse<MovedLoopsNotice | null>>;
+    seen: () => Promise<IPCResponse>;
+    /** The person answered the Approvals card instead. */
+    onSeen: (callback: () => void) => () => void;
+  };
+
   updater: {
     getCapabilities: () => Promise<IPCResponse<UpdateCapabilities>>;
     checkAndDownload: () => Promise<IPCResponse>;
