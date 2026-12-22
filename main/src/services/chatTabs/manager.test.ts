@@ -512,6 +512,18 @@ describe('chat tab manager', () => {
     expect(manager.agentChoices()).not.toHaveProperty('codex');
   });
 
+  it('still lists them after Pane restarts, before any chat is opened', { timeout: 30_000 }, async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'hello' });
+    await expect.poll(() => readdirSync(path.join(directory, 'spool'), { recursive: true }).some(file => String(file).endsWith('recent.json')), { timeout: 10_000 }).toBe(true);
+    await manager.stopAll();
+    const restarted = harness(store, {}, directory, { savedTabs: () => ['gone', 'p1'] }).manager;
+    expect(restarted.agentChoices().claude?.model?.options.map(option => option.value)).toEqual(['default', 'fast']);
+    expect(restarted.isRunning('p1')).toBe(false);
+  });
+
   it('stops a tab created with a setting its agent does not offer, with the opening message unsent (#1828)', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'opus-9' } });

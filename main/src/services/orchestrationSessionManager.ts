@@ -789,18 +789,21 @@ export class OrchestrationSessionManager extends EventEmitter {
       const choices = { ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }) };
       if (Object.keys(choices).length) {
         const launch = !terminal(record.agent) && started && 'launch' in started && agentConfig(record.agent)?.chat ? started.launch : undefined;
-        if (!launch) {
-          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can't set its model or effort. No Session was created.`,
-            'Turn on Chat tabs in Settings > AI & Agents, or create the Session without model and effort.');
+        const command = launch || input.effort ? undefined : commandWithModel(record, choices.model);
+        if (!launch && command === undefined) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can set only a model, and only on ${configuredAgent(record.agent).title}'s own launch command. No Session was created.`,
+            'Turn on Chat tabs in Settings > AI & Agents, name the model in the launch command, or create the Session without model and effort.');
         }
         // A profile can also come from the launch command, this computer's default one included; only Pane's plain profile takes a model.
-        const profile = record.agentProfile?.ref ?? (launch.kind === 'profile' ? launch.profile : undefined);
+        const profile = record.agentProfile?.ref ?? (launch?.kind === 'profile' ? launch.profile : undefined);
         if (profile && !plainProfileAgent(profile)) {
           throw new PaneError('ERR_SESSION_CHOICES', `This Session would start the profile ${profile}, which brings its own model and effort. No Session was created.`,
             'Create the Session without model and effort, or change the launch command in Session options.');
         }
         // Kept until the Session's chat is made, so a create cut short and repaired later still starts on them.
-        record.openingChoices = { agent: record.agent, ...choices };
+        // A terminal has it in its launch command instead, which every restart and resume runs again.
+        if (command !== undefined) record.launchCommand = command;
+        else record.openingChoices = { agent: record.agent, ...choices };
       }
       // T-110 (D-4): every Profiles-on Session gets one snapshot, before its lead first starts.
       if (this.profilesOn()) {
@@ -2976,8 +2979,10 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   private buildTerminalState(record: OrchestrationSessionRecord): TerminalPanelState {
     const command = record.launchCommand?.trim() || agentTerminalCommand(record.agent);
-    const initialCommand = record.launchCommand?.trim()
-      || (record.runtime === 'wsl' ? command : this.skillCacheManager?.launchCommand(record.agent)) || command;
+    // The default command, with or without a picked model, gets what Pane adds to it (Codex's helper agents).
+    const picked = record.launchCommand?.trim() ? pickedModel(command, record.agent) : '';
+    const own = record.runtime === 'wsl' || picked === undefined ? undefined : this.skillCacheManager?.launchCommand(record.agent);
+    const initialCommand = own ? `${own}${picked}` : command;
     const effectiveAgent = launchAgent(initialCommand, record.customResume);
     const resolvedAgent = record.agent === 'opencode' || effectiveAgent === 'opencode'
       ? resolveSessionAgent(record.agent, initialCommand, record.customResume)
@@ -3299,6 +3304,26 @@ function withoutSnapshot(command: string): string {
 
 function switchProfileCommand(sessionId: string, ref: string): string {
   return `runpane sessions switch-profile --session ${sessionId} --profile ${ref}`;
+}
+
+/**
+ * The launch command of a Session whose terminal starts on `model`: its agent's own command with the
+ * model added. Undefined when the Session brings a command or resume of its own, or its agent isn't
+ * one whose model Pane knows how to name. "default" is the agent's own choice, so it adds nothing.
+ */
+function commandWithModel({ agent, launchCommand, customResume }: Pick<OrchestrationSessionRecord, 'agent' | 'launchCommand' | 'customResume'>, model: string | undefined): string | undefined {
+  const own = agentTerminalCommand(agent);
+  if (!model || customResume || !agentConfig(agent)?.chat?.profileModel || (launchCommand?.trim() || own) !== own) return undefined;
+  if (model === 'default') return launchCommand ?? '';
+  // Quoted for the shell: Claude's long-context models end in [1m].
+  return `${own} --model ${/^[\w.:/-]+$/.test(model) ? model : `"${model}"`}`;
+}
+
+/** What `commandWithModel` added to the agent's own command; undefined for any other command. */
+function pickedModel(command: string, agent: PaneChatAgent): string | undefined {
+  const own = agentTerminalCommand(agent);
+  const added = command.startsWith(own) ? command.slice(own.length) : undefined;
+  return added !== undefined && /^ --model (?:"[^"]+"|[\w.:/-]+)$/.test(added) ? added : undefined;
 }
 
 function launchAgent(command: string, resume?: CustomCommandResume | null): PaneChatAgent | undefined {

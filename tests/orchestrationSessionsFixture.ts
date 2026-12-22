@@ -7,7 +7,7 @@ import type { SessionTrigger } from '../shared/types/sessionTrigger';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
-import type { OrchestrationPanePr, OrchestrationSessionOverview, OrchestrationSessionSummary, SessionSnooze } from '../shared/types/orchestrationSession';
+import type { OrchestrationPanePr, OrchestrationSessionOverview, OrchestrationSessionSummary, SessionRuntimes, SessionSnooze } from '../shared/types/orchestrationSession';
 import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
@@ -88,6 +88,8 @@ export type SessionFixtureOptions = {
   projects?: JsonObject[];
   activeProjectId?: number;
   distributions?: string[];
+  /** What `orchestration-sessions:runtimes` lists for New Session's model menu; absent from an older Pane. */
+  chatChoices?: SessionRuntimes['chatChoices'];
   listDelayMs?: number;
   getDelayMs?: number;
   overviewPanes?: Record<string, UiPaneOverviewFixture[]>;
@@ -208,7 +210,7 @@ export async function installSessionsFixture(
     profileEditor: fixtureOptions.profileEditor,
     ...fixtureOptions.machines,
   });
-  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
+  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, chatChoices, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; chatChoices: SessionRuntimes['chatChoices']; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
     type SessionRecord = UiSessionFixture;
     type Selector = { sessionId?: string; name?: string };
     type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume' | 'accounts'>> & { expectedRevision?: number };
@@ -324,7 +326,7 @@ export async function installSessionsFixture(
     };
 
     const api = {
-      runtimes: async () => success({ distributions }),
+      runtimes: async () => success({ distributions, chatChoices }),
       activityList: sessionActivity ? async () => success(clone(sessionActivity)) : undefined,
       list: async () => {
         const selected = selectedSessionId && sessions.find(session => session.id === selectedSessionId && !session.archived)
@@ -594,7 +596,7 @@ export async function installSessionsFixture(
         selectedSessionId = sessions.find(session => !session.archived)?.id;
       },
     });
-  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], sessionActivity: fixtureOptions.sessionActivity ?? null });
+  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], chatChoices: fixtureOptions.chatChoices, sessionActivity: fixtureOptions.sessionActivity ?? null });
 }
 
 export async function dismissStartupDialogs(page: Page): Promise<void> {

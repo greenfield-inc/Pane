@@ -341,11 +341,45 @@ describe('OrchestrationSessionManager', () => {
       Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: 'agent-farm run greenfield/orchestrator' });
       await expect(fixture.manager.create({ name: 'Default profile', agent: 'claude', effort: 'low' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
       Object.assign(fixture.configManager.getConfig(), { defaultSessionCommand: undefined, chatTabsEnabled: false });
-      await expect(fixture.manager.create({ name: 'Chat tabs off', agent: 'claude', model: 'sonnet' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
+      // A terminal takes a model on its launch command, and no effort.
+      await expect(fixture.manager.create({ name: 'Chat tabs off', agent: 'claude', model: 'sonnet', effort: 'low' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
       expect((await fixture.manager.list()).sessions.map(session => session.name)).not.toEqual(expect.arrayContaining(['Typed profile', 'Default profile', 'Chat tabs off']));
     } finally {
       Object.assign(fixture.configManager.getConfig(), { chatTabsEnabled: false, defaultSessionCommand: undefined });
     }
+  });
+
+  it('starts a terminal Session on the picked model, and again after a restart and a resume', async () => {
+    const fixture = createFixture();
+    // Pane's own additions to the default command (Codex's helper agents) stay.
+    vi.mocked(fixture.skillCacheManager.launchCommand).mockImplementation(agent => `${agentTerminalCommand(agent)}${agent === 'codex' ? ' -c agents.x=1' : ''}`);
+    const launched = async (input: { name: string; agent: 'claude' | 'codex'; model: string; launchCommand?: string }) => {
+      const created = await fixture.manager.create(input);
+      expect(created.panel.type).toBe('terminal');
+      return { command: created.panel.state.customState && 'initialCommand' in created.panel.state.customState ? created.panel.state.customState.initialCommand : undefined, created };
+    };
+    expect((await launched({ name: 'Long context', agent: 'claude', model: 'opus[1m]' })).command).toBe('claude --dangerously-skip-permissions --model "opus[1m]"');
+    expect((await launched({ name: 'Agent default', agent: 'claude', model: 'default' })).created.session.launchCommand).toBe('');
+    const { command, created } = await launched({ name: 'Codex', agent: 'codex', model: 'gpt-6-sol', launchCommand: '' });
+    expect(command).toBe('codex --yolo -c agents.x=1 --model gpt-6-sol');
+    expect(created.session.launchCommand).toBe('codex --yolo --model gpt-6-sol');
+
+    await panelManager.updatePanel(created.panel.id, { state: { ...created.panel.state, customState: { ...created.panel.state.customState, agentSessionId: 'saved-codex-thread' } } });
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager,
+      fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    const reopened = await restarted.getView({ sessionId: created.session.id });
+    expect(reopened.panel.state.customState).toMatchObject({ initialCommand: command, agentSessionId: 'saved-codex-thread', preserveLaunchCommand: false });
+    type LaunchCommandAccess = { resolveCliLaunchCommand(panelId: string, initialCommand: string, customState: TerminalPanelState): { commandToRun: string } };
+    const testAccess = <Access,>(manager: TerminalPanelManager): Access => {
+      // SAFETY: LaunchCommandAccess mirrors the private resolver, following terminalPanelManager.test.ts; no PTY is started.
+      return manager as Access;
+    };
+    const terminal = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+    expect(terminal.resolveCliLaunchCommand(reopened.panel.id, command ?? '', reopened.panel.state.customState ?? {}).commandToRun)
+      .toContain('codex --yolo -c agents.x=1 --model gpt-6-sol resume "saved-codex-thread"');
+
+    // The person's own command wins: Pane adds nothing to it.
+    await expect(fixture.manager.create({ name: 'Own command', agent: 'claude', model: 'opus', launchCommand: 'claude --model sonnet' })).rejects.toMatchObject({ code: 'ERR_SESSION_CHOICES' });
   });
 
   it('starts on the model and effort it was created with when its chat is made after an interrupted create', async () => {

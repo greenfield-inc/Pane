@@ -108,6 +108,7 @@ export function getChatTabManager(): ChatTabManager {
     }),
     send: (channel, payload) => getPaneEventSink().send(channel, payload),
     spoolDirectory: path.join(getAppDirectory(), 'chat-tabs'),
+    savedTabs: () => databaseService.getActivePanels().filter(panel => panel.type === 'chat').map(panel => panel.id),
     // The same agent-status stream terminal agent tabs feed: Session live activity,
     // update holds and keep-awake follow chat tabs too.
     onStatus: event => terminalPanelManager.emit('agent-status', event),

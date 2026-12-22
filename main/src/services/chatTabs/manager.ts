@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { mkdir, rename, writeFile } from 'fs/promises';
 import path from 'path';
 import type { ContentBlock, InitializeResponse, McpServer, NewSessionRequest, SessionInfo, SessionUpdate } from '@agentclientprotocol/sdk';
@@ -77,6 +77,8 @@ export interface ChatTabManagerOptions {
   launcher: ChatTabLauncher;
   send: (channel: ChatTabChannel, payload: ChatTabEvent | ChatTabView | PanelAgentStatusEvent) => void;
   spoolDirectory: string;
+  /** Every chat tab this machine keeps, loaded this run or not. */
+  savedTabs?: () => string[];
   onStatus?: (event: HostStatusEvent) => void;
   /** The tab moved to another conversation (/clear, /resume, a profile that starts a new one): what it last said is gone from it. */
   onConversationChanged?: (panelId: string) => void;
@@ -349,7 +351,8 @@ export class ChatTabManager {
 
   /**
    * The model and effort each agent offers, as its newest tab this run showed them, for a new Session's
-   * picker. An agent with no tab has none: what it offers is known only once it runs.
+   * picker; for an agent with none this run, as its newest saved tab last did. An agent that never ran
+   * a chat has none: what it offers is known only once it runs.
    */
   agentChoices(): Partial<Record<string, SessionAgentChoices>> {
     const newest = new Map<string, { at: number; choices: SessionAgentChoices }>();
@@ -360,6 +363,17 @@ export class ChatTabManager {
       const at = tab.activeAt ?? 0;
       if ((newest.get(agent)?.at ?? -1) >= at) continue;
       const { model, effort } = arrangeComposerControls(controls);
+      if (model || effort) newest.set(agent, { at, choices: { ...(model && { model }), ...(effort && { effort }) } });
+    }
+    const saved = (this.options.savedTabs?.() ?? []).map(panelId => ({ panelId, at: statSync(this.recentFile(panelId), { throwIfNoEntry: false })?.mtimeMs }))
+      .filter((tab): tab is { panelId: string; at: number } => tab.at !== undefined).sort((a, b) => b.at - a.at);
+    for (const { panelId, at } of saved) {
+      const agent = this.options.store.state(panelId)?.agent;
+      if (!agent || newest.has(agent)) continue;
+      // Read without loading the tab.
+      const tab: Tab = { generation: 0, run: 0, loading: false, delivering: false };
+      this.loadRecent(panelId, tab);
+      const { model, effort } = arrangeComposerControls(tab.shown?.controls ?? []);
       if (model || effort) newest.set(agent, { at, choices: { ...(model && { model }), ...(effort && { effort }) } });
     }
     return Object.fromEntries([...newest].map(([agent, { choices }]) => [agent, choices]));
