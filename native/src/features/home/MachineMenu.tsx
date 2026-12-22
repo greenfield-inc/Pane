@@ -4,9 +4,6 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { DEVICE_ACCESS_LABELS } from '@shared/types/accessLevel';
 
-import { autopilotEntries } from '@/features/autopilot/autopilot';
-import { AutopilotRow } from '@/features/autopilot/AutopilotRow';
-import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { Focusable } from '@/features/controller/Focusable';
 import { FocusScope } from '@/features/controller/FocusScope';
 import { ReplayLogo } from '@/features/launch/ReplayLogo';
@@ -40,17 +37,13 @@ const PLACES: ReadonlyArray<{ testID: string; title: string; icon: Pick<IconProp
 
 /**
  * Home's machine menu: which machines Home lists (All machines, or one, which the phone then
- * switches to), and the way to everything that isn't a Session: Panes and repositories, Autopilot
- * on each computer here that has it on, History, Add a computer and Settings.
+ * switches to), and the way to everything that isn't a Session: Panes and repositories, History, Add a computer and Settings.
  */
 export function MachineMenu() {
   const theme = useTheme();
   const { here, all, showAll, saved, chipMachines } = useHomeFeeds({ active: true });
   const setAll = useMachinePrefs(state => state.setAll);
   const { select, connecting } = useSelectMachine();
-  const autopilot = useAutopilot();
-  const others = useOtherAutopilots(all ? saved.flatMap(machine => (machine.profile && !machine.current ? [machine.profile] : [])) : [], all);
-  const autopilots = autopilotEntries([{ key: here.profile.id, snapshot: autopilot.data }, ...others], here.profile.id);
 
   const pick = (machine: Machine) => {
     // One that can't be reached says why on its details; Home's filters still list what it last sent.
@@ -98,15 +91,6 @@ export function MachineMenu() {
             />
           ))}
         </ListSection>
-        {autopilots.map(entry => (
-          <AutopilotRow
-            key={entry.machineKey}
-            snapshot={entry.snapshot}
-            machine={all ? chipMachines.find(machine => machine.key === entry.machineKey) : undefined}
-            otherMachineKey={entry.here ? undefined : entry.machineKey}
-            onOpen={close}
-          />
-        ))}
         <ListSection>
           {PLACES.map(place => (
             <Focusable key={place.testID} onActivate={() => go(place.href)}>

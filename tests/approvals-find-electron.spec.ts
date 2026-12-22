@@ -122,7 +122,7 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
 
     // Inside the linked HTML page (a <webview> at its own pane-page:// address, D-680): ⌘F, then ⌘G from the page itself.
     await page.getByRole('tab', { name: /^Page/ }).click();
-    const webview = page.getByTestId('autopilot-webview');
+    const webview = page.getByTestId('linked-webview');
     await expect(webview).toBeVisible({ timeout: 20_000 });
     await expect.poll(() => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents()
       .some(contents => contents.getType() === 'webview' && contents.getURL().startsWith('pane-page://') && !contents.isLoading())), { timeout: 20_000 }).toBe(true);
@@ -162,7 +162,7 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     await page.getByRole('tab', { name: /^Web/ }).click();
     await expect.poll(() => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents()
       .some(contents => contents.getType() === 'webview' && contents.getURL().includes('/pr') && !contents.isLoading())), { timeout: 20_000 }).toBe(true);
-    await page.getByTestId('autopilot-webview').click();
+    await page.getByTestId('linked-webview').click();
     await press(app, 'f', [MOD], '/pr');
     await search(page, 'lighthouse', '1 of 1');
     await shot(page, 'web-page');

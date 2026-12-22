@@ -55,7 +55,7 @@ export interface ChatStatusBarProps {
   context?: ChatTabContextUsage;
   tasks?: readonly ChatTabTask[];
   pr?: ChatStatusPullRequest;
-  /** The Session's agents actively working, one per tab (D-276): in a Session orchestrator's or Autopilot's chat. */
+  /** The Session's agents actively working, one per tab (D-276): in a Session orchestrator's chat. */
   agents?: readonly WorkingAgent[];
   /** Opens an agent's tab, or its Pane when the tab is unknown. */
   onOpenAgent?: (paneId: string, panelId?: string) => void;

@@ -32,7 +32,7 @@ export type SendAnswer = (answer: NotifyAnswer) => Promise<boolean>;
 export const accepted = (sent: Promise<unknown>): Promise<boolean> => sent.then(() => true, () => false);
 
 /**
- * A question's answer controls, shared by the approval's page and Autopilot's card:
+ * A question's answer controls, shared by the approval's page and its card:
  * `fields` (options, the detail disclosure, suggestions, the reply box with its mic and Send) and
  * `actions` (a secret's and a lease's buttons, or Send where there is no box to hold it). An option
  * is picked with a tap and goes only with Send; one that needs words holds Send until the reply box has

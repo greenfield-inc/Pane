@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioLines, ExternalLink, Film } from 'lucide-react';
-import type { AutopilotDocument as AutopilotDocumentContent } from '../../../../shared/types/autopilot';
+import type { LinkedDocument } from '../../../../shared/types/linkedDocument';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
 import { guestColorSchemeScript } from './guestColorScheme';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
@@ -43,7 +43,7 @@ function scrollbarCss(): string {
  * loads in (an approval's page loads walled off in its own, D-680). `onGuestMessage`: what the page's
  * Pane preload reports (`ipc-message`), where its session gives it one.
  */
-export function AutopilotWebPage({ src, title, partition, onGuestMessage }: { src: string; title: string; partition?: string; onGuestMessage?: (channel: string, args: unknown[]) => void }) {
+export function WebPage({ src, title, partition, onGuestMessage }: { src: string; title: string; partition?: string; onGuestMessage?: (channel: string, args: unknown[]) => void }) {
   const ref = useRef<Electron.WebviewTag>(null);
   // Shown in an expandable region (an approval's page, T-161): Esc the page leaves alone collapses it.
   const [webview, setWebview] = useState<Electron.WebviewTag | null>(null);
@@ -99,14 +99,14 @@ export function AutopilotWebPage({ src, title, partition, onGuestMessage }: { sr
       partition={partition ?? SHARED_BROWSER_PARTITION}
       className="min-h-0 w-full min-w-0 flex-1 border-0"
       style={{ display: 'flex', width: '100%' }}
-      data-testid="autopilot-webview"
+      data-testid="linked-webview"
       data-find-webview=""
     />
   );
 }
 
 /**
- * An image shown big (a to-do's screenshot, an Autopilot image): fitted to the space, centered on
+ * An image shown big (a to-do's screenshot, an approval's image): fitted to the space, centered on
  * a neutral backdrop; a click shows it at its actual size, scrolling, and another fits it again.
  */
 export function FittedImage({ src, label, onOpen }: { src: string; label: string; onOpen?: (src: string) => void }) {
@@ -114,7 +114,7 @@ export function FittedImage({ src, label, onOpen }: { src: string; label: string
   // In an approval, a click opens Pane's image viewer instead (D-680); elsewhere it switches size in place.
   const toggle = () => (onOpen ? onOpen(src) : setActual((current) => !current));
   return (
-    <div className="relative min-h-0 flex-1 bg-surface-secondary" data-testid="autopilot-image-doc" data-fit={actual ? 'actual' : 'contain'}>
+    <div className="relative min-h-0 flex-1 bg-surface-secondary" data-testid="linked-image-doc" data-fit={actual ? 'actual' : 'contain'}>
       {/* A div, not a <button>: at actual size it is the scroll box. */}
       <div
         role="button"
@@ -146,7 +146,7 @@ const DOC_LINES = [38, 0, 92, 86, 71, 0, 88, 94, 63, 0, 45, 90, 82, 57, 0, 91, 7
 /** Why a document shows nothing, and a way to open it outside Pane. */
 function DocumentNotice({ path, label, message }: { path: string; label: string; message: string }) {
   return (
-    <div className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="autopilot-doc-missing">
+    <div className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="linked-doc-missing">
       <p>{message}</p>
       {/* oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a file with its own app; the refusal now shows */}
       <button type="button" onClick={() => void reportActionFailure('Could not open the file', window.electronAPI.openExternal(`file://${path}`))} className="mt-2 inline-flex items-center gap-1 text-text-tertiary hover:text-text-primary">
@@ -168,7 +168,7 @@ function formatDuration(seconds: number): string {
  * An audio or video file linked from a card or a to-do: at the top, under a header naming the file with its
  * format, length and size, then the player across the width. One that won't play here says so and opens outside Pane.
  */
-function DocumentMedia({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kind: 'media' }>; label: string }) {
+function DocumentMedia({ doc, label }: { doc: Extract<LinkedDocument, { kind: 'media' }>; label: string }) {
   const [failed, setFailed] = useState(false);
   const [duration, setDuration] = useState<number | null>(null);
   const [loop, setLoop] = useState(false);
@@ -189,7 +189,7 @@ function DocumentMedia({ doc, label }: { doc: Extract<AutopilotDocumentContent, 
     },
   };
   return (
-    <div className="px-5 py-4" data-testid="autopilot-media-doc" data-media-kind={doc.mediaKind}>
+    <div className="px-5 py-4" data-testid="linked-media-doc" data-media-kind={doc.mediaKind}>
       <div className="overflow-hidden rounded-xl border border-border-secondary bg-surface-secondary">
         <div className="flex items-center gap-3 px-4 pt-4">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-surface-tertiary text-text-secondary">
@@ -197,7 +197,7 @@ function DocumentMedia({ doc, label }: { doc: Extract<AutopilotDocumentContent, 
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-[14px] font-medium text-text-primary" title={label}>{label}</p>
-            <p className="truncate text-[12.5px] text-text-tertiary" data-testid="autopilot-media-details">{details}</p>
+            <p className="truncate text-[12.5px] text-text-tertiary" data-testid="linked-media-details">{details}</p>
           </div>
           <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[12.5px] text-text-secondary">
             <input type="checkbox" checked={loop} onChange={(event) => setLoop(event.target.checked)} />Loop
@@ -223,12 +223,12 @@ function LocalFileCard({ path, label, size, line }: { path: string; label: strin
  * A PDF on this computer, in Chromium's own viewer, streamed from `pane-media:` (as the file preview
  * embeds one). One the viewer can't show is a file card that opens with the system app.
  */
-function LocalPdf({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kind: 'pdf' }> & { url: string }; label: string }) {
+function LocalPdf({ doc, label }: { doc: Extract<LinkedDocument, { kind: 'pdf' }> & { url: string }; label: string }) {
   const [failed, setFailed] = useState(false);
   const card = <LocalFileCard path={doc.path} label={label} size={doc.size} line={`Pane can't show ${label} here. Open it with the system app.`} />;
   if (failed) return card;
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="autopilot-pdf-doc">
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="linked-pdf-doc">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-secondary px-3 text-[12.5px] text-text-tertiary">
         <span className="min-w-0 flex-1 truncate">{documentFileType(doc.path).words} · {documentFileSize(doc.size)}</span>
         {/* oxlint-disable-next-line pane/no-file-url-open-external -- known dead end: main refuses file: URLs and has no IPC yet that opens a file with its own app; the refusal now shows */}
@@ -242,7 +242,7 @@ function LocalPdf({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kin
 }
 
 /** A PDF or another file that isn't text, on this computer: the PDF in a viewer, anything else as a card that opens with the system app. */
-export function LocalFileDocument({ doc, label }: { doc: Extract<AutopilotDocumentContent, { kind: 'pdf' | 'file' }>; label: string }) {
+export function LocalFileDocument({ doc, label }: { doc: Extract<LinkedDocument, { kind: 'pdf' | 'file' }>; label: string }) {
   if (doc.kind === 'pdf') {
     const { url, data } = doc;
     if (url) return <LocalPdf doc={{ ...doc, url }} label={label} />;
@@ -260,12 +260,12 @@ export function LocalFileDocument({ doc, label }: { doc: Extract<AutopilotDocume
  * `goneLine` replaces the missing-file message when the file isn't there at all (a to-do's attachment whose Pane
  * was archived, D-442): one line, and nothing to open outside.
  */
-export function AutopilotDocument({ path, label, goneLine, onOpenImage }: { path: string; label: string; goneLine?: string; onOpenImage?: (src: string) => void }) {
-  const [content, setContent] = useState<AutopilotDocumentContent | null>(null);
+export function DocumentView({ path, label, goneLine, onOpenImage }: { path: string; label: string; goneLine?: string; onOpenImage?: (src: string) => void }) {
+  const [content, setContent] = useState<LinkedDocument | null>(null);
   useEffect(() => {
     let live = true;
     setContent(null);
-    void window.electronAPI.autopilot.readDoc(path)
+    void window.electronAPI.documents.readDoc(path)
       .then((result) => { if (live) setContent(result); })
       .catch((error: Error) => { if (live) setContent({ kind: 'missing', path, message: error.message }); });
     return () => { live = false; };
@@ -273,7 +273,7 @@ export function AutopilotDocument({ path, label, goneLine, onOpenImage }: { path
 
   // `readDocument` words a file that isn't there this way; too large or not allowed reads differently.
   if (content?.kind === 'missing' && goneLine && content.message.startsWith('There is no file at ')) {
-    return <p className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="autopilot-doc-gone">{goneLine}</p>;
+    return <p className="m-auto max-w-sm text-center text-[13px] text-text-secondary" role="status" data-testid="linked-doc-gone">{goneLine}</p>;
   }
   if (content?.kind === 'missing') return <DocumentNotice path={content.path} label={label} message={content.message} />;
   if (content?.kind === 'media') return <DocumentMedia key={content.path} doc={content} label={label} />;
@@ -292,10 +292,10 @@ export function AutopilotDocument({ path, label, goneLine, onOpenImage }: { path
         </Skeleton>
       </>
     }>
-      {content?.kind === 'html' ? <AutopilotWebPage src={content.url} title={label} /> : content?.kind === 'image' ? (
+      {content?.kind === 'html' ? <WebPage src={content.url} title={label} /> : content?.kind === 'image' ? (
         <FittedImage src={content.dataUrl} label={label} onOpen={onOpenImage} />
       ) : content?.kind === 'text' && (
-        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-[12.5px] leading-relaxed text-text-primary" data-testid="autopilot-text-doc">
+        <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-[12.5px] leading-relaxed text-text-primary" data-testid="linked-text-doc">
           {content.text}
         </pre>
       )}

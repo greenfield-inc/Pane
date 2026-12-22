@@ -29,7 +29,6 @@ import { MachineMark, MachineRowMark, machineMarkTitle, type MarkOutage } from '
 import { machineBarStyle } from './machineBar';
 import { Tooltip } from '../ui/Tooltip';
 import { machineLetter } from '../../../../shared/utils/machineMarks';
-import { AutopilotNavRow } from '../autopilot/AutopilotNavRow';
 import {
   LoopsNavRow,
   ApprovalsNavRow,
@@ -718,9 +717,8 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   return (
     <div className="flex flex-col pb-2" data-testid="all-machines-sidebar">
       <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
-      {/* Same order as the single-machine sidebar: Loops, Autopilot, Approvals, To-dos (D-117, D-198, D-409). */}
+      {/* Same order as the single-machine sidebar: Loops, Approvals, To-dos (D-198, D-409). */}
       <LoopsNavRow active={activeView === 'loops'} />
-      <AutopilotNavRow />
       <ApprovalsNavRow />
       <TodosNavRow />
       <ProfilesNavRow />

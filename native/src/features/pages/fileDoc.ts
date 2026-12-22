@@ -1,4 +1,4 @@
-import type { AutopilotDocument } from '@shared/types/autopilot';
+import type { LinkedDocument } from '@shared/types/linkedDocument';
 import { documentFileSize, documentFileType } from '@shared/utils/documentFile';
 import { mediaFileWords } from '@shared/utils/mediaFile';
 
@@ -11,7 +11,7 @@ export function fileCardLine(path: string, size: number): string {
  * A computer from before PDFs had a viewer sends one as text, its bytes as garbage. The phone
  * shows where to update instead.
  */
-export function isPdfSentAsText(doc: AutopilotDocument): boolean {
+export function isPdfSentAsText(doc: LinkedDocument): boolean {
   return doc.kind === 'text' && doc.text.startsWith('%PDF-');
 }
 
@@ -19,7 +19,7 @@ export function isPdfSentAsText(doc: AutopilotDocument): boolean {
  * A page, text or picture over the computer's limit. It answers "missing" for one in these words, though the file is
  * still there (`readDocument`; the desktop's machineDoc.ts tells them apart the same way).
  */
-export function isTooLargeToSend(doc: AutopilotDocument | undefined): boolean {
+export function isTooLargeToSend(doc: LinkedDocument | undefined): boolean {
   return doc?.kind === 'missing' && /is larger than \d+ MiB; open it in Pane instead\.$/u.test(doc.message);
 }
 
@@ -36,7 +36,7 @@ export function handOverTitle(os: string): string {
 /** A file as it is handed on, or the one line that says why it can't be. */
 export type DocCopy = { data: string; encoding: 'base64' | 'utf8'; mime: string } | { problem: string };
 
-export function docCopy(doc: AutopilotDocument, computer: string): DocCopy {
+export function docCopy(doc: LinkedDocument, computer: string): DocCopy {
   const { mime } = documentFileType(doc.path);
   switch (doc.kind) {
     case 'html':

@@ -187,7 +187,7 @@ export function ReplyVoiceProvider({ children }: { children: ReactNode }) {
     const before = draftOf(target.card);
     const done = settledItem(itemOf(target.card));
     if (words && done) {
-      // Answered on the computer, by Autopilot or another phone, or closed, while this recorded.
+      // Answered on the computer, by another phone, or closed, while this recorded.
       target.landing.end();
       noted.current = null;
       keepToCopy(done, words);

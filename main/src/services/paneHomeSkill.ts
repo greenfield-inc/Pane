@@ -417,7 +417,7 @@ closes with it, like a pick. Read it:
 - **Another reply** may follow at any time: read each one the same way.
 
 Only the reply's reader may run \`--update\` on it: the asker, else the
-orchestrator that relayed a worker's question, else Autopilot.
+orchestrator that relayed a worker's question.
 
 ### Who asks, by role
 

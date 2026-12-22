@@ -2,10 +2,10 @@ import * as Haptics from 'expo-haptics';
 import { useIsFocused } from 'expo-router';
 import { createContext, use, useEffect, useId, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
 import { Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import { useAnimatedStyle } from 'react-native-reanimated';
 
 import { NativeMenu } from '../../../modules/pane-menu';
-import { symbolOn, useTheme, withAlpha } from '@/theme';
+import { useTheme, withAlpha } from '@/theme';
 import { Glass, Icon, pressedOpacity, Text, useKeyboardHeight } from '@/ui';
 
 import { ReachesColumn, StatusColumnWidth } from './BesideColumn';
@@ -201,7 +201,7 @@ function Group({ children, slots }: { children: readonly ReactNode[]; slots: rea
  * One of the strip's buttons: a glass circle the size of the system's Back button, with a symbol. In
  * the bottom group it is a plain symbol on the group's capsule.
  */
-export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, fill, badge, on = false, dot = false, pulse, held, menu, menuTestID }: {
+export function StripButton({ ios, android, label, onPress, onLongPress, testID, disabled = false, checked, tint, hint, badge, on = false, dot = false, held, menu, menuTestID }: {
   ios: ComponentProps<typeof Icon>['ios'];
   android: ComponentProps<typeof Icon>['android'];
   /** What VoiceOver reads: the strip shows symbols only. */
@@ -216,16 +216,12 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   checked?: boolean;
   /** The symbol's colour while it is on, or to mark the button's main action. */
   tint?: string;
-  /** A solid colour for a button that stands for a feature of its own (Autopilot): the symbol is drawn in white. */
-  fill?: string;
   /** A short count or state at the button's corner. VoiceOver reads it from `label`. */
   badge?: string;
   /** The view on screen, among the group's views. */
   on?: boolean;
   /** Something is at work there. VoiceOver reads it from `label`. */
   dot?: boolean;
-  /** A ring in the fill's colour that breathes while the feature is at work (`calm`) or beats while it waits for the person (`urgent`). Still with Reduce Motion on. */
-  pulse?: 'calm' | 'urgent';
   /**
    * More about the button, as a menu that opens out of it when it is held. VoiceOver, Switch Control
    * and Voice Control get the same rows as the button's actions.
@@ -242,16 +238,15 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   const slot = use(Slot);
   const more = held && held.length > 0 ? held : undefined;
   const rows = menu && menu.length > 0 ? menu : more;
-  // A button of its own is the system's glass (a flat fill where there is none); a filled one is its colour.
-  const looks = [styles.button, grouped ? null : [styles.round, { shadowColor: colors.text }, fill ? { backgroundColor: fill } : null], on ? [styles.round, { backgroundColor: withAlpha(colors.accent, 0.15), shadowOpacity: 0 }] : null];
+  // A button of its own is the system's glass (a flat fill where there is none).
+  const looks = [styles.button, grouped ? null : [styles.round, { shadowColor: colors.text }], on ? [styles.round, { backgroundColor: withAlpha(colors.accent, 0.15), shadowOpacity: 0 }] : null];
   const face = (
     <>
-      {grouped || fill ? null : <Glass interactive pointerEvents="none" style={styles.backdrop} />}
-      {pulse && !grouped ? <Pulse key={pulse} color={fill ?? tint ?? colors.text} urgent={pulse === 'urgent'} /> : null}
-      <Icon ios={ios} android={android} size={20} color={fill ? symbolOn(fill) : tint ?? colors.text} />
+      {grouped ? null : <Glass interactive pointerEvents="none" style={styles.backdrop} />}
+      <Icon ios={ios} android={android} size={20} color={tint ?? colors.text} />
       {dot ? <View style={[styles.dot, { backgroundColor: colors.accent }]} /> : null}
       {badge ? (
-        <View style={[styles.badge, grouped ? styles.groupedBadge : null, { backgroundColor: colors.card, borderColor: fill ?? colors.glassEdge }]}>
+        <View style={[styles.badge, grouped ? styles.groupedBadge : null, { backgroundColor: colors.card, borderColor: colors.glassEdge }]}>
           <Text maxScale={1.2} numberOfLines={1} style={[styles.badgeText, { color: colors.text }]}>{badge}</Text>
         </View>
       ) : null}
@@ -310,22 +305,6 @@ export function StripButton({ ios, android, label, onPress, onLongPress, testID,
   );
 }
 
-/** The ring around a button whose feature is at work or waiting: it spreads from the button and fades, over and over. */
-function Pulse({ color, urgent }: { color: string; urgent: boolean }) {
-  const still = useReducedMotion();
-  const beat = useSharedValue(0);
-  useEffect(() => {
-    if (still) return;
-    beat.value = withRepeat(withTiming(1, { duration: urgent ? 1100 : 2600, easing: Easing.out(Easing.quad) }), -1, false);
-    return () => cancelAnimation(beat);
-  }, [beat, still, urgent]);
-  const ring = useAnimatedStyle(() => ({
-    opacity: still ? 0.5 : (urgent ? 0.7 : 0.45) * (1 - beat.value),
-    transform: [{ scale: still ? 1.12 : 1 + (urgent ? 0.5 : 0.3) * beat.value }],
-  }));
-  return <Animated.View pointerEvents="none" style={[styles.pulse, { borderColor: color }, ring]} />;
-}
-
 /** The strip's Back button. `label` says where it goes when that isn't plain "Back". */
 export function StripBack({ onPress, label = 'Back', testID }: { onPress: () => void; label?: string; testID?: string }) {
   return <StripButton testID={testID} ios="chevron.left" android="arrow_back" label={label} onPress={onPress} />;
@@ -345,7 +324,6 @@ const styles = StyleSheet.create({
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 20, height: 20, borderRadius: 10, borderWidth: 1.5, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   // Within the capsule's side edge.
   groupedBadge: { right: 2 },
-  pulse: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: STRIP_BUTTON / 2, borderWidth: 3 },
   dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4 },
   badgeText: { fontSize: 11, lineHeight: 14, fontWeight: '700' },
 });

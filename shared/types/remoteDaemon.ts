@@ -512,7 +512,7 @@ export interface RemoteInvokeRequest {
   requestId?: string;
   /**
    * The Pane and tab whose agent sent it, as runpane reads them from its environment. Used only
-   * to refuse (Autopilot answering, D-66), never to grant; Pane's own clients leave it out.
+   * to refuse (closing another tab's approval), never to grant; Pane's own clients leave it out.
    */
   caller?: { paneId?: string; panelId?: string };
 }

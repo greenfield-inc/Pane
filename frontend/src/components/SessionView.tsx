@@ -1,6 +1,5 @@
 import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { ResourcesView } from './machineHealth/ResourcesView';
-import { AutopilotView } from './autopilot/AutopilotView';
 import { useRef, useEffect, useState, memo, useMemo, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useSessionStore } from '../stores/sessionStore';
@@ -1974,10 +1973,6 @@ export const SessionView = memo(() => {
 
   if (activeView === 'profiles' && profilesOn) {
     return <ProfilesView />;
-  }
-
-  if (activeView === 'autopilot') {
-    return <AutopilotView />;
   }
 
   if (activeView === 'resources') {

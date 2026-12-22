@@ -572,31 +572,31 @@ describe('presentStoppedPanel', () => {
   });
 });
 
-describe('Autopilot kinds', () => {
-  const AUTOPILOT_KINDS = ['item.created', 'item.answered', 'session.created', 'session.archived', 'orchestrator.turn_ended'] as const;
-
-  it('reach only watches that list them, survive a restart with their item id, and pass agents-only', () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-journal-autopilot-'));
+describe('kinds Autopilot wrote before it was removed', () => {
+  it('are skipped when a saved journal loads, keeping the rest (D-770)', () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-journal-retired-'));
     try {
       const filePath = path.join(directory, 'journal.json');
       const journal = new WorkspaceJournal({ filePath });
-      for (const kind of AUTOPILOT_KINDS) {
-        journal.append({ kind, paneId: 'pane-1', paneName: 'Worker', source: 'session', reason: kind, itemId: kind.startsWith('item.') ? 'n-1' : undefined });
-      }
-      expect(journal.readAfter(0, {}).entries).toEqual([]);
-      expect(journal.readAfter(0, { sessionId: 'session-1' }).entries).toEqual([]);
-      expect(journal.readAfter(0, { kinds: ['agent.report', 'agent.blocked', 'panel.exited', 'pane.gone'] }).entries).toEqual([]);
-      const listed = journal.readAfter(0, { kinds: [...AUTOPILOT_KINDS], agentsOnly: true }).entries;
-      expect(listed.map(entry => entry.kind)).toEqual([...AUTOPILOT_KINDS]);
+      journal.append({ kind: 'agent.report', paneId: 'pane-1', paneName: 'Worker', source: 'session', reason: 'done' });
       journal.dispose();
+      const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const kept = saved.entries[0];
+      saved.entries = [
+        ...['item.created', 'item.answered', 'session.created', 'session.archived', 'orchestrator.turn_ended'].map((kind, index) => ({ ...kept, gen: kept.gen + index + 1, kind, itemId: 'n-1' })),
+        kept,
+      ];
+      fs.writeFileSync(filePath, JSON.stringify(saved));
       const reloaded = new WorkspaceJournal({ filePath });
-      expect(reloaded.readAfter(0, { kinds: ['item.created'] }).entries).toMatchObject([{ kind: 'item.created', itemId: 'n-1' }]);
+      expect(reloaded.readAfter(0, { kinds: ['agent.report'] }).entries.map(entry => entry.kind)).toEqual(['agent.report']);
       reloaded.dispose();
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
   });
+});
 
+describe('agent status listeners', () => {
   it('tells agent status listeners about every status, chat tabs included', () => {
     const journal = new WorkspaceJournal({ resolvePanel: () => undefined });
     const seen: string[] = [];

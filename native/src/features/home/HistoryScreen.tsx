@@ -108,7 +108,7 @@ export function HistoryScreen() {
           <EmptyCard
             testID="history-empty"
             title={tab === 'done' ? 'Nothing done today yet' : 'Nothing stale'}
-            detail={tab === 'done' ? 'Approvals you or Autopilot answer today show here.' : 'Approvals that wait three days unanswered show here.'}
+            detail={tab === 'done' ? 'Approvals you answer today show here.' : 'Approvals that wait three days unanswered show here.'}
           />
         </SkeletonSwap>
       )}

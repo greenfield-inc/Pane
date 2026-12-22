@@ -456,7 +456,6 @@
         "main/src/ptyHost/**/*.ts",
         "main/src/services/agentChat/**/*.ts",
         "main/src/services/agentFarm/**/*.ts",
-        "main/src/services/autopilot/**/*.ts",
         "main/src/services/browser/**/*.ts",
         "main/src/services/loops/**/*.ts",
         "main/src/services/machineHealth/**/*.ts",

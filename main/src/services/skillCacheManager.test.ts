@@ -585,7 +585,6 @@ process.stdout.write(JSON.stringify(payload) + '\\n');
         guides: await Promise.all([
           manager.paneChatOrchestratorSkillPath,
           path.join(manager.paneChatSkillsRoot, 'pane-orchestration', 'SKILL.md'),
-          path.join(manager.paneChatSkillsRoot, 'pane-autopilot', 'SKILL.md'),
         ].map(file => fs.readFile(file, 'utf8'))),
       };
     };
