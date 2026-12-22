@@ -23,7 +23,7 @@ import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntime
 import { panelManager } from './panelManager';
 import { resolveTerminalPanelKind } from './terminalPanelKind';
 import * as path from 'path';
-import { closeSync, constants, openSync, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
 import * as os from 'os';
 import { randomUUID } from 'crypto';
 import { getShellPath, warmShellPath } from '../utils/shellPath';
@@ -209,6 +209,7 @@ import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
 import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withMcpConfigFile, withPaneMcpConfig } from './paneMcpEndpoint';
+import { holdOpenUntilExit } from '../utils/holdTerminalOpen';
 import { agentAccountVendor } from '../../../shared/types/agentAccounts';
 import { accountEnv, accountShellPrefix, claudeMcpServersFile, refuseUnreachableAccount, requireTabAccount, tabAccounts, type TabAccounts } from './agentAccounts';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
@@ -408,23 +409,6 @@ class PtyHandleShim implements pty.IPty {
 function currentSize({ pty }: TerminalProcess) {
   const { cols, rows } = (pty instanceof PtyHandleShim ? pty.pendingSize : null) ?? pty;
   return { cols, rows };
-}
-
-/**
- * macOS and Linux drop a terminal's unread output when its last program exits, so a Pane too busy to
- * read at that moment would lose it. With the terminal open here too, node-pty reads the rest before
- * it reports the exit (200 ms later).
- */
-function holdOpenUntilExit(terminal: pty.IPty): void {
-  // SAFETY: node-pty's Unix terminal has ptsName, the terminal's device path; its types leave it out.
-  const { ptsName } = terminal as pty.IPty & { ptsName?: string };
-  if (!ptsName) return;
-  try {
-    const held = openSync(ptsName, constants.O_RDWR | constants.O_NOCTTY);
-    terminal.onExit(() => closeSync(held));
-  } catch (error) {
-    console.warn('[TerminalPanelManager] Could not hold a command\'s terminal open; its last output may be cut:', error);
-  }
 }
 
 /** One teardown of a terminal, and what it learns on the way. Only a terminal being destroyed has one. */

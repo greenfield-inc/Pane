@@ -4,6 +4,7 @@ import * as pty from '@lydell/node-pty';
 import { ACCOUNT_VENDOR_INFO, accountVendor, SIGN_IN_TERMINAL, type AccountId, type AccountSignIn, type AccountVendor } from '../../../shared/types/agentAccounts';
 import { PaneError } from '../../../shared/paneError';
 import { getRuntimeConfigManager } from '../core/runtime';
+import { holdOpenUntilExit } from '../utils/holdTerminalOpen';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { ShellDetector } from '../utils/shellDetector';
 import { clearShellPathCache, findExecutableInPath, getShellPath } from '../utils/shellPath';
@@ -76,6 +77,7 @@ export class AccountSignIns {
     };
     const terminal = pty.spawn(shell.shell, shell.args, { name: 'xterm-256color', ...SIGN_IN_TERMINAL, cwd: os.homedir(), env });
     run.terminal = terminal;
+    holdOpenUntilExit(terminal);
     terminal.onData(data => {
       if (run.output.length < MAX_OUTPUT) run.output += data;
       if (run.view.state !== 'starting') return;
