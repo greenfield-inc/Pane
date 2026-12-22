@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { dismissDialogs, isolatedPane, launchIsolated } from './isolatedPane';
+import { isolatedPane, launchIsolated } from './isolatedPane';
 
 /** A stand-in Claude Code: the code typed at its prompt is who signs in, and starting it as an agent leaves a mark. */
 const CLAUDE = `#!/bin/bash
@@ -29,7 +29,10 @@ test('a stopped Session starts on a login another account has only when the pers
   writeFileSync(path.join(pane.home, '.claude', 'signed-in'), 'sam@work.example');
   const { app, page } = await launchIsolated(pane, baseURL, { PATH: `${bin}:${pane.env.PATH}` });
   try {
-    await dismissDialogs(page);
+    const firstRun = (title: string) => page.getByRole('dialog', { name: title }).getByRole('button', { name: /^Skip( for now)?$/ });
+    await firstRun('Which agent do you use?').click({ timeout: 90_000 });
+    await firstRun('Open your project').click({ timeout: 30_000 });
+    await firstRun('Take your agents with you').click({ timeout: 30_000 });
     await page.evaluate(async () => {
       // Its agent runs in a terminal tab, so the Session shows the signed-out card.
       await window.electronAPI.config.update({ chatTabsEnabled: false });
