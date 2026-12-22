@@ -54,7 +54,7 @@ import type { DiffScope, FileDiffRequest } from '../../shared/types/gitDiff';
 import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
 import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../shared/types/remoteScreenNotice';
-import type { AutopilotDocument, AutopilotInstructionsView, AutopilotSnapshot, AutopilotStackCommand, AutopilotStackPushRequest } from '../../shared/types/autopilot';
+import type { LinkedDocument } from '../../shared/types/linkedDocument';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
 import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
 import type { SessionSnapshot } from '../../shared/types/sessionSnapshot';
@@ -499,22 +499,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }): Promise<IPCResponse> => invokeIpc('diagnostics:renderer-fatal', payload),
   },
 
-  // Autopilot (experimental): its switch, Start/Pause/Go on, runs, stack and documents
-  autopilot: {
-    snapshot: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:snapshot'),
-    setEnabled: (enabled: boolean): Promise<AutopilotSnapshot> => invokeIpc('autopilot:set-enabled', enabled),
-    start: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:start'),
-    pause: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:pause'),
-    goOn: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:go-on'),
-    setSentinel: (on: boolean): Promise<AutopilotSnapshot> => invokeIpc('autopilot:sentinel', on),
-    newRun: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:new-run'),
-    instructions: (): Promise<AutopilotInstructionsView> => invokeIpc('autopilot:instructions'),
-    setInstructions: (text: string): Promise<AutopilotInstructionsView> => invokeIpc('autopilot:set-instructions', text),
-    opened: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:opened'),
-    stack: (command: AutopilotStackCommand): Promise<AutopilotSnapshot> => invokeIpc('autopilot:stack', command),
-    push: (request: AutopilotStackPushRequest): Promise<AutopilotSnapshot> => invokeIpc('autopilot:push', request),
-    readDoc: (file: string): Promise<AutopilotDocument> => invokeIpc('autopilot:read-doc', file),
-    onChanged: on<[snapshot: AutopilotSnapshot]>('autopilot:changed'),
+  // Files linked from approvals and to-dos (the channel keeps its old name for older phones and machines)
+  documents: {
+    readDoc: (file: string): Promise<LinkedDocument> => invokeIpc('autopilot:read-doc', file),
   },
 
   chatTab: {

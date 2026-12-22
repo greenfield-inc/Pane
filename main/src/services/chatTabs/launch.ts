@@ -63,8 +63,6 @@ export function chatTabEnv(panel: ToolPanel, state: ChatPanelState, projectEnv: 
   delete inherited[PANE_MCP_URL_ENV];
   delete inherited[PANE_MCP_TOKEN_ENV];
   delete inherited.PANE_SCRATCH_DIR;
-  delete inherited.PANE_AUTOPILOT_RUN_ID;
-  delete inherited.PANE_AUTOPILOT_DIR;
   const config = getRuntimeConfigManager().getConfig();
   const env = {
     ...inherited,
@@ -88,8 +86,6 @@ export function chatTabEnv(panel: ToolPanel, state: ChatPanelState, projectEnv: 
     session.GIT_CEILING_DIRECTORIES = sessionGitCeiling();
   }
   if (state.sessionFolder) session.PANE_SESSION_DIR = state.sessionFolder;
-  // Autopilot's tab: its run folder, for its documents (D-67). Never a Session (D-69).
-  if (state.autopilotRunId) { session.PANE_AUTOPILOT_RUN_ID = state.autopilotRunId; session.PANE_AUTOPILOT_DIR = state.cwd; }
   // T-110 (D-4): the snapshot the tab resolves from, so an agent-farm command its agent runs reads the same files.
   const snapshot = state.launch.kind === 'profile' && state.launch.snapshot ? state.launch.snapshot : state.agentFarmSnapshot;
   return withRunpaneBinOnPath(withSnapshotEnv({ ...env, ...session }, snapshot, profilesOn()));

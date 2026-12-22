@@ -26,12 +26,6 @@ function adderName(name: string): string {
   return name.replace(/^the (?=.+ orchestrator$)/u, '');
 }
 
-/** A card's links, earlier versions' too, each with when it was added: for a card that replaces this one and starts at its own time. */
-export function datedLinks(item: NotifyItem): NotifyLink[] {
-  return [...item.links ?? [], ...(item.versions ?? []).flatMap(version => version.links ?? [])]
-    .map(link => (isTabLink(link) || 'approval' in link ? link : { ...link, addedAt: linkAdded(item, link).at }));
-}
-
 /** Who added a card's link, and when. An updated card keeps its earlier links: the asker added each with the first version that has it. */
 export function linkAdded(item: NotifyItem, link: NotifyLink) {
   const { session, name } = item.source;

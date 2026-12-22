@@ -32,12 +32,12 @@ describe('reopening the screens a restart closed', () => {
     ]);
   });
 
-  it('reopens an approval and an Autopilot screen by their own paths', () => {
+  it('reopens an approval and a folder screen by their own paths', () => {
     rememberScreen('host-a', root(home, { name: 'approval/[notifyId]', params: { notifyId: 'n1', paneId: 'p1' } }));
     expect(takeScreensToReopen('host-a', paneExists)).toEqual([{ pathname: '/approval/[notifyId]', params: { notifyId: 'n1', paneId: 'p1' } }]);
 
-    rememberScreen('host-a', root(home, { name: 'autopilot/index' }));
-    expect(takeScreensToReopen('host-a', paneExists)).toEqual([{ pathname: '/autopilot', params: {} }]);
+    rememberScreen('host-a', root(home, { name: 'panes/index' }));
+    expect(takeScreensToReopen('host-a', paneExists)).toEqual([{ pathname: '/panes', params: {} }]);
   });
 
   it('reopens the sheet that was open, over its screen', () => {

@@ -39,7 +39,7 @@ import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes'
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
@@ -126,7 +126,6 @@ const notifyRequestSchema = boundary.object({
   asked: boundary.optional(boundary.string),
   whatChanged: boundary.optional(boundary.string),
   relays: boundary.optional(boundary.nonEmptyString),
-  aboutSession: boundary.optional(boundary.nonEmptyString),
   returnAfterMs: boundary.optional(boundary.number),
   caller: boundary.object({
     paneId: boundary.optional(boundary.string),
@@ -182,19 +181,6 @@ const notifyCommandSchema = boundary.union(
   boundary.object({ type: boundary.literal('override'), id: boundary.nonEmptyString, answer: answerSchema }),
   boundary.object({ type: boundary.literal('fix-reply'), id: boundary.nonEmptyString, as: boundary.enumeration('answer', 'question') }),
 );
-/** The question of Autopilot's rewrite: checked further in parseNotifyRequest. */
-const rewriteQuestionSchema = boundary.object({
-  ui: boundary.enumeration('options', 'approve', 'ask', 'info'),
-  title: boundary.string,
-  context: boundary.optional(boundary.string),
-  choices: boundary.optional(boundary.array(choiceSchema)),
-  questions: boundary.optional(boundary.array(subQuestionSchema)),
-  detail: boundary.optional(boundary.string),
-  detailLabel: boundary.optional(boundary.string),
-  suggestions: boundary.optional(boundary.array(boundary.string)),
-  links: boundary.optional(boundary.array(linkSchema)),
-  compact: boundary.optional(compactSchema),
-});
 const notifyRemoteCommandSchema = boundary.union(
   answerCommandSchema,
   boundary.object({ type: boundary.literal('open-link'), id: boundary.nonEmptyString, index: boundary.number, paneId: boundary.optional(boundary.nonEmptyString) }),
@@ -206,9 +192,6 @@ const notifyRemoteCommandSchema = boundary.union(
   idCommand('reopen'),
   boundary.object({ type: boundary.literal('override'), id: boundary.nonEmptyString, answer: answerSchema }),
   boundary.object({ type: boundary.literal('fix-reply'), id: boundary.nonEmptyString, as: boundary.enumeration('answer', 'question') }),
-  boundary.object({ type: boundary.literal('agent-answer'), id: boundary.nonEmptyString, answer: answerSchema, because: boundary.nonEmptyString, machine: boundary.optional(boundary.string) }),
-  boundary.object({ type: boundary.literal('agent-close'), id: boundary.nonEmptyString, reason: boundary.nonEmptyString, machine: boundary.optional(boundary.string) }),
-  boundary.object({ type: boundary.literal('agent-rewrite'), id: boundary.nonEmptyString, question: rewriteQuestionSchema, reason: boundary.optional(boundary.string), machine: boundary.optional(boundary.string), newId: boundary.optional(boundary.nonEmptyString) }),
 );
 /** The server's name for the sender (httpApiServer fills it in), never the caller's own claim. */
 const remoteSenderSchema = boundary.object({ device: boundary.nonEmptyString });
@@ -376,7 +359,6 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
     /** A Session member on another saved machine; its Pane and tabs are not in this computer's database. */
     remoteMember?(paneId: string): { machine: { id: string; label: string } } | undefined;
     approvalSession(paneId: string, panelId?: string): NotifySession | undefined;
-    approvalSessionsById(): Map<string, NotifySession>;
     approvalSessionRecord(sessionId: string): { name: string; paneId: string; archived: boolean } | undefined;
     on(event: 'changed', listener: () => void): void;
     off(event: 'changed', listener: () => void): void;
@@ -599,7 +581,6 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       const projectId = services.databaseService?.getSession?.(paneId)?.project_id;
       return projectId === undefined || projectId === null ? undefined : services.databaseService?.getAllProjects().find(project => project.id === projectId)?.name;
     },
-    sessionsById: () => services.orchestrationSessionManager?.approvalSessionsById() ?? new Map(),
     sessionRecord: services.orchestrationSessionManager ? (sessionId) => services.orchestrationSessionManager?.approvalSessionRecord(sessionId) : undefined,
     memberMachine: (paneId) => services.orchestrationSessionManager?.remoteMember?.(paneId)?.machine.label,
     todoOf: (panelId, explicit) => activeTodoService(services)?.todoLinkFor(panelId, explicit),
@@ -737,10 +718,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
     const device = decodeBoundary(sender, remoteSenderSchema).device.replace(/\.(local|lan|home|internal)$/i, '');
     const decoded: NotifyRemoteCommand = decodeBoundary(command, notifyRemoteCommandSchema);
-    // A forwarded rewrite takes the same checks here, on the machine that holds the item (F-8).
-    const rawQuestion = decodeBoundary(command, boundary.object({ question: boundary.optional(boundary.jsonObject) })).question;
-    const checked = decoded.type === 'agent-rewrite' && rawQuestion ? { ...decoded, question: parseRewriteQuestion(rawQuestion) } : decoded;
-    await notify.runRemote(checked, device, teammatePaneCaller());
+    await notify.runRemote(decoded, device, teammatePaneCaller());
     return null;
   });
 
@@ -1261,13 +1239,6 @@ export function checkCardFields(fields: { title?: string; context?: string; choi
   if (fields.choices && fields.questions) throw invalid('pass choices or questions, not both.');
   if (fields.choices) checkChoices(fields.choices, 'choices');
   if (fields.questions) checkQuestions(fields.questions);
-}
-
-/** Autopilot's rewrite takes the same checks as any notify call. */
-export function parseRewriteQuestion(value: PaneCommandValue, cwd?: string): NotifyQuestion {
-  const { caller: _caller, resume: _resume, relays: _relays, aboutSession: _about, returnAfterMs: _after, took: _took, tookAs: _tookAs, close: _close, status: _status, update: _update, asked: _asked, whatChanged: _changed, ...question } = parseNotifyRequest({ ...decodeBoundary(value, boundary.jsonObject), caller: { cwd } });
-  if (!question.ui || !question.title) throw invalid('ui and title are required.');
-  return { ...question, ui: question.ui, title: question.title };
 }
 
 /**

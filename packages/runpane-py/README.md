@@ -295,18 +295,6 @@ first (killed, timed out, the agent restarted): Pane types the answer into the
 tab as `answer: Q-n → <answer> (by you)`. To withdraw a card you no longer
 need, run `runpane notify --close <id|Q-n>`; it prints `{closed: true, id}`.
 
-Autopilot (experimental) reads `runpane autopilot status|waiting|stack` and adds
-to its stack with `runpane autopilot stack push (--item <id>|--file <path>|--url
-<url>|--session <id|name>) [--tab <path-or-url>]... [--next]`. It acts on waiting
-items with `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text
-<text>) --because <why>`, `runpane autopilot close <id> --reason <why>` and
-`runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> ...`,
-recorded "by Autopilot"; permission prompts stay the person's. It waits with
-`runpane watch --as autopilot --kinds
-item.created,item.answered,session.created,session.archived,orchestrator.turn_ended
---until-event --json`; like `agent.report.missing`, these kinds reach only
-watchers that list them.
-
 To dispatch and get the result in one call, add `--wait`. It blocks on that
 panel and prints one line of JSON when the worker reports (exit 0), ends
 without a report (3, with `lastOutput`), waits on a prompt (4, with

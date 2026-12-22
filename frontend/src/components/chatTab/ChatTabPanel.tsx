@@ -294,27 +294,26 @@ export interface ChatTabPanelProps {
   workers?: ChatWorkerLine[];
   /** Copies a dropped, pasted or picked file to the chat's machine (D-139); without it only images attach. */
   saveFile?: SaveChatFile;
-  /** Fenced blocks rendered as UI instead of code (Autopilot's item rows), and person's messages shown another way. */
+  /** Fenced blocks rendered as UI instead of code and person's messages shown another way. */
   rendering?: ChatRendering;
   /**
-   * Shown instead of the stopped notice when the tab was stopped on purpose (no action to take), such as Autopilot's Start.
+   * Shown instead of the stopped notice when the tab was stopped on purpose (no action to take).
    * With one set, a stopped tab's own Restart is hidden too: its owner restarts it (the reason still shows).
    */
   stoppedNotice?: ReactNode;
-  /** Above the composer, below the conversation: such as Autopilot's answer receipts. */
+  /** Above the composer, below the conversation. */
   dock?: ReactNode;
   /** A Session's own tab: Reload profile, offered when Agent Farm refused the Session's snapshot (T-110). */
   onReloadProfile?: () => Promise<void>;
   /**
-   * Offers /clear (a fresh conversation in this tab). Off for Autopilot, whose conversation
-   * holds what Start told it; a fresh one would carry on without it.
+   * Offers /clear (a fresh conversation in this tab).
    */
   clearable?: boolean;
   /** The Pane's pull request, for the status bar. */
   pr?: ChatStatusPullRequest;
   /**
    * The agents working, for the status bar's "N working" (D-276). Defaults to the working tabs
-   * of `workers`; Autopilot passes the workers of every Session it walks.
+   * of `workers`.
    */
   working?: readonly WorkingAgent[];
   /** The agent's photo beside its replies, or with its name at the top of a narrow chat (T-63 round 5). */

@@ -49,7 +49,7 @@ const saveMachineSchema = boundary.object({
 type ConfigManager = AppServices['configManager'];
 
 /** Your Tailscale network's machines, each marked with the saved computer it is, if any. */
-export async function listTailnetMachines(
+async function listTailnetMachines(
   configManager: Pick<ConfigManager, 'getConfig'>,
   dependencies: Pick<WorkspaceAccessDependencies, 'readStatus' | 'probe'> = { readStatus: readTailscaleStatus, probe: probeWorkspace },
 ): Promise<TailnetMachineList> {

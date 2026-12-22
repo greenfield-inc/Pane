@@ -8,10 +8,10 @@ import { runNotify, sendNotify, useNotifyStore } from '../../stores/notifyStore'
 import { canAdvanceTo } from './approvalAdvance';
 import { todoRefOfItem } from '../../stores/todosStore';
 import { approvalLinkScope, resolveApprovalLink } from './approvalLink';
-import { leadingQn } from '../../../../shared/autopilotDecision';
+import { leadingQn } from '../../../../shared/leadingQn';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useApprovalColumnStore, type ApprovalSurface } from '../../stores/approvalColumnStore';
-import { AutopilotDocument, AutopilotWebPage } from '../autopilot/AutopilotDocument';
+import { DocumentView, WebPage } from '../documents/DocumentView';
 import { isLightTheme, useTheme } from '../../contexts/ThemeContext';
 import { readSummaryPage, type SummaryRead } from './summaryPage';
 import { MachineDocument } from './MachineContext';
@@ -61,7 +61,7 @@ import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
 
 /**
- * The approval column (P3, D-243): one tabbed column, shared by a Session, Autopilot and the
+ * The approval column (P3, D-243): one tabbed column, shared by a Session and the
  * Approvals screen. Decide first, with the pager and one reply box; then Explainer,
  * each reference, and the chat where it was asked.
  */
@@ -72,7 +72,7 @@ export interface ApprovalColumnProps {
   /** What the pager walks, in order. */
   order: readonly string[];
   onSelect: (itemId: string) => void;
-  /** "Doozy approvals", "Approvals", "Autopilot". */
+  /** "Doozy approvals", "Approvals". */
   groupLabel: string;
   /** ✕'s words ("Back to doozy-overhaul", "Close split", "Back to the Stack"); none: no ✕. */
   closeLabel?: string;
@@ -1011,12 +1011,12 @@ export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyIt
     );
   }
   if (isTabLink(link)) return <ApprovalTabLink item={item} link={link} />;
-  if ('url' in link) return <div className="absolute inset-0 flex flex-col"><AutopilotWebPage key={link.url} src={link.url} title={link.label} /></div>;
+  if ('url' in link) return <div className="absolute inset-0 flex flex-col"><WebPage key={link.url} src={link.url} title={link.label} /></div>;
   const tabKey = linkTabKey(link.path);
   const page = { item, tabKey, tabLabel: link.label, source: { kind: 'link', path: link.path } } as const;
   // A page is shown the same way from every machine (D-680): read as text, with its files inline, and run walled off.
   if (linkedFileReadsHere(item, activeMachineId) && !/\.html?$/iu.test(link.path)) {
-    return <div className="absolute inset-0 flex flex-col overflow-y-auto"><AutopilotDocument key={link.path} path={link.path} label={link.label} onOpenImage={(src) => openImageViewer({ itemId: item.id, tabKey, src })} /></div>;
+    return <div className="absolute inset-0 flex flex-col overflow-y-auto"><DocumentView key={link.path} path={link.path} label={link.label} onOpenImage={(src) => openImageViewer({ itemId: item.id, tabKey, src })} /></div>;
   }
   return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'this machine'} page={page} /></MachineFileFrame>;
 }

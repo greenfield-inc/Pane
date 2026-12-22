@@ -84,14 +84,14 @@ export interface ChatTabScreenProps {
   onViewDiff?: (path: string) => void;
   /** The Session orchestrator's chat, for its placeholder. */
   session?: boolean;
-  /** A fixed placeholder (Autopilot's); without one, the box names what @, $ and / do. */
+  /** A fixed placeholder; without one, the box names what @, $ and / do. */
   placeholder?: string;
   /** Opens a file a sent message names, under the tab's folder; the reason it could not, for the chat to show. */
   onOpenFile?: (path: string) => Promise<string | undefined>;
-  /** Fenced blocks this screen draws itself, by language (Autopilot's `autopilot-items` cards). */
+  /** Fenced blocks this screen draws itself, by language. */
   blocks?: Readonly<Record<string, (content: string) => ReactNode>>;
-  /** A person's message shown as a short notice instead, '' to hide it, or undefined to keep it (Autopilot's control lines). */
-  /** A queued message's label instead of its raw text (Autopilot's Pane lines), or undefined to keep it. */
+  /** A person's message shown as a short notice instead, '' to hide it, or undefined to keep it. */
+  /** A queued message's label instead of its raw text, or undefined to keep it. */
   queuedLabel?: (text: string) => string | undefined;
   userNotice?: (text: string) => string | undefined;
   /** Whether a message is Pane's own line about an approval, not the person's. */

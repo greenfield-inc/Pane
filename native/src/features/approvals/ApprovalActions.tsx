@@ -97,9 +97,7 @@ export function ApprovalActions({ item, style }: { item: NotifyItem; style?: Sty
 
 function openConnected(target: ConnectedTarget) {
   if (target.kind === 'session') router.push({ pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } });
-  else if (target.kind === 'pane') router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
-  // Back to the chat when it's underneath, as it is under its own approval screen.
-  else router.dismissTo('/autopilot');
+  else router.push({ pathname: '/pane/[paneId]', params: { paneId: target.paneId } });
 }
 
 const CONNECTED_ICON = {
@@ -109,7 +107,7 @@ const CONNECTED_ICON = {
   machine: { ios: 'desktopcomputer', android: 'desktop_windows' },
 } as const;
 
-/** What an opened item is connected to (J32): its Session, Pane, Autopilot or machine, and it opens when the phone can. */
+/** What an opened item is connected to (J32): its Session, Pane, Autopilot (removed: it opens nothing) or machine, and it opens when the phone can. */
 export function ConnectedRow({ link }: { link: ConnectedLink }) {
   const theme = useTheme();
   const { target } = link;

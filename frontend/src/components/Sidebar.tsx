@@ -56,7 +56,6 @@ import { requestOpenSettings } from '../utils/openSettings';
 
 const openSecrets = () => requestOpenSettings({ category: 'secrets' });
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
-import { AutopilotRailButton } from './autopilot/AutopilotNavRow';
 import { SessionGroupTiles } from './sessionGroups/SessionGroupTiles';
 import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
@@ -790,9 +789,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 )}
               </button>
             </Tooltip>}
-
-            {/* Same order as the full sidebar: Autopilot, then Approvals right under it. */}
-            <AutopilotRailButton buttonClass={COMPACT_RAIL_BUTTON} activeClass={COMPACT_RAIL_ACTIVE} idleClass={COMPACT_RAIL_IDLE} />
 
             {approvals.enabled && <Tooltip content={approvals.title} side="right">
               <button

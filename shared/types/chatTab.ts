@@ -86,7 +86,7 @@ export interface ChatPanelState {
   sessionFolder?: string;
   /** The Session's Agent Farm snapshot when the tab opened, exported as AGENT_FARM_SNAPSHOT (T-110, as on terminal tabs). */
   agentFarmSnapshot?: string;
-  /** Set on Autopilot's own chat tab (its run id): the control plane refuses its answers (D-66). */
+  /** Set on the chat tab of an Autopilot run (Autopilot was removed): the tab keeps its conversation but never starts again. */
   autopilotRunId?: string;
   agentReport?: TerminalAgentReport;
   /**

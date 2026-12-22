@@ -71,7 +71,7 @@ export interface ChatTabComposerProps {
   /** The permission mode's name when it never asks (Bypass): a small marker stays on the row. */
   riskyMode?: string;
   canConfigure: boolean;
-  /** Shows the agent's settings control; false leaves its space empty (Autopilot's chat has none to change). */
+  /** Shows the agent's settings control; false leaves its space empty. */
   settings?: boolean;
   /** The picked references to tint in the message box. */
   marks: readonly ComposerMark[];

@@ -2547,17 +2547,6 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.manager.approvalSession('loose', 'loose-panel')).toBeUndefined();
   });
 
-  it('lists open Sessions for Approvals by id in one read, leaving archived ones out', async () => {
-    const fixture = createFixture();
-    const kept = await fixture.manager.create({ name: 'Launch' });
-    const gone = await fixture.manager.create({ name: 'Old' });
-    await fixture.manager.update({ sessionId: gone.session.id }, { archived: true, expectedRevision: gone.session.revision });
-
-    const byId = fixture.manager.approvalSessionsById();
-    expect(byId.get(kept.session.id)).toEqual({ id: kept.session.id, name: 'Launch', paneId: kept.session.internalSessionId });
-    expect(byId.has(gone.session.id)).toBe(false);
-  });
-
   it('unpins first-time Session children and preserves later manual pins', async () => {
     const fixture = createFixture();
     const created = await fixture.manager.create({ name: 'Coordinator' });
@@ -2692,7 +2681,7 @@ describe('OrchestrationSessionManager', () => {
     const overrides = () => JSON.parse(fs.readFileSync(settings, 'utf8')).skillOverrides;
     const checkEssentials = () => {
       const text = instructions();
-      expect(text).toContain('[From the person, via Autopilot]');
+      expect(text).not.toContain('Autopilot');
       expect(text).toContain('runpane docs read --doc docs/SESSION_RECOVERY.md');
       expect(text).toContain('runpane docs read --doc docs/SESSION_COORDINATION.md');
       expect(text).toContain('association.machine');

@@ -1,6 +1,6 @@
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
-import { leadingQn } from '../../../../shared/autopilotDecision';
+import { leadingQn } from '../../../../shared/leadingQn';
 
 /** Where a Q-n link looks: the linking card's Session, Pane or Autopilot; `undefined` when it has none. */
 export type ApprovalLinkScope = 'session' | 'pane' | 'autopilot';
@@ -34,7 +34,7 @@ function machineOf(item: NotifyItem): string {
   return item.machineId ?? LOCAL_MACHINE_ID;
 }
 
-/** The Session a card belongs to (Autopilot's about-Session card included), or the Pane or Autopilot it was asked from. */
+/** The Session a card belongs to (an old Autopilot card about a Session included), or the Pane or Autopilot it was asked from. */
 function scopeOf(item: NotifyItem): { kind: ApprovalLinkScope; id: string } | undefined {
   const { connected, source } = item;
   if (connected && connected.kind !== 'machine') return { kind: connected.kind, id: connected.id };

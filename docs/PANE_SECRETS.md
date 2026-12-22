@@ -179,7 +179,7 @@ Leased stripe/STRIPE_LIVE_KEY, WEBHOOK_KEY until 2026-11-05T12:00:00.000Z on stu
 
 Only you approve a lease, and only on a computer, since only a computer can show
 1Password's prompt. Agents can ask for a lease and end one, never grant or extend
-one. Autopilot and teammates can't answer a lease card. The phone shows the card,
+one. Teammates can't answer a lease card. The phone shows the card,
 says to approve it on your computer, and can Decline.
 
 You can also start a lease yourself in Settings → Secrets.

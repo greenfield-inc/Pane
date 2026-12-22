@@ -173,7 +173,11 @@ async function startPane({ archiveCleanup = false } = {}) {
     say: (text: string) => chat.send(panelId, { operationId: `say-${text}`, text }),
     /** Cards the tab asked and nobody waits on any more, so their answers are typed into it. */
     ask: (...ids: string[]) => { for (const id of ids) notify.queue.addWorkerQuestion({ id, question: `${id}: go on?`, source, at: Date.now() }); },
-    answer: (...ids: string[]) => { for (const id of ids) notify.queue.agentAct({ type: 'agent-answer', id, answer: { text: 'Yes' }, because: 'D-1' }); },
+    /** The person answers, and the answers go once their Undo hold ends. */
+    answer: async (...ids: string[]) => {
+      for (const id of ids) void notify.queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+      await expect.poll(() => ids.map(id => notify.queue.find(id)?.state ?? 'answered'), { timeout: 10_000 }).toEqual(ids.map(() => 'answered'));
+    },
     /** The tab's messages in order, an answer or reply by its Q-n. */
     typed: () => texts('user').map(text => text.replace(/^(?:answer|reply): (Q-\d).*$/u, '$1')),
     answered: () => texts('user').flatMap(text => /^answer: (Q-\d)/u.exec(text)?.[1] ?? []),
@@ -223,8 +227,8 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
   describe('every turn reaches the Session\'s record, the last one included', () => {
     it.each([
       { name: 'three answers together', first: undefined, ids: ['Q-1', 'Q-2', 'Q-3'], turns: 3 },
-      { name: 'two answers inside one turn', first: 'hold 1', ids: ['Q-1', 'Q-2'], turns: 3 },
-      { name: 'one answer while the agent works', first: 'hold 1', ids: ['Q-1'], turns: 2 },
+      { name: 'two answers inside one turn', first: 'hold 5', ids: ['Q-1', 'Q-2'], turns: 3 },
+      { name: 'one answer while the agent works', first: 'hold 5', ids: ['Q-1'], turns: 2 },
     ])('$name', { timeout: 60_000 }, async ({ first, ids, turns }) => {
       const pane = await startPane();
       const before = (await pane.states()).length;
@@ -235,7 +239,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       }
       let lastEnded = 0;
       terminalPanelManager.on('agent-status', (event: PanelAgentStatusEvent) => { if (event.state === 'idle') lastEnded = Date.now(); });
-      pane.answer(...ids);
+      await pane.answer(...ids);
       await pane.quiet(turns);
       expect(pane.answered()).toEqual(ids);
       expect((await pane.states()).slice(before)).toEqual(turnsOf(turns));
@@ -247,7 +251,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
     vi.stubEnv('SCRIPTED_AGENT_REPLY_MS', '700');
     const pane = await startPane();
     pane.ask('Q-1', 'Q-2');
-    pane.answer('Q-1', 'Q-2');
+    await pane.answer('Q-1', 'Q-2');
     // The first reply is in and recorded, and the second turn runs: the person opens the Session now.
     await expect.poll(async () => `${pane.texts('assistant').length} ${pane.answered().length} ${sessionIsUnread(await pane.record())}`, POLL).toBe('1 2 true');
     await pane.sessions.notifyViewed(pane.sessionPaneId);
@@ -269,7 +273,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
     const heard: string[] = [];
     terminalPanelManager.on('agent-status', (event: PanelAgentStatusEvent) => { if (event.panelId === 'term-1') heard.push(event.state); });
     pane.queue().addWorkerQuestion({ id: 'Q-1', question: 'Q-1: go on?', source: { name: 'worker', agent: 'Claude', paneId: pane.sessionPaneId, panelId: 'term-1' }, at: Date.now() });
-    pane.answer('Q-1');
+    await pane.answer('Q-1');
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(heard).toEqual([]);
     status = 'idle';
@@ -283,7 +287,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       pane.ask('Q-1', 'Q-2');
       pane.say('hold 30');
       const send = vi.spyOn(pane.chat, 'send');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       await pane.closable();
       expect(await pane.closeTab()).toEqual({ success: true });
       terminalPanelManager.emit('agent-status', { panelId: pane.panelId, sessionId: pane.sessionPaneId, state: 'idle', reason: null });
@@ -292,7 +296,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    const LOST = 'Answered by Autopilot · because D-1 · not delivered to the orchestrator: its tab closed [Copy answer]';
+    const LOST = 'Answered by you · not delivered to the orchestrator: its tab closed [Copy answer]';
 
     it.each([
       { what: 'the tab closes', when: 'while its agent ends', end: 'closeTab' as const },
@@ -303,7 +307,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       const pane = await startPane();
       pane.ask('Q-1', 'Q-2');
       pane.say('hold 30');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       await pane.closable();
       const started = vi.spyOn(pane.chat, 'ensure');
       // Tried from inside the close itself, so no timer decides whether it lands there.
@@ -333,7 +337,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       const pane = await startPane({ archiveCleanup: true });
       pane.ask('Q-1', 'Q-2');
       pane.say('hold 30');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       const started = vi.spyOn(pane.chat, 'ensure');
       const steps: string[] = [];
       const step = (name: string) => { steps.push(`${name}: ${pane.chat.isClosing(pane.panelId) ? 'held' : 'not held'}, agent ${pane.chat.isRunning(pane.panelId) ? 'running' : 'gone'}`); pane.queue().sweep(); };
@@ -349,7 +353,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       expect(started).not.toHaveBeenCalled();
     });
 
-    const MINE = LOST.replace('Autopilot · because D-1', 'you');
+    const MINE = LOST;
     /** All a call gets from a closing tab: no answer and no reply, and nothing that has the agent ask again. */
     const ENDED = { unavailable: expect.stringContaining('This tab is closing'), next: expect.stringContaining("don't ask again") };
 
@@ -365,7 +369,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       let resumed: unknown;
       const stop = ChatTabRuntime.prototype.stop;
       vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) {
-        if (what === 'an answer') pane.answer('Q-1');
+        if (what === 'an answer') await pane.answer('Q-1');
         else pane.reply('Q-1', 'Yes, but only today');
         // The ending agent may call again before it goes.
         resumed = await pane.resume('Q-1');
@@ -384,7 +388,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       const call = pane.call('Q-1');
       let resumed: unknown;
       vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async () => {
-        if (what === 'an answer') pane.answer('Q-1');
+        if (what === 'an answer') await pane.answer('Q-1');
         else pane.reply('Q-1', 'Yes, but only today');
         resumed = await pane.resume('Q-1');
         throw new Error('disk full');
@@ -401,7 +405,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       const pane = await startPane();
       pane.ask('Q-1');
       pane.say('hold 30');
-      pane.answer('Q-1');
+      await pane.answer('Q-1');
       // Pane quit right after the archive was saved: the answer is still owed at the next start.
       await pane.quit();
       databaseService.archiveSession(pane.sessionPaneId);
@@ -469,7 +473,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       const pane = await startPane();
       pane.ask('Q-1', 'Q-2');
       pane.say('hold 30');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       await pane.closable();
       vi.spyOn(panelManager, 'deletePanel').mockImplementationOnce(async () => { pane.queue().sweep(); throw new Error('disk full'); });
       expect(await pane.closeTab()).toEqual({ success: false, error: 'disk full' });
@@ -480,10 +484,10 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
     it('the tab\'s close starts inside the idle event: nothing is sent, and each answer says so', { timeout: 60_000 }, async () => {
       const pane = await startPane();
       pane.ask('Q-1', 'Q-2');
-      pane.say('hold 1');
+      pane.say('hold 5');
       await pane.closable();
       const send = vi.spyOn(pane.chat, 'send');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       let closing: Promise<unknown> | undefined;
       pane.betweenIdleAndSend(() => { closing = pane.closeTab(); });
       await expect.poll(() => closing !== undefined, POLL).toBe(true);
@@ -495,9 +499,9 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
     it('the tab is already gone when Notify hears its idle: nothing is sent, and each answer says so', { timeout: 60_000 }, async () => {
       const pane = await startPane();
       pane.ask('Q-1', 'Q-2');
-      pane.say('hold 1');
+      pane.say('hold 5');
       const send = vi.spyOn(pane.chat, 'send');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       let gone = false;
       const getPanel = panelManager.getPanel.bind(panelManager);
       vi.spyOn(panelManager, 'getPanel').mockImplementation(id => gone && id === pane.panelId ? undefined : getPanel(id));
@@ -514,11 +518,11 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       const pane = await startPane();
       const before = (await pane.states()).length;
       pane.ask('Q-1', 'Q-2');
-      pane.say('hold 1');
-      pane.answer('Q-1', 'Q-2');
+      pane.say('hold 5');
+      await pane.answer('Q-1', 'Q-2');
       pane.betweenIdleAndSend(() => { pane.say('hello'); });
       await pane.quiet(4);
-      expect(pane.typed()).toEqual(['hold 1', 'hello', 'Q-1', 'Q-2']);
+      expect(pane.typed()).toEqual(['hold 5', 'hello', 'Q-1', 'Q-2']);
       expect((await pane.states()).slice(before)).toEqual(turnsOf(4));
     });
 
@@ -527,7 +531,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       pane.ask('Q-1', 'Q-2');
       pane.say('background');
       await expect.poll(() => pane.chat.view(pane.panelId).status, POLL).toBe('working');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       await expect.poll(() => `${pane.answered().join()} ${pane.chat.view(pane.panelId).status}`, POLL).toBe('Q-1,Q-2 idle');
       pane.queue().sweep();
       await new Promise(resolve => setTimeout(resolve, 600));
@@ -539,16 +543,16 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
     });
 
     it.each([
-      { change: 'closed', typed: ['hold 1', 'Q-2'] },
+      { change: 'closed', typed: ['hold 5', 'Q-2'] },
       // The reply was on its way before the new version, so its agent still reads it.
-      { change: 'reworded', typed: ['hold 1', 'Q-1', 'Q-2'] },
+      { change: 'reworded', typed: ['hold 5', 'Q-1', 'Q-2'] },
     ])('a card is $change: what it still owes is typed once', { timeout: 60_000 }, async ({ change, typed }) => {
       const pane = await startPane();
       pane.ask('Q-1', 'Q-2');
-      pane.say('hold 1');
+      pane.say('hold 5');
       await expect.poll(() => pane.chat.view(pane.panelId).status, POLL).toBe('working');
       pane.queue().run({ type: 'answer', id: 'Q-1', answer: { picks: [], text: 'Why now?' } });
-      pane.answer('Q-2');
+      await pane.answer('Q-2');
       const caller = { panelId: pane.panelId, paneId: pane.sessionPaneId };
       pane.betweenIdleAndSend(() => {
         if (change === 'closed') pane.queue().withdrawByAsker(caller, 'Q-1');
@@ -563,7 +567,7 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       pane.ask('Q-1', 'Q-2');
       pane.say('hold 30');
       await expect.poll(() => pane.chat.view(pane.panelId).status, POLL).toBe('working');
-      pane.answer('Q-1', 'Q-2');
+      await pane.answer('Q-1', 'Q-2');
       await pane.restart();
       await expect.poll(() => `${pane.answered().join()} ${pane.chat.view(pane.panelId).status}`, POLL).toBe('Q-1,Q-2 idle');
       pane.queue().sweep();

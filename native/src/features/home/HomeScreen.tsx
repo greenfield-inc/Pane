@@ -10,8 +10,6 @@ import { ScreenFocus } from '@/daemon';
 import { feedsAnswered, recentlyOpened } from '@/features/allMachines/allMachinesList';
 import { offlineAlert, openRecentRow, openWaitingRow } from '@/features/allMachines/AllMachinesRows';
 import { useTodosRead } from '@/features/approvals/useSessionTodoScope';
-import { autopilotEntries } from '@/features/autopilot/autopilot';
-import { useAutopilot, useOtherAutopilots } from '@/features/autopilot/hooks';
 import { FocusListContext } from '@/features/controller/focusContext';
 import { useControllerActions } from '@/features/controller/useControllerActions';
 import { useFocusList } from '@/features/controller/useFocusList';
@@ -171,14 +169,11 @@ export function HomeScreen() {
   const place = `${all ? 'all' : currentKey}:${filter}`;
   const scroll = useHomePlace(listRef, { list: searching ? undefined : place, keys: rows.map(row => row.key), inView: focused, steppedBack });
 
-  // The rail's counts, Autopilot and recent rows are read only while it shows.
-  const autopilot = useAutopilot();
-  const otherAutopilots = useOtherAutopilots(all ? home.saved.flatMap(machine => (machine.profile && !machine.current ? [machine.profile] : [])) : [], all && rail);
+  // The rail's counts and recent rows are read only while it shows.
   const openedOnPhone = useOpenedOnPhone(state => state.opened);
   if (rail) {
     const answered = feedsAnswered(feeds);
     const tally = railCounts(board, held, sessions);
-    const firstAutopilot = autopilotEntries([{ key: currentKey, snapshot: autopilot.data }, ...otherAutopilots], currentKey)[0];
     return (
       <HomeRail
         counts={answered.lists ? { ...tally, needs: answered.approvals ? tally.needs : undefined } : undefined}
@@ -199,9 +194,6 @@ export function HomeScreen() {
           setCollapsed(false);
         }}
         onSearch={() => setCollapsed(false, { search: true })}
-        onAutopilot={firstAutopilot ? () => (firstAutopilot.here
-          ? open({ pathname: '/autopilot', params: {} })
-          : router.push({ pathname: '/open', params: { host: firstAutopilot.machineKey, autopilot: '1' } })) : undefined}
         canCreate={canCreate}
       />
     );

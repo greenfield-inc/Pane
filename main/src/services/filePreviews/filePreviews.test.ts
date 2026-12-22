@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AutopilotDocument } from '../../../../shared/types/autopilot';
+import type { LinkedDocument } from '../../../../shared/types/linkedDocument';
 import { isTurned } from '../../../../shared/utils/imageSize';
 import { createFilePreviews } from './filePreviews';
 
@@ -50,7 +50,7 @@ describe('createFilePreviews', () => {
     fs.writeFileSync(file, data);
     return file;
   }
-  const read = (file: string, type?: string) => async (): Promise<AutopilotDocument> => {
+  const read = (file: string, type?: string) => async (): Promise<LinkedDocument> => {
     const bytes = fs.readFileSync(file);
     return type ? { kind: 'image', path: file, dataUrl: `data:${type};base64,${bytes.toString('base64')}` } : { kind: 'html', url: '', path: file, html: bytes.toString() };
   };
@@ -128,7 +128,7 @@ describe('createFilePreviews', () => {
 
   it('reads no file of a kind without a preview, and gives none for what the read refuses', async () => {
     const previews = createFilePreviews({ draw, shrink });
-    const missing = vi.fn(async (): Promise<AutopilotDocument> => ({ kind: 'missing', path: '', message: 'too large' }));
+    const missing = vi.fn(async (): Promise<LinkedDocument> => ({ kind: 'missing', path: '', message: 'too large' }));
     for (const name of ['notes.md', 'report.pdf', 'clip.mp4']) expect(await previews(write(name, 'x'), missing, false)).toEqual({ kind: 'none' });
     expect(missing).not.toHaveBeenCalled();
     expect(await previews(write('big.html', 'x'), missing, false)).toEqual({ kind: 'none' });

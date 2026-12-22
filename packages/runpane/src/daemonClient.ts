@@ -20,7 +20,7 @@ interface PaneDaemonRequestFrame {
 
 /**
  * The Pane and tab this runpane runs in, from the environment Pane gives its agents. Pane uses it
- * only to refuse what an agent may not do (Autopilot answering an approval), never to grant.
+ * to know which tab called (a message's sender, say), never to grant.
  */
 function daemonCaller(env: NodeJS.ProcessEnv = process.env): PaneDaemonRequestFrame['caller'] {
   const paneId = getPaneSessionId(env);

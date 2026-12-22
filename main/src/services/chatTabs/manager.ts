@@ -324,8 +324,6 @@ export class ChatTabManager {
   terminalSignIn(panelId: string): { args: string[]; env?: Record<string, string> } | undefined { return this.tabs.get(panelId)?.signIn; }
 
   isRunning(panelId: string): boolean { return !!this.tabs.get(panelId)?.runtime?.isAlive(); }
-  /** /clear is starting a fresh conversation: the agent is between processes, not stopped. */
-  isClearing(panelId: string): boolean { return this.tabs.get(panelId)?.clearing === true; }
   /** Tabs of `agent` that run it or are starting it: removing its files would break them. */
   inUse(agent: string): number {
     return [...this.tabs.entries()].filter(([panelId, tab]) => (tab.runtime?.isAlive() || tab.starting) && this.options.store.state(panelId)?.agent === agent).length;
@@ -991,7 +989,7 @@ export class ChatTabManager {
   }
 
   /**
-   * Ends the tab's agent and leaves it stopped with `reason` (Autopilot turned off or replaced).
+   * Ends the tab's agent and leaves it stopped with `reason` (its Session moved to another agent's tab).
    * Unlike a crash it offers no Restart: whatever stopped it starts it again. The conversation is kept.
    */
   async stop(panelId: string, reason: { message: string; next: string }): Promise<void> {
@@ -1064,6 +1062,8 @@ export class ChatTabManager {
    */
   private refusal(panelId: string): PaneError | undefined {
     if (this.isClosing(panelId)) return closingError();
+    // Autopilot was removed: its old chat tab keeps its conversation but never starts an agent again.
+    if (this.options.store.state(panelId)?.autopilotRunId) return autopilotRemovedError();
     const paneId = this.options.store.panel(panelId)?.sessionId;
     return paneId !== undefined && this.options.paneArchived?.(paneId) ? archivedError() : undefined;
   }
@@ -1122,7 +1122,7 @@ export class ChatTabManager {
     if (tab.run !== generation) return;
     tab.launch = launch;
     // Apply this after profile and project variables, including for agents launched through Agent Farm.
-    const promptSuggestions = this.promptSuggestionsEnabled && !this.required(panelId).autopilotRunId;
+    const promptSuggestions = this.promptSuggestionsEnabled;
     const runtime = new ChatTabRuntime({
       command: promptSuggestions ? launch.command : {
         ...launch.command,
@@ -1611,13 +1611,11 @@ export class ChatTabManager {
       ...extras(state, runtime),
     };
     const suggestion = runtime?.promptSuggestion();
-    if (suggestion && this.promptSuggestionsEnabled && view.status === 'idle' && !view.queue.length && !state.paused && !state.autopilotRunId && !tab.clearing) {
+    if (suggestion && this.promptSuggestionsEnabled && view.status === 'idle' && !view.queue.length && !state.paused && !tab.clearing) {
       view.promptSuggestion = suggestion;
     }
     if (state.banner) view.banner = state.banner;
-    // Autopilot's folder holds its run files, so its chat lists none.
-    view.mentions = {};
-    if (!state.autopilotRunId) view.mentions.files = true;
+    view.mentions = { files: true };
     if (agentConfig(state.agent)?.chat?.skills) view.mentions.skills = true;
     return view;
   }
@@ -1715,6 +1713,10 @@ function withAfter(after: string | undefined): Pick<ChatDivider, 'after'> {
 
 function closingError(): PaneError {
   return new PaneError('CHAT_TAB_CLOSING', 'This chat tab is closing, so nothing was sent to it and its agent was not started.', 'Use another tab, or open a new one.');
+}
+
+function autopilotRemovedError(): PaneError {
+  return new PaneError('AUTOPILOT_REMOVED', 'Autopilot was removed from Pane, so its chat tab no longer starts an agent. Nothing was sent.', 'Use a Session orchestrator or another chat tab instead.');
 }
 
 function archivedError(): PaneError {

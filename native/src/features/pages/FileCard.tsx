@@ -51,7 +51,7 @@ export function HandOverButton({ source, data, compact, onNote }: { source: DocS
  * name, type and size, one line when there is something to say, and a way to take it elsewhere.
  * Never its bytes as text.
  */
-export function FileCard({ source, size, data, note, canHandOver = true, testID = 'autopilot-doc-file' }: {
+export function FileCard({ source, size, data, note, canHandOver = true, testID = 'linked-doc-file' }: {
   source: DocSource;
   size: number;
   /** The file itself, when the phone already has it. */

@@ -205,7 +205,6 @@ export class ConfigManager extends EventEmitter {
       defaultOrchestratorAgent: DEFAULT_PANE_CHAT_AGENT,
       // A fresh install opens agents as chat tabs (D-329).
       chatTabsEnabled: true,
-      autopilotEnabled: false,
       notesEnabled: false,
       sessionGroupsEnabled: false,
       remoteScreenEnabled: false,

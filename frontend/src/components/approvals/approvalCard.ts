@@ -160,7 +160,7 @@ export function askedBy(item: NotifyItem): string[] {
 }
 
 /**
- * Items open for a Session (its own, its workers', Autopilot's about it; not dismissed), newest first (T-88): from
+ * Items open for a Session (its own, its workers', an old Autopilot item about it; not dismissed), newest first (T-88): from
  * the machine it is on (`todos.machineId`, T-51), and not from a machine gone offline, whose cards wait in
  * Approvals until it is back. With `held`, an answer that can still be undone counts too: the board's list.
  */

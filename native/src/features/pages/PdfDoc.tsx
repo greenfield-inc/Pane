@@ -45,7 +45,7 @@ export function PdfDoc({ source, data, size }: { source: DocSource; data: string
   if (failed) {
     return (
       <FileCard
-        testID="autopilot-doc-pdf-failed"
+        testID="linked-doc-pdf-failed"
         source={source}
         size={size}
         data={data}
@@ -56,9 +56,9 @@ export function PdfDoc({ source, data, size }: { source: DocSource; data: string
     );
   }
   return (
-    <View testID="autopilot-doc-pdf" style={styles.fill}>
+    <View testID="linked-doc-pdf" style={styles.fill}>
       <View style={[styles.bar, { borderBottomColor: colors.border, backgroundColor: colors.surface }]}>
-        <Text testID="autopilot-doc-pdf-page" variant="footnote" tone="secondary" numberOfLines={2} style={styles.where} accessibilityLiveRegion="polite">
+        <Text testID="linked-doc-pdf-page" variant="footnote" tone="secondary" numberOfLines={2} style={styles.where} accessibilityLiveRegion="polite">
           {note ?? (pages ? `Page ${page} of ${pages}` : 'Opening…')}
         </Text>
         <HandOverButton compact source={source} data={data} onNote={setNote} />
@@ -66,7 +66,7 @@ export function PdfDoc({ source, data, size }: { source: DocSource; data: string
       <WebView
         key={load}
         ref={view}
-        testID="autopilot-doc-pdf-pages"
+        testID="linked-doc-pdf-pages"
         source={{ html: pdfHtml }}
         originWhitelist={['about:*']}
         onShouldStartLoadWithRequest={request => request.url.startsWith('about:')}
