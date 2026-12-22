@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { claudeShortNames, codexModels, shortNameOption, withStartingModels } from './startingModels';
+import { listedModels, shortNameOption, shortNames, withStartingModels } from './startingModels';
 
 // Claude Code 2.1.356's own words.
 const HELP = `  --mcp-config <configs...>             Load MCP servers from 'files'
@@ -15,13 +15,14 @@ const HELP = `  --mcp-config <configs...>             Load MCP servers from 'fil
 const CATALOG = JSON.stringify({ models: [{ slug: 'gpt-6.1-sol', visibility: 'list', priority: 1 }, { slug: 'codex-auto-review', visibility: 'hide' }, { slug: 'gpt-6-luna', visibility: 'list' }] });
 
 describe('the models of an agent no chat has shown yet', () => {
-  it('reads Claude Code short names and the models Codex lists', () => {
-    expect(claudeShortNames(HELP)).toEqual(['default', 'opus', 'sonnet', 'haiku', 'fable']);
-    expect(claudeShortNames('no such option')).toEqual(['default', 'opus', 'sonnet', 'haiku']);
-    expect(codexModels(CATALOG)).toEqual(['gpt-6.1-sol', 'gpt-6-luna']);
+  it('reads a CLI\'s short names, new ones in its help included, and the models it lists', () => {
+    const models = { flag: '--model', aliases: ['opus', 'haiku'] };
+    expect(shortNames(models, HELP.replace("'fable'", "'fable', 'newest'"))).toEqual(['default', 'opus', 'haiku', 'fable', 'newest', 'sonnet']);
+    expect(shortNames(models, 'no such option')).toEqual(['default', 'opus', 'haiku']);
+    expect(listedModels(CATALOG)).toEqual(['gpt-6.1-sol', 'gpt-6-luna']);
   });
 
-  it('finds a short name in an account\'s own list, for Claude only', () => {
+  it('finds a short name in an account\'s own list, only for a CLI that has them', () => {
     const options = [{ value: 'default' }, { value: 'opus[1m]' }, { value: 'claude-haiku-5-5' }];
     expect(shortNameOption('claude', 'opus', options)?.value).toBe('opus[1m]');
     expect(shortNameOption('claude', 'haiku', options)?.value).toBe('claude-haiku-5-5');
@@ -46,7 +47,7 @@ describe('the models of an agent no chat has shown yet', () => {
       const choices = await read({ claude: shown });
       expect(choices.claude).toBe(shown);
       expect(choices.codex?.model?.options).toEqual([{ value: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' }, { value: 'gpt-6-luna', name: 'GPT-6 Luna' }]);
-      expect((await read({})).claude?.model?.options.map(option => option.name)).toEqual(['Default (recommended)', 'Opus', 'Sonnet', 'Haiku', 'Fable']);
+      expect((await read({})).claude?.model?.options.map(option => option.name)).toEqual(['Default (recommended)', 'Fable', 'Opus', 'Sonnet', 'Haiku']);
       install('codex', 'error: unrecognized subcommand', 2);
       expect((await read({ claude: shown })).codex).toBeUndefined();
     });
