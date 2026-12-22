@@ -66,6 +66,7 @@ const BROWSER_SPECS = [
   'mission-control.spec.ts',
   'motion-remote.spec.ts',
   'motion.spec.ts',
+  'moved-loops-dialog.spec.ts',
   'native-mobile.spec.ts',
   'notify-cards.spec.ts',
   'notify.spec.ts',

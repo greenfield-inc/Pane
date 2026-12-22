@@ -1,5 +1,6 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
+import { MOVED_LOOPS_SEEN_EVENT, type MovedLoopsNotice } from '../../shared/types/loop';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
@@ -589,6 +590,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deleteTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:delete-trigger', selector, { id }),
     runTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:run-trigger', selector, { id }),
     seeTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:see-trigger', selector, { id }),
+  },
+
+  // The one-time dialog about loops that became Session triggers: this computer's only.
+  movedLoops: {
+    get: (): Promise<IPCResponse<MovedLoopsNotice | null>> => invokeIpc('moved-loops:get'),
+    seen: (): Promise<IPCResponse> => invokeIpc('moved-loops:close'),
+    onSeen: onSignal(MOVED_LOOPS_SEEN_EVENT),
   },
 
   // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
