@@ -1,6 +1,5 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
-import type { LoopInput } from '../../shared/types/loop';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
@@ -599,6 +598,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     snooze: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:snooze', selector, request),
     wake: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:wake', selector),
     saveTrigger: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:save-trigger', selector, input),
+    previewSchedule: (cron: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:preview-schedule', cron),
     deleteTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:delete-trigger', selector, { id }),
     runTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:run-trigger', selector, { id }),
     seeTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:see-trigger', selector, { id }),
@@ -653,15 +653,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     preview: (file: SetupFile, fileName: string): Promise<IPCResponse> => invokeIpc('setup:preview', file, fileName),
   },
 
-  // Loops (scheduled tasks)
-  loops: {
-    list: (): Promise<IPCResponse> => invokeIpc('loops:list'),
-    save: (input: LoopInput): Promise<IPCResponse> => invokeIpc('loops:save', input),
-    delete: (id: string): Promise<IPCResponse> => invokeIpc('loops:delete', id),
-    setEnabled: (id: string, enabled: boolean): Promise<IPCResponse> => invokeIpc('loops:set-enabled', id, enabled),
-    runNow: (id: string): Promise<IPCResponse> => invokeIpc('loops:run-now', id),
-    preview: (cron: string): Promise<IPCResponse> => invokeIpc('loops:preview', cron),
-  },
   // To-dos (D-409): every to-do on this machine
   todos: {
     snapshot: (): Promise<IPCResponse> => invokeIpc('todos:snapshot'),
@@ -1008,7 +999,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSshRouteProgress: on<[progress: SshRouteProgress]>('ssh:route-progress'),
     onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
-    onLoopsChanged: onSignal('loops:changed'),
     onSessionGroupsChanged: onSignal('session-groups:changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),

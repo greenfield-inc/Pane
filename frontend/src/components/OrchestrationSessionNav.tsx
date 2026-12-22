@@ -8,7 +8,6 @@ import { SessionApprovalsCountButton } from './approvals/SessionApprovals';
 import { openApprovalsFromCount } from './approvals/useSessionApprovals';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
-import { useLoopsStore } from '../stores/loopsStore';
 import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
 import { useChosenGroupId, useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
@@ -17,7 +16,6 @@ import { useTriggerSheet } from './triggers/triggerView';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
 import { SnoozedSection } from './sessionSnooze/SnoozedSection';
 import { onOpenNewSessionRequest } from '../utils/openNewSession';
-import { LoopLabel, LoopMark } from './loops/LoopMark';
 import {
   useOrchestrationSessionStore,
   type OrchestrationSessionAvailability,
@@ -79,8 +77,6 @@ interface SessionContextMenuState {
   sessionName: string;
   isPinned: boolean;
   isPaused: boolean;
-  /** A loop's Session is never pinned, so its menu has no Pin. */
-  loopOwned: boolean;
   x: number;
   y: number;
   /** The ⋯ button that opened the menu; focus moves into the menu and returns here on Escape. */
@@ -139,15 +135,14 @@ export function OrchestrationSessionNav({
   onSessionsSectionExpandedChange,
 }: OrchestrationSessionNavProps) {
   const sessions = useOrchestrationSessionStore(state => state.sessions);
-  const loopsBySessionTarget = useLoopsStore(state => state.loopsBySessionTarget);
   // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
   const chosenGroupId = useChosenGroupId();
   const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
   const activeSessions = useMemo(() => visibleOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const snoozedSessions = useMemo(() => snoozedOrchestrationSessions(sessions, { groupId: chosenGroupId }), [sessions, chosenGroupId]);
   const pinnedSessions = useMemo(
-    () => activeSessions.filter(session => session.isPinned === true && !loopsBySessionTarget.has(session.id)),
-    [activeSessions, loopsBySessionTarget],
+    () => activeSessions.filter(session => session.isPinned === true),
+    [activeSessions],
   );
   const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
   const availability = useOrchestrationSessionStore(state => state.availability);
@@ -278,7 +273,6 @@ export function OrchestrationSessionNav({
       sessionName: session.name || 'Pane Chat',
       isPinned: session.isPinned === true,
       isPaused: Boolean(session.paused),
-      loopOwned: useLoopsStore.getState().loopsBySessionTarget.has(session.id),
       x,
       y,
       trigger,
@@ -423,19 +417,12 @@ export function OrchestrationSessionNav({
     setActionError(null);
     try {
       let paneRestore: Error | null = null;
-      // Keep the loops running paused the Session's own Pane; archiving stopped only its agent tab.
-      let stopped: PauseTarget;
-      if (archivedToast.kind === 'paused') stopped = { kind: 'pane', id: archivedToast.paneId };
-      else {
-        const { panes, pausedLoops } = archivedToast;
-        const restored = await update({ sessionId }, { archived: false } satisfies OrchestrationSessionUpdateInput);
-        stopped = { kind: 'panel', id: restored.panelIds[restored.agent] };
-        if (hostChanged()) return;
-        // The Session is back either way; a Pane that fails to restore is reported after the refresh.
-        paneRestore = await restoreArchivedPanes(panes.archivedPaneIds).then(() => null, asError);
-        if (hostChanged()) return;
-        for (const loop of pausedLoops) await useLoopsStore.getState().setEnabled(loop.id, true);
-      }
+      const restored = await update({ sessionId }, { archived: false } satisfies OrchestrationSessionUpdateInput);
+      const stopped: PauseTarget = { kind: 'panel', id: restored.panelIds[restored.agent] };
+      if (hostChanged()) return;
+      // The Session is back either way; a Pane that fails to restore is reported after the refresh.
+      paneRestore = await restoreArchivedPanes(archivedToast.panes.archivedPaneIds).then(() => null, asError);
+      if (hostChanged()) return;
       // Start what stopped again, in its conversation.
       const agentStart = await setPaused(stopped, false).then(() => null, asError);
       if (hostChanged()) return;
@@ -456,7 +443,7 @@ export function OrchestrationSessionNav({
   const archivedToastElement = archivedToast && (
     <UndoToast
       key={archivedToast.sessionId}
-      message={archivedToast.kind === 'paused' ? describeKeptLoops(archivedToast.sessionName) : describeArchive(archivedToast.sessionName, archivedToast.panes, archivedToast.pausedLoops)}
+      message={describeArchive(archivedToast.sessionName, archivedToast.panes)}
       onUndo={() => void undoArchive()}
       onDismiss={clearArchivedToast}
     />
@@ -500,8 +487,7 @@ export function OrchestrationSessionNav({
     // Moving and arriving Sessions say so in place of their activity; an arriving one opens once it has arrived.
     const moveLabel = session.move && session.move.state !== 'moved' ? moveMarkLabel(session.move) : null;
     const arriving = session.move?.state === 'arriving';
-    const loopName = loopsBySessionTarget.get(session.id)?.name;
-    // Profiles on (T-63): the row's first mark (avatar, loop or paused glyph) starts at its left padding,
+    // Profiles on (T-63): the row's first mark (avatar or paused glyph) starts at its left padding,
     // in one 16px box, and a Session with Panes shows its expand chevron there on hover or keyboard
     // focus. Off: the mark as it was, after the chevron's own column.
     const leading = (mark: ReactNode) => !profiles ? mark : (
@@ -544,10 +530,9 @@ export function OrchestrationSessionNav({
           </>
         ) : profiles ? (
           <>
-            {leading(loopName !== undefined ? <LoopMark loopName={loopName} /> : <ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
+            {leading(<ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
-            {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} loop={loopsBySessionTarget.get(session.id)} covered />
+            <TriggerMark session={session} covered />
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
@@ -555,10 +540,9 @@ export function OrchestrationSessionNav({
           </>
         ) : (
           <>
-            {loopName !== undefined ? <LoopMark loopName={loopName} /> : <SessionActivityDot session={session} paneIds={visiblePaneIds} />}
+            <SessionActivityDot session={session} paneIds={visiblePaneIds} />
             <SessionName name={label} session={session} />
-            {loopName !== undefined && <LoopLabel loopName={loopName} />}
-            <TriggerMark session={session} loop={loopsBySessionTarget.get(session.id)} covered />
+            <TriggerMark session={session} covered />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
         )}
@@ -606,7 +590,7 @@ export function OrchestrationSessionNav({
             {/* Profiles on: the row's trailing spinner sits under this slot, so the slot shows it again to hover.
                 The row's own spinner already announces the status, so this copy is decorative (T-163). */}
             {/* The bolt again, so its hover card stays reachable while this slot covers the row's right side. */}
-            <TriggerMark session={session} loop={loopsBySessionTarget.get(session.id)} className="mr-1" />
+            <TriggerMark session={session} className="mr-1" />
             {profiles && <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} className="mr-1.5" decorative />}
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
             <button
@@ -907,14 +891,12 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
       className={profiles ? 'w-60' : 'w-48'}
     >
       <div ref={menuRef} role="menu" aria-label={`Session actions for ${menu?.sessionName ?? 'Session'}`} onKeyDown={handleMenuKeyDown}>
-        {!menu?.loopOwned && (
-          <PopoverButton role="menuitem" onClick={onPin}>
-            <span className="flex items-center gap-2">
-              {menu?.isPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-              {menu?.isPinned ? 'Unpin Session' : 'Pin Session'}
-            </span>
-          </PopoverButton>
-        )}
+        <PopoverButton role="menuitem" onClick={onPin}>
+          <span className="flex items-center gap-2">
+            {menu?.isPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+            {menu?.isPinned ? 'Unpin Session' : 'Pin Session'}
+          </span>
+        </PopoverButton>
         <PopoverButton role="menuitem" onClick={() => {
           if (menu) void runPauseAction({ kind: 'session', id: menu.sessionId }, !menu.isPaused);
           onClose();
@@ -1015,16 +997,10 @@ function asError(cause: unknown): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
 }
 
-/** What Keep the loops running did. */
-function describeKeptLoops(sessionName: string): string {
-  return `Paused ${sessionName}. Its loops keep running; open it from Loops.`;
-}
-
-/** "Archived Alpha and its 2 Panes · paused standup · kept auth-fix open", from what the host reports. */
-function describeArchive(sessionName: string, panes: OrchestrationSessionArchivedPanes, pausedLoops: ReadonlyArray<{ name: string }>): string {
+/** "Archived Alpha and its 2 Panes · kept auth-fix open", from what the host reports. */
+function describeArchive(sessionName: string, panes: OrchestrationSessionArchivedPanes): string {
   const count = panes.archivedPaneIds.length;
   const parts = [`Archived ${sessionName}${count === 0 ? '' : count === 1 ? ' and its Pane' : ` and its ${count} Panes`}`];
-  if (pausedLoops.length > 0) parts.push(`paused ${pausedLoops.map(loop => loop.name).join(', ')}`);
   if (panes.keptPanes.length > 0) parts.push(`kept ${panes.keptPanes.map(pane => pane.name).join(', ')} open`);
   if (panes.failedPanes.length > 0) parts.push(`could not archive ${panes.failedPanes.map(pane => pane.name).join(', ')}`);
   return parts.join(' · ');

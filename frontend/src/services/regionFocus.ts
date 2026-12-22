@@ -112,7 +112,7 @@ function collectFocusStops(): FocusStop<HTMLElement>[] {
     stops.push(asStop(group, 'group', group.getAttribute('data-group-focused') === 'true'));
   }
   if (groups.length === 0) {
-    // A view without splits (Home, the main-repo Pane, Loops) is one stop.
+    // A view without splits (Home, the main-repo Pane) is one stop.
     const outermost = mains.find(main => !mains.some(other => other !== main && other.contains(main)));
     if (outermost) stops.push(asStop(outermost, 'main'));
   }

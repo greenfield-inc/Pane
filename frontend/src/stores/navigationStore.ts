@@ -80,7 +80,6 @@ interface NavigationState {
   resourcesMachineId: string | null;
   navigateToMissionControl: () => void;
   navigateToSsh: () => void;
-  navigateToLoops: () => void;
   /** Autopilot spans every Session, so it clears the project scope. */
   navigateToAutopilot: () => void;
   /**
@@ -277,12 +276,6 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   navigateToSsh: () => set({
     activeView: 'ssh',
-    activeProjectId: null
-  }),
-
-  // Loops span every project, so the page clears the project scope.
-  navigateToLoops: () => set({
-    activeView: 'loops',
     activeProjectId: null
   }),
 

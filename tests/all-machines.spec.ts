@@ -1399,10 +1399,10 @@ const autopilotSnapshot: JsonObject = {
   enabled: true, chatTabsEnabled: true, entitlement: { entitled: true }, run: null, panelId: null, ownerPaneId: null,
   state: 'stopped', sentinel: false, stack: { entries: [], shownId: null }, walk: { sessions: [] },
 };
-for (const scheme of ['light', 'dark'] as const) test(`All machines shows the Autopilot row between Loops and Approvals, and it opens Autopilot (${scheme})`, async ({ page }, testInfo) => {
+for (const scheme of ['light', 'dark'] as const) test(`All machines shows the Autopilot row above Approvals, and it opens Autopilot (${scheme})`, async ({ page }, testInfo) => {
   await openAllMachines(page, scheme, { extra: { autopilotSnapshot, notifySnapshot: notifyFixture() } });
   const sidebar = page.getByTestId('all-machines-sidebar');
-  await expect(sidebar.locator('[data-testid="loops-nav"] + [data-testid="autopilot-nav"] + [data-testid="approvals-nav"]')).toHaveCount(1);
+  await expect(sidebar.locator('[data-testid="autopilot-nav"] + [data-testid="approvals-nav"]')).toHaveCount(1);
   await expect(sidebar.getByTestId('autopilot-nav-state')).toHaveText('Start');
   await page.screenshot({ path: testInfo.outputPath(`all-machines-autopilot-row-${scheme}.png`) });
   await sidebar.getByTestId('autopilot-nav').click();

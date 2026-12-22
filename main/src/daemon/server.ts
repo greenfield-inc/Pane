@@ -19,7 +19,6 @@ const DAEMON_EVENT_PREFIXES = [
   'chat-tab:',
   'archive:',
   'folder:',
-  'loops:',
   'todos:',
   'panel:',
   'ports:',

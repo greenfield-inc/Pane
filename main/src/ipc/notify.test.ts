@@ -22,9 +22,6 @@ import type { PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePaneConnectionState } from '../../../shared/types/remoteDaemon';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
-import { LoopManager } from '../services/loops/loopManager';
-import { LoopRepository } from '../services/loops/loopRepository';
-import { createLoopTestDb } from '../services/loops/loopTestDb';
 
 /** A Pane's Notify handlers, registered the way the app registers them; no window or phone. */
 async function startPane() {
@@ -540,13 +537,11 @@ describe('Approvals items, through the registered handlers', () => {
     ['session-pane', { id: 'session-pane', name: 'Launch' }],
     ['worker', { id: 'worker', name: 'api-fix' }],
     ['loose', { id: 'loose', name: 'docs' }],
-    ['run-1', { id: 'run-1', name: 'deal-watch · Nov 16 09:00' }],
-    ['run-2', { id: 'run-2', name: 'deal-watch · Nov 17 09:00' }],
-    ['run-3', { id: 'run-3', name: 'deal-watch · Nov 18 09:00' }],
   ]);
   const launch = { id: 'session-1', name: 'Launch', paneId: 'session-pane' };
   const later = { id: 'session-2', name: 'Later', paneId: 'later-pane' };
   let openSessions = [launch, later];
+  let sessionTriggers: Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }> = [];
   const sessionListeners = new Set<() => void>();
   const sessions = {
     approvalSession: (paneId: string) => paneId === 'session-pane' ? { ...launch, orchestrator: true } : paneId === 'worker' ? launch : undefined,
@@ -555,6 +550,7 @@ describe('Approvals items, through the registered handlers', () => {
       const session = openSessions.find(candidate => candidate.id === sessionId);
       return session ? { name: session.name, paneId: session.paneId, archived: false } : undefined;
     },
+    triggers: () => sessionTriggers,
     on: (_event: 'changed', listener: () => void) => { sessionListeners.add(listener); },
     off: (_event: 'changed', listener: () => void) => { sessionListeners.delete(listener); },
   };
@@ -563,10 +559,10 @@ describe('Approvals items, through the registered handlers', () => {
     openSessions = openSessions.filter(session => session.id !== sessionId);
     for (const listener of sessionListeners) listener();
   };
-  afterEach(() => { openSessions = [launch, later]; });
+  afterEach(() => { openSessions = [launch, later]; sessionTriggers = []; });
 
   /** A Pane with Sessions and, optionally, a Session inbox. */
-  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>, loopManager?: LoopManager) {
+  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>) {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
@@ -577,22 +573,13 @@ describe('Approvals items, through the registered handlers', () => {
       getMainWindow: () => null,
       orchestrationSessionManager: sessions,
       sessionInbox: inbox,
-      loopManager,
     };
     return { configManager, registry, notify: registerNotifyHandlers(ipcMain, services, registry) };
   }
 
-  it('keeps the cards of a tab paused while its Session\'s loop runs, and withdraws the cards of any other paused tab', async () => {
-    const db = createLoopTestDb();
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async () => ({ sessionId: null }),
-      archiveRun: async () => true,
-      projectExists: () => true,
-      prepareSession: async target => target,
-    });
-    await loops.save({ name: 'promises-watch', orchestrationSessionId: 'session-1', cron: '30 7 * * *', agent: 'claude', initialInput: 'Remind me of what is due.', enabled: true });
-    const pane = await startWithSessions(undefined, loops);
+  it('keeps the cards of a tab paused while its Session has a repeating trigger on, and withdraws the cards of any other paused tab', async () => {
+    sessionTriggers = [{ id: 'session-1', triggers: [{ enabled: true, cron: '30 7 * * *' }] }, { id: 'session-2', triggers: [{ enabled: false, cron: '0 9 * * *' }] }];
+    const pane = await startWithSessions();
     vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
       id: panelId, sessionId: panelId.replace(/-tab$/u, ''), type: 'terminal', title: panelId,
       state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
@@ -606,152 +593,6 @@ describe('Approvals items, through the registered handlers', () => {
     terminalPanelManager.emit('pause-changed', { panelIds: ['session-pane-tab', 'loose-tab'], paused: true });
 
     expect(pane.notify.snapshot().items.map(item => item.title)).toEqual(['Renew the passport?']);
-    loops.stop();
-    pane.notify.dispose();
-  });
-
-  it('lets a later run of a loop update the card an earlier run posted, and nobody else (#1446)', async () => {
-    const db = createLoopTestDb();
-    let run = 0;
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async () => ({ sessionId: `run-${++run}` }),
-      archiveRun: async () => true,
-      projectExists: () => true,
-      prepareSession: async target => target,
-    });
-    const loop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-    await loops.runNow(loop.id);
-    await loops.runNow(loop.id);
-    const pane = await startWithSessions(undefined, loops);
-    const posted = await pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      ui: 'options', caller: { paneId: 'run-1', panelId: 'run-1-tab' }, title: '3 new deals?', context: 'Two under $40.',
-      choices: [{ label: 'Got it' }, { label: 'Not interested' }], returnAfterMs: 1,
-    }]);
-    const id = pane.notify.snapshot().items[0].id;
-    expect(posted).toMatchObject({ waiting: true });
-    // A loop refreshing its own card has no question of the person's to quote: no --asked.
-    const update = (paneId: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      update: id, whatChanged: 'Now 5 deals', title: '5 new deals?', caller: { paneId, panelId: `${paneId}-tab` }, returnAfterMs: 1,
-    }]);
-
-    await expect(update('loose')).rejects.toMatchObject({ code: 'ERR_NOTIFY_NOT_READER' });
-    await update('run-2');
-    expect(pane.notify.snapshot().items).toMatchObject([{ title: '5 new deals?', revision: { asked: '' } }]);
-
-    // Once the person answers, the card stays answered: a later run can no longer reopen it.
-    await pane.notify.run({ type: 'answer', id, answer: { choice: 'Got it' } });
-    await expect(update('run-2')).rejects.toMatchObject({ code: expect.stringMatching(/^ERR_NOTIFY_/u) });
-    pane.notify.dispose();
-  });
-
-  // T-181 review 2: an --update keeps serving the card it changes, so its pages are checked with that card's scope.
-  it('checks an update\'s pages with the scope of the card it changes, not the updating run\'s', async () => {
-    const work = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-update-scope-'));
-    const first = panes.get('run-1');
-    try {
-      await fsPromises.mkdir(path.join(work, 'mock'), { recursive: true });
-      await fsPromises.mkdir(path.join(work, 'current'), { recursive: true });
-      await fsPromises.writeFile(path.join(work, 'current', 'b.png'), 'B');
-      const mock = path.join(work, 'mock', 'index.html');
-      await fsPromises.writeFile(mock, '<img src="../current/b.png">');
-      const run1 = { id: 'run-1', name: 'deal-watch · Nov 16 09:00', worktreePath: work };
-      panes.set('run-1', run1);
-      const db = createLoopTestDb();
-      let run = 0;
-      const loops = new LoopManager({
-        repo: new LoopRepository(() => db),
-        startRun: async () => ({ sessionId: `run-${++run}` }),
-        archiveRun: async () => true,
-        projectExists: () => true,
-        prepareSession: async target => target,
-      });
-      const loop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-      await loops.runNow(loop.id);
-      await loops.runNow(loop.id);
-      const pane = await startWithSessions(undefined, loops);
-      await pane.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'options', caller: { paneId: 'run-1', panelId: 'run-1-tab' }, title: '3 new deals?', context: 'Two under $40.', choices: [{ label: 'Got it' }, { label: 'Not interested' }], returnAfterMs: 1 }]);
-      const id = pane.notify.snapshot().items[0].id;
-      const pageWarnings = async (request: Record<string, PaneCommandValue>) => {
-        const checked = await pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [{ title: '5 new deals?', caller: { paneId: 'run-2', panelId: 'run-2-tab' }, links: [{ label: 'Deals', path: mock }], ...request }]);
-        return checked.warnings.filter(warning => warning.includes('references')).join('\n');
-      };
-      // run-2 updating run-1's card: run-1's worktree applies, as it will when the card is served.
-      expect(await pageWarnings({ update: id, whatChanged: 'Now 5 deals' })).toBe('');
-      // A new card from run-2 (no worktree): the page's folder only.
-      expect(await pageWarnings({ ui: 'options', context: 'Five.', choices: [{ label: 'Got it' }, { label: 'Not interested' }] })).toMatch(/\.\.\/current\/b\.png: outside/);
-      pane.notify.dispose();
-    } finally {
-      if (first) panes.set('run-1', first);
-      await fsPromises.rm(work, { recursive: true, force: true });
-    }
-  });
-
-  it('acts on the run\'s own Q-n card before another run\'s, and else on the newest (#1451 FU-2)', async () => {
-    const db = createLoopTestDb();
-    let run = 0;
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async () => ({ sessionId: `run-${++run}` }),
-      archiveRun: async () => true,
-      projectExists: () => true,
-      prepareSession: async target => target,
-    });
-    const loop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-    for (let index = 0; index < 3; index += 1) await loops.runNow(loop.id);
-    const pane = await startWithSessions(undefined, loops);
-    const ask = (paneId: string, title: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      ui: 'options', caller: { paneId, panelId: `${paneId}-tab` }, title, context: 'Deals.', choices: [{ label: 'Got it' }, { label: 'Not interested' }], returnAfterMs: 1,
-    }]);
-    // Each caller's tab is a tab of its run's Pane, so a card is its asker's own by tab.
-    vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
-      id: panelId, sessionId: panelId.replace(/-tab$/u, ''), type: 'terminal', title: panelId,
-      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
-    }));
-    // Two runs each asked a Q-1, a minute apart, both still waiting.
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-16T09:00:00Z') });
-    await ask('run-1', 'Q-1: 3 new deals?');
-    vi.setSystemTime(Date.parse('2026-11-16T09:01:00Z'));
-    await ask('run-2', 'Q-1: 4 new deals?');
-    const update = (paneId: string, title: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      update: 'Q-1', whatChanged: 'More deals', title, caller: { paneId, panelId: `${paneId}-tab` }, returnAfterMs: 1,
-    }]);
-    const titles = () => pane.notify.snapshot().items.map(item => `${item.source.paneId}: ${item.title}`).sort();
-
-    // Run 1 updates its own Q-1, never run 2's newer one.
-    await update('run-1', 'Q-1: 5 new deals?');
-    expect(titles()).toEqual(['run-1: Q-1: 5 new deals?', 'run-2: Q-1: 4 new deals?']);
-    // A run with no Q-1 of its own takes the newest one the loop posted.
-    await update('run-3', 'Q-1: 6 new deals?');
-    expect(titles()).toEqual(['run-1: Q-1: 5 new deals?', 'run-2: Q-1: 6 new deals?']);
-    pane.notify.dispose();
-  });
-
-  it("warns a loop off info cards, which disappear before the person is back (#1446)", async () => {
-    const db = createLoopTestDb();
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async loop => ({ sessionId: loop.projectId ? 'loose' : null }),
-      archiveRun: async () => true,
-      projectExists: () => true,
-      prepareSession: async target => target,
-    });
-    const projectLoop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-    await loops.runNow(projectLoop.id);
-    await loops.save({ name: 'standup', orchestrationSessionId: launch.id, cron: '0 8 * * *', agent: 'claude', initialInput: 'Summarize.', enabled: false });
-    const pane = await startWithSessions(undefined, loops);
-    const ask = (ui: string, paneId: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      ui, caller: { paneId, panelId: `${paneId}-tab` }, title: '3 new deals', context: 'Two under $40.', returnAfterMs: 1,
-      ...(ui === 'options' && { choices: [{ label: 'Got it' }, { label: 'Not interested' }] }),
-    }]);
-
-    // A project loop's run Pane, and a Session loop's own Session.
-    expect((await ask('info', 'loose')).warnings).toEqual([expect.stringMatching(/^The loop "deal-watch" runs while the person is away.*--ui options/u)]);
-    expect((await ask('info', 'session-pane')).warnings).toEqual([expect.stringMatching(/^The loop "standup"/u)]);
-    // A card that waits is what a loop should post; a Pane no loop runs in is not a loop.
-    expect((await ask('options', 'loose')).warnings ?? []).not.toContainEqual(expect.stringMatching(/^The loop/u));
-    loops.delete(projectLoop.id);
-    expect((await ask('info', 'loose')).warnings).toBeUndefined();
     pane.notify.dispose();
   });
 

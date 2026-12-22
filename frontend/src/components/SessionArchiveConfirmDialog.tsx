@@ -24,40 +24,13 @@ function paneNames(panes: ReadonlyArray<{ name: string }>): string {
 }
 
 /**
- * Confirms archiving a Session. One that hosts loops first offers to keep them running instead; then
- * it asks whether the Session's Panes go too, naming the ones with work in progress.
+ * Confirms archiving a Session: whether its Panes go too, naming the ones with work in progress.
  */
 export function SessionArchiveConfirmDialog() {
   const confirm = useSessionArchiveConfirmStore(state => state.confirm);
   const focusRef = useRef<HTMLButtonElement>(null);
   if (!confirm) return null;
   const title = `Archive ${confirm.sessionName}?`;
-
-  if (confirm.kind === 'loops') {
-    const one = confirm.loops.length === 1;
-    return (
-      // Wide enough for its three buttons on one row.
-      <Modal isOpen onClose={() => confirm.choose(null)} size="lg" ariaLabel={title} initialFocusRef={focusRef}>
-        <div className="p-6 pt-2">
-          <div className="mb-4 flex items-start gap-3 pr-6">
-            <Archive className="h-6 w-6 flex-shrink-0 text-status-warning" />
-            <h3 className="min-w-0 break-words text-lg font-medium text-text-primary">{title}</h3>
-          </div>
-          <p className="mb-3 select-text break-words leading-relaxed text-text-secondary">
-            {confirm.loops.join('; ')}.
-          </p>
-          <p className="mb-6 select-text break-words text-sm leading-relaxed text-text-tertiary">
-            {one ? 'Keep the loop running' : 'Keep the loops running'}: the Session leaves your list and its agent stops{confirm.hasPanes ? '; its Panes keep running' : ''}. Each run starts the agent again.
-          </p>
-          <div className="flex flex-wrap justify-end gap-3">
-            <Button variant="secondary" onClick={() => confirm.choose(null)}>Cancel</Button>
-            <Button variant="secondary" onClick={() => confirm.choose('archive')}>{one ? 'Archive and pause the loop' : 'Archive and pause the loops'}</Button>
-            <Button variant="primary" onClick={() => confirm.choose('keep-running')} ref={focusRef}>{one ? 'Keep the loop running' : 'Keep the loops running'}</Button>
-          </div>
-        </div>
-      </Modal>
-    );
-  }
 
   const unsafe = confirm.panes.flatMap(pane => pane.blocked ? [{ ...pane, blocked: pane.blocked }] : []);
   const total = confirm.panes.length;

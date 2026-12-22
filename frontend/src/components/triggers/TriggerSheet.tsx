@@ -9,7 +9,6 @@ import { DEFAULT_MORNING_MINUTES, SESSION_WHEN_HINT, readSessionWhen, sessionWhe
 import { useConfigStore } from '../../stores/configStore';
 import { cn } from '../../utils/cn';
 import { isImeComposing } from '../../utils/ime';
-import { formatRunTime } from '../loops/loopRunView';
 import { ChatComposerMenu } from '../chatTab/ChatComposerMenu';
 import { ComposerHighlight } from '../chatTab/ComposerHighlight';
 import { menuCommands } from '../chatTab/chatCommands';
@@ -21,7 +20,7 @@ import { Modal, ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
 import { Textarea } from '../ui/Textarea';
 import { RepeatPicker, useSchedulePreview } from './RepeatPicker';
 import { TriggerNext } from './TriggerMark';
-import { RUN_CLASS, deleteTrigger, runTrigger, saveTrigger, setTriggerOn, usePlacedSession, useTriggerSheet, type TriggerPlace } from './triggerView';
+import { RUN_CLASS, deleteTrigger, formatRunTime, runTrigger, saveTrigger, setTriggerOn, usePlacedSession, useTriggerSheet, type TriggerPlace } from './triggerView';
 
 /** The message box grows with the text up to this, then scrolls. */
 const MESSAGE_MAX_HEIGHT = 240;

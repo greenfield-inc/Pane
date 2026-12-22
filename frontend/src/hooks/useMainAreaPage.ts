@@ -7,7 +7,7 @@ import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStor
 import { useSessionStore } from '../stores/sessionStore';
 
 /** Sidebar rows (by `data-sidebar-key`) that open something in the main area, so leave the page. */
-const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|autopilot|loops|approvals|mission-control)$)/;
+const SIDEBAR_DESTINATION = /^(session-|pane-|machine-session-|machine-pane-|profile:|(profiles|todos|autopilot|approvals|mission-control)$)/;
 
 /**
  * Where a page drawn over the main area (New Session, a Session Group) goes; null until it is there.

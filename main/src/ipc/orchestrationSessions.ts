@@ -16,6 +16,7 @@ import type {
 import type { Session } from '../types/session';
 import { getChatTabManager } from '../services/chatTabs';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
+import { previewLoopSchedule } from '../services/loops/loopSchedule';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
 import { SESSION_FILES_CHANNEL, type SessionFilesResult } from '../../../shared/types/sessionFiles';
@@ -280,6 +281,11 @@ export function registerOrchestrationSessionHandlers(
     return invokeSafely(async () => (await requireManager().saveTrigger(decodeSelector(value), decodeBoundary(request, saveTriggerSchema), 'user')).session);
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:save-trigger');
+
+  // A repeating trigger's cron in words and its next runs, for the repeat picker.
+  commandRegistry.register('orchestration-sessions:preview-schedule', async (cron: PaneCommandValue) =>
+    invokeSafely(async () => previewLoopSchedule(decodeBoundary(cron, boundary.string), Date.now())));
+  commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:preview-schedule');
 
   commandRegistry.register('orchestration-sessions:delete-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {
     return invokeSafely(async () => requireManager().deleteTrigger(decodeSelector(value), decodeBoundary(request, triggerIdSchema).id, 'user'));

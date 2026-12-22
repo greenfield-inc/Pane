@@ -301,13 +301,6 @@ export async function restoreHostNavigation(
     return;
   }
 
-  if (memory.view === 'loops') {
-    await setActiveSession(null);
-    if (!ownsRuntime()) return;
-    navigation.navigateToLoops();
-    return;
-  }
-
   if (memory.view === 'notify') {
     await setActiveSession(null);
     if (!ownsRuntime()) return;

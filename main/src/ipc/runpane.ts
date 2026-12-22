@@ -261,17 +261,7 @@ import type {
   RunpaneLockOwnerInput,
   RunpaneLockReleaseRequest,
   RunpaneLockReleaseResult,
-  RunpaneLoopDeleteResult,
-  RunpaneLoopListResult,
-  RunpaneLoopPreviewRequest,
-  RunpaneLoopPreviewResult,
-  RunpaneLoopRequest,
-  RunpaneLoopResult,
-  RunpaneLoopSetEnabledRequest,
 } from '../../../shared/types/runpaneOrchestration';
-import type { LoopManager } from '../services/loops/loopManager';
-import { previewLoopSchedule } from '../services/loops/loopSchedule';
-import { loopInputSchema } from '../../../shared/types/loop';
 import type {
   OrchestrationAssociationInput,
   OrchestrationSessionArchivedPanes,
@@ -312,6 +302,9 @@ import { agentConfig, agentLabel, agentTerminalCommand, configuredAgent, configu
 import { paneScratchUsage } from '../services/paneScratch';
 import { archiveRetentionDays } from '../services/archiveExpiry';
 import { activeTodoService } from '../services/todos/todosFeature';
+
+/** What `runpane loops` called before Loops became Session triggers; each now says where they went. */
+const LOOP_CHANNELS = ['runpane:loops:list', 'runpane:loops:save', 'runpane:loops:delete', 'runpane:loops:set-enabled', 'runpane:loops:run-now', 'runpane:loops:preview'] as const;
 
 const RUNPANE_CHANNELS = [
   'runpane:doctor',
@@ -373,12 +366,7 @@ const RUNPANE_CHANNELS = [
   'runpane:workspace:state',
   'runpane:workspace:wait',
   'runpane:agents:doctor',
-  'runpane:loops:list',
-  'runpane:loops:save',
-  'runpane:loops:delete',
-  'runpane:loops:set-enabled',
-  'runpane:loops:run-now',
-  'runpane:loops:preview',
+  ...LOOP_CHANNELS,
   ...RUNPANE_TODO_VERBS.map(verb => `runpane:todos:${verb}`),
   'runpane:secrets:list',
   'runpane:secrets:set',
@@ -584,9 +572,6 @@ function inboxAnswer(item: NotifyItem): RunpaneInboxAnswer {
 const lockListRequestSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
 });
-const loopRequestSchema = boundary.object({ loopId: boundary.nonEmptyString });
-const loopSetEnabledRequestSchema = boundary.object({ loopId: boundary.nonEmptyString, enabled: boundary.boolean });
-const loopPreviewRequestSchema = boundary.object({ cron: boundary.string });
 
 /** Panels where a submit in flight is an owed answer: it is written only while an agent, not Pane's shell, has the foreground. */
 const agentOnlySubmits = new Map<string, (() => boolean) | undefined>();
@@ -848,7 +833,7 @@ export function registerRunpaneHandlers(
     return withRunpaneAction(services, 'sessions:create', {}, async () => {
       const manager = requireOrchestrationSessionManager(services);
       const input = parseOrchestrationSessionCreateRequest(request);
-      // A loop's new Session asks for a terminal tab, the only kind a loop sends prompts to.
+      // A caller that can't show a chat asks for a terminal tab (D-203).
       const view = decodeOptionalBoundary(options, createSessionOptions)?.terminal === true
         ? await manager.create(input, undefined, { terminal: () => true })
         : await manager.create(input);
@@ -2761,44 +2746,13 @@ export function registerRunpaneHandlers(
     }));
   });
 
-  commandRegistry.register('runpane:loops:list', async (): Promise<RunpaneLoopListResult> => {
-    return withRunpaneAction(services, 'loops:list', {}, () => ({ ok: true, loops: requireLoopManager(services).list() }),
-      result => ({ resultCount: result.loops.length }));
-  });
-
-  commandRegistry.register('runpane:loops:save', async (request: PaneCommandValue): Promise<RunpaneLoopResult> => {
-    return withRunpaneAction(services, 'loops:save', {}, async () =>
-      ({ ok: true, loop: await requireLoopManager(services).save(decodeBoundary(request, loopInputSchema)) }));
-  });
-
-  commandRegistry.register('runpane:loops:delete', async (request: PaneCommandValue): Promise<RunpaneLoopDeleteResult> => {
-    return withRunpaneAction(services, 'loops:delete', {}, () => {
-      const { loopId }: RunpaneLoopRequest = decodeBoundary(request, loopRequestSchema);
-      requireLoopManager(services).delete(loopId);
-      return { ok: true, deleted: loopId };
-    });
-  });
-
-  commandRegistry.register('runpane:loops:set-enabled', async (request: PaneCommandValue): Promise<RunpaneLoopResult> => {
-    return withRunpaneAction(services, 'loops:set-enabled', {}, () => {
-      const { loopId, enabled }: RunpaneLoopSetEnabledRequest = decodeBoundary(request, loopSetEnabledRequestSchema);
-      return { ok: true, loop: requireLoopManager(services).setEnabled(loopId, enabled) };
-    });
-  });
-
-  commandRegistry.register('runpane:loops:run-now', async (request: PaneCommandValue): Promise<RunpaneLoopResult> => {
-    return withRunpaneAction(services, 'loops:run-now', {}, async () => {
-      const { loopId }: RunpaneLoopRequest = decodeBoundary(request, loopRequestSchema);
-      return { ok: true, loop: await requireLoopManager(services).runNow(loopId) };
-    });
-  });
-
-  commandRegistry.register('runpane:loops:preview', async (request: PaneCommandValue): Promise<RunpaneLoopPreviewResult> => {
-    return withRunpaneAction(services, 'loops:preview', {}, () => {
-      const { cron }: RunpaneLoopPreviewRequest = decodeBoundary(request, loopPreviewRequestSchema);
-      return previewLoopSchedule(cron, Date.now());
-    });
-  });
+  // Loops became Session triggers: an older runpane still asking for loops is told where they went.
+  for (const channel of LOOP_CHANNELS) {
+    commandRegistry.register(channel, async (): Promise<never> => withRunpaneAction(services, channel.replace('runpane:', ''), {}, () => {
+      throw new PaneError('ERR_LOOPS_REMOVED', 'Loops are now Session triggers; Pane moved each loop to a Session when it updated. Nothing was changed.',
+        'Add a repeating trigger with `runpane sessions add-trigger --session <id|name> --name <name> --cron "<expr>" --message <text>`; `runpane sessions get --session <id|name>` shows a Session\'s triggers.');
+    }));
+  }
 }
 
 /** The caller's own Session, when it is that Session's orchestrator watching (Auto-continue leaves to it what it hears). */
@@ -2823,13 +2777,6 @@ function readsWholePlace(filter: WorkspaceJournalFilter, sessionId: string): boo
 function autoContinuePlace(cursors: WorkspaceCursorStore, sessionId: string, epoch: string): { gen: number; unread: boolean } | undefined {
   const place = cursors.forSession(sessionId);
   return place?.epoch === epoch ? { gen: place.gen, unread: place.readBy === 'pane' || place.tell === 'watch' } : undefined;
-}
-
-function requireLoopManager(services: AppServices): LoopManager {
-  if (!services.loopManager) {
-    throw new PaneError('ERR_LOOPS_UNAVAILABLE', 'Loops are unavailable: this Pane has not started its loop scheduler. Nothing was changed.', 'Restart Pane, then run the command again.');
-  }
-  return services.loopManager;
 }
 
 function runpaneDaemonChannels(): readonly string[] {

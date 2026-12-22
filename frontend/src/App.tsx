@@ -104,8 +104,6 @@ import {
 import type { VersionInfo, VersionUpdateInfo } from './types/session';
 import type { AnalyticsIdentity, TerminalShortcut } from '../../shared/types/config';
 import type { ResumableSession } from '../../shared/types/panels';
-import { useLoopsRefresh } from './stores/loopsStore';
-import { LoopDrawer } from './components/loops/LoopDrawer';
 import { useFindHotkeys } from './components/find/findRouter';
 import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
@@ -227,7 +225,6 @@ function App() {
   useEffect(() => followHostAccess(), []);
   // An agent's click in a browser tab never takes the person's typing (pageFocusGuard).
   useEffect(() => installPageFocusGuard(), []);
-  useLoopsRefresh();
   const { showNotification } = useNotifications();
 
   // Subscribe to live statuses and reconcile the daemon baseline on attach/reconnect.
@@ -1159,7 +1156,6 @@ function App() {
         <Welcome isOpen={isWelcomeOpen} onClose={() => setIsWelcomeOpen(false)} />
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
-        <LoopDrawer />
         {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
         <SnoozeBox />
         <TriggerSheet />

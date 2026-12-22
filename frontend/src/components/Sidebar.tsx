@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { ProjectSessionList } from './ProjectSessionList';
 import { confirmPaneArchive } from './archiveConfirm';
 import { ArchiveButton } from './ArchiveButton';
-import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Repeat, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
+import { ArrowUpDown, BookOpen, ChevronDown, ChevronRight, Info, Key, Keyboard, LayoutGrid, FolderGit2, Home, Monitor, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pin, Power, Settings as SettingsIcon, Plus, RefreshCw, MessageSquare, Search, Inbox, Server, SquareTerminal } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { IconButton } from './ui/Button';
 import { PaneMarkButton } from './PaneMarkButton';
@@ -61,13 +61,11 @@ import { SessionGroupTiles } from './sessionGroups/SessionGroupTiles';
 import { useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { useSshHostsRefresh, useSshHostsStore } from '../stores/sshHostsStore';
-import { navigateToLoops, useLoopsStore } from '../stores/loopsStore';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
 import { TodosRailButton } from './todos/TodosNavRow';
 import { ProfilesRailButton } from './profiles/ProfilesNavRow';
 import { useTodosMachines, useTodosRefresh } from '../stores/todosStore';
-import { useAnyLoopRunning } from './loops/loopRunView';
 import { useRestartToUpdateStore } from '../stores/restartToUpdateStore';
 import { RestoreRegionButton } from './RestoreRegionButton';
 import { useRegionActions } from '../hooks/useRegionNavigation';
@@ -425,8 +423,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
   const setSidebarNavigationScope = useNavigationStore((state) => state.setSidebarNavigationScope);
   /** Agents waiting on the user, anywhere — surfaced on the Mission Control rail button. */
   const blockedAgentCount = useBlockedAgentCount();
-  const loops = useLoopsStore((state) => state.loops);
-  const loopRunning = useAnyLoopRunning(loops);
   const approvals = useApprovalsNav();
   useSessionNavigationHotkeys({ projects });
   useSshHostsRefresh();
@@ -770,26 +766,6 @@ export function Sidebar({ maximized = false, onAboutClick, onSettingsClick, onRe
                 </button>
               </Tooltip>
             )}
-
-            {/* Like SSH hosts, the rail lists Loops once there is one; the full sidebar always does. */}
-            {loops.length > 0 && <Tooltip content="Loops" side="right">
-              <button
-                type="button"
-                data-testid="compact-loops"
-                data-sidebar-destination
-                data-compact-rail-item
-                onClick={() => navigateToLoops()}
-                aria-label="Loops"
-                className={`${COMPACT_RAIL_BUTTON} ${activeView === 'loops' ? COMPACT_RAIL_ACTIVE : COMPACT_RAIL_IDLE}`}
-              >
-                <Repeat className="h-4 w-4" />
-                {loopRunning && (
-                  <span className="absolute right-0 top-0 flex h-3 w-3 items-center justify-center" aria-hidden="true">
-                    <span className="h-1.5 w-1.5 rounded-full bg-status-info" />
-                  </span>
-                )}
-              </button>
-            </Tooltip>}
 
             {/* Same order as the full sidebar: Autopilot, then Approvals right under it. */}
             <AutopilotRailButton buttonClass={COMPACT_RAIL_BUTTON} activeClass={COMPACT_RAIL_ACTIVE} idleClass={COMPACT_RAIL_IDLE} />

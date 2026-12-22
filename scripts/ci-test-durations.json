@@ -65,8 +65,6 @@
     "tests/launch-shortcuts.spec.ts": 9.1,
     "tests/leaderboard.spec.ts": 6.8,
     "tests/link-popover.spec.ts": 8.5,
-    "tests/loop-sessions.spec.ts": 29.6,
-    "tests/loops.spec.ts": 8.6,
     "tests/machine-health-cards.spec.ts": 2.7,
     "tests/machine-health-resources.spec.ts": 2.5,
     "tests/main-repo-push.spec.ts": 10.4,
