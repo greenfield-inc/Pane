@@ -28,6 +28,4 @@ export type PageEvent =
   | { t: 'zoom'; level: number }
   /** The typing box got or lost focus, so the phone's keyboard is up or going away. */
   | { t: 'typing'; on: boolean }
-  /** The Mac's focus went into a text field or out of one; the app answers with `keyboard`, which iOS lets raise the keyboard. */
-  | { t: 'focus'; text: boolean }
   | { t: 'sticky'; modifiers: Modifier[] };

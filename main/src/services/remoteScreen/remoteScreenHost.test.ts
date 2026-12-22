@@ -175,15 +175,6 @@ describe('RemoteScreenHost viewers', () => {
     expect(t.host.redeem(unused.ticket)).toBeNull();
   });
 
-  it('tells the phone when the Mac’s focus goes into a text field and out of it', async () => {
-    const t = setup();
-    const socket = t.attach();
-    await vi.advanceTimersByTimeAsync(0);
-    t.helpers[0].events.onLine({ t: 'focus', text: true });
-    t.helpers[0].events.onLine({ t: 'focus', text: false });
-    expect(socket.lines().filter(line => line.t === 'focus')).toEqual([{ t: 'focus', text: true }, { t: 'focus', text: false }]);
-  });
-
   it('passes on why the helper ended, such as the lid closing', async () => {
     const t = setup();
     const socket = t.attach();

@@ -6,9 +6,8 @@ picture while zoomed in and scrolls what is under it at the whole screen; hold t
 (select text, move a window); pinch zooms (never smaller than the whole screen); and a quick
 two-finger tap right-clicks. There is no pointer to steer (`screenGestures.ts`).
 
-The phone's own keyboard comes up by itself when the Mac's focus goes into a text field: the
-helper reads the focused element's Accessibility role four times a second and sends a `focus`
-line when it changes. The keyboard button beside the faint button brings it up or puts it away.
+The keyboard button beside the faint button brings the phone's own keyboard up or puts it away;
+it stays above the keyboard while it is up.
 Text goes to the Mac as typed characters, so the phone's keyboard switcher picks any installed
 keyboard, emoji and other languages included. A row above the keyboard has esc, tab, ⌘ ⌥ ⌃
 (each held for the next key, so ⌘ then a is ⌘A) and the arrows (`screenKeys.ts`). A paired

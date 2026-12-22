@@ -1,7 +1,7 @@
 // The computer's screen, inside the app's WebView (src/features/remoteScreen/ScreenPlayer.tsx).
 // It opens the screen's WebSocket itself, plays the pictures with WebCodecs, and turns touches and
 // a paired keyboard's keys into the computer's pointer and keys (shared/types/remoteScreen.ts). A hidden
-// typing box brings up the phone's keyboard, by itself when the Mac's focus is in a text field.
+// typing box brings up the phone's keyboard when the app asks for it.
 // The app drives it with `window.paneScreen(command)` and hears back through postMessage.
 import { createScreenGestures, type View } from '../src/features/remoteScreen/screenGestures';
 import { codeOf, press, typed, typesText, type Modifier } from '../src/features/remoteScreen/screenKeys';
@@ -189,7 +189,7 @@ function onPicture(data: ArrayBuffer): void {
 }
 
 function onLine(text: string): void {
-  let line: { t?: string; c?: number; s?: number; text?: boolean };
+  let line: { t?: string; c?: number; s?: number };
   try {
     line = JSON.parse(text) as typeof line;
   } catch {
@@ -200,12 +200,6 @@ function onLine(text: string): void {
     const rtt = now - line.c;
     pings = [...pings.filter(ping => now - ping.at < 30_000), { at: now, rtt, offset: line.s - (line.c + rtt / 2) }];
     offset = pings.reduce((best, ping) => (ping.rtt < best.rtt ? ping : best)).offset;
-    return;
-  }
-  // The Mac's focus went into a text field, or out of one: the keyboard follows, unless minimized. The app sends it
-  // back as `keyboard`: iOS raises the keyboard for a focus that comes from the app, not from a socket message.
-  if (line.t === 'focus') {
-    if (!mini) post({ t: 'focus', text: line.text === true });
     return;
   }
   post({ t: 'line', line });
