@@ -31,10 +31,12 @@ test('a stopped Session starts on a login another account has only when the pers
   try {
     await dismissDialogs(page);
     await page.evaluate(async () => {
+      // Its agent runs in a terminal tab, so the Session shows the signed-out card.
+      await window.electronAPI.config.update({ chatTabsEnabled: false });
       const added = await window.electronAPI.accounts!.add('claude', 'side');
-      const created = await window.electronAPI.orchestrationSessions.create({ name: 'Shop launch', agent: 'claude' });
-      if (!added.data || !created.data) throw new Error(added.error ?? created.error);
-      await window.electronAPI.orchestrationSessions.update({ sessionId: created.data.id }, { accounts: { claude: added.data.id } });
+      if (!added.data) throw new Error(added.error);
+      const created = await window.electronAPI.orchestrationSessions.create({ name: 'Shop launch', agent: 'claude', accounts: { claude: added.data.id } });
+      if (!created.data) throw new Error(created.error);
     });
     await page.getByTestId(/^orchestration-session-/).filter({ hasText: 'Shop launch' }).first().click();
     const card = page.getByTestId('account-signed-out');
@@ -56,6 +58,8 @@ test('a stopped Session starts on a login another account has only when the pers
     await card.getByRole('button', { name: 'Sign in…' }).click();
     await signInAsTheWrongPerson();
     await page.getByRole('button', { name: 'Try again' }).click();
+    // The one that closes fades out over the new one.
+    await expect(dialog).toHaveCount(1);
     await expect(dialog).toHaveAttribute('data-state', 'waiting');
     await staysStopped();
 
