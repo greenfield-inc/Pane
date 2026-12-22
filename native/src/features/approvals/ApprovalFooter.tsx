@@ -53,7 +53,7 @@ export function FooterButton({ title, detail, under, label, quiet = false, disab
           {busy ? <ActivityIndicator style={StyleSheet.absoluteFill} color={quiet ? colors.textMuted : colors.onAccent} /> : null}
         </Pressable>
       </Focusable>
-      {under === undefined ? null : <Text testID={`${testID}-line`} variant="footnote" tone="muted" maxScale={1.6} numberOfLines={1} style={styles.under}>{under || ' '}</Text>}
+      {under === undefined ? null : <Text testID={`${testID}-line`} variant="footnote" tone="muted" maxScale={1.6} numberOfLines={2} style={styles.under}>{under || ' '}</Text>}
     </View>
   );
 }

@@ -229,7 +229,7 @@ function PillButton({ title, under, hint, primary = false, quiet = false, disabl
           {busy ? <ActivityIndicator style={StyleSheet.absoluteFill} color={primary ? colors.onAccent : colors.textMuted} /> : null}
         </Pressable>
       </Focusable>
-      {under === undefined ? null : <Text variant="footnote" tone="muted" numberOfLines={1} style={styles.under}>{under || ' '}</Text>}
+      {under === undefined ? null : <Text variant="footnote" tone="muted" numberOfLines={2} style={styles.under}>{under || ' '}</Text>}
     </View>
   );
 }
