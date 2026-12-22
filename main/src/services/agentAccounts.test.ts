@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountId } from '../../../shared/types/agentAccounts';
+import type { AgentUsageProviderSnapshot } from '../../../shared/types/agentUsage';
 import type { ToolPanel } from '../../../shared/types/panels';
 import type { PtyHostSpawnOpts } from '../ptyHost/types';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
@@ -11,6 +12,7 @@ import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { panelManager as panelManagerMock } from '../test/setup';
 import type { AppConfig } from '../types/config';
 import { accountEnv, accountFolder, accountShellPrefix, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
+import { agentUsageService } from './agentUsageService';
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
 import { ConfigManager } from './configManager';
@@ -436,10 +438,54 @@ describe('what the vendors\' tools say', () => {
     expect(readCodexStatus(output, '/account')).toMatchObject(expected);
   });
 
-  it('reads the week from /usage, and gives no number for words it doesn\'t know', () => {
-    expect(readClaudeUsage('Current session: 12% used · resets 5pm\nCurrent week (all models): 38% used · resets Dec 29, 8am (UTC)\nCurrent week (Opus): 90% used')).toEqual({ leftPercent: 62, resets: 'Dec 29, 8am' });
-    expect(readClaudeUsage('Current week (all models)\n████ 96% used\nResets Dec 25, 9pm (UTC)')).toEqual({ leftPercent: 4, resets: 'Dec 25, 9pm' });
-    expect(readClaudeUsage('Total cost: $0.00\nTotal duration (API): 0s')).toBeUndefined();
-    expect(readClaudeUsage('Current week (all models): plenty')).toBeUndefined();
+  it('reads both limits from /usage, with when they reset', () => {
+    const now = Date.parse('2026-12-22T21:30:00Z');
+    // Claude Code 2.1's own words.
+    expect(readClaudeUsage('Current session: 65% used · 2h 10m of 5h · resets Dec 22 at 4:10pm (America/Los_Angeles)\nCurrent week (all models): 96% used · day 5 of 7 · resets Dec 24 at 9pm (America/Los_Angeles)\nCurrent week (Opus): 9% used · resets Dec 24 at 9pm (America/Los_Angeles)', now)).toEqual({
+      fiveHour: { leftPercent: 35, resets: 'Dec 22 at 4:10pm', resetsAt: '2026-12-23T00:10:00.000Z' },
+      week: { leftPercent: 4, resets: 'Dec 24 at 9pm', resetsAt: '2026-12-25T05:00:00.000Z' },
+    });
+    expect(readClaudeUsage('Current session: 12% used · resets 5am (UTC)\nCurrent week (all models)\n████ 96% used\nResets Jan 2, 9pm (UTC)', now)).toEqual({
+      fiveHour: { leftPercent: 88, resets: '5am', resetsAt: '2026-12-23T05:00:00.000Z' },
+      week: { leftPercent: 4, resets: 'Jan 2, 9pm', resetsAt: '2027-01-02T21:00:00.000Z' },
+    });
+  });
+
+  it('gives no number, or no time, for words it doesn\'t know', () => {
+    expect(readClaudeUsage('Total cost: $0.00\nTotal duration (API): 0s')).toEqual({});
+    expect(readClaudeUsage('Current week (all models): plenty')).toEqual({});
+    expect(readClaudeUsage('Current week (all models): 20% used · resets soon')).toEqual({ week: { leftPercent: 80, resets: 'soon' } });
+    expect(readClaudeUsage('Current week (all models): 20% used · resets 5pm (Nowhere/At_All)')).toEqual({ week: { leftPercent: 80, resets: '5pm' } });
+  });
+
+  it.skipIf(process.platform === 'win32')('reads Codex\'s own 5 hours and week, not one model\'s, and asks again only after five minutes', async () => {
+    const provider = { id: 'codex', name: 'Codex', status: 'available', plan: 'Plus', fetchedAt: '', limits: [
+      { id: 'codex:secondary', name: 'Weekly limit', remainingPercent: 41, windowDurationMinutes: 10_080, resetsAt: '2026-12-28T17:00:00.000Z' },
+      { id: 'codex_other:primary', name: 'Other 5-hour limit', remainingPercent: 99, windowDurationMinutes: 300, resetsAt: null },
+    ] } satisfies AgentUsageProviderSnapshot;
+    const ask = vi.spyOn(agentUsageService, 'getSnapshot').mockResolvedValue({ providers: [provider], fetchedAt: '' });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-codex-'));
+    try {
+      fs.writeFileSync(path.join(root, 'codex'), CODEX, { mode: 0o700 });
+      fs.mkdirSync(path.join(root, '.codex'));
+      fs.writeFileSync(path.join(root, '.codex', 'signed-in'), '');
+      fs.writeFileSync(path.join(root, '.bash_profile'), `export PATH="${root}:$PATH"\n`);
+      for (const [name, value] of Object.entries({ HOME: root, PANE_DIR: root, SHELL: '/bin/bash', CODEX_HOME: undefined })) vi.stubEnv(name, value);
+      const configManager = new ConfigManager();
+      vi.spyOn(configManager, 'getPreferredShell').mockReturnValue('auto');
+      setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => configManager, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
+      forgetAccountStatus('codex/main');
+      const status = await readAccountStatus('codex/main');
+      expect(status).toMatchObject({ state: 'signed-in', plan: 'Plus', week: { leftPercent: 41, resetsAt: '2026-12-28T17:00:00.000Z' }, limitsAt: expect.any(String) });
+      expect(status).not.toHaveProperty('fiveHour');
+      expect(await readAccountStatus('codex/main')).toEqual(status);
+      expect(ask).toHaveBeenCalledTimes(1);
+    } finally {
+      forgetAccountStatus('codex/main');
+      resetPaneRuntimeForTests();
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

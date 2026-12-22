@@ -100,6 +100,9 @@ export const MACHINE_READ_CHANNELS = [
   'resource-monitor:machine-relief',
   'resource-monitor:machine-cleanup-history',
   'resource-monitor:machine-apps',
+  // The owner's Claude and ChatGPT accounts there, and what is left of each, for New Session. It refuses a teammate.
+  'accounts:list',
+  'accounts:status',
   // Usage & Limits: one machine's usage report, accounts and provider limits.
   'usage:get-report',
 ] as const;

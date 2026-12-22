@@ -1957,6 +1957,12 @@ describe('OrchestrationSessionManager', () => {
     expect((await fixture.manager.get(selector)).isPinned).toBe(true);
   });
 
+  it('keeps the accounts a Session was created with, for its first agent and every later one', async () => {
+    const fixture = createFixture();
+    const created = await fixture.manager.create({ name: 'On work', agent: 'claude', accounts: { claude: 'claude/work' } });
+    expect((await fixture.manager.get({ sessionId: created.session.id })).accounts).toEqual({ claude: 'claude/work' });
+  });
+
   it('reopens WSL Sessions with Linux paths, native commands, and durable distro choice', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
     vi.spyOn(wslUtils, 'validateWSLAvailable').mockResolvedValue(null);
