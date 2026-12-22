@@ -40,7 +40,7 @@ export function replyLine(item: NotifyItem): ReplyLine | null {
 }
 
 /** The approval's chip: where it stands at a glance (list rows, the pager, inline cards). */
-export type CardChip = { tone: 'info' | 'warning' | 'muted' | 'success'; text: string } | null;
+export type CardChip = { tone: 'info' | 'warning' | 'muted' | 'success'; text: string; /** No one is working on it: no ring. */ ended?: true } | null;
 
 export function cardChip(item: NotifyItem): CardChip {
   if (item.state === 'answered') return { tone: 'success', text: 'Answered' };
@@ -48,7 +48,7 @@ export function cardChip(item: NotifyItem): CardChip {
   if (item.readyAgain !== undefined) return { tone: 'info', text: item.talk?.length ? `${wordsReader(item)} replied` : 'Updated · ready again' };
   if (isSubmission(item)) return { tone: 'muted', text: `Waiting on ${wordsReader(item)}` };
   // Read and left: the card came back without a reply.
-  if (unansweredWords(item).at(-1)?.ended) return { tone: 'warning', text: talkLine(item)?.text.replace(/\.$/u, '') ?? '' };
+  if (unansweredWords(item).at(-1)?.ended) return { tone: 'warning', ended: true, text: talkLine(item)?.text.replace(/\.$/u, '') ?? '' };
   // The reader by name, for every kind of reader (P7).
   if (item.reply?.state === 'question') return { tone: 'warning', text: `${sentenceStart(replyReader(item))} is getting more context` };
   if (item.reply?.state === 'reading') return { tone: 'muted', text: `${sentenceStart(replyReader(item))} is reading your reply` };

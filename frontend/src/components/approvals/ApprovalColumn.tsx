@@ -317,7 +317,7 @@ function RepliedElsewhere({ item, onOpen }: { item: NotifyItem; onOpen: () => vo
 
 function Chip({ chip, testId }: { chip: NonNullable<CardChip>; testId?: string }) {
   const tone = chip.tone === 'info' ? 'bg-status-info/10 text-status-info-on-tint' : chip.tone === 'warning' ? 'bg-status-warning/10 text-status-warning-on-tint' : chip.tone === 'success' ? 'bg-status-success/10 text-status-success-on-tint' : 'bg-surface-tertiary text-text-secondary';
-  const Icon = chip.tone === 'info' ? Sparkles : chip.tone === 'warning' ? Loader2 : chip.tone === 'success' ? Check : Loader2;
+  const Icon = chip.ended ? CircleAlert : chip.tone === 'info' ? Sparkles : chip.tone === 'success' ? Check : Loader2;
   return (
     <span className={cn('inline-flex h-[22px] min-w-0 max-w-full shrink-0 items-center gap-1 rounded-full px-2 text-[12px] font-medium', tone)} data-testid={testId ?? 'approval-chip'} data-tone={chip.tone} title={chip.text}>
       <span className="flex h-3 w-3 shrink-0 items-center justify-center" aria-hidden="true"><Icon className="h-3 w-3" /></span>
