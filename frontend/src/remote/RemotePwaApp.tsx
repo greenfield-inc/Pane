@@ -1412,6 +1412,7 @@ export function RemotePwaApp() {
             onCreateChat={affordances.chatTabsEnabled && adapter ? agent => void createChat({ agent }) : undefined}
             chatAgents={chatAgents}
             onCreateProfileChat={affordances.chatTabsEnabled && adapter ? () => setProfileDialogOpen(true) : undefined}
+            permissionMode={selectedSession?.permissionMode}
           />
 
           {profileDialogOpen && (
