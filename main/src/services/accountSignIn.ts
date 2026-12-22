@@ -66,13 +66,14 @@ export class AccountSignIns {
     prepareAccountFolder(run.id);
     forgetAccountStatus(run.id);
     run.view.earlier = earlierLogin(run.id);
-    // Codex's own sign-in for a browser on another computer; Claude Code prints a page that ends in a code either way.
-    const line = ACCOUNT_VENDOR_INFO[vendor].signIn + (elsewhere && vendor === 'codex' ? ' --device-auth' : '');
-    const shell = ShellDetector.getTabCommand(line, getRuntimeConfigManager().getPreferredShell());
-    const env: Record<string, string> = { ...interactiveTerminalEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', ...accountEnv(run.id), PATH: getShellPath() };
-    // Claude Code opens its page with this, so no page opens on a computer nobody is at.
-    if (elsewhere) env.BROWSER = 'true';
-    if (process.platform === 'win32') Object.assign(env, LOOKUP_GUARD);
+    const { signIn, signInElsewhere } = ACCOUNT_VENDOR_INFO[vendor];
+    const shell = ShellDetector.getTabCommand(elsewhere ? signInElsewhere : signIn, getRuntimeConfigManager().getPreferredShell());
+    const env = {
+      ...interactiveTerminalEnv(), TERM: 'xterm-256color', COLORTERM: 'truecolor', ...accountEnv(run.id), PATH: getShellPath(),
+      // Claude Code opens its page with this, so no page opens on a computer nobody is at.
+      ...(elsewhere && { BROWSER: 'true' }),
+      ...(process.platform === 'win32' && LOOKUP_GUARD),
+    };
     const terminal = pty.spawn(shell.shell, shell.args, { name: 'xterm-256color', ...SIGN_IN_TERMINAL, cwd: os.homedir(), env });
     run.terminal = terminal;
     terminal.onData(data => {

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AccountSignIn, AgentAccount, AgentAccountStatus } from '../shared/types/agentAccounts';
-import { normalizeRemoteDaemonConfig } from '../shared/types/remoteDaemon';
+import { normalizeRemoteDaemonConfig, type RemoteDaemonConfig } from '../shared/types/remoteDaemon';
 import { gotoApp } from './electronApiMock';
 import { dismissStartupDialogs, installSessionsFixture, sessionFixture } from './orchestrationSessionsFixture';
 
@@ -20,10 +20,11 @@ declare global {
   interface Window {
     /** The mock's running sign-in: a test sets what the tool does next and reads what reached it. */
     signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; changed: () => void };
+    letItStart?: () => void;
   }
 }
 
-async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}, config: object = {}) {
+async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}, config: { remoteDaemon?: RemoteDaemonConfig } = {}) {
   await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme, ...config } });
   await page.addInitScript(({ list, statuses }) => {
     let current = list;
@@ -61,10 +62,11 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
       stopSignIn: (run: string) => { mock.stopped.push(run); return answer({}); },
       forTab: () => answer({ id: 'claude/side' }),
     }, openExternal: (url: string) => { mock.opened.push(url); return answer(true); } });
-    const events = window.electronAPI.events;
-    window.electronAPI.events = new Proxy(events, { get: (target, name) => name === 'onAccountsChanged'
+    const { events } = window.electronAPI;
+    // The mock answers every event name itself, so a plain assignment to it would never be read.
+    window.electronAPI.events = new Proxy(events, { get: (_target, name: keyof typeof events) => name === 'onAccountsChanged'
       ? (callback: () => void) => { listeners.add(callback); return () => listeners.delete(callback); }
-      : Reflect.get(target, name) });
+      : events[name] });
   }, { list: accounts, statuses: STATUSES });
   await gotoApp(page);
   await dismissStartupDialogs(page);
@@ -215,7 +217,7 @@ test('on a linked computer the prompt is open from the start, and the page opens
 test('a Session whose account is signed out says so, signs in over it and starts by itself', async ({ page }) => {
   await page.addInitScript(() => {
     let signedIn = false;
-    Object.defineProperty(window, 'letItStart', { value: () => { signedIn = true; } });
+    window.letItStart = () => { signedIn = true; };
     document.addEventListener('DOMContentLoaded', () => {
       const invoke = window.electronAPI.invoke;
       window.electronAPI.invoke = (channel, ...args) => channel === 'panels:initialize' && !signedIn
@@ -232,7 +234,7 @@ test('a Session whose account is signed out says so, signs in over it and starts
   await page.keyboard.press('Escape');
   await card.getByRole('button', { name: 'Sign in…' }).click();
   await expect(page.getByRole('dialog', { name: 'Sign in to Claude Code: side project' })).toBeVisible();
-  await page.evaluate(() => { Reflect.get(window, 'letItStart')(); window.signInMock.changed(); });
+  await page.evaluate(() => { window.letItStart?.(); window.signInMock.changed(); });
   await expect(card).toHaveCount(0);
   await expect(page.locator('.xterm-screen').first()).toBeAttached();
 });

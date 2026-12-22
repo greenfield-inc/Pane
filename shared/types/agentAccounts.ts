@@ -7,10 +7,11 @@ import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
 export const ACCOUNT_VENDORS = ['claude', 'codex'] as const;
 export type AccountVendor = typeof ACCOUNT_VENDORS[number];
 
+/** `signInElsewhere` signs in from a browser on another computer: its code is typed into the tool (`codeGoesInTool`), or into the page. */
 export const ACCOUNT_VENDOR_INFO = {
-  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login', company: 'Anthropic', site: 'claude.ai' },
-  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login', company: 'OpenAI', site: 'chatgpt.com' },
-} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string; company: string; site: string }>;
+  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login', signInElsewhere: 'claude auth login', codeGoesInTool: true, company: 'Anthropic', site: 'claude.ai' },
+  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login', signInElsewhere: 'codex login --device-auth', codeGoesInTool: false, company: 'OpenAI', site: 'chatgpt.com' },
+} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string; signInElsewhere: string; codeGoesInTool: boolean; company: string; site: string }>;
 
 /** `<vendor>/<slug>`: which account, and its folder under `<Pane's folder>/accounts`. */
 export type AccountId = `${AccountVendor}/${string}`;

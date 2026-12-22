@@ -33,7 +33,7 @@ export function AccountSignInDialog() {
 }
 
 /** Runs the sign-in while the dialog is open, asking how it is going. `output` is everything the tool printed. */
-function useSignIn(id: AccountId, elsewhere: boolean): { view: AccountSignIn | null; failure: string | null } {
+function useSignIn(id: AccountId, elsewhere: boolean) {
   const [view, setView] = useState<AccountSignIn | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
@@ -75,7 +75,7 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
   const here = useThisComputer();
   const computer = linked ?? here;
   const vendor = accountVendor(id);
-  const { tool, company, site } = ACCOUNT_VENDOR_INFO[vendor];
+  const { label: service, tool, company, site, codeGoesInTool } = ACCOUNT_VENDOR_INFO[vendor];
   const label = accountLabel(accounts, vendor, id);
   const { view, failure } = useSignIn(id, linked !== null);
   const [opened, setOpened] = useState(false);
@@ -94,22 +94,22 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
   };
   const open = (url: string) => void reportActionFailure('Could not open the page', window.electronAPI?.openExternal(url));
   // The page Claude Code opens comes back by itself; the one it prints ends in a code for its prompt.
-  const usePrintedLink = () => { if (vendor === 'claude') setOpened(true); };
+  const unfoldForCode = () => { if (codeGoesInTool) setOpened(true); };
   const copyLink = async () => {
     await copyTerminalText(view?.link ?? '');
     setCopied(true);
   };
 
   const strong = (text: string) => <strong className="font-semibold text-text-primary">{text}</strong>;
-  const notice = ((): { tone: 'info' | 'success' | 'warning' | 'error'; icon: ReactNode; title: string; text: ReactNode } => {
+  const notice = ((): Notice => {
     const spinner = <Loader2 className="h-4 w-4 animate-spin" />;
     switch (state) {
       case 'starting': return { tone: 'info', icon: spinner, title: `Starting ${tool}'s sign-in…`, text: linked ? 'Its link shows here in a moment.' : 'Your browser opens in a moment.' };
       case 'checking': return { tone: 'info', icon: spinner, title: `Checking with ${tool}…`, text: 'This takes a few seconds.' };
       case 'waiting':
-        if (linked) return { tone: 'info', icon: <Monitor className="h-4 w-4" />, title: `${tool} runs on ${linked}, your browser is here`, text: vendor === 'claude'
-          ? `Your browser can't come back to ${linked} by itself. Sign in, then paste the code ${site} shows into Claude Code below.`
-          : 'Open the page, sign in to ChatGPT, and type the code Codex shows below.' };
+        if (linked) return { tone: 'info', icon: <Monitor className="h-4 w-4" />, title: `${tool} runs on ${linked}, your browser is here`, text: codeGoesInTool
+          ? `Your browser can't come back to ${linked} by itself. Sign in, then paste the code ${site} shows into ${tool} below.`
+          : `Open the page, sign in to ${service}, and type the code ${tool} shows below.` };
         if (view?.earlier && !workedBefore) return { tone: 'warning', icon: spinner, title: `${tool}'s login for ${label} has ended`, text: <>Sign in {view.earlier.email && <>with {strong(view.earlier.email)} </>}again in your browser. Same folder: its settings and conversations stay.</> };
         return { tone: 'info', icon: spinner, title: 'Waiting for your browser…', text: `Finish on ${site}. This changes by itself when ${tool} says you're signed in.` };
       case 'done': return { tone: 'success', icon: <CheckCircle2 className="h-4 w-4" />, title: `Signed in: ${label}`, text: <>{email && strong(email)}{email && view?.status?.plan && ' · '}{view?.status?.plan && `${view.status.plan} plan`}{(email || view?.status?.plan) && '. '}Agents on {computer} can use it now.</> };
@@ -136,9 +136,9 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
           </div>
           {state === 'waiting' && view?.link && (
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="secondary" size="sm" onClick={() => { open(view.link!); usePrintedLink(); }}><ArrowUpRight className="mr-1.5 h-3.5 w-3.5" />{linked ? 'Open sign-in in this browser' : 'Open browser again'}</Button>
-              <Button type="button" variant="secondary" size="sm" onClick={() => { void orShowFailure('Could not copy the link', copyLink()); usePrintedLink(); }}><Copy className="mr-1.5 h-3.5 w-3.5" />{copied ? 'Copied' : 'Copy sign-in link'}</Button>
-              {!terminalShown && <Button type="button" variant="ghost" size="sm" className="-ml-3" onClick={() => setOpened(true)}><SquareTerminal className="mr-1.5 h-3.5 w-3.5" />{vendor === 'claude' ? 'Paste a code instead' : 'Show what Codex says'}</Button>}
+              <Button type="button" variant="secondary" size="sm" onClick={() => { open(view.link!); unfoldForCode(); }}><ArrowUpRight className="mr-1.5 h-3.5 w-3.5" />{linked ? 'Open sign-in in this browser' : 'Open browser again'}</Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => { void orShowFailure('Could not copy the link', copyLink()); unfoldForCode(); }}><Copy className="mr-1.5 h-3.5 w-3.5" />{copied ? 'Copied' : 'Copy sign-in link'}</Button>
+              {!terminalShown && <Button type="button" variant="ghost" size="sm" className="-ml-3" onClick={() => setOpened(true)}><SquareTerminal className="mr-1.5 h-3.5 w-3.5" />{codeGoesInTool ? 'Paste a code instead' : `Show what ${tool} says`}</Button>}
             </div>
           )}
           {state === 'same-login' && <Button type="button" variant="secondary" size="sm" onClick={() => open(`https://${site}`)}><ArrowUpRight className="mr-1.5 h-3.5 w-3.5" />Open {site} to sign out</Button>}
@@ -148,7 +148,7 @@ function SignIn({ id, onAgain }: { id: AccountId; onAgain: () => void }) {
               <SignInTerminal run={view.run} output={view.output} live={running} label={`${tool}'s own sign-in`} />
             </div>
           )}
-          {terminalShown && running && vendor === 'claude' && <p className="text-xs leading-relaxed text-text-tertiary">If {site} shows a code, paste it into Claude Code above. Pane has no box of its own for it.</p>}
+          {terminalShown && running && codeGoesInTool && <p className="text-xs leading-relaxed text-text-tertiary">If {site} shows a code, paste it into {tool} above. Pane has no box of its own for it.</p>}
           <p className="text-xs leading-relaxed text-text-tertiary">{tool} signs in by itself, on {company}'s own page in your browser, and keeps the login in its own folder on {computer}. Pane never keeps it.</p>
         </div>
       </ModalBody>
@@ -173,6 +173,13 @@ const TONES = {
   warning: { box: 'border-status-warning/30 bg-status-warning/10', icon: 'text-status-warning' },
   error: { box: 'border-status-error/30 bg-status-error/10', icon: 'text-status-error' },
 } as const;
+
+interface Notice {
+  tone: keyof typeof TONES;
+  icon: ReactNode;
+  title: string;
+  text: ReactNode;
+}
 
 /** The tool's own prompt. Keys and pastes go straight to it; nothing here reads them. */
 function SignInTerminal({ run, output, live, label }: { run: string; output: string; live: boolean; label: string }) {
