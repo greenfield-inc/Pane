@@ -278,6 +278,8 @@ export interface TerminalPanelState {
   agentSessionId?: string;           // Agent-generated session ID for resuming conversations
   /** Latest `runpane report` from this panel's agent. */
   agentReport?: TerminalAgentReport;
+  /** When the first message after a done report was sent to this panel's agent. */
+  askedAt?: string;
   /**
    * The conversation the tab's Claude last reported from its SessionStart hook (`runpane panels conversation`,
    * D-269), and the launch it reported from. Pane is sure of it only while that launch is the one running.

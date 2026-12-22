@@ -117,6 +117,7 @@ describe('a worker at its usage limit', () => {
 
   it.each<[string, Agent, string]>([
     ['Claude says it in a reply', 'claude', claudeScreen('⏺ The banner reads "You\'ve hit your weekly limit · resets 9pm".', '  You\'ve hit your weekly limit · resets 9pm')],
+    ['Claude repeats it, mark and all, and goes on', 'claude', claudeScreen('⏺ The banner says:', CLAUDE_NOTICE, '  It resets at 9pm.')],
     ['Claude printed it from a file', 'claude', claudeScreen('⏺ Bash(cat limits.txt)', '  ⎿  You\'ve hit your weekly limit · resets 9pm', '', '⏺ That file holds the notice.')],
     ['Claude stopped after printing it', 'claude', claudeScreen('⏺ Bash(cat limits.txt &&', '      echo)', '  ⎿  You\'ve hit your weekly limit · resets 9pm')],
     ['Claude printed the menu from a file', 'claude', claudeScreen('⏺ Bash(cat menu.txt)', '  ⎿  What do you want to do?', '     ❯ 1. Stop and wait for limit to reset', '     Enter to confirm · Esc to cancel', '', '⏺ That is the menu.')],
@@ -170,6 +171,10 @@ describe('a terminal worker\'s other states', () => {
   it('is done after a done report, then busy and idle again once it is given more to do', () => {
     const done = report('done', 5);
     const first = [busy(1), ready(6)];
+    // Sent more before Pane saw that turn end, or before a restart emptied the journal.
+    expect(status(idle, { report: done, askedAt: at(6), journal: [busy(1), ready(9)] }).state).toBe('idle');
+    expect(status(undefined, { report: done, askedAt: at(6) }).state).toBe('exited');
+    expect(status(idle, { report: done, askedAt: at(4) }).state).toBe('done');
     expect(status(idle, { report: done, journal: first })).toEqual({ state: 'done', since: at(6) });
     // Typing in the tab, and the restart of Pane, are not a new turn.
     expect(status(idle, { report: done, journal: [...first, busy(7), ready(8, false), entry(9, 'agent.busy', { to: 'working' }), ready(10)] }).state).toBe('done');

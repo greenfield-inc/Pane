@@ -99,6 +99,8 @@ export interface TerminalWorkerEvidence {
   };
   paused: boolean;
   report?: TerminalAgentReport;
+  /** When it was first sent a message after a done report. */
+  askedAt?: string;
   /** The Pane's watch journal entries, oldest first. */
   journal: readonly RunpaneWorkspaceEntry[];
 }
@@ -106,7 +108,9 @@ export interface TerminalWorkerEvidence {
 export function terminalWorkerStatus(panelId: string, evidence: TerminalWorkerEvidence): WorkerStatus {
   const own = evidence.journal.filter(entry => entry.panelId === panelId && !entry.baseline && !entry.replay);
   const live = terminalState(evidence);
-  return withReport(live, evidence.report, turnSince(own, evidence.report?.reportedAt), changedAt(own, live.state));
+  const { report, askedAt = '' } = evidence;
+  const newTurn = report !== undefined && (askedAt > report.reportedAt || turnSince(own, report.reportedAt));
+  return withReport(live, report, newTurn, changedAt(own, live.state));
 }
 
 function terminalState({ terminal, paused }: TerminalWorkerEvidence): WorkerStatus {
@@ -171,8 +175,7 @@ function withReport(live: WorkerStatus, report: TerminalAgentReport | undefined,
  * Whether the agent worked a turn begun after `at`: it went from idle to working and showed it. A
  * busy with no state before it is the agent starting up, and one with no visible work is only output.
  */
-function turnSince(entries: readonly RunpaneWorkspaceEntry[], at: string | undefined): boolean {
-  if (!at) return false;
+function turnSince(entries: readonly RunpaneWorkspaceEntry[], at: string): boolean {
   let begun = false;
   for (const entry of entries) {
     if (entry.kind === 'agent.busy' && entry.from === 'idle') begun = entry.at > at;

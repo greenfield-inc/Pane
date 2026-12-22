@@ -327,8 +327,8 @@ export function detectAgentFromScreen(text: string | undefined): CliAgentType | 
 const CLAUDE_LIMIT_MENU = /^\s*(?:❯\s*)?\d+\.\s+Stop and wait for limit to reset\s*$/u;
 const CLAUDE_LIMIT_NOTICE = /^\s*⎿\s+(You['’]ve hit your (?:[\w-]+ )*limit\b.*)$/u;
 const CODEX_LIMIT_NOTICE = /^■\s+(You['’]ve hit your usage limit\b.*)$/u;
-/** Anything the agent or the person said after the notice: the notice is history then. */
-const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ \S)/u;
+/** Anything the agent or the person said after the notice: the notice is history then. A reply's lines are indented by two, a notice's own by five. */
+const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ \S| {2}[^\s⎿])/u;
 const CODEX_LATER = /^• /u;
 
 /** The vendor's own usage-limit notice when it is the last thing on the screen; undefined otherwise. */

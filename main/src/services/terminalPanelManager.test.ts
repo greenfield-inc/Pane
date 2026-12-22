@@ -302,6 +302,38 @@ describe('TerminalPanelManager keyboard input', () => {
     disposeFlowControlRecord(terminal.flowControl);
   });
 
+  it('notes a message sent to an agent that reported done, once, and not an Enter that sends nothing', async () => {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal({ agentType: 'claude', screenEmulator: inProcessEmulatorHost().createEmulator(40, 8) });
+    testAccess<SnapshotAccess>(manager).terminals.set(terminal.panelId, terminal);
+    const customState = { isCliReady: true, agentReport: { state: 'done', reportedAt: '2026-12-21T10:00:00.000Z' }, askedAt: undefined };
+    const panel = partialMock<ToolPanel>({ id: terminal.panelId, state: { isActive: true, customState } });
+    vi.mocked(panelManager.getPanel).mockReturnValue(panel);
+    vi.mocked(panelManager.updatePanel).mockReset().mockResolvedValue(undefined);
+    const show = async (...lines: string[]) => {
+      terminal.screenEmulator!.write(`\x1b[H\x1b[2J${lines.join('\r\n')}`);
+      await terminal.screenEmulator!.refresh();
+    };
+    const rule = '─'.repeat(40);
+    try {
+      await show(' Do you want to proceed?', ' ❯ 1. Yes', '   2. No');
+      manager.writeToTerminal(terminal.panelId, '\r');
+      await show('⏺ Done.', '', rule, '❯ ', rule, '  ? for shortcuts');
+      manager.writeToTerminal(terminal.panelId, '\r');
+      expect(panelManager.updatePanel).not.toHaveBeenCalled();
+      // Enter can come before the screen shows what was typed.
+      manager.writeToTerminal(terminal.panelId, 'go on');
+      manager.writeToTerminal(terminal.panelId, '\r');
+      manager.writeToTerminal(terminal.panelId, 'and this\r');
+      expect(panelManager.updatePanel).toHaveBeenCalledOnce();
+      expect(panel.state.customState).toMatchObject({ askedAt: expect.any(String) });
+    } finally {
+      vi.mocked(panelManager.getPanel).mockReset();
+      vi.mocked(panelManager.updatePanel).mockReset();
+      disposeFlowControlRecord(terminal.flowControl);
+    }
+  });
+
   it('keeps what the person types while Pane pastes and presses Enter, and delivers it after', async () => {
     const manager = new TerminalPanelManager();
     const terminal = createTerminal();

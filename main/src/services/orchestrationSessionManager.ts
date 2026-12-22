@@ -2980,7 +2980,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     // SAFETY: terminal panels persist TerminalPanelState as their custom state.
     const state = (panel.state.customState ?? {}) as TerminalPanelState;
     if (!state.isCliPanel && !isAgentFarmLaunchCommand(state.initialCommand)) return undefined;
-    return terminalWorkerStatus(panel.id, { terminal: await terminalPanelManager.workerEvidence(panel.id), paused: pausedMarkOf(panel) !== undefined, report, journal });
+    return terminalWorkerStatus(panel.id, { terminal: await terminalPanelManager.workerEvidence(panel.id), paused: pausedMarkOf(panel) !== undefined, report, askedAt: state.askedAt, journal });
   }
 
   private async readPaneOverview(association: OrchestrationAssociation, withWorkers = false): Promise<OrchestrationPaneOverview> {
