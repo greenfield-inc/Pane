@@ -18,7 +18,8 @@ class FakeHost implements SessionEventsHost {
   resumes = 0;
   gate: Promise<void> | undefined;
   getsEvents = () => this.on;
-  sessionOf = (panelId: string) => panelId === this.tab ? SHOP : undefined;
+  askedForEvents = () => true;
+  sessionOf = (panelId: string) => this.on && panelId === this.tab ? SHOP : undefined;
   orchestratorPanel = () => this.tab;
   orchestrator = (): AgentMessageParty => ({ panelId: this.tab, paneId: 'chat', sessionId: SHOP, name: 'the "Shop" Session orchestrator', orchestrator: true });
   isPaused = () => this.paused;
@@ -95,7 +96,7 @@ describe('SessionEvents', () => {
     expect(host.typed.map(({ text }) => text).join('\n').match(/^\[M-\d+\]/gmu)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(number => `[M-${number}]`));
   });
 
-  it('never types over the person, into a paused tab, or with the switch off', async () => {
+  it('never types over the person or into a paused tab', async () => {
     report('search', 'done');
     host.shows = 'other';
     await later();
@@ -103,17 +104,31 @@ describe('SessionEvents', () => {
     host.paused = true;
     host.down = true;
     await later();
-    host.paused = false;
-    host.down = false;
-    host.on = false;
-    await later();
-    report('cart', 'done');
     expect(host.typed).toEqual([]);
     expect(host.resumes).toBe(0);
-    host.on = true;
+    host.paused = false;
+    host.down = false;
     await later();
     expect(host.typed).toHaveLength(1);
-    expect(host.typed[0].text).toContain('1 event.');
+  });
+
+  it('with the switch off, types what was already recorded under the same rules, and records nothing new', async () => {
+    events.recordCardLine('boss', 'card-1:1:', 'answer: Q-3 → Release it (by you)');
+    const boss = host.orchestrator();
+    store.create({ kind: 'reply', sender: worker('cart'), receiver: boss, body: 'Agent messages types this one.', state: 'queued', now: clock });
+    host.on = false;
+    report('cart', 'done');
+    expect(events.recordCardLine('boss', 'card-2:1:', 'answer: Q-4 → Yes (by you)')).toBe(false);
+    host.shows = 'other';
+    await later();
+    host.shows = 'empty';
+    host.paused = true;
+    await later();
+    expect(host.typed).toEqual([]);
+    host.paused = false;
+    await later();
+    await later();
+    expect(host.typed.map(({ text }) => text)).toEqual(['[From Pane] 1 event. Act on each once, by its id.\n[M-1] answer: Q-3 → Release it (by you)']);
   });
 
   it('counts an event as read by next only once it is confirmed', async () => {
@@ -213,10 +228,13 @@ describe('SessionEvents', () => {
     expect(host.resumes).toBe(4);
   });
 
-  it('drops an answer a waiting command took, not what followed it', async () => {
-    events.recordCardLine('boss', 'card-1', 'answer: Q-1 → "Yes"');
-    events.recordCardLine('boss', 'card-1', 'correction: Q-1 → "No"');
-    events.dropAnswer('card-1');
-    expect(await texts()).toEqual(['correction: Q-1 → "No"']);
+  it('drops an answer or a typed reply a waiting command took, not what followed it or another version\'s', async () => {
+    events.recordCardLine('boss', 'card-1:1:r1', 'reply: Q-1 → "why?"');
+    events.recordCardLine('boss', 'card-1:2:', 'answer: Q-1 → "Yes"');
+    events.recordCardLine('boss', 'card-1:2:', 'correction: Q-1 → "No"');
+    events.recordCardLine('boss', 'card-2:1:r2', 'reply: Q-2 → "merge it"');
+    events.dropAnswer('card-1:2:');
+    events.dropAnswer('card-2:1:');
+    expect(await texts()).toEqual(['reply: Q-1 → "why?"', 'correction: Q-1 → "No"']);
   });
 });

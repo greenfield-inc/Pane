@@ -23,6 +23,7 @@ export function createSessionEventsHost(services: AppServices, commandRegistry: 
   const tabs = createAgentMessageHost(services, commandRegistry);
   return {
     getsEvents: sessionId => sessionGetsEvents(services, sessionId),
+    askedForEvents: sessionId => manager.eventSessions().some(session => session.id === sessionId),
     sessionOf: panelId => manager.eventSessions().find(session => session.orchestratorPanelId === panelId && sessionGetsEvents(services, session.id))?.id,
     orchestratorPanel: tabs.orchestratorPanel,
     orchestrator(sessionId) {

@@ -143,6 +143,11 @@ interface TabMessage {
   closed?: { ref: string; tail: string };
 }
 
+/** One version of a card: the same words on a later version are another answer. */
+function versionKey(item: NotifyItem): string {
+  return `${item.id}:${item.version ?? 1}:`;
+}
+
 /** A card a move held that was answered before the move took it: it stays on this machine (T-44). */
 export interface MoveStayed {
   id: string;
@@ -228,12 +233,13 @@ export interface NotifyQueueEnvironment {
    * Types into a tab when an agent is at its prompt. `busy`: try again later. `gone`: the tab is no
    * more. `unsupported`: Pane can't see what runs in that terminal (Windows, WSL, the PTY host).
    * `outdated`: the tab is on another machine whose Pane is too old to type into it.
+   * `cardKey` names the card's version (`versionKey`) and, for a reply's line, that reply.
    */
-  typeIntoTab?: (panelId: string, text: string, paneId?: string, itemId?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
+  typeIntoTab?: (panelId: string, text: string, paneId?: string, cardKey?: string) => Promise<'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated'>;
   /** Whether this is the tab of an orchestrator that gets events: typeIntoTab puts the line in its Session's events. */
   takesEvents?: (panelId: string) => boolean;
   /** A call took the card's answer, so an event with it is no longer needed. */
-  answerCollected?: (itemId: string) => void;
+  answerCollected?: (versionKey: string) => void;
   /** Whether the asking tab is being closed, or its Pane is archived: its agent is ending, so an open call's answer would be lost. */
   askerClosing?: (item: NotifyItem) => boolean;
   /** Whether a tab still exists (an orchestrator that relayed a question). Absent: yes. */
@@ -1343,7 +1349,7 @@ export class NotifyQueue extends EventEmitter {
    */
   private collectedByCall(entry: Entry): void {
     const { item } = entry;
-    this.env.answerCollected?.(item.id);
+    this.env.answerCollected?.(versionKey(item));
     if (item.state !== 'answered' || item.delivered || item.originKind === 'worker') return;
     this.tabMessages = this.tabMessages.filter(message => message.itemId !== item.id || !message.answer || this.messagesTyping.has(message));
     if ([...this.messagesTyping].some(message => message.itemId === item.id && message.answer)) return;
@@ -1413,7 +1419,8 @@ export class NotifyQueue extends EventEmitter {
       const batch = message.closed ? this.tabMessages.filter(other => other.panelId === message.panelId && other.closed?.tail === message.closed?.tail) : [message];
       const text = batch.length > 1 && message.closed ? closedLine(batch.map(other => other.closed?.ref ?? ''), message.closed.tail) : message.text;
       let again = false;
-      void type(message.panelId, text, message.paneId, message.itemId).then((outcome) => {
+      const item = this.entries.get(message.itemId)?.item;
+      void type(message.panelId, text, message.paneId, item && `${versionKey(item)}${message.reply ?? ''}`).then((outcome) => {
         if (outcome === 'busy') return;
         again = true;
         this.tabMessages = this.tabMessages.filter(other => !batch.includes(other));

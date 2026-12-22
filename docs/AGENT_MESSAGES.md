@@ -149,6 +149,7 @@ With Settings > Advanced > Experimental > Sessions: Branches and Workers on, a
 Session's orchestrator can get everything that happened in its Session as one
 ordered list. The first `runpane next` or `runpane ask --title …` it runs turns
 this on for that Session. In every other Session nothing changes.
+Turning the setting off stops new events; the ones already recorded are still typed.
 
 An event is a message (`M-n`) queued for the orchestrator:
 
@@ -184,7 +185,7 @@ terminals, where Pane can't type safely, events wait for `next`.
 
 `runpane ask --title …` takes what `runpane notify` takes, posts the card and
 returns at once; the answer is an event. An answer that an open `runpane notify` call
-returned is not also an event.
+returned, picked or typed, is not also an event.
 
 A worker on another computer sends its reports, prompts and exits. Its missing
 reports and usage limits don't reach this list.

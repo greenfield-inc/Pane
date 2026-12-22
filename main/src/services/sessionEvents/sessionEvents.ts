@@ -21,6 +21,8 @@ const PERSON: AgentMessageParty = { panelId: null, paneId: null, sessionId: null
 export interface SessionEventsHost extends Pick<SessionWakerHost, 'orchestratorPanel' | 'isPanelDown' | 'resumePanel' | 'promptShows' | 'typeIntoTab' | 'log'> {
   /** The Session is open, its orchestrator asked for events, and the switch is on. */
   getsEvents(sessionId: string): boolean;
+  /** The same whatever the switch says: what is already recorded is still typed. */
+  askedForEvents(sessionId: string): boolean;
   /** The Session that gets events whose orchestrator works in this tab. */
   sessionOf(panelId: string): string | undefined;
   /** The orchestrator as the receiver of a message; null when it has no tab. */
@@ -73,10 +75,10 @@ export class SessionEvents {
   }
 
   /** A line Pane would otherwise type into an orchestrator's tab for a card: an answer, a close, a correction. False: this tab gets no events. */
-  recordCardLine(panelId: string, cardId: string, line: string): boolean {
+  recordCardLine(panelId: string, cardKey: string, line: string): boolean {
     const sessionId = this.host.sessionOf(panelId);
     if (!sessionId) return false;
-    this.record({ sessionId, kind: 'answer', key: cardId, sender: PERSON, body: line });
+    this.record({ sessionId, kind: 'answer', key: cardKey, sender: PERSON, body: line });
     return true;
   }
 
@@ -85,9 +87,9 @@ export class SessionEvents {
     return this.host.sessionOf(panelId) !== undefined;
   }
 
-  /** A `notify --resume` call took this card's answer. */
-  dropAnswer(cardId: string): void {
-    const queued = this.store.queued().filter(message => message.operationId === `${PREFIX}answer:${cardId}` && message.body.startsWith('answer:'));
+  /** A `notify --resume` call took the answer, picked or typed, to this version of a card. */
+  dropAnswer(versionKey: string): void {
+    const queued = this.store.queued().filter(message => message.operationId?.startsWith(`${PREFIX}answer:${versionKey}`) && /^(answer|reply):/u.test(message.body));
     this.settle(queued, null);
   }
 
@@ -125,6 +127,12 @@ export class SessionEvents {
     return this.store.queued().filter(message => message.receiver.orchestrator && message.receiver.sessionId === sessionId);
   }
 
+  /** What to type. With the switch off, agent messages types the replies itself. */
+  private owed(sessionId: string): StoredMessage[] {
+    const queued = this.queued(sessionId);
+    return this.host.getsEvents(sessionId) ? queued : queued.filter(message => message.kind !== 'reply');
+  }
+
   /** Queued, and not on its way into the tab right now. */
   private due(sessionId: string): StoredMessage[] {
     return this.typing.has(sessionId) ? [] : this.queued(sessionId);
@@ -158,7 +166,7 @@ export class SessionEvents {
     const { host } = this;
     const panelId = host.orchestratorPanel(sessionId);
     if (!panelId || !this.serves(sessionId, panelId) || this.untypable.has(panelId)) return;
-    const queued = this.queued(sessionId);
+    const queued = this.owed(sessionId);
     if (queued.length === 0) return;
     const now = this.now();
     const isHanded = (number: number) => (this.handed.get(number) ?? 0) > this.now();
@@ -178,7 +186,7 @@ export class SessionEvents {
     if (shows === 'empty') this.typed.delete(panelId);
     const message = shows === 'holds' && last ? last : await this.compose(queued);
     // Composing may have asked for names: the tab, the switch or a `next` may have changed meanwhile.
-    const still = this.queued(sessionId).map(({ number }) => number);
+    const still = this.owed(sessionId).map(({ number }) => number);
     if (!this.serves(sessionId, panelId) || (message !== last && message.numbers.some(number => !still.includes(number) || isHanded(number)))) return;
     const wanted = () => this.serves(sessionId, panelId);
     this.typed.set(panelId, message);
@@ -208,7 +216,7 @@ export class SessionEvents {
 
   /** Whether events may be typed into this tab: a waiting `next` gets them first. */
   private serves(sessionId: string, panelId: string): boolean {
-    return this.host.getsEvents(sessionId) && this.host.orchestratorPanel(sessionId) === panelId && !this.host.isPaused(panelId)
+    return this.host.askedForEvents(sessionId) && this.host.orchestratorPanel(sessionId) === panelId && !this.host.isPaused(panelId)
       && (this.waiters.get(sessionId)?.size ?? 0) === 0;
   }
 

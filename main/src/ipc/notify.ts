@@ -609,14 +609,14 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
         manager.off?.('session-updated', listener);
       };
     },
-    typeIntoTab: async (panelId, text, paneId, itemId) => {
-      if (itemId && services.sessionEvents?.recordCardLine(panelId, itemId, text)) return 'delivered';
+    typeIntoTab: async (panelId, text, paneId, cardKey) => {
+      if (cardKey && services.sessionEvents?.recordCardLine(panelId, cardKey, text)) return 'delivered';
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
       return member && memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : typeHere(panelId, text);
     },
     takesEvents: (panelId) => services.sessionEvents?.takesTab(panelId) === true,
-    answerCollected: (itemId) => { services.sessionEvents?.dropAnswer(itemId); },
+    answerCollected: (versionKey) => { services.sessionEvents?.dropAnswer(versionKey); },
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),
     cardsOn: () => cardsOnStatus(services.configManager.getConfig(), readingMachines.has, machineList?.() ?? []),
     tabAlive: (panelId) => panelManager.getPanel(panelId) !== undefined,

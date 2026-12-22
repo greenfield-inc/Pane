@@ -268,7 +268,27 @@ describe('NotifyQueue with its store', () => {
     await vi.advanceTimersByTimeAsync(3_010);
     expect(typed.sort()).toEqual([['orch', 'answer: Q-39 → run (by you)'], ['orch', 'answer: Q-40 → yes (by you)'], ['w1', 'answer: Q-39 → run (by you)']]);
     await queue.ask({ resume: id, source: orchestrator });
-    expect(collected).toEqual([id]);
+    expect(collected).toEqual([`${id}:1:`]);
+  });
+
+  it('names the version and the reply with each line, so the same words on a new version are not a repeat', async () => {
+    const lines: Array<[string | undefined, string]> = [];
+    const collected: string[] = [];
+    const queue = queueWith({ takesEvents: () => true, answerCollected: key => collected.push(key), typeIntoTab: async (_panelId, text, _paneId, key) => { lines.push([key, text]); return 'delivered'; } });
+    const posted = await queue.ask({ question: ask('Q-41: merge?'), source: orchestrator, returnAfterMs: 0 });
+    const id = 'id' in posted ? posted.id : '';
+    const say = async (version: number) => {
+      queue.run({ type: 'answer', id, version, answer: { picks: [''], text: 'go ahead' } });
+      await vi.advanceTimersByTimeAsync(3_010);
+    };
+    await say(1);
+    void queue.update({ panelId: 'orch' }, id, { asked: 'go ahead', whatChanged: 'A check failed since.' }, 0);
+    await say(2);
+    expect(lines.map(([, text]) => text)).toEqual(['reply: Q-41 → "go ahead" (by you)', 'reply: Q-41 → "go ahead" (by you)']);
+    expect(lines[0][0]).toMatch(new RegExp(`^${id}:1:.+`, 'u'));
+    expect(lines[1][0]).toMatch(new RegExp(`^${id}:2:.+`, 'u'));
+    await queue.ask({ resume: id, source: orchestrator });
+    expect(collected).toEqual([`${id}:2:`]);
   });
 
   it("a relay call that ends lets go of the worker's card, which keeps waiting and still answers the worker", async () => {

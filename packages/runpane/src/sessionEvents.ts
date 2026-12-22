@@ -18,13 +18,15 @@ const askCardResultSchema = boundary.object({
 });
 
 const TIMEOUT_EXIT = 124;
+/** As in the typed form: every later line is marked, so a worker's text can't pass for another event. */
+const LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/u;
 
 export async function runNext(parsed: ParsedArgs): Promise<number> {
   const request = { wait: parsed.waitForResult === true, timeoutMs: parsed.waitTimeoutMs };
   const result = await invokeDaemon('runpane:next', [request], nextResultSchema, { paneDir: parsed.paneDir, timeoutMs: Infinity });
   const { events } = result;
   const shown = parsed.json ? JSON.stringify(result, null, 2)
-    : events.map(event => `[${event.id}] ${event.from ? `${event.from}${event.replyTo ? ` replied to ${event.replyTo}` : ''}: ` : ''}${event.text.split('\n').join('\n  | ')}`).join('\n') || 'Nothing new.';
+    : events.map(event => `[${event.id}] ${event.from ? `${event.from}${event.replyTo ? ` replied to ${event.replyTo}` : ''}: ` : ''}${event.text.split(LINE_BREAK).join('\n  | ')}`).join('\n') || 'Nothing new.';
   await printed(`${shown}\n`);
   // Read only once printed: a command killed before this leaves them unread.
   if (events.length > 0) await invokeDaemon('runpane:next:confirm', [{ events: events.map(event => event.id) }], confirmedSchema, { paneDir: parsed.paneDir });
