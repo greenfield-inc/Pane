@@ -44,7 +44,6 @@ import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import { thisMachineName, type ApprovalStore } from '../services/approvals/approvalStore';
-import type { LoopManager } from '../services/loops/loopManager';
 import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { leaseReferenceText, paneSecretNameProblem, paneSecretProjectProblem, teammateSecretRefusal } from '../../../shared/types/paneSecrets';
@@ -360,6 +359,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
     remoteMember?(paneId: string): { machine: { id: string; label: string } } | undefined;
     approvalSession(paneId: string, panelId?: string): NotifySession | undefined;
     approvalSessionRecord(sessionId: string): { name: string; paneId: string; archived: boolean } | undefined;
+    triggers?(): Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }>;
     on(event: 'changed', listener: () => void): void;
     off(event: 'changed', listener: () => void): void;
   };
@@ -367,8 +367,6 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   sessionInbox?: { all(): RunpaneInboxItem[]; subscribe(listener: () => void): () => void; subscribeEnded(listener: (ended: SessionInboxEnded) => void): () => void; ack?(ids: readonly string[]): void };
   approvalStore?: ApprovalStore;
   approvalImport?: JsonStoreImportOutcome;
-  /** Names the loop a caller runs for, to warn a loop off info cards. */
-  loopManager?: Pick<LoopManager, 'loopFor' | 'list'>;
 };
 
 /** Seconds since this computer was used (D-144); QA's profiles on one Mac read theirs from a file (J33). */
@@ -575,11 +573,6 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     wslDistros: () => (services.databaseService?.getAllProjects() ?? [])
       .flatMap(project => project.wsl_enabled && project.wsl_distribution ? [project.wsl_distribution] : []),
     sessionOf: (paneId, panelId) => services.orchestrationSessionManager?.approvalSession(paneId, panelId),
-    sameLoop: (callerPaneId, askerPaneId) => {
-      const loopOf = (paneId: string) => services.loopManager?.loopFor({ paneId, sessionId: services.orchestrationSessionManager?.approvalSession(paneId)?.id })?.id;
-      const loop = loopOf(callerPaneId);
-      return loop !== undefined && loop === loopOf(askerPaneId);
-    },
     projectOf: (paneId) => {
       const projectId = services.databaseService?.getSession?.(paneId)?.project_id;
       return projectId === undefined || projectId === null ? undefined : services.databaseService?.getAllProjects().find(project => project.id === projectId)?.name;
@@ -641,16 +634,6 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   remotePaneClientController.on('state-changed', showActiveMachine);
   showActiveMachine();
 
-  /** An info card disappears, and a loop runs while the person is away, so they rarely see one (#1446). */
-  const loopInfoWarning = (request: NotifyRequest): string[] => {
-    const { paneId } = request.caller;
-    if (request.ui !== 'info' || request.update !== undefined || !paneId) return [];
-    const loop = services.loopManager?.loopFor({ paneId, sessionId: services.orchestrationSessionManager?.approvalSession(paneId)?.id });
-    return loop
-      ? [`The loop "${loop.name}" runs while the person is away, and an info card disappears, so they will likely never see this one. Post findings on a card that waits: --ui options (such as "Got it" / "Not interested") or --ui approve.`]
-      : [];
-  };
-
   // The folders an approval's pages may load files from (D-1): its Pane's worktree and its Session's folder.
   const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
   // C (T-181): a card's .html links and Explainer page, checked for references that won't show on another machine.
@@ -672,7 +655,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
     if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
     const stored = notify.storedCard(parsed);
-    const warnings = [...admitNotifyCard(parsed, stored), ...loopInfoWarning(parsed)];
+    const warnings = [...admitNotifyCard(parsed, stored)];
     // The CLIs print these from runpane:notify:check before the card waits; here they ride with the
     // result, so the card posts at once (in the order cards were sent) while its pages are read.
     const pages = pageWarningsFor(parsed, stored);
@@ -690,7 +673,7 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
     if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
     const stored = notify.storedCard(parsed);
-    const warnings = [...admitNotifyCard(parsed, stored), ...loopInfoWarning(parsed), ...await pageWarningsFor(parsed, stored)];
+    const warnings = [...admitNotifyCard(parsed, stored), ...await pageWarningsFor(parsed, stored)];
     const { caller: _caller, returnAfterMs: _after, ...card } = parsed;
     const small = smallTextOf(parsed, stored);
     return small ? { check: true, card, warnings, small } : { check: true, card, warnings };
@@ -753,13 +736,15 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
     if (!change.paused) return;
-    // A Session put away with its loops running keeps its cards: the next run reads the answers.
-    const loopsRunning = (panelId: string) => {
+    // A Session put away with a repeating trigger on keeps its cards: its next run reads the answers.
+    const repeating = new Set(services.orchestrationSessionManager?.triggers?.()
+      .filter(session => session.triggers.some(trigger => trigger.enabled && trigger.cron !== undefined)).map(session => session.id));
+    const triggersOn = (panelId: string) => {
       const paneId = panelManager.getPanel(panelId)?.sessionId;
       const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;
-      return !!sessionId && !!services.loopManager?.list().some(loop => loop.enabled && loop.orchestrationSessionId === sessionId);
+      return !!sessionId && repeating.has(sessionId);
     };
-    const kept = new Set(change.panelIds.filter(loopsRunning));
+    const kept = new Set(change.panelIds.filter(triggersOn));
     notify.queue.letGoForPanels([...kept]);
     notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !kept.has(panelId)));
   });

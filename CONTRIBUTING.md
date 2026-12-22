@@ -205,8 +205,7 @@ To test approvals' timers without waiting, start a dev build with
   its comment. A spec moves back to its required config once that is fixed.
   A failed Electron run uploads its traces and screenshots as the
   `electron-test-results-<suite>-<shard>` artifact.
-- `pnpm test:chat-tabs` runs the chat tab journeys and the loop Session journey
-  (`tests/loop-sessions.spec.ts`): it launches Electron from
+- `pnpm test:chat-tabs` runs the chat tab journeys: it launches Electron from
   `main/dist` (run `pnpm build:main` first) with the scripted ACP agent, each
   test in its own temporary `PANE_DIR`, and serves the renderer from plain Vite.
   CI runs the specs `playwright.chat-tabs.config.ts` lists, in four shards, with

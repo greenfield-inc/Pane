@@ -1,40 +1,36 @@
 import { useEffect, useState } from 'react';
 import { Zap } from 'lucide-react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
-import type { Loop } from '../../../../shared/types/loop';
 import { TRIGGER_KEPT_RUNS, triggerFailed, triggerUnseen, type SessionTrigger } from '../../../../shared/types/sessionTrigger';
 import { sessionWhenExact, sessionWhenIn, sessionWhenPast } from '../../../../shared/utils/sessionWhen';
-import { navigateToLoops } from '../../stores/loopsStore';
 import { cn } from '../../utils/cn';
 import { Tooltip } from '../ui/Tooltip';
 import { RUN_CLASS, compactText, deleteTrigger, runTrigger, seeTrigger, setTriggerOn, useTriggerSheet, waitingText, type TriggerPlace } from './triggerView';
 
-/** One line of the bolt's card: a trigger, the Session's Claude checking back, or its loop's next run. */
+/** One line of the bolt's card: a trigger, or the Session's Claude checking back. */
 type BoltItem =
   | { kind: 'trigger'; at: number; trigger: SessionTrigger }
-  | { kind: 'check-back'; at: number; reason?: string }
-  | { kind: 'loop'; at: number; loop: Loop };
+  | { kind: 'check-back'; at: number; reason?: string };
 
 /** What the bolt speaks for: triggers that didn't run first, then the soonest. */
-function boltItems(session: OrchestrationSessionSummary, loop: Loop | undefined): BoltItem[] {
+function boltItems(session: OrchestrationSessionSummary): BoltItem[] {
   const items: BoltItem[] = (session.triggers ?? []).map(trigger => ({
     kind: 'trigger' as const, trigger,
     at: triggerFailed(trigger) ? -Infinity : Date.parse(trigger.waiting?.at ?? trigger.nextRunAt ?? '') || Infinity,
   }));
   if (session.checkBack) items.push({ kind: 'check-back', at: Date.parse(session.checkBack.at), reason: session.checkBack.reason });
-  if (loop?.nextRunAtMs != null) items.push({ kind: 'loop', at: loop.nextRunAtMs, loop });
   return items.sort((first, second) => first.at - second.at);
 }
 
 /**
  * The one bolt after a Session's name while something will reach it at a time: its triggers, its Claude
- * checking back, or its loop. Gray while waiting, amber when a trigger didn't run, solid blue for one an
+ * checking back. Gray while waiting, amber when a trigger didn't run, solid blue for one an
  * agent set until the person points at it. Hover for the card; click to open the lead trigger. `covered`
  * is the copy a Session row's hover buttons hide once the row has focus, so Tab skips it for the one that
  * shows. `machineId` names the Session's computer in All machines.
  */
-export function TriggerMark({ session, loop, machineId, className, covered = false }: { session: OrchestrationSessionSummary; loop?: Loop; machineId?: string; className?: string; covered?: boolean }) {
-  const items = boltItems(session, loop);
+export function TriggerMark({ session, machineId, className, covered = false }: { session: OrchestrationSessionSummary; machineId?: string; className?: string; covered?: boolean }) {
+  const items = boltItems(session);
   const lead = items[0];
   if (!lead) return null;
   const place: TriggerPlace = { sessionId: session.id, machineId };
@@ -42,7 +38,7 @@ export function TriggerMark({ session, loop, machineId, className, covered = fal
   const failed = triggers.some(triggerFailed);
   const unseen = triggers.some(trigger => triggerUnseen(trigger, session.openedAt));
   const leadTrigger = lead.kind === 'trigger' ? lead.trigger : undefined;
-  const label = !leadTrigger ? (lead.kind === 'loop' ? 'Loop runs next' : 'Claude checks back')
+  const label = !leadTrigger ? 'Claude checks back'
     : triggerFailed(leadTrigger) ? `Trigger ${leadTrigger.name} did not run`
       : `Trigger ${leadTrigger.name}: ${leadTrigger.nextRunAt ? sessionWhenExact(Date.parse(leadTrigger.nextRunAt), Date.now()) : 'paused'}`;
   const open = () => {
@@ -99,19 +95,12 @@ function BoltCard({ session, place, items }: { session: OrchestrationSessionSumm
             ? item.trigger.at !== undefined
               ? <OnceItem session={session} place={place} trigger={item.trigger} now={now} onError={setError} />
               : <RepeatsItem session={session} place={place} trigger={item.trigger} now={now} onError={setError} />
-            : item.kind === 'check-back' ? (
+            : (
               <>
                 <Heading>Checks back</Heading>
                 <When at={item.at} now={now} />
                 <p className="mt-1.5 text-[13px] text-text-primary">Claude checks back by itself{item.reason ? <span className="block text-text-tertiary">{item.reason}</span> : null}</p>
                 <p className="mt-1 text-[12px] text-text-tertiary">Pane can’t cancel it. Ask Claude in the chat if you don’t want it.</p>
-              </>
-            ) : (
-              <>
-                <Heading>Loop · {item.loop.name}</Heading>
-                <When at={item.at} now={now} />
-                <p className="text-[13px] text-text-tertiary">{item.loop.scheduleText}</p>
-                <button type="button" onClick={() => navigateToLoops(item.loop.id)} className="mt-2 text-[13px] text-interactive hover:underline">Open in Loops</button>
               </>
             )}
         </div>

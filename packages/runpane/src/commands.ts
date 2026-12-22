@@ -284,10 +284,8 @@ export interface ParsedArgs {
   todoStatus?: string;
   /** notify, report and agents start `--todo <T-n>`: the to-do it belongs to. */
   todo?: string;
-  /** loops: the loop id, its cron, and create's --paused. */
-  loopId?: string;
+  /** sessions add-trigger: its cron. */
   cron?: string;
-  paused?: boolean;
   /** `runpane workspace <machine> ...` */
   workspaceMachine?: string;
   workspacePath?: string;
@@ -340,7 +338,7 @@ const formatSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.artifactForm
 const channelSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.channels);
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/u;
-const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'loops', 'todos', 'messages', 'secrets', 'devices', 'browser']);
+const COMMAND_GROUP_HELP_TOPICS = new Set(['panes', 'panels', 'sessions', 'groups', 'workspace', 'lock', 'machine', 'todos', 'messages', 'secrets', 'devices', 'browser']);
 const LOCK_DURATION_PATTERN = /^(\d+)(ms|s|m|h)?$/u;
 const LOCK_DURATION_UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 } as const;
 const MAX_LOCK_DURATION_MS = 86_400_000;
@@ -444,6 +442,15 @@ function takeLeadingPaneDir(args: string[]): string[] {
   return taken;
 }
 
+/** Loops became Session triggers (Pane moved each loop to a Session): `runpane loops …` says where they went. */
+function loopsRemovedError(): RunpaneError {
+  return new RunpaneError(
+    'ERR_RUNPANE_LOOPS_REMOVED',
+    'Loops are now Session triggers: Pane moved each loop to a Session when it updated. Nothing was changed.',
+    'Add a repeating trigger with `runpane sessions add-trigger --session <id|name> --name <name> --cron "<expr>" --message <text>`; `runpane sessions get --session <id|name>` shows a Session\'s triggers.',
+  );
+}
+
 export function parseRunpaneArgs(argv: string[]): ParsedArgs {
   const args = [...argv];
   const leadingPaneDirArgs = takeLeadingPaneDir(args);
@@ -466,6 +473,8 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
       ...DEFAULTS
     };
   }
+
+  if (first === 'loops') throw loopsRemovedError();
 
   const groupHelpTopic = matchCommandGroupHelp(args);
   if (groupHelpTopic) {
@@ -1172,10 +1181,6 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     (parsed.groupFlags ??= {}).compact = true;
     return;
   }
-  if (flag === '--paused') {
-    parsed.paused = true;
-    return;
-  }
   if (flag === '--no-start') {
     parsed.noStart = true;
     return;
@@ -1711,10 +1716,6 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
   }
   if (flag === '--note') {
     parsed.note = value;
-    return;
-  }
-  if (flag === '--loop') {
-    parsed.loopId = value;
     return;
   }
   if (flag === '--ui') {

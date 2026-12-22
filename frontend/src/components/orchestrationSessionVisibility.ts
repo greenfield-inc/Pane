@@ -7,8 +7,8 @@ export interface SessionListFilter {
 
 /**
  * The active Sessions the Sessions sidebar lists, in the window's chosen group. Snoozed ones go to
- * the Snoozed section instead (`snoozedOrchestrationSessions`). A loop's Session is listed like any
- * other, with its clock. A Session To-dos made (`todoNumber`) is like any other too.
+ * the Snoozed section instead (`snoozedOrchestrationSessions`). A Session To-dos made (`todoNumber`)
+ * is listed like any other.
  */
 export function visibleOrchestrationSessions<Session extends OrchestrationSessionSummary>(
   sessions: readonly Session[],

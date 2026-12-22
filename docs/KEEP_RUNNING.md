@@ -8,7 +8,7 @@ Pane to pick up where they are.
 The first time you quit while something runs, Pane asks:
 
 - **Keep running** hides Pane's window and leaves everything else going: agents,
-  terminals, dev servers, loops, approvals and phone access. Pane saves this
+  terminals, dev servers, triggers, approvals and phone access. Pane saves this
   choice and won't ask again.
 - **Quit and stop agents** ends Pane and everything it started, this one time.
   Supported agents can resume their conversations when you open Pane again.
@@ -63,7 +63,7 @@ after that restart, open it again.
 | Choice | What quitting does |
 | --- | --- |
 | **Ask** (the default) | Asks when something is running. Quits when nothing is. |
-| **Keep running** | Always leaves Pane in the background, so loops and your phone keep working too. |
+| **Keep running** | Always leaves Pane in the background, so triggers and your phone keep working too. |
 | **Stop agents** | Always ends Pane and everything it started. |
 
 To end Pane regardless of this setting, choose **Quit and stop agents**. It is

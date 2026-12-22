@@ -107,7 +107,8 @@ import { createPreviewFiles } from './previewProxy';
 import { REMOTE_MEMBER_KINDS } from '../services/remoteMemberEvents';
 import { WorkspaceJournal } from '../services/workspaceJournal';
 import { SessionPrMonitor } from '../services/sessionPrMonitor';
-import { LoopManager } from '../services/loops/loopManager';
+import { askUntilAnswered, MOVED_LOOPS_CARD_ID, moveLoopsToTriggers } from '../services/loops/loopMove';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
 import { createTodoHost } from '../services/todos/todoHost';
@@ -127,8 +128,6 @@ import { claudeCheckBacks } from '../services/claudePrompts/claudeCheckBacks';
 import { AutoPauser } from '../services/autoPause';
 import { pausePanes } from '../services/panePause';
 import { updateHoldIsLive } from '../services/updateRestoration';
-import { LoopRepository } from '../services/loops/loopRepository';
-import { archiveLoopRun, prepareLoopSession, startLoopRun } from '../ipc/loops';
 import { NamedLockService } from '../services/namedLockService';
 import { NamedLockStore } from '../services/namedLockStore';
 import { WorkspaceStateReader } from '../services/workspaceStateReader';
@@ -508,33 +507,6 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     logger,
   });
   orchestrationSessionManager.setPullRequests(paneId => sessionPrMonitor.pullRequestOf(paneId));
-  // Loop runs go through the registry's `runpane panes create`, which exists once handlers are registered.
-  const isChatTab = (panelId: string) => panelManager.getPanel(panelId)?.type === 'chat';
-  const loopManager = new LoopManager({
-    repo: new LoopRepository(() => databaseService.getDb()),
-    startRun: (loop, slotAtMs) => startLoopRun(commandRegistry, loop, slotAtMs, { launchedCommand: panelId => terminalPanelManager.launchedCommand(panelId), isChatTab }),
-    archiveRun: sessionId => archiveLoopRun(commandRegistry, sessionId),
-    projectExists: projectId => Boolean(databaseService.getProject(projectId)),
-    prepareSession: (target, loop) => prepareLoopSession(commandRegistry, target, loop, { isChatTab }),
-    ask: async (card, signal) => {
-      const queue = services.notifyService?.queue;
-      if (!queue) return null;
-      const record = card.sessionId ? orchestrationSessionManager.approvalSessionRecord(card.sessionId) : undefined;
-      const session = card.sessionId && record ? { id: card.sessionId, name: record.name, paneId: record.paneId } : undefined;
-      const result = await queue.ask({
-        // Only a pick acts; a note typed beside it never turns the answer into a reply Pane can't act on.
-        question: { ui: 'options', title: card.title, context: card.context, optionsOnly: true, choices: card.choices.map((label, index) => ({ label, recommended: index === 0 })) },
-        source: { name: 'Loops', agent: 'Pane', ...(session && { session }) },
-      }, signal);
-      if ('answer' in result) return card.choices.includes(result.answer) ? result.answer : result.answers?.[0] ?? null;
-      return 'reply' in result ? result.picks?.[0] ?? null : null;
-    },
-    archiveSession: async sessionId => {
-      await commandRegistry.invoke('runpane:sessions:update', [{ selector: { sessionId }, input: { archived: true, source: 'user' } }]);
-    },
-    onChange: () => getPaneEventSink().send('loops:changed'),
-    logger,
-  });
   const workspaceStateReader = new WorkspaceStateReader(
     sessionManager,
     () => workspaceJournal.epoch,
@@ -645,7 +617,6 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     workspaceJournal,
     workspaceStateReader,
     sessionPrMonitor,
-    loopManager,
     workspaceCursorStore,
     namedLockService,
     backgroundActivity: backgroundActivity ?? undefined,
@@ -916,9 +887,31 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   gitStatusManager.startPolling();
   sessionPrMonitor.start();
-  // A Session archived anywhere pauses the loops that send to it, so no run brings it back.
-  orchestrationSessionManager.on('archived', (sessionId: string) => { loopManager.pauseForArchivedSession(sessionId); });
-  loopManager.start();
+  // Loops became Session triggers: each loop not yet moved becomes one, once, and a card in Approvals
+  // says where, at each start until the person clicks Got it.
+  void moveLoopsToTriggers({
+    db: databaseService.getDb(),
+    sessions: async () => (await orchestrationSessionManager.list()).sessions,
+    createSession: async input => (await orchestrationSessionManager.create(input, undefined, { select: false })).session,
+    saveTrigger: async (sessionId, input) => (await orchestrationSessionManager.saveTrigger({ sessionId }, input, 'system')).trigger,
+    writeSessionFile: async (sessionId, relativePath, content) => {
+      const file = path.join(sessionWorkspacePath(sessionId), relativePath);
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, content);
+    },
+    project: id => databaseService.getProject(id),
+    tell: question => askUntilAnswered(
+      () => services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }) ?? Promise.resolve({ unavailable: 'Approvals are not running.', next: 'Restart Pane.' }),
+      () => services.notifyService?.settings().enabled === true,
+      listener => {
+        configManager.on('config-updated', listener);
+        return () => { configManager.off('config-updated', listener); };
+      },
+    ),
+  }).then(({ failed, told }) => {
+    for (const { loop, reason } of failed) logger.warn(`[Loops] The loop "${loop}" did not move to a Session trigger: ${reason}`);
+    told.catch(error => logger.warn("[Loops] Pane could not note that the person saw the moved loops", error instanceof Error ? error : undefined));
+  }, error => logger.warn('[Loops] Pane could not move loops to Session triggers', error instanceof Error ? error : undefined));
   // Snooze and triggers: the host that runs a Session wakes it and sends its messages.
   const laterTabs = createAgentMessageHost(services, commandRegistry);
   const sessionTimers = new SessionTimers({
@@ -1182,8 +1175,6 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     duties,
     async shutdown(): Promise<void> {
       prepareNotifyForQuit();
-      // First, so no run starts while the services it needs are closing.
-      loopManager.stop();
       sessionTimers.stop();
       claudeCheckBacks.stop();
       clearInterval(agentMessageTimer);

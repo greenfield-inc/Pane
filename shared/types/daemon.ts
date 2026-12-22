@@ -108,7 +108,6 @@ export const DAEMON_OWNED_CHANNEL_PREFIXES = [
   'autopilot:',
   'folders:',
   'logs:',
-  'loops:',
   'todos:',
   'mobile:',
   'notes:',

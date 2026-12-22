@@ -361,8 +361,8 @@ asker stopped waiting").
 
 ## Where questions show
 
-- **Inside Pane: Approvals.** An **Approvals** row in the sidebar's top list,
-  below Loops, shows an amber count of the items waiting (none at zero);
+- **Inside Pane: Approvals.** An **Approvals** row in the sidebar's top list
+  shows an amber count of the items waiting (none at zero);
   clicking it, or pressing ⌃⇧Space while Pane is in front, opens the Approvals
   screen in the main area, and clicking the row again returns you to the view
   you left. The sidebar keeps the Sessions list,
@@ -672,9 +672,7 @@ orchestrator's `inbox ack` leaves the card open, and the answer to the new
 version reaches the orchestrator as `correction: Q-n → <answer> (by you)`.
 
 **What the reader runs.** Only the reader may; anyone else gets
-`ERR_NOTIFY_NOT_READER` with a `next`. While a card waits, a later run of the
-loop that posted it reads it too, since each run of a project loop is a new
-Pane. A worker in a Session may run both:
+`ERR_NOTIFY_NOT_READER` with a `next`. A worker in a Session may run both:
 they aren't new asks.
 
 ```sh
@@ -690,7 +688,7 @@ about two Sessions, that the caller reads is
 refused with `ERR_NOTIFY_AMBIGUOUS` and both ids, unless only one of their
 replies came to the caller; run it again with the id. It needs `--what-changed` (one line per
 change), and `--asked` (the person's question) when it answers a question they
-typed; an update of your own, such as a loop's next run refreshing its card,
+typed; an update of your own, such as a trigger's next run refreshing its card,
 leaves `--asked` out and shows no "You asked". A reply the caller never read
 (one the person typed after the run that asked had exited, so it waited unread,
 or one another reader took) isn't lost that way: Pane saves its words as the

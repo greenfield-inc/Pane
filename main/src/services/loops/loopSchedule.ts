@@ -1,13 +1,9 @@
 import { Cron } from 'croner';
-import {
-  LOOP_MIN_INTERVAL_MS,
-  LOOP_MISS_GRACE_MS,
-  type LoopSchedulePreview,
-} from '../../../../shared/types/loop';
+import { LOOP_MIN_INTERVAL_MS, type LoopSchedulePreview } from '../../../../shared/types/loop';
 import { describeSchedule, scheduleFromCron } from '../../../../shared/utils/loopSchedule';
 
 /**
- * When a loop runs. Cron in the host's local time zone, read by croner, which
+ * When a repeating trigger runs (once a loop's schedule). Cron in the host's local time zone, read by croner, which
  * handles daylight saving: a slot in the skipped hour runs at the first valid
  * time, and a repeated hour runs once.
  */
@@ -74,31 +70,4 @@ function describeCron(cron: string): string {
     return step[1] === '1' ? 'Hourly, on the hour' : `Every ${step[1]} hours`;
   }
   return `Cron ${text}`;
-}
-
-export type LoopDecision =
-  | { kind: 'wait'; atMs: number | null }
-  | { kind: 'run'; slotAtMs: number }
-  | { kind: 'skip'; slotAtMs: number };
-
-/**
- * What to do about a loop now, counting only slots after `fromMs` (the last
- * slot it handled, or when its schedule last started counting).
- *
- * A slot up to the grace period late runs. Later than that, only the latest
- * missed slot is recorded as skipped: missed runs are never caught up.
- */
-export function decideLoop(cron: string, fromMs: number, nowMs: number): LoopDecision {
-  const schedule = parseStoredCron(cron);
-  if (!schedule) return { kind: 'wait', atMs: null };
-  let latest = schedule.nextRun(new Date(fromMs));
-  if (!latest || latest.getTime() > nowMs) return { kind: 'wait', atMs: latest?.getTime() ?? null };
-
-  // The 60-minute floor bounds this walk to one step per hour away.
-  for (let next = schedule.nextRun(latest); next && next.getTime() <= nowMs; next = schedule.nextRun(next)) {
-    latest = next;
-  }
-
-  const slotAtMs = latest.getTime();
-  return nowMs - slotAtMs <= LOOP_MISS_GRACE_MS ? { kind: 'run', slotAtMs } : { kind: 'skip', slotAtMs };
 }

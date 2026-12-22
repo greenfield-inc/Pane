@@ -75,7 +75,7 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
-import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
+import type { LoopSchedulePreview } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
@@ -347,6 +347,8 @@ interface ElectronAPI {
     wake?: (selector: OrchestrationSessionSelector) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     /** Triggers: add (no id) or save one, delete it, run it now; absent on an older host. */
     saveTrigger?: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }) => Promise<IPCResponse<OrchestrationSessionRecord>>;
+    /** A repeating trigger's cron in words and its next runs, or why it is refused. */
+    previewSchedule: (cron: string) => Promise<IPCResponse<LoopSchedulePreview>>;
     deleteTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     runTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
     seeTrigger?: (selector: OrchestrationSessionSelector, id: string) => Promise<IPCResponse<OrchestrationSessionRecord>>;
@@ -402,15 +404,6 @@ interface ElectronAPI {
     preview: (file: SetupFile, fileName: string) => Promise<IPCResponse<SetupImportPreview>>;
   };
 
-  // Loops (scheduled tasks)
-  loops: {
-    list: () => Promise<IPCResponse<Loop[]>>;
-    save: (input: LoopInput) => Promise<IPCResponse<Loop>>;
-    delete: (id: string) => Promise<IPCResponse<void>>;
-    setEnabled: (id: string, enabled: boolean) => Promise<IPCResponse<Loop>>;
-    runNow: (id: string) => Promise<IPCResponse<Loop>>;
-    preview: (cron: string) => Promise<IPCResponse<LoopSchedulePreview>>;
-  };
   // To-dos (D-409)
   todos: {
     snapshot: () => Promise<IPCResponse<TodosSnapshot>>;
@@ -697,8 +690,6 @@ interface ElectronAPI {
     onSessionCreationFailed: (callback: (failure: { name: string; error: string }) => void) => () => void;
     onSessionCreated: (callback: (session: Session) => void) => () => void;
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
-    /** Loops or their runs changed; read them again with `loops.list`. */
-    onLoopsChanged: (callback: () => void) => () => void;
     onSessionGroupsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;

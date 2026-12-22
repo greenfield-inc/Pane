@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { ipcMain } from 'electron';
 import path from 'path';
+import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
@@ -10,16 +11,13 @@ import { ConfigManager } from '../services/configManager';
 import { agentTranscripts } from '../services/agentTranscript';
 import { databaseService } from '../services/database';
 import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
-import { LoopManager } from '../services/loops/loopManager';
-import { LoopRepository } from '../services/loops/loopRepository';
+import { moveLoopsToTriggers, type LoopMoveHost } from '../services/loops/loopMove';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import type { SessionManager } from '../services/sessionManager';
 import type { SkillCacheManager } from '../services/skillCacheManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
-import { panelManager } from '../services/panelManager';
 import type { Session } from '../types/session';
-import { LOOP_NEW_SESSION } from '../../../shared/types/loop';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import { prepareLoopSession, startLoopRun } from './loops';
 import { registerRunpaneHandlers } from './runpane';
 import type { AppServices } from './types';
 
@@ -76,6 +74,7 @@ async function startPane(chatTabsEnabled: boolean) {
   setupEventListeners(services);
   return {
     registry,
+    manager: orchestrationSessionManager,
     create: async () => decodeBoundary(await registry.invoke('runpane:sessions:create', [{ name: `Sales ${++sessionCount}`, agent: 'claude' }]), createdSchema),
     submit: (panelId: string, input: string) => registry.invoke('runpane:panels:submit', [{ panelId, input, expectReport: false }]),
     sessions: async () => (await orchestrationSessionManager.list()).sessions,
@@ -143,41 +142,36 @@ describe('runpane sessions create, then a first message straight away', () => {
     expect(startTerminal).not.toHaveBeenCalled();
   });
 
-  it('gives a loop\'s new Session a terminal tab even with chat tabs on, since loops send only to terminals', { timeout: 60_000 }, async () => {
-    const { registry, sessions } = await startPane(true);
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => databaseService.getDb()),
-      startRun: (loop, slotAtMs) => startLoopRun(registry, loop, slotAtMs, { launchedCommand: () => undefined, isChatTab: () => false }),
-      archiveRun: async () => true,
-      projectExists: () => false,
-      prepareSession: (target, loop) => prepareLoopSession(registry, target, loop),
-    });
-    const name = `Standup ${++sessionCount}`;
-    const saved = await loops.save({ name, orchestrationSessionId: LOOP_NEW_SESSION, cron: '0 9 * * 1', agent: 'claude', initialInput: 'Say hello', enabled: true });
-    const made = (await sessions()).filter(session => session.name.startsWith(name));
-    expect(made.map(session => session.id)).toEqual([saved.orchestrationSessionId]);
-    expect(panelManager.getPanel(made[0].panelIds.claude)?.type).toBe('terminal');
-  });
+  it('moves a project loop to a new Session with a repeating trigger, in the real Session store, and leaves the selected Session as it was', { timeout: 60_000 }, async () => {
+    const { manager, sessions } = await startPane(true);
+    const db = databaseService.getDb();
+    const projectId = Number(db.prepare("INSERT INTO projects (name, path) VALUES ('Moved', '/repos/moved')").run().lastInsertRowid);
+    const name = `Nightly ${++sessionCount}`;
+    db.prepare(`INSERT INTO loops (id, name, project_id, cron, agent, initial_input, enabled, schedule_from_ms, created_at_ms)
+      VALUES (?, ?, ?, '0 3 * * *', 'claude', 'Sweep the bugs', 0, 0, 0)`).run(name, name, projectId);
+    const selected = (await manager.list()).selectedSessionId;
+    const host: LoopMoveHost = {
+      db,
+      sessions: async () => (await manager.list()).sessions,
+      createSession: async input => (await manager.create(input, undefined, { select: false })).session,
+      saveTrigger: async (sessionId, input) => (await manager.saveTrigger({ sessionId }, input, 'system')).trigger,
+      writeSessionFile: async (sessionId, relativePath, content) => {
+        const file = path.join(sessionWorkspacePath(sessionId), relativePath);
+        await fs.promises.mkdir(path.dirname(file), { recursive: true });
+        await fs.promises.writeFile(file, content);
+      },
+      project: id => databaseService.getProject(id),
+      tell: async () => false,
+    };
 
-  it('makes one Session in place of a loop\'s missing one, not one per run, even when each run fails', { timeout: 60_000 }, async () => {
-    startTerminal.mockRejectedValue(new Error('claude: command not found'));
-    const { registry, sessions } = await startPane(true);
-    const repo = new LoopRepository(() => databaseService.getDb());
-    const loops = new LoopManager({
-      repo,
-      startRun: (loop, slotAtMs) => startLoopRun(registry, loop, slotAtMs, { launchedCommand: () => undefined, isChatTab: () => false }),
-      archiveRun: async () => true,
-      projectExists: () => false,
-      prepareSession: (target, loop) => prepareLoopSession(registry, target, loop),
-    });
-    const name = `Standup ${++sessionCount}`;
-    repo.upsert({ id: name, name, orchestrationSessionId: 'gone', cron: '0 9 * * 1', agent: 'claude', initialInput: 'Say hello', enabled: true, scheduleFromMs: Date.now(), createdAtMs: Date.now() });
-
-    for (let run = 1; run <= 3; run += 1) await loops.runNow(name);
+    await moveLoopsToTriggers(host);
+    await moveLoopsToTriggers(host);
 
     const made = (await sessions()).filter(session => session.name.startsWith(name));
-    expect(made.map(session => session.id)).toEqual([repo.get(name)?.orchestrationSessionId]);
-    expect(repo.runs(name).map(run => run.error)).toEqual(Array(3).fill(expect.stringMatching(/command not found/)));
+    expect(made).toHaveLength(1);
+    expect(made[0].triggers).toEqual([expect.objectContaining({ name, cron: '0 3 * * *', enabled: false, prompt: expect.stringContaining('--prompt-file') })]);
+    expect(fs.readFileSync(path.join(sessionWorkspacePath(made[0].id), 'loop-files', `${name}.prompt`), 'utf8')).toBe('Sweep the bugs');
+    expect((await manager.list()).selectedSessionId).toBe(selected);
   });
 
   it('starts a terminal agent\'s terminal before it returns, so the first message is typed into it', { timeout: 60_000 }, async () => {

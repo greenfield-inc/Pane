@@ -33,11 +33,6 @@ from .local_control import (
     run_lock_acquire,
     run_lock_list,
     run_lock_release,
-    run_loops_delete,
-    run_loops_list,
-    run_loops_run,
-    run_loops_save,
-    run_loops_set_enabled,
     run_panels_create,
     run_panels_input,
     run_panels_last_message,
@@ -129,7 +124,6 @@ COMMAND_GROUP_HELP_TOPICS = {"panes", "panels", "workspace"}
 COMMAND_GROUP_HELP_TOPICS.add("sessions")
 COMMAND_GROUP_HELP_TOPICS.add("lock")
 COMMAND_GROUP_HELP_TOPICS.add("machine")
-COMMAND_GROUP_HELP_TOPICS.add("loops")
 COMMAND_GROUP_HELP_TOPICS.add("todos")
 COMMAND_GROUP_HELP_TOPICS.add("messages")
 COMMAND_GROUP_HELP_TOPICS.add("secrets")
@@ -456,9 +450,7 @@ class ParsedArgs:
     todo_status: Optional[str] = None
     # notify, report and agents start --todo <T-n>: the to-do it belongs to.
     todo: Optional[str] = None
-    loop_id: Optional[str] = None
     cron: Optional[str] = None
-    paused: bool = False
     help_topic: Optional[str] = None
     remote_setup_args: List[str] = field(default_factory=list)
 
@@ -713,6 +705,15 @@ def invalid_agent_error(value: str) -> ValueError:
     return ValueError(f"Invalid --agent {value}. Expected one of: {', '.join(sorted(AGENTS))}. With --chat, --agent takes any agent the host can run.")
 
 
+
+def loops_removed_error() -> RunpaneError:
+    """Loops became Session triggers (Pane moved each loop to a Session): `runpane loops ...` says where they went."""
+    return RunpaneError(
+        "ERR_RUNPANE_LOOPS_REMOVED",
+        "Loops are now Session triggers: Pane moved each loop to a Session when it updated. Nothing was changed.",
+        'Add a repeating trigger with `runpane sessions add-trigger --session <id|name> --name <name> --cron "<expr>" --message <text>`; `runpane sessions get --session <id|name>` shows a Session\'s triggers.',
+    )
+
 def parse_args(argv: List[str]) -> ParsedArgs:
     args = list(argv)
     leading_pane_dir_args = take_leading_pane_dir(args)
@@ -726,6 +727,9 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         if args and args[0] == "autopilot":
             raise autopilot_removed_error()
         return ParsedArgs(command="help", help_topic=" ".join(args) or None)
+
+    if first == "loops":
+        raise loops_removed_error()
 
     group_help_topic = match_command_group_help(args)
     if group_help_topic:
@@ -1280,9 +1284,6 @@ def parse_local_boolean_flag(parsed: ParsedArgs, flag: str) -> None:
     if flag == "--compact":
         parsed.group_flags["compact"] = True
         return
-    if flag == "--paused":
-        parsed.paused = True
-        return
     if flag == "--no-start":
         parsed.no_start = True
         return
@@ -1689,9 +1690,6 @@ def parse_local_value_flag(parsed: ParsedArgs, flag: str, value: str) -> None:
     if flag == "--note":
         parsed.note = value
         return
-    if flag == "--loop":
-        parsed.loop_id = value
-        return
     if flag == "--took-as":
         set_notify_took_as(parsed, value)
         return
@@ -2029,13 +2027,6 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "lock list": lambda parsed, context: run_lock_list(parsed),
     "machine health": lambda parsed, context: run_machine_health(parsed),
     "machine cleanup": lambda parsed, context: run_machine_cleanup(parsed),
-    "loops list": lambda parsed, context: run_loops_list(parsed),
-    "loops create": lambda parsed, context: run_loops_save(parsed),
-    "loops update": lambda parsed, context: run_loops_save(parsed),
-    "loops run": lambda parsed, context: run_loops_run(parsed),
-    "loops pause": lambda parsed, context: run_loops_set_enabled(parsed, False),
-    "loops resume": lambda parsed, context: run_loops_set_enabled(parsed, True),
-    "loops delete": lambda parsed, context: run_loops_delete(parsed),
     "todos create": lambda parsed, context: run_todos(parsed),
     "todos update": lambda parsed, context: run_todos(parsed),
     "todos attach": lambda parsed, context: run_todos(parsed),

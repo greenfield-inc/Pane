@@ -1170,14 +1170,6 @@
         "machine",
         "machine health",
         "machine cleanup",
-        "loops",
-        "loops list",
-        "loops create",
-        "loops update",
-        "loops run",
-        "loops pause",
-        "loops resume",
-        "loops delete",
         "todos",
         "todos create",
         "todos update",
@@ -1642,30 +1634,6 @@
           "$ref": "#/$defs/helpLines"
         },
         "machine cleanup": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops list": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops create": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops update": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops run": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops pause": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops resume": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops delete": {
           "$ref": "#/$defs/helpLines"
         },
         "todos": {

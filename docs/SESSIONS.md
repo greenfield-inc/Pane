@@ -476,8 +476,7 @@ those before anything starts, with `ERR_SESSION_OPENCODE_LAUNCH`. An app default
 command or custom resume that doesn't suit OpenCode is left out when a Session
 is created with the OpenCode agent. Pane resumes the conversation id OpenCode
 prints when it exits (`Continue  opencode -s <id>`); a conversation still open
-when Pane quits has no saved id yet and starts fresh. Loops run Claude, Codex or
-Cursor, so the Loop editor doesn't offer OpenCode Sessions.
+when Pane quits has no saved id yet and starts fresh.
 
 Each Session owns a stable folder at `<PANE_DIR>/sessions/<session-id>/` for
 notes, plans, attachments, generated instructions, and artifacts. Renaming
@@ -942,17 +941,13 @@ conversation, and a Session restored later shows its agent paused until you
 resume it. Restore the Session, and its Panes, from the archive icon at the
 bottom of the sidebar.
 
+Archiving pauses a Session's triggers (see [Triggers](#triggers)).
+
 Session names are unique, but an archived Session gives its name up: creating
 or renaming a Session to a name only an archived Session holds renames the
 archived one "<Name> (archived Dec 21)" (its archive date, then " 2", " 3" if
 that is taken), and it keeps that name when restored. A name an active Session
 holds is still refused.
-
-A Session that loops send to asks about the loops first: **Keep the loops
-running** pauses only the Session's own Pane instead of archiving it (it leaves
-the list, its agent stops, each run starts it again, and its other Panes keep
-running), and **Archive and pause the
-loops** archives it as above. See [Loops](LOOPS.md#in-the-app).
 
 The Session update contract accepts `archived: true` or `archived: false`.
 `archived: true` archives the associated Panes on the host, whoever sends it
@@ -1192,8 +1187,7 @@ only the Session's own agent.
 
 **The bolt** on a Session row stands for everything that will reach the Session
 at a time by itself: its triggers, a Claude check-back (when Claude's
-`ScheduleWakeup` says it will check back; Pane can't cancel that one), and a
-loop's next run. It is gray while waiting, amber when a trigger didn't run (for
+`ScheduleWakeup` says it will check back; Pane can't cancel that one). It is gray while waiting, amber when a trigger didn't run (for
 example because the agent needs you to sign in again), and solid blue for a
 trigger the agent set, until you point at it. Hover it for what's coming,
 anything that failed first:
@@ -1227,8 +1221,8 @@ window closed, and they move with the Session:
 
 A snooze's wake-up message goes out as a one-time trigger when the Session
 wakes. Messages waiting under **Send a message later** from an earlier Pane
-became one-time triggers. Triggers are separate from [Loops](LOOPS.md), which
-start a new Pane per run.
+became one-time triggers. Loops became repeating triggers: see
+[Loops are now Session triggers](LOOPS.md).
 
 From the command line, `--at` sets one once and `--cron` repeats it:
 

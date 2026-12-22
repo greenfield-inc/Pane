@@ -128,3 +128,14 @@ export function useTriggerLines(sent: readonly SessionTriggerSent[] | undefined)
   // oxlint-disable-next-line react/exhaustive-deps -- `key` is `sent`'s content.
   return useMemo(() => triggerLines(sent), [key]);
 }
+
+const timeFormat: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+
+/** "Oct 27 03:00", or "Mon Oct 27 03:00" with the weekday. */
+export function formatRunTime(ms: number, withWeekday = false): string {
+  const date = new Date(ms);
+  const dayFormat: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+  if (withWeekday) dayFormat.weekday = 'short';
+  const day = date.toLocaleDateString(undefined, dayFormat);
+  return `${day.replace(/,/g, '')} ${date.toLocaleTimeString(undefined, timeFormat)}`;
+}

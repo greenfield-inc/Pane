@@ -974,7 +974,7 @@ test('serves the core toolset by default, and named toolsets or read-only on req
     'browser_screenshot', 'browser_scroll', 'browser_select', 'browser_snapshot', 'browser_tabs', 'browser_type', 'browser_upload', 'browser_wait',
     'device_act', 'device_close', 'device_list', 'device_open', 'device_run', 'device_screenshot',
     'docs_read', 'docs_search', 'doctor', 'links_create',
-    'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
+    'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
     'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_lease', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
     'sessions_reload_profile', 'sessions_switch_profile', 'theme_read', 'theme_set',
@@ -1024,7 +1024,7 @@ test('the plugin toolset is core without the tools that reach other machines', a
   const tools = await withMcpClient(async (client) => (await client.listTools()).tools, { args: ['--toolsets', 'plugin'], env: { PANE_DIR: paneDir } });
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     'agents_send', 'agents_start', 'agents_status', 'docs_read', 'docs_search', 'doctor', 'links_create',
-    'loops_create', 'loops_delete', 'loops_list', 'loops_pause', 'loops_resume', 'loops_run', 'loops_update', 'notify',
+    'notify',
     'panels_close', 'panels_create', 'panels_input', 'panels_open', 'panes_adopt', 'panes_archive', 'panes_git_status', 'panes_list', 'panes_rename', 'panes_restore',
     'reply', 'repos_add', 'repos_list', 'repos_rename', 'secrets_request', 'sessions_associate', 'sessions_create', 'sessions_pin',
     'workspace_state',

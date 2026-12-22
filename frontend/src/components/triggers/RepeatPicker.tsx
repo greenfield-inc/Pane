@@ -19,7 +19,7 @@ export function useSchedulePreview(cron: string): LoopSchedulePreview | null {
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
-      const response = await API.loops.preview(cron.trim()).catch(() => null);
+      const response = await API.orchestrationSessions.previewSchedule(cron.trim()).catch(() => null);
       if (cancelled) return;
       if (response?.success && response.data) setPreview(response.data);
       else setPreview({ ok: false, error: response?.error ?? 'Could not read this schedule.' });

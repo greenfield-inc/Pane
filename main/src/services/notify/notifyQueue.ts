@@ -204,8 +204,6 @@ export interface NotifyQueueEnvironment {
   };
   /** The Session a Pane (and tab) works in, filed on each new item; Approvals groups by it. */
   sessionOf?: (paneId: string, panelId?: string) => NotifySession | undefined;
-  /** Both Panes run for the same loop: a later run may --update or --took an earlier run's card. */
-  sameLoop?: (callerPaneId: string, askerPaneId: string) => boolean;
   /** The machines saved on this screen (Settings → Remote), read from config: listed before their connections start. */
   savedMachineIds?: () => string[];
   /** The project a Pane belongs to, filed on each new item. */
@@ -1202,28 +1200,20 @@ export class NotifyQueue extends EventEmitter {
     if (candidates.length === 0) {
       throw new PaneError('ERR_NOTIFY_GONE', `There's no waiting approval ${wanted} on ${this.machine()}: it was answered or closed. Nothing was changed.`, 'Check the id or Q-n in the reply: line, or read the answer you already have.');
     }
-    // The caller's own card first; a card it reads only as another run of the same loop comes
-    // after, newest first, so a run never acts on an older run's card that shares its Q-n.
-    const own = candidates.filter(entry => this.mayRead(entry, caller, wanted, false));
-    if (own.length > 0) return pickNamed(own, caller, wanted, what);
-    const mine = candidates.filter(entry => this.mayRead(entry, caller, wanted)).sort((a, b) => b.item.createdAt - a.item.createdAt);
-    if (mine.length === 0) {
+    const own = candidates.filter(entry => this.mayRead(entry, caller, wanted));
+    if (own.length === 0) {
       const reader = candidates[0].item.reply?.reader?.name ?? candidates[0].item.source.name;
       throw new PaneError('ERR_NOTIFY_NOT_READER', `Only the agent reading ${wanted}'s reply (${reader}) can run --${what} on it, and this tab isn't it. Nothing was changed.`, 'Leave it to its reader. To ask the person something else, call notify as usual.');
     }
-    // A loop's other runs reach only waiting cards (mayRead), so an answered card is never one of these.
-    return mine[0];
+    return pickNamed(own, caller, wanted, what);
   }
 
-  /** `viaLoop`: also a card another run of the caller's loop asked, while it waits. */
-  private mayRead(entry: Entry, caller: NotifyReaderCaller, ref: string, viaLoop = true): boolean {
+  private mayRead(entry: Entry, caller: NotifyReaderCaller, ref: string): boolean {
     const { item } = entry;
     const reader = item.reply?.reader;
     // The open call the reply went back to holds its continuation id, and nobody else was given it:
     // that call's agent continues with it, from a terminal outside Pane as from a tab (D-294).
     if (reader && !reader.panelId && entry.continuation !== undefined && entry.continuation === ref) return true;
-    // Only while it waits: a card the person answered stays answered, whichever run comes next.
-    if (viaLoop && item.state === 'waiting' && caller.paneId && item.source.paneId && this.env.sameLoop?.(caller.paneId, item.source.paneId)) return true;
     const panelId = caller.panelId;
     if (!panelId) return false;
     if (reader?.panelId) return reader.panelId === panelId || panelId === item.source.panelId;

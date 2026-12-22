@@ -3302,135 +3302,6 @@ const CONTRACT_SECTION_11 = [
     "localControl": true
   },
   {
-    "name": "loops list",
-    "summary": "List loops (scheduled tasks) with their schedule, next run, and recent runs.",
-    "usage": [
-      "runpane loops list [--json] [--pane-dir <path>]"
-    ],
-    "toolsets": [
-      "core",
-      "loops",
-      "plugin"
-    ],
-    "jsonSchemas": [
-      "loopListResult"
-    ],
-    "localControl": true,
-    "otherMachines": true
-  },
-  {
-    "name": "loops create",
-    "summary": "Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-    "usage": [
-      "runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]"
-    ],
-    "mutates": true,
-    "additive": true,
-    "toolsets": [
-      "core",
-      "loops",
-      "plugin"
-    ],
-    "jsonSchemas": [
-      "loopInput",
-      "loopResult",
-      "loopDryRunResult"
-    ],
-    "localControl": true
-  },
-  {
-    "name": "loops update",
-    "summary": "Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-    "usage": [
-      "runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]"
-    ],
-    "mutates": true,
-    "idempotent": true,
-    "toolsets": [
-      "core",
-      "loops",
-      "plugin"
-    ],
-    "jsonSchemas": [
-      "loopInput",
-      "loopResult",
-      "loopDryRunResult"
-    ],
-    "localControl": true
-  },
-  {
-    "name": "loops run",
-    "summary": "Start a run of a loop now. The schedule stays the same.",
-    "usage": [
-      "runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]"
-    ],
-    "mutates": true,
-    "additive": true,
-    "toolsets": [
-      "core",
-      "loops",
-      "plugin"
-    ],
-    "jsonSchemas": [
-      "loopResult"
-    ],
-    "localControl": true
-  },
-  {
-    "name": "loops pause",
-    "summary": "Pause a loop: it starts no scheduled runs until resumed.",
-    "usage": [
-      "runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]"
-    ],
-    "mutates": true,
-    "idempotent": true,
-    "toolsets": [
-      "core",
-      "loops",
-      "plugin"
-    ],
-    "jsonSchemas": [
-      "loopResult"
-    ],
-    "localControl": true
-  },
-  {
-    "name": "loops resume",
-    "summary": "Resume a paused loop from its next scheduled time.",
-    "usage": [
-      "runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]"
-    ],
-    "mutates": true,
-    "idempotent": true,
-    "toolsets": [
-      "core",
-      "loops",
-      "plugin"
-    ],
-    "jsonSchemas": [
-      "loopResult"
-    ],
-    "localControl": true
-  },
-  {
-    "name": "loops delete",
-    "summary": "Delete a loop. It starts no more runs.",
-    "usage": [
-      "runpane loops delete --loop <id> --yes [--json] [--pane-dir <path>]"
-    ],
-    "mutates": true,
-    "idempotent": true,
-    "toolsets": [
-      "core",
-      "loops",
-      "plugin"
-    ],
-    "jsonSchemas": [
-      "loopDeleteResult"
-    ],
-    "localControl": true
-  },
-  {
     "name": "todos create",
     "summary": "Create a to-do: one piece of work with a title, a summary and what done means. By default Pane starts it at once in its own Session, through the load gate.",
     "usage": [
@@ -3853,12 +3724,12 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--name",
       "value": "<name>",
-      "description": "Name for the registered repository, created/renamed pane session, named lock, loop, or trigger."
+      "description": "Name for the registered repository, created/renamed pane session, named lock, or trigger."
     },
     {
       "name": "--worktree-name",
       "value": "<name>",
-      "description": "Worktree name to request. Defaults to --name. For a loop, the worktree and branch name template; defaults to loop-<name>."
+      "description": "Worktree name to request. Defaults to --name."
     },
     {
       "name": "--branch",
@@ -4078,11 +3949,6 @@ const CONTRACT_SECTION_12 = {
       "name": "--note",
       "value": "<text>",
       "description": "What a named lock is for. Outside a Pane terminal it also names the owner, so pass the same note to release it."
-    },
-    {
-      "name": "--loop",
-      "value": "<id>",
-      "description": "Loop id, from `runpane loops list`."
     },
     {
       "name": "--cron",
@@ -4362,7 +4228,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--asked",
       "value": "<text>",
-      "description": "notify --update: the person's question, as they typed it. Needed when the update answers their typed question; leave it out for your own update, such as a loop's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
+      "description": "notify --update: the person's question, as they typed it. Needed when the update answers their typed question; leave it out for your own update, such as a trigger's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
     },
     {
       "name": "--what-changed",
@@ -4664,10 +4530,6 @@ const CONTRACT_SECTION_12 = {
       "description": "inbox ack: clear every item of the --session; messages list: every message on this computer."
     },
     {
-      "name": "--paused",
-      "description": "loops create only: create the loop paused."
-    },
-    {
       "name": "--chat",
       "description": "Open --agent as a chat tab (over ACP, no terminal) instead of a terminal tab; the host lists the agents it can run."
     },
@@ -4811,9 +4673,6 @@ const CONTRACT_SECTION_13 = {
       "  runpane lock list [--session <id|name>] [--json] [--pane-dir <path>]",
       "  runpane machine health [--json]",
       "  runpane machine cleanup --kind <kind> [--yes] [--json]",
-      "  runpane loops list [--json]",
-      "  runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>] --yes",
-      "  runpane loops update|run|pause|resume|delete --loop <id> --yes",
       "  runpane todos list [--all] [--json]",
       "  runpane todos create <title> [--summary <markdown>] [--done-when <text>]... [--parent <T-n>] [--repo <selector>] [--no-start] [--json]",
       "  runpane todos show|start|stop|done|drop|archive <todo> [--json]",
@@ -5569,7 +5428,7 @@ const CONTRACT_SECTION_13 = {
       "The MCP server ships in the npm package and inside the Pane app. The Python package does not include it.",
       "",
       "Options:",
-      "  --toolsets <name,...>          core (default), all, read, repos, panes, panels, agents, sessions, loops, workspace, machine, git, docs, links, admin",
+      "  --toolsets <name,...>          core (default), all, read, repos, panes, panels, agents, sessions, workspace, machine, git, docs, links, admin",
       "  --read-only                    Serve only read-only tools"
     ],
     "relay": [
@@ -6300,7 +6159,7 @@ const CONTRACT_SECTION_13 = {
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
       "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
-      "                                  for your own update, such as a loop's next run (a reply it never",
+      "                                  for your own update, such as a trigger's next run (a reply it never",
       "                                  read is then saved as --asked, with a warning)",
       "  --what-changed <text>          With --update: one line per change",
       "  --resume <id>                  Keep waiting on a question an earlier call returned waiting for",
@@ -6439,205 +6298,6 @@ const CONTRACT_SECTION_13 = {
       "  --force                      Release a lock another owner holds (release).",
       "  --session <id|name>          Named Session whose locks to list or release.",
       "  --json                       Print JSON output."
-    ],
-    "loops": [
-      "Usage:",
-      "  runpane loops <list|create|update|run|pause|resume|delete> [options]",
-      "",
-      "Loops (scheduled tasks) start a new Pane in a fresh worktree on a cron schedule.",
-      "A Session loop instead sends its prompt to a Session's agent each run.",
-      "Loops are for large recurring jobs and run at most once an hour.",
-      "For short waits, use your agent harness's own sleep and wake.",
-      "Runs start only while Pane is running, in this machine's local time zone.",
-      "",
-      "Commands:",
-      "  runpane loops list [--json] [--pane-dir <path>]",
-      "  runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "  runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "  runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]",
-      "  runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]",
-      "  runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]",
-      "  runpane loops delete --loop <id> --yes [--json] [--pane-dir <path>]"
-    ],
-    "loops list": [
-      "Usage:",
-      "runpane loops list [--json] [--pane-dir <path>]",
-      "",
-      "List loops (scheduled tasks) with their schedule, next run, and recent runs.",
-      "",
-      "Options:",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops create": [
-      "Usage:",
-      "runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "",
-      "Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-      "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
-      "A Session loop sends its prompt to that Session's agent each run instead of creating a new Pane.",
-      "",
-      "Writing a good loop (the person is away while it runs):",
-      "  1. Reach the person only through cards and artifacts; they never open the loop's Pane,",
-      "     Session or terminal. Each finding, question or error (a source unreachable, a sign-in",
-      "     expired) is a `runpane notify` card that stands on its own: what was tried, the one thing",
-      "     they can do, and every artifact in --links. Act on their answers on the card.",
-      "  2. Remember across runs. Keep a ledger file of the items found, what each run covered, what",
-      "     was surfaced and the id of each card posted. Start each run by reading it, the last one or",
-      "     two outputs, and the card answers since the last run. Scan only what is new, and re-check",
-      "     open items.",
-      "  3. Never repeat. Surface an item only when it is new, newly urgent or overdue, matched by",
-      "     meaning, not wording, and record when it was last surfaced. While a card is unanswered,",
-      "     update it instead of posting another: `runpane notify --update <id> --what-changed <line>`,",
-      "     with the id from the ledger. Any later run of the same loop may update it.",
-      "  4. Post one card per run, or none when nothing qualifies.",
-      "  5. Publish each run's output to one place: the person's document destination, one folder",
-      "     per loop, named by date and slot, linking the previous output. Keep a copy by the ledger.",
-      "  6. Ask before acting outward. Propose anything that messages or changes something for",
-      "     someone else on an approve card, act only on approval, and limit how often one reminder",
-      "     is proposed.",
-      "  7. Start with a small window. Set the default look-ahead or look-back, widen it when the",
-      "     evidence calls for it, and record the window each run used.",
-      "  8. Keep the prompt in a file. After each edit, run `loops update --prompt-file` and read the",
-      "     saved loop back with `loops list`.",
-      "  9. Use cards that wait: --ui options or approve (such as \"Got it\" / \"Not interested\").",
-      "     An --ui info card disappears before the person is back.",
-      "`runpane docs read --doc docs/LOOPS.md` has a worked prompt.",
-      "",
-      "Options:",
-      "  --repo <selector>               Repository: active, id, exact path, or saved name.",
-      "  --session <id|name|new>         Session whose agent gets the prompt each run, instead of",
-      "                                  a new Pane; `new` creates a Session named after the loop.",
-      "                                  That agent then skips permission prompts for every message",
-      "                                  it gets, not only loop runs. Its agent must run in a",
-      "                                  terminal tab, not a chat tab. To put the Session away, pause",
-      "                                  it (`runpane sessions pause`); archiving it pauses the loop.",
-      "  --name <name>                   Loop name.",
-      "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
-      "                                  Runs skip permission prompts.",
-      "  --tool-command <command>        Command each run starts instead of an agent, such as",
-      "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
-      "                                  in Pane's terminal shell, Git Bash by default, so write bash or",
-      "                                  `cmd //c`: \"cmd //c echo hi > loop.txt\" works, \"cmd /c ...\" hangs.",
-      "  --prompt <text>                 Text typed into the agent or command after it starts; for a",
-      "                                  Session loop, the message sent to the Session's agent each run.",
-      "  --prompt-file <path|->          Read the prompt from a file or stdin.",
-      "  --worktree-name <template>      Worktree and branch name; defaults to loop-<name>. Project loops only.",
-      "  --paused                        Create the loop paused.",
-      "  --dry-run                       Check the schedule and print what would be saved.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops update": [
-      "Usage:",
-      "runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "",
-      "Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-      "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
-      "A Session loop sends its prompt to that Session's agent each run instead of creating a new Pane.",
-      "",
-      "Writing a good loop (the person is away while it runs):",
-      "  1. Reach the person only through cards and artifacts; they never open the loop's Pane,",
-      "     Session or terminal. Each finding, question or error (a source unreachable, a sign-in",
-      "     expired) is a `runpane notify` card that stands on its own: what was tried, the one thing",
-      "     they can do, and every artifact in --links. Act on their answers on the card.",
-      "  2. Remember across runs. Keep a ledger file of the items found, what each run covered, what",
-      "     was surfaced and the id of each card posted. Start each run by reading it, the last one or",
-      "     two outputs, and the card answers since the last run. Scan only what is new, and re-check",
-      "     open items.",
-      "  3. Never repeat. Surface an item only when it is new, newly urgent or overdue, matched by",
-      "     meaning, not wording, and record when it was last surfaced. While a card is unanswered,",
-      "     update it instead of posting another: `runpane notify --update <id> --what-changed <line>`,",
-      "     with the id from the ledger. Any later run of the same loop may update it.",
-      "  4. Post one card per run, or none when nothing qualifies.",
-      "  5. Publish each run's output to one place: the person's document destination, one folder",
-      "     per loop, named by date and slot, linking the previous output. Keep a copy by the ledger.",
-      "  6. Ask before acting outward. Propose anything that messages or changes something for",
-      "     someone else on an approve card, act only on approval, and limit how often one reminder",
-      "     is proposed.",
-      "  7. Start with a small window. Set the default look-ahead or look-back, widen it when the",
-      "     evidence calls for it, and record the window each run used.",
-      "  8. Keep the prompt in a file. After each edit, run `loops update --prompt-file` and read the",
-      "     saved loop back with `loops list`.",
-      "  9. Use cards that wait: --ui options or approve (such as \"Got it\" / \"Not interested\").",
-      "     An --ui info card disappears before the person is back.",
-      "`runpane docs read --doc docs/LOOPS.md` has a worked prompt.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop to change; other flags replace its values.",
-      "  --repo <selector>               Repository: active, id, exact path, or saved name.",
-      "  --session <id|name|new>         Session whose agent gets the prompt each run, instead of",
-      "                                  a new Pane; `new` creates a Session named after the loop.",
-      "                                  That agent then skips permission prompts for every message",
-      "                                  it gets, not only loop runs. Its agent must run in a",
-      "                                  terminal tab, not a chat tab. To put the Session away, pause",
-      "                                  it (`runpane sessions pause`); archiving it pauses the loop.",
-      "  --name <name>                   Loop name.",
-      "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
-      "                                  Runs skip permission prompts.",
-      "  --tool-command <command>        Command each run starts instead of an agent, such as",
-      "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
-      "                                  in Pane's terminal shell, Git Bash by default, so write bash or",
-      "                                  `cmd //c`: \"cmd //c echo hi > loop.txt\" works, \"cmd /c ...\" hangs.",
-      "  --prompt <text>                 Text typed into the agent or command after it starts; for a",
-      "                                  Session loop, the message sent to the Session's agent each run.",
-      "  --prompt-file <path|->          Read the prompt from a file or stdin.",
-      "  --worktree-name <template>      Worktree and branch name; defaults to loop-<name>. Project loops only.",
-      "  --dry-run                       Check the schedule and print what would be saved.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops run": [
-      "Usage:",
-      "runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Start a run of a loop now. The schedule stays the same.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops pause": [
-      "Usage:",
-      "runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Pause a loop: it starts no scheduled runs until resumed.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops resume": [
-      "Usage:",
-      "runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Resume a paused loop from its next scheduled time.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops delete": [
-      "Usage:",
-      "runpane loops delete --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Delete a loop. It starts no more runs.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
     ],
     "workspace list": [
       "Usage:",
@@ -8061,9 +7721,6 @@ const CONTRACT_SECTION_13 = {
       "  runpane lock list [--session <id|name>] [--json] [--pane-dir <path>]",
       "  python -m runpane machine health [--json]",
       "  python -m runpane machine cleanup --kind <kind> [--yes] [--json]",
-      "  python -m runpane loops list [--json]",
-      "  python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>] --yes",
-      "  python -m runpane loops update|run|pause|resume|delete --loop <id> --yes",
       "  python -m runpane todos list [--all] [--json]",
       "  python -m runpane todos create <title> [--summary <markdown>] [--done-when <text>]... [--parent <T-n>] [--repo <selector>] [--no-start] [--json]",
       "  python -m runpane todos show|start|stop|done|drop|archive <todo> [--json]",
@@ -9436,7 +9093,7 @@ const CONTRACT_SECTION_13 = {
       "  --update <id|Q-n>              Save a new version of the approval after the person's question, and wait on it;",
       "                                 pass only what changed, and mark a reworded choice with \"was\" (its old label)",
       "  --asked <text>                 With --update: the person's question, as they typed it; leave out",
-      "                                  for your own update, such as a loop's next run (a reply it never",
+      "                                  for your own update, such as a trigger's next run (a reply it never",
       "                                  read is then saved as --asked, with a warning)",
       "  --what-changed <text>          With --update: one line per change",
       "  --resume <id>                  Keep waiting on a question an earlier call returned waiting for",
@@ -9575,205 +9232,6 @@ const CONTRACT_SECTION_13 = {
       "  --force                      Release a lock another owner holds (release).",
       "  --session <id|name>          Named Session whose locks to list or release.",
       "  --json                       Print JSON output."
-    ],
-    "loops": [
-      "Usage:",
-      "  python -m runpane loops <list|create|update|run|pause|resume|delete> [options]",
-      "",
-      "Loops (scheduled tasks) start a new Pane in a fresh worktree on a cron schedule.",
-      "A Session loop instead sends its prompt to a Session's agent each run.",
-      "Loops are for large recurring jobs and run at most once an hour.",
-      "For short waits, use your agent harness's own sleep and wake.",
-      "Runs start only while Pane is running, in this machine's local time zone.",
-      "",
-      "Commands:",
-      "  python -m runpane loops list [--json] [--pane-dir <path>]",
-      "  python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "  python -m runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "  python -m runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]",
-      "  python -m runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]",
-      "  python -m runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]",
-      "  python -m runpane loops delete --loop <id> --yes [--json] [--pane-dir <path>]"
-    ],
-    "loops list": [
-      "Usage:",
-      "python -m runpane loops list [--json] [--pane-dir <path>]",
-      "",
-      "List loops (scheduled tasks) with their schedule, next run, and recent runs.",
-      "",
-      "Options:",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops create": [
-      "Usage:",
-      "python -m runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "",
-      "Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-      "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
-      "A Session loop sends its prompt to that Session's agent each run instead of creating a new Pane.",
-      "",
-      "Writing a good loop (the person is away while it runs):",
-      "  1. Reach the person only through cards and artifacts; they never open the loop's Pane,",
-      "     Session or terminal. Each finding, question or error (a source unreachable, a sign-in",
-      "     expired) is a `runpane notify` card that stands on its own: what was tried, the one thing",
-      "     they can do, and every artifact in --links. Act on their answers on the card.",
-      "  2. Remember across runs. Keep a ledger file of the items found, what each run covered, what",
-      "     was surfaced and the id of each card posted. Start each run by reading it, the last one or",
-      "     two outputs, and the card answers since the last run. Scan only what is new, and re-check",
-      "     open items.",
-      "  3. Never repeat. Surface an item only when it is new, newly urgent or overdue, matched by",
-      "     meaning, not wording, and record when it was last surfaced. While a card is unanswered,",
-      "     update it instead of posting another: `runpane notify --update <id> --what-changed <line>`,",
-      "     with the id from the ledger. Any later run of the same loop may update it.",
-      "  4. Post one card per run, or none when nothing qualifies.",
-      "  5. Publish each run's output to one place: the person's document destination, one folder",
-      "     per loop, named by date and slot, linking the previous output. Keep a copy by the ledger.",
-      "  6. Ask before acting outward. Propose anything that messages or changes something for",
-      "     someone else on an approve card, act only on approval, and limit how often one reminder",
-      "     is proposed.",
-      "  7. Start with a small window. Set the default look-ahead or look-back, widen it when the",
-      "     evidence calls for it, and record the window each run used.",
-      "  8. Keep the prompt in a file. After each edit, run `loops update --prompt-file` and read the",
-      "     saved loop back with `loops list`.",
-      "  9. Use cards that wait: --ui options or approve (such as \"Got it\" / \"Not interested\").",
-      "     An --ui info card disappears before the person is back.",
-      "`runpane docs read --doc docs/LOOPS.md` has a worked prompt.",
-      "",
-      "Options:",
-      "  --repo <selector>               Repository: active, id, exact path, or saved name.",
-      "  --session <id|name|new>         Session whose agent gets the prompt each run, instead of",
-      "                                  a new Pane; `new` creates a Session named after the loop.",
-      "                                  That agent then skips permission prompts for every message",
-      "                                  it gets, not only loop runs. Its agent must run in a",
-      "                                  terminal tab, not a chat tab. To put the Session away, pause",
-      "                                  it (`runpane sessions pause`); archiving it pauses the loop.",
-      "  --name <name>                   Loop name.",
-      "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
-      "                                  Runs skip permission prompts.",
-      "  --tool-command <command>        Command each run starts instead of an agent, such as",
-      "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
-      "                                  in Pane's terminal shell, Git Bash by default, so write bash or",
-      "                                  `cmd //c`: \"cmd //c echo hi > loop.txt\" works, \"cmd /c ...\" hangs.",
-      "  --prompt <text>                 Text typed into the agent or command after it starts; for a",
-      "                                  Session loop, the message sent to the Session's agent each run.",
-      "  --prompt-file <path|->          Read the prompt from a file or stdin.",
-      "  --worktree-name <template>      Worktree and branch name; defaults to loop-<name>. Project loops only.",
-      "  --paused                        Create the loop paused.",
-      "  --dry-run                       Check the schedule and print what would be saved.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops update": [
-      "Usage:",
-      "python -m runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]",
-      "",
-      "Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-      "With --repo, each run is a new Pane in a fresh worktree from the repo's default base branch.",
-      "A Session loop sends its prompt to that Session's agent each run instead of creating a new Pane.",
-      "",
-      "Writing a good loop (the person is away while it runs):",
-      "  1. Reach the person only through cards and artifacts; they never open the loop's Pane,",
-      "     Session or terminal. Each finding, question or error (a source unreachable, a sign-in",
-      "     expired) is a `runpane notify` card that stands on its own: what was tried, the one thing",
-      "     they can do, and every artifact in --links. Act on their answers on the card.",
-      "  2. Remember across runs. Keep a ledger file of the items found, what each run covered, what",
-      "     was surfaced and the id of each card posted. Start each run by reading it, the last one or",
-      "     two outputs, and the card answers since the last run. Scan only what is new, and re-check",
-      "     open items.",
-      "  3. Never repeat. Surface an item only when it is new, newly urgent or overdue, matched by",
-      "     meaning, not wording, and record when it was last surfaced. While a card is unanswered,",
-      "     update it instead of posting another: `runpane notify --update <id> --what-changed <line>`,",
-      "     with the id from the ledger. Any later run of the same loop may update it.",
-      "  4. Post one card per run, or none when nothing qualifies.",
-      "  5. Publish each run's output to one place: the person's document destination, one folder",
-      "     per loop, named by date and slot, linking the previous output. Keep a copy by the ledger.",
-      "  6. Ask before acting outward. Propose anything that messages or changes something for",
-      "     someone else on an approve card, act only on approval, and limit how often one reminder",
-      "     is proposed.",
-      "  7. Start with a small window. Set the default look-ahead or look-back, widen it when the",
-      "     evidence calls for it, and record the window each run used.",
-      "  8. Keep the prompt in a file. After each edit, run `loops update --prompt-file` and read the",
-      "     saved loop back with `loops list`.",
-      "  9. Use cards that wait: --ui options or approve (such as \"Got it\" / \"Not interested\").",
-      "     An --ui info card disappears before the person is back.",
-      "`runpane docs read --doc docs/LOOPS.md` has a worked prompt.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop to change; other flags replace its values.",
-      "  --repo <selector>               Repository: active, id, exact path, or saved name.",
-      "  --session <id|name|new>         Session whose agent gets the prompt each run, instead of",
-      "                                  a new Pane; `new` creates a Session named after the loop.",
-      "                                  That agent then skips permission prompts for every message",
-      "                                  it gets, not only loop runs. Its agent must run in a",
-      "                                  terminal tab, not a chat tab. To put the Session away, pause",
-      "                                  it (`runpane sessions pause`); archiving it pauses the loop.",
-      "  --name <name>                   Loop name.",
-      "  --cron <expr>                   Five-field cron in local time, such as \"0 3 * * *\"; at least 1 hour apart.",
-      "  --agent <claude|codex|cursor>   Agent each run starts; for a Session loop, the Session's agent.",
-      "                                  Runs skip permission prompts.",
-      "  --tool-command <command>        Command each run starts instead of an agent, such as",
-      "                                  ./scripts/nightly-report.sh. Project loops only. On Windows it runs",
-      "                                  in Pane's terminal shell, Git Bash by default, so write bash or",
-      "                                  `cmd //c`: \"cmd //c echo hi > loop.txt\" works, \"cmd /c ...\" hangs.",
-      "  --prompt <text>                 Text typed into the agent or command after it starts; for a",
-      "                                  Session loop, the message sent to the Session's agent each run.",
-      "  --prompt-file <path|->          Read the prompt from a file or stdin.",
-      "  --worktree-name <template>      Worktree and branch name; defaults to loop-<name>. Project loops only.",
-      "  --dry-run                       Check the schedule and print what would be saved.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops run": [
-      "Usage:",
-      "python -m runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Start a run of a loop now. The schedule stays the same.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops pause": [
-      "Usage:",
-      "python -m runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Pause a loop: it starts no scheduled runs until resumed.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops resume": [
-      "Usage:",
-      "python -m runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Resume a paused loop from its next scheduled time.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
-    ],
-    "loops delete": [
-      "Usage:",
-      "python -m runpane loops delete --loop <id> --yes [--json] [--pane-dir <path>]",
-      "",
-      "Delete a loop. It starts no more runs.",
-      "",
-      "Options:",
-      "  --loop <id>                     Loop id, from runpane loops list.",
-      "  --yes                           Confirm the change.",
-      "  --json                          Print JSON output.",
-      "  --pane-dir <path>               Connect to a specific Pane data directory."
     ],
     "workspace list": [
       "Usage:",
@@ -11002,9 +10460,6 @@ const CONTRACT_SECTION_14 = {
     "runpane machine health --json",
     "runpane machine cleanup --kind update-snapshot --json",
     "runpane machine cleanup --kind update-snapshot --yes --json",
-    "runpane loops create --repo active --name nightly-bug-sweep --cron \"0 3 * * *\" --agent claude --prompt \"Fix one bug from yesterday's issues\" --yes --json",
-    "runpane loops list --json",
-    "runpane loops run --loop <loop-id> --yes --json",
     "runpane todos create \"Keyboard sheet\" --done-when \"Sheet opens with ?\" --repo pane --json",
     "runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json",
     "runpane todos ask T-12 \"Should the sheet list chat shortcuts too?\" --json",
@@ -11090,7 +10545,6 @@ const CONTRACT_SECTION_14 = {
     "`sessions overview` read a live status, activity, git, and pull request overview for a named Session. Each panel in `panes[].panels[]` carries its own latest `runpane report` as `report`, so one call shows what every worker last reported and when (`reportedAt`, next to the panel's `state` and `lastActivityAt`). When a report's summary is a complete JSON object, such as a status file sent with `--summary-file`, `report.data` holds it exactly as the worker gave it; Pane never reads, renames or validates its fields. A summary that is not a JSON object (plain text, an array, a scalar or invalid JSON), is nested more than 64 levels deep, or was truncated (`summaryTruncated`), has no `data`. A panel that never reported has no `report`. `panes[].report` is still the newest report among the Pane's panels. Each panel also has `type` (`terminal`, `browser`, `editor`, `explorer`, `diff`, ...): a Pane linked whole lists every tab, with `explorer` and `diff` last, and a link that names tabs lists exactly those.",
     "`runpane lock acquire|release|list` coordinate a resource shared between agents, such as one test account. The caller's Pane and panel own the lock; it is scoped to the owner's Session (or global outside one), renews for the same owner, and is released on TTL expiry, owner panel exit, or owner Pane archive. `--wait` blocks in the daemon until the lock comes free.",
     "`runpane machine health` shows this machine's disk and memory levels, the Panes using the most memory, leak warnings, and the disk space Pane can free by tier. `runpane machine cleanup --kind <kind>` lists one kind of tier 1 or 2 item (a dry run) and deletes them with `--yes`; tier 3 items are not Pane's, so it refuses them and says how to free them. Agents free disk only through this command, never with rm.",
-    "`runpane loops list|create|update|run|pause|resume|delete` manage loops (scheduled tasks): a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, agents use their harness's own sleep and wake. See [LOOPS.md](LOOPS.md).",
     "`runpane todos create|update|attach|detach|show|list|assign|ask|comment|review|done|drop|archive|start|stop` manage to-dos, the person's list of agent work: each started to-do gets its own Session and orchestrator, and Pane keeps it moving until it is done. Each call records the caller's tab ($PANE_PANEL_ID). Attach plans, mock-ups, designs, PRs, findings and decisions as soon as they exist; ask the requester first with `todos ask`; replies are summaries of at most 2,000 characters; `todos review` needs attachments or `--no-attachments`; an agent marks a top-level to-do done only after the person's Accept or with `--person-said`. `--todo <T-n>` on `notify`, `report` and `agents start` links that card, report or agent to a to-do.",
     "`runpane agents start|status|send` finish the three common agent jobs in one call each: start an agent on a task (a new tab in the work's Pane with `--pane <id>`, or a new Pane for new work), check on it, and send it a follow-up.",
     "`runpane report --state ready|blocked|failed|done` is how a worker hands back its result. It stores the latest report on the worker's panel (state, `--pr`, `--head`, up to 16,000 characters of `--summary` or `--summary-file`, and the `--question` a blocked worker needs answered, with its buttons as `--choices` or `--questions` in notify's JSON), journals an opt-in `agent.report` watch event (`REPORT <pane-name> pane <pane-id> panel <panel-id> ready pr#747 fc5dce9`; it skips the `--min-interval` batch), records it as Session activity, and shows it in `agents status`, `panels list`, and `sessions overview` (each panel's own report as `panes[].panels[].report`, with a JSON object summary as `data`, and the Pane's newest as `panes[].report`). Inside a Pane terminal the panel comes from `PANE_SESSION_ID` and `PANE_PANEL_ID`; elsewhere pass `--pane` and `--panel`. It prints how many watches were waiting for the report and received it (`Delivered to 1 waiting watcher.`, `liveWatchers` in JSON). Zero means nobody was waiting right now, not that the report is lost: it stays on the panel, and a named-cursor watch receives it when it next waits.",
@@ -12248,94 +11702,6 @@ const CONTRACT_SECTION_15 = {
       "5000"
     ],
     [
-      "loops",
-      "create",
-      "--repo",
-      "active",
-      "--name",
-      "nightly",
-      "--cron",
-      "0 3 * * *",
-      "--agent",
-      "claude",
-      "--prompt",
-      "Sweep bugs",
-      "--worktree-name",
-      "nightly-sweep",
-      "--paused",
-      "--dry-run",
-      "--yes",
-      "--json"
-    ],
-    [
-      "loops",
-      "create",
-      "--repo=2",
-      "--name=deps",
-      "--cron=0 9 * * 1",
-      "--tool-command",
-      "./scripts/nightly-report.sh",
-      "--prompt-file",
-      "-"
-    ],
-    [
-      "loops",
-      "create",
-      "--session",
-      "new",
-      "--name",
-      "triage",
-      "--cron",
-      "0 9 * * 1-5",
-      "--agent",
-      "claude",
-      "--prompt",
-      "Triage",
-      "--yes"
-    ],
-    [
-      "loops",
-      "update",
-      "--loop",
-      "loop-1",
-      "--cron",
-      "0 4 * * *",
-      "--yes"
-    ],
-    [
-      "loops",
-      "update",
-      "--loop",
-      "loop-1",
-      "--session",
-      "Nightly",
-      "--yes"
-    ],
-    [
-      "loops",
-      "run",
-      "--loop=loop-1",
-      "--yes",
-      "--json"
-    ],
-    [
-      "loops",
-      "pause",
-      "--loop",
-      "loop-1",
-      "--pane-dir",
-      "/tmp/pane"
-    ],
-    [
-      "loops",
-      "list",
-      "--json"
-    ],
-    [
-      "loops",
-      "--help"
-    ],
-    [
       "notify",
       "--ui",
       "options",
@@ -12917,13 +12283,11 @@ const CONTRACT_SECTION_15 = {
   ],
   "npmHelpIncludes": [
     "pnpm dlx runpane@latest",
-    "npx --yes runpane@latest",
-    "runpane loops list"
+    "npx --yes runpane@latest"
   ],
   "pipHelpIncludes": [
     "pipx run runpane",
-    "python -m pip install runpane && python -m runpane setup",
-    "python -m runpane loops list"
+    "python -m pip install runpane && python -m runpane setup"
   ],
   "installHelpIncludes": [
     "--version <latest|vX.Y.Z>",
@@ -20361,246 +19725,6 @@ const CONTRACT_SECTION_16 = {
     },
     "additionalProperties": false
   },
-  "loopInput": {
-    "type": "object",
-    "required": [
-      "name",
-      "cron",
-      "enabled"
-    ],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "name": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
-        "type": "number"
-      },
-      "orchestrationSessionId": {
-        "type": "string"
-      },
-      "cron": {
-        "type": "string"
-      },
-      "agent": {
-        "enum": [
-          "claude",
-          "codex",
-          "cursor"
-        ]
-      },
-      "toolCommand": {
-        "type": "string"
-      },
-      "initialInput": {
-        "type": "string"
-      },
-      "worktreeTemplate": {
-        "type": "string"
-      },
-      "enabled": {
-        "type": "boolean"
-      }
-    },
-    "additionalProperties": false
-  },
-  "loop": {
-    "type": "object",
-    "required": [
-      "id",
-      "name",
-      "cron",
-      "enabled",
-      "createdAtMs",
-      "nextRunAtMs",
-      "scheduleText",
-      "runs"
-    ],
-    "properties": {
-      "id": {
-        "type": "string"
-      },
-      "name": {
-        "type": "string",
-        "minLength": 1
-      },
-      "projectId": {
-        "type": "number"
-      },
-      "orchestrationSessionId": {
-        "type": "string"
-      },
-      "cron": {
-        "type": "string"
-      },
-      "agent": {
-        "enum": [
-          "claude",
-          "codex",
-          "cursor"
-        ]
-      },
-      "toolCommand": {
-        "type": "string"
-      },
-      "initialInput": {
-        "type": "string"
-      },
-      "worktreeTemplate": {
-        "type": "string"
-      },
-      "enabled": {
-        "type": "boolean"
-      },
-      "createdAtMs": {
-        "type": "number"
-      },
-      "nextRunAtMs": {
-        "type": [
-          "number",
-          "null"
-        ]
-      },
-      "scheduleText": {
-        "type": "string"
-      },
-      "runs": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "required": [
-            "id",
-            "loopId",
-            "slotAtMs",
-            "trigger",
-            "status",
-            "error",
-            "sessionId"
-          ],
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "loopId": {
-              "type": "string"
-            },
-            "slotAtMs": {
-              "type": "number"
-            },
-            "trigger": {
-              "enum": [
-                "schedule",
-                "manual"
-              ]
-            },
-            "status": {
-              "enum": [
-                "started",
-                "failed",
-                "skipped"
-              ]
-            },
-            "error": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "sessionId": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "additionalProperties": false
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "loopListResult": {
-    "type": "object",
-    "required": [
-      "ok",
-      "loops"
-    ],
-    "properties": {
-      "ok": {
-        "const": true
-      },
-      "loops": {
-        "type": "array",
-        "items": {
-          "$ref": "#/jsonSchemas/loop"
-        }
-      }
-    },
-    "additionalProperties": false
-  },
-  "loopResult": {
-    "type": "object",
-    "required": [
-      "ok",
-      "loop"
-    ],
-    "properties": {
-      "ok": {
-        "const": true
-      },
-      "loop": {
-        "$ref": "#/jsonSchemas/loop"
-      }
-    },
-    "additionalProperties": false
-  },
-  "loopDryRunResult": {
-    "type": "object",
-    "required": [
-      "ok",
-      "dryRun",
-      "input",
-      "scheduleText",
-      "nextRunAtMs"
-    ],
-    "properties": {
-      "ok": {
-        "const": true
-      },
-      "dryRun": {
-        "const": true
-      },
-      "input": {
-        "$ref": "#/jsonSchemas/loopInput"
-      },
-      "scheduleText": {
-        "type": "string"
-      },
-      "nextRunAtMs": {
-        "type": "number"
-      }
-    },
-    "additionalProperties": false
-  },
-  "loopDeleteResult": {
-    "type": "object",
-    "required": [
-      "ok",
-      "deleted"
-    ],
-    "properties": {
-      "ok": {
-        "const": true
-      },
-      "deleted": {
-        "type": "string"
-      }
-    },
-    "additionalProperties": false
-  },
   "notifyChoice": {
     "type": "object",
     "required": [
@@ -24412,8 +23536,7 @@ const CONTRACT_SECTION_17 = {
       "Use `runpane panels input` only when exact bytes are required, such as Ctrl-C or handcrafted terminal input.",
       "Pane terminals draw inline images: sixel, iTerm2 inline images, and the kitty graphics protocol. Tools that need kitty graphics, such as terminal-browser and terminal-doom, run inside a Pane panel; `runpane doctor --json` reports the exact list under `terminal.graphicsProtocols`.",
       "After creating Panes or sending terminal input, validate with `panels wait` or bounded `panels screen`. For a harness that consumes streaming output, use `runpane watch --follow` (with `--session <id>` for a Session); its named consumer applies settling and batching. Adding numeric --since leaves it unnamed and bypasses cadence; --as cannot be combined with --since. A harness that wakes only when a process exits uses `runpane watch --as <name> --until-event --json` and runs it again after each event. Single-event waits deliver immediately without follow cadence. Never pipe `--follow` into `grep -m1` or `head`.",
-      "When several agents share one resource, such as a test account, name a lock in their prompts: each worker runs `runpane lock acquire --name <name> --ttl 30m --wait 1800000 --json` before using it and `runpane lock release --name <name>` after.",
-      "Loops (`runpane loops create`) run a task on a cron schedule, each run in a new Pane or, with `--session`, as a message to a Session's agent. They are for large recurring jobs, such as a nightly bug sweep, and run at most once an hour. For a short wait, use your agent harness's own sleep and wake instead."
+      "When several agents share one resource, such as a test account, name a lock in their prompts: each worker runs `runpane lock acquire --name <name> --ttl 30m --wait 1800000 --json` before using it and `runpane lock release --name <name>` after."
     ],
     "detailCommand": "runpane agent-context --command <command> [--json]",
     "tools": [
@@ -25130,7 +24253,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--toolsets",
           "value": "<name,...>",
           "required": false,
-          "description": "Comma-separated toolsets to serve: core (default), all, read, repos, panes, panels, agents, sessions, loops, workspace, machine, git, docs, links, admin."
+          "description": "Comma-separated toolsets to serve: core (default), all, read, repos, panes, panels, agents, sessions, workspace, machine, git, docs, links, admin."
         },
         {
           "name": "--read-only",
@@ -29647,7 +28770,7 @@ const CONTRACT_SECTION_17 = {
       "notes": [
         "A saved computer is tried route by route; one that does not connect within 2.5 seconds gives way to the next, so Tailscale being off falls back to the relay.",
         "A tailnet machine Pane has not saved answers on https://<machine>.<tailnet>.ts.net:8443 when Pane runs there with workspaces on.",
-        "A computer marked read only (`access: \"read\"` in JSON) shared itself read-only: look at it with sessions, panes, panels screen, panels output, agents status, todos and loops. Anything that changes it, and workspace read, write and exec, fails with ERR_READ_ONLY_ACCESS and a next step."
+        "A computer marked read only (`access: \"read\"` in JSON) shared itself read-only: look at it with sessions, panes, panels screen, panels output, agents status and todos. Anything that changes it, and workspace read, write and exec, fails with ERR_READ_ONLY_ACCESS and a next step."
       ],
       "jsonSchemas": [
         "workspaceListResult"
@@ -30374,406 +29497,6 @@ const CONTRACT_SECTION_17 = {
         "An id already cleared whose answer has no decision still records it."
       ]
     },
-    "loops list": {
-      "name": "loops list",
-      "summary": "List loops (scheduled tasks) with their schedule, next run, and recent runs.",
-      "details": "Lists every loop: its id, target (projectId for a repo, or orchestrationSessionId for a Session), cron and scheduleText, enabled, nextRunAtMs (null while paused), and its newest runs. A run's sessionId is its Pane (null for a Session loop's runs); read its progress with `runpane agents status --pane <id>`.",
-      "requiresPaneDaemon": true,
-      "mutates": false,
-      "arguments": [
-        {
-          "name": "--json",
-          "required": false,
-          "description": "Print machine-readable output."
-        },
-        {
-          "name": "--pane-dir",
-          "value": "<path>",
-          "required": false,
-          "description": "Connect to a specific Pane data directory."
-        }
-      ],
-      "examples": [
-        "runpane loops list --json"
-      ],
-      "jsonSchemas": [
-        "loopListResult"
-      ],
-      "notes": [
-        "Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake."
-      ]
-    },
-    "loops create": {
-      "name": "loops create",
-      "summary": "Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-      "details": "With --repo, each run is a new Pane in a fresh worktree branched from the repo's default base branch, started like `runpane panes create` with the agent or command and prompt given here. With --session, each run sends the prompt to that Session's agent instead of creating a Pane; a Session loop needs --agent and --prompt and takes no --tool-command. `new` creates a Session named after the loop. The Session's agent then skips permission prompts for every message it gets, not only loop runs; a custom launch command gets the flags after the agent's program, or after an `agent-farm run` launch's profile as `--native-arg=<flag>`. Runs start only while Pane is running, in the host's local time zone. A run up to 15 minutes late still starts; a later one is recorded as skipped and never caught up. Runs may overlap. Unattended agent runs skip permission prompts. Pane keeps each loop's last 10 run Panes and archives older ones.",
-      "requiresPaneDaemon": true,
-      "mutates": true,
-      "arguments": [
-        {
-          "name": "--repo",
-          "value": "<selector>",
-          "required": false,
-          "description": "Repository: active, id, exact path, or saved repository name. Each run is a new Pane in it. Pass this or --session."
-        },
-        {
-          "name": "--session",
-          "value": "<id|name|new>",
-          "required": false,
-          "description": "Session whose agent gets the prompt each run, by id or name, instead of a new Pane. `new` creates a Session named after the loop. The Session's agent then skips permission prompts for every message it gets, not only loop runs, and must run in a terminal tab, not a chat tab. Pass this or --repo."
-        },
-        {
-          "name": "--name",
-          "value": "<name>",
-          "required": true,
-          "description": "Loop name."
-        },
-        {
-          "name": "--cron",
-          "value": "<expr>",
-          "required": true,
-          "description": "Five-field cron in the host's local time zone, such as \"0 3 * * *\" (every day at 03:00). Runs must be at least 60 minutes apart."
-        },
-        {
-          "name": "--agent",
-          "value": "<claude|codex|cursor>",
-          "required": false,
-          "description": "Agent each run starts; for a Session loop, the Session's agent. Pass this or --tool-command."
-        },
-        {
-          "name": "--tool-command",
-          "value": "<command>",
-          "required": false,
-          "description": "Command each run starts instead of a built-in agent, such as `./scripts/nightly-report.sh` or `pnpm test`. Project loops only. On Windows it runs in Pane's terminal shell, Git Bash by default: write bash, or `cmd //c echo hi > loop.txt` rather than `cmd /c`."
-        },
-        {
-          "name": "--prompt",
-          "value": "<text>",
-          "required": false,
-          "description": "Text typed into the agent or command after it starts; for a Session loop, the message sent to the Session's agent each run."
-        },
-        {
-          "name": "--prompt-file",
-          "value": "<path|->",
-          "required": false,
-          "description": "Read the prompt from a file or stdin."
-        },
-        {
-          "name": "--worktree-name",
-          "value": "<template>",
-          "required": false,
-          "description": "Worktree and branch name template; defaults to loop-<name>. Project loops only."
-        },
-        {
-          "name": "--paused",
-          "required": false,
-          "description": "Create the loop paused."
-        },
-        {
-          "name": "--dry-run",
-          "required": false,
-          "description": "Check the cron and print the loop that would be saved, with its schedule and next run, without saving."
-        },
-        {
-          "name": "--yes",
-          "required": true,
-          "description": "Confirm the change."
-        },
-        {
-          "name": "--json",
-          "required": false,
-          "description": "Print machine-readable output."
-        },
-        {
-          "name": "--pane-dir",
-          "value": "<path>",
-          "required": false,
-          "description": "Connect to a specific Pane data directory."
-        }
-      ],
-      "examples": [
-        "runpane loops create --repo active --name nightly-bug-sweep --cron \"0 3 * * *\" --agent claude --prompt \"Fix one bug from yesterday's issues\" --yes --json",
-        "runpane loops create --repo <repo> --name dependency-check --cron \"0 9 * * 1\" --tool-command \"pnpm test\" --yes --json",
-        "runpane loops create --session new --name morning-triage --cron \"0 9 * * 1-5\" --agent claude --prompt \"Triage the new issues\" --yes --json"
-      ],
-      "jsonSchemas": [
-        "loopInput",
-        "loopResult",
-        "loopDryRunResult"
-      ],
-      "notes": [
-        "Saving rejects a cron whose runs fall less than 60 minutes apart. Check one first with --dry-run.",
-        "Writing a good loop: a loop runs while the person is away. Reach them only through `runpane notify` cards that wait (`--ui options` or `approve`, never `info`), each standing on its own with what was tried, the one thing they can do and every artifact in `--links`; act on their answers on the card.",
-        "Keep a ledger file of items found, what each run covered, what was surfaced and the id of each card posted. Start each run by reading it, the last one or two outputs and the card answers since the last run; scan only what is new and re-check open items.",
-        "Surface an item only when it is new, newly urgent or overdue, matched by meaning, not wording. Post one card per run, or none; while a card is unanswered, update it with `runpane notify --update <id> --what-changed <line>` (the id from the ledger) instead of posting another. Any later run of the same loop may update it.",
-        "Publish each run's output to the person's document destination, one folder per loop, named by date and slot and linking the previous output; keep a local copy by the ledger.",
-        "Propose anything that messages or changes something for someone else on an approve card and act only on approval; limit how often one reminder is proposed.",
-        "Start with a small look-ahead or look-back window, widen it when the evidence calls for it, and record the window each run used.",
-        "Keep the prompt in a file: after each edit run `runpane loops update --loop <id> --prompt-file <path> --yes` and read the saved loop back with `runpane loops list --json`. `runpane docs read --doc docs/LOOPS.md` has a worked prompt."
-      ]
-    },
-    "loops update": {
-      "name": "loops update",
-      "summary": "Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.",
-      "details": "Reads the loop, replaces the values you pass, and saves it. Passing --agent clears --tool-command and the other way round; --repo and --session replace each other the same way. Pause and resume with `loops pause` and `loops resume`. Runs start only while Pane is running, in the host's local time zone. A run up to 15 minutes late still starts; a later one is recorded as skipped and never caught up. Runs may overlap. Unattended agent runs skip permission prompts. Pane keeps each loop's last 10 run Panes and archives older ones.",
-      "requiresPaneDaemon": true,
-      "mutates": true,
-      "arguments": [
-        {
-          "name": "--loop",
-          "value": "<id>",
-          "required": true,
-          "description": "Loop id, from `runpane loops list`."
-        },
-        {
-          "name": "--repo",
-          "value": "<selector>",
-          "required": false,
-          "description": "Repository: active, id, exact path, or saved repository name. Each run is a new Pane in it. Pass this or --session."
-        },
-        {
-          "name": "--session",
-          "value": "<id|name|new>",
-          "required": false,
-          "description": "Session whose agent gets the prompt each run, by id or name, instead of a new Pane. `new` creates a Session named after the loop. The Session's agent then skips permission prompts for every message it gets, not only loop runs, and must run in a terminal tab, not a chat tab. Pass this or --repo."
-        },
-        {
-          "name": "--name",
-          "value": "<name>",
-          "required": false,
-          "description": "Loop name."
-        },
-        {
-          "name": "--cron",
-          "value": "<expr>",
-          "required": false,
-          "description": "Five-field cron in the host's local time zone, such as \"0 3 * * *\" (every day at 03:00). Runs must be at least 60 minutes apart."
-        },
-        {
-          "name": "--agent",
-          "value": "<claude|codex|cursor>",
-          "required": false,
-          "description": "Agent each run starts; for a Session loop, the Session's agent. Pass this or --tool-command."
-        },
-        {
-          "name": "--tool-command",
-          "value": "<command>",
-          "required": false,
-          "description": "Command each run starts instead of a built-in agent, such as `./scripts/nightly-report.sh` or `pnpm test`. Project loops only. On Windows it runs in Pane's terminal shell, Git Bash by default: write bash, or `cmd //c echo hi > loop.txt` rather than `cmd /c`."
-        },
-        {
-          "name": "--prompt",
-          "value": "<text>",
-          "required": false,
-          "description": "Text typed into the agent or command after it starts; for a Session loop, the message sent to the Session's agent each run."
-        },
-        {
-          "name": "--prompt-file",
-          "value": "<path|->",
-          "required": false,
-          "description": "Read the prompt from a file or stdin."
-        },
-        {
-          "name": "--worktree-name",
-          "value": "<template>",
-          "required": false,
-          "description": "Worktree and branch name template; defaults to loop-<name>. Project loops only."
-        },
-        {
-          "name": "--dry-run",
-          "required": false,
-          "description": "Check the cron and print the loop that would be saved, with its schedule and next run, without saving."
-        },
-        {
-          "name": "--yes",
-          "required": true,
-          "description": "Confirm the change."
-        },
-        {
-          "name": "--json",
-          "required": false,
-          "description": "Print machine-readable output."
-        },
-        {
-          "name": "--pane-dir",
-          "value": "<path>",
-          "required": false,
-          "description": "Connect to a specific Pane data directory."
-        }
-      ],
-      "examples": [
-        "runpane loops update --loop <loop-id> --cron \"0 4 * * *\" --yes --json"
-      ],
-      "jsonSchemas": [
-        "loopInput",
-        "loopResult",
-        "loopDryRunResult"
-      ],
-      "notes": [
-        "Writing a good loop: a loop runs while the person is away. Reach them only through `runpane notify` cards that wait (`--ui options` or `approve`, never `info`), each standing on its own with what was tried, the one thing they can do and every artifact in `--links`; act on their answers on the card.",
-        "Keep a ledger file of items found, what each run covered, what was surfaced and the id of each card posted. Start each run by reading it, the last one or two outputs and the card answers since the last run; scan only what is new and re-check open items.",
-        "Surface an item only when it is new, newly urgent or overdue, matched by meaning, not wording. Post one card per run, or none; while a card is unanswered, update it with `runpane notify --update <id> --what-changed <line>` (the id from the ledger) instead of posting another. Any later run of the same loop may update it.",
-        "Publish each run's output to the person's document destination, one folder per loop, named by date and slot and linking the previous output; keep a local copy by the ledger.",
-        "Propose anything that messages or changes something for someone else on an approve card and act only on approval; limit how often one reminder is proposed.",
-        "Start with a small look-ahead or look-back window, widen it when the evidence calls for it, and record the window each run used.",
-        "Keep the prompt in a file: after each edit run `runpane loops update --loop <id> --prompt-file <path> --yes` and read the saved loop back with `runpane loops list --json`. `runpane docs read --doc docs/LOOPS.md` has a worked prompt."
-      ]
-    },
-    "loops run": {
-      "name": "loops run",
-      "summary": "Start a run of a loop now. The schedule stays the same.",
-      "details": "Starts a run now, as a new Pane or a message to the loop's Session, even while the loop is paused or another run is still going. The schedule stays the same, and the run counts toward the 10 kept runs.",
-      "requiresPaneDaemon": true,
-      "mutates": true,
-      "arguments": [
-        {
-          "name": "--loop",
-          "value": "<id>",
-          "required": true,
-          "description": "Loop id, from `runpane loops list`."
-        },
-        {
-          "name": "--yes",
-          "required": true,
-          "description": "Confirm the change."
-        },
-        {
-          "name": "--json",
-          "required": false,
-          "description": "Print machine-readable output."
-        },
-        {
-          "name": "--pane-dir",
-          "value": "<path>",
-          "required": false,
-          "description": "Connect to a specific Pane data directory."
-        }
-      ],
-      "examples": [
-        "runpane loops run --loop <loop-id> --yes --json"
-      ],
-      "jsonSchemas": [
-        "loopResult"
-      ],
-      "notes": [
-        "The result is the loop; `runs[0]` is the new run, with `status` started or failed and `sessionId` its Pane (null for a Session loop).",
-        "Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake."
-      ]
-    },
-    "loops pause": {
-      "name": "loops pause",
-      "summary": "Pause a loop: it starts no scheduled runs until resumed.",
-      "details": "A paused loop starts no scheduled runs. `loops run` still starts one by hand.",
-      "requiresPaneDaemon": true,
-      "mutates": true,
-      "arguments": [
-        {
-          "name": "--loop",
-          "value": "<id>",
-          "required": true,
-          "description": "Loop id, from `runpane loops list`."
-        },
-        {
-          "name": "--yes",
-          "required": true,
-          "description": "Confirm the change."
-        },
-        {
-          "name": "--json",
-          "required": false,
-          "description": "Print machine-readable output."
-        },
-        {
-          "name": "--pane-dir",
-          "value": "<path>",
-          "required": false,
-          "description": "Connect to a specific Pane data directory."
-        }
-      ],
-      "examples": [
-        "runpane loops pause --loop <loop-id> --yes --json"
-      ],
-      "jsonSchemas": [
-        "loopResult"
-      ],
-      "notes": []
-    },
-    "loops resume": {
-      "name": "loops resume",
-      "summary": "Resume a paused loop from its next scheduled time.",
-      "details": "Runs resume at the next scheduled time. Runs missed while paused are not caught up.",
-      "requiresPaneDaemon": true,
-      "mutates": true,
-      "arguments": [
-        {
-          "name": "--loop",
-          "value": "<id>",
-          "required": true,
-          "description": "Loop id, from `runpane loops list`."
-        },
-        {
-          "name": "--yes",
-          "required": true,
-          "description": "Confirm the change."
-        },
-        {
-          "name": "--json",
-          "required": false,
-          "description": "Print machine-readable output."
-        },
-        {
-          "name": "--pane-dir",
-          "value": "<path>",
-          "required": false,
-          "description": "Connect to a specific Pane data directory."
-        }
-      ],
-      "examples": [
-        "runpane loops resume --loop <loop-id> --yes --json"
-      ],
-      "jsonSchemas": [
-        "loopResult"
-      ],
-      "notes": []
-    },
-    "loops delete": {
-      "name": "loops delete",
-      "summary": "Delete a loop. It starts no more runs.",
-      "details": "Deletes the loop and its schedule.",
-      "requiresPaneDaemon": true,
-      "mutates": true,
-      "arguments": [
-        {
-          "name": "--loop",
-          "value": "<id>",
-          "required": true,
-          "description": "Loop id, from `runpane loops list`."
-        },
-        {
-          "name": "--yes",
-          "required": true,
-          "description": "Confirm the change."
-        },
-        {
-          "name": "--json",
-          "required": false,
-          "description": "Print machine-readable output."
-        },
-        {
-          "name": "--pane-dir",
-          "value": "<path>",
-          "required": false,
-          "description": "Connect to a specific Pane data directory."
-        }
-      ],
-      "examples": [
-        "runpane loops delete --loop <loop-id> --yes --json"
-      ],
-      "jsonSchemas": [
-        "loopDeleteResult"
-      ],
-      "notes": []
-    },
     "notify": {
       "name": "notify",
       "summary": "Ask the person a question, or tell them something, wherever they are, and get their answer back.",
@@ -30956,7 +29679,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--asked",
           "value": "<text>",
           "required": false,
-          "description": "With update: the person's question, as they typed it. Required when the update answers their typed question; leave it out for your own update, such as a loop's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
+          "description": "With update: the person's question, as they typed it. Required when the update answers their typed question; leave it out for your own update, such as a trigger's next run. Left out while the card holds a reply this caller never read (one typed after the run that asked had exited), Pane saves that reply as --asked and says so in warnings."
         },
         {
           "name": "--what-changed",
@@ -34007,8 +32730,6 @@ const CONTRACT_SECTION_17 = {
     "When you need the person (a choice, an approval, a short answer), call the `notify` MCP tool (or `runpane notify`) instead of asking in the terminal. If it returns `waiting`, call it again with `resume`; if it returns `unavailable`, ask in the terminal. Claude's own card (AskUserQuestion) is only for a quick question in the chat the person is typing in, about their latest message, that steers only this turn; everything else is an approval card, and Codex and other agents always use one. A worker in a Pane Session (`PANE_SESSION_DIR` set, `PANE_ORCHESTRATION_SESSION_ID` unset) doesn't call `notify`: it reports blocked to its orchestrator with `runpane report --state blocked --question \"<question>\"`. Its orchestrator relays that card with `runpane notify --relays <item> ...`, the answer goes straight to the worker's tab, and the orchestrator records it with `runpane inbox ack <item> --decision <D-n>`. For an API key, token or password, call `secrets_request` (or `runpane secrets request`), never `ask`; if that returns `unavailable`, ask the person to save it in Pane under Settings > Secrets. For a secret from 1Password, call `secrets_lease` (or `runpane secrets lease`) and wait; on `SECRET_LEASE_ENDED`, run the next step it names.",
     "",
     "To free disk or memory, run `runpane machine health` and delete only with `runpane machine cleanup` (a dry run until `--yes`), never `rm`. Put QA roots and test instances in the Pane's scratch folder (`$PANE_SCRATCH_DIR`).",
-    "",
-    "Loops: before `runpane loops create` or `loops update`, read its `--help`. A loop runs while the person is away, so it reaches them only through cards that wait, keeps a ledger so it never repeats itself, and keeps its prompt in a file. To put a Session loop's Session away, pause it with `runpane sessions pause`: its loops keep running and each run starts its agent again; archiving it pauses its loops.",
     "",
     "CLI: `npm i -g runpane` (or `npx --yes runpane@latest`), then `runpane doctor --json`. Full command reference: `runpane agent-context --json`.",
     "",

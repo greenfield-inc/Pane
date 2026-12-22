@@ -58,7 +58,6 @@ const BROWSER_SPECS = [
   'leaderboard.spec.ts',
   'link-popover.spec.ts',
   'live-preview-toast.spec.ts',
-  'loops.spec.ts',
   'machine-health-cards.spec.ts',
   'machine-health-resources.spec.ts',
   'main-repo-isolation.spec.ts',

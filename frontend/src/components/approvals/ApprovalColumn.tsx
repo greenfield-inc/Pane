@@ -605,7 +605,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, menuFor }: {
               <span className="min-w-0 flex-1">{item.revision.asked ? 'Updated after your question' : 'Updated'}{item.readyAgain !== undefined ? ' · ready again' : ''}</span>
               <span className="rounded-full bg-surface-primary px-2 py-px text-[12px] font-semibold text-status-info-on-tint">v{item.version ?? 2}</span>
             </div>
-            {/* The asker's own update (a loop's next run, say) answers no question of yours. */}
+            {/* The asker's own update (a trigger's next run, say) answers no question of yours. */}
             {item.revision.asked && (
               <blockquote className="mt-3 rounded-lg border-l-[3px] border-status-info bg-surface-primary px-3 py-2">
                 <div className="text-[12px] text-text-tertiary">You asked</div>

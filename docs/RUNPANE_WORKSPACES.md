@@ -30,7 +30,7 @@ These commands ship in the npm CLI (`npm i -g runpane`, or `npx --yes runpane@la
 
 `workspace <machine> <runpane command>` runs any command that talks to Pane, such as `sessions list`, `panes list`, or `workspace state`, against that machine's Pane. Commands that only make sense on the machine you type them on (`doctor`, `agent-context`, `mcp`, `docs`, `install`) are refused with the alternative: run them there with `runpane workspace <machine> exec -- 'runpane doctor'`.
 
-The MCP tools that look (`workspace_state`, `sessions_list`, `sessions_get`, `sessions_overview`, `panes_list`, `panels_list`, `panels_screen`, `panels_output`, `panels_last_message`, `agents_status`, `repos_list`, `loops_list`) take a `machine` input that does the same.
+The MCP tools that look (`workspace_state`, `sessions_list`, `sessions_get`, `sessions_overview`, `panes_list`, `panels_list`, `panels_screen`, `panels_output`, `panels_last_message`, `agents_status`, `repos_list`) take a `machine` input that does the same.
 
 ## A read-only computer
 
@@ -40,11 +40,10 @@ The MCP tools that look (`workspace_state`, `sessions_list`, `sessions_get`, `se
 |---|---|
 | What its agents are doing | `sessions list`, `sessions get`, `sessions overview`, `agents status`, `workspace state` |
 | Panes, tabs and what they print | `repos list`, `panes list`, `panels list`, `panels screen`, `panels output`, `panels last-message` |
-| Scheduled work | `loops list` |
 
 Every other command, such as `exec`, `read`, `write`, `panes create`, `panels submit` and `ask --machine`, exits 1 with `ERR_READ_ONLY_ACCESS`, says nothing was run or changed, and gives the next step: ask its owner for full access. Their Pane refuses it, so the MCP tools get the same error. `watch` prints it as a `WATCH ERROR` line, with no next step, and exits 2: to follow a read-only computer, poll `workspace state` or `agents status`.
 
-Answers leave out launch commands and the settings of repositories, Sessions and loops; see [Full access or Read only](QR_PAIRING.md#full-access-or-read-only). Follow-up commands in an answer (`nextCommand`, `next`) name the computer you asked.
+Answers leave out launch commands and the settings of repositories and Sessions; see [Full access or Read only](QR_PAIRING.md#full-access-or-read-only). Follow-up commands in an answer (`nextCommand`, `next`) name the computer you asked.
 
 ## Turning it on
 

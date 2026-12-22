@@ -44,7 +44,6 @@ import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 import { registerSessionGroupHandlers } from './sessionGroups';
 import { registerExportHandlers } from './export';
 import { registerSetupHandlers } from './setup';
-import { registerLoopHandlers } from './loops';
 import { registerTodoHandlers } from './todos';
 import { registerProfileHandlers } from './profiles';
 import { registerAgentMessageHandlers } from './agentMessages';
@@ -219,7 +218,6 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerUsageHandlers(ipcMain, commandRegistry);
   registerSessionImportHandlers(ipcMain, services, commandRegistry);
   registerSessionMoveHandlers(ipcMain, services, commandRegistry);
-  if (services.loopManager) registerLoopHandlers(ipcMain, services.loopManager, commandRegistry);
   registerTodoHandlers(ipcMain, services, commandRegistry);
   registerProfileHandlers(ipcMain, services, undefined, commandRegistry);
   registerAgentMessageHandlers(ipcMain, services, commandRegistry);

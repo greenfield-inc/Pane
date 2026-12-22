@@ -58,10 +58,9 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'terminal:getState',
   'terminal:getAltScreenState',
   'terminal:getScrollbackClean',
-  // To-dos and loops: the owner's work lists.
+  // To-dos: the owner's work list.
   'todos:snapshot',
   'todos:detail',
-  'loops:list',
   // What a client shows before a Session opens. A read-only device gets no shortcuts, commands, voice, pinned profiles or Start pinned default (`remote:pwa-affordances`).
   'remote:pwa-affordances',
   // Not `profiles:photos`: the pictures are for New Session, and a read-only device starts none.
@@ -79,7 +78,6 @@ const READ_CHANNELS: ReadonlySet<string> = new Set([
   'runpane:workspace:state',
   'runpane:todos:list',
   'runpane:todos:show',
-  'runpane:loops:list',
   // The computer's name and Pane version, for `runpane workspace list`.
   'runpane:workspaces:describe',
   // This computer's own address, already known from pairing, and tokens (read-only ones) on the computers linked with it.
@@ -150,7 +148,6 @@ const READ_EVENT_CHANNELS: ReadonlySet<string> = new Set([
   'orchestration-sessions:overview-updated',
   // "Read the list again", with no contents.
   'todos:changed',
-  'loops:changed',
   'session-groups:changed',
 ]);
 
@@ -187,7 +184,7 @@ export function readOnlyRefusal(what: string) {
 }
 
 /**
- * Settings inside a readable record: a repository's scripts and prompts, and how a Session or loop
+ * Settings inside a readable record: a repository's scripts and prompts, and how a Session
  * launches and behaves. They are configuration and can hold a key the screen never shows. Dropped wherever
  * they appear in a read-only device's answers and events.
  */

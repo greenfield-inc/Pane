@@ -364,31 +364,6 @@ describe('NotifyQueue replies (the reply contract)', () => {
     expect(item(queue, 'q20')?.reply).toBeUndefined();
   });
 
-  it('a loop\'s next run gets the reply the person typed after the last run exited: its update quotes it, and says so (#1464)', async () => {
-    const run1: NotifySource = { name: 'nightly', agent: 'Claude', paneId: 'run-1', panelId: 'r1' };
-    const first = queueWith({ sameLoop: () => true });
-    void first.ask({ question: { ui: 'ask', title: 'Q-1: ship tonight?' }, source: run1, id: 'card' });
-    first.dispose();
-    const queue = queueWith({ sameLoop: () => true });
-    // The run that asked has exited; the person types on its card later.
-    gone.set('r1', 'its run ended');
-    queue.run({ type: 'answer', id: 'card', answer: { picks: [], text: 'only if the backup finished' } });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(typed).toEqual([]);
-    expect(item(queue, 'card')).toMatchObject({ state: 'waiting', reply: { state: 'unread', text: 'only if the backup finished' } });
-
-    // The next run refreshes the card as its own update, with no --asked: the person's words become it.
-    const updated = queue.update({ paneId: 'run-2', panelId: 'r2' }, 'Q-1', { asked: '', whatChanged: 'Checked the backup: it finished' }, 50_000);
-    expect(item(queue, 'card')).toMatchObject({ state: 'waiting', version: 2, revision: { asked: 'only if the backup finished', whatChanged: ['Checked the backup: it finished'] } });
-    expect(item(queue, 'card')?.reply).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(50_000);
-    const result = await updated;
-    expect(result).toMatchObject({ waiting: true, id: 'card' });
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings?.[0]).toContain('"only if the backup finished"');
-    expect(result.warnings?.[0]).toContain('saved it as this version\'s --asked');
-  });
-
   it.each([
     { reason: 'Session archived', says: 'Session archived' },
     { reason: 'Pane archived', says: 'its tab closed' },
@@ -611,23 +586,6 @@ describe('NotifyQueue replies (the reply contract)', () => {
     await second;
     expect(queue.took({ panelId: 'orch' }, 'Q-1', 'question')).toMatchObject({ took: 'question', id: 'run-2' });
     expect(item(queue, 'run-1')?.state).toBe('answered');
-  });
-
-  it('a loop\'s later run cannot reopen a card the person answered by typing, but still reaches its own and a waiting one', async () => {
-    const queue = queueWith({ sameLoop: () => true });
-    const run1: NotifySource = { name: 'nightly', agent: 'Claude', paneId: 'run-1', panelId: 'r1' };
-    const run2: NotifySource = { name: 'nightly', agent: 'Claude', paneId: 'run-2', panelId: 'r2' };
-    const asked = queue.ask({ question: { ui: 'ask', title: 'Q-1: ship tonight?' }, source: run1, id: 'first' });
-    queue.run({ type: 'answer', id: 'first', answer: { picks: [], text: 'yes, after the backup' } });
-    await asked;
-    expect(() => queue.took({ paneId: 'run-2', panelId: 'r2' }, 'Q-1', 'question')).toThrow(/Only the agent reading/);
-    expect(item(queue, 'first')).toMatchObject({ state: 'answered', answerSummary: 'yes, after the backup' });
-    // Its own card with the same Q-n is still its own to reopen.
-    const own = queue.ask({ question: { ui: 'ask', title: 'Q-1: ship tonight?' }, source: run2, id: 'second' });
-    queue.run({ type: 'answer', id: 'second', answer: { picks: [], text: 'which build?' } });
-    await own;
-    expect(queue.took({ paneId: 'run-2', panelId: 'r2' }, 'Q-1', 'question')).toMatchObject({ took: 'question', id: 'second' });
-    expect(item(queue, 'first')?.state).toBe('answered');
   });
 
   it('J10: with the asker gone, the reply goes to the relaying orchestrator', async () => {

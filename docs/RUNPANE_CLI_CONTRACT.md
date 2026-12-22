@@ -146,9 +146,6 @@ runpane lock list --json
 runpane machine health --json
 runpane machine cleanup --kind update-snapshot --json
 runpane machine cleanup --kind update-snapshot --yes --json
-runpane loops create --repo active --name nightly-bug-sweep --cron "0 3 * * *" --agent claude --prompt "Fix one bug from yesterday's issues" --yes --json
-runpane loops list --json
-runpane loops run --loop <loop-id> --yes --json
 runpane todos create "Keyboard sheet" --done-when "Sheet opens with ?" --repo pane --json
 runpane todos attach T-12 tmp/plan/cover-sheet.html --kind plan --json
 runpane todos ask T-12 "Should the sheet list chat shortcuts too?" --json
@@ -286,8 +283,6 @@ The desktop app treats one consumer name specially: while a `runpane watch --as 
 `runpane lock acquire|release|list` coordinate a resource shared between agents, such as one test account. The caller's Pane and panel own the lock; it is scoped to the owner's Session (or global outside one), renews for the same owner, and is released on TTL expiry, owner panel exit, or owner Pane archive. `--wait` blocks in the daemon until the lock comes free.
 
 `runpane machine health` shows this machine's disk and memory levels, the Panes using the most memory, leak warnings, and the disk space Pane can free by tier. `runpane machine cleanup --kind <kind>` lists one kind of tier 1 or 2 item (a dry run) and deletes them with `--yes`; tier 3 items are not Pane's, so it refuses them and says how to free them. Agents free disk only through this command, never with rm.
-
-`runpane loops list|create|update|run|pause|resume|delete` manage loops (scheduled tasks): a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, agents use their harness's own sleep and wake. See [LOOPS.md](LOOPS.md).
 
 `runpane todos create|update|attach|detach|show|list|assign|ask|comment|review|done|drop|archive|start|stop` manage to-dos, the person's list of agent work: each started to-do gets its own Session and orchestrator, and Pane keeps it moving until it is done. Each call records the caller's tab ($PANE_PANEL_ID). Attach plans, mock-ups, designs, PRs, findings and decisions as soon as they exist; ask the requester first with `todos ask`; replies are summaries of at most 2,000 characters; `todos review` needs attachments or `--no-attachments`; an agent marks a top-level to-do done only after the person's Accept or with `--person-said`. `--todo <T-n>` on `notify`, `report` and `agents start` links that card, report or agent to a to-do.
 
@@ -495,13 +490,6 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `pr watch`: Register durable GitHub PR monitoring for a Pane.
 - `pr unwatch`: Remove a Pane’s explicit PR registration.
 - `pr list`: List PR registrations and stopped watches.
-- `loops list`: List loops (scheduled tasks) with their schedule, next run, and recent runs.
-- `loops create`: Create a loop: a cron schedule that starts a new Pane in a fresh worktree for each run, or sends a prompt to a Session's agent. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.
-- `loops update`: Change a loop's repo or Session, name, schedule, agent or command, prompt, or worktree template. Loops are for large recurring jobs and run at most once an hour; for short waits, use your agent harness's own sleep and wake.
-- `loops run`: Start a run of a loop now. The schedule stays the same.
-- `loops pause`: Pause a loop: it starts no scheduled runs until resumed.
-- `loops resume`: Resume a paused loop from its next scheduled time.
-- `loops delete`: Delete a loop. It starts no more runs.
 - `todos create`: Create a to-do: one piece of work with a title, a summary and what done means. By default Pane starts it at once in its own Session, through the load gate.
 - `todos update`: Change a to-do's title, summary or done-when lines, or check lines off.
 - `todos attach`: Attach a file or URL to a to-do: a plan, mock-up, design, PR, findings, decision or other page.
@@ -697,13 +685,6 @@ runpane groups remove <session>... [--json] [--pane-dir <path>]
 runpane pr watch [--pane <id>] --url <PR URL> [--head <full-sha>] [--json] [--pane-dir <path>]
 runpane pr unwatch [--pane <id>] --url <PR URL> [--json] [--pane-dir <path>]
 runpane pr list [--pane <id>] [--json] [--pane-dir <path>]
-runpane loops list [--json] [--pane-dir <path>]
-runpane loops create (--repo <selector>|--session <id|name|new>) --name <name> --cron <expr> (--agent <claude|codex|cursor>|--tool-command <command>) [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--paused] [--dry-run] --yes [--json] [--pane-dir <path>]
-runpane loops update --loop <id> [--repo <selector>|--session <id|name|new>] [--name <name>] [--cron <expr>] [--agent <claude|codex|cursor>|--tool-command <command>] [--prompt <text>|--prompt-file <path|->] [--worktree-name <template>] [--dry-run] --yes [--json] [--pane-dir <path>]
-runpane loops run --loop <id> --yes [--json] [--pane-dir <path>]
-runpane loops pause --loop <id> --yes [--json] [--pane-dir <path>]
-runpane loops resume --loop <id> --yes [--json] [--pane-dir <path>]
-runpane loops delete --loop <id> --yes [--json] [--pane-dir <path>]
 runpane todos create <title> [--summary <markdown>] [--done-when <text>]... [--parent <T-n>] [--repo <selector>] [--agent <agent>] [--attach <file|url>]... [--no-start] [--json] [--pane-dir <path>]
 runpane todos update <todo> [--title <title>] [--summary <markdown>] [--done-when <text>]... [--check <n,...>] [--uncheck <n,...>] [--json] [--pane-dir <path>]
 runpane todos attach <todo> <target> [--kind <plan|mockup|design|pr|findings|decision|doc|image|link>] [--label <label>] [--note <text>] [--json] [--pane-dir <path>]
@@ -797,8 +778,6 @@ When you need the person (a choice, an approval, a short answer), call the `noti
 
 To free disk or memory, run `runpane machine health` and delete only with `runpane machine cleanup` (a dry run until `--yes`), never `rm`. Put QA roots and test instances in the Pane's scratch folder (`$PANE_SCRATCH_DIR`).
 
-Loops: before `runpane loops create` or `loops update`, read its `--help`. A loop runs while the person is away, so it reaches them only through cards that wait, keeps a ledger so it never repeats itself, and keeps its prompt in a file. To put a Session loop's Session away, pause it with `runpane sessions pause`: its loops keep running and each run starts its agent again; archiving it pauses its loops.
-
 CLI: `npm i -g runpane` (or `npx --yes runpane@latest`), then `runpane doctor --json`. Full command reference: `runpane agent-context --json`.
 
 Devices: the `device_*` MCP tools (or `runpane devices`) open an iOS simulator or Android emulator as a tab in the calling Pane, then drive it. `runpane docs read --doc docs/DEVICES.md` has the rest.
@@ -878,7 +857,6 @@ These flags are consumed by local daemon-control commands:
 --wait <milliseconds>
 --timeout <duration>
 --note <text>
---loop <id>
 --cron <expr>
 --message <message>
 --query <text>
@@ -1001,7 +979,6 @@ These flags are consumed by local daemon-control commands:
 --expect-report
 --no-expect-report
 --all
---paused
 --chat
 --full-access
 --hook

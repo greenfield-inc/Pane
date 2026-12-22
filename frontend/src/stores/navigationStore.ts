@@ -80,7 +80,6 @@ interface NavigationState {
   resourcesMachineId: string | null;
   navigateToMissionControl: () => void;
   navigateToSsh: () => void;
-  navigateToLoops: () => void;
   /**
    * Opens Approvals (the `notify` view), on `itemId` when given. The first entry remembers the
    * view and Pane you left (`returnPaneId`), which `leaveApprovals` hands back.
@@ -275,12 +274,6 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   navigateToSsh: () => set({
     activeView: 'ssh',
-    activeProjectId: null
-  }),
-
-  // Loops span every project, so the page clears the project scope.
-  navigateToLoops: () => set({
-    activeView: 'loops',
     activeProjectId: null
   }),
 
