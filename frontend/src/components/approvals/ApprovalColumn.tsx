@@ -309,10 +309,10 @@ export { Chip as ApprovalChip, KeyTip as ApprovalKeyTip, SentBefore as ApprovalS
 function ColumnHeader({ index, total, closeLabel, onClose, onStep, narrow = false, children }: {
   index: number; total: number; closeLabel?: string; onClose?: () => void; onStep: (direction: 1 | -1) => void; narrow?: boolean; children?: ReactNode;
 }) {
-  const stepButton = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40';
+  const stepButton = cn('inline-flex h-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-40', narrow ? 'w-6' : 'w-7');
   return (
     <div className="flex shrink-0 items-start border-b border-border-primary px-2.5 text-[13px]" data-testid="approval-column-header">
-      <div className={cn('flex h-11 shrink-0 items-center gap-0.5', narrow ? 'mr-1' : 'mr-3')}>
+      <div className={cn('flex h-11 shrink-0 items-center', narrow ? 'mr-1' : 'mr-3 gap-0.5')}>
         <Tooltip content={<KeyTip label="Previous approval" keys="←" />} side="bottom">
           <button type="button" className={stepButton} aria-label="Previous approval" disabled={total < 2} onClick={() => onStep(-1)} {...approvalStepProps('previous')}><ChevronLeft className="h-4 w-4" aria-hidden="true" /></button>
         </Tooltip>
@@ -358,7 +358,7 @@ function TabBar({ tabs, active, focused, narrow, onPick, menuFor, trailing }: { 
             role="tab"
             aria-selected={selected}
             onClick={() => onPick(tab.key)}
-            className={cn('-mb-px inline-flex h-[45px] min-w-0 items-center gap-1.5 border-b-2 text-[13px]', narrow ? 'px-2' : 'px-3', selected ? cn('font-semibold text-text-primary', focused === false ? 'border-transparent' : 'border-interactive') : 'border-transparent text-text-secondary hover:text-text-primary')}
+            className={cn('-mb-px inline-flex h-[45px] min-w-0 items-center gap-1.5 border-b-2 text-[13px]', narrow ? 'px-1' : 'px-3', selected ? cn('font-semibold text-text-primary', focused === false ? 'border-transparent' : 'border-interactive') : 'border-transparent text-text-secondary hover:text-text-primary')}
             data-testid="approval-tab"
             data-approval-tab
             data-focused={selected && focused !== undefined ? focused : undefined}

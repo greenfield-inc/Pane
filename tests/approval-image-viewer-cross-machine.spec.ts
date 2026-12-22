@@ -259,7 +259,8 @@ test('another machine\'s approval: its pages run walled off, and every image ope
       expect((await pageState(B.app)).heading).toBe('Explainer: screens to check');
 
       // The linked image file opens the viewer too.
-      await B.page.getByRole('tab', { name: /^Shot/ }).click();
+      await B.page.getByRole('tab', { name: /^Files/ }).click();
+      await B.page.getByTestId('approval-reference').filter({ hasText: /^Shot/ }).click();
       await B.page.getByTestId('linked-image-doc').getByRole('button').click();
       await expect(B.page.getByTestId('approval-image-caption')).toHaveText('Shot · Shot');
       await B.page.keyboard.press('Escape');
@@ -269,7 +270,8 @@ test('another machine\'s approval: its pages run walled off, and every image ope
 
     // On A, the machine that holds it, the linked page is walled off the same way.
     await openCard(A.page, 'Q-1: Check the new screens');
-    await A.page.getByRole('tab', { name: /^Plan/ }).click();
+    await A.page.getByRole('tab', { name: /^Files/ }).click();
+    await A.page.getByTestId('approval-reference').filter({ hasText: /^Plan/ }).click();
     await expect.poll(async () => inApprovalPage<string>(A.app, 'location.protocol + document.querySelector("h1")?.textContent').catch(() => ''), { timeout: 30_000 }).toBe('pane-page:The plan');
     await clickInApprovalPage(A.app, '#p');
     await expect(A.page.getByTestId('approval-image-caption')).toHaveText('Plan diagram · Plan', { timeout: 10_000 });
