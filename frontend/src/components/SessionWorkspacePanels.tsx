@@ -469,6 +469,7 @@ export function SessionWorkspacePanels({
   }, [sessionId, agentPanelId, todosId, freshLayout, applyLayout, retry]);
 
   const activationRequest = usePanelStore(state => state.activationRequests[sessionId]);
+  const dockId = terminal?.id;
   useEffect(() => {
     if (!activationRequest || !loaded) return;
     const store = usePanelStore.getState();
@@ -489,14 +490,20 @@ export function SessionWorkspacePanels({
     }
     const panel = store.panels[sessionId]?.find(saved => saved.id === activationRequest.panelId);
     if (!current || !panel) return;
-    if (panel.id !== agentPanelId && !isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
+    if (panel.id === dockId) {
+      setShowTerminal(true);
+      return;
+    }
+    // A plain shell beside the dock's gets a tab when asked for; it shows nowhere until then.
+    const shell = panel.type === 'terminal' && !agentPanelIdsRef.current.has(panel.id);
+    if (panel.id !== agentPanelId && !shell && !isStagePanel(panel, agentPanelIdsRef.current, layoutPanelIds(current))) return;
     const focused = findGroup(current.root, current.focusedGroupId ?? '') ?? primaryGroup(current.root);
     // A split request also moves a tab out of the conversation's group.
     const root = activationRequest.placement === 'split'
       ? showPanelInSplit(current.root, panel.id)
       : addPanelToGroup(current.root, focused.id, panel.id);
     applyLayout(activatePanelInLayout({ ...current, root }, panel.id));
-  }, [activationRequest, loaded, sessionId, agentPanelId, todosId, applyLayout, openSidebar, showStage]);
+  }, [activationRequest, loaded, sessionId, agentPanelId, dockId, todosId, applyLayout, openSidebar, showStage]);
 
   async function toggleTool(type: 'terminal' | 'explorer') {
     if (!loaded || creating.current) return;
