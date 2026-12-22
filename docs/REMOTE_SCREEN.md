@@ -1,9 +1,17 @@
 # A Mac's screen on the phone
 
 A phone linked with Full access can show its Mac's whole screen, edge to edge, and use it with
-touch: tap to click, slide to move the pointer, hold then slide to drag, two fingers to scroll,
-a quick two-finger tap to right-click, and pinch to zoom (never smaller than the whole screen).
-Typing is Speak, Paste, or a paired keyboard. There is no on-screen keyboard.
+touch, like a touchscreen: a tap clicks exactly where the thumb is; one finger sliding pans the
+picture while zoomed in and scrolls what is under it at the whole screen; hold then slide drags
+(select text, move a window); pinch zooms (never smaller than the whole screen); and a quick
+two-finger tap right-clicks. There is no pointer to steer (`screenGestures.ts`).
+
+The keyboard button beside the faint button brings the phone's own keyboard up or puts it away;
+it stays above the keyboard while it is up.
+Text goes to the Mac as typed characters, so the phone's keyboard switcher picks any installed
+keyboard, emoji and other languages included. A row above the keyboard has esc, tab, ⌘ ⌥ ⌃
+(each held for the next key, so ⌘ then a is ⌘A) and the arrows (`screenKeys.ts`). A paired
+keyboard, Speak and Paste work too.
 
 It is experimental and off on every Mac until turned on in Settings › Advanced › Use this Mac
 from your phone (`remoteScreenEnabled`). The Mac advertises it to phones in
