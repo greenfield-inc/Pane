@@ -11,7 +11,7 @@ import { useSessionStore } from '../stores/sessionStore';
 import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './orchestrationSessionVisibility';
 import { useChosenGroupId, useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
-import { TriggerMark } from './triggers/TriggerMark';
+import { TriggerMark, TriggerMenuItem } from './triggers/TriggerMark';
 import { useTriggerSheet } from './triggers/triggerView';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
 import { SnoozedSection } from './sessionSnooze/SnoozedSection';
@@ -137,6 +137,7 @@ export function OrchestrationSessionNav({
   onSessionsSectionExpandedChange,
 }: OrchestrationSessionNavProps) {
   const sessions = useOrchestrationSessionStore(state => state.sessions);
+  const readOnlyHost = useReadOnlyHost();
   // The window's chosen Session Group filters the list; snoozed Sessions wait under Snoozed.
   const chosenGroupId = useChosenGroupId();
   const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
@@ -532,7 +533,7 @@ export function OrchestrationSessionNav({
         onClick={event => { if (selectOnClick(event, session, placement) || arriving) return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
         onContextMenu={event => handleSessionContextMenu(event, session)}
         onKeyDown={event => handleSessionKeyDown(event, session, placement)}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded pl-2 pr-2 py-1 text-left focus:outline-none"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded pl-2 pr-1.5 py-1 text-left focus:outline-none"
       >
         {moveLabel ? (
           <>
@@ -549,7 +550,6 @@ export function OrchestrationSessionNav({
           <>
             {leading(<ProfileAvatar profileRef={session.agentProfile?.ref} agent={session.agent} size={16} />)}
             <SessionName name={label} session={session} />
-            <TriggerMark session={session} covered />
             {/* The right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count) (T-63). */}
             <ProfileChangedDot session={session} />
             <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} />
@@ -559,7 +559,6 @@ export function OrchestrationSessionNav({
           <>
             <SessionActivityDot session={session} paneIds={visiblePaneIds} />
             <SessionName name={label} session={session} />
-            <TriggerMark session={session} covered />
             <SessionApprovalsCount sessionId={session.id} opensApprovals otherwise={<SessionActivitySummary session={session} paneIds={visiblePaneIds} />} />
           </>
         )}
@@ -597,36 +596,29 @@ export function OrchestrationSessionNav({
               {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             </button>
           )}
-          {/* Same masked hover slot as Pane rows; it covers the activity summary while shown. */}
-          <div className={cn(
-            'absolute inset-y-0.5 right-2 z-10 flex items-center bg-surface-secondary pr-0.5 opacity-0 transition-opacity group-hover/orchestration-row:opacity-100 group-focus-within/orchestration-row:opacity-100',
-            isSelected
-              ? 'bg-[linear-gradient(var(--color-surface-navigation-selected),var(--color-surface-navigation-selected))]'
-              : isOpen
-              ? 'bg-[linear-gradient(var(--color-surface-selected),var(--color-surface-selected))]'
-              : 'group-hover/orchestration-row:bg-[linear-gradient(var(--color-surface-hover),var(--color-surface-hover))]',
-          )}>
-            {/* Profiles on: the row's trailing spinner sits under this slot, so the slot shows it again to hover.
-                The row's own spinner already announces the status, so this copy is decorative (T-163). */}
-            {/* The bolt again, so its hover card stays reachable while this slot covers the row's right side. */}
-            <TriggerMark session={session} className="mr-1" />
-            {profiles && <SessionWorkingSpinner session={session} paneIds={visiblePaneIds} className="mr-1.5" decorative />}
+          {/* Over the row's own count, which is part of its button: the same number, as a button for hover and Tab. */}
+          <span className="absolute right-8 top-1/2 z-10 flex -translate-y-1/2 opacity-0 focus-within:opacity-100 group-hover/orchestration-row:opacity-100">
             <SessionApprovalsCountButton sessionId={session.id} onOpenSession={() => { resumeChatOnOpen(session); void openSession(session.id); }} />
+          </span>
+          {/* The row's end holds the bolt, and on hover or keyboard focus the "…" in its place, so nothing else on the row moves. */}
+          <span className="relative mr-2 flex h-[18px] w-[18px] flex-shrink-0">
+            {!moveLabel && <TriggerMark session={session} className={cn('relative z-10 h-[18px] w-[18px]', !readOnlyHost && 'group-hover/orchestration-row:invisible group-has-[[data-row-actions]:focus-visible]/orchestration-row:invisible')} />}
             <button
               type="button"
               aria-label={`Actions for ${label}`}
               aria-haspopup="menu"
               title="Session actions"
+              data-row-actions
               onClick={event => {
                 event.stopPropagation();
                 const bounds = event.currentTarget.getBoundingClientRect();
                 openSessionMenu(session, bounds.left, bounds.bottom, event.currentTarget);
               }}
-              className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-hover hover:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-inset focus:ring-interactive"
+              className="needs-full-access absolute inset-0 inline-flex items-center justify-center rounded text-text-muted opacity-0 hover:bg-surface-hover hover:text-text-tertiary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive group-hover/orchestration-row:opacity-100"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
-          </div>
+          </span>
         </div>
         {paneRows.length > 0 && (
           <div id={panesId} className={cn('ml-6', !expanded && 'hidden')}>{paneRows}</div>
@@ -882,6 +874,10 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
     if (profiles && menuSessionId) void useOrchestrationSessionStore.getState().refresh().catch(() => undefined);
   }, [profiles, menuSessionId]);
 
+  // As for New Trigger…, the dialog gives focus back to the row.
+  const returnFocusTo = menu?.returnFocusTo;
+  const closeForTrigger = useCallback(() => { returnFocusTo?.focus(); onClose(); }, [returnFocusTo, onClose]);
+
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       // TerminalPopover's document listener closes the menu.
@@ -950,6 +946,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
         }}>
           <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
         </PopoverButton>
+        {menuSession && <TriggerMenuItem session={menuSession} onClose={closeForTrigger} />}
         <PopoverButton role="menuitem" onClick={() => {
           if (!menu) return;
           setRenaming(menu); setName(menu.sessionName); setError(null); onClose();

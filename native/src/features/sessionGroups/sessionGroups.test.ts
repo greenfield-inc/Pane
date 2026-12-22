@@ -51,7 +51,17 @@ describe('Session Groups on the phone', () => {
     expect(sessionClock({ triggers: [brief, soon] }, now)?.text).toBe('Post the summary');
     const failed = { ...brief, runs: [{ at: '2026-12-15T11:00:00Z', status: 'failed' as const, detail: 'Sign in again.' }] };
     expect(sessionClock({ triggers: [soon, failed] }, now)).toMatchObject({ kind: 'trigger', failed: true });
-    expect(sessionClock({ triggers: [{ ...brief, enabled: false, nextRunAt: undefined }] }, now)).toBeNull();
+  });
+
+  it('says paused only when every trigger is and Claude does not check back', () => {
+    const now = Date.parse('2026-12-16T10:00:00Z');
+    const on = { id: 't', name: 'Morning brief', prompt: 'Go', cron: '0 11 * * *', enabled: true, countedTo: '2026-12-16T09:00:00Z', nextRunAt: '2026-12-16T11:00:00Z', runs: [] };
+    const off = { ...on, id: 'u', enabled: false, nextRunAt: undefined };
+    expect(sessionClock({ triggers: [off] }, now)?.paused).toBe(true);
+    expect(sessionClock({ triggers: [off, on] }, now)).toEqual({ kind: 'trigger', at: Date.parse('2026-12-16T11:00:00Z'), text: 'Morning brief' });
+    expect(sessionClock({ triggers: [off], checkBack: { at: '2026-12-16T10:30:00Z' } }, now)?.kind).toBe('check-back');
+    // A run on its way (Run now on a paused trigger) will reach the Session.
+    expect(sessionClock({ triggers: [{ ...off, waiting: { at: '2026-12-16T10:00:00Z', manual: true as const } }] }, now)).toBeNull();
   });
 
   it('finds the tile a Session is dropped on', () => {

@@ -5,7 +5,7 @@ import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { ProfilesOverview } from '../shared/types/profileEditor';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
 import { notifyFixture } from './fixtures/notifySnapshot';
-import { layoutBox } from './orchestrationSessionsFixture';
+import { layoutBox, sessionRowParts, triggerFixture } from './orchestrationSessionsFixture';
 
 /** Profiles on (T-63): avatar rows. */
 const PROFILES_ON = { appearanceMode: 'system', sessionProfilesEnabled: true };
@@ -600,6 +600,48 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(countBox.x + countBox.width).toBeLessThanOrEqual(actionsBox.x);
     // The count stays readable on hover: nothing fades it out.
     await expect(row.locator('.pane-row-trailing')).toHaveCSS('opacity', '1');
+  });
+}
+
+for (const profilesOn of [false, true]) {
+  test(`hovering a Session row in All machines moves nothing, and its … never overlaps a visible bolt, Profiles ${profilesOn ? 'on' : 'off'}`, async ({ page }) => {
+    const triggers = [{ ...triggerFixture('t1', 'weekly-notes') }];
+    const long = 'A Session whose name is far too long for the sidebar';
+    const local = lists([project(1, 'acme-web', [pane('a1', 'fix-checkout-race', 1, '2026-10-30T09:10:00Z'), pane('a2', 'add-dark-mode', 1, '2026-10-30T09:00:00Z')])], [
+      { ...session('s1', 'Spring sale launch', ['a1', 'a2']), triggers, isPinned: true },
+      { ...session('s2', long, []), triggers, readState: { clock: 2, viewed: 1, replied: 2 } },
+      { ...session('s3', 'Loose ends', []), triggers },
+      session('s4', 'No trigger', ['a1']),
+    ]);
+    const working = { ...local, 'orchestration-sessions:activity-list': { success: true, data: [{ sessionId: 's3', state: 'working', workingPanes: 0 }] } };
+    await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, local: working } }, initialConfig: { ...PROFILES_ON, sessionProfilesEnabled: profilesOn } } });
+    // The offline machine's line takes focus on load, which scrolls the list; measure from its top.
+    await page.locator('.pane-sidebar-list').evaluate((el) => { el.scrollTop = 0; });
+    for (const name of ['Spring sale launch', long, 'Loose ends', 'No trigger']) {
+      const row = sessionRows(page).filter({ hasText: name });
+      const bolt = row.getByTestId('session-trigger');
+      const actions = row.getByTestId('all-machines-row-actions');
+      await page.mouse.move(900, 600);
+      await expect(actions).toHaveCSS('opacity', '0');
+      const parts = await sessionRowParts(row);
+      const slot = await layoutBox(actions);
+      await row.hover({ position: { x: 60, y: 10 } });
+      await expect(actions).toHaveCSS('opacity', '1');
+      expect(await sessionRowParts(row), name).toEqual(parts);
+      if (name === 'No trigger') continue;
+      // Profiles on, the … takes the machine mark's place and the bolt stays; off, it takes the bolt's.
+      if (profilesOn) {
+        const box = await layoutBox(bolt);
+        expect(box.x + box.width).toBeLessThanOrEqual(slot.x);
+      } else {
+        await expect(bolt).toBeHidden();
+        expect(await layoutBox(bolt)).toEqual(slot);
+      }
+    }
+    // The bolt's card is on the row's menu too.
+    await sessionRows(page).filter({ hasText: 'Loose ends' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Triggers', exact: true }).hover();
+    await expect(page.getByTestId('session-trigger-card')).toContainText('weekly-notes');
   });
 }
 

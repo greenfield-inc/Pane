@@ -1190,8 +1190,10 @@ only the Session's own agent.
 at a time by itself: its triggers, a Claude check-back (when Claude's
 `ScheduleWakeup` says it will check back; Pane can't cancel that one). It is gray while waiting, amber when a trigger didn't run (for
 example because the agent needs you to sign in again), and solid blue for a
-trigger the agent set, until you point at it. Hover it for what's coming,
-anything that failed first:
+trigger the agent set, until you point at it. It is slashed while every trigger
+is paused; one that is on, or a Claude check-back, keeps the plain bolt. Hover it
+for what's coming, anything that failed first. Where the row's **…** takes the
+bolt's place on hover, **Triggers** in the row's menu shows the same card:
 
 - A one-time trigger shows its time, its message and, when the agent set it,
   who, when and why, with **Send now**, **Change…** and **Cancel**. Once sent it
@@ -1203,7 +1205,8 @@ anything that failed first:
   schedule, compaction and last runs; **Edit** is where you delete it.
 
 The phone shows the bolt and the time on Home, blue for one the agent set until
-you open the Session.
+you open the Session, or a slashed bolt and **Paused** when every trigger is
+paused.
 
 The computer that runs the Session runs its triggers, even with every Pane
 window closed, and they move with the Session:
