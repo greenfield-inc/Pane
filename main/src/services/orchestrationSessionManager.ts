@@ -149,7 +149,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { OrchestrationSessionStore, type RemoteJournalCursor, type RemoteMemberRecord } from './orchestrationSessionStore';
 import { SessionActivityService, type SessionActivityMembers } from './sessionActivity';
 import type { WorkspaceSessionMembership } from './workspaceJournal';
-import { chatWorkerStatus, moveWorker, nameWorkers, terminalWorkerStatus, type ChatWorkerEvidence } from './sessionWorkers';
+import { chatWorkerStatus, freeName, isWorkerName, moveWorker, nameWorkers, terminalWorkerStatus, type ChatWorkerEvidence, type NamedWorker } from './sessionWorkers';
 import type { RunpaneWorkspaceEntry } from '../../../shared/types/runpaneOrchestration';
 import { agentReportData, readPanelAgentReport } from './agentReport';
 import { paneChatFirstPrompt } from './paneChatMigrateOffer';
@@ -1599,6 +1599,44 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /**
+   * Gives tab `panelId` the name `runpane start` was asked for, or a free one when another start took it
+   * first; without a tab, only checks that the Session can give it.
+   */
+  async nameWorker(selector: OrchestrationSessionSelector, name: string, panelId?: string): Promise<NamedWorker> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      if (!isWorkerName(name)) {
+        throw new PaneError('ERR_WORKER_NAME', `"${name}" can't name a worker. Nothing was changed.`, 'Use up to 40 lowercase letters, digits and single dashes, such as search-page.');
+      }
+      const holder = Object.entries(current.workerNames ?? {}).find(([, held]) => held === name)?.[0];
+      const lost = holder !== undefined && holder !== panelId;
+      if (lost && !panelId) {
+        throw new PaneError('ERR_WORKER_NAME_TAKEN', `${current.name} has, or had, a worker named ${name}. Nothing was changed.`, `Send it work with \`runpane send ${name} "…"\`, or start the new worker under another name.`);
+      }
+      if (!panelId || holder === panelId) return { name };
+      const given = lost ? current.workerNames?.[panelId] ?? freeName(name, new Set(Object.values(current.workerNames ?? {}))) : name;
+      this.store.write(replaceSession(data, { ...current, workerNames: { ...current.workerNames, [panelId]: given } }));
+      return lost ? { name: given, problem: {
+        code: 'ERR_WORKER_NAME_TAKEN',
+        message: `Another worker took the name ${name} first, so this one is running as ${given}.`,
+        next: `Send it work with \`runpane send ${given} "…"\`. Do not start it again.`,
+      } } : { name };
+    });
+  }
+
+  /** Frees the name of a tab `runpane start` took back. */
+  async dropWorkerName(selector: OrchestrationSessionSelector, panelId: string): Promise<void> {
+    await withLock('orchestration-sessions', async () => {
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      const { [panelId]: dropped, ...workerNames } = current.workerNames ?? {};
+      if (dropped) this.store.write(replaceSession(data, { ...current, workerNames }));
+    });
+  }
+
   /** Never fails what replaced the tab: a name that can't be moved is only given again. */
   private moveWorkerName(data: OrchestrationSessionStoreData, fromPanelId: string, toPanelId: string): void {
     const paneId = panelManager.getPanel(toPanelId)?.sessionId;
@@ -2708,7 +2746,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       snapshotHashes: snapshotPluginHashes,
       // One cache for the life of the host: a plugin is reread only when its files change on disk (review F-4).
       receiptHash: plugin => (this.receiptHashCache ??= new ReceiptHashes(agentFarmConfigRoot(getAppDirectory()))).hash(plugin),
-      explain: (ref, snapshot, cwd) => explainPaneAgentFarmLaunch(getAppDirectory(), ref, snapshot, cwd),
+      explain: (ref, snapshot, cwd) => explainPaneAgentFarmLaunch(getAppDirectory(), snapshot ? [ref, '--snapshot', snapshot] : [ref], cwd),
       pluginProblem: plugin => panePluginProblem(getAppDirectory(), plugin),
     };
   }

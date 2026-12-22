@@ -1145,6 +1145,8 @@
         "agents status",
         "agents send",
         "workers",
+        "start",
+        "send",
         "report",
         "notify",
         "inbox",
@@ -1572,6 +1574,12 @@
           "$ref": "#/$defs/helpLines"
         },
         "workers": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "start": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "send": {
           "$ref": "#/$defs/helpLines"
         },
         "report": {

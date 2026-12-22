@@ -452,6 +452,8 @@ Every command and its options, from `commands` in `contracts/runpane/contract.js
 - `agents status`: Check on an agent: whether it is working, ready, blocked, or idle, plus its current screen.
 - `agents send`: Send a follow-up message to an agent and confirm it was submitted.
 - `workers`: List a Session's workers by name, each with its branch, PR and what it is doing.
+- `start`: Start a worker in a Session on a branch, and return once it has begun its brief.
+- `send`: Send a worker a message by name, and say so only when it was delivered.
 - `report`: Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.
 - `notify`: Ask the person a question, or tell them something, wherever they are, and get their answer back.
 - `inbox`: List the reports, missing reports, and on-screen questions a Session's orchestrator has not acknowledged, and the answers its workers got.
@@ -644,6 +646,8 @@ runpane agents start (--pane <pane-id> | --repo <selector> --name <name> [--base
 runpane agents status (--pane <pane-id>|--panel <panel-id>) [--limit <count>] [--json] [--pane-dir <path>]
 runpane agents send (--pane <pane-id>|--panel <panel-id>|--session <id|name>) --text <message> [--as-file-pointer] [--no-expect-report] --yes [--json] [--pane-dir <path>]
 runpane workers [--session <id|name>] [--json] [--pane-dir <path>]
+runpane start <name> --repo <selector> --branch <name> --brief <path|-> (--profile <ref>|--agent <agent>|--tool-command <command>) [--base-branch <ref>] [--session <id|name>] [--timeout-ms <ms>] [--json] [--pane-dir <path>]
+runpane send <name> (<message>|--input-file <path|->) [--expect-reply] [--session <id|name>] [--json] [--pane-dir <path>]
 runpane report --state <ready|blocked|failed|done> [--pr <number>] [--head <sha>] [--summary <text>|--summary-file <path|->] [--question <text> [--choices <json>|--questions <json>] [--headline <text>] [--subhead <text>] [--act-in <panel-id>]] [--pane <pane-id> --panel <panel-id>] [--todo <T-n>] [--json] [--pane-dir <path>]
 runpane notify --ui <options|approve|ask|info> --title <text> [--context <text>] [--headline <text>] [--subhead <text>] [--choices <json>] [--questions <json>] [--detail <text>] [--detail-label <text>] [--suggestions <json>] [--action <json>] [--links <json>] [--relays <item>] [--todo <T-n>] [--check] [--json] [--pane-dir <path>]
 runpane notify --close <id|Q-n> [--json] [--pane-dir <path>]
@@ -936,6 +940,7 @@ These flags are consumed by local daemon-control commands:
 --until <time>
 --todo <T-n>
 --profile <ref>
+--brief <path|->
 --variant <name>
 --expect-revision <n>
 --at <time>
@@ -980,6 +985,7 @@ These flags are consumed by local daemon-control commands:
 --interrupt
 --expect-report
 --no-expect-report
+--expect-reply
 --all
 --chat
 --full-access

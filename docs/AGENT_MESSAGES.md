@@ -35,6 +35,10 @@ When those hold, Pane adds one line to the end of the text:
 Reply with runpane reply M-12 "…": it reaches the "Omni Chat" Session orchestrator, who never sees your own chat.
 ```
 
+`runpane send` words it `No reply is needed; runpane reply M-12 "…" reaches the
+"Omni Chat" Session orchestrator, who never sees your own chat.`, unless it is
+given `--expect-reply`.
+
 The submit result carries `messageId: "M-12"`. If the submit fails, or sends
 nothing (`blocked`), the message is recorded as `undelivered` with the reason.
 
@@ -176,8 +180,8 @@ they answer, so a page that holds a message's reply also holds the message, or
 the message is on a later (older) page. `onAgentMessagesChanged` fires
 (`agent-messages:changed`, with no payload) when any message changes. A chat
 or terminal history shows a message's text with its reply line at the end. To
-draw a message as a message, match the line `Reply with runpane reply M-n` (or a
-`reply: M-n →` line) to its record by `ref`.
+draw a message as a message, match the line `Reply with runpane reply M-n` (or
+`No reply is needed; runpane reply M-n`, or a `reply: M-n →` line) to its record by `ref`.
 
 `forPanel` indexes a record under the tabs it names: the sender's and the
 receiver's `panelId` as recorded. A reply sent to a Session's orchestrator

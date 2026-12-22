@@ -95,6 +95,8 @@ export class AgentMessageService extends EventEmitter {
     requestKey?: string;
     /** The prompt file a file-pointer send wrote, kept so a replay returns the same paths. */
     pointer?: MessagePointer;
+    /** False for a message that asks for no reply. */
+    expectReply?: boolean;
   }): OutgoingMessage | undefined {
     if (!input.callerPanelId || !this.isAgentMessage(input)) return undefined;
     const sender = this.host.panel(input.callerPanelId);
@@ -108,7 +110,7 @@ export class AgentMessageService extends EventEmitter {
       operationId: input.operationId, requestKey, pointer: input.pointer,
     });
     if (!replayed) this.changed();
-    return { number: message.number, ref: messageRef(message.number), text: withReplyRoute(message.body, message.number, message.sender.name), pointer: message.pointer };
+    return { number: message.number, ref: messageRef(message.number), text: withReplyRoute(message.body, message.number, message.sender.name, input.expectReply), pointer: message.pointer };
   }
 
   /**

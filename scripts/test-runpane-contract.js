@@ -8407,6 +8407,58 @@ async function checkWorkers() {
   }
 }
 
+/** `runpane start` and `runpane send`: what they ask Pane, and that only success exits 0. */
+async function checkStartAndSend() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-start-send-'));
+  try {
+    const brief = path.join(paneDir, 'brief.md');
+    fs.writeFileSync(brief, 'Build the search page.');
+    const started = { ok: true, name: 'search-page', paneId: 'pane-1', panelId: 'tab-1', branch: 'search', warnings: [] };
+    const workers = [{ name: 'search-page', state: 'idle', since: null, paneId: 'pane-1', panelId: 'tab-1' }];
+    const run = async (args, answers = {}) => {
+      const requests = [];
+      const result = await withFakeDaemon(paneDir, (frame) => ({ result: { ok: true, name: 'search-page', session: { id: 's-1', name: 'Shop' }, workers, problems: [], ...answers[frame.channel] } }),
+        () => runCliOnce('npm', [...args, '--json'], paneDir, 20_000, { PANE_ORCHESTRATION_SESSION_ID: 's-1' }),
+        (frame) => { if (frame.type === 'request' && /:(name-worker|workers|start|send)$/u.test(frame.channel)) requests.push([frame.channel, ...frame.args]); });
+      return { ...result, requests, json: JSON.parse(result.stdout) };
+    };
+    const start = ['start', 'search-page', '--profile', 'demo/builder', '--repo', 'shop', '--branch', 'search', '--brief', brief];
+
+    const ok = await run(start, { 'runpane:workers:start': started });
+    assert.strictEqual(ok.code, 0, ok.stderr);
+    assert.deepStrictEqual(ok.json, started);
+    assert.deepStrictEqual(ok.requests[0], ['runpane:sessions:name-worker', { sessionId: 's-1', name: 'search-page' }]);
+    const [channel, request] = ok.requests[1];
+    assert.strictEqual(channel, 'runpane:workers:start');
+    assert.strictEqual(request.tool.command, 'agent-farm run demo/builder');
+    assert.strictEqual(request.tool.initialInput, 'Build the search page.');
+    assert.strictEqual(request.associateSession, 's-1');
+    const error = { code: 'ERR_WORKER_NOT_BEGUN', message: 'It waits.', next: 'Look.' };
+    const kept = await run(start, { 'runpane:workers:start': { ...started, ok: false, error } });
+    assert.strictEqual(kept.code, 1);
+    assert.deepStrictEqual(kept.json.error, error);
+    const incomplete = await run(['start', 'search-page', '--repo', 'shop']);
+    assert.strictEqual(incomplete.code, 1);
+    assert.strictEqual(incomplete.requests.length, 0);
+
+    const sent = await run(['send', 'search-page', 'Sort by date.'], { 'runpane:workers:send': { delivered: true, restarted: false } });
+    assert.strictEqual(sent.code, 0, sent.stderr);
+    assert.strictEqual(sent.json.delivered, true);
+    assert.deepStrictEqual(sent.requests[1], ['runpane:workers:send', { panelId: 'tab-1', input: 'Sort by date.', expectReply: false }]);
+    const refused = await run(['send', 'search-page', 'Hi', '--expect-reply'], { 'runpane:workers:send': { ok: false, delivered: false, restarted: false, screen: 'Allow?', error } });
+    assert.strictEqual(refused.code, 1);
+    assert.strictEqual(refused.json.screen, 'Allow?');
+    assert.strictEqual(refused.requests[1][1].expectReply, true);
+    const missing = await run(['send', 'nobody', 'Hi']);
+    assert.strictEqual(missing.code, 1);
+    assert.strictEqual(missing.json.error.code, 'ERR_WORKER_NOT_FOUND');
+    assert.strictEqual(missing.requests.length, 1);
+    assert.strictEqual((await runCliOnce('pip', ['send', 'search-page', 'Hi'], paneDir)).code, 2);
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 /** Autopilot was removed (D-770): `runpane autopilot …` is refused alike by npm and pip, and its old answers still read in the inbox. */
 async function checkAutopilotRemoved() {
   const removed = {
@@ -8564,6 +8616,7 @@ const checks = [
   checkWatchStreamParity,
   checkAutopilotRemoved,
   checkWorkers,
+  checkStartAndSend,
   checkPanelsConversation,
   checkRunCommand,
   checkRunWaitExits,

@@ -559,6 +559,8 @@ export interface RunpanePaneCreateItem {
   worktreeName?: string;
   /** Exact new branch name for the Pane's worktree; defaults to the worktree name. */
   branch?: string;
+  /** `runpane start`: `branch` exists without a worktree, and the Pane's worktree is made on it. */
+  existingBranch?: boolean;
   baseBranch?: string;
   sessionPrompt?: string;
   pinned?: boolean;
@@ -578,6 +580,8 @@ export interface RunpanePaneCreateRequest {
   dryRun?: boolean;
   timeoutMs?: number;
   waitReady?: boolean;
+  /** `runpane start`: wait for a setup that is in line too, up to timeoutMs, instead of returning its place. */
+  waitSetup?: boolean;
   readyTimeoutMs?: number;
   concurrency?: number;
   noFocus?: boolean;
@@ -930,6 +934,8 @@ export interface RunpanePaneArchiveRequest {
   dryRun?: boolean;
   /** Also check and remove an adopted (externally owned) worktree. Pane-managed worktrees are always removed. */
   removeWorktree?: boolean;
+  /** Keep the Pane, also when forced, while a terminal or chat tab is in it. */
+  unlessInUse?: boolean;
 }
 
 /** Archives every Pane associated with a named Session whose work is safe to discard locally. */
@@ -1572,6 +1578,8 @@ export interface RunpanePanelSubmitRequest {
   agentOnly?: boolean;
   /** Pane's own line (an owed answer, a to-do message, a reply): never an agent-to-agent message, so it gets no M-n reply line. */
   fromPane?: boolean;
+  /** False (`runpane send`): the reply line says none is needed. */
+  expectReply?: boolean;
 }
 
 export type RunpanePanelVerification = 'observed' | 'unverifiable';

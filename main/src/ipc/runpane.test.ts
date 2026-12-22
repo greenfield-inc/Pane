@@ -9384,6 +9384,37 @@ describe('runpane IPC handlers', () => {
       expect(sessionsDelete).toHaveBeenCalledWith(session.id);
     });
 
+    it('unlessInUse keeps a Pane with a terminal or chat tab in it, idle and forced, and counts one opened during the checks', async () => {
+      const externalSession: Session = { ...session, worktreeOwnership: 'external' };
+      const services = createServices({
+        // SAFETY: This test double provides the exact SessionManager members exercised by archive.
+        sessionManager: { ...createServices().sessionManager, getSession: vi.fn(() => externalSession) } as never,
+      });
+      const registry = createRegistry(services);
+      const sessionsDelete = registerSessionsDeleteStub(registry, services);
+      const diff: ToolPanel = { ...terminalPanel, id: 'diff', type: 'diff', title: 'Diff' };
+      // The shell Pane adds to every new Pane.
+      const shell: ToolPanel = { ...terminalPanel, id: 'shell', title: 'Terminal', state: { isActive: false, customState: {} } };
+      const initialized = vi.mocked(terminalPanelManager.isTerminalInitialized).mockReturnValue(false);
+      let tabs = [diff, shell];
+      vi.mocked(panelManager.getPanelsForSession).mockImplementation(() => {
+        const now = tabs;
+        tabs = [diff, shell, { ...terminalPanel, title: 'joiner' }];
+        return now;
+      });
+      for (const force of [false, true]) {
+        tabs = [diff, shell];
+        await expect(registry.invoke('runpane:panes:archive', [{ paneId: session.id, force, unlessInUse: true }]))
+          .rejects.toMatchObject({ code: 'ERR_RUNPANE_PANE_IN_USE', message: expect.stringContaining('joiner') });
+      }
+      expect(sessionsDelete).not.toHaveBeenCalled();
+      vi.mocked(panelManager.getPanelsForSession).mockReturnValue([diff, shell]);
+      initialized.mockReturnValue(true);
+      await expect(registry.invoke('runpane:panes:archive', [{ paneId: session.id, unlessInUse: true }])).rejects.toMatchObject({ message: expect.stringContaining('Terminal') });
+      initialized.mockReturnValue(false);
+      expect(await registry.invoke('runpane:panes:archive', [{ paneId: session.id, unlessInUse: true }])).toMatchObject({ ok: true, archived: true });
+    });
+
     it('keeps a Pane whose idle agent holds a draft that panels close refuses to lose, in the sweep too', async () => {
       const externalSession: Session = { ...session, worktreeOwnership: 'external' };
       const drafting: ToolPanel = { ...terminalPanel, id: 'drafting', title: 'Codex', metadata: { ...terminalPanel.metadata, openedBy: { source: 'agent' } } };

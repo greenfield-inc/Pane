@@ -185,11 +185,11 @@ function runFailure(error: Parameters<typeof reasonOf>[0]): string {
 }
 
 /**
- * `agent-farm run <ref> [--snapshot <folder>] --explain` in `cwd` with Pane's own Agent Farm: resolves the
+ * `agent-farm run <args> --explain` in `cwd` with Pane's own Agent Farm: resolves the
  * launch and starts nothing (T-171, D4-A). Undefined when it would start; else why not.
  */
-export async function explainPaneAgentFarmLaunch(paneDir: string, ref: string, snapshot: string | undefined, cwd: string, env: NodeJS.ProcessEnv = process.env, run: AgentFarmRunner = runAgentFarm): Promise<string | undefined> {
-  const agentFarm = paneAgentFarmProcess(paneDir, ['run', ref, ...(snapshot ? ['--snapshot', snapshot] : []), '--explain'], { env, profiles: true });
+export async function explainPaneAgentFarmLaunch(paneDir: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env, run: AgentFarmRunner = runAgentFarm): Promise<string | undefined> {
+  const agentFarm = paneAgentFarmProcess(paneDir, ['run', ...args, '--explain'], { env, profiles: true });
   if (!agentFarm) return `this Pane build does not include ${AGENT_FARM_PACKAGE}`;
   try {
     await run({ ...agentFarm, cwd });

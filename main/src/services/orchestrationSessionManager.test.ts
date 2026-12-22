@@ -3124,6 +3124,21 @@ describe('OrchestrationSessionManager', () => {
   });
 
   describe('workers', () => {
+    it('takes a name for a new worker only when it is one Pane gives, and none ever had it', async () => {
+      const fixture = createFixture();
+      const { session } = await fixture.manager.create({ name: 'Shop', agent: 'claude' });
+      const selector = { sessionId: session.id };
+      await expect(fixture.manager.nameWorker(selector, 'Search Page')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME' });
+      await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
+      await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
+      await expect(fixture.manager.nameWorker(selector, 'search-page')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME_TAKEN' });
+      // Two starts at once: the one that comes second gets a name of its own, and hears it.
+      expect(await fixture.manager.nameWorker(selector, 'search-page', 'late-tab')).toMatchObject({ name: 'search-page-2', problem: { code: 'ERR_WORKER_NAME_TAKEN', message: expect.stringContaining('running as search-page-2') } });
+      await expect(fixture.manager.nameWorker(selector, 'search-page-2')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME_TAKEN' });
+      await fixture.manager.dropWorkerName(selector, 'named-tab');
+      expect(await fixture.manager.nameWorker(selector, 'search-page')).toEqual({ name: 'search-page' });
+    });
+
     const agentPanel = (id: string, paneId: string, title = 'Claude') => {
       const panel = createPanel(id, paneId, title);
       panel.state.customState = { ...panel.state.customState, isCliPanel: true };

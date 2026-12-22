@@ -683,6 +683,21 @@ describe('terminal status events', () => {
     });
   });
 
+  it('is starting while its brief waits, and busy on its first turn once the brief went out with the launch', async () => {
+    let initialInputSentAt: string | undefined;
+    // SAFETY: the snapshot reads only the panel's custom state.
+    panelManager.getPanel.mockImplementation(() => ({ id: 'p', sessionId: 's', type: 'terminal', state: { customState: { isCliPanel: true, isCliReady: true, initialInput: 'Build it.', initialInputSentAt } } } as ToolPanel));
+    const fixture = attach('claude');
+    Object.assign(fixture.terminal, { heldInitialInput: { since: Date.now() }, launchCommandWrittenAt: Date.now() - 60_000 });
+    const rule = '─'.repeat(80);
+    fixture.data(`\x1b]0;⠐ shop\x07\x1b[H\x1b[2J${['✢ Germinating… (3s · esc to interrupt)', '', rule, '❯ ', rule].join('\r\n')}`);
+    await pollAgentStatus();
+    const state = async () => terminalWorkerStatus('p', { ...await manager.workerEvidence('p'), paused: false, journal: [] }).state;
+    expect(await state()).toBe('starting');
+    initialInputSentAt = new Date().toISOString();
+    expect(await state()).toBe('busy');
+  });
+
   // Windows terminals cannot report their foreground, so Pane never claims an exit there.
   it.skipIf(process.platform === 'win32')('reports a launch command as exited once its shell owns the foreground again', async () => {
     let foregroundGroup: number | undefined = 999;

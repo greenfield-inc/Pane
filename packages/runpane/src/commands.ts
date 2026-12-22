@@ -193,6 +193,8 @@ export interface ParsedArgs {
    * Unset leaves it to the daemon, which expects one for work an agent sent.
    */
   expectReport?: boolean;
+  /** `send --expect-reply`: the sender waits for an answer. */
+  expectReply?: boolean;
   /** `sessions switch-profile` (T-171): the Agent Farm profile, its variant, the new-conversation consent and the stale-read guard. */
   switchProfile?: string;
   switchVariant?: string;
@@ -353,7 +355,9 @@ const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' 
 ]);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
-  ['--profile', ['sessions switch-profile']],
+  ['--profile', ['sessions switch-profile', 'start']],
+  ['--brief', ['start']],
+  ['--expect-reply', ['send']],
   ['--variant', ['sessions switch-profile']],
   ['--new-conversation', ['sessions switch-profile']],
   ['--expect-revision', ['sessions switch-profile']],
@@ -669,7 +673,7 @@ function takeWorkspaceMachine(args: string[]): string | undefined {
 function takeWorkspaceVerbArgs(command: string, args: string[]): Pick<ParsedArgs, 'workspacePath' | 'execCommand' | 'handoffDestination' | 'inboxIds' | 'pairingLink' | 'todoArgs' | 'messageArgs' | 'secretNames' | 'groupArgs'> {
   if (command.startsWith('todos ')) return { todoArgs: takeTodoWords(args) };
   if (command.startsWith('groups ')) return { groupArgs: takeTodoWords(args) };
-  if (command === 'reply' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
+  if (command === 'reply' || command === 'start' || command === 'send' || command.startsWith('messages ')) return { messageArgs: takeTodoWords(args) };
   if (command === 'link') return args[0] !== undefined && !args[0].startsWith('-') ? { pairingLink: args.shift() ?? '' } : {};
   if (command === 'inbox ack') {
     const ids: string[] = [];
@@ -1093,6 +1097,10 @@ function parseLocalBooleanFlag(flag: string, parsed: ParsedArgs): void {
     parsed.agentsOnly = true;
     return;
   }
+  if (flag === '--expect-reply') {
+    parsed.expectReply = true;
+    return;
+  }
   if (flag === '--all-managed') {
     parsed.allManaged = true;
     return;
@@ -1399,7 +1407,7 @@ function parseLocalValueFlag(flag: string, value: string, parsed: ParsedArgs): v
     parsed.panelInputFile = value;
     return;
   }
-  if (flag === '--initial-input-file' || flag === '--prompt-file') {
+  if (flag === '--initial-input-file' || flag === '--prompt-file' || flag === '--brief') {
     parsed.initialInputFile = value;
     return;
   }
