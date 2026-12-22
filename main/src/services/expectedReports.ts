@@ -17,6 +17,9 @@ import type { TerminalExpectedReport } from '../../../shared/types/panels';
  * Codex background terminal) has not finished: the tracker waits, re-reading the screen every
  * `recheckMs` while the panel stays ready, and raises once nothing runs or the panel exits.
  *
+ * One that went ready with no visible work (`worked`) may not have begun: Claude reads as idle for a
+ * moment while it starts. That READY waits too, and the turn it then begins ends the wait.
+ *
  * An agent tab runs its agent inside a shell, so an agent that exits back to that shell (a failed
  * launch, a crash) ends no panel and journals no exit. `releaseExited` settles what it owed: Pane
  * calls it when new work reaches a panel whose launch command has exited, so the tab can be reused.
@@ -30,6 +33,8 @@ export const MAX_MISSING_REPORT_OUTPUT_LENGTH = 2_000;
 const TRUNCATION_MARKER = '[earlier output cut]\n';
 /** How often a ready panel with background work is looked at again. */
 const BACKGROUND_RECHECK_MS = 10_000;
+/** How many of those an agent that showed no work gets to begin its turn. */
+const RECHECKS_TO_BEGIN = 3;
 const STATE_CHANGES: ReadonlySet<RunpaneWorkspaceEntry['kind']> = new Set([
   'agent.ready', 'agent.busy', 'agent.blocked', 'agent.unknown', 'agent.report', 'panel.exited', 'panel.stopped', 'panel.paused',
 ]);
@@ -181,7 +186,7 @@ export class ExpectedReportTracker {
     if (entry.kind !== 'agent.ready' && entry.kind !== 'panel.exited') return;
     const expected = this.expectations.get(panelId);
     if (!expected || this.raising.has(panelId) || (expected.pending && entry.kind !== 'panel.exited')) return;
-    if (entry.kind === 'agent.ready' && this.options.backgroundWork?.(panelId)) {
+    if (entry.kind === 'agent.ready' && (!entry.worked || this.options.backgroundWork?.(panelId))) {
       this.waitForBackground(panelId, entry);
       return;
     }
@@ -233,7 +238,7 @@ export class ExpectedReportTracker {
         return;
       }
       this.raiseNow(entry, panelId, expected);
-    }, this.options.recheckMs ?? BACKGROUND_RECHECK_MS);
+    }, (this.options.recheckMs ?? BACKGROUND_RECHECK_MS) * (entry.worked ? 1 : RECHECKS_TO_BEGIN));
     timer.unref?.();
     this.waiting.set(panelId, { entry, timer });
   }

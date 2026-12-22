@@ -8921,7 +8921,7 @@ describe('runpane IPC handlers', () => {
       const services = createServices({ workspaceJournal: new WorkspaceJournal() });
       const registry = createRegistry(services);
       vi.mocked(terminalPanelManager.writeToTerminal).mockImplementation(() => {
-        services.workspaceJournal?.appendPaneEntry(session.id, { kind: 'agent.ready', panelId: terminalPanel.id, source: 'agent' });
+        services.workspaceJournal?.appendPaneEntry(session.id, { kind: 'agent.ready', panelId: terminalPanel.id, source: 'agent', worked: true });
       });
       const result = await registry.invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Finish quickly', expectReport: true }]);
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -8946,7 +8946,7 @@ describe('runpane IPC handlers', () => {
       const services = createServices({ workspaceJournal: new WorkspaceJournal() });
       const registry = createRegistry(services);
       vi.mocked(panelManager.createPanel).mockResolvedValue(terminalPanel);
-      const ready = () => services.workspaceJournal?.appendPaneEntry(session.id, { kind: 'agent.ready', panelId: terminalPanel.id, source: 'agent' });
+      const ready = () => services.workspaceJournal?.appendPaneEntry(session.id, { kind: 'agent.ready', panelId: terminalPanel.id, source: 'agent', worked: true });
       vi.mocked(terminalPanelManager.initializeTerminal).mockImplementation(async () => { ready(); });
       await registry.invoke('runpane:panels:create', [{ paneId: session.id, tool: { command: 'agent-farm run worker', initialInput: 'Task A' } }]);
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -8978,7 +8978,7 @@ describe('runpane IPC handlers', () => {
       expect(services.expectedReportTracker?.expectation(terminalPanel.id)).toEqual(submitted.expectedReport);
 
       vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot('Opened PR #12.\n$ ', 'idle'));
-      services.workspaceJournal?.appendPaneEntry(session.id, { kind: 'agent.ready', panelId: terminalPanel.id, agentType: 'claude', source: 'agent' });
+      services.workspaceJournal?.appendPaneEntry(session.id, { kind: 'agent.ready', panelId: terminalPanel.id, agentType: 'claude', source: 'agent', worked: true });
       const waited = await registry.invoke('runpane:workspace:wait', [{ since: 0, timeoutMs: 1_000, kinds: ['agent.report.missing'] }]);
       expect(waited.entries).toEqual([expect.objectContaining({
         kind: 'agent.report.missing',

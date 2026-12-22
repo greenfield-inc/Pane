@@ -17,15 +17,16 @@ const postedSchema = boundary.object({
   warnings: boundary.optional(boundary.array(boundary.string)),
 });
 
-/** The Session whose orchestrator calls; from its first call on, it gets events. */
-async function requireEventSession(services: Pick<AppServices, 'configManager' | 'orchestrationSessionManager'>): Promise<string> {
+/** The Session whose orchestrator calls; from its first call on, it gets events. With the switch off, `next` still reads what was recorded. */
+async function requireEventSession(services: Pick<AppServices, 'configManager' | 'orchestrationSessionManager' | 'sessionEvents'>, reads = false): Promise<string> {
   const manager = services.orchestrationSessionManager;
-  if (!manager || services.configManager.getConfig().sessionWorkersEnabled !== true) {
+  const caller = paneCommandCaller();
+  const session = caller?.panelId ? manager?.todoSessionOfPanel(caller.panelId, caller.paneId) : undefined;
+  const on = services.configManager.getConfig().sessionWorkersEnabled === true;
+  if (!manager || !on && !(reads && session && services.sessionEvents?.hasUnread(session.sessionId))) {
     throw new PaneError('ERR_EVENTS_OFF', 'Session events are off on this computer. Nothing was changed.',
       'Use runpane watch, inbox and notify, or ask the person to turn on Settings > Advanced > Experimental > Sessions: Branches and Workers.');
   }
-  const caller = paneCommandCaller();
-  const session = caller?.panelId ? manager.todoSessionOfPanel(caller.panelId, caller.paneId) : undefined;
   const current = session && manager.todoSessionInfo(session.sessionId);
   if (!current || current.orchestratorPanelId !== caller?.panelId) {
     throw new PaneError('ERR_EVENTS_ORCHESTRATOR', session
@@ -33,7 +34,7 @@ async function requireEventSession(services: Pick<AppServices, 'configManager' |
       : 'This command runs in a Session\'s orchestrator tab, and this is not one. Nothing was changed.',
     'A worker tells its orchestrator something with runpane report.');
   }
-  await manager.turnOnEvents(current.id);
+  if (on) await manager.turnOnEvents(current.id);
   return current.id;
 }
 
@@ -47,7 +48,7 @@ export function registerSessionEventHandlers(services: AppServices, commandRegis
     const { wait, timeoutMs } = decodeBoundary(value, boundary.object({ wait: boundary.boolean, timeoutMs: boundary.optional(boundary.number) }));
     const signal = paneCommandSignal();
     const waitMs = wait ? Math.min(timeoutMs || MAX_WAIT_MS, MAX_WAIT_MS) : 0;
-    return { ok: true, events: await events().next(await requireEventSession(services), waitMs, signal) };
+    return { ok: true, events: await events().next(await requireEventSession(services, true), waitMs, signal) };
   });
 
   // `runpane ask` with a card: what `notify` takes, posted, and its answer comes as an event.
@@ -68,7 +69,7 @@ export function registerSessionEventHandlers(services: AppServices, commandRegis
   // The command printed them: only now are they read.
   commandRegistry.register('runpane:next:confirm', async (value: PaneCommandValue): Promise<{ ok: true }> => {
     const { events: refs } = decodeBoundary(value, boundary.object({ events: boundary.array(boundary.string) }));
-    events().confirm(await requireEventSession(services), refs.flatMap(ref => parseMessageRef(ref) ?? []));
+    events().confirm(await requireEventSession(services, true), refs.flatMap(ref => parseMessageRef(ref) ?? []));
     return { ok: true };
   });
 }

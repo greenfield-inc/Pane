@@ -152,7 +152,7 @@ created before, the first `runpane next` or `runpane ask --title …` its orches
 runs turns it on. In every other Session nothing changes. The same Sessions get
 Pane's short guide to these commands in place of the Pane recipe
 ([Sessions](SESSIONS.md#sessions-that-run-their-own-workers)).
-Turning the setting off stops new events; the ones already recorded are still typed.
+Turning the setting off stops new events; `runpane next` still hands over the ones already recorded.
 
 An event is a message (`M-n`) queued for the orchestrator:
 
@@ -166,25 +166,31 @@ An event is a message (`M-n`) queued for the orchestrator:
 | `exited` | A worker's agent ended, or did not come back within a minute of a Pane restart, with work owed. |
 | `pr` | A pull request was merged, or closed without merging. |
 
-Pane types them into the orchestrator's current tab with the checks Auto-continue
-uses: only at an empty prompt, never over what the person is typing, never into a
-tab they paused. Events within 3 seconds of each other go as one message. Text
-over 2,000 characters is cut, with the command that reads the rest. These Sessions
-get no Auto-continue notices.
+`runpane next` prints the unread ones, and `--wait` waits for one:
 
 ```text
-[From Pane] 2 events. Act on each once, by its id.
 [M-41] search-page: report done, PR #12
   | The search page works.
 [M-42] answer: Q-4 → Cart page (by you)
 ```
 
-`runpane next` prints the unread ones instead, and `--wait` waits for one. An event
-is read once it was typed, or once `next` has printed it: a `next` that is killed
-first leaves it unread. The place is in the database, so it outlives a Pane restart
-and follows the Session to a new orchestrator tab. If Pane stops between typing an
-event and saving that, it types the same `M-n` again. In Windows, WSL and PTY-host
-terminals, where Pane can't type safely, events wait for `next`.
+An event is read once `next` has printed it: a `next` that is killed first leaves it
+unread. The place is in the database, so it outlives a Pane restart and follows the
+Session to a new orchestrator tab.
+
+When there are unread events, Pane types one line into the orchestrator's current
+tab, `[From Pane] New events: run runpane next`, with the checks Auto-continue uses:
+only at an empty prompt, never over what the person is typing, never into a tab they
+paused. It never types the events themselves. Pane presses Enter only when the input
+box shows exactly what it typed, and an agent's box can show as little as three rows
+of a longer text, or a paste marker. Events within 3 seconds of each other get one
+line. In Windows, WSL and PTY-host terminals, where Pane can't type safely, events
+wait for `next`. These Sessions get no Auto-continue notices.
+
+The line is typed again after 30 seconds when an orchestrator that isn't working has
+read nothing. After three tries, or when unsent text or a menu has filled its box for
+5 minutes, Pane shows the person one card, "An orchestrator could not be reached",
+and from then on tries every 10 minutes. The card goes once an event is read.
 
 `runpane ask --title …` takes what `runpane notify` takes, posts the card and
 returns at once; the answer is an event. An answer that an open `runpane notify` call

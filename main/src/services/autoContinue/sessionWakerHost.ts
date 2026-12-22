@@ -8,15 +8,8 @@ import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
 import { autoContinueOn, paneTypesInto } from './autoContinueFeature';
 import { sessionGetsEvents } from '../sessionEvents/sessionEventsHost';
-import { heldByPerson, promptTyping } from '../promptTyping';
+import { askToRetry, heldByPerson, promptTyping } from '../promptTyping';
 import type { SessionWakerHost } from './sessionWaker';
-
-const RETRY = 'Try again';
-const LEAVE = 'Leave it';
-const CARDS = {
-  restart: { title: 'An orchestrator did not restart', context: (name: string) => `Workers in "${name}" have news, and its orchestrator would not start again after three tries. Its updates wait in the Session.` },
-  type: { title: 'An orchestrator could not be reached', context: (name: string) => `Workers in "${name}" have news, and Pane could not confirm a message to its orchestrator after three tries. Its updates wait in the Session.` },
-} as const;
 
 /** Binds SessionWaker to the running Pane, typing the way replies between agents are typed (createAgentMessageHost). */
 export function createSessionWakerHost(services: AppServices, commandRegistry: PaneCommandRegistry, manager: OrchestrationSessionManager): SessionWakerHost {
@@ -60,16 +53,7 @@ export function createSessionWakerHost(services: AppServices, commandRegistry: P
       return stranded;
     },
 
-    async askToRetry(session, why, signal) {
-      const queue = services.notifyService?.queue;
-      if (!queue) return false;
-      const record = manager.approvalSessionRecord(session.id);
-      const result = await queue.ask({
-        question: { ui: 'options', title: CARDS[why].title, context: CARDS[why].context(session.name), optionsOnly: true, choices: [{ label: RETRY, recommended: true }, { label: LEAVE }] },
-        source: { name: 'Auto-continue', agent: 'Pane', ...(record && { session: { id: session.id, name: record.name, paneId: record.paneId } }) },
-      }, signal);
-      return 'answer' in result && (result.answer === RETRY || result.answers?.[0] === RETRY);
-    },
+    askToRetry: (session, why, signal) => askToRetry(services, session.id, why, 'Auto-continue', signal),
 
     log: (message, error) => { if (error) services.logger?.warn(message, error); else services.logger?.info(message); },
   };

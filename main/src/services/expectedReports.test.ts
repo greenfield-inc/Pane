@@ -25,7 +25,7 @@ function setup(lastOutput: PanelLastOutput | undefined = { text: 'All done, PR #
     has: (panelId: string) => tracker.expectation(panelId) !== undefined,
   };
   const busy = () => journal.append({ kind: 'agent.busy', paneId: 'pane-1', paneName: 'Worker', panelId: 'panel-1', agentType: 'claude', source: 'agent' });
-  const ready = () => journal.append({ kind: 'agent.ready', paneId: 'pane-1', paneName: 'Worker', panelId: 'panel-1', agentType: 'claude', source: 'agent' });
+  const ready = () => journal.append({ kind: 'agent.ready', paneId: 'pane-1', paneName: 'Worker', panelId: 'panel-1', agentType: 'claude', source: 'agent', worked: true });
   const missing = () => journal.readAfter(0, { kinds: ['agent.report.missing'] }).entries;
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
   return { journal, expectations, reports, background, tracker, ready, busy, missing, settle };
@@ -36,13 +36,36 @@ describe('ExpectedReportTracker', () => {
     vi.useRealTimers();
   });
 
+  it('gives an agent that showed no work time to begin, and still tells of one that never does', async () => {
+    vi.useFakeTimers();
+    const { expectations, journal, busy, ready, missing } = setup();
+    const idleWhileStarting = () => journal.append({ kind: 'agent.ready', paneId: 'pane-1', paneName: 'Worker', panelId: 'panel-1', agentType: 'claude', source: 'agent' });
+    expectations.set('panel-1', '2026-10-15T10:00:00.000Z');
+    busy();
+    idleWhileStarting();
+    await vi.advanceTimersByTimeAsync(500);
+    busy();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(missing()).toEqual([]);
+    ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(missing()).toHaveLength(1);
+    expectations.set('panel-1', '2026-10-15T11:00:00.000Z');
+    busy();
+    idleWhileStarting();
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(missing()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(missing()).toHaveLength(2);
+  });
+
   it('refuses overlapping work until output collection finishes, even if a report arrives', async () => {
     const journal = new WorkspaceJournal();
     let release!: (value: PanelLastOutput) => void;
     const tracker = new ExpectedReportTracker({ journal, lastReportAt: () => undefined,
       lastOutput: () => new Promise(resolve => { release = resolve; }) });
     tracker.arm('panel-1', '2026-10-15T10:00:00.000Z');
-    journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent' });
+    journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent', worked: true });
     expect(() => tracker.arm('panel-1', '2026-10-15T10:01:00.000Z')).toThrow(/owes a report/);
     journal.appendPaneEntry('pane-1', { kind: 'agent.report', panelId: 'panel-1', source: 'agent' });
     expect(() => tracker.arm('panel-1', '2026-10-15T10:01:00.000Z')).toThrow(/owes a report/);
@@ -62,7 +85,7 @@ describe('ExpectedReportTracker', () => {
     let journal = new WorkspaceJournal({ filePath: journalPath });
     let tracker = new ExpectedReportTracker({ ...options, journal });
     tracker.arm('panel-1', '2026-10-15T10:00:00.000Z');
-    journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent' });
+    journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent', worked: true });
     // Fail the outcome's rename, after READY was committed and before output resolves.
     fs.mkdirSync(journalPath + '.saved');
     fs.renameSync(journalPath, path.join(journalPath + '.saved', 'state.json'));
@@ -90,7 +113,7 @@ describe('ExpectedReportTracker', () => {
     try {
       tracker.arm('wrapper-1', '2026-10-15T10:00:00.000Z');
       const waiting = journal.waitAfter(0, { agentsOnly: true, kinds: ['agent.report.missing'] }, 100);
-      journal.appendPaneEntry('pane-1', { kind, panelId: 'wrapper-1', source: 'agent' });
+      journal.appendPaneEntry('pane-1', { kind, panelId: 'wrapper-1', source: 'agent', worked: true });
 
       expect(await waiting).toMatchObject({ timedOut: false, entries: [{
         kind: 'agent.report.missing', panelId: 'wrapper-1',
@@ -117,7 +140,7 @@ describe('ExpectedReportTracker', () => {
       const since = '2026-10-15T10:00:00.000Z';
       try {
         tracker.arm('panel-1', since);
-        journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent' });
+        journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent', worked: true });
         journal.appendPaneEntry('pane-1', { kind, panelId: 'panel-1', source: 'agent' });
         tracker.dispose();
         journal.dispose();
@@ -129,7 +152,7 @@ describe('ExpectedReportTracker', () => {
         expect(journal.readAfter(0, { kinds: ['agent.report.missing'] }).entries).toEqual([]);
         expect(tracker.expectation('panel-1')).toEqual({ since });
         // A later completion still owns the original expectation.
-        journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent' });
+        journal.appendPaneEntry('pane-1', { kind: 'agent.ready', panelId: 'panel-1', source: 'agent', worked: true });
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(journal.readAfter(0, { kinds: ['agent.report.missing'] }).entries).toEqual([
           expect.objectContaining({ expectedSince: since, lastOutput: 'Finished', reason: 'ready' }),
@@ -372,7 +395,7 @@ describe('ExpectedReportTracker with an agent-farm wrapper', () => {
       backgroundWork: () => detectAgentBackgroundWork(screen, 'claude'),
     });
     const status = (state: string, reason?: string) =>
-      journal.send('panel:agentStatus', { panelId: 'panel-1', sessionId: 'pane-1', state, reason });
+      journal.send('panel:agentStatus', { panelId: 'panel-1', sessionId: 'pane-1', state, reason, workedVisibly: state === 'idle' });
     const detectClaude = () => {
       identity.isCliPanel = true;
       identity.agentType = 'claude';

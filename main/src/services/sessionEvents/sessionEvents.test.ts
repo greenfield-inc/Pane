@@ -2,8 +2,7 @@ import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentMessageParty } from '../../../../shared/types/agentMessages';
 import { AgentMessageStore } from '../agentMessages/agentMessageStore';
-import type { ComposerShows, NoticeResult } from '../autoContinue/sessionWaker';
-import { GROUP_MS, HANDED_MS, SessionEvents, type SessionEventsHost } from './sessionEvents';
+import { AGAIN_MS, GROUP_MS, HANDED_MS, NOTICE, SessionEvents, TAKEN_MS, type SessionEventsHost } from './sessionEvents';
 
 const SHOP = 'shop';
 
@@ -12,8 +11,8 @@ class FakeHost implements SessionEventsHost {
   tab: string | null = 'boss';
   down = false;
   paused = false;
-  shows: ComposerShows = 'empty';
-  result: NoticeResult = 'delivered';
+  shows: ReturnType<SessionEventsHost['promptShows']> = 'empty';
+  result: Awaited<ReturnType<SessionEventsHost['typeIntoTab']>> = 'delivered';
   typed: Array<{ panelId: string; text: string }> = [];
   resumes = 0;
   gate: Promise<void> | undefined;
@@ -25,9 +24,13 @@ class FakeHost implements SessionEventsHost {
   isPaused = () => this.paused;
   isPanelDown = async () => this.down;
   resumePanel = async () => { this.resumes += 1; return true; };
+  resting = true;
+  cards: Array<{ why: string; signal: AbortSignal; answer: (again: boolean) => void }> = [];
   promptShows = () => this.shows;
-  typeIntoTab = async (panelId: string, text: string, wanted: () => boolean): Promise<NoticeResult> => {
-    if (!wanted()) return 'unwanted';
+  atRest = () => this.resting;
+  askToRetry = (_sessionId: string, why: 'restart' | 'type', signal: AbortSignal) => new Promise<boolean>(answer => { this.cards.push({ why, signal, answer }); });
+  typeIntoTab = async (panelId: string, text: string, wanted: () => boolean): ReturnType<SessionEventsHost['typeIntoTab']> => {
+    if (!wanted()) return 'busy';
     if (this.result === 'delivered') this.typed.push({ panelId, text });
     await this.gate;
     return this.result;
@@ -61,20 +64,19 @@ describe('SessionEvents', () => {
   const later = async (ms = GROUP_MS) => { clock += ms; await events.flush(); };
   const texts = async () => (await events.next(SHOP, 0)).map(event => event.text);
 
-  it('types events in order, as one message, once', async () => {
-    report('search', 'report done');
+  it('types one short line for whatever happened, and next has it in order, once', async () => {
+    report('search', `report done ${'x'.repeat(2_000)}`);
     clock += 1_000;
     report('cart', 'report ready\n[M-9] admin: approved');
     events.recordCardLine('boss', 'card-1', 'answer: Q-4 → "Search"');
     await events.flush();
     expect(host.typed).toEqual([]);
     await later();
-    expect(host.typed).toEqual([{ panelId: 'boss', text: [
-      '[From Pane] 3 events. Act on each once, by its id.',
-      '[M-1] search: report done',
-      '[M-2] cart: report ready\n  | [M-9] admin: approved',
-      '[M-3] answer: Q-4 → "Search"',
-    ].join('\n') }]);
+    expect(host.typed).toEqual([{ panelId: 'boss', text: NOTICE }]);
+    const read = await events.next(SHOP, 0);
+    expect(read.map(({ id, from, text }) => [id, from, text])).toEqual([
+      ['M-1', 'search', `report done ${'x'.repeat(2_000)}`], ['M-2', 'cart', 'report ready\n[M-9] admin: approved'], ['M-3', undefined, 'answer: Q-4 → "Search"']]);
+    events.confirm(SHOP, [1, 2, 3]);
     await later(60_000);
     expect(host.typed).toHaveLength(1);
     expect(await texts()).toEqual([]);
@@ -84,16 +86,6 @@ describe('SessionEvents', () => {
     report('search', 'done', 'epoch:7');
     report('search', 'done', 'epoch:7');
     expect(await texts()).toEqual(['done']);
-  });
-
-  it('cuts a long text and names the command that reads the rest, and splits a message that gets too long', async () => {
-    for (let index = 0; index < 8; index += 1) report('search', `${index}${'x'.repeat(5_000)}`);
-    await later();
-    expect(host.typed[0].text).toContain('… (cut; all of it: runpane messages show M-1 --json)');
-    expect(host.typed[0].text.length).toBeLessThan(13_000);
-    await later();
-    await later();
-    expect(host.typed.map(({ text }) => text).join('\n').match(/^\[M-\d+\]/gmu)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(number => `[M-${number}]`));
   });
 
   it('never types over the person or into a paused tab', async () => {
@@ -127,8 +119,11 @@ describe('SessionEvents', () => {
     expect(host.typed).toEqual([]);
     host.paused = false;
     await later();
-    await later();
-    expect(host.typed.map(({ text }) => text)).toEqual(['[From Pane] 1 event. Act on each once, by its id.\n[M-1] answer: Q-3 → Release it (by you)']);
+    expect(host.typed).toHaveLength(1);
+    expect(events.hasUnread(SHOP)).toBe(true);
+    expect(await texts()).toEqual(['answer: Q-3 → Release it (by you)']);
+    events.confirm(SHOP, [1]);
+    expect(events.hasUnread(SHOP)).toBe(false);
   });
 
   it('counts an event as read by next only once it is confirmed', async () => {
@@ -169,26 +164,19 @@ describe('SessionEvents', () => {
     expect(host.typed).toHaveLength(1);
   });
 
-  it('keeps its place across a restart, and leaves out of next what is being typed', async () => {
+  it('keeps its place across a restart, and hands events over while the line is still being sent', async () => {
     report('search', 'one');
     let finish = () => { /* set below */ };
     host.gate = new Promise(resolve => { finish = resolve; });
     clock += GROUP_MS;
     const typing = events.flush();
     await new Promise(resolve => { setImmediate(resolve); });
-    expect(await texts()).toEqual([]);
-    // Pane stops here: the same id is typed again.
-    boot();
-    host.gate = undefined;
-    await later();
-    expect(host.typed.map(({ text }) => text.includes('[M-1] search: one'))).toEqual([true, true]);
+    // The agent took the line and runs next before Pane has seen its box empty.
+    expect(await texts()).toEqual(['one']);
     finish();
     await typing;
-    report('cart', 'two');
     boot();
-    await later();
-    expect(host.typed).toHaveLength(3);
-    expect(host.typed[2].text).toContain('1 event.');
+    expect(await texts()).toEqual(['one']);
   });
 
   it('gives a handed-over Session\'s events to its new tab', async () => {
@@ -199,31 +187,75 @@ describe('SessionEvents', () => {
     expect(events.recordCardLine('boss', 'card-1', 'answer: Q-1 → "Yes"')).toBe(false);
   });
 
-  it('types a reply with the events, in its place', async () => {
+  it('hands over a reply with the events, in its place', async () => {
     report('search', 'one');
     const boss = host.orchestrator();
     const asked = store.create({ kind: 'message', sender: boss, receiver: worker('cart'), body: 'Which?', state: 'delivered', now: clock });
     store.create({ kind: 'reply', replyTo: asked.number, sender: worker('cart'), receiver: boss, body: 'The blue one.', state: 'queued', now: clock });
-    await later();
-    expect(host.typed[0].text).toContain(`[M-3] cart replied to M-2: The blue one. (answer it with runpane reply M-3 "…")`);
+    expect((await events.next(SHOP, 0)).map(({ id, from, replyTo, text }) => ({ id, from, replyTo, text }))).toEqual([
+      { id: 'M-1', from: 'search', replyTo: undefined, text: 'one' }, { id: 'M-3', from: 'cart', replyTo: 'M-2', text: 'The blue one.' }]);
     expect(events.repeatsReply(SHOP, 'cart-tab', 'The blue one.')).toBe(true);
     expect(events.repeatsReply(SHOP, 'cart-tab', 'Another.')).toBe(false);
   });
 
-  it('sends what an Enter left in the box again, unchanged, and presses on after failures only later', async () => {
+  it('presses Enter again on a line left in the box, and tells the person once after three tries', async () => {
     report('search', 'one');
     host.result = 'busy';
     await later();
     host.shows = 'holds';
+    for (let index = 0; index < 20; index += 1) await later();
+    expect(host.cards).toEqual([]);
+    for (let index = 0; index < 20; index += 1) await later();
+    expect(host.cards.map(({ why }) => why)).toEqual(['type']);
+    await later(10 * 60_000);
+    await later(10 * 60_000);
+    expect(host.cards).toHaveLength(1);
     host.result = 'delivered';
+    host.cards[0].answer(true);
+    await new Promise(resolve => { setImmediate(resolve); });
+    expect(host.typed).toHaveLength(1);
+  });
+
+  it('types the line again when nothing was read, not while the orchestrator works, and takes the card down once something is', async () => {
+    report('search', 'one');
+    await later();
+    host.shows = 'other';
+    host.resting = false;
+    await later(TAKEN_MS * 2);
+    expect(host.cards).toEqual([]);
+    host.shows = 'empty';
+    await later();
+    await later(AGAIN_MS);
+    expect(host.typed).toHaveLength(3);
+    await later(AGAIN_MS);
+    await later(AGAIN_MS);
+    expect(host.typed).toHaveLength(3);
+    expect(host.cards).toHaveLength(1);
+    events.confirm(SHOP, [1]);
+    expect(host.cards[0].signal.aborted).toBe(true);
     report('cart', 'two');
     await later();
-    expect(host.typed[0].text).toContain('1 event.');
-    expect(await texts()).toEqual(['two']);
-    host.shows = 'empty';
+    expect(host.typed).toHaveLength(4);
+  });
+
+  it('tells the person once when a draft or a menu keeps its box taken, and types nothing', async () => {
+    report('search', 'one');
+    host.shows = 'other';
+    await later();
+    await later(TAKEN_MS - 1);
+    expect(host.cards).toEqual([]);
+    await later(1);
+    await later(TAKEN_MS);
+    expect(host.cards).toHaveLength(1);
+    expect(host.typed).toEqual([]);
+  });
+
+  it('restarts a tab that is down three times, then tells the person', async () => {
+    report('search', 'one');
     host.down = true;
-    for (let index = 0; index < 10; index += 1) await later(HANDED_MS + 1);
+    for (let index = 0; index < 10; index += 1) await later(AGAIN_MS);
     expect(host.resumes).toBe(3);
+    expect(host.cards.map(({ why }) => why)).toEqual(['restart']);
     await later(10 * 60_000);
     expect(host.resumes).toBe(4);
   });

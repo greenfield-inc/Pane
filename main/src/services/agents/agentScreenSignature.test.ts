@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { claudeFolderTrustKey, detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, screenShowsQueuedMessage } from './agentScreenSignature';
+import { claudeFolderTrustKey, detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage } from './agentScreenSignature';
 import { CLAUDE_API_ENOTFOUND_SCREEN, CLAUDE_API_SLEEP_SCREEN } from '../agentStatus/__fixtures__/claudeApiErrorScreens';
+import { NOTICE } from '../sessionEvents/sessionEvents';
 
 const rule = '─'.repeat(40);
 
@@ -256,5 +257,44 @@ describe('claudeFolderTrustKey', () => {
     expect(claudeFolderTrustKey(menu([` ${folder.slice(0, 38)}`, `  ${folder.slice(38)}`], 'Yes'), folder, 40)).toBeUndefined();
     // Rows that do not match the terminal's width cannot be read as one path.
     expect(claudeFolderTrustKey(menu(wrapped, 'Yes'), folder, 80)).toBeUndefined();
+  });
+});
+
+describe('the line Pane types for Session events', () => {
+  // Claude Code 2.1.355 at 80x30, from the run where an event stayed in the box for good.
+  const event = `[From Pane] 1 event. Act on each once, by its id.
+[M-3] hours: report done
+  | Added src/hours.js (isOpen, describe) and test/hours.test.js, committed as 916553a on bench/hours. npm test: 13 of 13 pass; worktree clean.`;
+  const border = (columns: number, label = '') => label.padEnd(columns, '─');
+  const scrolled = [border(80, '─── ↑ 1 more '), '  [M-3] hours: report done', '    | Added src/hours.js (isOpen, describe) and test/hours.test.js, committed',
+    '  as 916553a on bench/hours. npm test: 13 of 13 pass; worktree clean.', border(80), '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n');
+  /** Claude's box around text it wraps at `columns`, at a word or, `hard`, in the middle of one. */
+  const box = (text: string, columns: number, hard = false) => {
+    const rows: string[] = [''];
+    for (const part of hard ? [...text] : text.split(/(?<= )/u)) {
+      if ((rows[rows.length - 1] + part).trimEnd().length > columns - 3) rows.push('');
+      rows[rows.length - 1] += part;
+    }
+    return ['⏺ Done.', border(columns), ...rows.map((row, index) => `${index === 0 ? '❯' : ' '} ${row}`), border(columns), '  ⏵⏵ bypass permissions on'].join('\n');
+  };
+
+  it('is why the event itself is never typed: a box that scrolled can\'t be told from another text', () => {
+    expect(readComposerFor(event, scrolled, 'claude', {}, true)).toBe('other');
+  });
+
+  it.each([20, 40, NOTICE.length + 2, NOTICE.length + 3, NOTICE.length + 4, 80, 200])('is known in a box %i columns wide, just typed or left from before', columns => {
+    for (const screen of [box(NOTICE, columns), box(NOTICE, columns, true)]) {
+      expect(screen.split('\n').length).toBeLessThanOrEqual(3 + 4);
+      expect(readComposerFor(NOTICE, screen, 'claude', {}, true)).toBe('holds');
+      expect(readComposerFor(NOTICE, screen, 'claude', {}, false)).toBe('holds');
+    }
+  });
+
+  it.each(['wait, first look at 日本語 ', 'x'])('is not sent with the person\'s draft %s before, after or around it', draft => {
+    for (const text of [draft, draft + NOTICE, NOTICE + draft, draft + NOTICE + draft]) {
+      expect(readComposerFor(NOTICE, box(text, 80), 'claude', {}, false)).toBe('other');
+    }
+    expect(readComposerFor(NOTICE, scrolled, 'claude', {}, false)).toBe('other');
+    expect(readComposerFor(NOTICE, box('', 80), 'claude', {}, false)).toBe('empty');
   });
 });
