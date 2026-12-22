@@ -558,8 +558,8 @@ export interface OrchestrationSessionCreateInput {
   agentProfile?: string;
   /**
    * The model and effort the Session's chat starts on, a choice's value or its shown name
-   * (`SessionRuntimes.chatChoices` lists them). Only for an agent on its own that opens in a chat:
-   * a profile brings its own.
+   * (`SessionRuntimes.chatChoices` lists them). Only for an agent on its own: a profile brings its own.
+   * A Session that starts in a terminal takes `model` alone, as a choice's value, on its launch command.
    */
   model?: string;
   effort?: string;

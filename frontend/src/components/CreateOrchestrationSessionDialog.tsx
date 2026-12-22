@@ -271,7 +271,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
             </div>
           </fieldset>
           {model && (
-            <div className="agent-chat flex items-center justify-between">
+            <div className="agent-chat flex items-center justify-between !bg-transparent">
               <span className="text-label font-medium text-text-primary">Model</span>
               <SessionModelMenu menu={model} disabled={isSubmitting} onPick={value => setPickedModels(current => ({ ...current, [agent]: value }))} />
             </div>
