@@ -1,9 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type Database from 'better-sqlite3-multiple-ciphers';
-import type { NotifyQuestion } from '../../../../shared/types/notify';
+import { DEFAULT_NOTIFY_SETTINGS, type NotifyQuestion, type NotifyResult } from '../../../../shared/types/notify';
+import { ApprovalStore } from '../approvals/approvalStore';
+import { NotifyQueue } from '../notify/notifyQueue';
 import { savedTrigger } from '../sessionTriggers';
 import { createLoopTestDb } from './loopTestDb';
-import { moveLoopsToTriggers, type LoopMoveHost } from './loopMove';
+import { askUntilAnswered, MOVED_LOOPS_CARD_ID, moveLoopsToTriggers, type LoopMoveHost } from './loopMove';
 
 type Session = Awaited<ReturnType<LoopMoveHost['sessions']>>[number];
 
@@ -15,9 +21,13 @@ function session(id: string, name: string, extra: Partial<Session> = {}): Sessio
   };
 }
 
-function fixture(sessions: Session[] = []) {
+const PROJECTS = [{ id: 1, name: 'Pane', path: '/repos/pane' }, { id: 2, name: 'Bob\'s app', path: '/repos/bob' }];
+
+function fixture(sessions: Session[] = [], gotIt = false) {
   const db = createLoopTestDb();
+  db.prepare("INSERT INTO projects (id, name, path) VALUES (2, 'Bob''s app', '/repos/bob')").run();
   const cards: NotifyQuestion[] = [];
+  const files = new Map<string, string>();
   let made = 0;
   const host: LoopMoveHost = {
     db,
@@ -34,12 +44,17 @@ function fixture(sessions: Session[] = []) {
     },
     saveTrigger: async (sessionId, input) => {
       const target = sessions.find(item => item.id === sessionId)!;
-      target.triggers = [...target.triggers ?? [], savedTrigger(`t-${target.triggers?.length ?? 0}`, input, undefined, target, Date.now())];
+      const triggers = target.triggers ?? [];
+      const id = input.id ?? `t-${sessionId}-${triggers.length}`;
+      const trigger = savedTrigger(id, input, triggers.find(other => other.id === id), target, Date.now());
+      target.triggers = input.id ? triggers.map(other => other.id === id ? trigger : other) : [...triggers, trigger];
+      return { id };
     },
-    project: id => (id === 1 ? { name: 'Pane', path: '/repos/pane' } : undefined),
-    tell: async question => { cards.push(question); },
+    writeSessionFile: async (sessionId, relativePath, content) => { files.set(`${sessionId}/${relativePath}`, content); },
+    project: id => PROJECTS.find(project => project.id === id),
+    tell: async question => { cards.push(question); return gotIt; },
   };
-  return { db, host, sessions, cards };
+  return { db, host, sessions, cards, files };
 }
 
 let created = 0;
@@ -51,7 +66,28 @@ function addLoop(db: Database.Database, loop: { name: string; project?: number; 
   return id;
 }
 
+/** The `runpane panes create` line of a trigger's message. */
+const createLine = (prompt: string): string => prompt.split('\n').find(line => line.startsWith('runpane panes create'))!;
+
+/** Runs a trigger's `runpane panes create` line in a real shell, as the agent would, and returns the words runpane gets. */
+function runInShell(line: string, files: Map<string, string>, sessionId: string): string[] {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-move-'));
+  for (const [key, content] of files) {
+    if (!key.startsWith(`${sessionId}/`)) continue;
+    const file = path.join(folder, key.slice(sessionId.length + 1));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+  fs.mkdirSync(path.join(folder, 'bin'));
+  fs.writeFileSync(path.join(folder, 'bin', 'runpane'), '#!/bin/sh\nfor word in "$@"; do printf \'%s\\0\' "$word"; done\n', { mode: 0o755 });
+  const out = execFileSync('/bin/sh', ['-c', line.replace('<YYYYMMDD-HHMM>', '20261222-0300')], { cwd: folder, env: { PATH: `${path.join(folder, 'bin')}:/usr/bin:/bin` } });
+  fs.rmSync(folder, { recursive: true, force: true });
+  return out.toString('utf8').split('\0').slice(0, -1);
+}
+
 describe('moveLoopsToTriggers', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it('puts a Session loop on its own Session as a repeating trigger with the same schedule and prompt', async () => {
     const { db, host, sessions, cards } = fixture([session('s1', 'Triage')]);
     const id = addLoop(db, { name: 'Morning triage', session: 's1', prompt: 'Triage the new issues', cron: '0 9 * * 1-5' });
@@ -61,48 +97,58 @@ describe('moveLoopsToTriggers', () => {
     expect(result.failed).toEqual([]);
     expect(sessions).toHaveLength(1);
     expect(sessions[0].triggers).toEqual([expect.objectContaining({ name: 'Morning triage', prompt: 'Triage the new issues', cron: '0 9 * * 1-5', enabled: true })]);
-    expect(db.prepare('SELECT moved_to_session FROM loops WHERE id = ?').get(id)).toEqual({ moved_to_session: 's1' });
+    expect(db.prepare('SELECT moved_to_session, moved_trigger, enabled FROM loops WHERE id = ?').get(id)).toEqual({ moved_to_session: 's1', moved_trigger: sessions[0].triggers![0].id, enabled: 0 });
     expect(cards).toHaveLength(1);
     expect(cards[0]).toMatchObject({ ui: 'options', choices: [{ label: 'Got it' }], title: 'Your Loop is now a Session with a trigger', links: [{ label: 'Triage', pane: 's1-pane', panel: 's1-claude' }] });
   });
 
-  it('gives a project loop a new Session named after it, whose trigger tells the agent to start a worker in the repo', async () => {
-    const { db, host, sessions } = fixture();
-    addLoop(db, { name: 'Nightly sweep', project: 1, agent: 'codex', prompt: 'Fix flaky tests', template: 'sweep', cron: '0 3 * * *' });
+  it('gives a project loop a new Session whose trigger starts a named worker Pane with the loop\'s exact prompt, never in the checkout', async () => {
+    const { db, host, sessions, files } = fixture();
+    const prompt = 'Fix the flaky tests in `src/` that say "it\'s slow"\nthen open one PR.';
+    const id = addLoop(db, { name: 'Nightly sweep', project: 1, agent: 'codex', prompt, template: 'sweep', cron: '0 3 * * *' });
 
     await moveLoopsToTriggers(host);
 
-    expect(sessions).toHaveLength(1);
     const [made] = sessions;
     expect(made).toMatchObject({ name: 'Nightly sweep', agent: 'codex' });
     expect(made.context).toContain('Made from the loop “Nightly sweep”');
     const [trigger] = made.triggers!;
     expect(trigger).toMatchObject({ name: 'Nightly sweep', cron: '0 3 * * *', enabled: true });
-    expect(trigger.prompt).toContain('Start a new Codex worker Pane in the repo Pane (/repos/pane), on a new branch named sweep-');
-    expect(trigger.prompt).toContain('runpane panes create --repo "Pane" --agent codex');
-    expect(trigger.prompt).toContain('Fix flaky tests');
+    expect(trigger.prompt).not.toContain('/repos/pane');
+    expect(createLine(trigger.prompt)).toBe(`runpane panes create --repo 'Pane' --name 'sweep-<YYYYMMDD-HHMM>' --agent codex --prompt-file 'loop-files/${id}.prompt' --yes`);
+    expect(files.get(`${made.id}/loop-files/${id}.prompt`)).toBe(prompt);
+    expect(runInShell(createLine(trigger.prompt), files, made.id)).toEqual(['panes', 'create', '--repo', 'Pane', '--name', 'sweep-20261222-0300', '--agent', 'codex', '--prompt-file', `loop-files/${id}.prompt`, '--yes']);
   });
 
-  it('tells a custom-command loop\'s Session to run the command in the repo and report', async () => {
-    const { db, host, sessions } = fixture();
-    addLoop(db, { name: 'Deps report', project: 1, command: './scripts/deps.sh' });
+  it('gives a command loop a trigger that starts the command in a new Pane of its own, and the command reaches runpane exactly', async () => {
+    const { db, host, sessions, files } = fixture();
+    const command = 'git reset --hard origin/main && echo "built `date`" \\\n  && printf \'%s\' "$HOME" $(whoami)';
+    const id = addLoop(db, { name: 'Nightly build!', project: 2, command, prompt: 'y' });
 
     await moveLoopsToTriggers(host);
 
-    expect(sessions[0].triggers![0].prompt).toBe('Run this command in the repo Pane (/repos/pane) and tell me what it printed: `./scripts/deps.sh`');
+    const { prompt } = sessions[0].triggers![0];
+    expect(prompt).not.toContain('/repos/bob');
+    expect(prompt).not.toContain('git reset');
+    expect(prompt).toContain('don\'t run the command here or anywhere else');
+    expect(createLine(prompt)).toBe(`runpane panes create --repo 'Bob'\\''s app' --name 'loop-nightly-build-<YYYYMMDD-HHMM>' --tool-command "$(cat 'loop-files/${id}.command')" --prompt-file 'loop-files/${id}.prompt' --yes`);
+    expect(runInShell(createLine(prompt), files, sessions[0].id)).toEqual(['panes', 'create', '--repo', 'Bob\'s app', '--name', 'loop-nightly-build-20261222-0300', '--tool-command', command, '--prompt-file', `loop-files/${id}.prompt`, '--yes']);
   });
 
-  it('makes a disabled loop a paused trigger', async () => {
+  it('makes a disabled loop a paused trigger, and turns every moved loop off so an older Pane doesn\'t run it too', async () => {
     const { db, host, sessions, cards } = fixture([session('s1', 'Triage')]);
     addLoop(db, { name: 'Weekly', session: 's1', prompt: 'Sum up the week', enabled: false });
     addLoop(db, { name: 'Nightly', project: 1, prompt: 'Sweep', enabled: false });
+    addLoop(db, { name: 'Daily', project: 1, prompt: 'Check' });
 
     await moveLoopsToTriggers(host);
 
-    expect(sessions.flatMap(item => item.triggers ?? []).map(trigger => trigger.enabled)).toEqual([false, false]);
-    expect(cards[0].title).toBe('Your 2 Loops are now Sessions with triggers');
+    expect(sessions.flatMap(item => item.triggers ?? []).map(trigger => trigger.enabled)).toEqual([false, false, true]);
+    expect(db.prepare('SELECT DISTINCT enabled FROM loops').all()).toEqual([{ enabled: 0 }]);
+    expect(cards[0].title).toBe('Your 3 Loops are now Sessions with triggers');
     expect(cards[0].context).toContain('• Weekly → Triage (paused)');
     expect(cards[0].context).toContain('• Nightly → Nightly (paused)');
+    expect(cards[0].context).toContain('• Daily → Daily\n');
   });
 
   it('numbers a new Session whose name an active Session has, takes one only an archived Session has, and numbers a taken trigger name', async () => {
@@ -130,20 +176,61 @@ describe('moveLoopsToTriggers', () => {
     expect(sessions[1]).toMatchObject({ name: 'Triage', triggers: [expect.objectContaining({ prompt: 'Triage the new issues' })] });
   });
 
-  it('does nothing the second time, and posts no card when there are no loops', async () => {
+  it.each([
+    { order: 'the paused one first', enabled: [false, true] },
+    { order: 'the active one first', enabled: [true, false] },
+  ])('makes two loops on one Session with the same schedule and prompt one active trigger ($order)', async ({ enabled }) => {
     const { db, host, sessions, cards } = fixture([session('s1', 'Triage')]);
+    addLoop(db, { name: 'a', session: 's1', prompt: 'Triage', enabled: enabled[0] });
+    addLoop(db, { name: 'b', session: 's1', prompt: 'Triage', enabled: enabled[1] });
+
     await moveLoopsToTriggers(host);
+
+    expect(sessions[0].triggers).toEqual([expect.objectContaining({ name: 'a', enabled: true })]);
+    expect(cards[0].context).toContain('• a → Triage\n• b → Triage\n');
+  });
+
+  it('does nothing the second time, and posts no card when there are no loops', async () => {
+    const { db, host, sessions, cards } = fixture([session('s1', 'Triage')], true);
+    await (await moveLoopsToTriggers(host)).told;
     expect(cards).toEqual([]);
 
     addLoop(db, { name: 'Nightly', project: 1, prompt: 'Sweep' });
     addLoop(db, { name: 'Triage loop', session: 's1', prompt: 'Triage' });
-    await moveLoopsToTriggers(host);
+    await (await moveLoopsToTriggers(host)).told;
     const after = structuredClone(sessions);
 
-    expect(await moveLoopsToTriggers(host)).toEqual({ moved: [], failed: [] });
+    const again = await moveLoopsToTriggers(host);
+    expect(again).toMatchObject({ moved: [], failed: [] });
     expect(sessions).toEqual(after);
     expect(cards).toHaveLength(1);
     expect(db.prepare('SELECT COUNT(*) AS count FROM loops').get()).toEqual({ count: 2 });
+  });
+
+  it('posts the card again at each start, listing every moved loop, until the person clicks Got it', async () => {
+    const { db, host, cards } = fixture();
+    addLoop(db, { name: 'One', project: 1, prompt: 'a' });
+    addLoop(db, { name: 'Two', project: 1, prompt: 'b' });
+    addLoop(db, { name: 'Three', project: 1, prompt: 'c' });
+    // The first start is cut short after two loops.
+    const make = host.createSession;
+    let count = 0;
+    host.createSession = async input => { if (++count === 3) throw new Error('Pane quit.'); return make(input); };
+    await (await moveLoopsToTriggers(host)).told;
+    host.createSession = make;
+    expect(cards[0].context).toContain('• Three wasn\'t moved');
+
+    // The next start isn't answered either: the card names all three.
+    await (await moveLoopsToTriggers(host)).told;
+    expect(cards[1].title).toBe('Your 3 Loops are now Sessions with triggers');
+
+    host.tell = async question => { cards.push(question); return true; };
+    await (await moveLoopsToTriggers(host)).told;
+    expect(cards).toHaveLength(3);
+    expect(db.prepare('SELECT COUNT(*) AS count FROM loops WHERE moved_told_at_ms IS NOT NULL').get()).toEqual({ count: 3 });
+
+    await (await moveLoopsToTriggers(host)).told;
+    expect(cards).toHaveLength(3);
   });
 
   it('finishes a move a quit cut short without a second Session or trigger', async () => {
@@ -166,7 +253,59 @@ describe('moveLoopsToTriggers', () => {
     const result = await moveLoopsToTriggers(host);
 
     expect(result.failed).toEqual([{ loop: 'Nightly', reason: 'The disk is full' }]);
-    expect(db.prepare('SELECT moved_to_session FROM loops WHERE id = ?').get(id)).toEqual({ moved_to_session: null });
+    expect(db.prepare('SELECT moved_to_session, enabled FROM loops WHERE id = ?').get(id)).toEqual({ moved_to_session: null, enabled: 1 });
     expect(cards[0].title).toBe('Your Loop could not move to Session triggers');
+  });
+
+  it('shows the card again after a restart before Got it, one at a time, in the real Approvals queue', async () => {
+    vi.useFakeTimers();
+    const { db, host } = fixture();
+    addLoop(db, { name: 'Nightly', project: 1, prompt: 'Sweep' });
+    const queueOn = () => new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine: 'mini', store: new ApprovalStore(db, 'mini'), inUse: () => true });
+    const wired = (queue: NotifyQueue): LoopMoveHost => ({ ...host, tell: question => askUntilAnswered(() => queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }), () => true, () => () => undefined) });
+    const waiting = (queue: NotifyQueue) => queue.snapshot().items.filter(item => item.state === 'waiting').map(item => item.title);
+
+    let queue = queueOn();
+    await moveLoopsToTriggers(wired(queue));
+    expect(waiting(queue)).toEqual(['Your Loop is now a Session with a trigger']);
+    queue.prepareForQuit();
+    queue.dispose();
+
+    queue = queueOn();
+    expect(waiting(queue)).toEqual([]);
+    const { told } = await moveLoopsToTriggers(wired(queue));
+    expect(waiting(queue)).toEqual(['Your Loop is now a Session with a trigger']);
+
+    queue.run({ type: 'answer', id: MOVED_LOOPS_CARD_ID, answer: { picks: ['Got it'], text: '' } });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await told;
+    queue.dispose();
+
+    queue = queueOn();
+    await moveLoopsToTriggers(wired(queue));
+    expect(waiting(queue)).toEqual([]);
+    queue.dispose();
+  });
+});
+
+describe('askUntilAnswered', () => {
+  it('waits while Approvals is off and asks again once it is turned on; true only for Got it', async () => {
+    let on = false;
+    const listeners = new Set<() => void>();
+    const results: NotifyResult[] = [{ unavailable: 'Approvals are off in Pane.', next: '' }, { answer: 'Got it' }];
+    const ask = vi.fn(async () => results.shift()!);
+    const answered = askUntilAnswered(ask, () => on, listener => { listeners.add(listener); return () => listeners.delete(listener); });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    for (const listener of [...listeners]) listener();
+    expect(ask).toHaveBeenCalledTimes(1);
+    on = true;
+    for (const listener of [...listeners]) listener();
+
+    expect(await answered).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(listeners.size).toBe(0);
+    expect(await askUntilAnswered(async () => ({ unavailable: 'Closed: the asker stopped waiting.', next: '' }), () => true, () => () => undefined)).toBe(false);
   });
 });

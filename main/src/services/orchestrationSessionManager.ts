@@ -664,7 +664,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /** `terminal`: start the orchestrator in a terminal even with chat tabs on, for a client that can't show a chat (D-203). */
-  async create(input: OrchestrationSessionCreateInput, sourcePanelId?: string, { terminal = () => false }: { terminal?: (agent: PaneChatAgent) => boolean } = {}): Promise<OrchestrationSessionView<Session>> {
+  async create(input: OrchestrationSessionCreateInput, sourcePanelId?: string, { terminal = () => false, select = true }: { terminal?: (agent: PaneChatAgent) => boolean; /** false: leaves the selected Session as it is (Pane making Sessions by itself). */ select?: boolean } = {}): Promise<OrchestrationSessionView<Session>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       validateCreateInput(input);
@@ -805,7 +805,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       }
       const next: OrchestrationSessionStoreData = {
         ...claimed.data,
-        selectedSessionId: record.id,
+        selectedSessionId: select ? record.id : claimed.data.selectedSessionId,
         sessions: [...claimed.data.sessions, record],
       };
       try {

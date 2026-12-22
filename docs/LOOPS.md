@@ -12,18 +12,25 @@ own:
 | Loop | Becomes |
 | --- | --- |
 | Session loop | A repeating trigger on the same Session, with the same schedule and prompt. |
-| Project loop | A new Session named after the loop, with the loop's agent (`name 2` when an active Session has the name; a name only an archived Session has is taken over, as when you create a Session) and a repeating trigger on the same schedule. Each run tells the agent to start a worker Pane in the loop's repository to do the loop's prompt. |
-| Project loop with a custom command | The same, but each run tells the agent to run the command in the repository and report what it printed. |
+| Project loop | A new Session named after the loop, with the loop's agent (`name 2` when an active Session has the name; a name only an archived Session has is taken over, as when you create a Session) and a repeating trigger on the same schedule. Each run tells the agent to start that run's worker Pane, in a worktree of its own, with `runpane panes create --name <template>-<date and time>` (the loop's worktree name, `loop-<name>` by default) and the loop's prompt. |
+| Project loop with a custom command | The same, but the run's Pane runs the command (`--tool-command`), and the agent reports what it printed. The agent never runs it in your checkout. |
 | Session loop whose Session is gone or archived | A new Session named after the loop, whose trigger sends the loop's prompt. |
 | Paused loop | A paused trigger. |
 
-A Session made from a loop says so in its context. Pane then puts one card in
-Approvals, "Your N Loops are now Sessions with triggers", listing each loop and
-linking its Session; it waits there until you click **Got it**. With no loops,
-nothing is shown.
+A project loop's command and prompt are saved in its Session's folder
+(`loop-files/`), and the message passes them from there, so quotes, backticks
+and several lines reach Pane exactly. A Session made from a loop says so in its
+context. Making it doesn't change the Session you have open.
 
-The loops' rows stay in Pane's database, each marked with the Session it
-moved to, so the move never runs twice and nothing is deleted. A loop that
+Pane then puts one card in Approvals, "Your N Loops are now Sessions with
+triggers", listing each loop and linking its Session. Until you click **Got
+it**, it comes back at each start, listing every moved loop. With Approvals
+off, it waits until you turn Approvals on: no other notice in Pane fits a list
+of loops. With no loops, nothing is shown.
+
+The loops' rows stay in Pane's database, each marked with the Session and
+trigger it moved to and turned off, so the move never runs twice, nothing is
+deleted, and an older Pane wouldn't run a loop beside its trigger. A loop that
 could not move (its project was deleted, say) stays unmarked, is named on the
 card, and is tried again at the next start. The loops' run history is no
 longer shown; its rows stay in the database too.
@@ -35,9 +42,18 @@ longer shown; its rows stay in the database too.
 - **See, pause, edit or run one now:** the bolt after a Session's name, or
   `runpane sessions get --session <id|name>`.
 - **A run in a fresh worktree:** a project loop's run was a new Pane on its own
-  branch. Now the Session's agent starts that worker each run
+  branch. Now the Session's agent starts that Pane each run
   (`runpane panes create`), so the message decides the repository, branch and
   agent.
+
+## What is different
+
+- A command loop now goes through an agent, so each run uses some of your
+  plan.
+- A late run, after the computer slept or Pane was closed, can still start up
+  to half its interval late, as triggers do. A loop skipped a run more than 15
+  minutes late.
+- A run that was due while Pane was updating is dropped, once.
 
 `runpane loops …` now refuses with `ERR_RUNPANE_LOOPS_REMOVED` and points at
 `sessions add-trigger`.

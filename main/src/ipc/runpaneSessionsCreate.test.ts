@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import { ipcMain } from 'electron';
 import path from 'path';
+import fs from 'fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
@@ -11,6 +12,7 @@ import { agentTranscripts } from '../services/agentTranscript';
 import { databaseService } from '../services/database';
 import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
 import { moveLoopsToTriggers, type LoopMoveHost } from '../services/loops/loopMove';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import type { SessionManager } from '../services/sessionManager';
 import type { SkillCacheManager } from '../services/skillCacheManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
@@ -140,20 +142,26 @@ describe('runpane sessions create, then a first message straight away', () => {
     expect(startTerminal).not.toHaveBeenCalled();
   });
 
-  it('moves a project loop to a new Session with a repeating trigger, in the real Session store', { timeout: 60_000 }, async () => {
+  it('moves a project loop to a new Session with a repeating trigger, in the real Session store, and leaves the selected Session as it was', { timeout: 60_000 }, async () => {
     const { manager, sessions } = await startPane(true);
     const db = databaseService.getDb();
     const projectId = Number(db.prepare("INSERT INTO projects (name, path) VALUES ('Moved', '/repos/moved')").run().lastInsertRowid);
     const name = `Nightly ${++sessionCount}`;
     db.prepare(`INSERT INTO loops (id, name, project_id, cron, agent, initial_input, enabled, schedule_from_ms, created_at_ms)
       VALUES (?, ?, ?, '0 3 * * *', 'claude', 'Sweep the bugs', 0, 0, 0)`).run(name, name, projectId);
+    const selected = (await manager.list()).selectedSessionId;
     const host: LoopMoveHost = {
       db,
       sessions: async () => (await manager.list()).sessions,
-      createSession: async input => (await manager.create(input)).session,
-      saveTrigger: async (sessionId, input) => { await manager.saveTrigger({ sessionId }, input, 'system'); },
+      createSession: async input => (await manager.create(input, undefined, { select: false })).session,
+      saveTrigger: async (sessionId, input) => (await manager.saveTrigger({ sessionId }, input, 'system')).trigger,
+      writeSessionFile: async (sessionId, relativePath, content) => {
+        const file = path.join(sessionWorkspacePath(sessionId), relativePath);
+        await fs.promises.mkdir(path.dirname(file), { recursive: true });
+        await fs.promises.writeFile(file, content);
+      },
       project: id => databaseService.getProject(id),
-      tell: async () => undefined,
+      tell: async () => false,
     };
 
     await moveLoopsToTriggers(host);
@@ -161,7 +169,9 @@ describe('runpane sessions create, then a first message straight away', () => {
 
     const made = (await sessions()).filter(session => session.name.startsWith(name));
     expect(made).toHaveLength(1);
-    expect(made[0].triggers).toEqual([expect.objectContaining({ name, cron: '0 3 * * *', enabled: false, prompt: expect.stringContaining('Sweep the bugs') })]);
+    expect(made[0].triggers).toEqual([expect.objectContaining({ name, cron: '0 3 * * *', enabled: false, prompt: expect.stringContaining('--prompt-file') })]);
+    expect(fs.readFileSync(path.join(sessionWorkspacePath(made[0].id), 'loop-files', `${name}.prompt`), 'utf8')).toBe('Sweep the bugs');
+    expect((await manager.list()).selectedSessionId).toBe(selected);
   });
 
   it('starts a terminal agent\'s terminal before it returns, so the first message is typed into it', { timeout: 60_000 }, async () => {

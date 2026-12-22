@@ -107,7 +107,8 @@ import { createPreviewFiles } from './previewProxy';
 import { REMOTE_MEMBER_KINDS } from '../services/remoteMemberEvents';
 import { WorkspaceJournal } from '../services/workspaceJournal';
 import { SessionPrMonitor } from '../services/sessionPrMonitor';
-import { moveLoopsToTriggers } from '../services/loops/loopMove';
+import { askUntilAnswered, MOVED_LOOPS_CARD_ID, moveLoopsToTriggers } from '../services/loops/loopMove';
+import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
 import { createTodoHost } from '../services/todos/todoHost';
@@ -886,20 +887,30 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
 
   gitStatusManager.startPolling();
   sessionPrMonitor.start();
-  // Loops became Session triggers: each loop not yet moved becomes one, once, and a card in Approvals says where.
+  // Loops became Session triggers: each loop not yet moved becomes one, once, and a card in Approvals
+  // says where, at each start until the person clicks Got it.
   void moveLoopsToTriggers({
     db: databaseService.getDb(),
     sessions: async () => (await orchestrationSessionManager.list()).sessions,
-    createSession: async input => (await orchestrationSessionManager.create(input)).session,
-    saveTrigger: async (sessionId, input) => { await orchestrationSessionManager.saveTrigger({ sessionId }, input, 'system'); },
-    project: id => databaseService.getProject(id),
-    // Not awaited: the card waits in Approvals until the person answers it.
-    tell: async question => {
-      void services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' } })
-        .catch(error => logger.warn("[Loops] The card about moved loops wasn't shown", error instanceof Error ? error : undefined));
+    createSession: async input => (await orchestrationSessionManager.create(input, undefined, { select: false })).session,
+    saveTrigger: async (sessionId, input) => (await orchestrationSessionManager.saveTrigger({ sessionId }, input, 'system')).trigger,
+    writeSessionFile: async (sessionId, relativePath, content) => {
+      const file = path.join(sessionWorkspacePath(sessionId), relativePath);
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, content);
     },
-  }).then(({ failed }) => {
+    project: id => databaseService.getProject(id),
+    tell: question => askUntilAnswered(
+      () => services.notifyService?.queue.ask({ question, source: { name: 'Pane', agent: 'Pane' }, id: MOVED_LOOPS_CARD_ID }) ?? Promise.resolve({ unavailable: 'Approvals are not running.', next: 'Restart Pane.' }),
+      () => services.notifyService?.settings().enabled === true,
+      listener => {
+        configManager.on('config-updated', listener);
+        return () => { configManager.off('config-updated', listener); };
+      },
+    ),
+  }).then(({ failed, told }) => {
     for (const { loop, reason } of failed) logger.warn(`[Loops] The loop "${loop}" did not move to a Session trigger: ${reason}`);
+    told.catch(error => logger.warn("[Loops] Pane could not note that the person saw the moved loops", error instanceof Error ? error : undefined));
   }, error => logger.warn('[Loops] Pane could not move loops to Session triggers', error instanceof Error ? error : undefined));
   // Snooze and triggers: the host that runs a Session wakes it and sends its messages.
   const laterTabs = createAgentMessageHost(services, commandRegistry);
