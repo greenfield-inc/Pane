@@ -104,10 +104,11 @@ import { CommandRunner } from '../utils/commandRunner';
 import type { Project } from '../database/models';
 import type { Session, SessionOutput } from '../types/session';
 import { sessionMovingError } from '../../../shared/types/sessionMove';
-import { commandOf, pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
+import { chatPausedMarkOf, commandOf, pausedMarkOf, type TerminalPausedMark, type BrowserPanelState, type CreatePanelRequest, type EditorPanelState, type PanelOpener, type TerminalAgentReport, type TerminalExpectedReport, type TerminalPanelState, type ToolPanel, type ToolPanelMetadata } from '../../../shared/types/panels';
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
 import { withSessionFolderAccess } from '../services/agents/sessionFolderAccess';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
+import type { NamedWorker } from '../services/sessionWorkers';
 import { RUNPANE_DAEMON_FEATURES, type RunpaneInboxAnswer } from '../../../shared/types/runpaneOrchestration';
 import type { NotifyItem } from '../../../shared/types/notify';
 import { isAgentSupportedOnPlatform } from '../../../shared/constants/agentLaunchPresets';
@@ -981,11 +982,10 @@ export function registerRunpaneHandlers(
     ), result => ({ resultCount: result.workers.length }));
   });
 
-  commandRegistry.register('runpane:sessions:name-worker', async (request: PaneCommandValue): Promise<{ ok: true }> => {
+  commandRegistry.register('runpane:sessions:name-worker', async (request: PaneCommandValue): Promise<NamedWorker & { ok: true }> => {
     return withRunpaneAction(services, 'sessions:name-worker', {}, async () => {
       const { sessionId, name, panelId } = decodeBoundary(request, boundary.object({ sessionId: boundary.nonEmptyString, name: boundary.string, panelId: boundary.optional(boundary.nonEmptyString) }));
-      await requireOrchestrationSessionManager(services).nameWorker({ sessionId }, name, panelId);
-      return { ok: true };
+      return { ok: true, ...await requireOrchestrationSessionManager(services).nameWorker({ sessionId }, name, panelId) };
     });
   });
 
@@ -998,6 +998,11 @@ export function registerRunpaneHandlers(
     },
     agentOf: panelId => terminalPanelManager.getTerminalSnapshot(panelId)?.agentType,
     composerFor: panelId => composerFor(panelId, undefined),
+    pausedMark: panelId => {
+      const panel = panelManager.getPanel(panelId);
+      return panel && (pausedMarkOf(panel) ?? chatPausedMarkOf(panel));
+    },
+    tabsIn: paneId => terminalAndChatTabs(paneId).map(panel => panel.id),
     submitOnlyToAgent,
   };
 
@@ -1446,6 +1451,11 @@ export function registerRunpaneHandlers(
         }
       }
 
+      // After the checks above, which take a while: a tab opened during them counts.
+      const inUse = normalized.unlessInUse ? terminalAndChatTabs(pane.id) : [];
+      if (inUse.length > 0) {
+        throw new PaneError('ERR_RUNPANE_PANE_IN_USE', `Its Pane, worktree and branch were kept, as another tab is in the Pane: ${inUse.map(panel => `${panel.title} (panel ${panel.id})`).join(', ')}.`, 'Leave the Pane to that tab.');
+      }
       const cleanup = await archivePaneAndRemoveWorktree(services, commandRegistry, pane, worktreeCleanupApplicable);
       const success: RunpanePaneArchiveSuccessResult = {
         ok: isArchiveCleanupOk(cleanup.worktreeCleanup),
@@ -7292,6 +7302,14 @@ function describeUnmergedPr(
   }
 }
 
+/** Without the shell Pane adds to every new Pane, until someone opens it. */
+function terminalAndChatTabs(paneId: string): ToolPanel[] {
+  const panels = panelManager.getPanelsForSession(paneId);
+  const dock = getDockTerminalPanel(panels);
+  const unopened = dock && !terminalPanelManager.isTerminalInitialized(dock.id) ? dock.id : undefined;
+  return panels.filter(panel => (panel.type === 'terminal' && panel.id !== unopened) || panel.type === 'chat');
+}
+
 /**
  * `working` or `blocked` when the panel's agent is mid-turn or waiting for an answer. Only agent
  * tabs count: Pane reports any terminal printing output as working, and a dev server is not a turn.
@@ -7467,6 +7485,7 @@ function parsePaneArchiveRequest(value: PaneCommandValue): RunpanePaneArchiveReq
     source: value.source === 'user' || value.source === 'agent' ? value.source : undefined,
     dryRun: optionalBoolean(value.dryRun),
     removeWorktree: optionalBoolean(value.removeWorktree),
+    unlessInUse: optionalBoolean(value.unlessInUse),
   };
 }
 

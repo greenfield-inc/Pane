@@ -6127,7 +6127,7 @@ const CONTRACT_SECTION_13 = {
       "Start a worker in a Session on a branch, and return once it has begun its brief.",
       "",
       "Nothing is made when the launch command can't start, or when someone else's open pull request uses the branch.",
-      "When the agent ends at once, what the call made is removed and its last screen is in the error. A worker that waits at a prompt, or is still being set up, is kept: `ok` is false and `error` says why.",
+      "When the agent ends at once, what the call made is removed, except a Pane another tab is in, and its last screen is in the error. A worker that waits at a prompt, or is still being set up, is kept: `ok` is false and `error` says why.",
       "For a worker on a linked computer: `runpane workspace <machine> start …`. `runpane send` finds the computer by itself.",
       "",
       "Options:",
@@ -6149,7 +6149,7 @@ const CONTRACT_SECTION_13 = {
       "",
       "Send a worker a message by name, and say so only when it was delivered.",
       "",
-      "An agent that ended is restarted first. A worker at a permission prompt or its usage limit, or still starting, gets nothing: `error` says why and `screen` shows it.",
+      "An agent that ended is restarted first. A worker the person paused, at a permission prompt or its usage limit, or still starting, gets nothing: `error` says why and `screen` shows it.",
       "",
       "Options:",
       "  --input-file <path|->           Read the message from a file or stdin.",
@@ -28652,7 +28652,7 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "Nothing is made when the launch command can't start, or when someone else's open pull request uses the branch.",
-        "When the agent ends at once, what the call made is removed and its last screen is in the error. A worker that waits at a prompt, or is still being set up, is kept: `ok` is false and `error` says why.",
+        "When the agent ends at once, what the call made is removed, except a Pane another tab is in, and its last screen is in the error. A worker that waits at a prompt, or is still being set up, is kept: `ok` is false and `error` says why.",
         "For a worker on a linked computer: `runpane workspace <machine> start …`. `runpane send` finds the computer by itself."
       ]
     },
@@ -28709,7 +28709,7 @@ const CONTRACT_SECTION_17 = {
         "workerSendResult"
       ],
       "notes": [
-        "An agent that ended is restarted first. A worker at a permission prompt or its usage limit, or still starting, gets nothing: `error` says why and `screen` shows it."
+        "An agent that ended is restarted first. A worker the person paused, at a permission prompt or its usage limit, or still starting, gets nothing: `error` says why and `screen` shows it."
       ]
     },
     "report": {

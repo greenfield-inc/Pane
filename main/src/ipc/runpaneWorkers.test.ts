@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JsonObject } from '../../../shared/validation/boundaryDecoder';
 import type { WorkerState } from '../../../shared/types/orchestrationSession';
 import type { Project } from '../database/models';
+import type { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
+import { PaneError } from '../../../shared/paneError';
 import { CommandRunner } from '../utils/commandRunner';
 import { sendToWorker, startWorker, type WorkerCommandHost, type WorkerStartRequest } from './runpaneWorkers';
 
@@ -42,9 +44,12 @@ interface Setup {
   composer?: 'empty' | 'holds';
   /** It has not sent the report its brief asked for. */
   owes?: boolean;
+  pausedBy?: 'manual' | 'auto';
+  /** The Pane's terminal and chat tabs, as each look finds them. */
+  tabs?: string[][];
 }
 
-function setup({ state = 'busy', answers = {}, place, gh, composer = 'empty', owes = false }: Setup) {
+function setup({ state = 'busy', answers = {}, place, gh, composer = 'empty', owes = false, pausedBy, tabs = [[]] }: Setup) {
   const known = new Map<string, Answer>(Object.entries({ 'panels:close': say({ ok: true }), 'panels:screen': say({ text: 'the screen' }), ...answers }));
   const calls: Array<[string, JsonObject]> = [];
   const sessions = {
@@ -52,7 +57,7 @@ function setup({ state = 'busy', answers = {}, place, gh, composer = 'empty', ow
     get: vi.fn(async () => ({ id: 's-1', associations: [] })),
     associate: vi.fn(async () => undefined),
     detach: vi.fn(async () => undefined),
-    nameWorker: vi.fn(async () => undefined),
+    nameWorker: vi.fn<OrchestrationSessionManager['nameWorker']>(async (_selector, name) => ({ name })),
     dropWorkerName: vi.fn(async () => undefined),
   };
   const real = new CommandRunner({ path: repo.path });
@@ -87,6 +92,8 @@ function setup({ state = 'busy', answers = {}, place, gh, composer = 'empty', ow
     branchPlace: async () => place,
     agentOf: () => 'claude',
     composerFor: () => composer,
+    pausedMark: () => pausedBy && { at: '2026-12-21T10:00:00.000Z', by: pausedBy },
+    tabsIn: () => (tabs.length > 1 ? tabs.shift() : tabs[0]) ?? [],
     submitOnlyToAgent: (_panelId, submit) => submit(),
   };
   return { host, sessions, deleteArchived, calls, called: () => calls.map(([command]) => command).filter(command => command !== 'panels:screen') };
@@ -187,6 +194,32 @@ describe('runpane start', () => {
     expect(called()).toEqual(['panes:create', 'panels:close', 'panes:archive']);
   });
 
+  it('keeps a Pane another tab is in, and leaves that tab in the Session', async () => {
+    const kept = setup({ state: 'exited', answers: { 'panes:create': say({ items: [DIED] }), 'panes:archive': ({ unlessInUse }) => {
+      if (unlessInUse) throw new PaneError('ERR_RUNPANE_PANE_IN_USE', 'Its Pane, worktree and branch were kept, as another tab is in the Pane: joiner (panel tab-2).', '');
+      return { ok: true };
+    } } });
+    const died = await startWorker(kept.host, repo, request()).catch((error: PaneError) => error);
+    expect(died).toMatchObject({ code: 'ERR_WORKER_DIED', message: expect.stringContaining('were kept, as another tab is in the Pane: joiner'), next: expect.not.stringContaining('archive') });
+    expect(kept.sessions.detach).not.toHaveBeenCalled();
+
+    const place = { worktreePath: path.join(parent, 'search'), pane: { id: 'pane-1', name: 'Search' } };
+    const joined = (after: string[]) => setup({ state: 'exited', place, tabs: [['old'], after], answers: { 'panels:create': say(DIED) } });
+    const alone = joined(['old']);
+    await expect(startWorker(alone.host, repo, request())).rejects.toMatchObject({ code: 'ERR_WORKER_DIED' });
+    expect(alone.sessions.detach).toHaveBeenCalled();
+    const shared = joined(['old', 'tab-2']);
+    await expect(startWorker(shared.host, repo, request())).rejects.toMatchObject({ code: 'ERR_WORKER_DIED' });
+    expect(shared.sessions.detach).not.toHaveBeenCalled();
+  });
+
+  it('says the name a worker has when another start took the one it asked for', async () => {
+    const { host, sessions } = setup({ answers: { 'panes:create': say({ items: [BEGUN] }) } });
+    const error = { code: 'ERR_WORKER_NAME_TAKEN', message: 'It is running as search-page-2.', next: '' };
+    sessions.nameWorker.mockResolvedValue({ name: 'search-page-2', problem: error });
+    expect(await startWorker(host, repo, request())).toMatchObject({ ok: false, name: 'search-page-2', panelId: 'tab-1', error });
+  });
+
   it('keeps a worker that waits at a prompt, without calling it started', async () => {
     const waiting = { ...BEGUN, readiness: { ok: false, blocked: { message: 'Trust this folder?' } }, initialInput: { submitted: false, blocked: { message: 'Trust this folder?' } } };
     const { host, called, sessions } = setup({ state: 'waiting', answers: { 'panes:create': say({ items: [waiting] }) } });
@@ -231,6 +264,15 @@ describe('runpane send', () => {
       expect(result).toMatchObject({ ok: false, delivered: false, screen: 'the screen', error: { code } });
       expect(called).toEqual([]);
     });
+
+  it('leaves a worker the person paused stopped, also a done one, and wakes an auto-paused one', async () => {
+    for (const state of ['exited', 'done'] as const) {
+      const { result, called } = await send({ state, pausedBy: 'manual' });
+      expect(result).toMatchObject({ ok: false, delivered: false, error: { code: 'ERR_WORKER_PAUSED', next: expect.stringContaining('runpane panels resume --panel tab-1') } });
+      expect(called).toEqual([]);
+    }
+    expect((await send({ state: 'exited', pausedBy: 'auto' })).result).toMatchObject({ ok: true, restarted: true });
+  });
 
   it('leaves text someone typed alone, and does not call an unseen message delivered', async () => {
     const held = await send({ state: 'idle', composer: 'holds' });

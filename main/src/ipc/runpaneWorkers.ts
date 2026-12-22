@@ -4,6 +4,7 @@ import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandReg
 import type { CommandRunner } from '../utils/commandRunner';
 import type { WorkerStatus } from '../../../shared/types/orchestrationSession';
 import type { RunpaneDelivery, RunpaneToolSpec } from '../../../shared/types/runpaneOrchestration';
+import type { TerminalPausedMark } from '../../../shared/types/panels';
 import { PaneError, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { explainPaneAgentFarmLaunch } from '../services/agentFarm/bundledAgentFarm';
@@ -31,6 +32,9 @@ export interface WorkerCommandHost {
   /** The agent a terminal tab runs. */
   agentOf(panelId: string): CliAgentType | undefined;
   composerFor(panelId: string): 'empty' | 'holds' | 'other';
+  pausedMark(panelId: string): TerminalPausedMark | undefined;
+  /** The Pane's terminal and chat tabs. */
+  tabsIn(paneId: string): string[];
   submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean): Promise<T>;
 }
 
@@ -130,6 +134,8 @@ interface Made {
   joined: boolean;
   /** The branch's tip before the start, when it existed. */
   tip?: string;
+  /** The tabs its Pane had before the start. */
+  tabs?: string[];
 }
 
 export async function startWorker(host: WorkerCommandHost, repo: Project, request: WorkerStartRequest): Promise<WorkerStartResult> {
@@ -150,6 +156,7 @@ export async function startWorker(host: WorkerCommandHost, repo: Project, reques
   let reused: WorkerStartResult['reused'];
   if (place?.pane) {
     reused = 'pane';
+    made.tabs = host.tabsIn(place.pane.id);
     made.joined = associateSession !== undefined && await joinSession(services, associateSession, place.pane.id);
     try {
       created = decodeBoundary(await commands.invoke('runpane:panels:create', [{ ...common, paneId: place.pane.id, type: 'terminal', tool: request.tool }]), createdSchema);
@@ -201,17 +208,18 @@ export async function startWorker(host: WorkerCommandHost, repo: Project, reques
     const said = panelId ? await screenOf(commands, panelId) : created.error?.message ?? '';
     const kept = await undoStart(host, repo, branch, run, created, reused, made);
     throw new PaneError('ERR_WORKER_DIED',
-      `${panelId ? `${name}'s agent ended before it began` : `${name} could not be started`}. ${kept ?? 'What this call made was removed.'}${said ? ` It showed:\n${said}` : ''}`,
-      kept ? `Look at it in Pane, then archive it with \`runpane panes archive --pane ${paneId}\`.` : 'Fix what it showed, then start the worker again.');
+      `${panelId ? `${name}'s agent ended before it began` : `${name} could not be started`}. ${kept?.message ?? 'What this call made was removed.'}${said ? ` It showed:\n${said}` : ''}`,
+      kept && !kept.inUse ? `Look at it in Pane, then archive it with \`runpane panes archive --pane ${paneId}\`.` : 'Fix what it showed, then start the worker again.');
   }
 
-  if (associateSession) await services.orchestrationSessionManager?.nameWorker({ sessionId: associateSession }, name, panelId);
+  const named = associateSession ? await services.orchestrationSessionManager?.nameWorker({ sessionId: associateSession }, name, panelId) : undefined;
+  if (named) result.name = named.name;
   const delivered = initialInput?.verifiedSubmitted === true || (initialInput?.verification === 'unverifiable' && initialInput.submitted);
-  if (delivered && status?.state !== 'usage-limit') return { ...result, ok: true };
+  if (delivered && status?.state !== 'usage-limit') return { ...result, ok: !named?.problem, error: named?.problem };
   const why = status?.state === 'usage-limit' ? status.detail : (initialInput?.error ?? initialInput?.blocked)?.message ?? readiness?.reason?.message;
   result.error = {
     code: 'ERR_WORKER_NOT_BEGUN',
-    message: `${name} is running but has not begun its brief${why ? `: ${why}` : '.'}`,
+    message: `${result.name} is running but has not begun its brief${why ? `: ${why}` : '.'}`,
     next: `See it with \`runpane panels screen --panel ${panelId}\`. The worker is kept: do not start it again.`,
   };
   return result;
@@ -226,6 +234,10 @@ export async function sendToWorker(host: WorkerCommandHost, panelId: string, pan
     const atPrompt = (restarted = false) => refused('ERR_WORKER_WAITING', 'The worker is waiting on a prompt, so nothing was sent.',
       `Answer it with \`runpane panels input --panel ${panelId} --keys <keys> --yes\`, then send again.`, restarted);
 
+    // Auto-pause only saves memory, so a message wakes that worker; a moving one is refused by the resume.
+    if (host.pausedMark(panelId)?.by === 'manual') {
+      return refused('ERR_WORKER_PAUSED', 'The person paused this worker, so nothing was sent.', `It stays stopped until \`runpane panels resume --panel ${panelId} --yes\`. Send again after that.`);
+    }
     const { state, detail } = await workerStatus(services, paneId, panelId) ?? { state: 'unknown' as const };
     if (state === 'waiting') return atPrompt();
     if (state === 'usage-limit') {
@@ -357,9 +369,9 @@ async function isOnOrigin(repo: Project, branch: string, run: CommandRunner): Pr
 /**
  * Takes back what a start made for an agent that ended at once: its tab, or its Pane with the worktree
  * and branch, and the Pane's place in the Session. Never what was there before, nor any work: the archive's
- * own check decides. Returns what was kept, and why.
+ * own check decides, and a Pane another tab is in stays. Returns what was kept, and why.
  */
-async function undoStart(host: WorkerCommandHost, repo: Project, branch: string, run: CommandRunner, created: Created, reused: WorkerStartResult['reused'], made: Made): Promise<string | undefined> {
+async function undoStart(host: WorkerCommandHost, repo: Project, branch: string, run: CommandRunner, created: Created, reused: WorkerStartResult['reused'], made: Made): Promise<{ message: string; inUse?: boolean } | undefined> {
   const { services, commands } = host;
   const { paneId = '', panelId } = created;
   const sessions = services.orchestrationSessionManager;
@@ -370,11 +382,11 @@ async function undoStart(host: WorkerCommandHost, repo: Project, branch: string,
       if (made.sessionId) await sessions?.dropWorkerName({ sessionId: made.sessionId }, panelId);
     }
     if (reused !== 'pane') {
-      const archive = async (force: boolean) => decodeBoundary(await commands.invoke('runpane:panes:archive', [{ paneId, force, source: 'agent' }]), archivedSchema);
+      const archive = async (force: boolean) => decodeBoundary(await commands.invoke('runpane:panes:archive', [{ paneId, force, unlessInUse: true, source: 'agent' }]), archivedSchema);
       let archived = await archive(false);
       // Commits the branch had before the start stay on the branch.
       if (archived.blocked?.code === 'unpushed-commits' && made.tip && await tipOf(repo, branch, run) === made.tip) archived = await archive(true);
-      if (!archived.ok) return `Its Pane was kept: ${archived.blocked?.message ?? 'its worktree could not be removed.'}`;
+      if (!archived.ok) return { message: `Its Pane was kept: ${archived.blocked?.message ?? 'its worktree could not be removed.'}` };
       // An archived Pane would hold on to the worktree, which stays.
       if (reused === 'worktree') services.databaseService.deleteArchivedSessionPermanently(paneId);
       else if (!made.tip && created.base?.commit) {
@@ -382,9 +394,11 @@ async function undoStart(host: WorkerCommandHost, repo: Project, branch: string,
         await run.execFile('git', ['update-ref', '-d', `refs/heads/${branch}`, created.base.commit], repo.path, { silent: true });
       }
     }
-    if (made.joined) await sessions?.detach({ sessionId: made.sessionId }, paneId);
+    // A worker that joined the Pane since is in the Session through it.
+    if (made.joined && host.tabsIn(paneId).every(tab => !made.tabs || made.tabs.includes(tab))) await sessions?.detach({ sessionId: made.sessionId }, paneId);
     return undefined;
   } catch (error) {
-    return `Not everything this call made could be removed: ${reasonOf(error)}.`;
+    if (error instanceof PaneError && error.code === 'ERR_RUNPANE_PANE_IN_USE') return { message: error.message, inUse: true };
+    return { message: `Not everything this call made could be removed: ${reasonOf(error)}.` };
   }
 }

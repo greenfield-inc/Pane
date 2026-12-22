@@ -8,8 +8,8 @@ import { requireTailnet, resolveMachine, workspaceTarget } from './workspace';
 
 /** `runpane start` and `runpane send`: a Session's workers, started and messaged by name. */
 
-const okSchema = boundary.object({ ok: boundary.literal(true) });
 const failureSchema = boundary.optional(boundary.object({ code: boundary.string, message: boundary.string, next: boundary.string }));
+const namedSchema = boundary.object({ name: boundary.string, problem: failureSchema });
 
 interface StartResult {
   ok: boolean;
@@ -56,7 +56,7 @@ export async function runStart(parsed: ParsedArgs, env: NodeJS.ProcessEnv = proc
 
   // The Session and its names are on this computer, also when the worker runs on another (`runpane workspace <machine> start`).
   const here = { paneDir: parsed.paneDir, thisMachine: true };
-  await invokeDaemon('runpane:sessions:name-worker', [{ sessionId, name }], okSchema, here);
+  await invokeDaemon('runpane:sessions:name-worker', [{ sessionId, name }], namedSchema, here);
   const machine = routedOtherMachine() ?? undefined;
   const timeoutMs = parsed.timeoutMs ?? START_TIMEOUT_MS;
   const result = await invokeDaemon('runpane:workers:start', [{
@@ -69,7 +69,11 @@ export async function runStart(parsed: ParsedArgs, env: NodeJS.ProcessEnv = proc
       const joined = await invokeDaemon('runpane:sessions:associate-remote', [{ selector: { sessionId }, machine, paneId: result.paneId, name }], remoteAssociationResultSchema, here);
       result.machine = joined.machine.label;
       if (joined.warning) result.warnings.push(joined.warning.message);
-      if (result.panelId) await invokeDaemon('runpane:sessions:name-worker', [{ sessionId, name, panelId: result.panelId }], okSchema, here);
+      if (result.panelId) {
+        const named = await invokeDaemon('runpane:sessions:name-worker', [{ sessionId, name, panelId: result.panelId }], namedSchema, here);
+        result.name = named.name;
+        if (named.problem) Object.assign(result, { ok: false, error: result.error ?? named.problem });
+      }
     } catch (error) {
       const failure = describeFailure(error);
       result.ok = false;

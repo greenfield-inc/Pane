@@ -23,6 +23,12 @@ export function isWorkerName(name: string): boolean {
   return name !== '' && slug(name) === name;
 }
 
+/** The name a worker has now, and why it isn't the one it was started with. */
+export interface NamedWorker {
+  name: string;
+  problem?: { code: string; message: string; next: string };
+}
+
 /** A Pane of the Session with its agent tabs, in tab order. */
 export interface WorkerPane {
   name: string;
@@ -53,7 +59,7 @@ export function nameWorkers(names: Record<string, string>, panes: readonly Worke
   return next;
 }
 
-function freeName(base: string, taken: ReadonlySet<string>): string {
+export function freeName(base: string, taken: ReadonlySet<string>): string {
   if (!taken.has(base)) return base;
   let number = 2;
   while (taken.has(`${base}-${number}`)) number += 1;

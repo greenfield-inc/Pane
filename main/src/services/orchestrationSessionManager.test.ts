@@ -3132,8 +3132,11 @@ describe('OrchestrationSessionManager', () => {
       await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
       await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
       await expect(fixture.manager.nameWorker(selector, 'search-page')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME_TAKEN' });
+      // Two starts at once: the one that comes second gets a name of its own, and hears it.
+      expect(await fixture.manager.nameWorker(selector, 'search-page', 'late-tab')).toMatchObject({ name: 'search-page-2', problem: { code: 'ERR_WORKER_NAME_TAKEN', message: expect.stringContaining('running as search-page-2') } });
+      await expect(fixture.manager.nameWorker(selector, 'search-page-2')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME_TAKEN' });
       await fixture.manager.dropWorkerName(selector, 'named-tab');
-      await expect(fixture.manager.nameWorker(selector, 'search-page')).resolves.toBeUndefined();
+      expect(await fixture.manager.nameWorker(selector, 'search-page')).toEqual({ name: 'search-page' });
     });
 
     const agentPanel = (id: string, paneId: string, title = 'Claude') => {

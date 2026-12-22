@@ -633,6 +633,7 @@ test('a worker on another computer is started there and named here, then message
     if (!channel.startsWith('runpane:sessions:')) return undefined;
     at.here.push([channel, request]);
     if (channel === 'runpane:sessions:workers') return { ok: true, session: { id: 's-1', name: 'Shop' }, workers, problems: [] };
+    if (channel === 'runpane:sessions:name-worker') return { ok: true, name: request.name, ...(request.panelId ? at.lost : undefined) };
     return { ok: true, machine: { id: 'relay-k3x9linked0000aa', label: 'Travel Laptop' } };
   };
   const there = (channel, [request]) => {
@@ -643,7 +644,8 @@ test('a worker on another computer is started there and named here, then message
       : { ok: true, delivered: true, restarted: false };
   };
   await withComputer({ computers: ({ laptop, keys }) => ({ computers: [travelLaptop([relayRoute(laptop, keys.laptop)])] }), here, there }, async (run) => {
-    const started = await run('workspace', 'travel-laptop', 'start', 'search-page', '--agent', 'claude', '--repo', 'shop', '--branch', 'search', '--brief', cli, '--session', 's-1', '--json');
+    const start = ['workspace', 'travel-laptop', 'start', 'search-page', '--agent', 'claude', '--repo', 'shop', '--branch', 'search', '--brief', cli, '--session', 's-1', '--json'];
+    const started = await run(...start);
     assert.equal(started.status, 0, started.output);
     assert.equal(JSON.parse(started.output).machine, 'Travel Laptop');
     assert.equal(at.there[0][1].associateSession, undefined);
@@ -655,6 +657,12 @@ test('a worker on another computer is started there and named here, then message
     assert.equal(sent.status, 0, sent.output);
     assert.equal(JSON.parse(sent.output).machine, 'Travel Laptop');
     assert.deepEqual(at.there[1], ['runpane:workers:send', { panelId: 'tab-9', input: 'Sort by date.', expectReply: false }]);
+
+    at.lost = { name: 'search-page-2', problem: { code: 'ERR_WORKER_NAME_TAKEN', message: 'It is running as search-page-2.', next: 'Send it work.' } };
+    const lost = await run(...start);
+    assert.equal(lost.status, 1, lost.output);
+    assert.match(lost.output, /"name": "search-page-2"/);
+    assert.match(lost.output, /ERR_WORKER_NAME_TAKEN/);
   });
 });
 

@@ -934,6 +934,8 @@ export interface RunpanePaneArchiveRequest {
   dryRun?: boolean;
   /** Also check and remove an adopted (externally owned) worktree. Pane-managed worktrees are always removed. */
   removeWorktree?: boolean;
+  /** Keep the Pane, also when forced, while a terminal or chat tab is in it. */
+  unlessInUse?: boolean;
 }
 
 /** Archives every Pane associated with a named Session whose work is safe to discard locally. */

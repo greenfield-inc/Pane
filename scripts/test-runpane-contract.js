@@ -8417,7 +8417,7 @@ async function checkStartAndSend() {
     const workers = [{ name: 'search-page', state: 'idle', since: null, paneId: 'pane-1', panelId: 'tab-1' }];
     const run = async (args, answers = {}) => {
       const requests = [];
-      const result = await withFakeDaemon(paneDir, (frame) => ({ result: { ok: true, session: { id: 's-1', name: 'Shop' }, workers, problems: [], ...answers[frame.channel] } }),
+      const result = await withFakeDaemon(paneDir, (frame) => ({ result: { ok: true, name: 'search-page', session: { id: 's-1', name: 'Shop' }, workers, problems: [], ...answers[frame.channel] } }),
         () => runCliOnce('npm', [...args, '--json'], paneDir, 20_000, { PANE_ORCHESTRATION_SESSION_ID: 's-1' }),
         (frame) => { if (frame.type === 'request' && /:(name-worker|workers|start|send)$/u.test(frame.channel)) requests.push([frame.channel, ...frame.args]); });
       return { ...result, requests, json: JSON.parse(result.stdout) };
