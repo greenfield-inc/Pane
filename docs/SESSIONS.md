@@ -942,6 +942,12 @@ conversation, and a Session restored later shows its agent paused until you
 resume it. Restore the Session, and its Panes, from the archive icon at the
 bottom of the sidebar.
 
+Session names are unique, but an archived Session gives its name up: creating
+or renaming a Session to a name only an archived Session holds renames the
+archived one "<Name> (archived Dec 21)" (its archive date, then " 2", " 3" if
+that is taken), and it keeps that name when restored. A name an active Session
+holds is still refused.
+
 A Session that loops send to asks about the loops first: **Keep the loops
 running** pauses only the Session's own Pane instead of archiving it (it leaves
 the list, its agent stops, each run starts it again, and its other Panes keep
@@ -1244,7 +1250,14 @@ the agent says so in the chat. `runpane sessions get` shows `snooze`,
 
 Session Groups is experimental and off until you turn on **Settings ›
 Advanced › Experimental › Session Groups**. Phones paired to the computer
-follow its switch (a Pane without the switch counts as off). Turning it off
+follow its switch (a Pane without the switch counts as off). The switch
+follows you to your other computers in Pane, as the other Experimental
+switches do except Auto-continue Sessions, Use this Mac from your
+phone and Attention inbox: the latest change wins, and a Pane too old for it
+keeps its own. Only a change you make travels, so a switch left as it was
+before this sync existed stays as it is on each computer until you change it. Dragging
+another computer's Session onto a tile while that computer has Session Groups
+off is refused and says so, with nothing changed. Turning it off
 hides the tiles, the group pages and drag onto a group, and keeps every group
 and the Sessions in it; turning it back on shows them again. While it is off,
 `runpane groups` still works, and a grouped Session's agent still reads its
@@ -2077,7 +2090,8 @@ after the next release. The sections below are the reference for each piece.
 ## Auto-continue
 
 Auto-continue Sessions is an experimental switch in Settings > Advanced >
-Experimental (`autoContinueSessions` in `config.json`), off by default. With it
+Experimental (`autoContinueSessions` in `config.json`), off by default. It is
+set on each computer and never syncs to your others, since it starts turns. With it
 off, an orchestrator waits with its own watch, as the next section says, and
 nothing in this section applies.
 

@@ -130,6 +130,8 @@ const itemSchema = boundary.object({ kind: boundary.enumeration('pane', 'session
 const commandTypeSchema = boundary.object({
   type: boundary.enumeration('notify', 'answer-permission', 'pin', 'pause', 'resume', 'archive', 'rename', 'create-pane', 'create-session', 'preview-switch-to-chat', 'switch-to-chat', 'switch-profile', 'reload-profile', 'submit-to-agent', 'machine-health', 'todo-act', 'todo-create', 'move-session', 'upload', 'group-session', 'session-timer'),
 });
+const groupsEnabledSchema = boundary.object({ success: boundary.literal(true), data: boundary.boolean });
+
 const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
   'answer-permission': boundary.object({ requestId: boundary.nonEmptyString, response: boundary.jsonObject }),
@@ -358,7 +360,18 @@ export class MachineConnections {
         'That computer takes no profile change from this one. Nothing was sent.',
         'Right-click the Session in Pane on that computer.');
     }
+    if (machineId !== LOCAL_MACHINE_ID && invocation.channel === SESSION_GROUP_CHANNELS.assign) await this.refuseGroupsOff(machineId);
     return { machineId, data: await this.invoke(machineId, invocation, { write: true }) };
+  }
+
+  /** A computer with Session Groups off hides its groups: say so rather than file the Session in one it does not show. */
+  private async refuseGroupsOff(machineId: string): Promise<void> {
+    const answer = await this.invoke(machineId, { channel: SESSION_GROUP_CHANNELS.enabled, args: [] }, { write: true });
+    if (decodeOptionalBoundary(answer, groupsEnabledSchema)?.data !== false) return;
+    const label = this.machines.get(machineId)?.profile.label ?? machineId;
+    throw new PaneError('ERR_SESSION_GROUPS_OFF_THERE',
+      `Session Groups is off on ${label}. Nothing was changed.`,
+      `Turn on Session Groups on ${label} in Settings › Advanced › Experimental, then try again.`);
   }
 
   private retryOffline(): void {

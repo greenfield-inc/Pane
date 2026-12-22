@@ -49,6 +49,7 @@ import { useBoard } from './useBoard';
 import { useHomeFeeds } from './useHomeData';
 import { useHomePlace } from './useHomePlace';
 import { useOpenedOnPhone } from './useOpenedOnPhone';
+import { useReorderRows } from './useReorderRows';
 
 /**
  * Home: every Session, newest first, on the machines its menu picks (all of them, or the one the
@@ -96,6 +97,7 @@ export function HomeScreen() {
   const chosenGroup = useChosenGroup();
   const group = chosenGroup?.id ?? null;
   const assignGroup = useAssignGroup();
+  const reorderOf = useReorderRows('home');
   const { wake } = useSnooze();
   const [snoozedOpen, setSnoozedOpen] = useState(true);
   const rows = listedRows(filterSessions(sessions, filter, query), group);
@@ -306,6 +308,7 @@ export function HomeScreen() {
                       snooze: hostHasGroups ? { snoozed: false, onPress: () => router.push({ pathname: '/snooze', params: { sessionId: session.id, name: session.name } }) } : undefined,
                     } : undefined}
                     onDropOnGroup={onCurrent && groups.length > 0 ? target => void assignGroup(session.id, target).catch((error: unknown) => toastFailure('Couldn’t move the Session', error)) : undefined}
+                    reorder={onCurrent ? reorderOf(rows, row) : undefined}
                   />
                 </OpenMark>
               );
@@ -315,7 +318,7 @@ export function HomeScreen() {
       </SkeletonSwap>
       {folded ? null : <HomeBottomBar query={query} onQuery={setQuery} waiting={waiting} canCreate={canCreate && !strip} searchable={sessions.length > 0 || loading} />}
       </View>
-      <DragGhost />
+      <DragGhost scope="home" />
       <ControlStrip group={[
         folded && (sessions.length > 0 || loading) ? <StripButton key="search" testID="home-search" ios="magnifyingglass" android="search" label="Search Sessions" onPress={() => { setSearchOpen(true); useWideLayout.getState().requestSearch(); }} /> : null,
         canCreate ? <StripButton key="new" testID="home-new" ios="square.and.pencil" android="edit_square" label="New Session" tint={theme.colors.accentText} onPress={() => router.push({ pathname: '/new', params: { kind: 'session', groupId: chosenGroup?.id } })} /> : null,

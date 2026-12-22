@@ -298,7 +298,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void
 }
 
 describe('PaneRemoteHttpApiServer', () => {
-  it.each(['mobile:push-status', 'mobile:push-register', 'mobile:push-controls', 'mobile:push-revoke', 'credentials:shared:get', 'credentials:shared:apply', 'notify:switch:get', 'notify:switch:apply', 'secrets:lease:push', 'secrets:lease:end', 'secrets:lease:list'])(
+  it.each(['mobile:push-status', 'mobile:push-register', 'mobile:push-controls', 'mobile:push-revoke', 'credentials:shared:get', 'credentials:shared:apply', 'notify:switch:get', 'notify:switch:apply', 'experimental:switches:get', 'experimental:switches:apply', 'secrets:lease:push', 'secrets:lease:end', 'secrets:lease:list'])(
     'uses the authenticated client for %s even when extra arguments forge an identity', async channel => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({ ok: true }));
@@ -404,7 +404,7 @@ describe('PaneRemoteHttpApiServer', () => {
     },
   );
 
-  it.each(['notify:switch:get', 'notify:switch:apply'])(
+  it.each(['notify:switch:get', 'notify:switch:apply', 'experimental:switches:get', 'experimental:switches:apply'])(
     'refuses %s when the host does not require pairing, without telling the client its connection was rejected', async channel => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({}));
@@ -2051,7 +2051,7 @@ describe('workspace identity mode', () => {
     },
   );
 
-  it.each(['notify:switch:get', 'notify:switch:apply'])(
+  it.each(['notify:switch:get', 'notify:switch:apply', 'experimental:switches:get', 'experimental:switches:apply'])(
     'lets only the owner read or set the Approvals switch over %s, even when teammates can connect', async (channel) => {
       const registry = new PaneCommandRegistry();
       const handler = vi.fn(async () => ({}));

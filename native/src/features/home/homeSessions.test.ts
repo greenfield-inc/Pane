@@ -64,8 +64,11 @@ const mini: MachineFeed = {
 const named = (feeds: MachineFeed[], held?: Set<string>) => Object.fromEntries(homeSessions(feeds, held).rows.map(row => [row.session.name, row]));
 
 describe('homeSessions', () => {
-  it('lists every open Session newest first, by its latest message or question', () => {
-    expect(homeSessions([studio, mini]).rows.map(row => row.session.name)).toEqual(['Composer', 'Pane Development', 'Docs', 'Spanner migration']);
+  it('lists every open Session as each machine saved its order, machine by machine, Pinned first', () => {
+    expect(homeSessions([studio, mini]).rows.map(row => row.session.name)).toEqual(['Pane Development', 'Composer', 'Docs', 'Spanner migration']);
+    const pinned = (feed: MachineFeed, id: string): MachineFeed => ({ ...feed, snapshot: { ...feed.snapshot!, sessions: feed.snapshot!.sessions!.map(item => (item.id === id ? { ...item, isPinned: true } : item)) } });
+    // A reply doesn't move a row: only a drag (on any device) or a pin does.
+    expect(homeSessions([pinned(studio, 'c'), pinned(mini, 'a')]).rows.map(row => row.session.name)).toEqual(['Docs', 'Spanner migration', 'Pane Development', 'Composer']);
   });
 
   it('counts the approvals on each Session\'s Approvals tab, and everything that waits in total', () => {
@@ -127,22 +130,22 @@ describe('homeSessions', () => {
     const cutOff = session('a', 'Cut off', { latestMessage: { text: 'Yesterday\'s news', at: ago(24 * 60) }, agentRepliedAt: ago(1) });
     const other = session('b', 'Other', { latestMessage: { text: 'Hi', at: ago(60) } });
     const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [other, cutOff] } }]);
-    expect(rows.map(row => [row.session.name, rowTime(row.at, NOW)])).toEqual([['Cut off', '1m'], ['Other', rowTime(NOW - 60 * 60_000, NOW)]]);
+    expect(rows.map(row => [row.session.name, rowTime(row.at, NOW)])).toEqual([['Other', rowTime(NOW - 60 * 60_000, NOW)], ['Cut off', '1m']]);
   });
 
-  it('doesn\'t move a Session with no reply when it is pinned', () => {
+  it('doesn\'t change the time of a Session with no reply when it is pinned', () => {
     const quiet = session('a', 'Quiet', { updatedAt: ago(0), isPinned: true });
     const other = session('b', 'Other', { agentRepliedAt: ago(60) });
-    const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [quiet, other] } }]);
-    expect(rows.map(row => row.session.name)).toEqual(['Other', 'Quiet']);
-    expect(rowSpoken(rows[1], undefined, NOW)).toContain('Quiet, Pinned');
+    const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [other, quiet] } }]);
+    expect(rows.map(row => [row.session.name, row.at])).toEqual([['Quiet', NOW - 600 * 60_000], ['Other', NOW - 60 * 60_000]]);
+    expect(rowSpoken(rows[0], undefined, NOW)).toContain('Quiet, Pinned');
   });
 
   it('goes by the last change on a computer too old to report replies', () => {
     const busy = session('a', 'Busy', { createdAt: ago(60 * 24 * 40), updatedAt: ago(3) });
     const idle = session('b', 'Idle', { createdAt: ago(60 * 24), updatedAt: ago(60 * 5) });
     const { rows } = homeSessions([{ key: 'm', name: 'M', snapshot: { projects: [], sessions: [idle, busy] } }]);
-    expect(rows.map(row => [row.session.name, row.at])).toEqual([['Busy', NOW - 3 * 60_000], ['Idle', NOW - 300 * 60_000]]);
+    expect(rows.map(row => [row.session.name, row.at])).toEqual([['Idle', NOW - 300 * 60_000], ['Busy', NOW - 3 * 60_000]]);
   });
 
   it('keeps an offline machine\'s rows and counts, but not unread or working', () => {
