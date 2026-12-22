@@ -169,7 +169,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental" description="Turning a switch here on or off does the same on your other computers in Pane, except Autopilot, Use this Mac from your phone and Attention inbox, which stay as set on each computer.">
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Autopilot${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
