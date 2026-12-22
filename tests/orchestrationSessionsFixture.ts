@@ -82,6 +82,7 @@ export type UiSessionFixture = {
   isPinned: boolean;
   snooze?: SessionSnooze;
   triggers?: SessionTrigger[];
+  checkBack?: OrchestrationSessionSummary['checkBack'];
 };
 
 export type SessionFixtureOptions = {
@@ -602,6 +603,31 @@ export async function dismissStartupDialogs(page: Page): Promise<void> {
   if (await analyticsDecline.isVisible({ timeout: 3000 }).catch(() => false)) await analyticsDecline.click();
   const getStarted = page.getByRole('button', { name: 'Get Started' });
   if (await getStarted.isVisible({ timeout: 2000 }).catch(() => false)) await getStarted.click();
+}
+
+/** Where a Session row's own parts sit: all but its bolt, its "…" and the mark its Panes chevron takes the place of. */
+export async function sessionRowParts(row: Locator): Promise<Record<string, JsonObject[]>> {
+  return row.evaluate(element => {
+    const boxes = (selector: string) => [...element.querySelectorAll(selector)].map(part => {
+      const { x, y, width, height } = part.getBoundingClientRect();
+      return { x, y, width, height, text: part.textContent ?? '' };
+    });
+    return {
+      row: [{ x: element.getBoundingClientRect().x, width: element.getBoundingClientRect().width }],
+      name: boxes('span.truncate'),
+      spinner: boxes('[data-testid="session-activity-icon"]'),
+      changed: boxes('[data-testid="session-profile-changed"]'),
+      count: boxes('[data-testid="session-approvals-slot"]'),
+    };
+  });
+}
+
+/** A Session's repeating trigger. */
+export function triggerFixture(id: string, name: string, fields: Partial<SessionTrigger> = {}): SessionTrigger {
+  return {
+    id, name, prompt: 'Draft the notes.', cron: '0 9 * * 1-5', enabled: true, countedTo: '2026-09-16T12:00:00.000Z', runs: [],
+    nextRunAt: '2099-01-05T09:00:00.000Z', scheduleText: 'Every weekday at 9:00 AM', ...fields,
+  };
 }
 
 export async function layoutBox(locator: Locator): Promise<{ x: number; y: number; width: number; height: number }> {

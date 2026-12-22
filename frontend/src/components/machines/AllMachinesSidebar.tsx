@@ -1,7 +1,7 @@
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X, Zap } from 'lucide-react';
-import { TriggerMark } from '../triggers/TriggerMark';
+import { TriggerMark, TriggerMenuItem } from '../triggers/TriggerMark';
 import { sessionTimerCall, useTriggerSheet } from '../triggers/triggerView';
 import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
@@ -214,6 +214,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
             <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
           </PopoverButton>
         )}
+        {session && <TriggerMenuItem session={listedSession ?? session.session} machineId={machineId} onClose={onClose} />}
         <PopoverButton role="menuitem" onClick={() => { if (menu) onRename(menu); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename {noun}…</span>
         </PopoverButton>
@@ -539,7 +540,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
         {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
-        {!moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
+        {profiles && !moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (
@@ -554,6 +555,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           </span>
         )}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
+        {/* Profiles off, no machine mark ends the row, so the bolt does, and the row's actions take its place. */}
+        {!profiles && !moveLabel && <TriggerMark session={session} machineId={machine.id} className={cn('relative z-10 h-[18px] w-[18px]', !machine.readOnly && 'group-hover/row:invisible group-has-[[data-row-actions]:focus-visible]/row:invisible')} />}
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
       {expanded && row.panes.map(renderPane)}

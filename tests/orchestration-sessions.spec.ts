@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
-import { dismissStartupDialogs, dragSessionOntoTile, installSessionsFixture, layoutBox, paneFixture, sessionFixture, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
+import { dismissStartupDialogs, dragSessionOntoTile, installSessionsFixture, layoutBox, paneFixture, sessionFixture, sessionRowParts, triggerFixture, type UiPaneOverviewFixture, type UiSessionFixture } from './orchestrationSessionsFixture';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { PanelActivationRequest, PanelLayoutNode, SessionPanelLayout, ToolPanel } from '../shared/types/panels';
 import type { TailnetMachine } from '../shared/types/workspaceAccess';
@@ -3571,6 +3571,105 @@ test('Tab stops once on a Session\'s trigger, on the bolt that shows, and New Tr
   // It opens on Once, in the When box.
   await expect(sheet.getByLabel('When')).toBeFocused();
   await expect(sheet.getByRole('button', { name: 'Schedule' })).toBeVisible();
+});
+
+for (const profilesOn of [false, true]) {
+  test(`hovering a Session row puts its … where the bolt was and moves nothing else, Profiles ${profilesOn ? 'on' : 'off'}`, async ({ page }) => {
+    const at = '2026-09-16T12:00:00.000Z';
+    const triggers = [triggerFixture('t1', 'weekly-notes')];
+    const assoc = (...ids: string[]) => ids.map(paneId => ({ paneId, panelIds: [], attachedAt: at }));
+    const approvals = sessionApprovalsSnapshot();
+    await installSessionsFixture(page, [
+      { ...sessionFixture('plans', 'Plan demo', '', '', at), triggers, agentProfile: { ref: 'acme/planner', hash: 'h' }, agentProfileChanged: true },
+      { ...sessionFixture('long', 'A Session whose name is far too long for the sidebar', '', '', at, assoc('p1', 'p2')), triggers, readState: { clock: 2, viewed: 1, replied: 2 } },
+      { ...sessionFixture('pinned', 'Pinned one', '', '', at, assoc('p3'), false, true), triggers: [triggerFixture('t1', 'weekly-notes', { enabled: false, nextRunAt: undefined })] },
+      sessionFixture('plain', 'No trigger', '', '', at, assoc('p4')),
+    ], ['p1', 'p2', 'p3', 'p4'].map(id => paneFixture(id, `Pane ${id}`)), {
+      notifySnapshot: approvals,
+      sessionActivity: [{ sessionId: 'plans', state: 'working', workingPanes: 0 }],
+      initialConfig: { sessionProfilesEnabled: profilesOn },
+    });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const names = { plans: 'Plan demo', long: 'A Session whose name is far too long for the sidebar', pinned: 'Pinned one', plain: 'No trigger' };
+    await expect(page.getByTestId('orchestration-session-plans').getByTestId('session-activity-icon')).toHaveAttribute('data-state', 'working');
+    for (const [id, name] of Object.entries(names)) {
+      const button = id === 'pinned' ? page.locator('#orchestration-pinned-list').getByRole('button', { name: `Open Session ${name}` }) : page.getByTestId(`orchestration-session-${id}`);
+      const row = button.locator('xpath=ancestor::*[@data-sidebar-row]');
+      const bolt = row.getByTestId('session-trigger');
+      const actions = row.getByRole('button', { name: `Actions for ${name}` });
+      await page.mouse.move(900, 600);
+      await expect(actions).toHaveCSS('opacity', '0');
+      const parts = await sessionRowParts(row);
+      const slot = await layoutBox(actions);
+      if (id === 'plain') await expect(bolt).toHaveCount(0);
+      else {
+        expect(await layoutBox(bolt)).toEqual(slot);
+        // Slashed only where every trigger is paused.
+        await expect(bolt.locator('.lucide-zap-off')).toHaveCount(id === 'pinned' ? 1 : 0);
+      }
+
+      await button.hover({ position: { x: 60, y: 10 } });
+      await expect(actions).toHaveCSS('opacity', '1');
+      await expect(bolt.filter({ visible: true })).toHaveCount(0);
+      expect(await sessionRowParts(row), name).toEqual(parts);
+      expect(await layoutBox(actions)).toEqual(slot);
+      if (id === 'plans') expect(await layoutBox(row.getByTestId('session-approvals-count-button'))).toEqual(await layoutBox(row.getByTestId('session-approvals-count')));
+      // Nothing sits under the … either: the name, spinner and count all end before it.
+      for (const part of [...parts.name, ...parts.spinner, ...parts.changed, ...parts.count]) {
+        expect(Number(part.x) + Number(part.width)).toBeLessThanOrEqual(slot.x);
+      }
+    }
+    // Keyboard focus on the … does the same; focus on the bolt keeps the bolt.
+    await page.mouse.move(900, 600);
+    const row = page.getByTestId('orchestration-session-plans').locator('xpath=ancestor::*[@data-sidebar-row]');
+    const parts = await sessionRowParts(row);
+    await page.getByTestId('orchestration-session-plans').focus();
+    await page.keyboard.press('Tab');
+    await expect(row.getByTestId('session-approvals-count-button')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(row.getByTestId('session-trigger')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(row.getByRole('button', { name: 'Actions for Plan demo' })).toBeFocused();
+    await expect(row.getByRole('button', { name: 'Actions for Plan demo' })).toHaveCSS('opacity', '1');
+    await expect(row.getByTestId('session-trigger')).toBeHidden();
+    expect(await sessionRowParts(row)).toEqual(parts);
+  });
+}
+
+test('the Session menu\'s Triggers item shows the bolt\'s card and opens its trigger', async ({ page }) => {
+  const at = '2026-09-16T12:00:00.000Z';
+  await installSessionsFixture(page, [
+    { ...sessionFixture('alpha', 'Alpha', '', '', at), triggers: [triggerFixture('t1', 'weekly-notes')], checkBack: { at: '2099-01-05T09:00:00.000Z', reason: 'CI run' } },
+    sessionFixture('bravo', 'Bravo', '', '', at),
+  ]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-alpha');
+  await row.hover();
+  await page.getByRole('button', { name: 'Actions for Alpha' }).click();
+  const item = page.getByRole('menuitem', { name: 'Triggers', exact: true });
+  await item.hover();
+  const card = page.getByTestId('session-trigger-card');
+  await expect(card).toContainText('weekly-notes');
+  await expect(card).toContainText('CI run');
+  // The card is part of the menu: pressing in it keeps both open, and Edit… leaves only the dialog.
+  await card.getByRole('button', { name: 'Edit…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit Trigger' })).toBeVisible();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await row.focus();
+  await page.keyboard.press('Shift+F10');
+  await item.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('trigger-view')).toBeVisible();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'New Trigger…' })).toBeVisible();
+  await expect(item).toHaveCount(0);
 });
 
 test('Move to machine… lists only machines that can take the Session, and Hand off with a note asks its agent', async ({ page }) => {
