@@ -8528,7 +8528,7 @@ async function checkAutopilotRemoved() {
   for (const runtime of ['npm', 'pip']) {
     const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), `runpane-autopilot-removed-${runtime}-`));
     try {
-      for (const args of [['autopilot'], ['autopilot', 'status'], ['autopilot', 'answer', 'n-1', '--approve', '--because', 'D-1']]) {
+      for (const args of [['autopilot'], ['autopilot', 'status'], ['help', 'autopilot'], ['autopilot', 'answer', 'n-1', '--approve', '--because', 'D-1']]) {
         for (const json of [true, false]) {
           const frames = [];
           const run = await withFakeDaemon(paneDir, () => ({ result: { ok: true } }),

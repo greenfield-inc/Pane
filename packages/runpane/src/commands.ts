@@ -459,6 +459,7 @@ export function parseRunpaneArgs(argv: string[]): ParsedArgs {
 
   if (first === 'help') {
     args.shift();
+    if (args[0] === 'autopilot') throw autopilotRemovedError();
     return {
       command: 'help',
       helpTopic: args.join(' ') || undefined,

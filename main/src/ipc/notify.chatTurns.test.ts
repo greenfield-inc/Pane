@@ -16,6 +16,7 @@ import type { SessionWakerHost } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { getChatTabManager } from '../services/chatTabs';
 import { ChatTabRuntime } from '../services/chatTabs/runtime';
+import { decodeChatPanelState } from '../services/chatTabs/state';
 import { ConfigManager } from '../services/configManager';
 import { databaseService } from '../services/database';
 import { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
@@ -575,5 +576,54 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       expect(pane.answered()).toEqual(['Q-1', 'Q-2']);
       expect((await pane.states()).slice(-4)).toEqual(turnsOf(2));
     });
+  });
+});
+
+describe('a card Autopilot asked before it was removed (D-770)', () => {
+  beforeEach(() => { vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1'); vi.stubEnv('PANE_CHAT_TEST_AGENT', AGENT); });
+  afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); vi.restoreAllMocks(); vi.unstubAllEnvs(); resetPaneRuntimeForTests(); });
+
+  /**
+   * Pane asks from the tab, quits, and starts again as the next version; `autopilot` makes the tab an old Autopilot
+   * chat tab. With `reply`, the person typed it while the tab's agent was busy, so it is still owed at the upgrade.
+   */
+  async function upgraded({ autopilot, reply }: { autopilot: boolean; reply?: string }) {
+    const pane = await startPane();
+    const source: NotifySource = { name: 'Autopilot', agent: 'Claude', paneId: pane.sessionPaneId, panelId: pane.panelId, ...(autopilot && { autopilot: true }) };
+    // The agent's call has returned "waiting", so a reply is typed into its tab.
+    await pane.queue().ask({ question: { ui: 'ask', title: 'Q-1: which region?' }, source, id: 'Q-1', returnAfterMs: 1 });
+    if (reply) {
+      await pane.say('hold 20');
+      await expect.poll(() => pane.chat.view(pane.panelId).status, POLL).not.toBe('idle');
+      void pane.reply('Q-1', reply);
+      await expect.poll(() => pane.queue().find('Q-1')?.reply?.text, POLL).toBe(reply);
+    }
+    await pane.quit();
+    const saved = decodeChatPanelState(panelManager.getPanel(pane.panelId)!.state.customState)!;
+    if (autopilot) panelManager.commitChatTab(pane.panelId, { ...saved, autopilotRunId: 'run-1' });
+    pane.relaunch();
+    pane.queue().sweep();
+    return pane;
+  }
+
+  it('closes a card still waiting, and it stays readable', { timeout: 60_000 }, async () => {
+    const pane = await upgraded({ autopilot: true });
+    await expect.poll(() => pane.queue().find('Q-1')?.closed, POLL).toMatchObject({ by: 'pane', reason: 'Autopilot was removed' });
+    expect(pane.queue().find('Q-1')?.title).toBe('Q-1: which region?');
+  });
+
+  it('ends a reply still owed to it as an answer not delivered, not "reading" for good', { timeout: 60_000 }, async () => {
+    const pane = await upgraded({ autopilot: true, reply: 'eu-west' });
+    const item = pane.queue().find('Q-1')!;
+    expect(item.reply?.state).not.toBe('reading');
+    expect(item.undelivered?.reason).toBe('Autopilot was removed');
+    expect(canCopyAnswer(item)).toBe(true);
+  });
+
+  it('leaves a card from any other chat tab waiting', { timeout: 60_000 }, async () => {
+    const pane = await upgraded({ autopilot: false });
+    pane.queue().sweep();
+    expect(pane.queue().find('Q-1')).toMatchObject({ state: 'waiting' });
+    expect(pane.queue().find('Q-1')?.closed).toBeUndefined();
   });
 });

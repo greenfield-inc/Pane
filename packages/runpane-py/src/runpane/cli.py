@@ -723,6 +723,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         return ParsedArgs(command="version")
     if first == "help":
         args.pop(0)
+        if args and args[0] == "autopilot":
+            raise autopilot_removed_error()
         return ParsedArgs(command="help", help_topic=" ".join(args) or None)
 
     group_help_topic = match_command_group_help(args)

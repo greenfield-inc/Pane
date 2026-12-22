@@ -404,6 +404,8 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
     if (pane.archived) return 'Pane archived';
   }
   if (panelId && database?.getPanel && !database.getPanel(panelId)) return ASKING_TAB_CLOSED;
+  // Autopilot asked it, and its old tab will never read a reply again (D-770).
+  if (panelId && getChatTabManager().isRemovedAutopilotTab(panelId)) return 'Autopilot was removed';
   return undefined;
 }
 
@@ -423,6 +425,7 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
   if (panel.type === 'chat') {
+    if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
     if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
   } else {
     // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.

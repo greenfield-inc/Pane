@@ -1056,14 +1056,18 @@ export class ChatTabManager {
     return this.closing.has(panelId) || (paneId !== undefined && this.closing.has(paneId));
   }
 
+  /** Autopilot's chat tab from before Autopilot was removed (D-770): it keeps its conversation but never starts an agent or takes a message again. */
+  isRemovedAutopilotTab(panelId: string): boolean {
+    return this.options.store.state(panelId)?.autopilotRunId !== undefined;
+  }
+
   /**
    * Why the tab takes no message and starts no agent. Archiving saves the Pane as archived before it
    * ends its tabs, and their records stay afterwards, so that counts as well as the close itself.
    */
   private refusal(panelId: string): PaneError | undefined {
     if (this.isClosing(panelId)) return closingError();
-    // Autopilot was removed: its old chat tab keeps its conversation but never starts an agent again.
-    if (this.options.store.state(panelId)?.autopilotRunId) return autopilotRemovedError();
+    if (this.isRemovedAutopilotTab(panelId)) return autopilotRemovedError();
     const paneId = this.options.store.panel(panelId)?.sessionId;
     return paneId !== undefined && this.options.paneArchived?.(paneId) ? archivedError() : undefined;
   }
