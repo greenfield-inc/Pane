@@ -41,6 +41,7 @@ import { openAfterSwitch, openCreatedSession } from '../../utils/openAfterSwitch
 import { sessionChoices, type SessionChoice } from '../../../../shared/newSession/sessionChoices';
 import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 import { PortalContainerProvider } from '../../contexts/PortalContainerContext';
+import { NewSessionAccountField, useNewSessionAccount } from '../accounts/NewSessionAccount';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { profileDisplayName } from '../../../../shared/profileAvatar';
 import { defaultLaunch } from '../CreateOrchestrationSessionDialog';
@@ -206,6 +207,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const [error, setError] = useState<string | null>(null);
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
   const [runOnOpen, setRunOnOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [layer, setLayer] = useState<HTMLDivElement | null>(null);
   // Already open, the + beside Sessions switches the page to a Session and keeps the draft.
   useEffect(() => {
@@ -232,7 +234,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   const creating = useRef(false);
   useLeaveMainAreaPage({
     onClose,
-    escapeBlocked: busy || branchDropdownOpen || runOnOpen,
+    escapeBlocked: busy || branchDropdownOpen || runOnOpen || accountOpen,
     // A create selects the Session it made; the page stays until that create has finished with it.
     staysOpen: () => creating.current,
     // The view that came back may have taken focus as it mounted, before it was covered.
@@ -320,6 +322,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
     launchCommand: hostDefaults ? '' : deliveryTarget.launchCommand,
     customResume: launch.customResume !== undefined || hostDefaults ? deliveryTarget.customResume : config?.defaultSessionResume ?? null,
   }, pickedModels[agent]);
+  const account = useNewSessionAccount({ agent, wsl, other: onOtherMachine ? machine : undefined, runtimes });
   // Images go with the first message through the new Session's chat; text rides on the create.
   const attachBlocked = imagesBlocked(deliveryTarget);
   const createBlocked = createBlockedReason({
@@ -403,6 +406,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
       instructionMode: settings.instructionMode, wslDistribution: wslDistribution || undefined,
     });
     if (model && 'model' in model) input.model = model.model;
+    if (account?.choices) input.accounts = account.choices;
     // A message with images goes through the chat once it's open; text alone rides with the create.
     const opening = sendImages ? undefined : newSessionFirstMessagePrompt(text);
     if (opening) input.openingPrompt = opening;
@@ -628,6 +632,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
         <span className="flex-1" />
         {moreOptions}
       </div>
+      {account && <NewSessionAccountField account={account} disabled={busy} onOpenChange={setAccountOpen} />}
       {settings.startPinned && <p className="px-1 text-xs text-text-tertiary">Starts pinned. Change it in More options.</p>}
       {error ? <p role="alert" className="px-1 text-sm text-status-error">{error}</p>
         : createBlocked && <p role="status" data-testid="create-new-blocked" className="px-1 text-sm text-text-secondary">{createBlocked}</p>}
@@ -744,7 +749,7 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
   // Esc leaves the page, unless an open list or menu takes it first, or a create is under way.
   const onPageKeyDown = (event: ReactKeyboardEvent) => {
     // To stops the Esc that closes its list, so a quick second Esc reaches here at once.
-    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen || runOnOpen) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || busy || branchDropdownOpen || runOnOpen || accountOpen) return;
     event.preventDefault();
     onClose();
   };

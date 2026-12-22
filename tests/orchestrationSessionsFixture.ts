@@ -327,7 +327,7 @@ export async function installSessionsFixture(
     };
 
     const api = {
-      runtimes: async () => success({ distributions, chatChoices }),
+      runtimes: async () => success({ distributions, chatChoices, accountChoice: true }),
       activityList: sessionActivity ? async () => success(clone(sessionActivity)) : undefined,
       list: async () => {
         const selected = selectedSessionId && sessions.find(session => session.id === selectedSessionId && !session.archived)

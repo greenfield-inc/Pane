@@ -11,6 +11,7 @@ import {
   isOriginalAccount,
   originalAccount,
   type AccountId,
+  type AccountLimit,
   type AccountVendor,
   type AgentAccount,
   type AgentAccountStatus,
@@ -272,10 +273,6 @@ export function tabAccounts(tab: { paneId: string; orchestrationSessionId?: stri
   return accounts;
 }
 
-export function agentAccountVendor(agent: string | undefined): AccountVendor | undefined {
-  return ACCOUNT_VENDORS.find(vendor => vendor === agent);
-}
-
 /**
  * The line that moves a live shell to a tab's accounts, for an agent started again in it; empty when the
  * shell already has them. Undefined when the shell can't take one of the values.
@@ -361,20 +358,68 @@ export function readCodexStatus(output: string, folder: string): AgentAccountSta
   return provider && provider !== 'openai' ? { state: 'other-login', detail: `the provider "${provider}" set in Codex's config.toml` } : { state: 'signed-in' };
 }
 
-/** The week's line of `claude -p /usage`. Claude Code has no other form of it, so words Pane doesn't know give no number. */
-export function readClaudeUsage(text: string): AgentAccountStatus['week'] {
-  const from = text.search(/Current week \(all models\)/i);
-  if (from < 0) return undefined;
-  const section = text.slice(from).split(/\n\s*Current /i)[0];
-  const used = /(\d{1,3}(?:\.\d+)?)\s*% used/i.exec(section);
-  if (!used || Number(used[1]) > 100) return undefined;
-  const resets = /resets\s+([^\n()·]+)/i.exec(section)?.[1].trim();
-  return resets ? { leftPercent: Math.round(100 - Number(used[1])), resets } : { leftPercent: Math.round(100 - Number(used[1])) };
+/** What an account's tool answers when Pane asks for its usage. */
+type AccountUsage = Pick<AgentAccountStatus, 'fiveHour' | 'week' | 'plan'>;
+
+/** `Dec 29 at 8:59pm`, `Dec 29, 8am`, or `5pm` for the next time the clock says so. */
+const CLAUDE_RESET = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,| at) )?(\d{1,2})(?::(\d{2}))? ?([ap])m$/i;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const DAY_MS = 86_400_000;
+
+/** What a clock in `zone` shows at `at`, as if it were UTC. */
+function wallClock(at: number, zone: string | undefined): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+    .formatToParts(at).map(part => [part.type, Number(part.value)]));
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
 }
 
-async function askClaudeUsage(id: AccountId): Promise<AgentAccountStatus['week']> {
+/** Claude's reset, which leaves out the year (and near the reset the day), as an ISO time; undefined for words or a zone Pane doesn't know. */
+function claudeResetAt(words: string, zone: string | undefined, now: number): string | undefined {
+  const [, month, day, hour, minute, half] = CLAUDE_RESET.exec(words) ?? [];
+  if (!hour) return undefined;
+  try {
+    const today = new Date(wallClock(now, zone));
+    const time = [(Number(hour) % 12) + (half.toLowerCase() === 'p' ? 12 : 0), Number(minute ?? 0)] as const;
+    let wall = month ? Date.UTC(today.getUTCFullYear(), MONTHS.indexOf(month.toLowerCase()), Number(day), ...time)
+      : Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), ...time);
+    if (!month && wall < today.getTime()) wall += DAY_MS;
+    // January's reset, read in December.
+    if (month && wall < today.getTime() - 180 * DAY_MS) wall = Date.UTC(today.getUTCFullYear() + 1, MONTHS.indexOf(month.toLowerCase()), Number(day), ...time);
+    const guess = wall - (wallClock(wall, zone) - wall);
+    // Again from there: the clocks may change in between.
+    return new Date(guess - (wallClock(guess, zone) - wall)).toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The 5-hour and weekly lines of `claude -p /usage`. Claude Code has no other form of it, so words Pane doesn't know give no number. */
+export function readClaudeUsage(text: string, now = Date.now()): Pick<AccountUsage, 'fiveHour' | 'week'> {
+  const read = (heading: RegExp): AccountLimit | undefined => {
+    const from = text.search(heading);
+    if (from < 0) return undefined;
+    const section = text.slice(from).split(/\n\s*Current /i)[0];
+    const used = /(\d{1,3}(?:\.\d+)?)\s*% used/i.exec(section);
+    if (!used || Number(used[1]) > 100) return undefined;
+    const limit: AccountLimit = { leftPercent: Math.round(100 - Number(used[1])) };
+    const [, words, zone] = /resets\s+([^\n()·]+)(?:\(([^)\n]+)\))?/i.exec(section) ?? [];
+    if (!words) return limit;
+    limit.resets = words.trim();
+    const resetsAt = claudeResetAt(limit.resets, zone, now);
+    if (resetsAt) limit.resetsAt = resetsAt;
+    return limit;
+  };
+  const found: Pick<AccountUsage, 'fiveHour' | 'week'> = {};
+  const fiveHour = read(/Current session/i);
+  const week = read(/Current week \(all models\)/i);
+  if (fiveHour) found.fiveHour = fiveHour;
+  if (week) found.week = week;
+  return found;
+}
+
+async function askClaudeUsage(id: AccountId): Promise<AccountUsage> {
   const claude = findExecutableInPath('claude');
-  if (!claude) return undefined;
+  if (!claude) return {};
   // Claude Code's own command: it asks for no reply, saves no conversation, and starts no hook or MCP server.
   const command = hostCommand(claude, ['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}']);
   const output = await new Promise<string>(resolve => {
@@ -385,26 +430,29 @@ async function askClaudeUsage(id: AccountId): Promise<AgentAccountStatus['week']
   });
   try {
     const result = decodeOptionalBoundary(JSON.parse(output), boundary.object({ result: boundary.string }));
-    return result && readClaudeUsage(result.result);
+    return result ? readClaudeUsage(result.result) : {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
-async function askCodexUsage(id: AccountId): Promise<Pick<AgentAccountStatus, 'week' | 'plan'>> {
+async function askCodexUsage(id: AccountId): Promise<AccountUsage> {
   const snapshot = await agentUsageService.getSnapshot({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) });
   const codex = snapshot.providers.find(provider => provider.status === 'available');
-  const week = codex?.limits.find(limit => limit.windowDurationMinutes === 10_080);
-  const found: Pick<AgentAccountStatus, 'week' | 'plan'> = {};
+  const found: AccountUsage = {};
   if (codex?.plan) found.plan = codex.plan;
-  if (week) {
-    found.week = { leftPercent: Math.round(week.remainingPercent) };
-    if (week.resetsAt) found.week.resets = new Date(week.resetsAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' });
+  for (const [kind, minutes] of [['fiveHour', 300], ['week', 10_080]] as const) {
+    // The plan's own limits come first; a single model's own 5 hours are not the plan's.
+    const plan = codex?.limits[0]?.id.split(':')[0];
+    const limit = codex?.limits.find(item => item.windowDurationMinutes === minutes && item.id.split(':')[0] === plan);
+    if (!limit) continue;
+    found[kind] = { leftPercent: Math.round(limit.remainingPercent) };
+    if (limit.resetsAt) Object.assign(found[kind], { resetsAt: limit.resetsAt, resets: new Date(limit.resetsAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' }) });
   }
   return found;
 }
 
-const usage = new Map<AccountId, { at: number; asked: Promise<Pick<AgentAccountStatus, 'week' | 'plan'>> }>();
+const usage = new Map<AccountId, { at: number; asked: Promise<AccountUsage> }>();
 const signedIn = new Map<string, number>();
 
 /** Forgets what the tools said about `id`: it is being signed in again. */
@@ -428,10 +476,11 @@ export async function readAccountStatus(id: AccountId): Promise<AgentAccountStat
   if (status.state !== 'signed-in') return status;
   let asked = usage.get(id);
   if (!asked || Date.now() - asked.at > USAGE_TTL_MS) {
-    asked = { at: Date.now(), asked: accountVendor(id) === 'claude' ? askClaudeUsage(id).then(week => ({ week })) : askCodexUsage(id) };
+    asked = { at: Date.now(), asked: accountVendor(id) === 'claude' ? askClaudeUsage(id) : askCodexUsage(id) };
     usage.set(id, asked);
   }
-  return { ...status, ...await asked.asked.catch(() => ({})) };
+  const answer: AccountUsage = await asked.asked.catch(() => ({}));
+  return { ...status, ...answer, ...((answer.fiveHour ?? answer.week) && { limitsAt: new Date(asked.at).toISOString() }) };
 }
 
 /**

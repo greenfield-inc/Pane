@@ -21,11 +21,11 @@ export const draftPicks = {
 const NO_SKILLS = new Set<string>();
 const EMPTY_PICKS: PickedReferences = { text: '', marks: [] };
 
-/** Dialogs give the open composer's menu first use of Escape. */
+/** Dialogs give the open composer's menu, and New Session's account list, first use of Escape. */
 export function preventComposerMenuEscape(event: KeyboardEvent): void {
   if (!(event.target instanceof Element)) return;
   // The text's own menu, or a menu button's (the model): focus is in it, or still on its button.
-  if (event.target.matches('textarea[data-composer-menu-open]') || event.target.closest('.composer-menu,.chat-chip[aria-expanded=true]')) event.preventDefault();
+  if (event.target.matches('textarea[data-composer-menu-open]') || event.target.closest('.composer-menu,.new-session-accounts,.chat-chip[aria-expanded=true]')) event.preventDefault();
 }
 
 function fileMenu(trigger: ComposerTrigger, search: FileSearch): ComposerMenu {
