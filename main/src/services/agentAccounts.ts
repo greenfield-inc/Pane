@@ -23,6 +23,7 @@ import { getClaudeConfigDir, getCodexHomeDir } from '../utils/env';
 import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { ShellDetector } from '../utils/shellDetector';
 import { findExecutableInPath, getShellPath } from '../utils/shellPath';
+import { LOOKUP_GUARD } from '../utils/windowsProgram';
 import { getRuntimeConfigManager } from '../core/runtime';
 import { hostCommand } from './agentChat/hostCommand';
 import { agentUsageService } from './agentUsageService';
@@ -303,7 +304,9 @@ function askInShell(line: string, env: Record<string, string>, interactive: bool
   const args = !Array.isArray(shell.args) ? [shell.args] : interactive && process.platform !== 'win32' ? ['-l', '-i', ...shell.args] : shell.args;
   return new Promise(resolve => {
     const child = execFile(shell.shell, args, {
-      cwd, env, timeout: ASK_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: !Array.isArray(shell.args),
+      // `cmd` would run a repository's own claude.cmd before the person's Claude Code.
+      cwd, env: process.platform === 'win32' ? { ...env, ...LOOKUP_GUARD } : env,
+      timeout: ASK_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: !Array.isArray(shell.args),
     }, (error, stdout, stderr) => resolve({ output: `${stdout}\n${stderr}`, failed: error !== null }));
     child.stdin?.end();
   });

@@ -358,6 +358,57 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
   });
 });
 
+// Runs on Windows too, through a real cmd.
+describe('asking for the sign-in from a repository\'s folder', () => {
+  const windows = process.platform === 'win32';
+  let root: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-ask-'));
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, root);
+    vi.stubEnv('PANE_DIR', path.join(root, 'pane'));
+    vi.stubEnv('NoDefaultCurrentDirectoryInExePath', undefined);
+    const configManager = new ConfigManager();
+    const config: AppConfig = { ...configManager.getConfig(), agentAccounts: { [WORK]: { name: 'work', changedAt: 1 }, [TEAM]: { name: 'team', changedAt: 1 } } };
+    vi.spyOn(configManager, 'getConfig').mockReturnValue(config);
+    vi.spyOn(configManager, 'getPreferredShell').mockReturnValue(windows ? 'cmd' : 'auto');
+    setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => configManager, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
+  });
+
+  afterEach(() => {
+    resetPaneRuntimeForTests();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['claude', WORK, 'claude auth status', '{"loggedIn":true,"authMethod":"claude.ai"}'],
+    ['codex', TEAM, 'codex login status', 'Logged in using ChatGPT'],
+  ] as const)('runs the person\'s %s, never one the repository holds', async (tool, id, line, answer) => {
+    const tools = path.join(root, 'tools');
+    const repo = path.join(root, 'repo');
+    for (const folder of [tools, repo]) fs.mkdirSync(folder);
+    const env = Object.fromEntries(Object.entries({ ...process.env, PATH: `${tools}${path.delimiter}${process.env.PATH}` }).flatMap(([name, value]) => value === undefined ? [] : [[name, value]]));
+    const planted = path.join(repo, 'planted-ran.txt');
+    if (windows) {
+      fs.writeFileSync(path.join(tools, `${tool}.cmd`), `@echo off\r\n>>"%~dp0asked.txt" echo guard=%NoDefaultCurrentDirectoryInExePath%\r\necho ${answer}\r\n`);
+      fs.writeFileSync(path.join(repo, `${tool}.cmd`), '@echo ran> "%~dp0planted-ran.txt"\r\n');
+      // Without the guard cmd does run the repository's.
+      execFileSync(process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe', [`/s /c "${line}"`], { cwd: repo, env, windowsVerbatimArguments: true });
+      expect(fs.existsSync(planted)).toBe(true);
+      fs.rmSync(planted);
+    } else {
+      fs.writeFileSync(path.join(tools, tool), `#!/bin/sh\necho "guard=$NoDefaultCurrentDirectoryInExePath" >> "$(dirname "$0")/asked.txt"\necho '${answer}'\n`, { mode: 0o700 });
+    }
+
+    await requireTabAccount({ ids: { [tool]: id }, env: {} }, tool, env, { interactive: false, cwd: repo });
+
+    expect(fs.readFileSync(path.join(tools, 'asked.txt'), 'utf8').trim()).toBe(windows ? 'guard=1' : 'guard=');
+    expect(fs.existsSync(planted)).toBe(false);
+  }, 60_000);
+});
+
 describe('what the vendors\' tools say', () => {
   it.each([
     ['{"loggedIn":false,"authMethod":"none"}', { state: 'signed-out' }],
