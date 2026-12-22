@@ -161,9 +161,10 @@ export class ProfileGallery {
       if (!answer.ok || !answer.body) throw away;
       const parts: Uint8Array[] = [];
       let size = 0;
-      for await (const part of answer.body) {
-        if ((size += part.length) > MAX_ANSWER_BYTES) throw away;
-        parts.push(part);
+      const reader = answer.body.getReader();
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        if ((size += part.value.length) > MAX_ANSWER_BYTES) { void reader.cancel().catch(() => undefined); throw away; }
+        parts.push(part.value);
       }
       text = Buffer.concat(parts).toString('utf8');
     } catch (error) {
