@@ -57,12 +57,13 @@ function useSignIn(id: AccountId, elsewhere: boolean): { view: AccountSignIn | n
         if (!closed) timer = setTimeout(() => void ask(last), ASK_EVERY_MS * 4);
       }
     };
-    const started = accountsAnswer(api?.startSignIn(id, elsewhere));
-    started.then(show, error => { if (!closed) setFailure(ipcErrorMessage(error, 'Pane did not say why.')); });
+    // After this tick: React's development double mount would open the person's browser twice.
+    const started = Promise.resolve().then(() => closed ? undefined : accountsAnswer(api?.startSignIn(id, elsewhere)));
+    started.then(answer => { if (answer) show(answer); }, error => { if (!closed) setFailure(ipcErrorMessage(error, 'Pane did not say why.')); });
     return () => {
       closed = true;
       clearTimeout(timer);
-      void started.then(({ run }) => api?.stopSignIn(run)).catch(() => undefined);
+      void started.then(answer => answer && api?.stopSignIn(answer.run)).catch(() => undefined);
     };
   }, [id, elsewhere]);
   return { view, failure };
