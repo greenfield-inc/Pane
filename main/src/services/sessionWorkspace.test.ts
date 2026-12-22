@@ -83,7 +83,7 @@ describe('Session workspace instructions', () => {
       const files = (await fs.readdir(cwd, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile());
       return Object.fromEntries(await Promise.all(files.map(async entry => {
         const file = path.join(entry.parentPath, entry.name);
-        return [path.relative(cwd, file), await fs.readFile(file, 'utf8')];
+        return [path.relative(cwd, file).split(path.sep).join('/'), await fs.readFile(file, 'utf8')];
       })));
     };
 
