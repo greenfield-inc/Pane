@@ -113,9 +113,13 @@ A link can also be a Pane tab the person must act in, such as a browser tab
 stopped on a sign-in page or a terminal waiting at a prompt:
 `{"label":"Sign-in tab","panel":"<panel-id>"}`, with `pane` only for a tab that
 is not on this computer. Opening it in Approvals shows that tab itself, live,
-beside the card; "Open in Pane" goes to it in its own Pane. On a card from
-another machine it offers "View it live on <machine>", which opens that
-machine's Pane on that tab the way View live does. On the phone it picks the
+beside the card; "Open in Pane" goes to it in its own Pane, or in its Session
+when it is one of the Session's own tabs. While the card shows a tab, the tab's
+own place says so instead of drawing it twice. On a card from another machine it
+offers "View it live on <machine>", which opens that machine's Pane or Session on
+that tab the way View live does. A tab that can't show says why: it was closed, its
+Pane or Session is archived, its computer is offline or not connected, or no Pane
+or Session there has it. On the phone it picks the
 tab beside the approval, or opens its Pane. A worker names the tab with
 `runpane report --state blocked --act-in <panel-id>` (a tab of its own Pane):
 the card then shows "Open <tab title>" as its main action under the title, and
