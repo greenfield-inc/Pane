@@ -238,7 +238,10 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
         <span className="truncate">{askedBy(item)} · {relativeAge(item.createdAt, now)}</span>
       </div>
       {item.unreachable && <UnreachableNotice item={item} className="px-[26px] pt-2" />}
-      {item.context && <ClampedText text={item.context} className="px-[26px] py-1.5 text-[14.5px] text-text-tertiary" />}
+      {/* What a profile update can do is read whole before it is accepted. */}
+      {item.context && (item.profileUpdate
+        ? <div className="mx-[26px] my-1.5 max-h-[360px] overflow-y-auto whitespace-pre-line text-[14.5px] text-text-tertiary">{item.context}</div>
+        : <ClampedText text={item.context} className="px-[26px] py-1.5 text-[14.5px] text-text-tertiary" />)}
       {item.lease && (
         <div className="space-y-1 px-[26px] pt-1.5 text-[13px]" data-testid="notify-round-lease">
           <LeaseRows item={item} />

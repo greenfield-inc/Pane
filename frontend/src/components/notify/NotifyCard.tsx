@@ -896,7 +896,7 @@ function QuestionCard({
       {/* An agent prompt's context is a command or a plan: its line breaks carry meaning. */}
       {/* An agent prompt's context is a command or plan, and a profile update's what it can do, to read whole; any other is clamped with Show more. */}
       {showContext && item.context && (item.agentPrompt || item.profileUpdate
-        ? <div className={cn(contextClass, 'max-h-[40vh] overflow-y-auto whitespace-pre-line')}>{item.context}</div>
+        ? <div className={cn(contextClass, 'overflow-y-auto whitespace-pre-line', item.profileUpdate ? 'max-h-[360px]' : 'max-h-[40vh]')}>{item.context}</div>
         : <ClampedText text={item.context} className={contextClass} testId="notify-card-context" />)}
       {form === 'inbox' && (onCancelOverride
         ? <div className={contextClass} data-testid="notify-override-hint">Your answer goes to {item.source.agent} as a correction.</div>

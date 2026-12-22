@@ -71,7 +71,7 @@ export class ProfileGallery {
     return { ...page, versions: page.versions.filter(version => version.live_at !== null) };
   }
 
-  /** Downloads and checks the newest version and says all it can do; changes nothing. */
+  /** Downloads and checks the newest version and says all it can do; installs nothing. */
   async preview(profile: string): Promise<GalleryPreview> {
     const preview = decodeBoundary(JSON.parse(await this.agentFarm(['subscribe', checked(profile), '--preview', '--json'])), galleryPreviewSchema);
     this.previewed.set(profile, preview.fingerprint);
@@ -87,8 +87,15 @@ export class ProfileGallery {
   }
 
   /** The person's yes on an approval card, to the version the card named. */
-  acceptUpdate(profile: string, fingerprint: string): Promise<void> {
-    return this.run('update', profile, fingerprint);
+  async acceptUpdate(profile: string, fingerprint: string): Promise<void> {
+    const waiting = (await this.installed()).find(item => item.profile === profile)?.waiting;
+    try { await this.run('update', profile, fingerprint); }
+    catch (error) {
+      // Agent Farm takes only the newest version, which a launch may not have found yet.
+      const newest = await this.page(profile).then(page => page.current_version, () => null);
+      if (!waiting || !newest || newest === waiting.version) throw error;
+      throw new PaneError('GALLERY_NEWER', `${newest} of ${profile} is out, so ${waiting.version} was not installed.`, 'Open it in Profiles to read what it can do and accept it.');
+    }
   }
 
   async change(command: 'pin' | 'unpin' | 'remove', profile: string): Promise<void> {
@@ -109,13 +116,19 @@ export class ProfileGallery {
   watch(onChange: () => void): () => void {
     const folder = path.join(this.root, '.plugins');
     let timer: NodeJS.Timeout | undefined;
-    mkdirSync(folder, { recursive: true });
-    const watcher = watch(folder, { persistent: false }, () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { if (this.address()) onChange(); }, SETTLE_MS);
-    });
-    watcher.on('error', error => console.warn(`[Gallery] Pane stopped watching ${folder} (${reasonOf(error)}), so an update that waits shows at its next start.`));
-    return () => { clearTimeout(timer); watcher.close(); };
+    const failed = (reason: string) => console.warn(`[Gallery] Pane isn't watching ${folder} (${reason}), so an update that waits shows at its next start.`);
+    try {
+      mkdirSync(folder, { recursive: true });
+      const watcher = watch(folder, { persistent: false }, () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => { if (this.address()) onChange(); }, SETTLE_MS);
+      });
+      watcher.on('error', error => failed(reasonOf(error)));
+      return () => { clearTimeout(timer); watcher.close(); };
+    } catch (error) {
+      failed(reasonOf(error));
+      return () => undefined;
+    }
   }
 
   private async installed(): Promise<GalleryInstalled[]> {
@@ -145,8 +158,14 @@ export class ProfileGallery {
     try {
       const answer = await fetch(`${this.address()}/v1/${route}`, { redirect: 'error', signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
       if (answer.status === 404) throw new PaneError('GALLERY_NOT_FOUND', 'The gallery doesn\'t have that profile.', 'Go back and search for it.');
-      if (!answer.ok || Number(answer.headers.get('content-length') ?? 0) > MAX_ANSWER_BYTES) throw away;
-      text = await answer.text();
+      if (!answer.ok || !answer.body) throw away;
+      const parts: Uint8Array[] = [];
+      let size = 0;
+      for await (const part of answer.body) {
+        if ((size += part.length) > MAX_ANSWER_BYTES) throw away;
+        parts.push(part);
+      }
+      text = Buffer.concat(parts).toString('utf8');
     } catch (error) {
       throw error instanceof PaneError ? error : away;
     }

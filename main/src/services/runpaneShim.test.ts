@@ -187,6 +187,18 @@ describe('the agent-farm shim', () => {
     expect(agentFarm(state, ['update', '@night-owls/night-shift']).stdout).toContain('AF update|@night-owls/night-shift');
   });
 
+  it.skipIf(process.platform === 'win32')('gives a gallery change no terminal to ask in, while the gallery is on', () => {
+    const terminal = path.join(root, 'terminal.cjs');
+    fs.writeFileSync(terminal, "Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });\n");
+    fs.writeFileSync(entry, "console.log(String(process.stdin.isTTY));\n");
+    const state = installWithAgentFarm();
+    const asks = (command: string) => spawnSync(path.join(state.binDir, 'agent-farm'), [command, '@night-owls/night-shift'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', NODE_OPTIONS: `--require ${terminal}` } }).stdout.trim();
+    expect(asks('update')).toBe('true');
+    fs.mkdirSync(configRoot, { recursive: true });
+    fs.writeFileSync(path.join(configRoot, 'settings.json'), JSON.stringify({ registry: { url: 'http://127.0.0.1:9' } }));
+    expect(['install', 'subscribe', 'update', 'run'].map(asks)).toEqual(['false', 'false', 'false', 'true']);
+  });
+
   // T-83 P3: Agent Farm prints child launches with argv[1] as the CLI, so it must be the shim, not Electron's cli.js.
   it.skipIf(process.platform === 'win32')('names the agent-farm shim as the CLI Agent Farm prints in child launches', () => {
     fs.writeFileSync(entry, 'console.log(process.argv[1]);\n');

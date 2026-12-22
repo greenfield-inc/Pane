@@ -104,7 +104,10 @@ export class GalleryCards {
         if ('answer' in result) await this.act(item, result.answer);
         else if (queue.find(id)?.closed?.by === 'you') this.putOff(item);
       }).catch(error => {
-        void queue.ask({ question: { ui: 'info', title: `${item.profile} was not changed`, context: reasonOf(error) }, source: SOURCE });
+        const newer = error instanceof PaneError && error.code === 'GALLERY_NEWER';
+        // This version can't be accepted any more; the next launch finds the newer one and asks about that.
+        if (newer) this.putOff(item);
+        void queue.ask({ question: { ui: 'info', title: `${item.profile} was not changed`, context: newer ? `${error.message} ${error.next}` : reasonOf(error) }, source: SOURCE });
       }).finally(() => this.listening.delete(id));
     }
   }

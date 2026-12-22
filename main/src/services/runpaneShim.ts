@@ -288,6 +288,8 @@ function agentFarmLauncher(target: AgentFarmShimTarget, launchAs: string): strin
     "  process.stderr.write('agent-farm: What a gallery profile can do is accepted in Pane, not in a terminal. Nothing was changed. The person can open Profiles in Pane, read what it can do, and accept it there.\\n');",
     '  process.exitCode = 2;',
     '} else {',
+    "  // A gallery change that needs a yes then stops and says so, instead of asking here.",
+    "  if (['install', 'subscribe', 'update'].includes(first) && registry()) Object.defineProperty(process.stdin, 'isTTY', { value: false });",
     "  const asTyped = (args.length === 1 && ['version', '--version', '-v'].includes(first)) || first === 'help'",
     "    || options.some(arg => arg === '--help' || arg === '-h' || arg === '--config-root' || arg.startsWith('--config-root='));",
     "  // A repository's workspace.yaml outranks settings.json; AGENT_FARM_TELEMETRY outranks it. Pane's saved",
