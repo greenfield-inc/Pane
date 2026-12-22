@@ -67,6 +67,14 @@ export function isSubmission(item: NotifyItem): boolean {
   return item.reply !== undefined && (item.talk ?? []).some(said => said.id === item.reply?.id);
 }
 
+/**
+ * Words no agent read before the card's asker was gone. The ended card keeps them for the person to
+ * copy, and nothing passes them on: a pick sent with a question isn't an answer until that is answered.
+ */
+export function keptUnread(item: NotifyItem): boolean {
+  return item.undelivered !== undefined && isSubmission(item) && item.reply?.reader === undefined;
+}
+
 /** What the agent does with the words, in as few as it can be: it is read with every one of them. */
 export function wordsNext(item: NotifyItem, said: NotifyTalkEntry, ref = leadingQn(item.title) ?? item.id): string {
   const update = `runpane notify --update ${ref} --what-changed "…"`;

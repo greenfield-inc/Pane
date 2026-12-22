@@ -356,6 +356,61 @@ describe('NotifyQueue: comment, or submit and move on', () => {
     expect(typed).toEqual([]);
   });
 
+  describe("a relayed worker's card that loses its worker before anyone read the words", () => {
+    /** The worker is busy, so nothing is read; then its Pane is archived. */
+    const abandoned = async (say: (queue: NotifyQueue) => void, openCall: boolean) => {
+      let gone: string | undefined;
+      const cleared: string[] = [];
+      tabs.set('w1', 'busy');
+      const queue = queueWith({ askerGone: () => gone, takesEvents: () => true, workerQuestionGone: id => cleared.push(id) });
+      queue.addWorkerQuestion({ id: 'c1', question: merge.title, source: worker, at: Date.now() });
+      const call = queue.ask({ question: merge, source: orchestrator, relays: 'c1', returnAfterMs: openCall ? undefined : 1_000 });
+      if (!openCall) await settle();
+      say(queue);
+      await settle();
+      gone = 'Pane archived';
+      queue.sweep();
+      await settle();
+      return { queue, call, cleared };
+    };
+
+    it.each([['a merge pick with a question', ['Merge it']], ['a comment', undefined]])('%s is kept, and the orchestrator gets no answer', async (_what, picks) => {
+      const { queue, call, cleared } = await abandoned(open => (picks ? submit(open, 'Did the tests pass?', picks) : comment(open, 'Did the tests pass?')), false);
+      await expect(call).resolves.toMatchObject({ waiting: true });
+      expect(typed).toEqual([]);
+      expect(cleared).toEqual(['c1']);
+      expect(card(queue)).toMatchObject({ undelivered: { at: expect.any(Number) }, reply: { text: 'Did the tests pass?' } });
+      expect(JSON.stringify(await queue.ask({ resume: 'c1', source: orchestrator }))).not.toMatch(/Merge it|Did the tests/u);
+      queue.dispose();
+      const restarted = queueWith({ askerGone: () => 'Pane archived', takesEvents: () => true });
+      await settle();
+      restarted.sweep();
+      await settle();
+      expect(typed).toEqual([]);
+    });
+
+    it('an open relay call hears it closed, not the pick', async () => {
+      const { call } = await abandoned(open => submit(open, 'Did the tests pass?', ['Merge it']), true);
+      const result = await call;
+      expect(JSON.stringify(result)).toContain('Closed');
+      expect(JSON.stringify(result)).not.toMatch(/Merge it|Did the tests/u);
+    });
+  });
+
+  it("the asker's own call hears a card closed with unread words, not the pick", async () => {
+    let gone: string | undefined;
+    const queue = queueWith({ askerGone: () => gone, eventUnread: () => true });
+    const first = queue.ask({ question: merge, source: orchestrator, id: 'c1' });
+    submit(queue, 'Did the tests pass?', ['Merge it']);
+    await first;
+    gone = 'Session archived';
+    queue.sweep();
+    await settle();
+    expect(typed).toEqual([]);
+    expect(card(queue)).toMatchObject({ undelivered: { reason: 'Session archived' }, reply: { picks: ['Merge it'] } });
+    expect(JSON.stringify(await queue.ask({ resume: 'c1', source: orchestrator }))).not.toMatch(/Merge it|Did the tests/u);
+  });
+
   it('closed and reopened, a submission starts clean', async () => {
     const queue = posted();
     submit(queue, 'Only for new accounts', ['Grid']);

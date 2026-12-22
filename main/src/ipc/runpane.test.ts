@@ -8621,6 +8621,10 @@ describe('runpane IPC handlers', () => {
       // One that reached the tab says nothing more.
       vi.mocked(store.readItem).mockReturnValue(answered({ delivered: { via: 'tab', at: 3_000 } }));
       expect(await ack()).toEqual({ ok: true, acknowledged: ['q-9'], unknown: [] });
+      // Words sent with a pick that no agent read are the person's to copy, not an answer to pass on.
+      const said = { id: 't-1', text: 'Did the tests pass?', at: 1_500, submitted: true as const, picks: ['Merge it'] };
+      vi.mocked(store.readItem).mockReturnValue(answered({ undelivered: { reason: 'its tab closed', at: 3_000 }, talk: [said], reply: { ...said, state: 'answer' } }));
+      expect(await ack()).toEqual({ ok: true, acknowledged: ['q-9'], unknown: [] });
     });
 
     // T-181 review 2: the report's page check uses the scope of the approval the report becomes.
@@ -8991,6 +8995,11 @@ describe('runpane IPC handlers', () => {
 
       const inbox = await registry.invoke('runpane:inbox:list', [{ session: 'Release' }]);
       expect(inbox).toMatchObject({ ok: true, session: { id: 'session-a', name: 'Release' }, items: [{ kind: 'report.missing', panelId: terminalPanel.id }] });
+      const said = { id: 't-1', text: 'Did the tests pass?', at: 1_500, submitted: true as const, picks: ['Merge it'] };
+      const card: NotifyItem = { id: 'q-1', ui: 'options', title: 'Q-1: Merge it?', state: 'answered', createdAt: 1_000, answerSummary: 'Merge it', source: { name: 'api-fix', agent: 'Claude' } };
+      if (!services.approvalStore) throw new Error('the handlers create the approval store');
+      vi.spyOn(services.approvalStore, 'answeredRecord').mockReturnValue([card, { ...card, id: 'q-2', talk: [said], undelivered: { reason: 'its tab closed', at: 3_000 }, reply: { ...said, state: 'answer' } }]);
+      expect((await registry.invoke('runpane:inbox:list', [{ session: 'Release' }])).answers).toEqual([expect.objectContaining({ id: 'q-1' })]);
       const id = inbox.items[0].id;
       expect(await registry.invoke('runpane:inbox:ack', [{ ids: [id, 'in-gone'] }])).toEqual({ ok: true, acknowledged: [id], unknown: ['in-gone'] });
       expect((await registry.invoke('runpane:inbox:list', [{ session: 'session-a' }])).items).toEqual([]);

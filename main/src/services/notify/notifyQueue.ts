@@ -38,7 +38,7 @@ import { PaneError } from '../../../../shared/paneError';
 import { teammateSecretRefusal } from '../../../../shared/types/paneSecrets';
 import { leadingQn } from '../../../../shared/leadingQn';
 import { answerLine, askerRef, closedLine, idTag, NOT_ANSWERED, oneLine, picksText, replyLine, wordsLine } from '../../../../shared/notifyTabLines';
-import { canTakeComments, isHardToUndo, isSubmission, joinedWords, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
+import { canTakeComments, isHardToUndo, isSubmission, joinedWords, keptUnread, openWords, submissionReply, submitsAnswer, unansweredWords, wordsNext } from '../../../../shared/approvalTalk';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { choiceForButton, compactText } from '../../../../shared/approvalCompact';
 import { withOrigins } from './linkOrigin';
@@ -737,11 +737,14 @@ export class NotifyQueue extends EventEmitter {
           // The person had typed a reply that nobody read: it ends as an answer that never arrived, so their words can be copied.
           item.reply = { ...unread, reader: undefined };
           item.undelivered = { reason: TAB_GONE_REASONS.has(reason) ? UNDELIVERED_REASONS.gone : reason, at: now };
-          // Not delivered, so no call of the asker's gets it either; a worker's call is its orchestrator's relay.
-          const own = item.originKind !== 'worker';
+          // Not delivered, so no call of the asker's gets it either. A worker's call is its orchestrator's
+          // relay, which hears a typed reply but never a comment or submission nobody read.
+          const kept = keptUnread(item);
+          const own = item.originKind !== 'worker' || kept;
           if (own) entry.waiter?.resolve(closedResult(`Closed: ${reason}.`));
           this.takeAsAnswer(entry);
           if (own) entry.pending = undefined;
+          if (kept) this.workerGone(item);
           continue;
         }
         this.closeOpen(entry, { by: 'pane', reason }, closedResult(`Closed: ${reason}.`));
@@ -1260,7 +1263,7 @@ export class NotifyQueue extends EventEmitter {
     if (entry.waiter) entry.waiter.resolve(result);
     // A tab's card keeps it for a later --resume too, as it does a picked answer (F-1).
     else if ((entry.resumeLoop || outlivesCall(item)) && !callRead) entry.pending = result;
-    if (reply.reader?.kind !== 'orchestrator') this.correctRelay(item, called, relayed);
+    if (reply.reader?.kind !== 'orchestrator' && !keptUnread(item)) this.correctRelay(item, called, relayed);
     if (reply.reader?.kind !== 'asker' && item.source.panelId && !this.env.askerGone?.(item)) this.enqueueTabMessage(item, answerLine(item), true);
     this.save(entry);
     this.trimHistory();
@@ -1527,7 +1530,11 @@ export class NotifyQueue extends EventEmitter {
   private closeOpen(entry: Entry, closed: { by: NotifyActor; reason: string; at?: number }, result: NotifyResult): void {
     this.close(entry.item.id, { state: 'expired', closed: { by: closed.by, reason: closed.reason, at: closed.at ?? Date.now() } }, result, false);
     // Its asker is gone, so its orchestrator has nothing left to act on either.
-    if (closed.by === 'pane' && entry.item.originKind === 'worker') this.env.workerQuestionGone?.(entry.item.rewrittenFrom?.id ?? entry.item.id);
+    if (closed.by === 'pane') this.workerGone(entry.item);
+  }
+
+  private workerGone(item: NotifyItem): void {
+    if (item.originKind === 'worker') this.env.workerQuestionGone?.(item.rewrittenFrom?.id ?? item.id);
   }
 
   /** Reopen: it waits again, for a tab that can still take the answer. */
