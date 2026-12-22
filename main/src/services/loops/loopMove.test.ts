@@ -117,7 +117,6 @@ describe('moveLoopsToTriggers', () => {
     expect(trigger.prompt).not.toContain('/repos/pane');
     expect(createLine(trigger.prompt)).toBe(`runpane panes create --repo 'Pane' --name 'sweep-<YYYYMMDD-HHMM>' --agent codex --prompt-file 'loop-files/${id}.prompt' --yes`);
     expect(files.get(`${made.id}/loop-files/${id}.prompt`)).toBe(prompt);
-    expect(runInShell(createLine(trigger.prompt), files, made.id)).toEqual(['panes', 'create', '--repo', 'Pane', '--name', 'sweep-20261222-0300', '--agent', 'codex', '--prompt-file', `loop-files/${id}.prompt`, '--yes']);
   });
 
   it('gives a command loop a trigger that starts the command in a new Pane of its own, and the command reaches runpane exactly', async () => {
@@ -132,7 +131,20 @@ describe('moveLoopsToTriggers', () => {
     expect(prompt).not.toContain('git reset');
     expect(prompt).toContain('don\'t run the command here or anywhere else');
     expect(createLine(prompt)).toBe(`runpane panes create --repo 'Bob'\\''s app' --name 'loop-nightly-build-<YYYYMMDD-HHMM>' --tool-command "$(cat 'loop-files/${id}.command')" --prompt-file 'loop-files/${id}.prompt' --yes`);
-    expect(runInShell(createLine(prompt), files, sessions[0].id)).toEqual(['panes', 'create', '--repo', 'Bob\'s app', '--name', 'loop-nightly-build-20261222-0300', '--tool-command', command, '--prompt-file', `loop-files/${id}.prompt`, '--yes']);
+    expect(files.get(`${sessions[0].id}/loop-files/${id}.command`)).toBe(command);
+  });
+
+  // The agent's shell is a POSIX one (Git Bash on Windows); the test machine's Windows has no /bin/sh.
+  it.skipIf(process.platform === 'win32')('passes the command and prompt to runpane exactly when a real shell runs the message\'s line', async () => {
+    const { db, host, sessions, files } = fixture();
+    const command = 'git reset --hard origin/main && echo "built `date`" \\\n  && printf \'%s\' "$HOME" $(whoami)';
+    const commandLoop = addLoop(db, { name: 'Nightly build!', project: 2, command, prompt: 'y' });
+    const agentLoop = addLoop(db, { name: 'Nightly sweep', project: 1, agent: 'codex', prompt: 'Fix `it`\n"now"', template: 'sweep' });
+
+    await moveLoopsToTriggers(host);
+
+    expect(runInShell(createLine(sessions[0].triggers![0].prompt), files, sessions[0].id)).toEqual(['panes', 'create', '--repo', 'Bob\'s app', '--name', 'loop-nightly-build-20261222-0300', '--tool-command', command, '--prompt-file', `loop-files/${commandLoop}.prompt`, '--yes']);
+    expect(runInShell(createLine(sessions[1].triggers![0].prompt), files, sessions[1].id)).toEqual(['panes', 'create', '--repo', 'Pane', '--name', 'sweep-20261222-0300', '--agent', 'codex', '--prompt-file', `loop-files/${agentLoop}.prompt`, '--yes']);
   });
 
   it('makes a disabled loop a paused trigger, and turns every moved loop off so an older Pane doesn\'t run it too', async () => {
