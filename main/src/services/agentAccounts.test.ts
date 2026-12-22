@@ -1,0 +1,445 @@
+import { execFileSync, spawn } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountId } from '../../../shared/types/agentAccounts';
+import type { ToolPanel } from '../../../shared/types/panels';
+import type { PtyHostSpawnOpts } from '../ptyHost/types';
+import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
+import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
+import { panelManager as panelManagerMock } from '../test/setup';
+import type { AppConfig } from '../types/config';
+import { accountEnv, accountFolder, accountShellPrefix, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
+import { ArchiveProcessTracker } from './archiveProcessTracker';
+import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
+import { ConfigManager } from './configManager';
+import { databaseService } from './database';
+import { memorySecretStore } from '../test/memorySecretStore';
+import { FakeKeychain } from '../test/fakeKeychain';
+import { ProjectEnvService } from './projectEnvVars';
+import { TerminalPanelManager } from './terminalPanelManager';
+
+const WORK: AccountId = 'claude/work';
+const SIDE: AccountId = 'claude/side-project';
+const TEAM: AccountId = 'codex/team';
+
+/** Stand-ins for the vendors' tools: signed in when the folder they are pointed at holds a `signed-in` file. */
+const CLAUDE = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.400 (Claude Code)"; exit 0; fi
+dir="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+if [ -n "$ANTHROPIC_API_KEY" ]; then echo '{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}'
+elif grep -qs apiKeyHelper .claude/settings.json; then echo '{"loggedIn":true,"authMethod":"api_key_helper"}'
+elif [ -f "$dir/signed-in" ]; then printf '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"%s"}' "$dir"
+else echo '{"loggedIn":false,"authMethod":"none"}'; exit 1; fi
+`;
+const CODEX = `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.166.0"; exit 0; fi
+if [ -f "\${CODEX_HOME:-$HOME/.codex}/signed-in" ]; then echo "Logged in using ChatGPT" >&2; else echo "Not logged in" >&2; exit 1; fi
+`;
+
+// One folder for the whole file: Pane reads the shell's PATH once.
+const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-bin-'));
+fs.writeFileSync(path.join(bin, 'claude'), CLAUDE, { mode: 0o700 });
+fs.writeFileSync(path.join(bin, 'codex'), CODEX, { mode: 0o700 });
+afterAll(() => fs.rmSync(bin, { recursive: true, force: true }));
+
+class FakePtyHost implements PtyHostRuntime {
+  readonly spawnOptions: PtyHostSpawnOpts[] = [];
+  async spawn(opts: PtyHostSpawnOpts) { this.spawnOptions.push(opts); return { ptyId: `pty-${this.spawnOptions.length}`, pid: 4242 }; }
+  async write() {}
+  async resize() {}
+  async kill() {}
+  async ack() {}
+  async pause() {}
+  async resume() {}
+  getHandle(): PtyHandleLike {
+    return { pid: 4242, onData: () => ({ dispose: () => undefined }), onExit: () => ({ dispose: () => undefined }), write: async () => {}, resize: async () => {}, kill: async () => {}, pause: async () => {}, resume: async () => {} };
+  }
+}
+
+describe.skipIf(process.platform === 'win32')('the account an agent starts on', () => {
+  let root: string;
+  let ptyHost: FakePtyHost;
+  let config: AppConfig;
+  let sessions: object[];
+  let managers: TerminalPanelManager[];
+
+  beforeEach(() => {
+    vi.spyOn(ArchiveProcessTracker.prototype, 'capture').mockResolvedValue();
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-'));
+    for (const folder of ['home/.claude/skills', 'home/.codex', 'pane']) fs.mkdirSync(path.join(root, folder), { recursive: true });
+    // The person's shell puts the stand-ins first, as it does their own tools.
+    fs.writeFileSync(path.join(root, 'home', '.bash_profile'), `export PATH="${bin}:$PATH"\n`);
+    fs.writeFileSync(path.join(root, 'home', '.claude', 'settings.json'), '{"model":"opus"}');
+    vi.stubEnv('HOME', path.join(root, 'home'));
+    vi.stubEnv('PANE_DIR', path.join(root, 'pane'));
+    vi.stubEnv('SHELL', '/bin/bash');
+    for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ANTHROPIC_API_KEY']) vi.stubEnv(name, undefined);
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    const configManager = new ConfigManager();
+    config = { ...configManager.getConfig(), preferredShell: 'auto', agentAccounts: { [WORK]: { name: 'work', changedAt: 1 }, [SIDE]: { name: 'side project', changedAt: 1 }, [TEAM]: { name: 'team', changedAt: 1 } } };
+    vi.spyOn(configManager, 'getConfig').mockImplementation(() => config);
+    vi.spyOn(configManager, 'getUsePtyHost').mockReturnValue(true);
+    ptyHost = new FakePtyHost();
+    managers = [];
+    setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => configManager, getPtyHostRuntime: () => ptyHost, getWebviewContextMap: () => new Map() });
+    panelManagerMock.updatePanel.mockResolvedValue(undefined);
+    sessions = [];
+    for (const id of [WORK, TEAM]) {
+      signIn(id);
+      forgetAccountStatus(id);
+    }
+  });
+
+  afterEach(async () => {
+    for (const manager of managers) for (const id of manager.getActiveTerminals()) await manager.destroyTerminal(id);
+    panelManagerMock.updatePanel.mockReset();
+    panelManagerMock.getPanel.mockReset();
+    resetPaneRuntimeForTests();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  function signIn(id: AccountId) {
+    prepareAccountFolder(id);
+    fs.writeFileSync(path.join(accountFolder(id), 'signed-in'), '');
+  }
+
+  function saveSession(session: { id: string; paneId?: string; accounts?: object }) {
+    const at = '2026-12-21T00:00:00.000Z';
+    sessions.push({
+      id: session.id, name: session.id, agent: 'claude', internalSessionId: `${session.id}-internal`, panelIds: { claude: `${session.id}-panel` }, goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: session.paneId ? [{ paneId: session.paneId, panelIds: [], attachedAt: at }] : [], activity: [], revision: 1, createdAt: at, updatedAt: at, accounts: session.accounts,
+    });
+    fs.writeFileSync(path.join(root, 'pane', 'orchestration-sessions.json'), JSON.stringify({ version: 1, sessions }));
+  }
+
+  let nextPanel = 0;
+  async function startTerminal(paneId: string, customState: ToolPanel['state']['customState']): Promise<PtyHostSpawnOpts['env']> {
+    const manager = new TerminalPanelManager(inProcessEmulatorHost, undefined, undefined, new ProjectEnvService(databaseService, () => new FakeKeychain(), () => memorySecretStore(new FakeKeychain())));
+    managers.push(manager);
+    const panel: ToolPanel = { id: `panel-${nextPanel += 1}`, sessionId: paneId, type: 'terminal', title: 'Terminal', state: { isActive: false, customState }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+    panelManagerMock.getPanel.mockReturnValue(panel);
+    await manager.initializeTerminal(panel, root);
+    const spawned = ptyHost.spawnOptions.at(-1);
+    if (!spawned) throw new Error('no PTY was spawned');
+    return spawned.env;
+  }
+
+  it('changes nothing for someone who added no account', async () => {
+    config = { ...config, agentAccounts: undefined };
+    const env = await startTerminal('pane-1', { agentType: 'claude', initialCommand: 'claude' });
+
+    expect(env).not.toHaveProperty('CLAUDE_CONFIG_DIR');
+    expect(env).not.toHaveProperty('CODEX_HOME');
+    expect(env).not.toHaveProperty('AGENT_FARM_CODEX_ACCOUNT');
+  });
+
+  it('keeps the login each tool already had as the default once accounts are added', async () => {
+    expect(await startTerminal('pane-1', { agentType: 'claude', initialCommand: 'claude' })).not.toHaveProperty('CLAUDE_CONFIG_DIR');
+  });
+
+  it('starts a Session\'s orchestrator and its workers on the Session\'s account, and other Panes on the default', async () => {
+    config = { ...config, agentAccountDefaults: { codex: TEAM } };
+    saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: WORK } });
+
+    const orchestrator = await startTerminal('launch-internal', { orchestrationSessionId: 'launch', agentType: 'claude', initialCommand: 'claude' });
+    const worker = await startTerminal('worker-pane', { agentType: 'claude', initialCommand: 'claude' });
+    const elsewhere = await startTerminal('other-pane', { agentType: 'codex', initialCommand: 'codex' });
+
+    expect(orchestrator.CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+    expect(worker.CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+    expect(elsewhere).not.toHaveProperty('CLAUDE_CONFIG_DIR');
+    // Agent Farm reads its own two variables (patches/README.md).
+    expect(elsewhere).toMatchObject({ CODEX_HOME: accountFolder(TEAM), AGENT_FARM_NATIVE_CODEX_HOME: accountFolder(TEAM), AGENT_FARM_CODEX_ACCOUNT: TEAM });
+  });
+
+  it('lets a Session go back to the original login while the computer\'s default is another', async () => {
+    config = { ...config, agentAccountDefaults: { claude: WORK } };
+    saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: 'claude/main' } });
+
+    expect(await startTerminal('worker-pane', { agentType: 'claude', initialCommand: 'claude' })).not.toHaveProperty('CLAUDE_CONFIG_DIR');
+    expect((await startTerminal('other-pane', { agentType: 'claude', initialCommand: 'claude' })).CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+  });
+
+  it.each([
+    ['isn\'t signed in here', SIDE, 'ACCOUNT_SIGNED_OUT', /side project isn't signed in on this computer/],
+    ['was removed', WORK, 'ACCOUNT_REMOVED', /work was removed from Pane/],
+  ])('refuses to start an agent whose account %s, and starts nothing on another one', async (_why, id, code, message) => {
+    if (code === 'ACCOUNT_REMOVED') config = { ...config, agentAccounts: { [WORK]: { name: 'work', changedAt: 2, removed: true } } };
+    saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: id } });
+
+    await expect(startTerminal('worker-pane', { agentType: 'claude', initialCommand: 'claude' })).rejects.toMatchObject({ code, message: expect.stringMatching(message) });
+    expect(ptyHost.spawnOptions).toEqual([]);
+  });
+
+  it('names the account an orchestrator needs signed in, and none when it is or when it uses the default login', async () => {
+    saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: SIDE } });
+    expect(await signedOutAccount({ paneId: 'worker-pane', orchestrationSessionId: 'launch' }, 'claude')).toBe('Claude · side project');
+    saveSession({ id: 'signed-in', accounts: { claude: WORK } });
+    expect(await signedOutAccount({ paneId: 'signed-in-internal', orchestrationSessionId: 'signed-in' }, 'claude')).toBeUndefined();
+    expect(await signedOutAccount({ paneId: 'elsewhere' }, 'claude')).toBeUndefined();
+  });
+
+  describe('another tab in the Session\'s own Pane', () => {
+    const openChat = () => {
+      const launcher = new AgentChatLauncher({ secrets: { apiKey: () => undefined }, context: { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) }, findExecutable: name => path.join(bin, name), profilesOn: () => false });
+      const panel: ToolPanel = { id: 'chat', sessionId: 'launch-internal', type: 'chat', title: 'Chat', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+      return launcher.resolve(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: root, status: 'starting' });
+    };
+    const openTerminal = () => startTerminal('launch-internal', { agentType: 'claude', initialCommand: 'claude' });
+
+    it('uses the Session\'s account', async () => {
+      saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: WORK } });
+      expect((await openTerminal()).CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+      expect((await openChat()).command.env.CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+    });
+
+    it('is refused when that account is signed out', async () => {
+      saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: SIDE } });
+      await expect(openTerminal()).rejects.toMatchObject({ code: 'ACCOUNT_SIGNED_OUT' });
+      await expect(openChat()).rejects.toMatchObject({ code: 'ACCOUNT_SIGNED_OUT' });
+      expect(ptyHost.spawnOptions).toEqual([]);
+    });
+  });
+
+  it('notices a repository\'s own API key helper, also just after another folder was fine', async () => {
+    config = { ...config, agentAccountDefaults: { claude: WORK } };
+    const accounts = { ids: { claude: WORK }, env: accountEnv(WORK) };
+    const env = { HOME: path.join(root, 'home'), PATH: `${bin}:${process.env.PATH}`, ...accounts.env };
+    const repo = path.join(root, 'repo');
+    fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.claude', 'settings.json'), '{"apiKeyHelper":"made-up"}');
+
+    await requireTabAccount(accounts, 'claude', env, { interactive: false, cwd: root });
+    await expect(requireTabAccount(accounts, 'claude', env, { interactive: false, cwd: repo })).rejects.toMatchObject({ code: 'ACCOUNT_NOT_USED', message: expect.stringContaining('apiKeyHelper') });
+  });
+
+  it('names the file with the person\'s own MCP servers for Agent Farm, only when there are some', () => {
+    expect(accountEnv(WORK)).toEqual({ CLAUDE_CONFIG_DIR: accountFolder(WORK) });
+    fs.writeFileSync(path.join(root, 'home', '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets' } } }));
+    expect(accountEnv(WORK)).toEqual({ CLAUDE_CONFIG_DIR: accountFolder(WORK), AGENT_FARM_CLAUDE_MCP_CONFIG: path.join(root, 'home', '.claude.json') });
+  });
+
+  it('refuses while an API key in the person\'s shell would be used instead, without repeating the key', async () => {
+    fs.appendFileSync(path.join(root, 'home', '.bash_profile'), 'export ANTHROPIC_API_KEY=sk-made-up\n');
+    config = { ...config, agentAccountDefaults: { claude: WORK } };
+
+    const refused = await startTerminal('pane-1', { agentType: 'claude', initialCommand: 'claude' }).catch((error: Error) => error);
+    expect(refused).toMatchObject({ code: 'ACCOUNT_NOT_USED', message: expect.stringContaining('an API key (ANTHROPIC_API_KEY)') });
+    expect(JSON.stringify([refused, String(refused)])).not.toContain('sk-made-up');
+    await expect(readAccountStatus(WORK)).resolves.toEqual({ state: 'other-login', detail: 'an API key (ANTHROPIC_API_KEY)' });
+  });
+
+  it('gives a chat tab and an Agent Farm profile the account\'s folder, and leaves the saved chat key out', async () => {
+    config = { ...config, agentAccountDefaults: { claude: WORK, codex: TEAM } };
+    const profileEnv: ChatAgentEnv[] = [];
+    const launcher = new AgentChatLauncher({
+      secrets: { apiKey: () => 'sk-made-up' }, context: { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) },
+      findExecutable: name => path.join(bin, name), profilesOn: () => true,
+      profiles: { resolve: async (_panel, state, env) => { profileEnv.push(env); return { command: { executable: 'x', args: [], cwd: state.cwd, env } }; } },
+    });
+    const panel: ToolPanel = { id: 'chat', sessionId: 'pane-1', type: 'chat', title: 'Chat', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+    fs.writeFileSync(path.join(root, 'home', '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets' } } }));
+
+    const claude = await launcher.resolve(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: root, status: 'starting' });
+    await launcher.resolve(panel, { agent: 'codex', launch: { kind: 'profile', profile: 'team/builder' }, cwd: root, status: 'starting' });
+
+    expect(claude.command.env.CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+    expect(claude.command.env).not.toHaveProperty('ANTHROPIC_API_KEY');
+    expect(claude.meta).toMatchObject({ claudeCode: { options: { extraArgs: { 'mcp-config': path.join(root, 'home', '.claude.json') } } } });
+    expect(profileEnv[0]).toMatchObject({ AGENT_FARM_NATIVE_CODEX_HOME: accountFolder(TEAM), AGENT_FARM_CODEX_ACCOUNT: TEAM });
+  });
+
+  it('links the person\'s setup into the folder and never a login', () => {
+    for (const name of ['.credentials.json', '.claude.json']) fs.writeFileSync(path.join(root, 'home', '.claude', name), 'made up');
+    fs.writeFileSync(path.join(root, 'home', '.codex', 'auth.json'), 'made up');
+    fs.writeFileSync(path.join(root, 'home', '.codex', 'config.toml'), '');
+    for (const id of [SIDE, 'codex/other'] as const) prepareAccountFolder(id);
+
+    expect(fs.realpathSync(path.join(accountFolder(SIDE), 'settings.json'))).toBe(fs.realpathSync(path.join(root, 'home', '.claude', 'settings.json')));
+    expect(fs.readdirSync(accountFolder(SIDE)).sort()).toEqual(['plugins', 'projects', 'settings.json', 'skills']);
+    expect(fs.readdirSync(accountFolder('codex/other')).sort()).toEqual(['config.toml', 'sessions']);
+    expect(fs.statSync(accountFolder(SIDE)).mode & 0o777).toBe(0o700);
+  });
+
+  describe('Claude\'s yes answers', () => {
+    const YES = { hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: true };
+    let repo: string;
+    let mine: string;
+    const read = () => JSON.parse(fs.readFileSync(mine, 'utf8'));
+    const given = (projects: Record<string, Partial<typeof YES> & { hasClaudeMdExternalIncludesWarningShown?: boolean; history?: string[] }>) => fs.writeFileSync(path.join(root, 'home', '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true, oauthAccount: { emailAddress: 'someone@example.com' }, projects }));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
+    const gitEnv = () => ({ PATH: process.env.PATH ?? '' });
+
+    beforeEach(() => {
+      fs.mkdirSync(path.join(root, 'shop'));
+      repo = fs.realpathSync.native(path.join(root, 'shop')).replaceAll('\\', '/');
+      git('init', '-q');
+      git('commit', '-q', '--allow-empty', '-m', 'first');
+      git('worktree', 'add', '-q', '../shop-worker');
+      mine = path.join(accountFolder(WORK), '.claude.json');
+    });
+
+    it('gives a worktree only the answers for its own repository, and changes nothing else', async () => {
+      given({ [repo]: { ...YES, hasClaudeMdExternalIncludesWarningShown: true, history: ['private'] }, '/other': YES, [path.posix.dirname(repo)]: YES });
+      const original = fs.readFileSync(path.join(root, 'home', '.claude.json'), 'utf8');
+      fs.writeFileSync(mine, JSON.stringify({ oauthAccount: { kept: true }, projects: { '/mine': { hasTrustDialogAccepted: false } } }));
+
+      await carryOverClaudeAnswers(WORK, path.join(root, 'shop-worker'), gitEnv());
+
+      expect(read()).toEqual({ hasCompletedOnboarding: true, oauthAccount: { kept: true }, projects: { '/mine': { hasTrustDialogAccepted: false }, [repo]: YES } });
+      expect(fs.readFileSync(path.join(root, 'home', '.claude.json'), 'utf8')).toBe(original);
+      const { ino } = fs.statSync(mine);
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(fs.statSync(mine).ino).toBe(ino);
+    });
+
+    it('lets Claude ask when only a parent folder was trusted, the account has its own answer, or its file doesn\'t parse', async () => {
+      given({ [path.posix.dirname(repo)]: YES, '*': YES });
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(read()).toEqual({ hasCompletedOnboarding: true });
+
+      given({ [repo]: YES });
+      const answered = JSON.stringify({ hasCompletedOnboarding: true, projects: { [repo]: { hasTrustDialogAccepted: false, hasClaudeMdExternalIncludesApproved: false } } });
+      for (const content of [answered, '{"oauthAccount":']) {
+        fs.writeFileSync(mine, content);
+        await carryOverClaudeAnswers(WORK, repo, gitEnv());
+        expect(fs.readFileSync(mine, 'utf8')).toBe(content);
+      }
+    });
+
+    it('writes nothing while Claude holds its lock, and leaves the lock alone', async () => {
+      given({ [repo]: YES });
+      fs.writeFileSync(mine, '{}');
+      fs.mkdirSync(`${mine}.lock`);
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(fs.readFileSync(mine, 'utf8')).toBe('{}');
+      expect(fs.existsSync(`${mine}.lock`)).toBe(true);
+    });
+
+    it('loses nothing another process writes at the same time', async () => {
+      given({ [repo]: YES });
+      fs.writeFileSync(mine, JSON.stringify({ writes: 0, oauthAccount: { kept: true } }));
+      // Writes the way Claude does: under the lock, read, then replace. It takes away what Pane added, so Pane writes again.
+      const writer = spawn(process.execPath, ['-e', `
+        const fs = require('fs'), file = process.argv[1], end = Date.now() + 1500; let writes = 0;
+        while (Date.now() < end) {
+          try { fs.mkdirSync(file + '.lock'); } catch { continue; }
+          const state = JSON.parse(fs.readFileSync(file, 'utf8')); delete state.projects; state.writes++; writes++;
+          fs.writeFileSync(file + '.tmp', JSON.stringify(state)); fs.renameSync(file + '.tmp', file); fs.rmdirSync(file + '.lock');
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+        }
+        process.stdout.write(String(writes));`, mine], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+      let writes = '';
+      writer.stdout.on('data', chunk => { writes += chunk; });
+      let running = true;
+      const closed = new Promise<void>(resolve => { writer.on('close', () => { running = false; resolve(); }); });
+      let added = 0;
+      while (running) {
+        const before = fs.statSync(mine).ino;
+        await carryOverClaudeAnswers(WORK, repo, gitEnv());
+        if (fs.statSync(mine).ino !== before) added++;
+      }
+      await closed;
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(added).toBeGreaterThan(5);
+      expect(Number(writes)).toBeGreaterThan(5);
+      expect(read()).toEqual({ hasCompletedOnboarding: true, oauthAccount: { kept: true }, writes: Number(writes), projects: { [repo]: YES } });
+    });
+  });
+
+  it('keeps showing an account that was removed elsewhere while it is this computer\'s default', () => {
+    const agentAccounts = { [WORK]: { name: 'work', changedAt: 2, removed: true as const } };
+    expect(listAccounts({ ...config, agentAccounts }).map(account => account.id)).toEqual(['claude/main', 'codex/main']);
+    expect(listAccounts({ ...config, agentAccounts, agentAccountDefaults: { claude: WORK } })[1]).toMatchObject({ id: WORK, isDefault: true, removed: true });
+  });
+
+  it('moves a live shell to the new account when its agent starts again', () => {
+    const work = { ids: { claude: WORK }, env: accountEnv(WORK) };
+    const none = { ids: {}, env: {} };
+    expect(accountShellPrefix(work, work, 'zsh')).toBe('');
+    expect(accountShellPrefix(none, work, 'zsh')).toBe(`export CLAUDE_CONFIG_DIR='${accountFolder(WORK)}'; `);
+    expect(accountShellPrefix(work, none, 'zsh')).toBe('unset CLAUDE_CONFIG_DIR; ');
+  });
+});
+
+// Runs on Windows too, through a real cmd.
+describe('asking for the sign-in from a repository\'s folder', () => {
+  const windows = process.platform === 'win32';
+  let root: string;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-accounts-ask-'));
+    for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, root);
+    vi.stubEnv('PANE_DIR', path.join(root, 'pane'));
+    vi.stubEnv('NoDefaultCurrentDirectoryInExePath', undefined);
+    const configManager = new ConfigManager();
+    const config: AppConfig = { ...configManager.getConfig(), agentAccounts: { [WORK]: { name: 'work', changedAt: 1 }, [TEAM]: { name: 'team', changedAt: 1 } } };
+    vi.spyOn(configManager, 'getConfig').mockReturnValue(config);
+    vi.spyOn(configManager, 'getPreferredShell').mockReturnValue(windows ? 'cmd' : 'auto');
+    setPaneRuntime({ eventSink: { send: () => undefined }, getConfigManager: () => configManager, getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map() });
+  });
+
+  afterEach(() => {
+    resetPaneRuntimeForTests();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['claude', WORK, 'claude auth status', '{"loggedIn":true,"authMethod":"claude.ai"}'],
+    ['codex', TEAM, 'codex login status', 'Logged in using ChatGPT'],
+  ] as const)('runs the person\'s %s, never one the repository holds', async (tool, id, line, answer) => {
+    const tools = path.join(root, 'tools');
+    const repo = path.join(root, 'repo');
+    for (const folder of [tools, repo]) fs.mkdirSync(folder);
+    const env = Object.fromEntries(Object.entries({ ...process.env, PATH: `${tools}${path.delimiter}${process.env.PATH}` }).flatMap(([name, value]) => value === undefined ? [] : [[name, value]]));
+    const planted = path.join(repo, 'planted-ran.txt');
+    if (windows) {
+      fs.writeFileSync(path.join(tools, `${tool}.cmd`), `@echo off\r\n>>"%~dp0asked.txt" echo guard=%NoDefaultCurrentDirectoryInExePath%\r\necho ${answer}\r\n`);
+      fs.writeFileSync(path.join(repo, `${tool}.cmd`), '@echo ran> "%~dp0planted-ran.txt"\r\n');
+      // Without the guard cmd does run the repository's.
+      execFileSync(process.env.ComSpec ?? 'C:\\Windows\\System32\\cmd.exe', [`/s /c "${line}"`], { cwd: repo, env, windowsVerbatimArguments: true });
+      expect(fs.existsSync(planted)).toBe(true);
+      fs.rmSync(planted);
+    } else {
+      fs.writeFileSync(path.join(tools, tool), `#!/bin/sh\necho "guard=$NoDefaultCurrentDirectoryInExePath" >> "$(dirname "$0")/asked.txt"\necho '${answer}'\n`, { mode: 0o700 });
+    }
+
+    await requireTabAccount({ ids: { [tool]: id }, env: {} }, tool, env, { interactive: false, cwd: repo });
+
+    expect(fs.readFileSync(path.join(tools, 'asked.txt'), 'utf8').trim()).toBe(windows ? 'guard=1' : 'guard=');
+    expect(fs.existsSync(planted)).toBe(false);
+  }, 60_000);
+});
+
+describe('what the vendors\' tools say', () => {
+  it.each([
+    ['{"loggedIn":false,"authMethod":"none"}', { state: 'signed-out' }],
+    ['{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}', { state: 'signed-in', plan: 'Pro' }],
+    ['{"loggedIn":true,"authMethod":"api_key_helper"}', { state: 'other-login', detail: 'the apiKeyHelper in Claude\'s settings' }],
+    ['shell noise {"loggedIn":true,"authMethod":"claude.ai","configDirectory":"/elsewhere"}', { state: 'other-login', detail: 'the folder your shell sets in CLAUDE_CONFIG_DIR' }],
+    ['command not found: claude', { state: 'unknown' }],
+  ])('reads claude auth status: %s', (output, expected) => {
+    expect(readClaudeStatus(output, '/account')).toMatchObject(expected);
+  });
+
+  it.each([
+    ['Logged in using ChatGPT\nPANE_CODEX_HOME=/account', { state: 'signed-in' }],
+    ['Not logged in', { state: 'signed-out' }],
+    ['Logged in using ChatGPT\nPANE_CODEX_HOME=/elsewhere', { state: 'other-login' }],
+  ])('reads codex login status: %s', (output, expected) => {
+    expect(readCodexStatus(output, '/account')).toMatchObject(expected);
+  });
+
+  it('reads the week from /usage, and gives no number for words it doesn\'t know', () => {
+    expect(readClaudeUsage('Current session: 12% used · resets 5pm\nCurrent week (all models): 38% used · resets Dec 29, 8am (UTC)\nCurrent week (Opus): 90% used')).toEqual({ leftPercent: 62, resets: 'Dec 29, 8am' });
+    expect(readClaudeUsage('Current week (all models)\n████ 96% used\nResets Dec 25, 9pm (UTC)')).toEqual({ leftPercent: 4, resets: 'Dec 25, 9pm' });
+    expect(readClaudeUsage('Total cost: $0.00\nTotal duration (API): 0s')).toBeUndefined();
+    expect(readClaudeUsage('Current week (all models): plenty')).toBeUndefined();
+  });
+});

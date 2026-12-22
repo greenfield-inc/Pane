@@ -41,6 +41,7 @@ import type { ApprovalStore } from '../approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
 import { workerCard } from './workerContext';
+import { keepingPictures } from './choicePictures';
 import { agentConfig } from '../../../../shared/agents';
 import { todosEnabled } from '../todos/todosFeature';
 
@@ -336,8 +337,7 @@ export class NotifyService {
         // Its files are over there: the same path here is another file.
         links: machine ? card.links?.map(link => ('path' in link ? { ...link, machine } : link)) : card.links,
         context: card.context,
-        choices: card.choices,
-        questions: card.questions,
+        ...(machine ? keepingPictures({ choices: card.choices, questions: card.questions }, () => false) : { choices: card.choices, questions: card.questions }),
         compact: card.compact,
         asSent: card.asSent,
         todo: this.workerTodo(entry.panelId, entry.report?.todo, machine),

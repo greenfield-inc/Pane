@@ -14,13 +14,15 @@ vi.mock('@/theme', () => ({ monoFontFamily: 'Menlo', withAlpha: (color: string) 
 vi.mock('@/ui', () => ({ Button: 'Button', Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
 vi.mock('@/features/home/HomeNotes', () => ({ OfflineNote: 'OfflineNote' }));
-vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
+vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: 'ReplyStatusLines' }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: 'UploadReceipts' }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
   const saved = new Map<string, string>();
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
+vi.mock('./OptionPicture', () => ({ OptionPicture: 'OptionPicture' }));
+vi.mock('./ApprovalConversation', () => ({ ApprovalConversation: 'ApprovalConversation' }));
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: true, target: null, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./ReplyUploads', () => ({}));

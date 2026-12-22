@@ -22,7 +22,7 @@ export function approvalParts(item: NotifyItem): { id: ApprovalPart; title: stri
   const files = item.links?.length ?? 0;
   const activity = activityLines(item).length;
   return [
-    { id: 'questions', title: 'Questions', count: questions, counts: questions === 1 ? 'question' : 'questions' },
+    { id: 'questions', title: 'Decide', count: questions, counts: questions === 1 ? 'question' : 'questions' },
     { id: 'files', title: 'Files', count: files, counts: files === 1 ? 'file' : 'files' },
     ...(summaryItemId(item) ? [{ id: 'explainer' as const, title: 'Explainer' }] : []),
     { id: 'activity', title: 'Activity', count: activity, counts: activity === 1 ? 'entry' : 'entries' },
@@ -91,9 +91,11 @@ export function activityLines(item: NotifyItem): ActivityLine[] {
   const lines: ActivityLine[] = versions.flatMap((version, index): ActivityLine[] => {
     const { revision } = version;
     if (!revision) return index === 0 ? [{ key: 'asked', at: item.createdAt, kind: 'event', icon: 'asked', who, verb: 'Asked', text: version.context?.trim() || item.title }] : [];
-    const changed = revision.whatChanged.map(line => line.trim()).filter(Boolean);
+    // The asker's wording of a question isn't the person's: Pane keeps their own words when it has them.
+    const putAs = !revision.replied && revision.asked.trim() ? [`On your question, as the agent put it: ${revision.asked.trim()}`] : [];
+    const changed = [...putAs, ...revision.whatChanged.map(line => line.trim()).filter(Boolean)];
     return [
-      ...(revision.asked.trim() ? [{ key: `asked-${version.version}`, at: revision.at - 1, kind: 'you' as const, text: revision.asked.trim() }] : []),
+      ...(revision.replied ? [{ key: `asked-${version.version}`, at: revision.at - 1, kind: 'you' as const, text: revision.replied }] : []),
       { key: `v${version.version}`, at: revision.at, kind: 'event', icon: 'updated', who: revision.by || who, verb: 'Updated', text: changed.join('\n') },
     ];
   });

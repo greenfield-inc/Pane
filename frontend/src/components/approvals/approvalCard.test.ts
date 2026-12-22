@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { todoKey } from '../../../../shared/todoKey';
 import { canSendReply } from '../../../../shared/approvalReply';
-import { bridgedFrom, cardChip, cardTabs, dockApprovals, dockKey, dotTone, firstToOpen, latestReplied, markedQuestions, readyCount, replyLine, sessionApprovals, sessionColumnNext } from './approvalCard';
+import { bridgedFrom, cardChip, cardTabs, dockApprovals, dockKey, firstToOpen, headerTabs, latestReplied, readyCount, replyLine, sessionApprovals, sessionColumnNext } from './approvalCard';
 
 const q20: NotifyItem = {
   id: 'q20',
@@ -34,12 +34,12 @@ const v2: NotifyItem = {
 };
 
 describe('the approval card', () => {
-  it('marks NEW and REMOVED against the version before, and a reworded choice not at all (D-653)', () => {
-    const [first, second] = markedQuestions(v2);
-    expect(first.choices.map(choice => choice.mark)).toEqual([undefined, 'new', undefined]);
-    expect(second.choices[0].mark).toBeUndefined();
-    expect(second.removed).toEqual(['Gate each lower PR']);
-    expect(markedQuestions(q20).every(question => question.choices.every(choice => !choice.mark))).toBe(true);
+  it('two or more files share a Files tab with their count; one keeps its own', () => {
+    const names = (item: NotifyItem, more?: number) => headerTabs(cardTabs(item), more).map(tab => (tab.kind === 'files' ? `${tab.label} ${tab.count}` : tab.label));
+    expect(names(q20)).toEqual(['Decide', 'Explainer', 'Files 2', "doozy-overhaul's tab"]);
+    expect(names({ ...q20, links: q20.links?.slice(1) })).toEqual(['Decide', 'Explainer', 'PR #2480', "doozy-overhaul's tab"]);
+    expect(names({ ...q20, links: q20.links?.slice(1) }, 5)).toContain('Files 6');
+    expect(names({ ...q20, links: undefined })).toEqual(['Decide', 'Explainer', "doozy-overhaul's tab"]);
   });
 
   it('says how a reply was taken', () => {
@@ -53,12 +53,9 @@ describe('the approval card', () => {
     expect(replyLine({ ...q20, reply: { id: 'r', text: 'why?', at: 1, state: 'unread' } })?.text).toMatch(/No agent can read replies right now/);
   });
 
-  it('chips and pager dots follow the state', () => {
+  it('chips follow the state', () => {
     expect(cardChip(v2)).toEqual({ tone: 'info', text: 'Updated · ready again' });
     expect(cardChip({ ...q20, reply: { id: 'r', text: 'x', at: 1, state: 'question' } })).toEqual({ tone: 'warning', text: 'doozy-overhaul is getting more context' });
-    expect(dotTone(v2, false)).toBe('info');
-    expect(dotTone(v2, true)).toBe('current');
-    expect(dotTone({ ...q20, reply: { id: 'r', text: 'x', at: 1, state: 'reading' } }, false)).toBe('warning');
   });
 
   it('P6: the dock pages past what is being read until it is ready again, and leaves out the chat\'s own question (P5)', () => {

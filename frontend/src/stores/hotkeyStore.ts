@@ -62,6 +62,8 @@ export interface HotkeyDefinition {
   allowInModal?: boolean;
   /** Allow an unmodified command to run from xterm's helper textarea. */
   allowInXterm?: boolean;
+  /** Holding the key down runs this once: its automatic repeats do nothing. */
+  oncePerPress?: boolean;
 }
 
 export interface EffectiveHotkeyDefinition extends Omit<HotkeyDefinition, 'keys'> {
@@ -400,7 +402,7 @@ function runSingle(event: KeyboardEvent, pressed: string): boolean {
   const definition = candidates[0];
   if (!definition) return false;
   event.preventDefault();
-  definition.action();
+  if (!(definition.oncePerPress && event.repeat)) definition.action();
   return true;
 }
 

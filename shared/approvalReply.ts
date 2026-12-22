@@ -133,6 +133,18 @@ export function partialSendLabel(item: NotifyItem, picks: readonly string[], tex
   return answered < answer.picks.length ? `Send ${answered} of ${answer.picks.length} answers` : null;
 }
 
+/** What Send sends now, for the line under it: “Ship it”, "2 of 3 answers and your comment". Null with nothing to send. */
+export function sendingWords(item: NotifyItem, picks: readonly string[], text = ''): string | null {
+  const questions = questionsOf(item);
+  const picked = questions.flatMap((_, at) => picks[at] || []);
+  const parts: string[] = [];
+  if (questions.length === 1 && picked.length) parts.push(`“${picked[0]}”`);
+  else if (picked.length && picked.length < questions.length) parts.push(`${picked.length} of ${questions.length} answers`);
+  else if (picked.length) parts.push(picked.length === 2 ? 'both answers' : `all ${picked.length} answers`);
+  if (text.trim() && !item.optionsOnly) parts.push(questions.length ? 'your comment' : 'your answer');
+  return parts.join(' and ') || null;
+}
+
 /** Whether Send has something to send now: picks and the reply box make an answer while the question waits. */
 export function canSendReply(item: NotifyItem, picks: readonly string[], text = ''): boolean {
   return item.state === 'waiting' && pickedAnswer(item, picks, text) !== null;

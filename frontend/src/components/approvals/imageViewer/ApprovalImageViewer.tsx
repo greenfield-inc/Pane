@@ -164,7 +164,7 @@ export function ImageViewer({ list, start, loading = false, readOriginal, onClos
   };
 
   const position = list.length > 0 ? `${index + 1} / ${list.length}` : '1 / 1';
-  const caption = image ? [image.caption, image.tab].filter(Boolean).join(' · ') : '';
+  const caption = image ? [...new Set([image.caption, image.tab])].filter(Boolean).join(' · ') : '';
   return (
     <div ref={rootRef} role="dialog" aria-modal="true" aria-label="Image viewer" tabIndex={-1}
       className="absolute inset-0 z-50 flex min-h-0 flex-col bg-bg-primary outline-none" data-testid="approval-image-viewer" data-mode={mode} data-index={index} data-total={list.length}>

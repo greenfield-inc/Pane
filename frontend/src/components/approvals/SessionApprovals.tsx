@@ -60,8 +60,8 @@ export function SessionApprovalsCountButton({ sessionId, onOpenSession }: { sess
 }
 
 /** The approval column for one Session: its pager walks the Session's waiting approvals. */
-export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLabel, onClose, focused }: {
-  sessionId: string; sessionName: string; inChat?: string; closeLabel: string; onClose: () => void; focused?: boolean;
+export function SessionApprovalColumn({ sessionId, inChat, closeLabel, onClose, focused }: {
+  sessionId: string; inChat?: string; closeLabel: string; onClose: () => void; focused?: boolean;
 }) {
   const surface = `session:${sessionId}` as const;
   const open = useApprovalColumnStore((state) => state.open[surface]);
@@ -84,7 +84,6 @@ export function SessionApprovalColumn({ sessionId, sessionName, inChat, closeLab
       itemId={open.itemId}
       order={waiting.map((item) => item.id)}
       onSelect={(id) => openSessionApproval(sessionId, id)}
-      groupLabel={`${sessionName} approvals`}
       closeLabel={closeLabel}
       onClose={onClose}
       inChat={inChat}

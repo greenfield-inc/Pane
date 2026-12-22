@@ -18,7 +18,7 @@ export interface NotifyChoice {
   short?: string;
   /** Deprecated: ignored except that picking it waits for words in the reply box; omit it. */
   needsText?: boolean;
-  /** Deprecated: accepted and ignored; omit it. */
+  /** A picture of the choice: an image file on this machine, relative to this folder or in full. */
   image?: string;
   /** `--update` only: the label it had before it was reworded. */
   was?: string;
@@ -523,7 +523,7 @@ function parseChoices(value: JsonValue | undefined, field: 'choices' | 'question
   if (value.length < 1 || value.length > MAX_CHOICES) throw invalid(field, `${where} takes 1 to ${MAX_CHOICES} choices; got ${value.length}.`);
   const labels = new Set<string>();
   return value.map((item, index) => {
-    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false); "needsText" (true or false) and "image" (text) are deprecated and still accepted.`));
+    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" (true or false) and "image" (an image file's path); "needsText" (true or false) is deprecated and still accepted.`));
     if (choice.was !== undefined && !allowWas) throw invalid(field, `${where}[${index}] has "was", the old label of a reworded choice, which only --update takes.`);
     if (labels.has(choice.label)) throw invalid(field, `${where}[${index}] repeats the label "${choice.label}"; each choice needs its own label.`);
     labels.add(choice.label);

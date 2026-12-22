@@ -12,6 +12,7 @@ const CI_CHROMIUM_ARGS = ['--disable-gpu', '--disable-dev-shm-usage', '--disable
 // terminal-blur-recovery.spec.ts runs in its own lane (playwright.ci.webgl.config.ts).
 const BROWSER_SPECS = [
   'accessibility.spec.ts',
+  'accounts.spec.ts',
   'adaptive-panel-layout.spec.ts',
   'agent-status.spec.ts',
   'agent-usage.spec.ts',
@@ -66,6 +67,7 @@ const BROWSER_SPECS = [
   'mission-control.spec.ts',
   'motion-remote.spec.ts',
   'motion.spec.ts',
+  'moved-loops-dialog.spec.ts',
   'native-mobile.spec.ts',
   'notify-cards.spec.ts',
   'notify.spec.ts',

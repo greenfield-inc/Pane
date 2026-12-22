@@ -7,7 +7,7 @@ import type { SessionTrigger } from '../shared/types/sessionTrigger';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
-import type { OrchestrationPanePr, OrchestrationSessionOverview, SessionSnooze } from '../shared/types/orchestrationSession';
+import type { OrchestrationPanePr, OrchestrationSessionOverview, OrchestrationSessionSummary, SessionSnooze } from '../shared/types/orchestrationSession';
 import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
@@ -54,6 +54,7 @@ export type UiSessionFixture = {
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  accounts?: OrchestrationSessionSummary['accounts'];
   instructionMode?: SessionInstructionMode;
   internalSessionId: string;
   panelIds: Record<'claude' | 'codex' | 'cursor', string>;
@@ -210,7 +211,7 @@ export async function installSessionsFixture(
   await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
     type SessionRecord = UiSessionFixture;
     type Selector = { sessionId?: string; name?: string };
-    type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume'>> & { expectedRevision?: number };
+    type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume' | 'accounts'>> & { expectedRevision?: number };
     type Response<Value> = { success: true; data: Value };
 
     const clone = <Value>(value: Value): Value => structuredClone(value);
@@ -421,6 +422,7 @@ export async function installSessionsFixture(
           launchCommand: input.launchCommand ?? record.launchCommand,
           customResume: input.customResume !== undefined ? input.customResume : record.customResume,
           profile: input.profile ?? record.profile,
+          accounts: input.accounts ?? record.accounts,
           instructionMode: input.instructionMode ?? record.instructionMode,
           revision: record.revision + 1,
           updatedAt: new Date().toISOString(),

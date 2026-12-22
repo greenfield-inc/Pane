@@ -29,6 +29,8 @@ export interface WorkerCommandHost {
   commands: Pick<PaneCommandRegistry, 'invoke'>;
   /** The worktree that has the branch checked out, and the Pane on it. */
   branchPlace(repo: Project, branch: string): Promise<{ worktreePath: string; pane?: { id: string; name: string } } | undefined>;
+  /** Refuses a worker whose tab would be refused for its account (terminalPanelManager.ts). */
+  checkAccount(request: WorkerStartRequest, repo: Project, paneId?: string): Promise<void>;
   /** The agent a terminal tab runs. */
   agentOf(panelId: string): CliAgentType | undefined;
   composerFor(panelId: string): 'empty' | 'holds' | 'other';
@@ -150,6 +152,7 @@ export async function startWorker(host: WorkerCommandHost, repo: Project, reques
   const warnings = await refuseOthersBranch(repo, branch, run);
 
   const place = await host.branchPlace(repo, branch);
+  await host.checkAccount(request, repo, place?.pane?.id);
   const common = { waitReady: true, readyTimeoutMs: READY_TIMEOUT_MS, noFocus: true, source: 'agent' as const, callerPanelId };
   const made: Made = { sessionId: associateSession, joined: associateSession !== undefined };
   let created: Created;

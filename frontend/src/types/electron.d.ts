@@ -75,9 +75,10 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { UsageIndexStatus, UsageReport, UsageReportRequest } from '../../../shared/types/usage';
 import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, LeaderboardWindow } from '../../../shared/types/leaderboard';
-import type { LoopSchedulePreview } from '../../../shared/types/loop';
+import type { LoopSchedulePreview, MovedLoopsNotice } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import type { AccountId, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -252,6 +253,15 @@ interface ElectronAPI {
   getVersionInfo: () => Promise<IPCResponse>;
   
   // Auto-updater
+  /** The one-time dialog about loops that became Session triggers. */
+  movedLoops?: {
+    /** Null with nothing to tell, or once the person was told. */
+    get: () => Promise<IPCResponse<MovedLoopsNotice | null>>;
+    seen: () => Promise<IPCResponse>;
+    /** The person answered the Approvals card instead. */
+    onSeen: (callback: () => void) => () => void;
+  };
+
   updater: {
     getCapabilities: () => Promise<IPCResponse<UpdateCapabilities>>;
     checkAndDownload: () => Promise<IPCResponse>;
@@ -362,6 +372,17 @@ interface ElectronAPI {
     delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
     reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
     assign: (sessionIds: string[], group: string | null) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
+  };
+
+  // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.
+  accounts?: {
+    list: () => Promise<IPCResponse<AgentAccount[]>>;
+    status: (id: AccountId) => Promise<IPCResponse<AgentAccountStatus>>;
+    add: (vendor: AccountVendor, name: string) => Promise<IPCResponse<{ id: AccountId }>>;
+    rename: (id: AccountId, name: string) => Promise<IPCResponse<{ id: AccountId }>>;
+    remove: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
+    setDefault: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
+    signIn: (id: AccountId, paneId?: string) => Promise<IPCResponse<{ paneId: string; panelId: string }>>;
   };
 
   // Token usage, cost and rate-limit reporting
@@ -691,6 +712,7 @@ interface ElectronAPI {
     onSessionCreated: (callback: (session: Session) => void) => () => void;
     onSessionUpdated: (callback: (session: Session) => void) => () => void;
     onSessionGroupsChanged?: (callback: () => void) => () => void;
+    onAccountsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;

@@ -23,7 +23,8 @@ export const MAC_UPDATE_COMMAND = 'curl -fsSL https://runpane.com/install.sh | s
 
 const RESTART_SOURCES: readonly RestartToUpdateSource[] = ['toast', 'pill', 'tonight', 'runpane'];
 
-export function registerUpdaterHandlers(ipcMain: IpcMain, { app, versionChecker, sessionManager, databaseService, analyticsManager }: AppServices): void {
+export function registerUpdaterHandlers(ipcMain: IpcMain, services: AppServices): void {
+  const { app, versionChecker, sessionManager, databaseService, analyticsManager } = services;
   ipcMain.handle('updater:get-restart-state', () => {
     try {
       return { success: true, data: getRestartToUpdateState() };
@@ -64,6 +65,25 @@ export function registerUpdaterHandlers(ipcMain: IpcMain, { app, versionChecker,
     } catch (error) {
       console.error('Failed to restore after the update restart:', error);
       return { success: false, error: 'Failed to restore after the update restart' };
+    }
+  });
+
+  // The one-time dialog about loops that became Session triggers. `movedLoops` is set after these are registered.
+  ipcMain.handle('moved-loops:get', async () => {
+    try {
+      return { success: true, data: (await services.movedLoops)?.notice() ?? null };
+    } catch (error) {
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : 'Failed to read where the loops went' };
+    }
+  });
+
+  ipcMain.handle('moved-loops:close', async () => {
+    try {
+      (await services.movedLoops)?.seen();
+      return { success: true };
+    } catch (error) {
+      console.error('Failed to note that the person saw where the loops went:', error);
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : 'Failed to note that you saw where the loops went' };
     }
   });
 

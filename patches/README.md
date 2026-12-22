@@ -2,6 +2,27 @@
 
 pnpm applies these through `patchedDependencies` in `pnpm-workspace.yaml`.
 
+## @greenfieldco/agent-farm
+
+Agent Farm runs Codex in a private home it builds per profile and folder, with
+the person's `auth.json` linked in. The home didn't depend on the account, so a
+second account in the same folder failed on the first one's links, and an
+account with no login could run on the login linked before. The patch, in
+`dist/runtime.js` (`codexHome`), acts only when `AGENT_FARM_CODEX_ACCOUNT` is
+set, which Pane does for an account the person added
+(`main/src/services/agentAccounts.ts`):
+
+1. The account is part of the home's identity, so each account has its own.
+2. A start whose account has no `auth.json` is refused.
+
+Claude reads the person's own MCP servers only from `~/.claude.json`, so a
+launch that asks for them (MCP mode `inherit`) lost them on an added account. In
+`command`, `AGENT_FARM_CLAUDE_MCP_CONFIG` names that file for such a launch; a
+strict one, the default, still gets none. Nothing is copied.
+
+`main/src/services/agentFarm/accountPatch.test.ts` runs the patched
+functions. Drop the patch once a release has all three.
+
 ## @xterm/addon-search
 
 Find in a terminal searches a soft-wrapped line (a long log line, minified

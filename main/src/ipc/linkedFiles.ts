@@ -15,7 +15,7 @@ import { DOCUMENT_BYTES_LIMIT, isPdfFile, looksBinary } from '../../../shared/ut
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { LinkedDocument } from '../../../shared/types/linkedDocument';
 import { SESSION_FILE_PREVIEW_CHANNEL, type SessionFilePreview, type SessionFilePreviewOptions } from '../../../shared/types/sessionFiles';
-import { NOTIFY_PAGE_LIMIT_BYTES } from '../../../shared/types/notify';
+import { NOTIFY_PAGE_LIMIT_BYTES, type NotifyItem } from '../../../shared/types/notify';
 import { activeTodoService } from '../services/todos/todosFeature';
 
 /**
@@ -55,13 +55,15 @@ interface ReadDocDeps {
 
 /**
  * What a screen may read of a linked file: how to read it, or the answer that refuses it. An approval's link names
- * its approval: the file must be one that approval links, and only that approval's scope (its Pane's worktree,
+ * its approval: the file must be one that approval links or an option's picture, and only that approval's scope (its Pane's worktree,
  * its Session's folder) widens what the page loads. Everything else (a to-do's attachment, a caller that
  * names no approval) gets the page's own folder only.
  */
 function linkedFile(deps: ReadDocDeps, target: string, approval: string | undefined): { refused: LinkedDocument } | { allowed: Pick<ReadDocumentOptions, 'links' | 'scopes'> } {
   if (approval) {
     const item = deps.queue.keptItems().find(candidate => candidate.id === approval && (candidate.machineId ?? 'local') === 'local');
+    // An option's picture opens only by its approval's name, and only as a picture.
+    if (item && isChoicePicture(item, target)) return { allowed: { links: () => [target] } };
     const link = item?.links?.find(candidate => 'path' in candidate && candidate.path === target);
     if (link && 'path' in link && link.machine) return { refused: onAnotherMachine(target, link.machine) };
     if (!item || !link) return { refused: { kind: 'missing', path: target, message: 'This file is not linked from that approval.' } };
@@ -119,6 +121,15 @@ export function itemLinkPaths(queue: Pick<NotifyService['queue'], 'keptItems'>):
 
 const IMAGE_LIMIT_BYTES = 8 * 1024 * 1024;
 const IMAGE_TYPES = new Map([['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp'], ['svg', 'image/svg+xml']]);
+
+function imageType(file: string): string | undefined {
+  return IMAGE_TYPES.get(path.extname(file).slice(1).toLowerCase());
+}
+
+function isChoicePicture(item: Pick<NotifyItem, 'choices' | 'questions'>, file: string): boolean {
+  if (!path.isAbsolute(file) || !imageType(file)) return false;
+  return [...item.choices ?? [], ...(item.questions ?? []).flatMap(question => question.choices)].some(choice => choice.image === file);
+}
 
 /** Only a kept approval's or a to-do's linked files open here. */
 function documentIsKnown(file: string, links: (() => string[]) | undefined): boolean {
@@ -190,7 +201,7 @@ export async function readDocument(file: string, options: ReadDocumentOptions = 
     if (read.refused === 'not-file') return { kind: 'missing', path: file, message: `${file} is not a file.` };
     return gone;
   };
-  const image = IMAGE_TYPES.get(path.extname(file).slice(1).toLowerCase());
+  const image = imageType(file);
   if (image) {
     // An image (a to-do's pasted screenshot, say) comes back as a data URL, which any screen can show.
     // An SVG too: screens show it through <img>, which runs none of its scripts.

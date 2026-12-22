@@ -72,6 +72,7 @@ import { prepareLaunchChat, restoreHostNavigation, restoreLaunchChat, restoreSes
 import { useRegionNavigation } from './hooks/useRegionNavigation';
 import { KeySequenceHint } from './components/KeySequenceHint';
 import { KeymapNotice } from './components/KeymapNotice';
+import { MovedLoopsDialog } from './components/MovedLoopsDialog';
 import { RestartToUpdateToast } from './components/RestartToUpdateToast';
 import { ApprovalSentToast } from './components/approvals/ApprovalSentToast';
 import { useRestartToUpdateStore, useRestartToUpdateSync } from './stores/restartToUpdateStore';
@@ -1057,6 +1058,12 @@ function App() {
   // An engage keeps another machine's Session on screen through its switch, taking text (T-132).
   const engaging = useRemoteEngage(state => state.engaging !== undefined || state.settling === true);
 
+  // Another dialog is open, or Pane hasn't yet decided whether to show onboarding or Welcome: one-time notices wait.
+  const anotherDialogFirst = !hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
+    || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
+    || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
+    || !!currentError || !!currentPermissionRequest;
+
   return (
     <ContextMenuProvider>
       <div data-pane-part="app" className="pane-app-shell relative h-screen flex flex-col overflow-hidden bg-bg-primary">
@@ -1163,11 +1170,9 @@ function App() {
         <KeymapNotice
           onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })}
           firstRun={firstRunThisLaunch}
-          suppressed={!hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
-            || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
-            || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
-            || !!currentError || !!currentPermissionRequest}
+          suppressed={anotherDialogFirst}
         />
+        <MovedLoopsDialog suppressed={anotherDialogFirst || !connectionKnown || connectionState.mode !== 'local'} />
         <UpdateDialog
           isOpen={isUpdateDialogOpen}
           onClose={() => setIsUpdateDialogOpen(false)}

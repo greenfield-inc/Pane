@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { claudeFolderTrustKey, detectAgentBackgroundWork, detectAgentComposer, detectAgentFromScreen, readComposerFor, screenShowsQueuedMessage } from './agentScreenSignature';
 import { CLAUDE_API_ENOTFOUND_SCREEN, CLAUDE_API_SLEEP_SCREEN } from '../agentStatus/__fixtures__/claudeApiErrorScreens';
@@ -242,6 +243,31 @@ describe('claudeFolderTrustKey', () => {
   it('moves to Yes, then confirms, for the folder itself, on one row or wrapped', () => {
     expect(claudeFolderTrustKey(menu([` ${folder}`], 'No'), folder, 80)).toBe('\x1b[B');
     expect(claudeFolderTrustKey(menu(wrapped, 'Yes'), folder, 40)).toBe('\r');
+  });
+
+  describe('as Claude Code 2.1.355 words it', () => {
+    const own = '/Users/Shared/pcr/pane/sessions/__orchestration_session_00000000-0000-4000-8000-000000000001__';
+    const fixture = (name: string) => readFileSync(new URL(`../agentStatus/__fixtures__/screens/claude-trust-2.1.355-${name}.txt`, import.meta.url), 'utf8');
+
+    it('answers for the folder itself, behind a bar when wrapped and without one on a single row', () => {
+      expect(claudeFolderTrustKey(fixture('80'), own, 80)).toBe('\x1b[B');
+      expect(claudeFolderTrustKey(fixture('80-yes'), own, 80)).toBe('\r');
+      expect(claudeFolderTrustKey(fixture('40'), own, 40)).toBe('\x1b[B');
+      expect(claudeFolderTrustKey(fixture('160'), own, 160)).toBe('\x1b[B');
+      expect(detectAgentFromScreen(fixture('80'))).toBe('claude');
+    });
+
+    it('leaves a whole repository to the person, and still knows Claude by it', () => {
+      expect(claudeFolderTrustKey(fixture('80-repository'), '/Users/Shared/pcr/gitrepo', 80)).toBeUndefined();
+      expect(detectAgentFromScreen(fixture('80-repository'))).toBe('claude');
+    });
+
+    it('leaves another folder, one with spaces, and one wrapped at another width', () => {
+      const spaced = '/Users/Shared/pcr/my shop folder with spaces in its name that is long enough to wrap';
+      expect(claudeFolderTrustKey(fixture('80'), `${own}x`, 80)).toBeUndefined();
+      expect(claudeFolderTrustKey(fixture('80'), own, 100)).toBeUndefined();
+      for (const folder of [spaced, spaced.replace('name that', 'namethat')]) expect(claudeFolderTrustKey(fixture('60-spaces'), folder, 60)).toBeUndefined();
+    });
   });
 
   it('leaves any other path unanswered', () => {

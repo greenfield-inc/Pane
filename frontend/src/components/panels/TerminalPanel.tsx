@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { API } from '../../utils/api';
+import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import type { WebglAddon } from '@xterm/addon-webgl';
@@ -1963,7 +1964,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       } catch (error) {
         console.error('Failed to initialize terminal:', error);
         if (!disposed) {
-          setInitError(error instanceof Error ? error.message : 'Unknown error');
+          setInitError(ipcErrorMessage(error, 'Unknown error'));
         }
       }
     };

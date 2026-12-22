@@ -5,7 +5,8 @@ import { PanelLoadingFallback } from './PanelLoadingFallback';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { loadChatTabRoute, loadedChatTabRoute } from './chatTabRouteModule';
 import { FinishedCommandView, PausedTerminalView } from './PausedTabView';
-import { commandOf, pausedMarkOf } from '../../../../shared/types/panels';
+import { accountSignInOf, commandOf, pausedMarkOf } from '../../../../shared/types/panels';
+import { AccountSignInView } from './AccountSignInView';
 import { isNotesEnabled, useConfigStore } from '../../stores/configStore';
 import { renderLog } from '../../utils/console';
 
@@ -91,7 +92,10 @@ export const PanelContainer: React.FC<PanelContainerProps> = React.memo(({
         if (command?.finishedAt) return <FinishedCommandView panel={panel} command={command} finishedAt={command.finishedAt} />;
         // A paused tab never mounts its terminal, so nothing starts it: it shows its last screen.
         const paused = pausedMarkOf(panel);
-        return paused ? <PausedTerminalView panel={panel} mark={paused} /> : <TerminalHost panel={panel} isActive={isActive} autoFocus={autoFocus} />;
+        if (paused) return <PausedTerminalView panel={panel} mark={paused} />;
+        const terminal = <TerminalHost panel={panel} isActive={isActive} autoFocus={autoFocus} />;
+        const signIn = accountSignInOf(panel);
+        return signIn ? <AccountSignInView panel={panel} account={signIn}>{terminal}</AccountSignInView> : terminal;
       }
       case 'chat':
         return <ChatTabHost panel={panel} />;

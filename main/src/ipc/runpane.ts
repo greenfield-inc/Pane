@@ -38,7 +38,9 @@ import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { teammateSecretRefusal } from '../../../shared/types/paneSecrets';
 import { checkUnlessHung } from '../utils/hungPath';
+import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
 import { PathResolver, ProjectEnvironment, expandUserRepoPath } from '../utils/pathResolver';
+import { getShellPath } from '../utils/shellPath';
 import { commandEndReason } from '../../../shared/utils/terminalCommand';
 import { sanitizeTerminalOutput } from '../utils/terminalOutputSanitizer';
 import { escapeShellArg } from '../utils/shellEscape';
@@ -81,7 +83,9 @@ import { summaryFiles } from '../services/notify/notifyService';
 import { approvalScopes, workerReportItem } from '../services/pageAssets/scopes';
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { checkNotifyOptions } from './notify';
+import { withPicturePaths } from '../services/notify/choicePictures';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
+import { agentAccountVendor, refuseUnreachableAccount, requireTabAccount, tabAccounts } from '../services/agentAccounts';
 import { isCliAgentType, resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
 import { assertDirectOpenCodeLaunchCommand } from '../services/agents/opencodeLaunch';
 import { takesSessionFlag } from '../services/agents/chosenSessionLaunch';
@@ -997,6 +1001,12 @@ export function registerRunpaneHandlers(
     branchPlace: async (repo, branch) => {
       const context = sessionManager.getProjectContextByProjectId(repo.id);
       return context ? branchPlace(services, repo, branch, context.pathResolver, context.commandRunner) : undefined;
+    },
+    checkAccount: async ({ tool, command, associateSession }, repo, paneId = '') => {
+      const accounts = tabAccounts({ paneId, orchestrationSessionId: associateSession });
+      const vendor = agentAccountVendor(('agent' in tool ? tool.agent : tool.agentType) ?? resolveAgentTypeFromCommand(command));
+      if (new PathResolver(repo).environment === 'wsl') return refuseUnreachableAccount(accounts, vendor, 'WSL');
+      await requireTabAccount(accounts, vendor, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accounts.env }, { interactive: true, cwd: repo.path });
     },
     agentOf: panelId => terminalPanelManager.getTerminalSnapshot(panelId)?.agentType,
     composerFor: panelId => composerFor(panelId, undefined),
@@ -2436,8 +2446,8 @@ export function registerRunpaneHandlers(
       const parsed = parseReportRequest(request);
       // To-dos is removed: a --todo is dropped here, so the report lands and is stored without it.
       const todoService = activeTodoService(services);
-      const normalized = todoService ? parsed : { ...parsed, todo: undefined };
-      const panel = resolveAgentPanel(normalized.panelId);
+      const panel = resolveAgentPanel(parsed.panelId);
+      const normalized = withPicturePaths(todoService ? parsed : { ...parsed, todo: undefined }, services.sessionManager.getSession(panel.sessionId)?.worktreePath);
       // To-dos (D-408): a --todo that names no open to-do is refused before anything is recorded, when this
       // machine can tell the to-do is its own. T-51 (D-4): a Pane in no Session here may be a member of a
       // Session on another machine, which reads the number as its own to-do; this machine then records nothing.
@@ -4766,8 +4776,8 @@ function detectPanelBlocker(
       suggestedCommand: `runpane panels input --panel ${panelId} --keys ${daemonChoice[1]},enter --yes --json`,
     };
   }
-  const trustChoice = text.match(/^\s*([›❯>])?\s*(?:(\d+)\.\s*)?(?:Trust and continue|Yes, I trust this folder)\s*$/im);
-  if (trustChoice && /(?:trust this folder|folder access|quick safety check)/i.test(text)) {
+  const trustChoice = text.match(/^\s*([›❯>])?\s*(?:(\d+)\.\s*)?(?:Trust and continue|Yes, I trust this (?:folder|repository))\s*$/im);
+  if (trustChoice && /(?:trust this (?:folder|repository)|folder access|quick safety check)/i.test(text)) {
     // Claude's unnumbered menu defaults to No. Never suggest Enter on that option.
     const keys = trustChoice[2] ? `${trustChoice[2]},enter`
       : trustChoice[1] ? 'enter'

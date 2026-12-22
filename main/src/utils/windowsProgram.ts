@@ -434,7 +434,7 @@ export function batchFileCouldStartFrom(batchFile: string, cwd: string, pathExt?
 }
 
 /** The variable that makes `cmd` (and nothing else) skip the working folder when it looks for a program. */
-const LOOKUP_GUARD = { NoDefaultCurrentDirectoryInExePath: '1' };
+export const LOOKUP_GUARD = { NoDefaultCurrentDirectoryInExePath: '1' };
 
 /**
  * Extra environment for a batch file Pane starts in `cwd` by full path: the guard when the

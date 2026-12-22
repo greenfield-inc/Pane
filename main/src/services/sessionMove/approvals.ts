@@ -2,6 +2,7 @@ import { fileURLToPath } from 'url';
 import type { NotifyItem, NotifyLink } from '../../../../shared/types/notify';
 import { hasFileProtocol } from '../../../../shared/utils/browserUrl';
 import { PaneError } from '../../../../shared/paneError';
+import { keepingPictures } from '../notify/choicePictures';
 import type { MovedApproval } from '../notify/notifyService';
 import { relativeInside } from './filePreviews';
 
@@ -56,7 +57,7 @@ export function bindMovedApprovals(approvals: readonly MovedApproval[], scope: A
     if (report && (report.sessionId !== scope.sessionId || report.panelId !== panelId || report.paneId !== paneId)) {
       throw new PaneError('ERR_MOVE_APPROVAL_ASKER', `Approval “${item.title}” came with another Session's or tab's question.`, 'Nothing was set up here. Answer it on the other machine, then move again.');
     }
-    const bound: NotifyItem = { ...item, state: 'waiting', source: { ...item.source, paneId } };
+    const bound: NotifyItem = { ...keepingPictures(item, file => inRoots(scope, file)), state: 'waiting', source: { ...item.source, paneId } };
     for (const field of SOURCE_ONLY_FIELDS) delete bound[field];
     bound.source.session = { ...item.source.session, id: scope.sessionId, name: scope.sessionName, paneId: scope.ownerPaneId };
     bound.connected = { kind: 'session', id: scope.sessionId, name: scope.sessionName, paneId: scope.ownerPaneId };

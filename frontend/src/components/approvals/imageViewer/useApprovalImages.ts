@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { NotifyItem } from '../../../../../shared/types/notify';
+import { questionsOf } from '../../../../../shared/approvalReply';
 import { isLightTheme, useTheme } from '../../../contexts/ThemeContext';
 import { readSummaryPage } from '../summaryPage';
 import { machineFileLinks, readMachineDoc } from '../machineDoc';
@@ -12,9 +13,16 @@ export function linkTabKey(path: string): string {
   return `link:${path}`;
 }
 
-/** The approval's tabs that can hold images, in tab order: the Explainer, then each linked file. */
+/** An option's picture, on the Decide tab. */
+export function choiceTabKey(path: string): string {
+  return `choice:${path}`;
+}
+
+/** Where an approval can hold images, in tab order: its options' pictures, the Explainer, then each linked file. */
 function imageTabs(item: NotifyItem): Array<{ tabKey: string; label: string; path?: string }> {
+  const pictures = new Map(questionsOf(item).flatMap((question) => question.choices).flatMap((choice) => (choice.image ? [[choice.image, choice.label] as const] : [])));
   return [
+    ...[...pictures].map(([path, label]) => ({ tabKey: choiceTabKey(path), label, path })),
     { tabKey: SUMMARY_TAB_KEY, label: 'Explainer' },
     ...machineFileLinks(item).map((link) => ({ tabKey: linkTabKey(link.path), label: link.label, path: link.path })),
   ];

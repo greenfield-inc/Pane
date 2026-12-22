@@ -1,0 +1,132 @@
+import { boundary, type BoundarySchema } from '../validation/boundaryDecoder';
+
+/**
+ * The person's Claude and ChatGPT accounts (docs/ACCOUNTS.md). Each account is a folder the vendor's
+ * own tool signs in to; Pane keeps only its name, and never reads a login or token.
+ */
+export const ACCOUNT_VENDORS = ['claude', 'codex'] as const;
+export type AccountVendor = typeof ACCOUNT_VENDORS[number];
+
+export const ACCOUNT_VENDOR_INFO = {
+  claude: { label: 'Claude', tool: 'Claude Code', signIn: 'claude auth login' },
+  codex: { label: 'ChatGPT', tool: 'Codex', signIn: 'codex login' },
+} as const satisfies Record<AccountVendor, { label: string; tool: string; signIn: string }>;
+
+/** `<vendor>/<slug>`: which account, and its folder under `<Pane's folder>/accounts`. */
+export type AccountId = `${AccountVendor}/${string}`;
+
+const ACCOUNT_ID = /^(claude|codex)\/([a-z0-9][a-z0-9-]{0,47})$/;
+
+/** The slug becomes a folder name, and ids also arrive from other computers, so nothing else is an id. */
+export function isAccountId(value: string): value is AccountId {
+  return ACCOUNT_ID.test(value);
+}
+
+export function accountVendor(id: AccountId): AccountVendor {
+  return id.startsWith('claude/') ? 'claude' : 'codex';
+}
+
+/** The login the vendor's tool had before Pane had accounts (~/.claude, ~/.codex). It never syncs. */
+export function originalAccount(vendor: AccountVendor): AccountId {
+  return `${vendor}/main`;
+}
+
+export function isOriginalAccount(id: AccountId): boolean {
+  return id === originalAccount(accountVendor(id));
+}
+
+/** "Claude · work". */
+export function accountTitle(vendor: AccountVendor, name: string): string {
+  return `${ACCOUNT_VENDOR_INFO[vendor].label} · ${name}`;
+}
+
+/** An added account as it syncs: its name only. `removed` stays as a mark, so another computer can't bring it back. */
+export interface AccountName {
+  name: string;
+  changedAt: number;
+  removed?: true;
+}
+
+/** Added accounts by AccountId. */
+export interface AccountNames {
+  [id: string]: AccountName;
+}
+
+/** Which account a vendor's agents use: a Session's choices, or a computer's defaults. */
+export type AccountChoices = Partial<Record<AccountVendor, AccountId>>;
+
+/** The later change wins; equal times settle the same way whatever order hosts are read in. */
+function isNewer(candidate: AccountName, current: AccountName | undefined): boolean {
+  if (!current || candidate.changedAt !== current.changedAt) return candidate.changedAt > (current?.changedAt ?? -1);
+  return JSON.stringify([candidate.removed === true, candidate.name]) > JSON.stringify([current.removed === true, current.name]);
+}
+
+/** `current` with each account of `incoming` that is newer. */
+export function mergeAccountNames(current: AccountNames, incoming: AccountNames): AccountNames {
+  const merged = { ...current };
+  for (const [id, entry] of Object.entries(incoming)) if (isNewer(entry, merged[id])) merged[id] = entry;
+  return merged;
+}
+
+export interface AccountNamesHost {
+  read(): Promise<AccountNames>;
+  apply(names: AccountNames): Promise<void>;
+}
+
+/** Gives every reachable host the newest names. A host too old for the commands is skipped. */
+export async function syncAccountNames(hosts: readonly AccountNamesHost[]): Promise<void> {
+  const reads = await Promise.all(hosts.map(host => host.read().then(names => ({ host, names }), () => null)));
+  const reached = reads.filter(read => read !== null);
+  const newest = reached.reduce<AccountNames>((merged, read) => mergeAccountNames(merged, read.names), {});
+  const behind = reached.filter(read => Object.entries(newest).some(([id, entry]) => isNewer(entry, read.names[id])));
+  await Promise.all(behind.map(read => read.host.apply(newest).catch(() => undefined)));
+}
+
+/** One account as this computer sees it. */
+export interface AgentAccount {
+  id: AccountId;
+  vendor: AccountVendor;
+  name: string;
+  isDefault: boolean;
+  /** Its folder on this computer, with the home folder as `~`. */
+  folder: string;
+  /** Removed on another computer while it is this computer's default. */
+  removed?: true;
+}
+
+/** What the vendor's own tool says about an account on this computer. */
+export interface AgentAccountStatus {
+  state: 'signed-in' | 'signed-out' | 'other-login' | 'unknown';
+  /** With `other-login`: what the tool uses instead of the account, such as "an API key (ANTHROPIC_API_KEY)". With `unknown`: why. */
+  detail?: string;
+  plan?: string;
+  /** This week's usage; absent when the tool doesn't report one Pane can read. */
+  week?: { leftPercent: number; resets?: string };
+}
+
+/** `accounts:changed`: read the accounts again. Carries nothing. */
+export const ACCOUNTS_CHANGED_EVENT = 'accounts:changed';
+
+/** An account's name as the person typed it, or why it can't be used. */
+export function accountNameProblem(name: string, taken: readonly string[]): string | null {
+  const typed = name.trim();
+  if (!typed) return 'Type a name.';
+  if (typed.length > 40) return 'Use 40 characters or fewer.';
+  // oxlint-disable-next-line no-control-regex -- a control character would break the tab titles the name shows in.
+  if (/[\u0000-\u001f\u007f]/.test(typed)) return 'Use letters, numbers, spaces and punctuation only.';
+  if (taken.some(other => other.toLocaleLowerCase() === typed.toLocaleLowerCase())) return `You already have an account named ${typed}.`;
+  return null;
+}
+
+export const accountIdSchema: BoundarySchema<AccountId> = {
+  decode(cursor) {
+    const id = boundary.string.decode(cursor);
+    return isAccountId(id) ? id : cursor.fail('expected an account id');
+  },
+};
+
+/** Choices each naming an account of their own vendor. */
+export const accountChoicesSchema: BoundarySchema<AccountChoices> = boundary.object({
+  claude: boundary.optional(boundary.refine(accountIdSchema, id => accountVendor(id) === 'claude', 'expected a Claude account')),
+  codex: boundary.optional(boundary.refine(accountIdSchema, id => accountVendor(id) === 'codex', 'expected a ChatGPT account')),
+});
