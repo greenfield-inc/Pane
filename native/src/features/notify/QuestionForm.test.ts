@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { notifyAnswerCommand, type NotifyItem } from '@shared/types/notify';
 
-import { accepted, QuestionForm, ReplyStatusLines, RevisionLines } from './QuestionForm';
+import { accepted, QuestionForm, ReplyStatusLines } from './QuestionForm';
 import { setBoxText } from './replyDrafts';
 
 // Rendered without a native renderer: hooks hold their first value, and each
@@ -83,12 +83,11 @@ function elements(node: ReactNode | unknown, found: ReactElement<Props>[] = []):
   return found;
 }
 
-/** A question's controls with its update and reply lines, as the approval's page and Autopilot's card put them together. */
+/** A question's controls with its reply lines, as the approval's page and Autopilot's card put them together. */
 function drawn(id: string): ReactElement<Props>[] {
   const item = items.find(candidate => candidate.id === id);
   if (!item) throw new Error(`No question ${id}`);
   return elements([
-    createElement(RevisionLines, { item }),
     createElement(ReplyStatusLines, { item }),
     createElement(QuestionForm, {
       item,
@@ -135,18 +134,10 @@ describe('picks and replies (P7)', () => {
   const byId = (tree: ReactElement<Props>[], testID: string) => tree.filter(element => element.props.testID === testID);
   const text = (element: ReactElement<Props> | undefined) => element?.props.children;
 
-  it('shows a revised approval’s What changed and "Updated · ready again", and no Reworded mark (D-653)', () => {
+  it('says a revised approval is "Updated · ready again", with no Reworded mark (D-653)', () => {
     const tree = drawn('q-trains');
     expect(text(byId(tree, 'notify-reply-state')[0])).toBe('Updated · ready again');
-    expect(text(byId(tree, 'notify-revision-asked')[0])).toBe('You asked: “Can it be undone?”');
-    expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Added an undo step']);
     expect(tree.some(element => String(element.props.children).startsWith('Reworded'))).toBe(false);
-  });
-
-  it('shows an update that answers no question without "You asked"', () => {
-    const tree = drawn('q-loop');
-    expect(byId(tree, 'notify-revision-asked')).toEqual([]);
-    expect(byId(tree, 'notify-revision-line').map(text)).toEqual(['• Two more deals']);
   });
 
   it('picks a tapped option without sending it, sends it with Send, and forgets it once the computer took it', async () => {

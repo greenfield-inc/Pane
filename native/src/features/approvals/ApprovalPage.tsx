@@ -215,7 +215,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
 
 /**
  * Whose it is and when, what it needs, and why. The first line opens the Session or Pane it belongs to.
- * What it needs takes one line, so the part below gets the room; a tap shows it and the why whole.
+ * A very long one is cut, so the part below keeps its room; a tap shows it and the why whole.
  * The Explainer's page carries its own title.
  */
 function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine: string; now: number; part: Part }) {
@@ -240,7 +240,7 @@ function ApprovalHead({ item, machine, now, part }: { item: NotifyItem; machine:
       </Pressable>
       {part === 'explainer' ? null : (
         <Pressable testID="approval-title" accessibilityRole="button" accessibilityLabel={item.title} accessibilityState={{ expanded: whole }} onPress={() => setWhole(!whole)}>
-          <Text testID="notify-title" variant="headline" accessibilityRole="header" numberOfLines={whole ? undefined : 1} style={styles.title}>{item.title}</Text>
+          <Text testID="notify-title" variant="headline" accessibilityRole="header" numberOfLines={whole ? undefined : 3} style={styles.title}>{item.title}</Text>
         </Pressable>
       )}
       {item.context && part === 'questions' ? (

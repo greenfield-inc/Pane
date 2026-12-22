@@ -705,7 +705,6 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
             order={order}
             onSelect={(id) => selectApproval(id)}
             onDone={(done) => { advanceFrom(selected.id, done, order); }}
-            groupLabel={tab === 'waiting' ? 'Approvals' : 'Done today'}
             // Dismiss answers nothing: the item stays in the list (and leaves the floating strip).
             closeLabel="Dismiss"
             onClose={() => {

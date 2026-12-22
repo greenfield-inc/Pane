@@ -125,9 +125,13 @@ test.describe('the approval column (D-381)', () => {
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] }, version: 1 }]);
   });
 
-  test('the hint is one line: 1–9 picks · ⌘↩ sends (D-653)', async ({ page }) => {
-    await expect(page.getByTestId('approval-reply-hint')).toHaveText(/^1–9 picks · (⌘↩|Ctrl\+Enter|.+) sends$/);
-    await expect(page.getByTestId('approval-reply-hint')).not.toContainText('J');
+  test('the hint is one line: 1–9 picks, then what ⌘↩ sends (D-653)', async ({ page }) => {
+    const hint = page.getByTestId('approval-reply-hint');
+    await expect(hint).toHaveText('1–9 picks');
+    await option(page, 0, 'Both').click();
+    await expect(hint).toHaveText(/ sends 1 of 2 answers$/);
+    await page.getByTestId('approval-reply-box').fill('Fine by me');
+    await expect(hint).toHaveText(/ sends 1 of 2 answers and your comment$/);
   });
 
   test('a new version clears the picks and keeps the words; ⌘↩ sends them on v2 (D-653)', async ({ page }) => {

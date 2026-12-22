@@ -40,6 +40,7 @@ import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
 import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { withPicturePaths } from '../services/notify/choicePictures';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
@@ -206,7 +207,7 @@ const replySchema = boundary.object({
   status: boundary.optional(boundary.string),
   fixed: boundary.optional(boundary.enumeration('answer', 'question')),
 });
-const revisionSchema = boundary.object({ asked: boundary.string, whatChanged: boundary.array(boundary.string), by: boundary.string, at: boundary.number });
+const revisionSchema = boundary.object({ asked: boundary.string, replied: boundary.optional(boundary.string), whatChanged: boundary.array(boundary.string), by: boundary.string, at: boundary.number });
 const healthCardRowSchema = boundary.object({
   label: boundary.string, detail: boundary.string, bytes: boundary.number,
   note: boundary.optional(boundary.string), skipped: boundary.optional(boundary.boolean), command: boundary.optional(boundary.string),
@@ -1073,7 +1074,7 @@ function parseNotifyRequest(value: PaneCommandValue): NotifyRequest {
     throw invalid(error instanceof Error ? error.message : String(error));
   }
   const { links, ...rest } = decoded;
-  const request: NotifyRequest = rest;
+  const request: NotifyRequest = withPicturePaths(rest, rest.caller.cwd);
   if (request.resume) return request;
   if (request.close !== undefined) {
     if (!request.close.trim()) throw invalid('close needs the approval\'s id or Q-n.');
@@ -1172,10 +1173,10 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
   if (!newCard) return;
   if (buttons && card.questions) {
     request.ui = 'options';
-    request.questions = card.questions;
+    request.questions = withPicturePaths({ questions: card.questions }, request.caller.cwd).questions;
   } else if (buttons && card.choices) {
     request.ui = 'options';
-    request.choices = card.choices;
+    request.choices = withPicturePaths({ choices: card.choices }, request.caller.cwd).choices;
   }
   if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (card.links) {

@@ -14,7 +14,7 @@ side of it, and keeps its name in the CLI, the MCP server and the code.
 
 | `ui` | Card | Result |
 | --- | --- | --- |
-| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?}`; `image` is deprecated and ignored; `needsText` is deprecated: accepted, and such a choice is picked and sent like any other; omit it), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
+| `options` | The question and 1 to 9 `choices` (`{label, detail?, recommended?, image?}`; `image` is a picture of the option, [below](#pages-and-pictures); `needsText` is deprecated: accepted, and such a choice is picked and sent like any other; omit it), or 2 to 4 `questions` (`{title, choices}`, one pick each) instead. Approvals inside Pane shows four, then **More**. | `{answer, note?}` (`answers[]` too for several questions: one per question, a pick or the person's own words), or `{reply, picks?, id, next}` when the person typed something ([Replies](#replies-and-new-versions)) |
 | `approve` | Deny and Approve, plus a disclosure with the preformatted `detail`. `detailLabel` names the disclosure (up to 40 characters; default **Show details**). The phone app has no disclosure: it shows `detail` open, in full. | `{approved, note?}`. A lease card (an approve card with a lease section, posted by `runpane secrets lease`) returns `{status: "leased", project, names, leaseId, expiresAt, machines}` or `{status: "declined"}` instead. |
 | `ask` | A text field, with optional `suggestions` as chips above it. | `{answer}` |
 | `secret` | A masked field with **Save securely** and **Decline**. Created only by `runpane secrets request` (MCP `secrets_request`), never with `notify --ui`. The host saves the value as a [Pane secret](PANE_SECRETS.md) and drops it; it never reaches the agent, history or other screens. No Undo. | `{status: "saved", project, name}` or `{status: "declined"}` |
@@ -412,21 +412,22 @@ asker stopped waiting").
   on you** and **With the agent**, each row naming who reads the reply. Inside Pane there is no
   Notify row in the sidebar.
 - **The approval column**: one tabbed column for an approval, the same on
-  every surface. Its header pages through what's waiting (‹ n of N ›, dots, ←
-  and → while it has focus) and ✕ closes it. On the Approvals screen ✕ is
+  every surface. Its one header row pages through what's waiting (‹ n of N ›, ←
+  and → while it has focus), holds the tabs, and ✕ closes it. On the Approvals screen ✕ is
   **Dismiss**: the column closes without answering, the item stays in the list
   and no other item opens until you pick a
   row; keyboard focus goes to that row. Its tabs are **Decide** (the
   subtitle, each question with its why and options, recommended ones
-  marked but none selected until you pick, the references and one reply box that grows up to half the
+  marked but none selected until you pick, what was said and changed since it was asked, and one reply box that grows up to half the
   column; see [Picking, typing and sending](#picking-typing-and-sending)), **Explainer** (one HTML page: the asker's own, an `.html` passed as a
   worker's `--summary-file` or `summary` in `needs_you`, else one Pane writes
   from the card and the worker's status file; it renders walled off with no
   network, the same on the Mac and from another machine, and with scripts off
   in the web app and on the phone; see [Pages and pictures](#pages-and-pictures)),
-  each linked file (in the document viewer), URL (in the
-  in-app browser) or other approval (in place, with Back), and the chat where
-  it was asked, left out when you're already in it. In a **Session**, the
+  the linked files (in the document viewer), URLs (in the
+  in-app browser) and other approvals (in place, with Back), and the chat where
+  it was asked, left out when you're already in it. Two or more links share a **Files** tab with their
+  count, which lists them in a row over the open one. In a **Session**, the
   column lays over the Session's right split view without resizing it, and ✕
   ("Back to <tab>") shows the split again as it was; with no split open it
   opens a split of its own, and ✕ ("Close split") collapses it. A new
@@ -441,7 +442,7 @@ asker stopped waiting").
   question is one Tab stop: ↑ ↓ move and pick, 1–9, Space or ↩ pick in the
   focused question (never clearing a pick), Tab goes to the next question and
   then the reply box, and ⌘↩ sends from anywhere in the approval. That is the
-  whole hint: "1–9 picks · ⌘↩ sends" (D-653). Nothing is picked for the
+  whole hint: "1–9 picks", then what ⌘↩ sends once there is something to send (D-653). Nothing is picked for the
   person, recommended or not. ⌥⌘A (Ctrl+K Ctrl+A on Windows and Linux)
   opens it from the chat and goes back again; ⇧⌘A opens or closes Approvals
   while Pane is in front. ⌘F finds text in Decide, the Explainer and each
@@ -526,6 +527,14 @@ waiting through a snooze or reminder.
 
 ### Pages and pictures
 
+An option can carry a picture: `image`, an image file on the asking machine, in
+full or relative to the folder it was asked in. It shows with the option and
+opens full screen, on the desktop in the image viewer below. Only its own
+approval can read it, and only as a PNG, JPEG, GIF, WebP or SVG of at most 8 MiB
+(`main/src/ipc/linkedFiles.ts`; the phone draws no SVG). When it can't be read,
+or the phone or computer runs a Pane from before pictures, the option shows as it
+does without one. A worker's card on another machine leaves its pictures out.
+
 An approval's HTML pages (its Explainer and each linked `.html`) are pages the
 asker wrote, so Pane runs them like a browser tab with walls (D-680). In the
 desktop app each page is served from memory at its own `pane-page://` address
@@ -559,7 +568,7 @@ over each picture (`native/src/features/pages/pagePictures.ts`).
 A click on a plain picture in a page (not inside a link, button or control,
 at least 48 px), or on a linked image file, opens Pane's **image viewer** over
 the approval's own split (over the expanded page when one is expanded). It walks every picture in the approval, the
-Explainer's first, then each linked page and image file in tab order: ← →
+options' own first, then the Explainer's, then each linked page and image file in tab order: ← →
 (and the on-screen arrows) step and wrap, Home and End jump, F or Space
 switch between Fit and Full size (a long screenshot opens at Full size), and
 Esc or ✕ close it and give focus back. Each picture is captioned with its
@@ -688,8 +697,8 @@ about two Sessions, that the caller reads is
 refused with `ERR_NOTIFY_AMBIGUOUS` and both ids, unless only one of their
 replies came to the caller; run it again with the id. It needs `--what-changed` (one line per
 change), and `--asked` (the person's question) when it answers a question they
-typed; an update of your own, such as a trigger's next run refreshing its card,
-leaves `--asked` out and shows no "You asked". A reply the caller never read
+typed (Pane keeps their own words beside it and shows those); an update of your own, such as a trigger's next run refreshing its card,
+leaves `--asked` out. A reply the caller never read
 (one the person typed after the run that asked had exited, so it waited unread,
 or one another reader took) isn't lost that way: Pane saves its words as the
 new version's `--asked` and adds a warning to the result quoting them. The
@@ -725,7 +734,7 @@ before versions were sent.
 | Waiting, no reply | Waiting |
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator") |
 | Reply delivered | "Taken as your answer" |
-| Updated | "Updated · ready again": your question quoted ("You asked", when the update answers one), What changed and by whom, choices marked NEW or REMOVED, and a collapsed **Earlier version**. A new version clears what was picked and keeps what was typed (D-653) |
+| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When Pane has no words of yours, the asker's `--asked` shows as the asker's, never as a quote. Earlier updates are behind "Show N earlier updates" (the phone's Activity). Only the list row says "Updated · ready again". A new version clears what was picked and keeps what was typed (D-653) |
 | No reader | "No agent can read replies right now. You can still pick an option." |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |

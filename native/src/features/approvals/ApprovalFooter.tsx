@@ -21,12 +21,14 @@ export function ApprovalFooter({ children }: { children: ReactNode }) {
  * The main button: filled once it can act, quiet while there is still something to do. It always
  * takes the bar's right half, in thumb reach, so every state sits in the same box.
  */
-export function FooterButton({ title, detail, label, quiet = false, disabled = false, busy = false, onPress, testID }: {
+export function FooterButton({ title, detail, under, label, quiet = false, disabled = false, busy = false, onPress, testID }: {
   title: string;
   /** What a screen reader says, when the title alone is too short to. */
   label?: string;
   /** Beside the title, lighter. */
   detail?: string;
+  /** A line under the button, which keeps its place while it is empty. */
+  under?: string;
   quiet?: boolean;
   disabled?: boolean;
   busy?: boolean;
@@ -40,7 +42,7 @@ export function FooterButton({ title, detail, label, quiet = false, disabled = f
   return (
     <View style={styles.half}>
       <Focusable enabled={!inactive} onActivate={onPress}>
-        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? [title, detail].filter(Boolean).join(', ')} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
+        <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label ?? [title, detail, under].filter(Boolean).join(', ')} accessibilityState={{ disabled: inactive, busy }} disabled={inactive} {...press}
           style={({ pressed }) => [styles.button, { backgroundColor: quiet ? colors.skeleton : colors.accent, opacity: pressedOpacity(pressed) }]}>
           {/* The label keeps its place while the answer is on its way. */}
           <View style={[styles.label, busy && styles.hidden]}>
@@ -51,6 +53,7 @@ export function FooterButton({ title, detail, label, quiet = false, disabled = f
           {busy ? <ActivityIndicator style={StyleSheet.absoluteFill} color={quiet ? colors.textMuted : colors.onAccent} /> : null}
         </Pressable>
       </Focusable>
+      {under === undefined ? null : <Text testID={`${testID}-line`} variant="footnote" tone="muted" maxScale={1.6} numberOfLines={1} style={styles.under}>{under || ' '}</Text>}
     </View>
   );
 }
@@ -82,11 +85,12 @@ export function OnwardFooter({ walk, onStep, onLeave, leaveTitle, close }: { wal
 
 const styles = StyleSheet.create({
   half: { width: '50%', marginLeft: 'auto' },
-  footer: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth },
+  footer: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth },
   button: { minHeight: 50, borderRadius: 25, paddingHorizontal: 16, paddingVertical: 8, alignItems: 'center', justifyContent: 'center' },
   label: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'center', columnGap: 6 },
   title: { flexShrink: 1, textAlign: 'center' },
   detail: { opacity: 0.8, flexShrink: 1 },
+  under: { textAlign: 'center', marginTop: 5 },
   hidden: { opacity: 0 },
   square: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
 });

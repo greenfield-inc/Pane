@@ -68,8 +68,10 @@ describe('activityLines', () => {
       version: 2,
       context: 'New context',
       versions: [{ version: 1, title: 'Ship it?', context: 'First context', at: 1_000 }],
-      revision: { asked: 'Is staging up?', whatChanged: ['Staging is up', ''], by: 'worker', at: 5_000 },
-    }))).toEqual(['worker Asked: First context', 'you: Is staging up?', 'worker Updated: Staging is up']);
+      revision: { asked: 'Is staging up?', replied: 'staging up?', whatChanged: ['Staging is up', ''], by: 'worker', at: 5_000 },
+    }))).toEqual(['worker Asked: First context', 'you: staging up?', 'worker Updated: Staging is up']);
+    // Pane has no words of the person's: the asker's wording isn't theirs.
+    expect(said(item({ version: 2, revision: { asked: 'Is staging up?', whatChanged: ['Staging is up'], by: 'worker', at: 5_000 } }))).toEqual(['worker Updated: On your question, as the agent put it: Is staging up?\nStaging is up']);
   });
 
   it('shows a reply still being read, then who answered', () => {
