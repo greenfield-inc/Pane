@@ -138,17 +138,22 @@ async function runMessage(host: LoopMoveHost, sessionId: string, loop: LoopRow):
   const promptFile = `${files}.prompt`;
   if (loop.initial_input) await host.writeSessionFile(sessionId, promptFile, loop.initial_input);
   const prompt = loop.initial_input ? ` --prompt-file ${shellQuote(promptFile)}` : '';
-  const name = `${loop.worktree_template ?? `loop-${slug(loop.name)}`}-<YYYYMMDD-HHMM>`;
-  const create = `runpane panes create --repo ${shellQuote(project.name)} --name ${shellQuote(name)}`;
+  const base = loop.worktree_template ?? `loop-${slug(loop.name)}`;
+  // A name two repos share is refused as --repo, so those are named by their path.
+  // SAFETY: COUNT(*) returns one row with its count.
+  const { count } = host.db.prepare('SELECT COUNT(*) AS count FROM projects WHERE name = ? COLLATE NOCASE').get(project.name) as { count: number };
+  const create = `runpane panes create --repo ${shellQuote(count > 1 ? project.path : project.name)} --name ${shellQuote(`${base}-<YYYYMMDD-HHMM>`)}`;
+  // Loops archived their runs' Panes past the last 10; nothing else does, so the agent does.
+  const tidy = ` Then archive this loop's own older Panes, the ones named ${base}-<date and time> (runpane panes list), keeping the 10 newest: only those whose run has finished, each with runpane panes archive --pane <id> --yes, never --force.`;
   const start = `Start this run of the loop “${loop.name}” as a new Pane in the repo ${project.name}, in a worktree of its own. From this Session's folder, run`;
   const date = 'with the date and time now (24-hour) in place of <YYYYMMDD-HHMM>.';
   if (loop.tool_command) {
     const commandFile = `${files}.command`;
     await host.writeSessionFile(sessionId, commandFile, loop.tool_command);
-    return `${start}:\n\n${create} --tool-command "$(cat ${shellQuote(commandFile)})"${prompt} --yes\n\n${date} The file holds the command exactly: pass it as it is, and don't run the command here or anywhere else. When it has finished, tell me what it printed (runpane panels output).`;
+    return `${start}:\n\n${create} --tool-command "$(cat ${shellQuote(commandFile)})"${prompt} --yes\n\n${date} The file holds the command exactly: pass it as it is, and don't run the command here or anywhere else. When it has finished, tell me what it printed (runpane panels output).${tidy}`;
   }
   const id = loop.agent ?? DEFAULT_AGENT_ID;
-  return `${start} it with a ${agentConfig(id)?.label ?? id} worker:\n\n${create} --agent ${id}${prompt} --yes\n\n${date}${loop.initial_input ? ' The file holds the worker\'s instructions exactly.' : ''} Don't do the work here. When the worker reports, tell me what it did.`;
+  return `${start} it with a ${agentConfig(id)?.label ?? id} worker:\n\n${create} --agent ${id}${prompt} --yes\n\n${date}${loop.initial_input ? ' The file holds the worker\'s instructions exactly.' : ''} Don't do the work here. When the worker reports, tell me what it did.${tidy}`;
 }
 
 /** `text` as one single-quoted shell word. */

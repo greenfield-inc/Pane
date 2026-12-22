@@ -147,6 +147,30 @@ describe('moveLoopsToTriggers', () => {
     expect(runInShell(createLine(sessions[1].triggers![0].prompt), files, sessions[1].id)).toEqual(['panes', 'create', '--repo', 'Pane', '--name', 'sweep-20261222-0300', '--agent', 'codex', '--prompt-file', `loop-files/${agentLoop}.prompt`, '--yes']);
   });
 
+  it('names the repo by its path when another repo has the same name, so runpane panes create isn\'t refused', async () => {
+    const { db, host, sessions } = fixture();
+    db.prepare("INSERT INTO projects (id, name, path) VALUES (3, 'pane', '/work/pane')").run();
+    addLoop(db, { name: 'Nightly sweep', project: 1, prompt: 'Sweep', template: 'sweep' });
+    addLoop(db, { name: 'Bob nightly', project: 2, command: 'make' });
+
+    await moveLoopsToTriggers(host);
+
+    expect(createLine(sessions[0].triggers![0].prompt)).toContain("runpane panes create --repo '/repos/pane' --name 'sweep-<YYYYMMDD-HHMM>'");
+    expect(createLine(sessions[1].triggers![0].prompt)).toContain("runpane panes create --repo 'Bob'\\''s app' ");
+  });
+
+  it('has the agent archive the loop\'s own finished Panes past the 10 newest, as loops did, never with --force', async () => {
+    const { db, host, sessions } = fixture();
+    addLoop(db, { name: 'Nightly sweep', project: 1, prompt: 'Sweep', template: 'sweep' });
+    addLoop(db, { name: 'Nightly build', project: 1, command: 'make' });
+
+    await moveLoopsToTriggers(host);
+
+    const [agentRun, commandRun] = sessions.map(made => made.triggers![0].prompt);
+    expect(agentRun).toMatch(/When the worker reports, tell me what it did\. Then archive this loop's own older Panes, the ones named sweep-<date and time> \(runpane panes list\), keeping the 10 newest: only those whose run has finished, each with runpane panes archive --pane <id> --yes, never --force\.$/);
+    expect(commandRun).toContain('tell me what it printed (runpane panels output). Then archive this loop\'s own older Panes, the ones named loop-nightly-build-<date and time>');
+  });
+
   it('makes a disabled loop a paused trigger, and turns every moved loop off so an older Pane doesn\'t run it too', async () => {
     const { db, host, sessions, cards } = fixture([session('s1', 'Triage')]);
     addLoop(db, { name: 'Weekly', session: 's1', prompt: 'Sum up the week', enabled: false });

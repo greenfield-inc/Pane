@@ -19,7 +19,10 @@ own:
 
 A project loop's command and prompt are saved in its Session's folder
 (`loop-files/`), and the message passes them from there, so quotes, backticks
-and several lines reach Pane exactly. A Session made from a loop says so in its
+and several lines reach Pane exactly. A repository whose name another one
+shares is named by its path. After reporting, the agent archives the loop's
+own finished Panes past the 10 newest, as loops did (`runpane panes archive`,
+never `--force`). A Session made from a loop says so in its
 context. Making it doesn't change the Session you have open.
 
 Pane then puts one card in Approvals, "Your N Loops are now Sessions with
@@ -54,6 +57,9 @@ longer shown; its rows stay in the database too.
   to half its interval late, as triggers do. A loop skipped a run more than 15
   minutes late.
 - A run that was due while Pane was updating is dropped, once.
+- On Windows the message needs a POSIX shell such as Git Bash: in PowerShell a
+  command with several lines or double quotes may be changed, and cmd refuses
+  it.
 
 `runpane loops …` now refuses with `ERR_RUNPANE_LOOPS_REMOVED` and points at
 `sessions add-trigger`.
