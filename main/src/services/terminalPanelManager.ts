@@ -2059,7 +2059,7 @@ export class TerminalPanelManager extends EventEmitter {
     const accounts = terminal.isWSL || !panel ? terminal.accounts : tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: terminalCustomState(panel.state).orchestrationSessionId });
     const accountPrefix = accountShellPrefix(terminal.accounts, accounts, terminal.shellProcessName);
     if (accountPrefix === undefined) throw new PaneError('ACCOUNT_SHELL', `Panel ${panelId}'s shell can't take the folder of its account, so the agent was not started again.`, 'Close the tab and open it again.');
-    await requireTabAccount(accounts, agentAccountVendor(terminal.agentType ?? resolveAgentTypeFromCommand(initialCommand)), { ...terminal.spawnEnv, ...accounts.env }, { interactive: true });
+    await requireTabAccount(accounts, agentAccountVendor(terminal.agentType ?? resolveAgentTypeFromCommand(initialCommand)), { ...terminal.spawnEnv, ...accounts.env }, { interactive: true, cwd: terminal.launchCwd });
     terminal.accounts = accounts;
     const launch = await this.resolveLaunchInShell(panelId, initialCommand);
     if (this.terminals.get(panelId) !== terminal || terminal.destroying) {
@@ -2626,7 +2626,7 @@ export class TerminalPanelManager extends EventEmitter {
     shellArgs = launch.args;
     const spawnEnv = launch.env;
     if (!command && !isWSL) {
-      await requireTabAccount(accounts, accountVendor, spawnEnv, { interactive: true });
+      await requireTabAccount(accounts, accountVendor, spawnEnv, { interactive: true, cwd });
       if (!panelManager.getPanel(panel.id) || this.terminals.has(panel.id)) return;
     }
     // A tab whose agent reaches Pane's tools over HTTP gets a token; Pane knows the tab by it alone, and tools

@@ -152,7 +152,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     const key = panel.metadata?.teammate || (accountVendor && accounts.ids[accountVendor]) ? undefined : this.options.secrets.apiKey(state.agent);
     if (key) for (const name of chat.apiKeyEnv ?? []) env[name] = key;
     // A chat's agent starts without a shell, so only this environment can bring another login.
-    await requireTabAccount(accounts, accountVendor, env, { interactive: false });
+    await requireTabAccount(accounts, accountVendor, env, { interactive: false, cwd: state.cwd });
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
       const launch = await this.options.profiles.resolve(panel, state, env);

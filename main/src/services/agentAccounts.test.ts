@@ -1,3 +1,4 @@
+import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -215,15 +216,90 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
     expect(fs.statSync(accountFolder(SIDE)).mode & 0o777).toBe(0o700);
   });
 
-  it('carries over only the yes answers the person gave Claude, for the same folders', () => {
-    const original = JSON.stringify({ hasCompletedOnboarding: true, oauthAccount: { emailAddress: 'someone@example.com' }, projects: { '/shop': { hasTrustDialogAccepted: true, history: ['secret'] }, '/untrusted': { hasTrustDialogAccepted: false } } });
-    fs.writeFileSync(path.join(root, 'home', '.claude.json'), original);
-    fs.writeFileSync(path.join(accountFolder(WORK), '.claude.json'), JSON.stringify({ oauthAccount: { kept: true } }));
+  describe('Claude\'s yes answers', () => {
+    const YES = { hasTrustDialogAccepted: true, hasClaudeMdExternalIncludesApproved: true };
+    let repo: string;
+    let mine: string;
+    const read = () => JSON.parse(fs.readFileSync(mine, 'utf8'));
+    const given = (projects: Record<string, unknown>) => fs.writeFileSync(path.join(root, 'home', '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true, oauthAccount: { emailAddress: 'someone@example.com' }, projects }));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
+    const gitEnv = () => ({ PATH: process.env.PATH ?? '' });
 
-    carryOverClaudeAnswers(WORK);
+    beforeEach(() => {
+      fs.mkdirSync(path.join(root, 'shop'));
+      repo = fs.realpathSync.native(path.join(root, 'shop')).replaceAll('\\', '/');
+      git('init', '-q');
+      git('commit', '-q', '--allow-empty', '-m', 'first');
+      git('worktree', 'add', '-q', '../shop-worker');
+      mine = path.join(accountFolder(WORK), '.claude.json');
+    });
 
-    expect(JSON.parse(fs.readFileSync(path.join(accountFolder(WORK), '.claude.json'), 'utf8'))).toEqual({ hasCompletedOnboarding: true, oauthAccount: { kept: true }, projects: { '/shop': { hasTrustDialogAccepted: true } } });
-    expect(fs.readFileSync(path.join(root, 'home', '.claude.json'), 'utf8')).toBe(original);
+    it('gives a worktree only the answers for its own repository, and changes nothing else', async () => {
+      given({ [repo]: { ...YES, hasClaudeMdExternalIncludesWarningShown: true, history: ['private'] }, '/other': YES, [path.posix.dirname(repo)]: YES });
+      const original = fs.readFileSync(path.join(root, 'home', '.claude.json'), 'utf8');
+      fs.writeFileSync(mine, JSON.stringify({ oauthAccount: { kept: true }, projects: { '/mine': { hasTrustDialogAccepted: false } } }));
+
+      await carryOverClaudeAnswers(WORK, path.join(root, 'shop-worker'), gitEnv());
+
+      expect(read()).toEqual({ hasCompletedOnboarding: true, oauthAccount: { kept: true }, projects: { '/mine': { hasTrustDialogAccepted: false }, [repo]: YES } });
+      expect(fs.readFileSync(path.join(root, 'home', '.claude.json'), 'utf8')).toBe(original);
+      const { ino } = fs.statSync(mine);
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(fs.statSync(mine).ino).toBe(ino);
+    });
+
+    it('lets Claude ask when only a parent folder was trusted, the account has its own answer, or its file doesn\'t parse', async () => {
+      given({ [path.posix.dirname(repo)]: YES, '*': YES });
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(read()).toEqual({ hasCompletedOnboarding: true });
+
+      given({ [repo]: YES });
+      const answered = JSON.stringify({ hasCompletedOnboarding: true, projects: { [repo]: { hasTrustDialogAccepted: false, hasClaudeMdExternalIncludesApproved: false } } });
+      for (const content of [answered, '{"oauthAccount":']) {
+        fs.writeFileSync(mine, content);
+        await carryOverClaudeAnswers(WORK, repo, gitEnv());
+        expect(fs.readFileSync(mine, 'utf8')).toBe(content);
+      }
+    });
+
+    it('writes nothing while Claude holds its lock, and leaves the lock alone', async () => {
+      given({ [repo]: YES });
+      fs.writeFileSync(mine, '{}');
+      fs.mkdirSync(`${mine}.lock`);
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(fs.readFileSync(mine, 'utf8')).toBe('{}');
+      expect(fs.existsSync(`${mine}.lock`)).toBe(true);
+    });
+
+    it('loses nothing another process writes at the same time', async () => {
+      given({ [repo]: YES });
+      fs.writeFileSync(mine, JSON.stringify({ writes: 0, oauthAccount: { kept: true } }));
+      // Writes the way Claude does: under the lock, read, then replace. It takes away what Pane added, so Pane writes again.
+      const writer = spawn(process.execPath, ['-e', `
+        const fs = require('fs'), file = process.argv[1], end = Date.now() + 1500; let writes = 0;
+        while (Date.now() < end) {
+          try { fs.mkdirSync(file + '.lock'); } catch { continue; }
+          const state = JSON.parse(fs.readFileSync(file, 'utf8')); delete state.projects; state.writes++; writes++;
+          fs.writeFileSync(file + '.tmp', JSON.stringify(state)); fs.renameSync(file + '.tmp', file); fs.rmdirSync(file + '.lock');
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+        }
+        process.stdout.write(String(writes));`, mine], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+      let writes = '';
+      writer.stdout.on('data', chunk => { writes += chunk; });
+      let running = true;
+      const closed = new Promise<void>(resolve => { writer.on('close', () => { running = false; resolve(); }); });
+      let added = 0;
+      while (running) {
+        const before = fs.statSync(mine).ino;
+        await carryOverClaudeAnswers(WORK, repo, gitEnv());
+        if (fs.statSync(mine).ino !== before) added++;
+      }
+      await closed;
+      await carryOverClaudeAnswers(WORK, repo, gitEnv());
+      expect(added).toBeGreaterThan(5);
+      expect(Number(writes)).toBeGreaterThan(5);
+      expect(read()).toEqual({ hasCompletedOnboarding: true, oauthAccount: { kept: true }, writes: Number(writes), projects: { [repo]: YES } });
+    });
   });
 
   it('keeps showing an account that was removed elsewhere while it is this computer\'s default', () => {

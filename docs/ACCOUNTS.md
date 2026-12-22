@@ -19,9 +19,12 @@ and conversations; for Codex your config, instructions, prompts, skills and conv
 hold logins are never linked.
 
 Claude also asks some things once per account: its first-run questions, "Trust this folder?" and imported
-instructions. Pane carries over the ones you already answered yes on this computer, for the same folders,
-so a worker nobody is watching doesn't stop there. Only those yes flags are written to the account's
-`.claude.json`.
+instructions. So that a worker nobody is watching doesn't stop there, Pane adds the yes answers you already
+gave Claude on the login you had, only for the repository the agent starts in, to the account's own
+`.claude.json`: `hasCompletedOnboarding`, `hasTrustDialogAccepted` and `hasClaudeMdExternalIncludesApproved`.
+It writes only a flag that is missing, under Claude's own lock, and never writes to `~/.claude.json`. A
+repository you haven't trusted still asks. Claude documents only the trust flag; if a later version ignores
+the others, it asks. Codex keeps its trusted folders in `config.toml`, which is linked, so it needs nothing.
 
 ## Which account an agent uses
 

@@ -131,8 +131,9 @@ function linkSetup(source: string, destination: string, type: 'junction' | 'file
 }
 
 const claudeStateSchema = boundary.jsonObject;
-const PROJECT_ANSWERS = ['hasTrustDialogAccepted', 'hasClaudeMdExternalIncludesApproved', 'hasClaudeMdExternalIncludesWarningShown'] as const;
-const FIRST_RUN_ANSWERS = ['hasCompletedOnboarding', 'bypassPermissionsModeAccepted'] as const;
+/** Claude documents the first (code.claude.com/docs/en/permissions). The second, and hasCompletedOnboarding, are undocumented: if a later Claude ignores them, it asks. */
+const REPO_ANSWERS = ['hasTrustDialogAccepted', 'hasClaudeMdExternalIncludesApproved'] as const;
+const CLAUDE_LOCK_TRIES = 20;
 
 function readClaudeState(file: string): JsonObject | undefined {
   try {
@@ -142,38 +143,95 @@ function readClaudeState(file: string): JsonObject | undefined {
   }
 }
 
+/** The folder Claude keeps a repository's answers under: its main checkout, also for a worktree. Undefined outside a repository. */
+async function claudeRepoKey(cwd: string, env: Record<string, string>): Promise<string | undefined> {
+  const git = findExecutableInPath('git');
+  if (!git) return undefined;
+  const command = hostCommand(git, ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel']);
+  const output = await new Promise<string>(resolve => {
+    execFile(command.executable, command.args, { cwd, env, timeout: ASK_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments }, (error, stdout) => resolve(error ? '' : stdout));
+  });
+  const [common, top] = output.trim().split(/\r?\n/);
+  // A submodule's git folder is inside its parent's, so it is known by its own checkout.
+  return common?.endsWith('/.git') ? common.slice(0, -'/.git'.length) : top;
+}
+
+/** `state` with the yes answers `given` has and it lacks, or undefined when it lacks none. */
+function withMissingAnswers(state: JsonObject, given: JsonObject, repo: string | undefined): JsonObject | undefined {
+  const next: JsonObject = { ...state };
+  if (given.hasCompletedOnboarding === true && state.hasCompletedOnboarding === undefined) next.hasCompletedOnboarding = true;
+  let changed = next.hasCompletedOnboarding !== state.hasCompletedOnboarding;
+  if (repo) {
+    const projects = decodeOptionalBoundary(state.projects ?? {}, boundary.jsonObject);
+    const own = projects && decodeOptionalBoundary(projects[repo] ?? {}, boundary.jsonObject);
+    const yes = decodeOptionalBoundary(decodeOptionalBoundary(given.projects, boundary.jsonObject)?.[repo], boundary.jsonObject);
+    const missing = own ? REPO_ANSWERS.filter(answer => yes?.[answer] === true && own[answer] === undefined) : [];
+    if (missing.length > 0) {
+      next.projects = { ...projects, [repo]: { ...own, ...Object.fromEntries(missing.map(answer => [answer, true])) } };
+      changed = true;
+    }
+  }
+  return changed ? next : undefined;
+}
+
 /**
- * Claude asks "Trust this folder?" and its first-run questions once per account, and a worker nobody is
- * watching would stop there. This gives an account the yes answers the person already gave Claude on this
- * computer, for the same folders. Only those flags are copied, only where the account has no answer.
+ * Claude asks its first-run questions and "Trust this folder?" once per account, and a worker nobody is
+ * watching would stop there. This gives an added account the yes answers the person already gave Claude on
+ * the login it had, for the repository the agent starts in. It writes only the flags that are missing.
+ *
+ * Claude keeps the account's name in the same file and writes it while running, so this takes Claude's own
+ * lock (a `.lock` folder beside the file). Whatever goes wrong, nothing is written and Claude asks.
  */
-export function carryOverClaudeAnswers(id: AccountId): void {
+export async function carryOverClaudeAnswers(id: AccountId, cwd: string, env: Record<string, string>): Promise<void> {
+  if (isOriginalAccount(id)) return;
   const given = readClaudeState(originalClaudeState());
   if (!given) return;
   const file = path.join(accountFolder(id), '.claude.json');
-  const state = readClaudeState(file);
-  if (!state && fs.existsSync(file)) return;
-  const next: JsonObject = { ...state };
-  let changed = false;
-  for (const answer of FIRST_RUN_ANSWERS) {
-    if (given[answer] !== true || next[answer] !== undefined) continue;
-    next[answer] = true;
-    changed = true;
+  const repo = await claudeRepoKey(cwd, env);
+  const missing = () => {
+    const found = fs.lstatSync(file, { throwIfNoEntry: false });
+    const state = !found ? {} : found.isFile() ? readClaudeState(file) : undefined;
+    return state && withMissingAnswers(state, given, repo);
+  };
+  const lock = `${file}.lock`;
+  try {
+    for (let attempt = 0; attempt < CLAUDE_LOCK_TRIES && missing(); attempt++) {
+      if (takeLock(lock)) {
+        // No await while it is held: Claude treats a lock older than ten seconds as abandoned.
+        try {
+          const next = missing();
+          if (next) replaceFile(file, `${JSON.stringify(next, null, 2)}\n`);
+          return;
+        } finally {
+          fs.rmdirSync(lock);
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  } catch {
+    // Claude asks. The error could quote the file, so it isn't logged.
   }
-  const projects: JsonObject = { ...decodeOptionalBoundary(next.projects, boundary.jsonObject) };
-  for (const [folder, value] of Object.entries(decodeOptionalBoundary(given.projects, boundary.jsonObject) ?? {})) {
-    const answers = decodeOptionalBoundary(value, boundary.jsonObject);
-    const own: JsonObject = { ...decodeOptionalBoundary(projects[folder], boundary.jsonObject) };
-    const missing = PROJECT_ANSWERS.filter(answer => answers?.[answer] === true && own[answer] !== true);
-    if (missing.length === 0) continue;
-    for (const answer of missing) own[answer] = true;
-    projects[folder] = own;
-    changed = true;
+}
+
+function takeLock(lock: string): boolean {
+  try {
+    fs.mkdirSync(lock);
+    return true;
+  } catch (error) {
+    // SAFETY: fs functions throw ErrnoException, and only its optional code is read.
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
   }
-  if (!changed) return;
+}
+
+function replaceFile(file: string, content: string): void {
   const written = `${file}.pane-${process.pid}`;
-  fs.writeFileSync(written, `${JSON.stringify({ ...next, projects }, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(written, file);
+  try {
+    fs.writeFileSync(written, content, { mode: 0o600 });
+    fs.renameSync(written, file);
+  } finally {
+    fs.rmSync(written, { force: true });
+  }
 }
 
 /** The file with the person's own MCP servers, which Claude reads only for the login it already had; undefined when there are none. */
@@ -375,7 +433,7 @@ export async function readAccountStatus(id: AccountId): Promise<AgentAccountStat
  * Makes sure an agent of `vendor` will run on the tab's chosen account, or refuses to start it. It never
  * falls back to another account: that would spend a plan the person didn't pick (docs/ACCOUNTS.md).
  */
-export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVendor | undefined, env: Record<string, string>, { interactive }: { interactive: boolean }): Promise<void> {
+export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVendor | undefined, env: Record<string, string>, { interactive, cwd }: { interactive: boolean; cwd: string }): Promise<void> {
   const id = vendor && accounts.ids[vendor];
   if (!vendor || !id) return;
   const config = getRuntimeConfigManager().getConfig();
@@ -385,7 +443,7 @@ export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVe
   if (!isKept(config, id)) {
     throw new PaneError('ACCOUNT_REMOVED', `The account ${name} was removed from Pane, so ${tool} was not started. Pane never moves an agent to another account by itself.`, capitalized(choose));
   }
-  if (vendor === 'claude') carryOverClaudeAnswers(id);
+  if (vendor === 'claude') await carryOverClaudeAnswers(id, cwd, env);
   // The names of the variables, never their values: a project's own key can change the answer.
   const key = `${id}\n${interactive}\n${Object.keys(env).filter(variable => /^(ANTHROPIC|CLAUDE|CODEX|OPENAI)_/.test(variable)).sort().join()}`;
   if ((signedIn.get(key) ?? 0) > Date.now()) return;
