@@ -414,7 +414,8 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('correction: Q-n → <answer> (by you)');
     expect(agents).toContain('reply: Q-n → "<their words>" (picked: <picks>) (by you)');
     expect(agents).toContain('Pane records it as the answer once its reader gets it. If it answers, act on it. If it\'s a question, find out, then run runpane notify --update');
-    expect(agents).not.toContain('--took');
+    expect(agents).toContain('A `comment:` line (or a result with `comment: true`) is not an answer.');
+    expect(agents).toContain('Act on it, then run its `--took`');
     expect(agents).toContain('runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"');
     expect(agents).toContain('never post a second approval for it');
     expect(agents).toContain('## Asking the person in Pane');

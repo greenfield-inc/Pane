@@ -3069,6 +3069,12 @@ export class OrchestrationSessionManager extends EventEmitter {
     };
   }
 
+  /** What the agent in a tab on this machine is doing now; undefined for no such tab, or one with no agent. */
+  async agentTabStatus(panelId: string): Promise<WorkerStatus | undefined> {
+    const panel = panelManager.getPanel(panelId);
+    return panel ? this.workerStatus(panel, []) : undefined;
+  }
+
   /** What an agent tab is doing; undefined for a tab with no agent. */
   private async workerStatus(panel: ToolPanel, journal: readonly RunpaneWorkspaceEntry[]): Promise<WorkerStatus | undefined> {
     const report = readPanelAgentReport(panel);

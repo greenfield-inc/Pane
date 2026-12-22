@@ -30,6 +30,8 @@ export interface ReplyBoxProps {
   sendTip?: ReactNode;
   /** Enter and ⌘↩ send and Shift+Enter starts a line, as on a pop-up card; otherwise Enter starts a line. */
   enterSends?: boolean;
+  /** The box comments: its button says so, Enter sends, and ⌘↩ is left to the card's Submit. */
+  comments?: boolean;
   boxRef?: RefObject<HTMLTextAreaElement | null>;
   /** The floating card's window can't take keys until asked; runs before the box focuses. */
   onFieldFocusRequest?: () => Promise<void>;
@@ -65,7 +67,7 @@ function useGrowingBox(ref: RefObject<HTMLTextAreaElement | null>, value: string
  * one a picked option opens for the person's words. One line that grows: files, the words, its own
  * mic, then Send. The words live in the card's draft, so leaving the card keeps them.
  */
-export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendTip, enterSends = false, boxRef, onFieldFocusRequest, attach, canAttach = false, closing = false, onCancel, testId, fieldTestId, sendTestId }: ReplyBoxProps) {
+export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendTip, enterSends = false, comments = false, boxRef, onFieldFocusRequest, attach, canAttach = false, closing = false, onCancel, testId, fieldTestId, sendTestId }: ReplyBoxProps) {
   const text = useApprovalDrafts((state) => boxText(state.drafts[card] ?? approvalDraft(card), box));
   const own = useRef<HTMLTextAreaElement>(null);
   const field = boxRef ?? own;
@@ -176,7 +178,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
                 // Keys that pick an IME candidate are the input method's.
                 if (isImeComposing(event) || event.altKey) return;
                 // On a pop-up card ⌘↩ (Ctrl+↩) sends too, as its hint says (D-653).
-                const sendKey = enterSends && event.key === 'Enter' && !event.shiftKey;
+                const sendKey = event.key === 'Enter' && !event.shiftKey && (enterSends || (comments && !event.metaKey && !event.ctrlKey));
                 if (!sendKey && (event.metaKey || event.ctrlKey)) return;
                 if (sendKey) {
                   event.preventDefault();
@@ -205,7 +207,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
             </>
           ) : (
             <ComposerTooltip content={sendTip ?? 'Send'} side="top">
-              <button type="button" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className="chat-send" data-testid={sendTestId}>Send</button>
+              <button type="button" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className={comments ? 'reply-box-comment' : 'chat-send'} data-testid={sendTestId}>{comments ? 'Comment' : 'Send'}</button>
             </ComposerTooltip>
           )}
         </div>

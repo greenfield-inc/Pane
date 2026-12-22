@@ -1,0 +1,347 @@
+import Database from 'better-sqlite3-multiple-ciphers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { approvalHolder } from '../../../../shared/approvalStatus';
+import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifyQuestion, type NotifySource } from '../../../../shared/types/notify';
+import { ApprovalStore } from '../approvals/approvalStore';
+import { NotifyQueue, type NotifyQueueEnvironment } from './notifyQueue';
+
+const session = { id: 's1', name: 'Garden', paneId: 'sp', orchestrator: true };
+const orchestrator: NotifySource = { name: 'Session: Garden', agent: 'Claude', paneId: 'sp', panelId: 'orch', session };
+const worker: NotifySource = { name: 'gift-cards', agent: 'Claude', paneId: 'wp', panelId: 'w1', session: { id: 's1', name: 'Garden', paneId: 'sp' } };
+const outside: NotifySource = { name: 'shopfront', agent: 'Codex' };
+const layout: NotifyQuestion = { ui: 'options', title: 'Q-20: Which layout?', context: 'For the gift card page.', choices: [{ label: 'Grid', recommended: true }, { label: 'List' }] };
+const merge: NotifyQuestion = { ui: 'options', title: 'Q-31: Merge the one-page checkout?', context: 'Every check passed.', choices: [{ label: 'Merge it', recommended: true }, { label: 'Not yet' }] };
+const MINUTE = 60_000;
+
+describe('NotifyQueue: comment, or submit and move on', () => {
+  let db: Database.Database;
+  let store: ApprovalStore;
+  let typed: Array<[string, string]>;
+  let tabs: Map<string, 'delivered' | 'busy' | 'gone'>;
+  const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
+    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }), showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine: 'mini', store,
+    typeIntoTab: async (panelId, text) => {
+      const outcome = tabs.get(panelId) ?? 'delivered';
+      if (outcome === 'delivered') typed.push([panelId, text]);
+      return outcome;
+    },
+    ...extra,
+  });
+  const card = (queue: NotifyQueue, id = 'c1'): NotifyItem => {
+    const found = queue.snapshot().items.find(candidate => candidate.id === id);
+    if (!found) throw new Error(`No card ${id}`);
+    return found;
+  };
+  /** A card whose call has ended, so its words are typed into its tab. */
+  const posted = (question: NotifyQuestion = layout, source = orchestrator, extra: Partial<NotifyQueueEnvironment> = {}) => {
+    const first = queueWith();
+    void first.ask({ question, source, id: 'c1' });
+    first.dispose();
+    return queueWith(extra);
+  };
+  const comment = (queue: NotifyQueue, text: string) => queue.run({ type: 'comment', id: 'c1', text, version: card(queue).version ?? 1 });
+  const submit = (queue: NotifyQueue, text: string, picks: string[] = ['']) => queue.run({ type: 'comment', id: 'c1', text, picks, submit: true, version: card(queue).version ?? 1 });
+  const settle = () => vi.advanceTimersByTimeAsync(3_000);
+  const reply = (queue: NotifyQueue, whatChanged: string, more = {}) => queue.update({ panelId: 'orch' }, 'Q-20', { asked: '', whatChanged, ...more });
+  /** The agent's turn ends: at rest now, and still at rest 20 seconds on. */
+  const turnEnds = async (queue: NotifyQueue, state: 'idle' | 'stopped' | 'limit' = 'idle') => {
+    queue.noteAgent('c1', state);
+    await vi.advanceTimersByTimeAsync(21_000);
+    queue.noteAgent('c1', state);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    db = new Database(':memory:');
+    store = new ApprovalStore(db, 'mini');
+    typed = [];
+    tabs = new Map();
+  });
+  afterEach(() => {
+    db.close();
+    vi.useRealTimers();
+  });
+
+  describe('a comment', () => {
+    it('is typed once, as not an answer, and leaves the card with the person', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      expect(card(queue).talk).toMatchObject([{ text: 'Why not the list?', state: 'sending' }]);
+      await settle();
+      expect(typed).toEqual([['orch', 'comment: Q-20 → "Why not the list?" [not an answer; reply: runpane notify --update Q-20 --what-changed "…"] (by you)']]);
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ state: 'delivered' }] });
+      expect(card(queue).reply).toBeUndefined();
+      expect(approvalHolder(card(queue))).toBe('you');
+    });
+
+    it('reaches an open call as a comment, and the same call pattern answers it', async () => {
+      const queue = queueWith();
+      const call = queue.ask({ question: layout, source: orchestrator, id: 'c1' });
+      comment(queue, 'Why not the list?');
+      const result = await call;
+      expect(result).toMatchObject({ reply: 'Why not the list?', comment: true, id: 'c1' });
+      if (!('replyId' in result)) throw new Error('no replyId');
+      expect(result.next).toContain(`--update ${result.replyId}`);
+      const waiting = queue.update({}, result.replyId, { asked: '', whatChanged: 'Names wrap on small phones.' });
+      expect(card(queue).talk?.at(-1)).toMatchObject({ by: 'the Garden orchestrator', text: 'Names wrap on small phones.' });
+      queue.run({ type: 'answer', id: 'c1', answer: { choice: 'Grid' } });
+      await settle();
+      await expect(waiting).resolves.toEqual({ answer: 'Grid' });
+      expect(typed).toEqual([]);
+    });
+
+    it('answered in words keeps the version; answered with options makes a new one', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      await expect(reply(queue, 'Names wrap on small phones.')).resolves.toMatchObject({ waiting: true });
+      expect(card(queue).version ?? 1).toBe(1);
+      expect(card(queue).readyAgain).toBeDefined();
+      comment(queue, 'And two across?');
+      await settle();
+      await reply(queue, 'Two across fits.', { choices: [{ label: 'Grid, two across', was: 'Grid', recommended: true }, { label: 'List' }] });
+      expect(card(queue)).toMatchObject({ state: 'waiting', version: 2, revision: { replied: 'And two across?' } });
+      expect(typed).toHaveLength(2);
+    });
+
+    it('two before one reply are both answered by it', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      comment(queue, 'Is it fast?');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(typed.map(([, text]) => text.slice(0, 36))).toEqual(['comment: Q-20 → "Why not the list?" ', 'comment: Q-20 → "Is it fast?" [not a']);
+      await reply(queue, 'Names wrap, and yes.');
+      expect(card(queue).talk?.map(said => said.ended)).toEqual(['answered', 'answered', undefined]);
+    });
+
+    it('still leaves a plain pick a plain answer once it is answered', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      await reply(queue, 'Names wrap.');
+      submit(queue, '', ['Grid']);
+      await settle();
+      expect(typed.at(-1)).toEqual(['orch', 'answer: Q-20 → Grid (by you)']);
+      expect(card(queue).state).toBe('answered');
+    });
+
+    it('nobody can read is kept, and says so', async () => {
+      const queue = posted();
+      tabs.set('orch', 'gone');
+      comment(queue, 'Why not the list?');
+      await settle();
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ text: 'Why not the list?', state: 'unread' }] });
+    });
+  });
+
+  describe('Submit', () => {
+    it('with picks alone is the answer, exactly as today', async () => {
+      const queue = posted();
+      submit(queue, '', ['List']);
+      await settle();
+      expect(typed).toEqual([['orch', 'answer: Q-20 → List (by you)']]);
+      expect(card(queue).talk).toBeUndefined();
+    });
+
+    it('with words waits on the agent, and --took finishes it once', async () => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      expect(typed).toEqual([['orch', 'reply: Q-20 → "Only for new accounts" (picked: Grid) [when done: runpane notify --took Q-20 answer; to reply: runpane notify --update Q-20 --what-changed "…"] (by you)']]);
+      expect(approvalHolder(card(queue))).toBe('agent');
+      await turnEnds(queue);
+      expect(card(queue)).toMatchObject({ state: 'answered', unconfirmed: true });
+      expect(queue.took({ panelId: 'orch' }, 'Q-20', 'answer')).toMatchObject({ took: 'answer' });
+      expect(card(queue).unconfirmed).toBeUndefined();
+      queue.took({ panelId: 'orch' }, 'Q-20', 'answer');
+      expect(card(queue)).toMatchObject({ state: 'answered', reply: { text: 'Only for new accounts', picks: ['Grid'] } });
+      expect(typed).toHaveLength(1);
+    });
+
+    it('acted on before the turn ends goes to Done, confirmed', async () => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      queue.took({ panelId: 'orch' }, 'Q-20', 'answer');
+      expect(card(queue)).toMatchObject({ state: 'answered' });
+      expect(card(queue).unconfirmed).toBeUndefined();
+    });
+
+    it('of words alone comes back when the agent replies', async () => {
+      const queue = posted();
+      submit(queue, 'Could it be both?');
+      await settle();
+      await reply(queue, 'Yes, with a switch.');
+      expect(approvalHolder(card(queue))).toBe('you');
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ submitted: true, ended: 'answered' }, { text: 'Yes, with a switch.' }] });
+    });
+
+    it('before a comment is answered goes with the agent, not to Done', async () => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      submit(queue, '', ['Grid']);
+      await settle();
+      expect(card(queue).state).toBe('waiting');
+      expect(approvalHolder(card(queue))).toBe('agent');
+      expect(typed.at(-1)?.[1]).toContain('(picked: Grid)');
+    });
+  });
+
+  describe('a card that is hard to undo', () => {
+    it('refuses --took until the words are answered, then takes a fresh pick', async () => {
+      const queue = posted(merge);
+      submit(queue, 'Did the tests pass?', ['Merge it']);
+      await settle();
+      expect(typed[0][1]).toContain("[don't act on the pick; reply first: runpane notify --update Q-31");
+      expect(() => queue.took({ panelId: 'orch' }, 'Q-31', 'answer')).toThrow(/hard to undo/);
+      expect(card(queue).state).toBe('waiting');
+      await queue.update({ panelId: 'orch' }, 'Q-31', { asked: '', whatChanged: 'Yes, all of them.' });
+      expect(approvalHolder(card(queue))).toBe('you');
+      submit(queue, '', ['Merge it']);
+      await settle();
+      expect(typed.at(-1)).toEqual(['orch', 'answer: Q-31 → Merge it (by you)']);
+    });
+
+    it('comes back when the turn ends without an answer, with the words kept', async () => {
+      const queue = posted(merge);
+      submit(queue, 'Did the tests pass?', ['Merge it']);
+      await settle();
+      await turnEnds(queue);
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ text: 'Did the tests pass?', ended: 'silent' }] });
+      expect(approvalHolder(card(queue))).toBe('you');
+    });
+
+    it('is one the asker marks, whatever its words', async () => {
+      const queue = posted({ ...layout, hardToUndo: true });
+      submit(queue, 'Sure?', ['Grid']);
+      await settle();
+      expect(typed[0][1]).toContain("don't act on the pick");
+    });
+  });
+
+  describe('an agent whose turn ends with neither', () => {
+    it.each([['idle', 'silent'], ['stopped', 'silent'], ['limit', 'limit']] as const)('%s: a comment stops waiting', async (state, ended) => {
+      const queue = posted();
+      comment(queue, 'Why not the list?');
+      await settle();
+      await turnEnds(queue, state);
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ ended }] });
+      expect(card(queue).talkStatus).toBeUndefined();
+    });
+
+    it('at its usage limit gives even a safe pick back', async () => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      await turnEnds(queue, 'limit');
+      expect(card(queue)).toMatchObject({ state: 'waiting', talk: [{ ended: 'limit' }] });
+    });
+
+    it('still working is not over', async () => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      queue.noteAgent('c1', 'idle');
+      await vi.advanceTimersByTimeAsync(15_000);
+      queue.noteAgent('c1', 'working');
+      expect(card(queue).talkStatus?.kind).toBe('working');
+      await vi.advanceTimersByTimeAsync(10_000);
+      queue.noteAgent('c1', 'idle');
+      expect(card(queue).state).toBe('waiting');
+    });
+
+    it('that Pane cannot see gets 15 minutes', async () => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      await vi.advanceTimersByTimeAsync(14 * MINUTE);
+      queue.noteAgent('c1', undefined);
+      expect(card(queue).state).toBe('waiting');
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      queue.noteAgent('c1', undefined);
+      expect(card(queue)).toMatchObject({ state: 'answered', unconfirmed: true });
+    });
+
+    it('can still update late: the card reopens once, answered', async () => {
+      const queue = posted();
+      submit(queue, 'Only for new accounts', ['Grid']);
+      await settle();
+      await turnEnds(queue);
+      await reply(queue, 'Both kinds share one table.');
+      await reply(queue, 'Both kinds share one table.');
+      expect(card(queue)).toMatchObject({ state: 'waiting' });
+      expect(card(queue).unconfirmed).toBeUndefined();
+      expect(card(queue).talk?.filter(said => said.by)).toHaveLength(1);
+    });
+  });
+
+  it('the new setup: an event its orchestrator has not printed is not read', async () => {
+    let unread = true;
+    const queue = posted(layout, orchestrator, { eventUnread: () => unread });
+    comment(queue, 'Why not the list?');
+    await settle();
+    await turnEnds(queue);
+    expect(card(queue)).toMatchObject({ talk: [{ state: 'delivered' }], talkStatus: { kind: 'sending' } });
+    expect(card(queue).talk?.[0].ended).toBeUndefined();
+    unread = false;
+    await turnEnds(queue);
+    expect(card(queue).talk?.[0].ended).toBe('silent');
+  });
+
+  it('words nobody has read go out once after a restart, and read ones never again', async () => {
+    tabs.set('orch', 'busy');
+    const first = posted();
+    comment(first, 'Why not the list?');
+    await settle();
+    expect(typed).toEqual([]);
+    first.dispose();
+    tabs.clear();
+    const second = queueWith();
+    await settle();
+    expect(typed).toHaveLength(1);
+    second.dispose();
+    const third = queueWith();
+    await settle();
+    expect(typed).toHaveLength(1);
+    await reply(third, 'Names wrap.');
+    expect(card(third).talk?.at(-1)?.text).toBe('Names wrap.');
+  });
+
+  it("a relayed worker's comment goes to its tab, and the relay keeps waiting for the answer", async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'c1', question: layout.title, source: worker, at: Date.now() });
+    const relay = queue.ask({ question: layout, source: orchestrator, relays: 'c1' });
+    let settled = false;
+    void Promise.resolve(relay).then(() => { settled = true; });
+    comment(queue, 'Why not the list?');
+    await settle();
+    expect(typed.map(([tab]) => tab)).toEqual(['w1']);
+    expect(settled).toBe(false);
+    await queue.update({ panelId: 'w1' }, 'Q-20', { asked: '', whatChanged: 'Names wrap.' });
+    queue.run({ type: 'answer', id: 'c1', answer: { choice: 'Grid' } });
+    await settle();
+    await expect(relay).resolves.toMatchObject({ answer: 'Grid' });
+    expect(typed.map(([tab, text]) => [tab, text.slice(0, 7)])).toEqual([['w1', 'comment'], ['w1', 'answer:']]);
+  });
+
+  it('asked from outside Pane, a comment made between calls waits for the next one', async () => {
+    const queue = queueWith();
+    const call = queue.ask({ question: layout, source: outside, id: 'c1' });
+    comment(queue, 'Why not the list?');
+    const first = await call;
+    if (!('replyId' in first)) throw new Error('no replyId');
+    comment(queue, 'Is it fast?');
+    const next = queue.update({}, first.replyId, { asked: '', whatChanged: 'Names wrap.' });
+    await expect(next).resolves.toMatchObject({ reply: 'Is it fast?', comment: true });
+  });
+
+  it("an older screen's answer with words means what it does today", async () => {
+    const queue = posted();
+    queue.run({ type: 'answer', id: 'c1', answer: { picks: ['Grid'], text: 'Only for new accounts' } });
+    await settle();
+    expect(typed).toEqual([['orch', 'reply: Q-20 → "Only for new accounts" (picked: Grid) (by you)']]);
+    expect(card(queue)).toMatchObject({ state: 'answered', reply: { state: 'answer' } });
+    expect(card(queue).talk).toBeUndefined();
+  });
+});

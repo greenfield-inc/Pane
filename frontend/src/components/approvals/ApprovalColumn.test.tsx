@@ -138,7 +138,7 @@ describe('ApprovalColumn', () => {
       revision: { asked: 'Can it be undone?', replied: 'can i turn it off again??', whatChanged: ['Reworded “Yes, turn it on”', 'Added “Yes, and turn it off after my test”'], by: 'doozy-overhaul', at: Date.now() },
     };
     const visible = text(show(v2));
-    expect(visible).toContain('You can i turn it off again?? doozy-overhaul now Reworded');
+    expect(visible).toContain('You can i turn it off again?? Claude now Reworded');
     expect(visible).toContain('Changed 3 options · See what changed');
     // The person's own words are there, so the asker's wording isn't.
     expect(visible).not.toContain('Can it be undone?');

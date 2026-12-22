@@ -1,5 +1,6 @@
 import { leadingQn } from './leadingQn';
-import type { NotifyItem, NotifyReply } from './types/notify';
+import { submissionReply, wordsNext } from './approvalTalk';
+import type { NotifyItem, NotifyReply, NotifyTalkEntry } from './types/notify';
 
 /**
  * The lines Pane types into an asking or reading tab about an approval (`answer: Q-39 → Yes (by you)`,
@@ -47,15 +48,25 @@ export function replyLine(item: NotifyItem, reply: NotifyReply): string {
   return `reply: ${askerRef(item)} → "${reply.text}"${picked}${idTag(item)} (by you)`;
 }
 
+/**
+ * The line for the person's words on a card that stays open: `comment: Q-20 → "…" […] (by you)`. A
+ * submission keeps `reply:`, which every agent already reads; what to do with it is in the brackets.
+ */
+export function wordsLine(item: NotifyItem, said: NotifyTalkEntry): string {
+  const reply = submissionReply(item, said);
+  const picked = reply.picks ? ` (picked: ${picksText(reply.picks)})` : '';
+  return `${said.submitted ? 'reply' : 'comment'}: ${askerRef(item)} → "${reply.text}"${picked}${idTag(item)} [${wordsNext(item, said)}] (by you)`;
+}
+
 /** What a Pane approval line in a chat is: which kind, and the approval it names. */
 export interface PaneApprovalLine {
-  kind: 'answer' | 'reply' | 'closed' | 'correction';
+  kind: 'answer' | 'reply' | 'comment' | 'closed' | 'correction';
   /** The approval's Q-n or quoted title, as the line names it (several for a close of several). */
   refs: string[];
 }
 
-const KINDS = ['answer', 'reply', 'correction'] as const;
-const LINE = /^(answer|reply|correction): (Q-[0-9]+|"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
+const KINDS = ['answer', 'reply', 'comment', 'correction'] as const;
+const LINE = /^(answer|reply|comment|correction): (Q-[0-9]+|"[^\n]*?") → [^\n]*\(by [^\n()]+\)$/u;
 const CLOSED = /^closed: ((?:Q-[0-9]+|"[^\n]*?")(?:, (?:Q-[0-9]+|"[^\n]*?"))*) \(by [^\n()]+\)/u;
 
 /** Only the shape: a line shaped like Pane's proves nothing by itself (the person can type one). */
@@ -69,11 +80,16 @@ function lineKindOf(text: string): PaneApprovalLine | undefined {
 
 /** The tabs Pane types an approval's lines into: the asker's, its reply's reader's, and the orchestrator that relayed it. */
 export function typesInto(item: NotifyItem, panelId: string): boolean {
-  return item.source.panelId === panelId || item.reply?.reader?.panelId === panelId || item.relayedBy?.panelId === panelId;
+  return item.source.panelId === panelId || item.reply?.reader?.panelId === panelId || item.relayedBy?.panelId === panelId || (item.talk ?? []).some(said => said.reader?.panelId === panelId);
 }
 
 /** The text as typed: Pane's line is one line, so only the ends' whitespace may differ. */
 const same = (a: string, b: string) => oneLine(a).trim() === oneLine(b).trim();
+
+/** Whether `typed` carries these words of the person's. What follows them in brackets depends on when it was typed. */
+function isWordsLine(item: NotifyItem, said: NotifyTalkEntry, typed: string): boolean {
+  return said.by === undefined && typed.startsWith(oneLine(`${said.submitted ? 'reply' : 'comment'}: ${askerRef(item)} → "${said.text}`));
+}
 
 /**
  * A message typed into this tab that Pane's approval records vouch for: an approval this tab asks,
@@ -91,7 +107,8 @@ export function paneApprovalLine(text: string, panelId: string, items: readonly 
     case 'answer':
       return named(parsed.refs[0]).some(item => item.answerSummary !== undefined && same(answerLine(item), typed)) ? parsed : undefined;
     case 'reply':
-      return named(parsed.refs[0]).some(item => item.reply && same(replyLine(item, item.reply), typed)) ? parsed : undefined;
+    case 'comment':
+      return named(parsed.refs[0]).some(item => (item.reply && same(replyLine(item, item.reply), typed)) || (item.talk ?? []).some(said => isWordsLine(item, said, typed))) ? parsed : undefined;
     case 'correction':
       return named(parsed.refs[0]).some(item => (item.corrections?.length ?? 0) > 0 || item.reply?.fixed !== undefined || item.relayedBy !== undefined) ? parsed : undefined;
     case 'closed':

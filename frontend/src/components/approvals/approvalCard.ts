@@ -4,6 +4,7 @@ import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../
 import { machineOfItem } from '../../../../shared/todoKey';
 import { todoRefOfItem } from '../../stores/todosStore';
 import { isOpenForSession } from '../../../../shared/approvalOpen';
+import { isSubmission, talkLine, unansweredWords, wordsReader } from '../../../../shared/approvalTalk';
 import { approvalStatus, replyReader, sentenceStart } from '../../../../shared/approvalStatus';
 
 /**
@@ -20,13 +21,14 @@ export interface ReplyLine {
 /** What the approval says about the person's last reply, or nothing when there's none. */
 export function replyLine(item: NotifyItem): ReplyLine | null {
   const reply = item.reply;
-  if (!reply) return null;
+  // A submission's place is in the talk, beside its words.
+  if (!reply || (item.state === 'waiting' && isSubmission(item))) return null;
   const status = approvalStatus(item);
   switch (reply.state) {
     case 'reading':
       return { tone: 'muted', text: `${status?.text ?? `${sentenceStart(replyReader(item))} is reading your reply`}…` };
     case 'answer':
-      return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}` };
+      return { tone: 'success', text: `Taken as your answer${reply.picks?.some(Boolean) ? `: ${reply.picks.map(pick => pick || '—').join(' · ')}, with your note “${reply.text}”` : `: “${reply.text}”`}${item.unconfirmed ? `. ${wordsReader(item)} didn’t confirm.` : ''}` };
     // Only a reply an older Pane took as a question.
     case 'question':
       return { tone: 'warning', text: `Taken as a question: ${status?.text ?? `${sentenceStart(replyReader(item))} is getting more context`}${status?.text.includes(':') ? '' : '…'}` };
@@ -43,7 +45,10 @@ export type CardChip = { tone: 'info' | 'warning' | 'muted' | 'success'; text: s
 export function cardChip(item: NotifyItem): CardChip {
   if (item.state === 'answered') return { tone: 'success', text: 'Answered' };
   if (item.state !== 'waiting') return null;
-  if (item.readyAgain !== undefined) return { tone: 'info', text: 'Updated · ready again' };
+  if (item.readyAgain !== undefined) return { tone: 'info', text: item.talk?.length ? `${wordsReader(item)} replied` : 'Updated · ready again' };
+  if (isSubmission(item)) return { tone: 'muted', text: `Waiting on ${wordsReader(item)}` };
+  // Read and left: the card came back without a reply.
+  if (unansweredWords(item).at(-1)?.ended) return { tone: 'warning', text: talkLine(item)?.text.replace(/\.$/u, '') ?? '' };
   // The reader by name, for every kind of reader (P7).
   if (item.reply?.state === 'question') return { tone: 'warning', text: `${sentenceStart(replyReader(item))} is getting more context` };
   if (item.reply?.state === 'reading') return { tone: 'muted', text: `${sentenceStart(replyReader(item))} is reading your reply` };

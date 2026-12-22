@@ -265,6 +265,8 @@ export interface NotifyQuestion {
    * Waiting on you while it waits.
    */
   todo?: NotifyTodoLink;
+  /** `--hard-to-undo`: a pick sent with words is not acted on until the agent has answered them. */
+  hardToUndo?: boolean;
 }
 
 /** A prompt an agent shows in its terminal, asked here too; the first answer from either place wins. */
@@ -281,8 +283,8 @@ export interface NotifyRequest extends Partial<NotifyQuestion> {
   /** Keep waiting on a question an earlier call returned `waiting` for. */
   resume?: string;
   /**
-   * `runpane notify --took <id|Q-n> answer|question`: deprecated (D-653), accepted and changes
-   * nothing. A delivered reply is already the answer, and `--update` reopens it for a question.
+   * `runpane notify --took <id|Q-n> answer`: the agent acted on what the person submitted with words,
+   * so the card is done. Anything else (`question`, a reply already taken as the answer) changes nothing.
    */
   took?: string;
   tookAs?: 'answer' | 'question';
@@ -347,8 +349,8 @@ export type NotifyResultBody =
    * the approval. `replyId` is given only to this call, so it lets its agent continue with --update
    * even from outside a Pane tab (D-294).
    */
-  | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
-  /** --took (deprecated): the word it was given back; nothing changed. */
+  | { reply: string; picks?: string[]; id: string; replyId: string; next: string; /** Not an answer: the card stays open. Absent from older machines. */ comment?: true }
+  /** --took: the word it was given back; `next` says what it did, when it did something. */
   | { took: 'answer' | 'question'; id: string; next?: string }
   /** --close: the asker withdrew its own card; nothing was sent. */
   | { closed: true; id: string }
@@ -571,6 +573,54 @@ export interface NotifyItem extends NotifyQuestion {
   readyAgain?: number;
   /** The orchestrator tab that relayed this worker's question: it reads a reply when the worker can't. */
   relayedBy?: { panelId: string; name: string };
+  /**
+   * The person's comments and submissions, and the agent's answers in words alone, oldest first. An
+   * answer that changes the card is a version instead, which takes the words it answers with it.
+   */
+  talk?: NotifyTalkEntry[];
+  /** Done because the agent's turn ended after it read the pick and words, without saying so. */
+  unconfirmed?: true;
+  /** Snapshot only: this machine takes comments on this card. Absent from an older machine. */
+  takesComments?: true;
+  /** Snapshot only: what the agent is doing about the person's latest unanswered words. */
+  talkStatus?: NotifyTalkStatus;
+}
+
+/** One thing said on a card: the person's words, or (with `by`) the agent's answer in words alone. */
+export interface NotifyTalkEntry {
+  /** Each is delivered once, by id. */
+  id: string;
+  /** Empty for a submission that only sends picks after a comment. */
+  text: string;
+  /** Epoch ms. */
+  at: number;
+  /** The agent that said it; absent for the person. */
+  by?: string;
+  /** Sent with Submit: the card is with the agent. */
+  submitted?: true;
+  /** Submitted picks, one label per question, in order. */
+  picks?: string[];
+  /** The person's words: on their way, with the agent, or nobody can read them now. */
+  state?: 'sending' | 'delivered' | 'unread';
+  reader?: NotifyReplyReader;
+  deliveredAt?: number;
+  /** answered: the agent replied. silent, limit: its turn ended (at its usage limit) without a reply. */
+  ended?: 'answered' | 'silent' | 'limit';
+  /** The version that answered it, which shows these words itself (`NotifyRevision.replied`). */
+  version?: number;
+}
+
+/** What an agent's tab is doing, as far as Pane can see. */
+export type NotifyAgentState = 'working' | 'idle' | 'prompt' | 'stopped' | 'limit';
+
+/**
+ * sending: on its way. busy: the agent has other work first. received, working: it has the words.
+ * prompt: it waits on a question in its tab. stopped, limit: it can't get to them now.
+ */
+export interface NotifyTalkStatus {
+  kind: 'sending' | 'busy' | 'received' | 'working' | 'prompt' | 'stopped' | 'limit';
+  /** The agent's tab, when it is on this machine. */
+  panelId?: string;
 }
 
 /**
@@ -710,6 +760,7 @@ export interface NotifySharedState {
 /** Commands a connected screen or phone sends the host (`notify:remote-command`). */
 export type NotifyRemoteCommand =
   | NotifyAnswerCommand
+  | NotifyCommentCommand
   | { type: 'undo' | 'dismiss' | 'skip'; id: string }
   | { type: 'remind'; id: string; after: Exclude<NotifyRemindAfter, 'pane'> }
   /** A phone opens an item's link `index` beside its card, with the host's fallbacks (`paneId` is the Pane shown there). */
@@ -783,6 +834,21 @@ export interface NotifyAnswerCommand {
   version?: number;
 }
 
+/**
+ * The person's words on a card that `takesComments`. A comment leaves the card with them. With `submit`
+ * the picks go too: alone they are the answer, and with words the card waits on the agent.
+ */
+export interface NotifyCommentCommand {
+  type: 'comment';
+  id: string;
+  text: string;
+  /** One label per question, '' for none. */
+  picks?: string[];
+  submit?: true;
+  /** The version on the screen that sent it; a submission for an earlier one is refused. */
+  version: number;
+}
+
 /** The error code of an answer refused because it was given to an earlier version of its item. */
 export const NOTIFY_CHANGED_CODE = 'ERR_NOTIFY_CHANGED';
 
@@ -793,6 +859,7 @@ export function notifyAnswerCommand(item: Pick<NotifyItem, 'id' | 'version'>, an
 
 export type NotifyCommand =
   | NotifyAnswerCommand
+  | NotifyCommentCommand
   | { type: 'undo'; id: string }
   /** ✕: hide from the strip; it keeps waiting in the inbox. */
   | { type: 'dismiss'; id: string }

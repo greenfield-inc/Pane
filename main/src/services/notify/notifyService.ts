@@ -6,10 +6,12 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
+import { approvalHolder } from '../../../../shared/approvalStatus';
 import {
   countsAsWaiting,
   DEFAULT_NOTIFY_SETTINGS,
   isTabLink,
+  type NotifyAgentState,
   type NotifyCaller,
   type NotifyCommand,
   type NotifyInstructionsFile,
@@ -130,6 +132,9 @@ export interface NotifyServiceDependencies {
   typeIntoTab?: NotifyQueueEnvironment['typeIntoTab'];
   takesEvents?: NotifyQueueEnvironment['takesEvents'];
   answerCollected?: NotifyQueueEnvironment['answerCollected'];
+  eventUnread?: NotifyQueueEnvironment['eventUnread'];
+  /** What the agent in a tab is doing; undefined where Pane can't see it. */
+  agentState?: (panelId: string) => Promise<NotifyAgentState | undefined>;
   /** Seconds since the person last used this computer; Infinity while its screen is locked. Absent: in use. */
   idleSeconds?: () => number;
   /**
@@ -151,6 +156,8 @@ export interface NotifyServiceDependencies {
 const IN_USE_SECONDS = 120;
 /** How often Pane re-reads that, while it matters (`inUseMatters`). */
 const IN_USE_POLL_MS = 5_000;
+/** How often Pane re-reads what an agent is doing while the person waits on its words. */
+const READERS_POLL_MS = 2_000;
 const SWEEP_MS = 60_000;
 /** Bursts of Pane and Session events settle before one sweep. */
 const SWEEP_SETTLE_MS = 500;
@@ -187,6 +194,8 @@ export class NotifyService {
   private readonly timers: Array<ReturnType<typeof setInterval>> = [];
   private sweepTimer?: ReturnType<typeof setTimeout>;
   private inUseTimer?: ReturnType<typeof setInterval>;
+  private readersTimer?: ReturnType<typeof setTimeout>;
+  private readingAgents = false;
   /** When each item last came back ready again, as the phone was last told. */
   private readyAgainSeen = new Map<string, number>();
 
@@ -215,6 +224,7 @@ export class NotifyService {
       typeIntoTab: deps.typeIntoTab,
       takesEvents: deps.takesEvents,
       answerCollected: deps.answerCollected,
+      eventUnread: deps.eventUnread,
       tabAlive: deps.tabAlive,
       workerQuestionGone: (inboxId) => {
         try {
@@ -238,6 +248,7 @@ export class NotifyService {
     this.queue.on('change', () => {
       this.scheduleBroadcast();
       this.syncInUsePoll();
+      this.followReaders();
     });
     this.queue.on('chime', () => this.sendToMainWindow('notify:chime'));
     deps.configManager.on('config-updated', (config: AppConfig) => {
@@ -276,6 +287,7 @@ export class NotifyService {
     this.timers.push(setInterval(() => this.queue.sweep(), SWEEP_MS));
     for (const timer of this.timers) timer.unref?.();
     this.queue.sweep();
+    this.followReaders();
     this.scheduleBroadcast();
   }
 
@@ -427,6 +439,28 @@ export class NotifyService {
     this.inUseTimer.unref?.();
     // The person may have come or gone while nothing polled.
     this.queue.pollInUse();
+  }
+
+  /** Reads what the agents holding the person's words are doing, for as long as any does. */
+  private followReaders(): void {
+    if (this.readersTimer || this.readingAgents || this.queue.wordsReaders().length === 0) return;
+    this.readingAgents = true;
+    void this.readAgents().finally(() => {
+      this.readingAgents = false;
+      if (this.queue.wordsReaders().length === 0) return;
+      this.readersTimer = setTimeout(() => {
+        this.readersTimer = undefined;
+        this.followReaders();
+      }, READERS_POLL_MS);
+      this.readersTimer.unref?.();
+    });
+  }
+
+  private async readAgents(): Promise<void> {
+    for (const { id, panelId } of this.queue.wordsReaders()) {
+      const state = panelId ? await this.deps.agentState?.(panelId).catch(() => undefined) : undefined;
+      this.queue.noteAgent(id, state);
+    }
   }
 
   private scheduleSweep(): void {
@@ -585,7 +619,7 @@ export class NotifyService {
   private async runOnMachine(command: Exclude<Extract<NotifyCommand, { id: string }>, { type: 'open-in-pane' | 'open-link' | 'open-url' | 'ask-agent' | 'open-resources' }>): Promise<void> {
     const target = this.queue.remoteTarget(command.id);
     if (!target) return;
-    if (command.type === 'close' || command.type === 'reopen' || command.type === 'override') {
+    if (command.type === 'close' || command.type === 'reopen' || command.type === 'override' || command.type === 'comment') {
       if (!target.online) {
         throw new PaneError('ERR_APPROVALS_MACHINE_OFFLINE', `${target.machine} is offline, so this item can't change. Nothing was sent.`, `Try again when ${target.machine} is back.`);
       }
@@ -692,6 +726,7 @@ export class NotifyService {
     for (const timer of this.timers) clearInterval(timer);
     clearTimeout(this.sweepTimer);
     clearInterval(this.inUseTimer);
+    clearTimeout(this.readersTimer);
     for (const timer of this.pushTimers.values()) clearTimeout(timer);
     this.queue.dispose();
     if (this.shortcut) globalShortcut.unregister(this.shortcut);
@@ -912,7 +947,7 @@ export class NotifyService {
       waiting: this.queue.waitingItems().filter(item => item.staleSince === undefined && !item.quiet),
       paused: snapshot.pausedUntil !== null,
     });
-    this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && !item.quiet).length : 0);
+    this.showBadge(snapshot.settings.enabled ? snapshot.items.filter(item => countsAsWaiting(item) && approvalHolder(item) !== 'agent' && !item.quiet).length : 0);
     this.announce(unannounced);
     this.sendToMainWindow('notify:snapshot', snapshot);
     for (const contents of this.windows.webContents()) contents.send('notify:snapshot', snapshot);

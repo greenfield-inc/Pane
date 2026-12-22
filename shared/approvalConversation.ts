@@ -1,4 +1,4 @@
-import type { NotifyChoice, NotifyItem, NotifyLink, NotifyVersion } from './types/notify';
+import type { NotifyChoice, NotifyItem, NotifyLink, NotifyTalkEntry, NotifyVersion } from './types/notify';
 import { questionsOf } from './approvalReply';
 
 /**
@@ -56,6 +56,12 @@ export function approvalRounds(item: NotifyItem): ApprovalRound[] {
     if (summary) round.summary = summary;
     return [round];
   });
+}
+
+/** The rounds and everything said between them, oldest first. Words a version answered show in its round. */
+export function approvalTimeline(item: NotifyItem): Array<{ at: number; round: ApprovalRound } | { at: number; said: NotifyTalkEntry }> {
+  const said = (item.talk ?? []).filter(entry => entry.version === undefined).map(entry => ({ at: entry.at, said: entry }));
+  return [...approvalRounds(item).map(round => ({ at: round.at, round })), ...said].sort((a, b) => a.at - b.at);
 }
 
 function currentVersion(item: NotifyItem): NotifyVersion {

@@ -225,6 +225,7 @@ export interface ParsedArgs {
   notifyLinks?: string;
   /** `notify --check`: check the card and print it as Pane would post it, posting nothing. */
   notifyCheck?: boolean;
+  notifyHardToUndo?: boolean;
   notifyRelays?: string;
   notifyAboutSession?: string;
   notifyQuestions?: string;
@@ -363,6 +364,7 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--expect-revision', ['sessions switch-profile']],
   ['--relays', ['notify', 'ask']],
   ['--questions', ['notify', 'ask', 'report', 'todos ask', 'todos comment']],
+  ['--hard-to-undo', ['notify']],
   ['--took', ['notify']],
   ['--took-as', ['notify']],
   ['--close', ['notify']],
@@ -914,6 +916,10 @@ function parseFlags(rawArgs: string[], parsed: ParsedArgs): void {
       throw new Error(`${arg} is only valid with runpane ${owners.join(' or runpane ')}.`);
     }
     // `todos update --check <n,...>` takes a value; on notify `--check` is a switch.
+    if (parsed.command === 'notify' && arg === '--hard-to-undo') {
+      parsed.notifyHardToUndo = true;
+      continue;
+    }
     if (parsed.command === 'notify' && arg === '--check') {
       parsed.notifyCheck = true;
       continue;

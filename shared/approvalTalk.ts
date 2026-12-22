@@ -1,0 +1,116 @@
+import { sentenceStart } from './approvalStatus';
+import { leadingQn } from './leadingQn';
+import { isTodosOwnCard, type NotifyItem, type NotifyReply, type NotifyTalkEntry } from './types/notify';
+
+/**
+ * Comment and Submit on an approval: a comment leaves the card with the person, and a submission with
+ * words (or with a comment still unanswered) leaves it with the agent. The machine that holds the card
+ * and every screen read the same rules here.
+ */
+
+/** Whether the person can comment on this card. The rest pause the agent's turn on the answer itself, or are Pane's own. */
+export function canTakeComments(item: NotifyItem): boolean {
+  return item.state === 'waiting' && (item.ui === 'options' || item.ui === 'approve' || item.ui === 'ask')
+    && !item.agentPrompt && !item.optionsOnly && !item.replyIsAnswer && !item.lease && !item.machineHealth && !item.relay
+    && item.originKind !== 'pane' && !isTodosOwnCard(item);
+}
+
+/** What the person said that the agent hasn't answered, oldest first. */
+export function unansweredWords(item: NotifyItem): NotifyTalkEntry[] {
+  return (item.talk ?? []).filter(said => said.by === undefined && said.ended !== 'answered');
+}
+
+/** Those the agent may still answer in this turn: not the ones it read and left. */
+export function openWords(item: NotifyItem): NotifyTalkEntry[] {
+  return unansweredWords(item).filter(said => said.ended === undefined);
+}
+
+/** Submit sends picks alone as the answer; with words, or a comment still open, the agent has to act first. */
+export function submitsAnswer(item: NotifyItem, text: string): boolean {
+  return !text.trim() && openWords(item).length === 0;
+}
+
+const HARD_TO_UNDO = /\b(merge|release|publish|deploy|migrate|pay|buy|purchase|delete|force[- ]push)\b/iu;
+
+/** The asker marked it, or its title or an option names something that can't be taken back. */
+export function isHardToUndo(item: Pick<NotifyItem, 'hardToUndo' | 'title' | 'choices' | 'questions'>): boolean {
+  if (item.hardToUndo) return true;
+  const questions = item.questions ?? [];
+  const labels = [...item.choices ?? [], ...questions.flatMap(question => question.choices)].map(choice => choice.label);
+  return [item.title, ...questions.map(question => question.title), ...labels].some(text => HARD_TO_UNDO.test(text));
+}
+
+/** The words of several comments as one text. */
+export function joinedWords(words: readonly NotifyTalkEntry[]): string {
+  return words.map(said => said.text).filter(Boolean).join('\n');
+}
+
+/**
+ * A submission as the card's `reply`. In state `question` it reads "is getting more context" on every
+ * version of Pane, which keeps the card with the agent there too.
+ */
+export function submissionReply(item: NotifyItem, said: NotifyTalkEntry): NotifyReply {
+  const reply: NotifyReply = { id: said.id, text: said.text || joinedWords(unansweredWords(item)), at: said.at, state: 'question' };
+  if (said.picks) reply.picks = said.picks;
+  if (said.reader) reply.reader = said.reader;
+  if (said.deliveredAt !== undefined) reply.deliveredAt = said.deliveredAt;
+  return reply;
+}
+
+/** Whether `item.reply` is a submission's, not a reply an older screen typed. */
+export function isSubmission(item: NotifyItem): boolean {
+  return item.reply !== undefined && (item.talk ?? []).some(said => said.id === item.reply?.id);
+}
+
+/** What the agent does with the words, in as few as it can be: it is read with every one of them. */
+export function wordsNext(item: NotifyItem, said: NotifyTalkEntry, ref = leadingQn(item.title) ?? item.id): string {
+  const update = `runpane notify --update ${ref} --what-changed "…"`;
+  if (!said.submitted) return `not an answer; reply: ${update}`;
+  if (said.picks && isHardToUndo(item)) return `don't act on the pick; reply first: ${update}`;
+  return `when done: runpane notify --took ${ref} answer; to reply: ${update}`;
+}
+
+/** Who `by` is on screen: the asker's own tab reads as its agent ("Claude"), anyone else by name. */
+export function speakerName(item: NotifyItem, by: string): string {
+  const orchestrator = item.source.session?.orchestrator ? `the ${item.source.session.name} orchestrator` : undefined;
+  return by === item.source.name || by === orchestrator ? item.source.agent : sentenceStart(by);
+}
+
+/** The agent the card's latest words are with. */
+export function wordsReader(item: NotifyItem): string {
+  const reader = unansweredWords(item).at(-1)?.reader ?? item.reply?.reader;
+  return reader ? speakerName(item, reader.name) : item.source.agent;
+}
+
+/** Where the person's latest words stand, in the agent's place in the talk. `moving` only while a reply is on its way. */
+export interface TalkLine {
+  text: string;
+  moving: boolean;
+  tone: 'muted' | 'warning';
+  /** The tab whose stopped agent the person can start. */
+  start?: string;
+}
+
+/** Null when nothing is unanswered. */
+export function talkLine(item: NotifyItem): TalkLine | null {
+  const said = item.state === 'waiting' ? unansweredWords(item).at(-1) : undefined;
+  if (!said) return null;
+  const agent = wordsReader(item);
+  const warning = (text: string): TalkLine => ({ text, moving: false, tone: 'warning' });
+  if (said.ended === 'limit') return warning(`${agent} reached its usage limit before it answered.`);
+  if (said.ended) return warning(`${agent} didn't answer.`);
+  if (said.state === 'unread') return warning('No agent can read this right now. You can still submit a pick.');
+  const read = said.state === 'delivered';
+  switch (item.talkStatus?.kind ?? (read ? 'received' : 'sending')) {
+    case 'sending': return { text: `Sending to ${agent}`, moving: true, tone: 'muted' };
+    case 'received': return { text: `${agent} has your comment`, moving: true, tone: 'muted' };
+    case 'working': return { text: `${agent} is working on it`, moving: true, tone: 'muted' };
+    case 'busy': return { text: `${agent} is busy with other work and reads this next.`, moving: false, tone: 'muted' };
+    case 'prompt': return warning(`${agent} is waiting on a question in its own tab.`);
+    case 'limit': return warning(`${agent} is at its usage limit${read ? '' : ", so it hasn't read this yet"}.`);
+    case 'stopped': {
+      const line = warning(read ? `${agent} stopped.` : `${agent} isn't running, so it hasn't read this yet.`);
+      return item.talkStatus?.panelId ? { ...line, start: item.talkStatus.panelId } : line;
+    }
+  }
+}

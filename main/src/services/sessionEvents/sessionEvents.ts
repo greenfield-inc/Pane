@@ -103,6 +103,11 @@ export class SessionEvents {
     return true;
   }
 
+  /** Whether a card's line still waits for its orchestrator to read it. */
+  isUnread(cardKey: string): boolean {
+    return this.store.queued().some(message => message.operationId === `${PREFIX}answer:${cardKey}`);
+  }
+
   /** Whether card lines for this tab become events. */
   takesTab(panelId: string): boolean {
     return this.host.sessionOf(panelId) !== undefined;
