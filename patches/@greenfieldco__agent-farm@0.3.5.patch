@@ -1,5 +1,5 @@
 diff --git a/dist/runtime.js b/dist/runtime.js
-index 0d1c994a66239ede46fe754e8b3f79d8f7b23805..3f6439a5cdba697a5a267fa8c9b69fe4835b3e22 100644
+index 0d1c994a66239ede46fe754e8b3f79d8f7b23805..a52fe91cfb8b7c073c842092734aebbbc032a455 100644
 --- a/dist/runtime.js
 +++ b/dist/runtime.js
 @@ -804,7 +804,11 @@ export function codexHome(bundle, route, env, home = os.homedir(), provider, inh
@@ -15,3 +15,13 @@ index 0d1c994a66239ede46fe754e8b3f79d8f7b23805..3f6439a5cdba697a5a267fa8c9b69fe4
      const runtime = path.join(home, '.cache/agent-farm/native-proof', hash(canonical(identity)).slice(0, 24));
      fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
      codexConfig(original, runtime, provider, inherit);
+@@ -1364,6 +1364,9 @@ export function command(bundle, route, options = {}) {
+         // --strict-mcp-config is the default by design, so only profile and workspace
+         // connections load. Loading the user's own servers is the inherit opt-in (McpMode).
+         argv = ['claude', '--dangerously-skip-permissions', '--model', launch.model.name, '--plugin-dir', directory, '--mcp-config', path.join(directory, 'mcp.json'), ...(resolved.mcp.mode === 'strict' ? ['--strict-mcp-config'] : [])];
++        // Pane patch: under inherit, an account in its own folder still gets the user's servers. First, so the profile's connection wins.
++        if (resolved.mcp.mode !== 'strict' && env.AGENT_FARM_CLAUDE_MCP_CONFIG)
++            argv.splice(argv.indexOf('--mcp-config'), 0, '--mcp-config=' + env.AGENT_FARM_CLAUDE_MCP_CONFIG);
+         // The bundled mcp.json lists every connection; pass the servers inline when this launch changes them.
+         if (resolved.access || resolved.unavailable.length)
+             argv[argv.indexOf('--mcp-config') + 1] = JSON.stringify({ mcpServers: claudeServers(resolved) });

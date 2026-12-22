@@ -15,8 +15,13 @@ set, which Pane does for an account the person added
 1. The account is part of the home's identity, so each account has its own.
 2. A start whose account has no `auth.json` is refused.
 
-`main/src/services/agentFarm/codexAccountHome.test.ts` runs the patched
-function. Drop the patch once a release has both.
+Claude reads the person's own MCP servers only from `~/.claude.json`, so a
+launch that asks for them (MCP mode `inherit`) lost them on an added account. In
+`command`, `AGENT_FARM_CLAUDE_MCP_CONFIG` names that file for such a launch; a
+strict one, the default, still gets none. Nothing is copied.
+
+`main/src/services/agentFarm/accountPatch.test.ts` runs the patched
+functions. Drop the patch once a release has all three.
 
 ## @xterm/addon-search
 

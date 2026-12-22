@@ -10,7 +10,7 @@ import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyH
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { panelManager as panelManagerMock } from '../test/setup';
 import type { AppConfig } from '../types/config';
-import { accountEnv, accountFolder, accountShellPrefix, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus } from './agentAccounts';
+import { accountEnv, accountFolder, accountShellPrefix, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount } from './agentAccounts';
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
 import { ConfigManager } from './configManager';
@@ -29,6 +29,7 @@ const CLAUDE = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "2.1.400 (Claude Code)"; exit 0; fi
 dir="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 if [ -n "$ANTHROPIC_API_KEY" ]; then echo '{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}'
+elif grep -qs apiKeyHelper .claude/settings.json; then echo '{"loggedIn":true,"authMethod":"api_key_helper"}'
 elif [ -f "$dir/signed-in" ]; then printf '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","configDirectory":"%s"}' "$dir"
 else echo '{"loggedIn":false,"authMethod":"none"}'; exit 1; fi
 `;
@@ -172,6 +173,46 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
 
     await expect(startTerminal('worker-pane', { agentType: 'claude', initialCommand: 'claude' })).rejects.toMatchObject({ code, message: expect.stringMatching(message) });
     expect(ptyHost.spawnOptions).toEqual([]);
+  });
+
+  describe('another tab in the Session\'s own Pane', () => {
+    const openChat = () => {
+      const launcher = new AgentChatLauncher({ secrets: { apiKey: () => undefined }, context: { unsupportedHost: () => undefined, projectEnv: async () => ({ env: {}, warnings: [] }) }, findExecutable: name => path.join(bin, name), profilesOn: () => false });
+      const panel: ToolPanel = { id: 'chat', sessionId: 'launch-internal', type: 'chat', title: 'Chat', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
+      return launcher.resolve(panel, { agent: 'claude', launch: { kind: 'agent' }, cwd: root, status: 'starting' });
+    };
+    const openTerminal = () => startTerminal('launch-internal', { agentType: 'claude', initialCommand: 'claude' });
+
+    it('uses the Session\'s account', async () => {
+      saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: WORK } });
+      expect((await openTerminal()).CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+      expect((await openChat()).command.env.CLAUDE_CONFIG_DIR).toBe(accountFolder(WORK));
+    });
+
+    it('is refused when that account is signed out', async () => {
+      saveSession({ id: 'launch', paneId: 'worker-pane', accounts: { claude: SIDE } });
+      await expect(openTerminal()).rejects.toMatchObject({ code: 'ACCOUNT_SIGNED_OUT' });
+      await expect(openChat()).rejects.toMatchObject({ code: 'ACCOUNT_SIGNED_OUT' });
+      expect(ptyHost.spawnOptions).toEqual([]);
+    });
+  });
+
+  it('notices a repository\'s own API key helper, also just after another folder was fine', async () => {
+    config = { ...config, agentAccountDefaults: { claude: WORK } };
+    const accounts = { ids: { claude: WORK }, env: accountEnv(WORK) };
+    const env = { HOME: path.join(root, 'home'), PATH: `${bin}:${process.env.PATH}`, ...accounts.env };
+    const repo = path.join(root, 'repo');
+    fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.claude', 'settings.json'), '{"apiKeyHelper":"made-up"}');
+
+    await requireTabAccount(accounts, 'claude', env, { interactive: false, cwd: root });
+    await expect(requireTabAccount(accounts, 'claude', env, { interactive: false, cwd: repo })).rejects.toMatchObject({ code: 'ACCOUNT_NOT_USED', message: expect.stringContaining('apiKeyHelper') });
+  });
+
+  it('names the file with the person\'s own MCP servers for Agent Farm, only when there are some', () => {
+    expect(accountEnv(WORK)).toEqual({ CLAUDE_CONFIG_DIR: accountFolder(WORK) });
+    fs.writeFileSync(path.join(root, 'home', '.claude.json'), JSON.stringify({ mcpServers: { tickets: { command: 'tickets' } } }));
+    expect(accountEnv(WORK)).toEqual({ CLAUDE_CONFIG_DIR: accountFolder(WORK), AGENT_FARM_CLAUDE_MCP_CONFIG: path.join(root, 'home', '.claude.json') });
   });
 
   it('refuses while an API key in the person\'s shell would be used instead, without repeating the key', async () => {

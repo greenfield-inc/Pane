@@ -36,7 +36,7 @@ packageExtensionsChecksum: sha256-/LgJigU1txlETAZQs2DULt1lkC6nWQKuqIHDRe5/KjQ=
 
 patchedDependencies:
   '@greenfieldco/agent-farm@0.3.5':
-    hash: d3d77ca331b0f1433473f194b4efc161b3ed7a76e1a89e77095a240080219e25
+    hash: 614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7
     path: patches/@greenfieldco__agent-farm@0.3.5.patch
   '@xterm/addon-search@0.17.0-beta.299':
     hash: a635d32daffed7fac6ef9a145606b3daa1d1954f39aaf834d8ca6aa4de7b58ba
@@ -66,7 +66,7 @@ importers:
         version: 0.60.0
       '@greenfieldco/agent-farm':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=d3d77ca331b0f1433473f194b4efc161b3ed7a76e1a89e77095a240080219e25)
+        version: 0.3.5(patch_hash=614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7)
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
@@ -387,7 +387,7 @@ importers:
         version: 0.60.0
       '@greenfieldco/agent-farm':
         specifier: 0.3.5
-        version: 0.3.5(patch_hash=d3d77ca331b0f1433473f194b4efc161b3ed7a76e1a89e77095a240080219e25)
+        version: 0.3.5(patch_hash=614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7)
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
@@ -12086,7 +12086,7 @@ snapshots:
       '@types/hast': 3.0.4
       shiki: 3.23.0
 
-  '@greenfieldco/agent-farm@0.3.5(patch_hash=d3d77ca331b0f1433473f194b4efc161b3ed7a76e1a89e77095a240080219e25)':
+  '@greenfieldco/agent-farm@0.3.5(patch_hash=614e94d3321286a36aa22b60e65d31cad8a7832131e38bd9a67e6baa02494fc7)':
     dependencies:
       '@clack/prompts': 1.9.0
       smol-toml: 1.8.0

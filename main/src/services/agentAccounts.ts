@@ -51,8 +51,8 @@ const SHARED_SETUP = {
   },
 } as const satisfies Record<AccountVendor, { folders: readonly string[]; files: readonly string[]; ensure: readonly string[] }>;
 
-/** Every variable that picks an account. AGENT_FARM_CODEX_ACCOUNT gives each its own Codex runtime home (patches/README.md). */
-const ACCOUNT_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'AGENT_FARM_NATIVE_CODEX_HOME', 'AGENT_FARM_CODEX_ACCOUNT'] as const;
+/** Every variable that picks an account. Two are for Pane's patched Agent Farm (patches/README.md): a Codex home per account, and the person's own Claude MCP servers. */
+const ACCOUNT_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'AGENT_FARM_NATIVE_CODEX_HOME', 'AGENT_FARM_CODEX_ACCOUNT', 'AGENT_FARM_CLAUDE_MCP_CONFIG'] as const;
 
 const SIGNED_IN_TTL_MS = 5 * 60_000;
 const USAGE_TTL_MS = 5 * 60_000;
@@ -72,8 +72,9 @@ export function accountFolder(id: AccountId): string {
 export function accountEnv(id: AccountId): Record<string, string> {
   if (isOriginalAccount(id)) return {};
   const folder = accountFolder(id);
+  const ownServers = claudeMcpServersFile(id);
   return accountVendor(id) === 'claude'
-    ? { CLAUDE_CONFIG_DIR: folder }
+    ? { CLAUDE_CONFIG_DIR: folder, ...(ownServers && { AGENT_FARM_CLAUDE_MCP_CONFIG: ownServers }) }
     : { CODEX_HOME: folder, AGENT_FARM_NATIVE_CODEX_HOME: folder, AGENT_FARM_CODEX_ACCOUNT: id };
 }
 
@@ -257,9 +258,9 @@ export function tabAccounts(tab: { paneId: string; orchestrationSessionId?: stri
   const accounts: TabAccounts = { ids: {}, env: {} };
   if (!config.agentAccounts || Object.keys(config.agentAccounts).length === 0) return accounts;
   const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
-  const session = tab.orchestrationSessionId
-    ? sessions.find(item => item.id === tab.orchestrationSessionId)
-    : sessions.find(item => item.associations.some(association => association.paneId === tab.paneId));
+  // As sessionSnapshotForTab: any tab in the Session's own Pane is its, not only its lead.
+  const session = sessions.find(item => item.id === tab.orchestrationSessionId || item.internalSessionId === tab.paneId)
+    ?? sessions.find(item => item.archived !== true && item.associations.some(association => association.paneId === tab.paneId && !association.machine));
   for (const vendor of ACCOUNT_VENDORS) {
     const id = session?.accounts?.[vendor] ?? config.agentAccountDefaults?.[vendor];
     if (!id || isOriginalAccount(id)) continue;
@@ -297,12 +298,12 @@ export function accountShellPrefix(from: TabAccounts, to: TabAccounts, shellType
 interface Answer { output: string; failed: boolean }
 
 /** Runs `line` in the person's shell. `interactive` reads their startup files, as a terminal tab does. Its output can name an account, so no caller logs it. */
-function askInShell(line: string, env: Record<string, string>, interactive: boolean): Promise<Answer> {
+function askInShell(line: string, env: Record<string, string>, interactive: boolean, cwd: string): Promise<Answer> {
   const shell = ShellDetector.getTabCommand(line, getRuntimeConfigManager().getPreferredShell());
   const args = !Array.isArray(shell.args) ? [shell.args] : interactive && process.platform !== 'win32' ? ['-l', '-i', ...shell.args] : shell.args;
   return new Promise(resolve => {
     const child = execFile(shell.shell, args, {
-      cwd: os.homedir(), env, timeout: ASK_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: !Array.isArray(shell.args),
+      cwd, env, timeout: ASK_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: !Array.isArray(shell.args),
     }, (error, stdout, stderr) => resolve({ output: `${stdout}\n${stderr}`, failed: error !== null }));
     child.stdin?.end();
   });
@@ -409,17 +410,18 @@ export function forgetAccountStatus(id: AccountId): void {
   for (const key of signedIn.keys()) if (key.startsWith(`${id}\n`)) signedIn.delete(key);
 }
 
-async function askStatus(id: AccountId, env: Record<string, string>, interactive: boolean): Promise<AgentAccountStatus> {
+/** Asked from `cwd`: a repository's own settings can name an API key helper. */
+async function askStatus(id: AccountId, env: Record<string, string>, interactive: boolean, cwd: string): Promise<AgentAccountStatus> {
   const folder = accountFolder(id);
-  if (accountVendor(id) === 'claude') return readClaudeStatus((await askInShell('claude auth status', env, interactive)).output, folder);
+  if (accountVendor(id) === 'claude') return readClaudeStatus((await askInShell('claude auth status', env, interactive, cwd)).output, folder);
   const posix = process.platform !== 'win32';
-  return readCodexStatus((await askInShell(posix ? 'codex login status; echo "PANE_CODEX_HOME=$CODEX_HOME"' : 'codex login status', env, interactive)).output, folder);
+  return readCodexStatus((await askInShell(posix ? 'codex login status; echo "PANE_CODEX_HOME=$CODEX_HOME"' : 'codex login status', env, interactive, cwd)).output, folder);
 }
 
 /** What the vendor's tool says about an account now. Its usage is asked for at most every five minutes. */
 export async function readAccountStatus(id: AccountId): Promise<AgentAccountStatus> {
   prepareAccountFolder(id);
-  const status = await askStatus(id, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, true);
+  const status = await askStatus(id, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, true, os.homedir());
   if (status.state !== 'signed-in') return status;
   let asked = usage.get(id);
   if (!asked || Date.now() - asked.at > USAGE_TTL_MS) {
@@ -445,9 +447,9 @@ export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVe
   }
   if (vendor === 'claude') await carryOverClaudeAnswers(id, cwd, env);
   // The names of the variables, never their values: a project's own key can change the answer.
-  const key = `${id}\n${interactive}\n${Object.keys(env).filter(variable => /^(ANTHROPIC|CLAUDE|CODEX|OPENAI)_/.test(variable)).sort().join()}`;
+  const key = `${id}\n${interactive}\n${cwd}\n${Object.keys(env).filter(variable => /^(ANTHROPIC|CLAUDE|CODEX|OPENAI)_/.test(variable)).sort().join()}`;
   if ((signedIn.get(key) ?? 0) > Date.now()) return;
-  const status = await askStatus(id, env, interactive);
+  const status = await askStatus(id, env, interactive, cwd);
   if (status.state === 'signed-out') {
     throw new PaneError('ACCOUNT_SIGNED_OUT', `The account ${name} isn't signed in on this computer, so ${tool} was not started. Pane never moves an agent to another account by itself.`, `Sign in to it in Settings > Accounts, or ${choose}`);
   }
