@@ -3242,9 +3242,10 @@ describe('runpane IPC handlers', () => {
     vi.mocked(panelManager.createPanel).mockResolvedValue(panel);
     vi.mocked(panelManager.getPanel).mockReturnValue(panel);
     await createRegistry(createServices()).invoke('runpane:panes:create', [{
-      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: 'thread-7' }],
+      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: 'thread-7', replacesPanelId: 'panel-sender' }],
     }]);
     expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ replacesPanelId: 'panel-sender' }),
       // The resumed conversation recorded another folder; the terminal pins it with --cd so Codex does not ask which to use.
       initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: 'thread-7', initialCommand: 'codex --yolo', resumeDirectory: expect.any(String) }),
     }));

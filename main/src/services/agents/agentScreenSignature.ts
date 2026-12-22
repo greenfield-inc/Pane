@@ -325,8 +325,10 @@ export function detectAgentFromScreen(text: string | undefined): CliAgentType | 
 
 // What each vendor prints when a turn stops at a usage limit, as Claude Code 2.1 and Codex 0.166 draw it.
 const CLAUDE_LIMIT_MENU = /^\s*(?:❯\s*)?\d+\.\s+Stop and wait for limit to reset\s*$/u;
-const CLAUDE_LIMIT_NOTICE = /^\s*⎿\s+(You['’]ve hit your (?:[\w-]+ )*limit\b.*)$/u;
-const CODEX_LIMIT_NOTICE = /^■\s+(You['’]ve hit your usage limit\b.*)$/u;
+/** The vendors' own words for it, from the installed programs: a limit, credits or a spend cap used up. */
+export const USAGE_LIMIT_WORDS = /^(?:You['’]ve hit your (?:[\w'’-]+ )*limit|(?:You['’]re|The organization you['’]re using is|Your (?:organization|workspace) is) out of (?:usage credits|extra usage|credits)|You hit your spend cap)\b/u;
+const CLAUDE_LIMIT_NOTICE = /^\s*⎿\s+(.*)$/u;
+const CODEX_LIMIT_NOTICE = /^■\s+(.*)$/u;
 /** Anything the agent or the person said after the notice: the notice is history then. A reply's lines are indented by two, a notice's own by five. */
 const CLAUDE_LATER = /^(?:⏺ (?!Automatic continue)|❯ \S| {2}[^\s⎿])/u;
 const CODEX_LATER = /^• /u;
@@ -345,14 +347,19 @@ export function usageLimitNotice(screenText: string, agentType: CliAgentType | u
   }
   // Otherwise its input box is back below the notice, and may hold unsent text.
   const box = findClaudeComposerBox(lines.map(line => line.trim()));
-  return box && lastNotice(lines.slice(0, box.rows.start - 1), CLAUDE_LIMIT_NOTICE, CLAUDE_LATER);
+  if (!box) return undefined;
+  const above = lines.slice(0, box.rows.start - 1);
+  // A hint ("new task? /clear …") sits right on the box; what Claude says is always a blank line above it.
+  if (/^ {2}[^\s⎿]/u.test(above.at(-1) ?? '')) above.pop();
+  return lastNotice(above, CLAUDE_LIMIT_NOTICE, CLAUDE_LATER);
 }
 
 function lastNotice(lines: readonly string[], notice: RegExp, later: RegExp): string | undefined {
-  const index = lines.map(line => notice.test(line)).lastIndexOf(true);
+  const words = lines.map(line => notice.exec(line)?.[1] ?? '');
+  const index = words.map(text => USAGE_LIMIT_WORDS.test(text)).lastIndexOf(true);
   if (index < 0 || lines.slice(index + 1).some(line => later.test(line))) return undefined;
   // The first `⎿` under a `⏺ Bash(…)` call is that command's output.
   const above = lines.slice(0, index).reverse().find(line => /^(?:\S|\s*⎿|$)/u.test(line));
   if (above && /^⏺ [\w ]+\(/u.test(above)) return undefined;
-  return notice.exec(lines[index])?.[1];
+  return words[index];
 }

@@ -568,6 +568,8 @@ export interface RunpanePaneCreateItem {
    * resume for this id and records it as the tab's id, so a restart resumes the same conversation.
    */
   resume?: string;
+  /** The tab a handoff came from: the new Pane's agent takes over its worker name. */
+  replacesPanelId?: string;
 }
 
 export interface RunpanePaneCreateRequest {

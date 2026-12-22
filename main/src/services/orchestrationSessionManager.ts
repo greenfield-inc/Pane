@@ -1606,7 +1606,13 @@ export class OrchestrationSessionManager extends EventEmitter {
     const record = data.sessions.find(session => session.associations.some(association => association.paneId === paneId));
     if (!record) return;
     try {
-      this.store.write(replaceSession(data, { ...record, associations: record.associations.map(association => association.paneId === paneId ? moveWorker(association, fromPanelId, toPanelId) : association) }));
+      this.store.write(replaceSession(data, {
+        ...record,
+        workerNames: record.workerNames && moveWorker(record.workerNames, fromPanelId, toPanelId),
+        // A link that names its tabs has the new one too.
+        associations: record.associations.map(association => association.paneId === paneId && association.panelIds.includes(fromPanelId) && !association.panelIds.includes(toPanelId)
+          ? { ...association, panelIds: [...association.panelIds, toPanelId] } : association),
+      }));
     } catch (error) {
       console.warn(`[OrchestrationSessionManager] Tab ${toPanelId} did not take over the worker name of ${fromPanelId}: ${reasonOf(error)}`);
     }
@@ -1649,7 +1655,6 @@ export class OrchestrationSessionManager extends EventEmitter {
         paneId: input.paneId,
         panelIds,
         attachedAt: new Date().toISOString(),
-        workerNames: linked?.workerNames,
       };
       const nextRecord = {
         ...current,
@@ -1700,7 +1705,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         attachedAt: new Date().toISOString(),
         machine: { id: member.machine.id, label: member.machine.label },
         name: member.name,
-        workerNames: linked?.workerNames,
+        workerTabs: linked?.workerTabs,
       };
       const nextRecord = {
         ...current,
@@ -1839,26 +1844,34 @@ export class OrchestrationSessionManager extends EventEmitter {
     const read = await Promise.all(record.associations.map(association => this.readPaneOverview(association, true)));
     const panes = read.filter(pane => !pane.archived && !pane.missing).map(pane => ({
       pane,
+      name: pane.name,
       reached: !pane.machine || pane.machine.state === 'online',
       // A computer with a Pane from before this one lists its agent tabs without what they are doing.
       tabs: pane.panels.filter(panel => panel.worker !== undefined || (pane.machine !== undefined && panel.agentType !== undefined)),
     }));
-    const associations = await withLock('orchestration-sessions', async () => {
+    const { names, associations } = await withLock('orchestration-sessions', async () => {
       const data = this.store.read();
       const current = this.findSession(data, { sessionId: record.id });
-      const named = nameWorkers(current.associations, panes.map(({ pane, reached, tabs }) => ({ paneId: pane.paneId, name: pane.name, tabs, complete: reached })));
-      if (named !== current.associations) this.store.write(replaceSession(data, { ...current, associations: named }));
-      return named;
+      const before = current.workerNames ?? {};
+      const names = nameWorkers(before, panes);
+      const associations = current.associations.map(association => {
+        const read = association.machine && panes.find(({ pane, reached }) => reached && pane.paneId === association.paneId);
+        const workerTabs = read?.tabs.map(tab => tab.panelId);
+        return workerTabs && workerTabs.join() !== association.workerTabs?.join() ? { ...association, workerTabs } : association;
+      });
+      if (names !== before || associations.some((association, index) => association !== current.associations[index])) {
+        this.store.write(replaceSession(data, { ...current, workerNames: names, associations }));
+      }
+      return { names, associations };
     });
     const workers: SessionWorker[] = [];
     const problems: string[] = [];
     for (const { pane, reached, tabs } of panes) {
-      const names = associations.find(association => association.paneId === pane.paneId)?.workerNames ?? {};
       const older = `Pane on ${pane.machine?.label} is older and can't say; update it there`;
       const unread = pane.machine?.state === 'older-pane' ? older : `${pane.machine?.label} can't be reached`;
       if (!reached) problems.push(`Pane ${pane.name} was not read: ${unread}.`);
       const pr = pane.pr ?? (pane.git?.prNumber === undefined ? undefined : { number: pane.git.prNumber, url: pane.git.prUrl, state: pane.git.prState });
-      for (const panelId of reached ? tabs.map(tab => tab.panelId) : Object.keys(names)) {
+      for (const panelId of reached ? tabs.map(tab => tab.panelId) : associations.find(association => association.paneId === pane.paneId)?.workerTabs ?? []) {
         const name = names[panelId];
         if (!name) continue;
         const tab = tabs.find(candidate => candidate.panelId === panelId);
@@ -2980,7 +2993,10 @@ export class OrchestrationSessionManager extends EventEmitter {
     // SAFETY: terminal panels persist TerminalPanelState as their custom state.
     const state = (panel.state.customState ?? {}) as TerminalPanelState;
     if (!state.isCliPanel && !isAgentFarmLaunchCommand(state.initialCommand)) return undefined;
-    return terminalWorkerStatus(panel.id, { terminal: await terminalPanelManager.workerEvidence(panel.id), paused: pausedMarkOf(panel) !== undefined, report, askedAt: state.askedAt, journal });
+    const evidence = await terminalPanelManager.workerEvidence(panel.id);
+    // A new tab whose terminal hasn't been made yet, such as one that waits for its Pane's setup.
+    if (!evidence.terminal && !state.isInitialized) evidence.absent = 'starting';
+    return terminalWorkerStatus(panel.id, { ...evidence, paused: pausedMarkOf(panel) !== undefined, report, askedAt: state.askedAt, journal });
   }
 
   private async readPaneOverview(association: OrchestrationAssociation, withWorkers = false): Promise<OrchestrationPaneOverview> {
@@ -3020,6 +3036,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       };
       const report = panelOverviewReport(panel);
       if (report) overview.report = report;
+      // A chat takes over in its own Pane, where the name moved as it was switched.
+      if (withWorkers && panel.type === 'terminal') overview.replacesPanelId = panel.metadata.replacesPanelId;
       return overview;
     });
     if (withWorkers) {

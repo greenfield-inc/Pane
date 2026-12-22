@@ -74,8 +74,8 @@ export interface OrchestrationAssociation {
   machine?: OrchestrationMemberMachine;
   /** A remote Pane's name when it joined; a local Pane's name is read from this computer. */
   name?: string;
-  /** Agent tab id to its short name, unique in the Session (`runpane workers`). A Pane from before it drops them; they are given again. */
-  workerNames?: Record<string, string>;
+  /** The agent tabs a remote Pane had when last read, listed while its computer is away. */
+  workerTabs?: string[];
 }
 
 export interface OrchestrationMemberMachine {
@@ -131,6 +131,8 @@ export interface OrchestrationSessionRecord {
   /** Omitted means the native host. 'windows' is a legacy alias for native and is dropped on read. */
   runtime?: 'windows' | 'wsl';
   wslDistribution?: string;
+  /** Agent tab id to its short name (`runpane workers`), closed tabs' too, so none is reused. A Pane from before it drops them; they are given again. */
+  workerNames?: Record<string, string>;
   /** Durable recovery anchor for an in-place conversation transfer. */
   promotedFrom?: { paneId: string; panelId: string };
   /** Set while the Session moves to or from another machine, and on the source once it moved. */
@@ -392,6 +394,8 @@ export interface OrchestrationPanelOverview {
   missing?: boolean;
   /** This panel's latest `runpane report`. */
   report?: OrchestrationPanelReport;
+  /** The tab in another Pane whose work was handed to this one. */
+  replacesPanelId?: string;
   /** What this agent tab is doing, for `runpane workers`; only in `runpane:panes:overview`, and absent on a tab with no agent. */
   worker?: WorkerStatus;
 }

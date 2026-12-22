@@ -508,7 +508,7 @@ export interface ToolPanelMetadata {
    * start without secret variables, also after a respawn or restart.
    */
   teammate?: string;
-  /** The tab this one takes over from (Switch to chat), so it opens in that tab's slot. */
+  /** The tab this one takes over from: Switch to chat, which opens it in that tab's slot, or a handoff to another Pane. */
   replacesPanelId?: string;
   /**
    * Who opened this tab through runpane (`panels open`, `panels create`, `agents start`,

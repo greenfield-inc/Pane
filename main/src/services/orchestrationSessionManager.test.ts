@@ -3141,7 +3141,7 @@ describe('OrchestrationSessionManager', () => {
       await fixture.manager.associate({ sessionId: session.id }, { paneId: pane.id });
 
       const first = await fixture.manager.workers({ sessionId: session.id });
-      expect(first).toMatchObject({ session: { name: 'Shop' }, problems: [], workers: [{ name: 'search-page', panelId: 'workers-first', state: 'exited', since: null, agent: 'claude' }] });
+      expect(first).toMatchObject({ session: { name: 'Shop' }, problems: [], workers: [{ name: 'search-page', panelId: 'workers-first', state: 'starting', since: null, agent: 'claude' }] });
 
       await fixture.manager.associate({ sessionId: session.id }, { paneId: pane.id });
       const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, new OrchestrationSessionStore(path.join(temporaryDirectories.at(-1) ?? '', 'orchestration-sessions.json')));
@@ -3157,6 +3157,18 @@ describe('OrchestrationSessionManager', () => {
       expect(await restarted.adoptAgentPanel('workers-handoff', 'workers-chat')).toEqual({ owner: 'chat' });
       await panelManager.deletePanel('workers-handoff');
       expect(await nameAndTab({ ...fixture, manager: restarted }, session.id)).toEqual([['search-page-claude', 'workers-first'], ['search-page', 'workers-chat']]);
+
+      // A handoff to another Pane, once that Pane joins; then the first Pane leaves and comes back.
+      const other = paneFixture(fixture, 'workers-other', { name: 'Search page on the laptop' });
+      const handed = await agentPanel('workers-other-tab', other.id, 'Codex');
+      await panelManager.updatePanel(handed.id, { metadata: { ...handed.metadata, replacesPanelId: 'workers-chat' } });
+      await restarted.associate({ sessionId: session.id }, { paneId: other.id });
+      await restarted.workers({ sessionId: session.id });
+      await restarted.detach({ sessionId: session.id }, pane.id);
+      await restarted.associate({ sessionId: session.id }, { paneId: pane.id });
+      expect(new Map((await nameAndTab({ ...fixture, manager: restarted }, session.id)).map(([name, tab]) => [tab, name]))).toEqual(new Map([
+        ['workers-other-tab', 'search-page'], ['workers-first', 'search-page-claude'], ['workers-chat', 'search-page-codex'],
+      ]));
     });
 
     it('lists a worker on another computer as that computer reports it, by its last name while it is away, and says what an older Pane leaves out', async () => {

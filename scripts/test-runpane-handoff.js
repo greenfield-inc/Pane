@@ -192,11 +192,11 @@ test('a handoff on this machine from inside a Pane opens the receiver as a tab i
 
 test('a handoff from a Pane that does not own this checkout gets its own Pane and says why', (t) => {
   const f=fixture(t); fs.writeFileSync(path.join(f.root,'note.md'),filled());
-  const calls=receiver(f,{ownedPane:{id:'sender-pane',worktreePath:path.join(os.tmpdir())}}); f.env.PANE_SESSION_ID='sender-pane';
+  const calls=receiver(f,{ownedPane:{id:'sender-pane',worktreePath:path.join(os.tmpdir())}}); f.env.PANE_SESSION_ID='sender-pane'; f.env.PANE_PANEL_ID='sender-panel';
   const result=f.run();
   assert.equal(result.status,0,result.stderr);
   assert.equal(calls().some(a=>a.channel==='runpane:panels:create'),false);
-  assert.ok(calls().some(a=>a.channel==='runpane:panes:create'));
+  assert.equal(calls().find(a=>a.channel==='runpane:panes:create').args[0].panes[0].replacesPanelId,'sender-panel','the new Pane takes over the sender\'s worker name');
   const out=JSON.parse(result.stdout); assert.equal(out.receiver.route,'new-pane'); assert.match(out.receiver.reason,/does not own .* so the receiver gets its own new Pane/);
 });
 

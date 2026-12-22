@@ -410,6 +410,8 @@ interface PaneCreateItem {
   tool: PaneToolSpec;
   /** A native session id the new Pane's agent resumes, as panes adopt --resume. */
   resume?: string;
+  /** The tab a handoff came from: the new Pane's agent takes over its worker name. */
+  replacesPanelId?: string;
 }
 
 type PaneToolSpec =

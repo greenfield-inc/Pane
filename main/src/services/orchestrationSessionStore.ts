@@ -71,7 +71,7 @@ const associationSchema: BoundarySchema<OrchestrationAssociation> = boundary.obj
   attachedAt: timestampSchema,
   machine: boundary.optional(boundary.object({ id: boundary.nonEmptyString, label: boundary.nonEmptyString })),
   name: boundary.optional(boundary.nonEmptyString),
-  workerNames: boundary.optional(boundary.record(boundary.nonEmptyString)),
+  workerTabs: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 
 /** Remote members by Session id, in their own file so a Pane from before remote members never reads or rewrites them. */
@@ -172,6 +172,7 @@ const sessionSchema = boundary.object({
   archived: boundary.optional(boundary.boolean),
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
+  workerNames: boundary.optional(boundary.record(boundary.nonEmptyString)),
   snooze: boundary.optional(snoozeSchema),
   triggers: boundary.optional(boundary.array(triggerSchema)),
   triggerSent: boundary.optional(boundary.array(triggerSentSchema)),

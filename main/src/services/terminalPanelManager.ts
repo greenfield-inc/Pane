@@ -3604,24 +3604,28 @@ export class TerminalPanelManager extends EventEmitter {
   }
 
   /** What a running agent tab shows, for `runpane workers`; undefined when its terminal isn't running. */
-  async workerEvidence(panelId: string): Promise<TerminalWorkerEvidence['terminal']> {
+  async workerEvidence(panelId: string): Promise<Pick<TerminalWorkerEvidence, 'terminal' | 'absent'>> {
     const terminal = this.terminals.get(panelId);
-    if (!terminal || terminal.destroying) return undefined;
+    if (this.terminalInitializations.has(panelId) && !terminal) return { absent: 'starting' };
+    if (!terminal || terminal.destroying) return { absent: this.launchedPanels.has(panelId) ? undefined : 'restarted' };
     const snapshot = this.getTerminalSnapshot(panelId);
     const writtenAt = terminal.launchCommandWrittenAt;
-    return {
+    const foreground = this.getForegroundProcess(panelId);
+    const launching = terminal.heldInitialInput !== undefined
+      || (snapshot?.isCliPanel === true && snapshot.isCliReady !== true)
+      || (writtenAt !== undefined && Date.now() - writtenAt < LAUNCH_EXIT_GRACE_MS);
+    return { terminal: {
       agentType: snapshot?.agentType,
       status: this.getAgentStatus(panelId),
       detection: terminal.lastStatusScan?.detection,
       screenText: snapshot?.screenText ?? '',
       rests: this.restsWithBackgroundWork(panelId),
       inputBox: this.showsInputBox(terminal),
-      exited: await this.hasLaunchCommandExited(panelId),
-      programRuns: this.getForegroundProcess(panelId) !== undefined,
-      launching: terminal.heldInitialInput !== undefined
-        || (snapshot?.isCliPanel === true && snapshot.isCliReady !== true)
-        || (writtenAt !== undefined && Date.now() - writtenAt < LAUNCH_EXIT_GRACE_MS),
-    };
+      // An agent the person started by hand has no launch command to have ended.
+      exited: await this.hasLaunchCommandExited(panelId) || (foreground?.isShell === true && !launching),
+      programRuns: foreground?.isShell === false,
+      launching,
+    } };
   }
 
   private emitActivityStatus(terminal: TerminalProcess): void {

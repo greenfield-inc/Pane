@@ -1,7 +1,6 @@
 import { readFileSync } from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import type { OrchestrationAssociation } from '../../../shared/types/orchestrationSession';
 import type { RunpaneWorkspaceEntry } from '../../../shared/types/runpaneOrchestration';
 import type { TerminalAgentReport } from '../../../shared/types/panels';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -14,31 +13,26 @@ import { TerminalStateEmulator } from './terminalStateEmulator';
 const at = (minute: number) => `2026-12-21T10:${String(minute).padStart(2, '0')}:00.000Z`;
 
 describe('worker names', () => {
-  const link = (paneId: string, workerNames?: Record<string, string>): OrchestrationAssociation => ({ paneId, panelIds: [], attachedAt: at(0), workerNames });
-  const pane = (paneId: string, name: string, ...tabs: string[]) => ({ paneId, name, complete: true, tabs: tabs.map(tab => ({ panelId: `${paneId}-${tab}`, title: tab })) });
-  const names = (associations: OrchestrationAssociation[]) => associations.map(association => association.workerNames);
+  const pane = (name: string, ...tabs: string[]) => ({ name, tabs: tabs.map(panelId => ({ panelId, title: panelId.split(':')[1] })) });
 
   it('names a first tab after its Pane, another after both, and numbers a clash across the Session', () => {
-    const named = nameWorkers([link('a'), link('b'), link('c')], [pane('a', 'Fix the Login!', 'Claude', 'Code review'), pane('b', 'fix-the-login', 'Codex'), pane('c', '修复', 'Claude')]);
-    expect(names(named)).toEqual([
-      { 'a-Claude': 'fix-the-login', 'a-Code review': 'fix-the-login-code-review' },
-      { 'b-Codex': 'fix-the-login-2' },
-      { 'c-Claude': 'worker' },
-    ]);
+    expect(nameWorkers({}, [pane('Fix the Login!', 'a:Claude', 'a:Code review'), pane('fix-the-login', 'b:Codex'), pane('修复', 'c:Claude')])).toEqual({
+      'a:Claude': 'fix-the-login', 'a:Code review': 'fix-the-login-code-review', 'b:Codex': 'fix-the-login-2', 'c:Claude': 'worker',
+    });
   });
 
-  it('keeps a name when the Pane is renamed, frees it when the tab closes, and keeps it while a computer is away', () => {
-    const before = nameWorkers([link('a')], [pane('a', 'Login', 'Claude')]);
-    expect(nameWorkers(before, [pane('a', 'Something else', 'Claude')])).toBe(before);
-    expect(nameWorkers(before, [{ ...pane('a', 'Login'), complete: false }])).toBe(before);
-    expect(names(nameWorkers(before, [pane('a', 'Login', 'Codex')]))).toEqual([{ 'a-Codex': 'login' }]);
+  it('keeps a name when the Pane is renamed, and never gives a closed tab\'s name to another worker', () => {
+    const before = nameWorkers({}, [pane('Login', 'a:Claude')]);
+    expect(nameWorkers(before, [pane('Something else', 'a:Claude')])).toBe(before);
+    expect(nameWorkers(before, [pane('Login', 'a:Codex')])).toEqual({ 'a:Claude': 'login', 'a:Codex': 'login-2' });
   });
 
-  it('moves a name to the tab that takes over, which joins a link that names its tabs', () => {
-    expect(moveWorker({ ...link('a', { old: 'login', other: 'login-review' }), panelIds: ['old', 'other'] }, 'old', 'new'))
-      .toMatchObject({ workerNames: { new: 'login', other: 'login-review' }, panelIds: ['old', 'other', 'new'] });
-    const moved = moveWorker(link('a', { 'a-Claude': 'login' }), 'a-Claude', 'a-Next');
-    expect(names(nameWorkers([moved], [pane('a', 'Login', 'Claude', 'Next')]))).toEqual([{ 'a-Next': 'login', 'a-Claude': 'login-claude' }]);
+  it('moves a name to the tab that takes over, in the Pane or in another one', () => {
+    expect(nameWorkers(moveWorker({ 'a:Claude': 'login' }, 'a:Claude', 'a:Next'), [pane('Login', 'a:Claude', 'a:Next')])).toEqual({ 'a:Next': 'login', 'a:Claude': 'login-claude' });
+    const handed = { name: 'Login on the laptop', tabs: [{ panelId: 'b:Codex', title: 'Codex', replacesPanelId: 'a:Claude' }] };
+    const names = nameWorkers({ 'a:Claude': 'login' }, [pane('Login', 'a:Claude'), handed]);
+    expect(names).toEqual({ 'b:Codex': 'login', 'a:Claude': 'login-2' });
+    expect(nameWorkers(names, [pane('Login', 'a:Claude'), handed])).toBe(names);
   });
 });
 
@@ -109,10 +103,21 @@ describe('a worker at its usage limit', () => {
     ['Claude after the menu is closed', 'claude', claudeScreen('❯ add the search page', '', CLAUDE_NOTICE, '     /usage-credits to finish what you\'re working on.', '⏺ Automatic continue stopped · send a prompt to continue')],
     ['Claude, stopped after a command', 'claude', claudeScreen('⏺ Bash(pnpm test)', '  ⎿  12 passed', CLAUDE_NOTICE)],
     ['Claude, stopped after a line of its own', 'claude', claudeScreen('⏺ Now the search page.', CLAUDE_NOTICE)],
+    ['Claude with a hint on its input box', 'claude', claudeScreen(CLAUDE_NOTICE).replace(`\n${RULE}`, `\n  new task? /clear to save 278k toke… · ✔ Update installed\n${RULE}`)],
+    ['Claude out of credits', 'claude', claudeScreen('  ⎿  You\'re out of usage credits · /usage-credits to buy more')],
+    ['Claude at its organization\'s limit', 'claude', claudeScreen('  ⎿  You\'ve hit your org\'s monthly spend limit · visit claude.ai to raise it')],
+    ['Codex out of credits', 'codex', codexScreen('■ Your workspace is out of credits. Add credits to continue.')],
+    ['Codex at its spend cap', 'codex', codexScreen('■ You hit your spend cap set in your workspace. Increase your spend cap to continue.')],
     ['Codex\'s notice', 'codex', codexScreen('› add the search page', '', ...CODEX_NOTICE)],
     ['Codex\'s switch-model menu', 'codex', [...CODEX_NOTICE, '', '  Approaching rate limits', '  Switch to gpt-6-luna for lower credit usage?', '', '› 1. Switch to gpt-6-luna', '  2. Keep current model', '  enter select · esc back'].join('\n')],
   ])('%s is a usage limit, with the vendor\'s words', (_name, agent, screen) => {
-    expect(status(terminalShowing(agent, screen))).toMatchObject({ state: 'usage-limit', detail: expect.stringMatching(/^You['’]ve hit your/u) });
+    expect(status(terminalShowing(agent, screen))).toMatchObject({ state: 'usage-limit', detail: expect.stringMatching(/^You/u) });
+  });
+
+  it('is a limit while Claude has a command running in the background, which reads as working', () => {
+    const terminal = terminalShowing('claude', claudeScreen(CLAUDE_NOTICE));
+    const working = { ...terminal, status: 'working' as const, detection: { ...terminal.detection!, visibleIdle: false, visibleWorking: true }, rests: true };
+    expect(status(working).state).toBe('usage-limit');
   });
 
   it.each<[string, Agent, string]>([
@@ -121,6 +126,7 @@ describe('a worker at its usage limit', () => {
     ['Claude printed it from a file', 'claude', claudeScreen('⏺ Bash(cat limits.txt)', '  ⎿  You\'ve hit your weekly limit · resets 9pm', '', '⏺ That file holds the notice.')],
     ['Claude stopped after printing it', 'claude', claudeScreen('⏺ Bash(cat limits.txt &&', '      echo)', '  ⎿  You\'ve hit your weekly limit · resets 9pm')],
     ['Claude printed the menu from a file', 'claude', claudeScreen('⏺ Bash(cat menu.txt)', '  ⎿  What do you want to do?', '     ❯ 1. Stop and wait for limit to reset', '     Enter to confirm · Esc to cancel', '', '⏺ That is the menu.')],
+    ['Claude says it is out of credits', 'claude', claudeScreen('⏺ The page says:', '  You\'re out of usage credits.')],
     ['the person types it', 'claude', ['⏺ Done.', '', RULE, '❯ You\'ve hit your weekly limit', RULE, '  ? for shortcuts'].join('\n')],
     ['Claude went on after the limit', 'claude', claudeScreen(CLAUDE_NOTICE, '', '❯ go on', '', '⏺ The search page is in.')],
     ['Codex says it in a reply', 'codex', codexScreen('• The notice is "■ You’ve hit your usage limit."', '  You’ve hit your usage limit.')],
@@ -153,7 +159,9 @@ describe('a terminal worker\'s other states', () => {
 
   it('exited: back at a shell, not running, or paused', () => {
     expect(status({ ...idle, exited: true })).toMatchObject({ state: 'exited', detail: expect.stringContaining('shell') });
-    expect(status(undefined, { journal: [ready(1), entry(3, 'panel.exited')] })).toEqual({ state: 'exited', since: at(3), detail: 'its agent is not running' });
+    expect(status(undefined, { journal: [ready(1), entry(3, 'panel.exited')] })).toEqual({ state: 'exited', since: at(3), detail: 'the agent quit' });
+    expect(status(undefined, { absent: 'restarted' })).toMatchObject({ state: 'exited', detail: expect.stringContaining('Pane restarted') });
+    expect(status(undefined, { absent: 'starting' })).toEqual({ state: 'starting' });
     expect(status(undefined, { paused: true }).detail).toBe('paused');
   });
 

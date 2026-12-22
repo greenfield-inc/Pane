@@ -3171,6 +3171,8 @@ interface TerminalPanelCreateOptions {
   launch?: boolean;
   /** Agent conversation to resume instead of starting a new one (`panes adopt --resume`). */
   agentSessionId?: string;
+  /** The tab in another Pane this one is handed the work of. */
+  replacesPanelId?: string;
 }
 
 interface TerminalPanelCreateResult {
@@ -3354,8 +3356,8 @@ async function createTerminalPanelForSession(
     title: tool.title,
     initialState,
   };
-  if (options.openedBy) {
-    createRequest.metadata = { openedBy: options.openedBy };
+  if (options.openedBy || options.replacesPanelId) {
+    createRequest.metadata = { openedBy: options.openedBy, replacesPanelId: options.replacesPanelId };
   }
   if (options.activate === false) {
     createRequest.activate = false;
@@ -3852,6 +3854,7 @@ async function createPaneItem(
       openedBy: panelOpener(options.source, options.callerPanelId),
       activate: options.activate,
       agentSessionId: item.resume,
+      replacesPanelId: item.replacesPanelId,
       waitReady: options.waitReady,
       readyTimeoutMs: options.readyTimeoutMs,
     });
@@ -3901,7 +3904,7 @@ function launchAgentAfterSetup(
   void taskQueue.waitForSetup(session.id)
     .then(async () => {
       await createTerminalPanelForSession(services, session, tool, {
-        activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
+        activate: options.activate, agentSessionId: item.resume, replacesPanelId: item.replacesPanelId, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
         openedBy: panelOpener(options.source, options.callerPanelId),
       });
     })
@@ -7523,6 +7526,7 @@ function parsePaneCreateItem(value: PaneCommandValue, index: number): RunpanePan
     pinned: optionalBoolean(value.pinned) ?? true,
     tool: parseRunpaneToolSpec(value.tool, `Pane create item ${index}`),
     resume: parseResumeId(value.resume, `Pane create item ${index}`),
+    replacesPanelId: optionalString(value.replacesPanelId)?.trim() || undefined,
   };
 }
 

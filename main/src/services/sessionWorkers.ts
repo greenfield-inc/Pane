@@ -1,10 +1,10 @@
-import type { WorkerState, WorkerStatus, OrchestrationAssociation } from '../../../shared/types/orchestrationSession';
+import type { WorkerState, WorkerStatus } from '../../../shared/types/orchestrationSession';
 import type { AgentDetectionResult, AgentState } from '../../../shared/types/agentStatus';
 import type { RunpaneWorkspaceEntry } from '../../../shared/types/runpaneOrchestration';
 import type { ChatTabStatus, ChatTurnTime } from '../../../shared/types/chatTab';
 import type { TerminalAgentReport } from '../../../shared/types/panels';
 import type { CliAgentType } from './agents/agentIdentity';
-import { usageLimitNotice } from './agents/agentScreenSignature';
+import { USAGE_LIMIT_WORDS, usageLimitNotice } from './agents/agentScreenSignature';
 
 /**
  * `runpane workers`: a Session's workers by short name, and what each is doing, read only from what
@@ -18,43 +18,34 @@ function slug(text: string): string {
   return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, MAX_NAME_LENGTH).replace(/^-+|-+$/g, '');
 }
 
-/** A Pane of the Session with its agent tabs, in tab order. `complete`: every one it has is here. */
+/** A Pane of the Session with its agent tabs, in tab order. */
 export interface WorkerPane {
-  paneId: string;
   name: string;
-  tabs: Array<{ panelId: string; title: string }>;
-  complete: boolean;
+  /** `replacesPanelId`: the tab in another Pane it was handed the work of. */
+  tabs: Array<{ panelId: string; title: string; replacesPanelId?: string }>;
 }
 
 /**
- * The Session's links with a name for each agent tab: a Pane's first is named after the Pane, any
- * other after the Pane and its own title. A name stays with its tab; a closed tab's name is free again.
- * Returns the same array when nothing changed.
+ * The Session's worker names by tab, with one for each agent tab here: a Pane's first is named after
+ * the Pane, any other after the Pane and its own title. A tab that takes over from another gets its
+ * name. The names of closed tabs stay, so none is ever another worker's. The same object when nothing changed.
  */
-export function nameWorkers(associations: OrchestrationAssociation[], panes: readonly WorkerPane[]): OrchestrationAssociation[] {
-  const byPane = new Map(panes.map(pane => [pane.paneId, pane]));
-  const kept = associations.map(association => {
-    const pane = byPane.get(association.paneId);
-    const names = Object.entries(association.workerNames ?? {})
-      .filter(([panelId]) => !pane?.complete || pane.tabs.some(tab => tab.panelId === panelId));
-    return { association, names: new Map(names) };
-  });
-  const taken = new Set(kept.flatMap(({ names }) => [...names.values()]));
-  let changed = false;
-  const next = kept.map(({ association, names }) => {
-    for (const tab of byPane.get(association.paneId)?.tabs ?? []) {
-      if (names.has(tab.panelId)) continue;
-      const base = slug(byPane.get(association.paneId)?.name ?? '') || 'worker';
-      const name = freeName(names.size === 0 ? base : slug(`${base}-${tab.title}`), taken);
-      names.set(tab.panelId, name);
+export function nameWorkers(names: Record<string, string>, panes: readonly WorkerPane[]): Record<string, string> {
+  let next = names;
+  for (const { panelId, replacesPanelId } of panes.flatMap(pane => pane.tabs)) {
+    if (replacesPanelId && !next[panelId]) next = moveWorker(next, replacesPanelId, panelId);
+  }
+  const taken = new Set(Object.values(next));
+  for (const pane of panes) {
+    const base = slug(pane.name) || 'worker';
+    for (const tab of pane.tabs) {
+      if (next[tab.panelId]) continue;
+      const name = freeName(pane.tabs.some(other => next[other.panelId]) ? slug(`${base}-${tab.title}`) : base, taken);
+      next = { ...next, [tab.panelId]: name };
       taken.add(name);
     }
-    const workerNames = Object.fromEntries(names);
-    if (JSON.stringify(workerNames) === JSON.stringify(association.workerNames ?? {})) return association;
-    changed = true;
-    return { ...association, workerNames };
-  });
-  return changed ? next : associations;
+  }
+  return next;
 }
 
 function freeName(base: string, taken: ReadonlySet<string>): string {
@@ -64,19 +55,16 @@ function freeName(base: string, taken: ReadonlySet<string>): string {
   return `${base}-${number}`;
 }
 
-/** The link after tab `to` took over from `from`: it has the name, and is in a link that names tabs. */
-export function moveWorker(association: OrchestrationAssociation, from: string, to: string): OrchestrationAssociation {
-  const { [from]: name, ...others } = association.workerNames ?? {};
-  const moved = { ...association };
-  if (name) moved.workerNames = { ...others, [to]: name };
-  if (association.panelIds.includes(from) && !association.panelIds.includes(to)) moved.panelIds = [...association.panelIds, to];
-  return moved;
+/** The names after tab `to` took over from `from`. */
+export function moveWorker(names: Record<string, string>, from: string, to: string): Record<string, string> {
+  const { [from]: name, ...others } = names;
+  return name ? { ...others, [to]: name } : names;
 }
 
 /** A chat's last reply, or the error its last turn failed with, when it is the vendor's notice and nothing more. */
 function usageLimitReply(text: string | undefined): string | undefined {
   const line = text?.trim().replace(/^The agent reported an error: /u, '');
-  return line && line.length < 300 && !line.includes('\n') && /^You['’]ve hit your (?:[\w-]+ )*limit\b/u.test(line) ? line : undefined;
+  return line && line.length < 300 && !line.includes('\n') && USAGE_LIMIT_WORDS.test(line) ? line : undefined;
 }
 
 export interface TerminalWorkerEvidence {
@@ -90,13 +78,15 @@ export interface TerminalWorkerEvidence {
     rests: boolean;
     /** Its input box is on screen (detectAgentComposer). */
     inputBox: boolean;
-    /** The launch command ended and the tab is back at its shell. */
+    /** The agent ended and the tab is back at its shell. */
     exited: boolean;
-    /** Pane can see that a program holds the terminal; it can't on Windows, WSL or the PTY host. */
+    /** Pane can see that a program other than its shell holds the terminal; it can't on Windows, WSL or the PTY host. */
     programRuns: boolean;
     /** The launch isn't over: the agent hasn't come up, or its first message waits to be typed. */
     launching: boolean;
   };
+  /** Without a terminal: it is still being made, or it ran before Pane restarted and not since. */
+  absent?: 'starting' | 'restarted';
   paused: boolean;
   report?: TerminalAgentReport;
   /** When it was first sent a message after a done report. */
@@ -107,17 +97,23 @@ export interface TerminalWorkerEvidence {
 
 export function terminalWorkerStatus(panelId: string, evidence: TerminalWorkerEvidence): WorkerStatus {
   const own = evidence.journal.filter(entry => entry.panelId === panelId && !entry.baseline && !entry.replay);
-  const live = terminalState(evidence);
+  const live = terminalState(evidence, own);
   const { report, askedAt = '' } = evidence;
   const newTurn = report !== undefined && (askedAt > report.reportedAt || turnSince(own, report.reportedAt));
   return withReport(live, report, newTurn, changedAt(own, live.state));
 }
 
-function terminalState({ terminal, paused }: TerminalWorkerEvidence): WorkerStatus {
-  if (!terminal) return { state: 'exited', detail: notRunning(paused) };
+function terminalState({ terminal, absent, paused }: TerminalWorkerEvidence, own: readonly RunpaneWorkspaceEntry[]): WorkerStatus {
+  if (!terminal) {
+    if (paused) return { state: 'exited', detail: 'paused' };
+    if (absent === 'starting') return { state: 'starting' };
+    if (absent === 'restarted') return { state: 'exited', detail: 'Pane restarted; the agent resumes when its tab does' };
+    return { state: 'exited', detail: own.at(-1)?.kind === 'panel.exited' ? 'the agent quit' : 'its agent is not running' };
+  }
   const { detection, status } = terminal;
-  if (terminal.exited) return { state: 'exited', detail: 'the agent ended and its tab is back at a shell' };
-  if (!detection?.visibleWorking) {
+  if (terminal.exited) return { state: 'exited', detail: 'the agent quit; its tab is back at a shell' };
+  // Claude with a command still running in the background reads as working, at its limit too.
+  if (!detection?.visibleWorking || terminal.rests) {
     const limit = usageLimitNotice(terminal.screenText, terminal.agentType);
     if (limit) return { state: 'usage-limit', detail: limit };
   }
@@ -153,15 +149,11 @@ export function chatWorkerStatus(evidence: ChatWorkerEvidence): WorkerStatus {
 function chatState({ status, running, paused, problem, lastText }: ChatWorkerEvidence): WorkerStatus {
   if (status === 'starting') return { state: 'starting' };
   if (status === 'stopped') return { state: 'exited', detail: problem ?? 'stopped' };
-  if (!running) return { state: 'exited', detail: notRunning(paused) };
+  if (!running) return { state: 'exited', detail: paused ? 'paused' : 'its agent is not running' };
   if (status === 'blocked') return { state: 'waiting' };
   if (status === 'working') return { state: 'busy' };
   const limit = usageLimitReply(lastText);
   return limit ? { state: 'usage-limit', detail: limit } : { state: 'idle' };
-}
-
-function notRunning(paused: boolean): string {
-  return paused ? 'paused' : 'its agent is not running';
 }
 
 /** A done report stands while nothing new was asked: a turn begun after it makes the worker busy, then idle. */

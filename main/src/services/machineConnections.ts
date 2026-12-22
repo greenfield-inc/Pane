@@ -785,6 +785,7 @@ const panelOverviewSchema: BoundarySchema<OrchestrationPanelOverview> = boundary
   lastActivityAt: boundary.optional(boundary.string),
   missing: boundary.optional(boundary.boolean),
   report: boundary.optional(boundary.object({ ...agentReportFields, data: boundary.optional(boundary.jsonObject) })),
+  replacesPanelId: boundary.optional(boundary.string),
   worker: boundary.optional(boundary.object({
     state: boundary.enumeration(...WORKER_STATES), since: boundary.optional(boundary.string), detail: boundary.optional(boundary.string),
   })),
