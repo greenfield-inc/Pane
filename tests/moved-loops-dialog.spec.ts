@@ -71,7 +71,7 @@ test('Show me counts as seen and opens the first moved Session', async ({ page }
   await dialog(page).getByRole('button', { name: 'Show me' }).click();
   await expect(dialog(page)).toHaveCount(0);
   expect(await seen(page)).toBe('1');
-  await expect(page.getByTestId('window-title-bar-name')).toHaveText('Support replies');
+  await expect(page.getByRole('button', { name: 'Open Session Support replies' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('has no Show me when nothing moved, and closes when the Approvals card is answered', async ({ page }) => {
