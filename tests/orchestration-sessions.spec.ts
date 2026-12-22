@@ -1533,7 +1533,7 @@ test('Session launch settings preserve custom arguments, profile, and agent acro
   await page.getByRole('dialog', { name: 'Edit Session behavior', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
 });
 
-test('new Sessions remember the last launch arguments and allow clearing them', async ({ page }) => {
+test('a launch command typed in Create Session is that Session\'s only, never the saved default (#2023)', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 1000 });
   await installSessionsFixture(page, []);
   await gotoApp(page);
@@ -1548,20 +1548,20 @@ test('new Sessions remember the last launch arguments and allow clearing them', 
   await dialog.getByLabel('Custom command and arguments').fill(command);
   await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  await open();
-  await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue(command);
-  await dialog.getByLabel('Custom command and arguments').fill('discard this draft');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await open();
-  await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue(command);
-  await dialog.getByLabel('Launch command', { exact: true }).selectOption('builtin');
-  await dialog.getByRole('button', { name: 'Create Session', exact: true }).click();
-  await expect(dialog).not.toBeVisible();
+  await page.getByRole('button', { name: 'Session settings', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Session settings', exact: true }).getByLabel('Custom command and arguments')).toHaveValue(command);
+  await page.keyboard.press('Escape');
   await open();
   await expect(dialog.getByLabel('Custom command and arguments')).toHaveValue('');
+  const configUpdates = await page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getConfigUpdates: () => JsonObject[] } };
+    return mockWindow.__paneTestElectronMock.getConfigUpdates();
+  });
+  expect(configUpdates.filter(update => 'defaultSessionCommand' in update || 'defaultSessionResume' in update)).toEqual([]);
 });
 
-test('custom Session resume settings persist, seed the next Session, and can be disabled', async ({ page }) => {
+test('custom Session resume settings persist with their Session and can be disabled', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 1000 });
   await installSessionsFixture(page, []);
   await gotoApp(page);
@@ -1577,9 +1577,10 @@ test('custom Session resume settings persist, seed the next Session, and can be 
   await create.getByLabel('Resume template', { exact: true }).fill('{command} -- --resume {sessionId}');
   await create.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(create).toBeHidden();
+  // The next Session starts from the Settings defaults, not this Session's launch settings (#2023).
   await page.getByTestId('new-orchestration-session').click();
   await create.getByText('Launch command and behavior', { exact: true }).click();
-  await expect(create.getByLabel('Resume template', { exact: true })).toHaveValue('{command} -- --resume {sessionId}');
+  await expect(create.getByLabel('Custom command and arguments')).toHaveValue('');
   await create.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.reload();
   await page.getByTestId('orchestration-session-created-session-1').click();

@@ -4,7 +4,7 @@ import type { CustomCommandResume } from '../../../shared/types/customCommandRes
 import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_OPENING, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../shared/types/sessionProfile';
-import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
+import { CONFIGURED_AGENT_IDS, configuredAgent, type ConfiguredAgentId } from '../../../shared/agents';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
 import type { AppConfig } from '../../../shared/types/config';
 import { useConfigStore } from '../stores/configStore';
@@ -36,17 +36,30 @@ function supportedSessionAgent(preferred?: PaneChatAgent, environment?: ProjectE
   return options[0]?.id ?? DEFAULT_PANE_CHAT_AGENT;
 }
 
-/** A command OpenCode Sessions accept: `opencode` itself, after optional `NAME=value` or `env` prefixes. */
-const DIRECT_OPENCODE_COMMAND = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)?(?:\S*[\\/])?opencode(?:\.exe)?(?:\s|$)/i;
+/**
+ * The executable a launch command runs: its first word after optional `NAME=value` or `env`
+ * prefixes, without its folder or `.exe`.
+ */
+const COMMAND_EXECUTABLE = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:env\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)?(?:\S*[\\/])?([^\s\\/]+?)(?:\.exe)?(?:\s|$)/i;
+
+/** The configured agent whose executable `command` runs; none for a wrapper or an empty command. */
+export function commandAgent(command: string): ConfiguredAgentId | undefined {
+  const executable = COMMAND_EXECUTABLE.exec(command.trim())?.[1]?.toLowerCase();
+  return executable ? CONFIGURED_AGENT_IDS.find(id => configuredAgent(id).executables.includes(executable)) : undefined;
+}
 
 /**
- * The app's default launch settings as offered for `agent`. OpenCode Sessions refuse wrappers and
- * custom resume, so those defaults are left out for OpenCode rather than offered and then refused.
+ * The app's default launch settings as offered for `agent`. The one saved command (Settings) is
+ * left out when it runs another agent's executable, so picking an agent never starts a different
+ * one (#2023); the agent's own default command is used instead. OpenCode Sessions refuse wrappers
+ * and custom resume, so those defaults are left out for OpenCode rather than offered and then refused.
  */
 export function defaultLaunch(config: AppConfig | null, agent: PaneChatAgent): Pick<SessionCreationForm, 'launchCommand' | 'customResume'> {
   const launchCommand = config?.defaultSessionCommand ?? '';
+  const runs = commandAgent(launchCommand);
+  if (runs && runs !== agent) return { launchCommand: '', customResume: null };
   if (agent !== 'opencode') return { launchCommand, customResume: config?.defaultSessionResume ?? null };
-  return { launchCommand: !launchCommand.trim() || DIRECT_OPENCODE_COMMAND.test(launchCommand.trim()) ? launchCommand : '', customResume: null };
+  return { launchCommand: !launchCommand.trim() || runs === agent ? launchCommand : '', customResume: null };
 }
 
 /** The name is left out when the person did not type one. */
@@ -175,11 +188,6 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     onSubmittingChange?.(true);
     dispatch({ type: 'update', values: { error: null } });
     try {
-      const defaults: Partial<AppConfig> = {};
-      if (config?.defaultOrchestratorAgent !== agent) defaults.defaultOrchestratorAgent = agent;
-      // Launch fields the person left alone are the defaults (filtered for OpenCode), not new ones.
-      if (userEditedLaunch.current && (config?.defaultSessionCommand ?? '') !== launchCommand) defaults.defaultSessionCommand = launchCommand;
-      if (userEditedLaunch.current && JSON.stringify(config?.defaultSessionResume ?? null) !== JSON.stringify(customResume)) defaults.defaultSessionResume = customResume;
       const prompt = composer.prompt(goal).trim();
       const hasMentions = prompt !== goal.trim();
       await onCreate({
@@ -195,8 +203,9 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
         wslDistribution: wslDistribution || undefined,
         isPinned: startPinned,
       });
-      // Defaults change only once a Session was created, so a refused launch is not offered again.
-      if (Object.keys(defaults).length > 0) await updateConfig(defaults);
+      // The agent becomes the default only once a Session was created, so a refused one is not offered again.
+      // Launch fields edited here are this Session's only: the default command and resume change in Settings (#2023).
+      if (config?.defaultOrchestratorAgent !== agent) await updateConfig({ defaultOrchestratorAgent: agent });
     } catch (cause) {
       dispatch({ type: 'update', values: { error: cause instanceof Error ? cause.message : 'Failed to create Session' } });
     } finally {
