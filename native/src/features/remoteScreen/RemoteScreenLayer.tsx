@@ -204,6 +204,8 @@ export function RemoteScreenLayer() {
   // The key row rides on the phone's own keyboard; a paired keyboard brings up none, and needs no row.
   const keyRow = full && showPicture && typing && keyboard > 0;
   const covered = keyRow ? keyboard + KEY_ROW_HEIGHT : 0;
+  // The menu and keyboard buttons ride above the phone's keyboard, so it can always be put away again.
+  const cornerBottom = keyboard > 0 ? keyboard + (keyRow ? KEY_ROW_HEIGHT : 0) + 8 : Math.max(16, insets.bottom + 8);
   useEffect(() => {
     if (loaded.current) command({ t: 'covered', bottom: covered });
   }, [covered]);
@@ -251,7 +253,7 @@ export function RemoteScreenLayer() {
             </>
           ) : null}
           {full && showPicture ? (
-            <View pointerEvents="box-none" style={[styles.corner, { left: Math.max(16, insets.left + 8), bottom: Math.max(16, insets.bottom + 8) }]}>
+            <View pointerEvents="box-none" style={[styles.corner, { left: Math.max(16, insets.left + 8), bottom: cornerBottom }]}>
               {menu ? (
                 <Glass style={styles.menu} testID="screen-menu">
                   {zoomed ? <MenuRow testID="screen-whole" label="Whole screen" ios="arrow.down.right.and.arrow.up.left" android="fullscreen_exit" onPress={() => { setMenu(false); command({ t: 'whole' }); }} /> : null}

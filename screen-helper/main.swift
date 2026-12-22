@@ -306,14 +306,20 @@ var focusedText: Bool?
 var askedPids = Set<pid_t>()
 
 func focusIsText() -> Bool {
-  if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, askedPids.insert(pid).inserted {
-    AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXManualAccessibility" as CFString, kCFBooleanTrue)
-  }
   let system = AXUIElementCreateSystemWide()
   // An app that hangs answers nothing; don't wait the default six seconds for it.
   AXUIElementSetMessagingTimeout(system, 0.25)
+  // The app that gets the keys, asked of Accessibility itself rather than of NSWorkspace.
+  var app: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &app) == .success,
+        let app, CFGetTypeID(app) == AXUIElementGetTypeID() else { return false }
+  let appElement = app as! AXUIElement
+  var pid: pid_t = 0
+  if AXUIElementGetPid(appElement, &pid) == .success, askedPids.insert(pid).inserted {
+    AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+  }
   var focused: CFTypeRef?
-  guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+  guard AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
         let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return false }
   var role: CFTypeRef?
   AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXRoleAttribute as CFString, &role)
