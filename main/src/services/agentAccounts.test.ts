@@ -221,7 +221,7 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
     let repo: string;
     let mine: string;
     const read = () => JSON.parse(fs.readFileSync(mine, 'utf8'));
-    const given = (projects: Record<string, unknown>) => fs.writeFileSync(path.join(root, 'home', '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true, oauthAccount: { emailAddress: 'someone@example.com' }, projects }));
+    const given = (projects: Record<string, Partial<typeof YES> & { hasClaudeMdExternalIncludesWarningShown?: boolean; history?: string[] }>) => fs.writeFileSync(path.join(root, 'home', '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, bypassPermissionsModeAccepted: true, oauthAccount: { emailAddress: 'someone@example.com' }, projects }));
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
     const gitEnv = () => ({ PATH: process.env.PATH ?? '' });
 
