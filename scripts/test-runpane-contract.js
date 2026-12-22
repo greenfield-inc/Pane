@@ -8102,7 +8102,10 @@ async function checkNotifyParity() {
     [{ reply: 'Only the train', picks: ['', 'One train'], id: 'n-1', replyId: 'r-2', next: 'If it asks something, run `runpane notify --update r-2`.' },
       'Reply r-2 on n-1: "Only the train" (picked: — · One train). If it asks something, run `runpane notify --update r-2`.'],
     [{ answer: 'Yes · One train', answers: ['Yes', 'One train'] }, 'Answer: Yes · One train'],
-    [{ took: 'question', id: 'n-1' }, 'Nothing changed (id n-1): --took is deprecated. For a question, run runpane notify --update.'],
+    [{ took: 'question', id: 'n-1' }, 'Nothing changed (id n-1). For a question, run runpane notify --update.'],
+    [{ took: 'answer', id: 'n-1', next: 'Q-20 is done. Nothing else to do.' }, 'Q-20 is done. Nothing else to do.'],
+    // A comment is not an answer: the card stays open.
+    [{ reply: 'Why not the grid?', id: 'n-1', replyId: 'r-3', next: 'A comment: not an answer.', comment: true }, 'Comment r-3 on n-1: "Why not the grid?". A comment: not an answer.'],
     [{ closed: true, id: 'n-1' }, 'Closed n-1. Nothing was sent.'],
   ];
   const links = [{ label: 'Notes', path: 'docs/RELEASE.md' }, { label: 'PR #812', url: 'https://github.com/org/repo/pull/812' }];
@@ -8138,14 +8141,14 @@ async function checkNotifyParity() {
       const linked = await withFakeDaemon(paneDir, notifyReply(runtime, { delivered: 'screen' }), () => runCliOnce(runtime, ['notify', '--ui', 'info', '--title', 'Notes are ready', '--links', notifyLinks, '--json'], paneDir, 20_000, outsidePane));
       assert.deepStrictEqual(JSON.parse(linked.stdout), { delivered: 'screen' }, `${runtime} notify --links: ${linked.stderr}`);
       const approval = await withFakeDaemon(paneDir, notifyReply(runtime, { approved: true }), () => runCliOnce(runtime, [
-        'notify', '--ui', 'approve', '--title', 'Drop the table?', '--detail', 'DROP TABLE t;', '--detail-label', 'Show the SQL', '--json',
+        'notify', '--ui', 'approve', '--title', 'Drop the table?', '--detail', 'DROP TABLE t;', '--detail-label', 'Show the SQL', '--hard-to-undo', '--json',
       ], paneDir, 20_000, outsidePane));
       assert.deepStrictEqual(JSON.parse(approval.stdout), { approved: true });
       const resumed = await withFakeDaemon(paneDir, notifyReply(runtime, { approved: true }), () => runCliOnce(runtime, ['notify', '--resume', 'n-1', '--json'], paneDir, 20_000, outsidePane));
       assert.deepStrictEqual(JSON.parse(resumed.stdout), { approved: true });
-      // --took (deprecated, a no-op) still parses its id and then answer or question; --update needs whatChanged, and asked when it answers a typed question.
+      // --took parses its id and then answer or question; --update needs whatChanged, and asked when it answers a typed question.
       const took = await withFakeDaemon(paneDir, notifyReply(runtime, { took: 'answer', id: 'n-1' }), () => runCliOnce(runtime, ['notify', '--took', 'Q-20', 'answer'], paneDir, 20_000, outsidePane));
-      assert.strictEqual(took.stdout.trim(), 'Nothing changed (id n-1): --took is deprecated. For a question, run runpane notify --update.', `${runtime} notify --took: ${took.stderr}`);
+      assert.strictEqual(took.stdout.trim(), 'Nothing changed (id n-1). For a question, run runpane notify --update.', `${runtime} notify --took: ${took.stderr}`);
       await withFakeDaemon(paneDir, notifyReply(runtime, { took: 'question', id: 'n-1' }), () => runCliOnce(runtime, ['notify', '--took=Q-20', 'question', '--status', 'Checking the logs', '--json'], paneDir, 20_000, outsidePane));
       const updated = await withFakeDaemon(paneDir, notifyReply(runtime, { answer: 'Turn it on' }), () => runCliOnce(runtime, [
         'notify', '--update', 'Q-20', '--asked', 'Can it be undone?', '--what-changed', 'Added: Settings turns it off',
@@ -8175,7 +8178,7 @@ async function checkNotifyParity() {
   assert.deepStrictEqual(frames.npm[0].args, [question]);
   assert.deepStrictEqual(frames.npm.at(-8).args, [{ ui: 'info', title: 'Notes are ready', links, caller: { cwd: rootDir } }]);
   assert.deepStrictEqual(frames.npm.at(-7).args, [{
-    ui: 'approve', title: 'Drop the table?', detail: 'DROP TABLE t;', detailLabel: 'Show the SQL', caller: { cwd: rootDir },
+    ui: 'approve', title: 'Drop the table?', detail: 'DROP TABLE t;', detailLabel: 'Show the SQL', hardToUndo: true, caller: { cwd: rootDir },
   }]);
   assert.deepStrictEqual(frames.npm.at(-6).args, [{ resume: 'n-1', caller: { cwd: rootDir } }]);
   assert.deepStrictEqual(frames.npm.at(-5).args, [{ took: 'Q-20', tookAs: 'answer', caller: { cwd: rootDir } }]);
@@ -8432,13 +8435,14 @@ async function checkNextAndAsk() {
     assert.deepStrictEqual(waited.requests, [['runpane:next', { wait: true, timeoutMs: 1_800_000 }]]);
 
     const choices = [{ label: 'Search' }, { label: 'Cart' }];
-    const asked = await run(['ask', '--title', 'Which page first?', '--choices', JSON.stringify(choices), '--json'], { 'runpane:ask': { id: 'card-1', ref: 'Q-4' } });
+    const asked = await run(['ask', '--title', 'Which page first?', '--choices', JSON.stringify(choices), '--hard-to-undo', '--json'], { 'runpane:ask': { id: 'card-1', ref: 'Q-4' } });
     assert.strictEqual(asked.code, 0, asked.stderr);
     assert.deepStrictEqual(JSON.parse(asked.stdout), { ok: true, id: 'card-1', ref: 'Q-4' });
     const [channel, request] = asked.requests[0];
     assert.strictEqual(channel, 'runpane:ask');
     assert.strictEqual(request.ui, 'options');
     assert.deepStrictEqual(request.choices, choices);
+    assert.strictEqual(request.hardToUndo, true);
     const neither = await run(['ask', '--json']);
     assert.strictEqual(neither.code, 1);
     assert.match(neither.stdout + neither.stderr, /--agent to ask an agent, or --title to ask the person/u);

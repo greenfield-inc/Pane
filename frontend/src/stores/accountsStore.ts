@@ -20,8 +20,8 @@ interface AccountsState {
   statuses: Partial<Record<AccountId, AgentAccountStatus>>;
   error: string | null;
   load: () => Promise<void>;
-  /** Asks every tool again. Only a page or menu that shows the answers calls it. */
-  loadStatuses: () => Promise<void>;
+  /** Asks the tools again, all or one vendor's. Only a page or menu that shows the answers calls it. */
+  loadStatuses: (vendor?: AccountVendor) => Promise<void>;
 }
 
 /** An IPC answer's data, or its error thrown in words. */
@@ -41,27 +41,34 @@ export async function orShowFailure(title: string, action: Promise<object | void
   }
 }
 
+/** Counts the computers the window has shown: account ids are the same on each, so a late answer from the last one must not land here. */
+let computer = 0;
+
 export const useAccountsStore = create<AccountsState>((set, get) => ({
   accounts: [],
   loaded: false,
   statuses: {},
   error: null,
   load: async () => {
+    const asked = computer;
     try {
-      set({ accounts: await accountsAnswer(window.electronAPI?.accounts?.list()), loaded: true, error: null });
+      const accounts = await accountsAnswer(window.electronAPI?.accounts?.list());
+      if (asked === computer) set({ accounts, loaded: true, error: null });
     } catch (error) {
+      if (asked !== computer) return;
       set({ accounts: [], loaded: true, error: ipcErrorMessage(error, 'Pane could not read the accounts.') });
     }
   },
-  loadStatuses: async () => {
-    await Promise.all(get().accounts.filter(account => !account.removed).map(async ({ id }) => {
+  loadStatuses: async vendor => {
+    const asked = computer;
+    await Promise.all(get().accounts.filter(account => !account.removed && (!vendor || account.vendor === vendor)).map(async ({ id }) => {
       let status: AgentAccountStatus;
       try {
         status = await accountsAnswer(window.electronAPI?.accounts?.status(id));
       } catch (error) {
         status = { state: 'unknown', detail: ipcErrorMessage(error, 'Pane could not ask the tool.') };
       }
-      set(state => ({ statuses: { ...state.statuses, [id]: status } }));
+      if (asked === computer) set(state => ({ statuses: { ...state.statuses, [id]: status } }));
     }));
   },
 }));
@@ -70,6 +77,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
 export function useAccountsRefresh(): void {
   const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
   useEffect(() => {
+    computer += 1;
     useAccountsStore.setState({ accounts: [], loaded: false, statuses: {} });
     void useAccountsStore.getState().load();
     return window.electronAPI?.events?.onAccountsChanged?.(() => void useAccountsStore.getState().load());

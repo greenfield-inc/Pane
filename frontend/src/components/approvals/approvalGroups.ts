@@ -1,7 +1,8 @@
 import type { NotifyConnected, NotifyItem, NotifySession, NotifySource } from '../../../../shared/types/notify';
 import type { OrchestrationSessionRecord } from '../../../../shared/types/orchestrationSession';
 import { decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
-import { countsAsWaiting } from '../../stores/notifyStore';
+import { waitsOnYou } from '../../stores/notifyStore';
+import { wordsReader } from '../../../../shared/approvalTalk';
 import { approvalHolder, type ApprovalHolder } from '../../../../shared/approvalStatus';
 import { todoPlace } from './approvalCard';
 import { approvalListedAt, newestFirst } from '../../../../shared/approvalOrder';
@@ -203,7 +204,7 @@ export function groupApprovals(items: NotifyItem[], tab: ApprovalsTab, sort: App
         : intoGroups(newestFirst, sessionGroup);
   return {
     // An answer in its Undo hold still shows, but no longer waits on you.
-    waiting: items.filter(countsAsWaiting).length,
+    waiting: items.filter(waitsOnYou).length,
     answered: answeredItems.length,
     list: sort === 'recent' ? newestFirst : groups.flatMap((group) => group.items),
     groups,
@@ -214,7 +215,7 @@ export function groupApprovals(items: NotifyItem[], tab: ApprovalsTab, sort: App
 
 /**
  * Most recent's Waiting tab, once something is with an agent (P7, D-344): "Waiting on you" first,
- * then "With the agent" for approvals whose reply an agent is reading or asking about. Flat (no
+ * then "Waiting on Claude" for approvals an agent has the person's words on. Flat (no
  * groups) while everything waits on you.
  */
 function byHolder(items: NotifyItem[]): ApprovalGroup[] {
@@ -223,7 +224,8 @@ function byHolder(items: NotifyItem[]): ApprovalGroup[] {
   const onYou = items.filter(item => approvalHolder(item) !== 'agent');
   const groups: ApprovalGroup[] = [];
   if (onYou.length) groups.push({ key: 'holder:you', label: 'Waiting on you', holder: 'you', items: onYou });
-  groups.push({ key: 'holder:agent', label: 'With the agent', holder: 'agent', items: withAgent });
+  const agents = new Set(withAgent.map(wordsReader));
+  groups.push({ key: 'holder:agent', label: `Waiting on ${agents.size === 1 ? [...agents][0] : 'agents'}`, holder: 'agent', items: withAgent });
   return groups;
 }
 
@@ -240,7 +242,7 @@ export function approvalIdsInListOrder(queue: Pick<ApprovalQueue, 'list' | 'stal
 /** A group header's count: how many of its items still wait on you, or on Answered how many it lists. */
 export function groupCountText(group: ApprovalGroup, tab: ApprovalsTab): string {
   if (group.holder === 'agent') return `${group.items.length} sent`;
-  return tab === 'waiting' ? `${group.items.filter(countsAsWaiting).length} waiting` : `${group.items.length} answered`;
+  return tab === 'waiting' ? `${group.items.filter(waitsOnYou).length} waiting` : `${group.items.length} answered`;
 }
 
 /** What an item is connected to: its Session, else its Pane, Autopilot, or (no link at all) a name. */

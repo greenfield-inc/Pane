@@ -3,6 +3,7 @@ import { createServer, type Server, type ServerResponse } from 'http';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isHardToUndo } from '../../../../shared/approvalTalk';
 import { PaneError } from '../../../../shared/paneError';
 import { DEFAULT_NOTIFY_SETTINGS } from '../../../../shared/types/notify';
 import { NotifyQueue } from '../notify/notifyQueue';
@@ -145,11 +146,16 @@ describe('the card for an update that waits', () => {
       now: (next: GalleryInstalled[]) => { installed = next; },
       waiting: () => queue.snapshot().items.filter(item => item.state === 'waiting'),
       all: () => queue.snapshot().items,
-      answer: async (choice: string) => {
+      answer: async (choice: string, note?: string) => {
         vi.useFakeTimers();
-        queue.run({ type: 'answer', id: queue.snapshot().items.find(item => item.state === 'waiting')!.id, answer: { choice } });
-        await vi.advanceTimersByTimeAsync(10_000);
-        vi.useRealTimers();
+        try {
+          queue.run({ type: 'answer', id: queue.snapshot().items.find(item => item.state === 'waiting')!.id, answer: { choice, note } });
+          await vi.advanceTimersByTimeAsync(10_000);
+        } finally { vi.useRealTimers(); }
+      },
+      submit: (choice: string, text: string) => {
+        const [item] = queue.snapshot().items.filter(entry => entry.state === 'waiting');
+        return queue.run({ type: 'comment', id: item.id, text, picks: [choice], submit: true, version: item.version ?? 1 });
       },
     };
   }
@@ -195,6 +201,30 @@ describe('the card for an update that waits', () => {
     expect(clash.waiting()[0].choices?.map(choice => choice.label)).toEqual(['Ask my agent to merge', 'Not now', 'Pin 1.0.0']);
     await clash.answer('Ask my agent to merge');
     expect(clash.askAgent).toHaveBeenCalledWith('Merge my profile update');
+  });
+
+  it('installs nothing on an Accept with words, and keeps the card; Not now and Pin take words', async () => {
+    const test = cards([POWERS]);
+    await test.refresh();
+    expect(isHardToUndo(test.waiting()[0])).toBe(true);
+    await expect(test.answer('Accept 1.1.0', 'Is the hook safe?')).rejects.toMatchObject({ code: 'ERR_NOTIFY_INVALID' });
+    expect(() => test.submit('Accept 1.1.0', 'Is the hook safe?')).toThrow(/can't take a comment/);
+    expect(() => test.submit('Accept 1.1.0', '')).toThrow(/can't take a comment/);
+    expect(test.waiting()).toHaveLength(1);
+    expect(test.acceptUpdate).not.toHaveBeenCalled();
+    await test.answer('Accept 1.1.0');
+    expect(test.acceptUpdate).toHaveBeenCalledOnce();
+
+    const pin = cards([POWERS]);
+    await pin.refresh();
+    await pin.answer('Pin 1.0.0', 'Too much');
+    expect(pin.change).toHaveBeenCalledWith('pin', ID);
+    const later = cards([POWERS]);
+    await later.refresh();
+    await later.answer('Not now', 'After the release');
+    await later.refresh();
+    expect(later.waiting()).toHaveLength(0);
+    expect(later.acceptUpdate).not.toHaveBeenCalled();
   });
 
   it('isn\'t raised again when a newer version is out, but the next version is', async () => {

@@ -528,6 +528,8 @@ export interface SessionRuntimes {
    * and `effort`.
    */
   chatChoices?: Partial<Record<string, SessionAgentChoices>>;
+  /** Session create takes `accounts`. An older Pane would drop them and start on its default. */
+  accountChoice?: boolean;
 }
 
 /** One agent's Model and Effort settings, as its chat's settings show them. */
@@ -548,6 +550,8 @@ export interface OrchestrationSessionCreateInput {
   groupId?: string;
   /** The to-do (T-n) this Session is created for; see `OrchestrationSessionRecord.todoNumber`. */
   todoNumber?: number;
+  /** The accounts it starts on in place of the computer's defaults; `SessionRuntimes.accountChoice` says the computer takes them. */
+  accounts?: AccountChoices;
   agent?: PaneChatAgent;
   launchCommand?: string;
   customResume?: CustomCommandResume | null;

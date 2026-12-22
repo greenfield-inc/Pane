@@ -209,7 +209,8 @@ import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
 import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withMcpConfigFile, withPaneMcpConfig } from './paneMcpEndpoint';
-import { accountEnv, accountShellPrefix, agentAccountVendor, claudeMcpServersFile, refuseUnreachableAccount, requireTabAccount, tabAccounts, type TabAccounts } from './agentAccounts';
+import { agentAccountVendor } from '../../../shared/types/agentAccounts';
+import { accountEnv, accountShellPrefix, claudeMcpServersFile, refuseUnreachableAccount, requireTabAccount, tabAccounts, type TabAccounts } from './agentAccounts';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
 import {
   bracketedPaste,

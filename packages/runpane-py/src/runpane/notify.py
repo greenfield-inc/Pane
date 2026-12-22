@@ -30,7 +30,7 @@ QUESTIONS_EXPECTED = 'questions must be a JSON array of 2 to 4 questions, such a
 LINKS_EXPECTED = 'links must be a JSON array of links, such as [{"label":"Notes","path":"docs/RELEASE.md"},{"label":"PR #1","url":"https://github.com/org/repo/pull/1"},{"label":"Q-19","approval":"Q-19"},{"label":"Sign-in tab","panel":"<panel-id>"}].'
 # The question fields `--update` may change; the approval keeps its ui and the rest.
 UPDATE_FIELDS = {"title", "context", "choices", "questions", "links", "headline", "subhead"}
-QUESTION_FIELDS = ("ui", "title", "context", "choices", "questions", "detail", "detailLabel", "suggestions", "action", "links", "headline", "subhead")
+QUESTION_FIELDS = ("ui", "title", "context", "choices", "questions", "detail", "detailLabel", "suggestions", "action", "links", "headline", "subhead", "hardToUndo")
 UNAVAILABLE_NEXT = "Ask in the terminal instead."
 OLDER_PANE_COMPACT_WARNING = (
     'This Pane is older than this runpane and does not keep --headline, --subhead or "short": '
@@ -67,6 +67,7 @@ def build_notify_request(parsed: Any, env: Mapping[str, str], cwd: str) -> Dict[
         "links": parsed.notify_links,
         "headline": parsed.notify_headline,
         "subhead": parsed.notify_subhead,
+        "hardToUndo": "true" if parsed.notify_hard_to_undo else None,
     }
     others = {
         "relays": parsed.notify_relays,
@@ -222,6 +223,8 @@ def parse_notify_question(given: Mapping[str, Optional[str]]) -> Dict[str, Any]:
         question["action"] = parse_action(given["action"])
     if given["links"] is not None:
         question["links"] = parse_links(given["links"])
+    if given["hardToUndo"]:
+        question["hardToUndo"] = True
     compact = compact_of(given)
     if compact:
         if ui == "info":
@@ -507,12 +510,12 @@ def describe_notify_outcome(result: Dict[str, Any]) -> str:
         # Picks keep their question's place: one left unpicked reads "—".
         picks = result.get("picks") or []
         picked = f" (picked: {' · '.join(pick or '—' for pick in picks)})" if any(picks) else ""
-        return f'Reply {result.get("replyId")} on {result.get("id")}: "{result["reply"]}"{picked}. {result.get("next")}'
+        return f'{"Comment" if result.get("comment") else "Reply"} {result.get("replyId")} on {result.get("id")}: "{result["reply"]}"{picked}. {result.get("next")}'
     if "closed" in result:
         return f"Closed {result.get('id')}. Nothing was sent."
     if "took" in result:
-        # Deprecated: a reply is already the answer, and --update reopens it for a question.
-        return f"Nothing changed (id {result.get('id')}): --took is deprecated. For a question, run runpane notify --update."
+        # Without `next` there was nothing to record: a delivered reply is already the answer.
+        return result.get("next") or f"Nothing changed (id {result.get('id')}). For a question, run runpane notify --update."
     if "unavailable" in result:
         return f"Unavailable: {result.get('unavailable')} {result.get('next')}"
     if "approved" in result:

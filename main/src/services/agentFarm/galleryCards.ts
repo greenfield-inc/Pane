@@ -37,7 +37,7 @@ export function galleryCard({ profile, version, follows, waiting }: Waiting): No
   const accept = `Accept ${waiting.version}`;
   const pin = follows ? [`Pin ${version}`] : [];
   const card = (rest: Pick<NotifyQuestion, 'title' | 'context'>, choices: string[], guarded?: string): NotifyQuestion =>
-    ({ ui: 'options', ...rest, choices: choices.map(label => ({ label })), optionsOnly: true, profileUpdate: guarded ? { accept: guarded } : {} });
+    ({ ui: 'options', ...rest, choices: choices.map(label => ({ label })), optionsOnly: true, hardToUndo: true, profileUpdate: guarded ? { accept: guarded } : {} });
   if (waiting.clashes.length) {
     return card({
       title: `${title} changes files you edited too`,

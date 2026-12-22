@@ -39,7 +39,8 @@ import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes'
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import type { WorkerState } from '../../../shared/types/orchestrationSession';
+import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyAgentState, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
 import { withPicturePaths } from '../services/notify/choicePictures';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
@@ -126,6 +127,7 @@ const notifyRequestSchema = boundary.object({
   update: boundary.optional(boundary.string),
   asked: boundary.optional(boundary.string),
   whatChanged: boundary.optional(boundary.string),
+  hardToUndo: boundary.optional(boundary.boolean),
   relays: boundary.optional(boundary.nonEmptyString),
   returnAfterMs: boundary.optional(boundary.number),
   caller: boundary.object({
@@ -158,9 +160,14 @@ const answerSchema = boundary.union(
 const questionAnswersSchema = boundary.object({ answers: boundary.array(boundary.object({ pick: boundary.optional(boundary.string), words: boundary.optional(boundary.string) })) });
 /** `version`: the item's version on the screen that answered; absent from a sender that predates it. */
 const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: boundary.union(answerSchema, questionAnswersSchema), version: boundary.optional(boundary.number), inWindow: boundary.optional(boundary.boolean) });
+const commentCommandSchema = boundary.object({
+  type: boundary.literal('comment'), id: boundary.nonEmptyString, text: boundary.string,
+  picks: boundary.optional(boundary.array(boundary.string)), submit: boundary.optional(boundary.literal(true)), version: boundary.number,
+});
 const idCommand = <const T extends string>(type: T) => boundary.object({ type: boundary.literal(type), id: boundary.nonEmptyString });
 const notifyCommandSchema = boundary.union(
   answerCommandSchema,
+  commentCommandSchema,
   idCommand('undo'),
   idCommand('dismiss'),
   idCommand('skip'),
@@ -184,6 +191,7 @@ const notifyCommandSchema = boundary.union(
 );
 const notifyRemoteCommandSchema = boundary.union(
   answerCommandSchema,
+  commentCommandSchema,
   boundary.object({ type: boundary.literal('open-link'), id: boundary.nonEmptyString, index: boundary.number, paneId: boundary.optional(boundary.nonEmptyString) }),
   idCommand('undo'),
   idCommand('dismiss'),
@@ -197,17 +205,32 @@ const notifyRemoteCommandSchema = boundary.union(
 /** The server's name for the sender (httpApiServer fills it in), never the caller's own claim. */
 const remoteSenderSchema = boundary.object({ device: boundary.nonEmptyString });
 const actorSchema = boundary.enumeration('you', 'autopilot', 'orchestrator', 'pane');
+const readerSchema = boundary.object({ kind: boundary.enumeration('asker', 'orchestrator', 'autopilot'), panelId: boundary.optional(boundary.string), name: boundary.string });
 const replySchema = boundary.object({
   id: boundary.nonEmptyString,
   text: boundary.string,
   picks: boundary.optional(boundary.array(boundary.string)),
   at: boundary.number,
   state: boundary.enumeration('reading', 'answer', 'question', 'unread', 'sent'),
-  reader: boundary.optional(boundary.object({ kind: boundary.enumeration('asker', 'orchestrator', 'autopilot'), panelId: boundary.optional(boundary.string), name: boundary.string })),
+  reader: boundary.optional(readerSchema),
   deliveredAt: boundary.optional(boundary.number),
   status: boundary.optional(boundary.string),
   fixed: boundary.optional(boundary.enumeration('answer', 'question')),
 });
+const talkEntrySchema = boundary.object({
+  id: boundary.nonEmptyString,
+  text: boundary.string,
+  at: boundary.number,
+  by: boundary.optional(boundary.string),
+  submitted: boundary.optional(boundary.literal(true)),
+  picks: boundary.optional(boundary.array(boundary.string)),
+  state: boundary.optional(boundary.enumeration('sending', 'delivered', 'unread')),
+  reader: boundary.optional(readerSchema),
+  deliveredAt: boundary.optional(boundary.number),
+  ended: boundary.optional(boundary.enumeration('answered', 'silent', 'limit')),
+  version: boundary.optional(boundary.number),
+});
+const talkStatusSchema = boundary.object({ kind: boundary.enumeration('sending', 'busy', 'received', 'working', 'prompt', 'stopped', 'limit'), panelId: boundary.optional(boundary.string) });
 const revisionSchema = boundary.object({ asked: boundary.string, replied: boundary.optional(boundary.string), whatChanged: boundary.array(boundary.string), by: boundary.string, at: boundary.number });
 const healthCardRowSchema = boundary.object({
   label: boundary.string, detail: boundary.string, bytes: boundary.number,
@@ -336,6 +359,11 @@ const notifyItemSchema = boundary.object({
   }))),
   readyAgain: boundary.optional(boundary.number),
   relayedBy: boundary.optional(boundary.object({ panelId: boundary.string, name: boundary.string })),
+  hardToUndo: boundary.optional(boundary.boolean),
+  talk: boundary.optional(boundary.array(talkEntrySchema)),
+  unconfirmed: boundary.optional(boundary.literal(true)),
+  takesComments: boundary.optional(boundary.literal(true)),
+  talkStatus: boundary.optional(talkStatusSchema),
   // The to-do it is linked to, by its number on the asking machine (T-51): the renderer reads it with the card's
   // machineId, so another machine's T-28 names that machine and never matches this one's. Absent from older machines.
   todo: tolerantTodoLinkSchema,
@@ -358,6 +386,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   databaseService?: Pick<AppServices['databaseService'], 'getAllProjects'> & Partial<Pick<AppServices['databaseService'], 'getSession' | 'getPanel'>>;
   /** Files each Approvals item under its Session. */
   orchestrationSessionManager?: {
+    agentTabStatus?(panelId: string): Promise<{ state: WorkerState } | undefined>;
     /** A Session member on another saved machine; its Pane and tabs are not in this computer's database. */
     remoteMember?(paneId: string): { machine: { id: string; label: string } } | undefined;
     approvalSession(paneId: string, panelId?: string): NotifySession | undefined;
@@ -619,6 +648,8 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     },
     takesEvents: (panelId) => services.sessionEvents?.takesTab(panelId) === true,
     answerCollected: (versionKey) => { services.sessionEvents?.dropAnswer(versionKey); },
+    eventUnread: (cardKey) => services.sessionEvents?.isUnread(cardKey) === true,
+    agentState: async (panelId) => AGENT_STATES[(await services.orchestrationSessionManager?.agentTabStatus?.(panelId))?.state ?? 'unknown'],
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),
     cardsOn: () => cardsOnStatus(services.configManager.getConfig(), readingMachines.has, machineList?.() ?? []),
     tabAlive: (panelId) => panelManager.getPanel(panelId) !== undefined,
@@ -842,6 +873,11 @@ let memberMachines: NotifyMachines | null = null;
 
 /** The host channel that types an owed answer into one of its tabs, for a Session on another computer. */
 const NOTIFY_TYPE_INTO_TAB = 'notify:type-into-tab';
+
+/** A worker's state (`runpane workers`) as a card's talk says it. A shell with no agent reads as unknown. */
+const AGENT_STATES = {
+  busy: 'working', starting: 'working', idle: 'idle', done: 'idle', waiting: 'prompt', exited: 'stopped', 'usage-limit': 'limit', unknown: undefined,
+} satisfies Record<WorkerState, NotifyAgentState | undefined>;
 
 /** What typing an owed answer into a tab came to. */
 type TabTypeOutcome = 'delivered' | 'busy' | 'gone' | 'unsupported' | 'outdated';

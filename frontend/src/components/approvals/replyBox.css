@@ -15,7 +15,12 @@
 .reply-box-cancel:hover { background:var(--color-surface-hover); color:var(--color-text-primary); }
 .reply-box-close { background:var(--color-status-warning); color:var(--color-text-on-status-warning); }
 .reply-box-close:hover:not(:disabled) { background:var(--color-status-warning-hover); }
+/* Comment is never blue: Submit is (ApprovalColumn's bar). */
+.reply-box-comment { flex:none; height:30px; padding:0 12px; border:1px solid var(--chat-border); border-radius:9px; font-size:13px; font-weight:500; white-space:nowrap; color:var(--color-text-primary); }
+.reply-box-comment:hover:not(:disabled) { background:var(--color-surface-hover); }
+.reply-box-comment:disabled { color:var(--color-text-tertiary); }
 @media (pointer:coarse) {
+  .reply-box-comment { height:38px; margin:3px; border-radius:14px; }
   .chat-tab.reply-box .chat-composer { padding:3px; border-radius:18px; }
   .reply-box-row { gap:0; }
   .reply-box-row .chat-icon { width:44px; height:44px; }

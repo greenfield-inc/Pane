@@ -138,7 +138,7 @@ describe('ApprovalColumn', () => {
       revision: { asked: 'Can it be undone?', replied: 'can i turn it off again??', whatChanged: ['Reworded “Yes, turn it on”', 'Added “Yes, and turn it off after my test”'], by: 'doozy-overhaul', at: Date.now() },
     };
     const visible = text(show(v2));
-    expect(visible).toContain('You can i turn it off again?? doozy-overhaul now Reworded');
+    expect(visible).toContain('You can i turn it off again?? Claude now Reworded');
     expect(visible).toContain('Changed 3 options · See what changed');
     // The person's own words are there, so the asker's wording isn't.
     expect(visible).not.toContain('Can it be undone?');
@@ -195,7 +195,7 @@ describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {
   });
 
   it("names the tab by its own title, Pane and machine, and the asker's label only when it differs", () => {
-    const header = (title: string, machine?: string) => renderToStaticMarkup(<TabLinkHeader link={signIn} pane={{ name: 'api-fix' }} panel={{ title }} machine={machine} />);
+    const header = (title: string, machine?: string) => renderToStaticMarkup(<TabLinkHeader link={signIn} name="api-fix" panel={{ title }} machine={machine} />);
     const misleading = header('Terminal (zsh)', 'mac-studio');
     expect(text(misleading)).toBe('Terminal (zsh) · in api-fix on mac-studio Linked as “Open Stripe sign-in” Open in Pane');
     expect(text(header('Open Stripe sign-in'))).toBe('Open Stripe sign-in · in api-fix Open in Pane');

@@ -1,0 +1,145 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { ApprovalTalkTest } from '../../frontend/renderer-tests/approval-comments';
+
+declare global {
+  interface Window { approvalTalkTest: ApprovalTalkTest }
+}
+
+const commands = (page: Page) => page.evaluate(() => window.approvalTalkTest.commands());
+const box = (page: Page) => page.getByTestId('approval-reply-box');
+const title = (page: Page) => page.getByTestId('approval-title');
+const status = (page: Page) => page.getByTestId('approval-talk-status');
+const open = async (page: Page, name: RegExp, query = '') => {
+  await page.goto(`/renderer-tests/approval-comments.html?${query}`);
+  await page.getByTestId('approvals-row').filter({ hasText: name }).click();
+  await expect(title(page)).toHaveText(name);
+};
+/** The host's card after it took a comment. */
+const commented = (page: Page, text: string) => page.evaluate((words) => window.approvalTalkTest.say('looks', { text: words, state: 'delivered' }, { talkStatus: { kind: 'working', panelId: 'orch' } }), text);
+
+test('Return comments: the words show at once, the card stays, and the picks stay picked', async ({ page }) => {
+  await open(page, /Two looks/);
+  await page.getByRole('radio', { name: /Plain color/ }).click();
+  await box(page).fill('Why not the grid?');
+  await box(page).press('Shift+Enter');
+  await expect(box(page)).toHaveValue('Why not the grid?\n');
+  await box(page).press('Enter');
+  await expect(page.getByTestId('approval-said')).toContainText('Why not the grid?');
+  await expect(status(page)).toHaveAttribute('data-moving', 'true');
+  await expect(box(page)).toHaveValue('');
+  await expect(title(page)).toHaveText(/Two looks/);
+  await expect(page.getByRole('radio', { name: /Plain color/ })).toBeChecked();
+  expect(await commands(page)).toEqual([{ type: 'comment', id: 'looks', text: 'Why not the grid?', version: 1 }]);
+});
+
+test('a refused comment goes back into the box', async ({ page }) => {
+  await open(page, /Two looks/);
+  await page.evaluate(() => window.approvalTalkTest.refuse(true));
+  await box(page).fill('Why not the grid?');
+  await box(page).press('Enter');
+  await expect(box(page)).toHaveValue('Why not the grid?');
+  await expect(page.getByTestId('approval-said')).toHaveCount(0);
+});
+
+test('the reply comes in place: a pick stays unless its own option changed', async ({ page }) => {
+  // A short window, so the talk runs past the bottom.
+  await page.setViewportSize({ width: 1180, height: 640 });
+  await open(page, /Two looks/);
+  await page.getByRole('radio', { name: /Plain color/ }).click();
+  await page.getByRole('radio', { name: /Grid, three across/ }).click();
+  await box(page).fill('Why not the grid?');
+  await box(page).press('Enter');
+  await commented(page, 'Why not the grid?');
+  await expect(status(page)).toContainText('Claude is working on it');
+  await expect(status(page)).toBeInViewport();
+  await page.evaluate(() => {
+    const words = 'Two across fits small phones, so I changed the grid to that.';
+    const questions = [
+      { title: 'Which design comes first?', choices: [{ label: 'Plain color', recommended: true }, { label: 'Product photo' }] },
+      { title: 'How are the designs laid out?', choices: [{ label: 'One big card', detail: 'Swipe for the rest.' }, { label: 'Grid, two across', was: 'Grid, three across', recommended: true }, { label: 'List', detail: 'Names beside pictures.' }] },
+    ];
+    window.approvalTalkTest.change('looks', {
+      version: 2, questions, readyAgain: Date.now(), talkStatus: undefined,
+      talk: [{ id: 't0', text: 'Why not the grid?', at: Date.now() - 5_000, state: 'delivered', ended: 'answered', version: 2 }],
+      revision: { at: Date.now(), by: 'the Checkout redesign orchestrator', asked: 'Why not the grid?', replied: 'Why not the grid?', whatChanged: [words] },
+      versions: [{ version: 1, title: 'Q-20: Two looks for the gift card page', at: Date.now() - 60_000, questions: [questions[0], { ...questions[1], choices: [questions[1].choices[0], { label: 'Grid, three across', recommended: true }, questions[1].choices[2]] }] }],
+    });
+  });
+  await expect(page.getByTestId('approval-conversation')).toContainText('Two across fits small phones');
+  await expect(page.getByTestId('approval-conversation')).toContainText('See what changed');
+  await expect(page.getByText('See what changed')).toBeInViewport({ ratio: 1 });
+  await expect(status(page)).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: /Plain color/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /Grid, two across/ })).not.toBeChecked();
+});
+
+test('⌘↩ submits the picks and the words, and moves to the next card; its reply offers the way back once', async ({ page }) => {
+  await open(page, /Two looks/);
+  await page.getByRole('radio', { name: /Plain color/ }).click();
+  await box(page).fill('Only for new accounts');
+  await box(page).press('ControlOrMeta+Enter');
+  await expect.poll(() => commands(page)).toEqual([{ type: 'comment', id: 'looks', text: 'Only for new accounts', submit: true, picks: ['Plain color', ''], version: 1 }]);
+  await expect(title(page)).toHaveText(/Merge #824/);
+  await page.evaluate(() => window.approvalTalkTest.say('looks', { text: 'Only for new accounts', submitted: true, picks: ['Plain color', ''], state: 'delivered' }, { reply: { id: 't0', text: 'Only for new accounts', at: Date.now(), state: 'question', picks: ['Plain color', ''] } }));
+  await expect(page.getByTestId('approvals-queue')).toContainText('Waiting on Claude');
+  await page.evaluate(() => window.approvalTalkTest.say('looks', { text: 'Then existing cards keep the old look.', by: 'the Checkout redesign orchestrator' }, { reply: undefined, readyAgain: Date.now() }));
+  await expect(title(page)).toHaveText(/Merge #824/);
+  await expect(page.getByTestId('approval-replied-elsewhere')).toContainText('Claude replied on');
+  // One line about the card just left, not two.
+  await expect(page.getByTestId('approval-sent-before')).toHaveCount(0);
+  await page.getByTestId('approval-replied-open').click();
+  await expect(title(page)).toHaveText(/Two looks/);
+  await expect(page.getByRole('radio', { name: /Plain color/ })).toBeChecked();
+  await page.getByTestId('approvals-row').filter({ hasText: /Merge #824/ }).click();
+  await expect(page.getByTestId('approval-replied-elsewhere')).toHaveCount(0);
+});
+
+test('Submit with only picks is the answer, as today; words alone need no pick', async ({ page }) => {
+  await open(page, /Zoom product photos/);
+  await expect(page.getByTestId('approval-submit')).toBeDisabled();
+  await page.getByRole('radio', { name: /On click/ }).click();
+  await page.getByTestId('approval-submit').click();
+  await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'zoom', answer: { picks: ['On click'] }, version: 1 }]);
+  await page.getByTestId('approvals-row').filter({ hasText: /Two looks/ }).click();
+  await box(page).fill('Could it be both?');
+  await page.getByTestId('approval-submit').click();
+  await expect.poll(async () => (await commands(page))[1]).toMatchObject({ type: 'comment', submit: true, text: 'Could it be both?', picks: ['', ''] });
+});
+
+test('a merge says the words are answered before the pick is acted on', async ({ page }) => {
+  await open(page, /Merge #824/);
+  await page.getByRole('radio', { name: /Merge it/ }).click();
+  await expect(page.getByTestId('approval-reply-hint')).not.toContainText('before acting');
+  await box(page).fill('Does it change any prices?');
+  await expect(page.getByTestId('approval-reply-hint')).toHaveText('Claude answers your comment before acting on “Merge it”.');
+});
+
+for (const [kind, words, moving] of [
+  ['received', 'Claude has your comment', true], ['working', 'Claude is working on it', true], ['busy', 'Claude is busy with other work', false],
+  ['stopped', 'Claude stopped.', false], ['limit', 'Claude is at its usage limit.', false],
+] as const) {
+  test(`${kind}: says what is true, and moves only while a reply is on its way`, async ({ page }) => {
+    await open(page, /Two looks/);
+    await page.evaluate((now) => window.approvalTalkTest.say('looks', { text: 'Why not the grid?', state: 'delivered' }, { talkStatus: { kind: now, panelId: 'orch' } }), kind);
+    await expect(status(page)).toContainText(words);
+    await expect(status(page)).toHaveAttribute('data-moving', String(moving));
+    await expect(page.getByTestId('approval-start-agent')).toHaveCount(kind === 'stopped' ? 1 : 0);
+  });
+}
+
+test('under reduced motion the indicator is still', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, /Two looks/);
+  await commented(page, 'Why not the grid?');
+  expect(await status(page).locator('svg').evaluate((svg) => getComputedStyle(svg).animationName)).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  expect(await status(page).locator('svg').evaluate((svg) => getComputedStyle(svg).animationName)).toBe('chat-spin');
+});
+
+test("an older computer's card keeps its one Send", async ({ page }) => {
+  await open(page, /Two looks/, 'host=older');
+  await expect(page.getByTestId('approval-submit')).toHaveCount(0);
+  await box(page).fill('Only for new accounts');
+  await box(page).press('ControlOrMeta+Enter');
+  await expect.poll(async () => (await commands(page))[0]?.type).toBe('answer');
+});

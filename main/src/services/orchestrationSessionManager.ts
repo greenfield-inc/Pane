@@ -754,6 +754,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         isPinned: input.isPinned ?? false,
         todoNumber: input.todoNumber,
         groupId: input.groupId,
+        accounts: input.accounts,
         agent: sessionAgent,
         launchCommand: sessionLaunchCommand,
         customResume: sessionResume,
@@ -3067,6 +3068,12 @@ export class OrchestrationSessionManager extends EventEmitter {
       guidePath: readOnlyPaneCaller() ? '' : sessionRuntimePath(await this.ensureGuidePath(), record),
       started: this.agentStarted(panel.id),
     };
+  }
+
+  /** What the agent in a tab on this machine is doing now; undefined for no such tab, or one with no agent. */
+  async agentTabStatus(panelId: string): Promise<WorkerStatus | undefined> {
+    const panel = panelManager.getPanel(panelId);
+    return panel ? this.workerStatus(panel, []) : undefined;
   }
 
   /** What an agent tab is doing; undefined for a tab with no agent. */

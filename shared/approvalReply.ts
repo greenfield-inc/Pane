@@ -100,6 +100,26 @@ export function standingPicks(item: NotifyItem, draft: ApprovalDraft): string[] 
 }
 
 /**
+ * The draft as it stands on this version of the card, on screens that take comments: the agent may
+ * answer one by changing the card, and a pick stays unless its own option changed.
+ */
+export function carriedDraft(item: NotifyItem, draft: ApprovalDraft): ApprovalDraft {
+  const version = item.version ?? 1;
+  if (draft.version === undefined || draft.version === version) return draft;
+  const before = item.versions?.find(old => old.version === draft.version);
+  const asked = before ? questionsOf({ ui: item.ui, title: before.title, choices: before.choices, questions: before.questions }) : [];
+  const picks = questionsOf(item).map((question, at) => {
+    const named = asked.findIndex(old => old.title === question.title);
+    const from = named === -1 ? at : named;
+    const pick = draft.picks[from];
+    const was = asked[from]?.choices.find(choice => choice.label === pick);
+    const now = question.choices.find(choice => choice.label === pick);
+    return was && now && was.detail === now.detail && was.image === now.image ? pick : '';
+  });
+  return { ...draft, picks, version };
+}
+
+/**
  * One pick with the words as its note, or the words as the answer: what an Override sends, and a
  * question that can't take a reply (a permission prompt, or one that takes only its options).
  */

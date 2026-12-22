@@ -116,7 +116,8 @@ describe('Pane home skill', () => {
     const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
     expect(skill).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
     expect(skill).toContain('Pane records the reply as the answer once it reaches you');
-    expect(skill).not.toContain('--took');
+    expect(skill).toContain('A `comment:` line (or a result with `comment: true`) is not an answer.');
+    expect(skill).toContain('then run its `--took`');
     expect(skill).toContain('`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>" --json`');
     expect(skill).toContain('never post a second approval for it.');
     expect(skill).toContain('That reopens the approval as a new version');

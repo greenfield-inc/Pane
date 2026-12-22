@@ -91,7 +91,7 @@ describe('Pane Chat skill bundle', () => {
     expect(guide).toContain('`runpane inbox ack <item> --decision <D-n>`');
     expect(guide).toContain('`correction: Q-n → <answer> (by you)`');
     expect(guide).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
-    expect(guide).not.toContain('--took');
+    expect(guide).toContain('`--took`');
     expect(guide).toContain('`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"`');
     expect(guide).toContain('Never post a second approval for it.');
     expect(guide).toContain('Another reply may follow at any time');
