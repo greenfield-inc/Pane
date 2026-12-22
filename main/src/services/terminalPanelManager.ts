@@ -53,6 +53,7 @@ import { sharedEmulatorThread, type RemoteTerminalEmulator, type TerminalEmulato
 import type { ScreenState } from './terminalEmulatorHost';
 import { AgentStatusMonitor } from './agentStatus/agentStatusMonitor';
 import { runpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork } from './agentStatus/midTurn';
+import type { TerminalWorkerEvidence } from './sessionWorkers';
 import { blockedPromptKey, blockedScreenLines, detectAgentState } from './agentStatus/manifestEngine';
 import { getManifestForAgent } from './agentStatus/manifests';
 import { detectionFromProgramStatus, programStatusQueryReply } from './agentStatus/programStatus';
@@ -187,6 +188,7 @@ import {
   resolveAgentTypeFromExecutablePath,
   resolveAgentTypeFromProcessName,
 } from './agents/agentIdentity';
+import { readPanelAgentReport } from './agentReport';
 import { claudeFolderTrustKey, detectAgentComposer, detectAgentFromScreen } from './agents/agentScreenSignature';
 import { readForegroundExecutablePath, readForegroundGroupMembers, readForegroundProcessGroup, readShellsWithJobs, type ForegroundGroup } from '../utils/foregroundProcess';
 import { buildCursorLaunchCommand, createCursorReadyDetector, extractCursorChatId } from './agents/cursorLaunch';
@@ -541,6 +543,8 @@ interface TerminalProcess {
   launchCommandWrittenAt?: number;
   /** The command line Pane last wrote to launch the panel's program, after resume rewriting. */
   launchedCommand?: string;
+  /** Text was typed or pasted since the last Enter; the screen can be behind it. */
+  typedSinceEnter?: boolean;
   /** Set only for direct OpenCode launches; status detection calls it on the idle composer frame. */
   onOpenCodeReady?: () => void;
   /**
@@ -3127,6 +3131,7 @@ export class TerminalPanelManager extends EventEmitter {
         console.warn(`[TerminalPanelManager] Failed to flush output before input for ${panelId}:`, err);
       }
     }
+    this.noteAsked(terminal, data);
     try {
       const writeStarted = terminalTiming ? performance.now() : 0;
       terminal.pty.write(data);
@@ -3146,6 +3151,35 @@ export class TerminalPanelManager extends EventEmitter {
     terminal.lastActivity = new Date();
   }
   
+  /**
+   * A message sent to an agent that had reported done: `runpane workers` stops calling it done. Kept on
+   * the panel, because a follow-up can join the last turn in the journal and a restart empties it.
+   */
+  private noteAsked(terminal: TerminalProcess, data: string): void {
+    if (!data.endsWith('\r') && !(data === '\t' && terminal.agentType === 'codex')) {
+      if (data.startsWith('\x1b[200~') || /^[^\p{Cc}]/u.test(data)) terminal.typedSinceEnter = true;
+      return;
+    }
+    const typed = terminal.typedSinceEnter;
+    terminal.typedSinceEnter = false;
+    const panel = panelManager.getPanel(terminal.panelId);
+    const report = readPanelAgentReport(panel);
+    if (!panel || report?.state !== 'done') return;
+    const customState = terminalCustomState(panel.state);
+    if (!customState.isCliReady || (customState.askedAt ?? '') > report.reportedAt) return;
+    const composer = detectAgentComposer(terminal.screenEmulator?.state.screenText ?? '', terminal.agentType, {
+      typedText: this.getInputScreenText(terminal.panelId),
+      ghostText: this.getGhostScreenText(terminal.panelId),
+    });
+    // Enter alone sends what the box holds; with nothing in it, or in a menu, it asks nothing.
+    const alone = data === '\r' || data === '\t' || data === CODEX_SUBMIT_SEQUENCE;
+    if (!composer.isPresent || (alone && !typed && !composer.hasUndeliveredText)) return;
+    panel.state.customState = { ...customState, askedAt: new Date().toISOString() };
+    void panelManager.updatePanel(panel.id, { state: panel.state }).catch(error => {
+      console.warn(`[TerminalPanelManager] Failed to record the message sent to panel ${panel.id}:`, error);
+    });
+  }
+
   /**
    * A screen reports the size it would like. The terminal takes it only when that screen owns the
    * terminal's size (`TerminalSizeOwners`); the answer says which size it has and whose.
@@ -3567,6 +3601,31 @@ export class TerminalPanelManager extends EventEmitter {
     if (!terminal || terminal.destroying || !terminal.lastStatusScan) return false;
     const { detection, screen } = terminal.lastStatusScan;
     return terminalRestsWithBackgroundWork({ screenText: screen.screenText, agentType: terminal.agentType, detection, screenChangedAt: terminal.screenChangedAt }, now);
+  }
+
+  /** What a running agent tab shows, for `runpane workers`; undefined when its terminal isn't running. */
+  async workerEvidence(panelId: string): Promise<Pick<TerminalWorkerEvidence, 'terminal' | 'absent'>> {
+    const terminal = this.terminals.get(panelId);
+    if (this.terminalInitializations.has(panelId) && !terminal) return { absent: 'starting' };
+    if (!terminal || terminal.destroying) return { absent: this.launchedPanels.has(panelId) ? undefined : 'restarted' };
+    const snapshot = this.getTerminalSnapshot(panelId);
+    const writtenAt = terminal.launchCommandWrittenAt;
+    const atShell = await this.isOwnShellInForeground(terminal);
+    const launching = terminal.heldInitialInput !== undefined
+      || (snapshot?.isCliPanel === true && snapshot.isCliReady !== true)
+      || (writtenAt !== undefined && Date.now() - writtenAt < LAUNCH_EXIT_GRACE_MS);
+    return { terminal: {
+      agentType: snapshot?.agentType,
+      status: this.getAgentStatus(panelId),
+      detection: terminal.lastStatusScan?.detection,
+      screenText: snapshot?.screenText ?? '',
+      rests: this.restsWithBackgroundWork(panelId),
+      inputBox: this.showsInputBox(terminal),
+      // By process group, never by name: an agent run by a shell script shows as a shell while it works.
+      exited: writtenAt === undefined ? atShell && !launching : await this.hasLaunchCommandExited(panelId),
+      programRuns: !atShell && this.getForegroundProcess(panelId) !== undefined,
+      launching,
+    } };
   }
 
   private emitActivityStatus(terminal: TerminalProcess): void {

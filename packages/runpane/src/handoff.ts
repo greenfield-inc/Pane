@@ -1183,6 +1183,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
       source: 'agent', noFocus: true, focus: false, waitReady: true, yes: true,
     });
     if (resumedId) panelRequest.resume = resumedId;
+    panelRequest.replacesPanelId = noteOrigin.originPanel;
     try {
       const panel = await invokeDaemon('runpane:panels:create', [panelRequest], panelCreateResultSchema, {
         paneDir: parsed.paneDir,
@@ -1198,7 +1199,7 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
       toolCommand, initialInput: prompt, source: 'agent', noFocus: true, focus: false,
       waitReady: true, yes: true, noAssociate: true, fromJson: undefined,
     });
-    if (resumedId) request.panes = request.panes.map(item => ({ ...item, resume: resumedId }));
+    request.panes = request.panes.map(item => ({ ...item, resume: resumedId, replacesPanelId: noteOrigin.originPanel }));
     let created: ReturnType<typeof paneCreateResultSchema.decode>;
     try {
       // Workspace control carries JSON directly to the reached daemon, without

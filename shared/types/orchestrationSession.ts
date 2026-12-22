@@ -74,6 +74,8 @@ export interface OrchestrationAssociation {
   machine?: OrchestrationMemberMachine;
   /** A remote Pane's name when it joined; a local Pane's name is read from this computer. */
   name?: string;
+  /** The agent tabs a remote Pane had when last read, listed while its computer is away. */
+  workerTabs?: string[];
 }
 
 export interface OrchestrationMemberMachine {
@@ -129,6 +131,8 @@ export interface OrchestrationSessionRecord {
   /** Omitted means the native host. 'windows' is a legacy alias for native and is dropped on read. */
   runtime?: 'windows' | 'wsl';
   wslDistribution?: string;
+  /** Agent tab id to its short name (`runpane workers`), closed tabs' too, so none is reused. A Pane from before it drops them; they are given again. */
+  workerNames?: Record<string, string>;
   /** Durable recovery anchor for an in-place conversation transfer. */
   promotedFrom?: { paneId: string; panelId: string };
   /** Set while the Session moves to or from another machine, and on the source once it moved. */
@@ -390,6 +394,43 @@ export interface OrchestrationPanelOverview {
   missing?: boolean;
   /** This panel's latest `runpane report`. */
   report?: OrchestrationPanelReport;
+  /** The tab in another Pane whose work was handed to this one. */
+  replacesPanelId?: string;
+  /** What this agent tab is doing, for `runpane workers`; only in `runpane:panes:overview`, and absent on a tab with no agent. */
+  worker?: WorkerStatus;
+}
+
+export const WORKER_STATES = ['starting', 'busy', 'idle', 'waiting', 'usage-limit', 'exited', 'done', 'unknown'] as const;
+export type WorkerState = typeof WORKER_STATES[number];
+
+/** What an agent tab is doing. `since`: when Pane last saw the state change, absent when it didn't. */
+export interface WorkerStatus {
+  state: WorkerState;
+  since?: string;
+  /** Why, in a few words: the vendor's usage-limit notice, or how the agent ended. */
+  detail?: string;
+}
+
+/** One worker of a Session, as `runpane workers` lists it. */
+export interface SessionWorker {
+  name: string;
+  state: WorkerState;
+  since: string | null;
+  detail?: string;
+  agent?: string;
+  branch?: string;
+  pr?: { number: number; url?: string; state?: string };
+  /** The computer it runs on, when not this one. */
+  machine?: string;
+  paneId: string;
+  panelId: string;
+}
+
+export interface SessionWorkers {
+  session: { id: string; name: string };
+  workers: SessionWorker[];
+  /** Panes on other computers that could not be read, each as a sentence. */
+  problems: string[];
 }
 
 /**

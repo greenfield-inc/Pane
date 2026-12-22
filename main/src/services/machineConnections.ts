@@ -11,7 +11,7 @@ import { PaneError, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { PaneEventArgument } from '../core/eventSink';
 import type { RemotePaneConnectionProfile, RemotePaneConnectionStatus } from '../../../shared/types/remoteDaemon';
-import type { OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
+import { WORKER_STATES, type OrchestrationPanelOverview } from '../../../shared/types/orchestrationSession';
 import { configuredAgentSchema } from '../../../shared/agents';
 import { SESSION_GROUP_CHANNELS } from '../../../shared/types/sessionGroups';
 import { SESSION_MOVE_CHANNELS } from '../../../shared/types/sessionMove';
@@ -785,6 +785,10 @@ const panelOverviewSchema: BoundarySchema<OrchestrationPanelOverview> = boundary
   lastActivityAt: boundary.optional(boundary.string),
   missing: boundary.optional(boundary.boolean),
   report: boundary.optional(boundary.object({ ...agentReportFields, data: boundary.optional(boundary.jsonObject) })),
+  replacesPanelId: boundary.optional(boundary.string),
+  worker: boundary.optional(boundary.object({
+    state: boundary.enumeration(...WORKER_STATES), since: boundary.optional(boundary.string), detail: boundary.optional(boundary.string),
+  })),
 });
 /** A member's row as its machine's `runpane:panes:overview` returns it. */
 const paneOverviewResultSchema = boundary.object({

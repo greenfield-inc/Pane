@@ -487,6 +487,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     },
     resolveSessionMembership: sessionId => orchestrationSessionManager.workspaceMembership(sessionId),
   });
+  orchestrationSessionManager.setJournal(paneId => workspaceJournal.paneEntries(paneId));
   for (const session of sessionManager.getAllSessions()) {
     const project = sessionManager.getProjectForSession(session.id);
     workspaceJournal.rememberPane({

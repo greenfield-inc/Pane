@@ -274,6 +274,7 @@ import type {
   OrchestrationSessionUpdateInput,
   OrchestrationSessionProfileSwitchCommand,
   OrchestrationPaneOverview,
+  SessionWorkers,
 } from '../../../shared/types/orchestrationSession';
 import type { AppConfig } from '../types/config';
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
@@ -323,6 +324,7 @@ const RUNPANE_CHANNELS = [
   'runpane:sessions:associate',
   'runpane:sessions:associate-remote',
   'runpane:panes:overview',
+  'runpane:sessions:workers',
   'runpane:sessions:detach',
   'runpane:sessions:overview',
   'runpane:locks:acquire',
@@ -959,6 +961,12 @@ export function registerRunpaneHandlers(
     }, result => ({ resultCount: result.panes.length }));
   });
 
+  commandRegistry.register('runpane:sessions:workers', async (request: PaneCommandValue): Promise<{ ok: true } & SessionWorkers> => {
+    return withRunpaneAction(services, 'sessions:workers', {}, async () => (
+      { ok: true, ...await requireOrchestrationSessionManager(services).workers(parseOrchestrationSessionSelector(request)) }
+    ), result => ({ resultCount: result.workers.length }));
+  });
+
   commandRegistry.register('runpane:locks:acquire', async (request: PaneCommandValue): Promise<RunpaneLockAcquireResult> => {
     return withRunpaneAction(services, 'locks:acquire', {}, async () => {
       const normalized: RunpaneLockAcquireRequest = decodeBoundary(request, lockAcquireRequestSchema);
@@ -1443,6 +1451,7 @@ export function registerRunpaneHandlers(
         waitReady: normalized.waitReady,
         readyTimeoutMs: normalized.readyTimeoutMs,
       });
+      if (normalized.replacesPanelId) await services.orchestrationSessionManager?.replaceWorkerTab(normalized.replacesPanelId, panel.id);
       const expectedReport = services.expectedReportTracker?.expectation(panel.id);
       todoStart?.assign(panel.id);
 
@@ -3162,6 +3171,8 @@ interface TerminalPanelCreateOptions {
   launch?: boolean;
   /** Agent conversation to resume instead of starting a new one (`panes adopt --resume`). */
   agentSessionId?: string;
+  /** The tab in another Pane this one is handed the work of. */
+  replacesPanelId?: string;
 }
 
 interface TerminalPanelCreateResult {
@@ -3345,8 +3356,8 @@ async function createTerminalPanelForSession(
     title: tool.title,
     initialState,
   };
-  if (options.openedBy) {
-    createRequest.metadata = { openedBy: options.openedBy };
+  if (options.openedBy || options.replacesPanelId) {
+    createRequest.metadata = { openedBy: options.openedBy, replacesPanelId: options.replacesPanelId };
   }
   if (options.activate === false) {
     createRequest.activate = false;
@@ -3843,6 +3854,7 @@ async function createPaneItem(
       openedBy: panelOpener(options.source, options.callerPanelId),
       activate: options.activate,
       agentSessionId: item.resume,
+      replacesPanelId: item.replacesPanelId,
       waitReady: options.waitReady,
       readyTimeoutMs: options.readyTimeoutMs,
     });
@@ -3892,7 +3904,7 @@ function launchAgentAfterSetup(
   void taskQueue.waitForSetup(session.id)
     .then(async () => {
       await createTerminalPanelForSession(services, session, tool, {
-        activate: options.activate, agentSessionId: item.resume, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
+        activate: options.activate, agentSessionId: item.resume, replacesPanelId: item.replacesPanelId, expectReport: shouldExpectReport(options, Boolean(tool.initialInput)),
         openedBy: panelOpener(options.source, options.callerPanelId),
       });
     })
@@ -6000,6 +6012,7 @@ function parsePanelCreateRequest(value: PaneCommandValue): RunpanePanelCreateReq
     readyTimeoutMs: parsePositiveInteger(value.readyTimeoutMs, 'readyTimeoutMs'),
     expectReport: optionalBoolean(value.expectReport),
     resume: parseResumeId(value.resume, 'Panel create request'),
+    replacesPanelId: optionalString(value.replacesPanelId)?.trim() || undefined,
   };
 }
 
@@ -7513,6 +7526,7 @@ function parsePaneCreateItem(value: PaneCommandValue, index: number): RunpanePan
     pinned: optionalBoolean(value.pinned) ?? true,
     tool: parseRunpaneToolSpec(value.tool, `Pane create item ${index}`),
     resume: parseResumeId(value.resume, `Pane create item ${index}`),
+    replacesPanelId: optionalString(value.replacesPanelId)?.trim() || undefined,
   };
 }
 

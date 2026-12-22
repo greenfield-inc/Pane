@@ -410,6 +410,8 @@ interface PaneCreateItem {
   tool: PaneToolSpec;
   /** A native session id the new Pane's agent resumes, as panes adopt --resume. */
   resume?: string;
+  /** The tab a handoff came from: the new Pane's agent takes over its worker name. */
+  replacesPanelId?: string;
 }
 
 type PaneToolSpec =
@@ -933,6 +935,8 @@ interface PanelCreateRequest {
   chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string; fullAccess?: boolean; mode?: string; model?: string; effort?: string };
   /** A native session id the new tab resumes, as panes adopt --resume. */
   resume?: string;
+  /** handoff: the tab the new one takes over from. */
+  replacesPanelId?: string;
   noFocus?: boolean;
   focus?: boolean;
   source?: 'user' | 'agent';
@@ -2929,6 +2933,48 @@ function formatLockLine(lock: LockRecord): string {
   const scope = lock.scope === 'session' ? `session ${lock.sessionId}` : 'global';
   const note = lock.note ? ` (${lock.note})` : '';
   return `${lock.name} [${scope}] held by ${formatLockOwner(lock.owner)} until ${lock.expiresAt}${note}`;
+}
+
+const sessionWorkersResultSchema = boundary.object({
+  ok: boundary.literal(true),
+  session: boundary.object({ id: boundary.string, name: boundary.string }),
+  workers: boundary.array(boundary.object({
+    name: boundary.string,
+    state: boundary.string,
+    since: boundary.nullable(boundary.string),
+    detail: boundary.optional(boundary.string),
+    agent: boundary.optional(boundary.string),
+    branch: boundary.optional(boundary.string),
+    pr: boundary.optional(boundary.object({ number: boundary.number, url: boundary.optional(boundary.string), state: boundary.optional(boundary.string) })),
+    machine: boundary.optional(boundary.string),
+    paneId: boundary.string,
+    panelId: boundary.string,
+  })),
+  problems: boundary.array(boundary.string),
+});
+
+export async function runWorkers(parsed: ParsedArgs, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const sessionId = inboxSession(parsed, env);
+  if (!sessionId) {
+    throw new RunpaneError('ERR_WORKERS_SESSION_REQUIRED', 'runpane workers needs a Session.', 'Pass --session <id|name>; `runpane sessions list` has them.');
+  }
+  const result = await invokeDaemon('runpane:sessions:workers', [{ sessionId }], sessionWorkersResultSchema, { paneDir: parsed.paneDir });
+  if (parsed.json) {
+    printJson(result);
+    return 0;
+  }
+  if (result.workers.length === 0) console.log(`${result.session.name} has no workers.`);
+  else {
+    const rows = result.workers.map(worker => [
+      worker.machine ? `${worker.name} (${worker.machine})` : worker.name, worker.state,
+      worker.since ? new Date(worker.since).toLocaleString('sv-SE') : '-', worker.branch ?? '-', worker.pr ? `#${worker.pr.number}` : '-', worker.detail ?? '',
+    ]);
+    const table = [['NAME', 'STATE', 'SINCE', 'BRANCH', 'PR', ''], ...rows];
+    const widths = table[0].map((_, column) => Math.max(...table.map(row => row[column].length)));
+    for (const row of table) console.log(row.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd());
+  }
+  for (const problem of result.problems) console.error(problem);
+  return 0;
 }
 
 function sessionSelectorFromParsed(parsed: ParsedArgs): SessionSelectorValue {

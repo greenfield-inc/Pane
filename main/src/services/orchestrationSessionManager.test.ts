@@ -3123,6 +3123,77 @@ describe('OrchestrationSessionManager', () => {
     expect(fixture.sessionManager.createSessionWithId).toHaveBeenCalledTimes(1);
   });
 
+  describe('workers', () => {
+    const agentPanel = (id: string, paneId: string, title = 'Claude') => {
+      const panel = createPanel(id, paneId, title);
+      panel.state.customState = { ...panel.state.customState, isCliPanel: true };
+      return seedPanel(panel);
+    };
+    const nameAndTab = async (fixture: ReturnType<typeof createFixture>, sessionId: string) =>
+      (await fixture.manager.workers({ sessionId })).workers.map(worker => [worker.name, worker.panelId]);
+
+    it('names each agent tab once: after a restart, a new link and a tab that takes over, the name is the same', async () => {
+      const fixture = createFixture();
+      const pane = paneFixture(fixture, 'workers-search', { name: 'Search page' });
+      await agentPanel('workers-first', pane.id);
+      await seedPanel(createPanel('workers-shell', pane.id, 'Shell'));
+      const { session } = await fixture.manager.create({ name: 'Shop', agent: 'claude' });
+      await fixture.manager.associate({ sessionId: session.id }, { paneId: pane.id });
+
+      const first = await fixture.manager.workers({ sessionId: session.id });
+      expect(first).toMatchObject({ session: { name: 'Shop' }, problems: [], workers: [{ name: 'search-page', panelId: 'workers-first', state: 'starting', since: null, agent: 'claude' }] });
+
+      await fixture.manager.associate({ sessionId: session.id }, { paneId: pane.id });
+      const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, new OrchestrationSessionStore(path.join(temporaryDirectories.at(-1) ?? '', 'orchestration-sessions.json')));
+      expect((await restarted.workers({ sessionId: session.id })).workers[0].name).toBe('search-page');
+
+      // `runpane handoff` in the Pane: the old tab stays open and is another worker from then on.
+      await agentPanel('workers-handoff', pane.id, 'Codex');
+      await restarted.replaceWorkerTab('workers-first', 'workers-handoff');
+      expect(await nameAndTab({ ...fixture, manager: restarted }, session.id)).toEqual([['search-page-claude', 'workers-first'], ['search-page', 'workers-handoff']]);
+
+      // Switch to chat, which closes the tab it replaces.
+      await agentPanel('workers-chat', pane.id, 'Codex');
+      expect(await restarted.adoptAgentPanel('workers-handoff', 'workers-chat')).toEqual({ owner: 'chat' });
+      await panelManager.deletePanel('workers-handoff');
+      expect(await nameAndTab({ ...fixture, manager: restarted }, session.id)).toEqual([['search-page-claude', 'workers-first'], ['search-page', 'workers-chat']]);
+
+      // A handoff to another Pane, once that Pane joins; then the first Pane leaves and comes back.
+      const other = paneFixture(fixture, 'workers-other', { name: 'Search page on the laptop' });
+      const handed = await agentPanel('workers-other-tab', other.id, 'Codex');
+      await panelManager.updatePanel(handed.id, { metadata: { ...handed.metadata, replacesPanelId: 'workers-chat' } });
+      await restarted.associate({ sessionId: session.id }, { paneId: other.id });
+      await restarted.workers({ sessionId: session.id });
+      await restarted.detach({ sessionId: session.id }, pane.id);
+      await restarted.associate({ sessionId: session.id }, { paneId: pane.id });
+      expect(new Map((await nameAndTab({ ...fixture, manager: restarted }, session.id)).map(([name, tab]) => [tab, name]))).toEqual(new Map([
+        ['workers-other-tab', 'search-page'], ['workers-first', 'search-page-claude'], ['workers-chat', 'search-page-codex'],
+      ]));
+    });
+
+    it('lists a worker on another computer as that computer reports it, by its last name while it is away, and says what an older Pane leaves out', async () => {
+      const fixture = createFixture();
+      const { session } = await fixture.manager.create({ name: 'Across', agent: 'claude' });
+      const machine = { id: 'devbox', label: 'devbox' };
+      await fixture.manager.associateRemote({ sessionId: session.id }, { paneId: 'far-pane', name: 'Build', machine });
+      const tab = { panelId: 'far-tab', title: 'Codex', type: 'terminal' as const, agentType: 'codex' as const, state: 'working' as const, initialized: true };
+      let answer: Awaited<ReturnType<Parameters<typeof fixture.manager.setRemoteMachines>[0] & object>['readPane']> | 'unreachable' = 'unreachable';
+      fixture.manager.setRemoteMachines({ forwardsReports: () => true, readPane: async () => answer });
+      const read = () => fixture.manager.workers({ sessionId: session.id });
+
+      expect(await read()).toMatchObject({ workers: [], problems: [expect.stringContaining("devbox can't be reached")] });
+
+      answer = { paneId: 'far-pane', name: 'Build', branch: 'build', archived: false, missing: false, panels: [{ ...tab, worker: { state: 'busy', since: '2026-12-21T10:00:00.000Z' } }] };
+      expect((await read()).workers).toMatchObject([{ name: 'build', state: 'busy', since: '2026-12-21T10:00:00.000Z', branch: 'build', machine: 'devbox' }]);
+
+      answer = { ...answer, panels: [tab] };
+      expect((await read()).workers).toMatchObject([{ name: 'build', state: 'unknown', detail: expect.stringContaining('older') }]);
+
+      answer = 'unreachable';
+      expect((await read()).workers).toMatchObject([{ name: 'build', state: 'unknown', panelId: 'far-tab' }]);
+    });
+  });
+
   it("shows a remote member with its machine, as its machine reports it or unreachable when it doesn't answer", async () => {
     const fixture = createFixture();
     const named = await fixture.manager.create({ name: 'Cross-machine', agent: 'claude' });

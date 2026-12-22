@@ -85,7 +85,7 @@
   },
   "main/src/services/agents/agentScreenSignature.ts": {
     "reason": "Deferred terminal status detection: reads each agent's terminal screen.",
-    "count": 16
+    "count": 18
   },
   "main/src/services/agents/opencodeLaunch.ts": {
     "reason": "Deferred terminal launch and resume for one agent.",
@@ -189,7 +189,7 @@
   },
   "main/src/services/terminalPanelManager.ts": {
     "reason": "Deferred terminal resume capture and status detection per agent.",
-    "count": 31
+    "count": 32
   },
   "main/src/services/usage/jsonlScanner.ts": {
     "reason": "Vendor file format: parses this agent's usage logs and rate limits.",

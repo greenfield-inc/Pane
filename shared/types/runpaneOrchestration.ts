@@ -224,6 +224,8 @@ export interface RunpaneWorkspaceEntry {
   source: 'agent' | 'exit' | 'session' | 'github';
   reason?: string | null;
   settledMs?: number;
+  /** On `agent.ready`: the agent showed itself working since its last idle, not only output. */
+  worked?: true;
   idleMs?: number;
   idleCount?: number;
   heldInput?: string;
@@ -566,6 +568,8 @@ export interface RunpanePaneCreateItem {
    * resume for this id and records it as the tab's id, so a restart resumes the same conversation.
    */
   resume?: string;
+  /** The tab a handoff came from: the new Pane's agent takes over its worker name. */
+  replacesPanelId?: string;
 }
 
 export interface RunpanePaneCreateRequest {
@@ -1303,6 +1307,8 @@ export interface RunpanePanelCreateRequest {
   readyTimeoutMs?: number;
   /** The sender waits for a `runpane report`: journal `agent.report.missing` if the agent goes ready or exits without one. */
   expectReport?: boolean;
+  /** `handoff`: the tab this one takes over from, whose worker name it gets. */
+  replacesPanelId?: string;
 }
 
 export interface RunpanePanelCreateResult {
