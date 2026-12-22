@@ -54,6 +54,8 @@ test('someone with one login per tool sees no Account item', async ({ page }) =>
 test('a Session uses another account, and the title bar says so until it goes back to the default', async ({ page }) => {
   await open(page, [...ORIGINAL, account('claude', 'work', 'work'), account('claude', 'side', 'side project')]);
   await page.getByTestId('orchestration-session-shop').click();
+  // The Session's terminal takes focus once it is ready, which would take it from an open menu.
+  await expect(page.locator('.xterm-helper-textarea').first()).toBeFocused();
   await openMenu(page);
   await page.getByTestId('session-account').click();
   const menu = page.getByTestId('session-account-menu');

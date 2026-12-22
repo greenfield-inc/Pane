@@ -60,4 +60,6 @@ until you choose another.
 - On an added Claude account your own MCP servers from `~/.claude.json` still load, but the ones you saved
   for a single project there don't, and neither do any for an Agent Farm profile in a terminal.
 - A Pane that a Session has on another computer uses that computer's default.
+- In the All machines sidebar, only Sessions on the computer the window is on have **Account**. Switch to
+  the other computer to choose for one of its Sessions.
 - Agent Farm needs a [patch](../patches/README.md#greenfieldcoagent-farm) for Codex accounts.
