@@ -1,5 +1,6 @@
 import type { OrchestrationSessionManager } from '../services/orchestrationSessionManager';
 import { bestSessionWhen, sessionWhenExact, SESSION_WHEN_HINT, type SessionWhenReading } from '../../../shared/utils/sessionWhen';
+import { keptUnread } from '../../../shared/approvalTalk';
 import { isKnownZone, isoInZone } from '../services/todos/snoozeClock';
 import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { createHash } from 'crypto';
@@ -2550,7 +2551,7 @@ export function registerRunpaneHandlers(
         session: { id: record.id, name: record.name },
         items: sessionInbox.list(record.id),
         // The answers workers got, for 7 days: an orchestrator that starts records the D-n of any with no decision yet (J9).
-        answers: (services.approvalStore?.answeredRecord(record.id) ?? []).map(inboxAnswer),
+        answers: (services.approvalStore?.answeredRecord(record.id) ?? []).filter(item => !keptUnread(item)).map(inboxAnswer),
       };
     }, result => ({ resultCount: result.items.length }));
   });
@@ -2573,7 +2574,7 @@ export function registerRunpaneHandlers(
       // copy from the orchestrator would reach the worker twice.
       const unreached = outcome.acknowledged.flatMap((id) => {
         const item = services.approvalStore?.readItem(id);
-        return item?.state === 'answered' && item.source.panelId && !item.delivered && item.undelivered
+        return item?.state === 'answered' && item.source.panelId && !item.delivered && item.undelivered && !keptUnread(item)
           ? [{ ...inboxAnswer(item), undelivered: item.undelivered.reason }]
           : [];
       });

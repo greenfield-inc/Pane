@@ -413,7 +413,7 @@ asker stopped waiting").
   under its row until dismissed. Permission prompts, relayed questions
   and items on an unreachable machine have no archive. Under Most
   recent, once a typed reply is with an agent, Waiting splits into **Waiting
-  on you** and **With the agent**, each row naming who reads the reply. Inside Pane there is no
+  on you** and **Waiting on Claude** (or whichever agent), each row naming who reads the reply. Inside Pane there is no
   Notify row in the sidebar.
 - **The approval column**: one tabbed column for an approval, the same on
   every surface. Its one header row pages through what's waiting (‹ n of N ›, ←
@@ -668,6 +668,37 @@ only the newer line is typed. The same rule holds on every
 surface: the round sends anything typed as a reply too,
 except on a permission prompt, whose note stays a note.
 
+**Comment, or submit and move on.** On a card its agent can answer in words, the
+column has a box with **Comment** (or ↩) and, under it, **Submit** (or ⌘↩):
+
+- A comment is typed as `comment: Q-20 → "…" [not an answer; reply: runpane
+  notify --update Q-20 --what-changed "…"] (by you)`, or returned by the open
+  call with `comment: true`. The card stays with the person.
+- Submit with picks alone is an answer, as above. With words, or with a comment
+  still unanswered, the card is **Waiting on Claude**: the `reply:` line carries
+  `[when done: … --took Q-20 answer; to reply: … --update …]`. `--took` finishes
+  the card; `--update` gives it back to the person. `--update` with only
+  `--what-changed` replies in words and makes no new version.
+- On a card that is hard to undo (`--hard-to-undo`, or a merge, release, publish,
+  deploy, migration, payment, refund, purchase or deletion named in its title or an option), the
+  line says not to act on the pick, and `--took` is refused
+  (`ERR_NOTIFY_REPLY_FIRST`) until the words are answered. The person then
+  submits again.
+- `--took` finishes the card only when the submission was the last thing the
+  person said. With more said since, the card stays open for that.
+- When the agent's turn ends (at rest for 20 seconds after it read the words)
+  with neither command, a safe pick with nothing said after it goes to Done with "didn't confirm", and
+  anything else goes back to the person, saying the agent didn't answer. At its
+  usage limit even a safe pick goes back. Where Pane can't see the agent, 15
+  minutes after delivery stands for the end of its turn. A late `--took` or
+  `--update` still works, once.
+- Words no agent has read when the card's Session or tab goes are kept on it as
+  an answer that wasn't delivered.
+
+The words live in the card's saved `talk`. Claude's own questions, permission
+prompts, secrets, the round and the phone keep their one Send, which means what
+it always has.
+
 **Who reads a reply**, in order:
 
 1. The asker: its open call, else its tab (a busy tab gets it when it's next
@@ -695,8 +726,8 @@ runpane notify --update Q-20 --asked "Can it be undone?" \
 ```
 
 `--update` takes an item id or Q-n and no `--ui`, and reopens an answered
-approval as its new version. `--took` is deprecated: it is accepted, checks
-that the caller is the reader, and changes nothing. A Q-n that names cards from two askers, or
+approval as its new version. `--took <id|Q-n> answer` finishes a card the person
+submitted with words; on any other it changes nothing. A Q-n that names cards from two askers, or
 about two Sessions, that the caller reads is
 refused with `ERR_NOTIFY_AMBIGUOUS` and both ids, unless only one of their
 replies came to the caller; run it again with the id. It needs `--what-changed` (one line per

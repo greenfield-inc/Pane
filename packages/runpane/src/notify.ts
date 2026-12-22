@@ -49,6 +49,7 @@ type NotifyLink = { label: string; path: string } | { label: string; url: string
 interface NotifyQuestion {
   ui: NotifyUi;
   title: string;
+  hardToUndo?: boolean;
   context?: string;
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
@@ -62,6 +63,8 @@ interface NotifyQuestion {
 
 /** The question flags as given; JSON ones are text until checked. */
 export interface NotifyQuestionFlags {
+  /** `--hard-to-undo`, as 'true'. */
+  hardToUndo?: string;
   ui?: string;
   title?: string;
   context?: string;
@@ -108,7 +111,7 @@ export type NotifyResult = NotifyResultBody & { warnings?: string[] };
 type NotifyResultBody =
   | { answer: string; note?: string; answers?: string[] }
   /** The person typed a reply: an answer or a question. Say which with `--took`. */
-  | { reply: string; picks?: string[]; id: string; replyId: string; next: string }
+  | { reply: string; picks?: string[]; id: string; replyId: string; next: string; comment?: true }
   | { took: NotifyTookAs; id: string; next?: string }
   /** `--close`: the card closed, and nothing was sent. */
   | { closed: true; id: string }
@@ -166,7 +169,7 @@ const notifyResultBodySchema: BoundarySchema<NotifyResultBody> = boundary.union(
   boundary.object({ unavailable: boundary.string, next: boundary.string }),
   boundary.object({ took: boundary.enumeration('answer', 'question'), id: boundary.nonEmptyString, next: boundary.optional(boundary.string) }),
   boundary.object({ closed: boundary.literal(true), id: boundary.nonEmptyString }),
-  boundary.object({ reply: boundary.string, picks: boundary.optional(boundary.array(boundary.string)), id: boundary.nonEmptyString, replyId: boundary.nonEmptyString, next: boundary.string }),
+  boundary.object({ reply: boundary.string, picks: boundary.optional(boundary.array(boundary.string)), id: boundary.nonEmptyString, replyId: boundary.nonEmptyString, next: boundary.string, comment: boundary.optional(boundary.literal(true)) }),
   boundary.object({ approved: boundary.boolean, note }),
   boundary.object({ answer: boundary.string, note, answers: boundary.optional(boundary.array(boundary.string)) }),
   boundary.object({ delivered: boundary.enumeration('screen', 'inbox') }),
@@ -213,6 +216,7 @@ export function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, c
     links: parsed.notifyLinks,
     headline: parsed.notifyHeadline,
     subhead: parsed.notifySubhead,
+    hardToUndo: parsed.notifyHardToUndo ? 'true' : undefined,
   };
   const others: NotifyOtherFlags = {
     relays: parsed.notifyRelays,
@@ -354,6 +358,7 @@ function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion {
   if (given.suggestions !== undefined) question.suggestions = parseSuggestions(given.suggestions);
   if (given.action !== undefined) question.action = decodeOr(parseJson(given.action), actionSchema, invalid('action', ACTION_EXPECTED));
   if (given.links !== undefined) question.links = parseLinks(given.links);
+  if (given.hardToUndo) question.hardToUndo = true;
   const compact = compactOf(given);
   if (compact) {
     if (ui === 'info') throw invalid('headline', 'headline and subhead are for a card that waits (ui options, approve or ask), not ui info.');
@@ -586,11 +591,11 @@ function describeNotifyOutcome(result: NotifyResult): string {
     // Picks keep their question's place: one left unpicked reads "—".
     const picks = result.picks ?? [];
     const picked = picks.some(Boolean) ? ` (picked: ${picks.map(pick => pick || '—').join(' · ')})` : '';
-    return `Reply ${result.replyId} on ${result.id}: "${result.reply}"${picked}. ${result.next}`;
+    return `${result.comment ? 'Comment' : 'Reply'} ${result.replyId} on ${result.id}: "${result.reply}"${picked}. ${result.next}`;
   }
   if ('closed' in result) return `Closed ${result.id}. Nothing was sent.`;
-  // Deprecated: a reply is already the answer, and --update reopens it for a question.
-  if ('took' in result) return `Nothing changed (id ${result.id}): --took is deprecated. For a question, run runpane notify --update.`;
+  // Without `next` there was nothing to record: a delivered reply is already the answer.
+  if ('took' in result) return result.next ?? `Nothing changed (id ${result.id}). For a question, run runpane notify --update.`;
   if ('unavailable' in result) return `Unavailable: ${result.unavailable} ${result.next}`;
   if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
   if ('answer' in result) return withNote(`Answer: ${result.answer}`, result.note);

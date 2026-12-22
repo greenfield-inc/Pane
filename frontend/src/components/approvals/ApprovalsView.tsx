@@ -3,7 +3,7 @@ import { Archive, ArrowUp, ChevronDown, ChevronRight, CircleCheck, CircleHelp, E
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { cn } from '../../utils/cn';
-import { archiveApprovals, runNotify, sendArchived, sendNotify, countsAsWaiting, undoArchive, useNotifyStore } from '../../stores/notifyStore';
+import { archiveApprovals, runNotify, sendArchived, sendNotify, waitsOnYou, undoArchive, useNotifyStore } from '../../stores/notifyStore';
 import { canClose } from '../../../../shared/approvalReceipts';
 import { Tooltip } from '../ui/Tooltip';
 import { UndoToast } from '../ui/UndoToast';
@@ -661,7 +661,7 @@ export function ApprovalsView({ paneView }: { paneView: ReactNode }) {
                   return (
                   // The list column has no platform of its own (glass D2): a group is its header and its rows, on the base.
                   <div key={group.key} data-testid="approvals-group-box">
-                    <GroupHeader group={group} mark={machineMark(group.machineId)} count={tab === 'waiting' && group.holder !== 'agent' ? group.items.filter(countsAsWaiting).length : group.items.length} countLabel={groupCountText(group, tab)}
+                    <GroupHeader group={group} mark={machineMark(group.machineId)} count={tab === 'waiting' && group.holder !== 'agent' ? group.items.filter(waitsOnYou).length : group.items.length} countLabel={groupCountText(group, tab)}
                       archiveLabel={toArchive.length === group.items.length ? 'Archive all' : `Archive ${toArchive.length}`}
                       onArchiveAll={toArchive.length > 1 ? () => archive(toArchive) : undefined} />
                     <div className="p-1">{group.items.map((item) => renderItem(item, group.session !== undefined && !group.project))}</div>

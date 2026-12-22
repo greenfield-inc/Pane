@@ -1,4 +1,4 @@
-import { canSendReply, notedAnswer, partialSendLabel, pickedAnswer, standingPicks, withPick, type ApprovalDraft, type ReplyBoxName } from '../../../../shared/approvalReply';
+import { canSendReply, carriedDraft, notedAnswer, partialSendLabel, pickedAnswer, standingPicks, withPick, type ApprovalDraft, type ReplyBoxName } from '../../../../shared/approvalReply';
 import type { NotifyAnswer, NotifyItem } from '../../../../shared/types/notify';
 import { approvalDraft, clearSentDraft, setApprovalDraft, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { useDictationStore } from '../../stores/dictationStore';
@@ -15,6 +15,8 @@ export interface ApprovalReply {
   pick: (at: number, label: string) => void;
   /** Send has something to send, or will once this card's dictated words are in. */
   canSend: boolean;
+  /** Words are being dictated into the box, so it will have some to send. */
+  dictating: boolean;
   /** "Send 2 of 3 answers" while picks leave some questions unanswered; null otherwise. */
   partial: string | null;
   /**
@@ -31,7 +33,7 @@ export interface ApprovalReply {
 /** The person's unsent reply to a card, the same on every screen that shows it. */
 export function useApprovalReply(item: NotifyItem, override = false): ApprovalReply {
   const card = override ? `${item.id}:override` : item.id;
-  const draft = useApprovalDrafts((state) => state.drafts[card]) ?? NOTHING;
+  const draft = carriedDraft(item, useApprovalDrafts((state) => state.drafts[card]) ?? NOTHING);
   const picks = standingPicks(item, draft);
   const dictating = useDictationStore((state) => dictatingBox(card, state) !== null);
   const answerOf = override ? notedAnswer : pickedAnswer;
@@ -40,8 +42,9 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     picks,
     text: draft.text,
     pick: (at, label) => {
-      setApprovalDraft(card, withPick(item, approvalDraft(card), at, label));
+      setApprovalDraft(card, withPick(item, carriedDraft(item, approvalDraft(card)), at, label));
     },
+    dictating,
     partial: override ? null : partialSendLabel(item, picks, draft.text),
     canSend: dictating || (override ? notedAnswer(item, picks, draft.text) !== null : canSendReply(item, picks, draft.text)),
     finishDictation: () => {
@@ -51,7 +54,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     },
     read: () => {
       const sent = approvalDraft(card);
-      const going = standingPicks(item, sent);
+      const going = standingPicks(item, carriedDraft(item, sent));
       return { answer: answerOf(item, going, sent.text), sent };
     },
     clear: (sent) => clearSentDraft(card, sent),
