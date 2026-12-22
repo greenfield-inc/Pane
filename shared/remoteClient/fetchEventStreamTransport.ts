@@ -55,7 +55,6 @@ export async function readEventStreamResponse(
 
   context.onOpen();
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
   const parser = new PaneSseParser();
   try {
     while (!context.signal.aborted) {
@@ -63,7 +62,7 @@ export async function readEventStreamResponse(
       if (done) {
         return;
       }
-      for (const event of parser.push(decoder.decode(value, { stream: true }))) {
+      for (const event of value ? parser.pushBytes(value) : []) {
         context.onEvent(event);
       }
     }

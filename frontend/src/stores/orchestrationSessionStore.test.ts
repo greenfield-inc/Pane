@@ -449,3 +449,117 @@ describe('landing on the Session pressed on another machine (T-128)', () => {
     expect(store.getState().selectedSessionId).toBe('a');
   });
 });
+
+describe('a machine the window comes back to (D-658)', () => {
+  it('draws the Sessions it showed there at once, on the pressed one, until the host\'s list replaces them', async () => {
+    const store = await setup();
+    const { useConfigStore } = await import('./configStore');
+    const { clearSessionViewCache } = await import('./sessionViewCache');
+    const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
+    // The window on this computer, or on a saved computer "build", as Settings saves it.
+    const on = (host: string | null) => {
+      const remoteDaemon = createDefaultRemoteDaemonConfig();
+      if (host) remoteDaemon.client = { ...remoteDaemon.client, mode: 'remote', activeProfileId: host, computers: [{ id: host, label: 'Build box', routes: [{ id: 'public:http://127.0.0.1:1', kind: 'public', source: 'link', baseUrl: 'http://127.0.0.1:1', token: 'test-token' }] }] };
+      // SAFETY: the stores read only the window's machine from the config.
+      useConfigStore.setState({ config: { remoteDaemon } as never });
+    };
+    // A switch as the app makes it: the press clears the views, the switch's config names the
+    // next machine before the restore resets the window, and the restore reads the config again.
+    const switchTo = (host: string | null) => {
+      clearSessionViewCache();
+      on(host);
+      store.getState().invalidateHost();
+      on(host);
+      return store.getState().showKeptList();
+    };
+    on(null);
+    store.setState({ sessions: [...sessions], selectedSessionId: 'a', availability: 'ready' });
+
+    // To "build", never shown: nothing to draw, and never this computer's Sessions.
+    expect(switchTo('build')).toBe(false);
+    expect(store.getState().sessions).toEqual([]);
+    // SAFETY: only the id is read.
+    store.setState({ sessions: [{ id: 'x', name: 'X' } as OrchestrationSessionRecord], selectedSessionId: 'x', availability: 'ready' });
+
+    // Back, pressing B: this computer's Sessions are drawn as last shown, on B.
+    store.getState().landOn('b');
+    expect(switchTo(null)).toBe(true);
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b']);
+    expect(store.getState().selectedSessionId).toBe('b');
+
+    // The host's own list replaces them; the landing holds.
+    // SAFETY: only ids and names are read.
+    const fresh = [...sessions, { id: 'c', name: 'C' } as OrchestrationSessionRecord];
+    list.mockResolvedValue({ success: true, data: { sessions: fresh, selectedSessionId: 'a' } });
+    await store.getState().refresh({ adoptServerSelection: true });
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b', 'c']);
+    expect(store.getState().selectedSessionId).toBe('b');
+    // Drawn once per return.
+    expect(store.getState().showKeptList()).toBe(false);
+
+    // And "build" again: its own list, never this computer's.
+    store.getState().landOn('x');
+    expect(switchTo('build')).toBe(true);
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['x']);
+    expect(store.getState().selectedSessionId).toBe('x');
+  });
+
+  it('keeps the list the window drew at start, before its config named this computer', async () => {
+    const store = await setup();
+    const { useConfigStore } = await import('./configStore');
+    const { clearSessionViewCache } = await import('./sessionViewCache');
+    const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
+    const on = (host: string | null) => {
+      const remoteDaemon = createDefaultRemoteDaemonConfig();
+      if (host) remoteDaemon.client = { ...remoteDaemon.client, mode: 'remote', activeProfileId: host, computers: [{ id: host, label: 'Build box', routes: [{ id: 'public:http://127.0.0.1:1', kind: 'public', source: 'link', baseUrl: 'http://127.0.0.1:1', token: 'test-token' }] }] };
+      // SAFETY: the stores read only the window's machine from the config.
+      useConfigStore.setState({ config: { remoteDaemon } as never });
+    };
+    const switchTo = (host: string | null) => {
+      clearSessionViewCache();
+      on(host);
+      store.getState().invalidateHost();
+      on(host);
+      return store.getState().showKeptList();
+    };
+    // The list landed first (setup), then the config.
+    store.setState({ sessions: [...sessions] });
+    on(null);
+
+    switchTo('build');
+    expect(switchTo(null)).toBe(true);
+    expect(store.getState().sessions.map(session => session.id)).toEqual(['a', 'b']);
+  });
+
+  it('a press on a Session made while away opens it, never the kept selection first', async () => {
+    const store = await setup();
+    const { useConfigStore } = await import('./configStore');
+    const { clearSessionViewCache } = await import('./sessionViewCache');
+    const { createDefaultRemoteDaemonConfig } = await import('../../../shared/types/remoteDaemon');
+    const on = (host: string | null) => {
+      const remoteDaemon = createDefaultRemoteDaemonConfig();
+      if (host) remoteDaemon.client = { ...remoteDaemon.client, mode: 'remote', activeProfileId: host, computers: [{ id: host, label: 'Build box', routes: [{ id: 'public:http://127.0.0.1:1', kind: 'public', source: 'link', baseUrl: 'http://127.0.0.1:1', token: 'test-token' }] }] };
+      // SAFETY: the stores read only the window's machine from the config.
+      useConfigStore.setState({ config: { remoteDaemon } as never });
+    };
+    const switchTo = (host: string | null) => {
+      clearSessionViewCache();
+      on(host);
+      store.getState().invalidateHost();
+      on(host);
+      return store.getState().showKeptList();
+    };
+    on(null);
+    store.setState({ sessions: [...sessions], selectedSessionId: 'a', availability: 'ready' });
+    switchTo('build');
+
+    // Back, pressing C, made on this computer while the window was away: A is never selected (or opened) first.
+    store.getState().landOn('c');
+    expect(switchTo(null)).toBe(false);
+    expect(store.getState().selectedSessionId).toBeUndefined();
+    // SAFETY: only ids and names are read.
+    list.mockResolvedValue({ success: true, data: { sessions: [...sessions, { id: 'c', name: 'C' } as OrchestrationSessionRecord], selectedSessionId: 'a' } });
+    await store.getState().refresh({ adoptServerSelection: true });
+    expect(store.getState().selectedSessionId).toBe('c');
+  });
+});

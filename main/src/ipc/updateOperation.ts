@@ -1,6 +1,8 @@
+import { getAppExecutablePath } from '../utils/env';
 import { UpdatePanelRestorer } from '../services/updateRestoration';
 import { getPaneEventSink } from '../core/runtime';
 import { beginUpdateShutdown } from '../services/updateShutdown';
+import { quitWithoutAsking } from '../services/quit/quitWithoutAsking';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,7 +60,7 @@ export function registerUpdateOperationHandlers(services: AppServices, registry:
         await Promise.all([health.body?.cancel(), auth.body?.cancel()]);
       } catch { /* A listening/authentication failure keeps the health gate closed. */ }
     }
-    return { protocol: 1, machine: os.hostname(), bootId, pid: process.pid, executable: process.env.APPIMAGE ?? process.execPath, version: services.app.getVersion(), paneDir: getAppDirectory(), userData: services.app.getPath('userData'), packaged: services.app.isPackaged,
+    return { protocol: 1, machine: os.hostname(), bootId, pid: process.pid, executable: getAppExecutablePath(), version: services.app.getVersion(), paneDir: getAppDirectory(), userData: services.app.getPath('userData'), packaged: services.app.isPackaged,
       remoteEnabled: remote.config.enabled, remoteHealthy, endpointFingerprint: createHash('sha256').update(JSON.stringify({ config: remote.config, baseUrl: remote.access?.baseUrl, clients: remote.clients.map(client => ({ id: client.id, tokenHash: client.tokenHash })) })).digest('hex'),
       active: all.filter(panel => terminalPanelManager.getAgentStatus(panel.id) === 'working').length,
       blocked: all.filter(panel => terminalPanelManager.getAgentStatus(panel.id) === 'blocked').length,
@@ -106,7 +108,7 @@ export function registerUpdateOperationHandlers(services: AppServices, registry:
       await panelManager.updatePanel(panel.id, { state: { ...panel.state, customState: { ...state, updateResumeHold: request.id, initialInput: undefined, initialInputFile: undefined } } });
     }
     beginUpdateShutdown(directory(request.id), request.id, bootId);
-    setTimeout(() => services.app.quit(), 100);
+    setTimeout(quitWithoutAsking, 100);
     return { accepted: true };
     } catch (error) { registry.cancelUpdateQuiescence(); throw error; }
   });

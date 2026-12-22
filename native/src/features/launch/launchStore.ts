@@ -6,7 +6,7 @@ import { create } from 'zustand';
  * frame waits for that. A screen that continues the launch itself (onboarding's Launch D) claims the
  * `handoff`, and the cover then leaves at once instead of fading, since the frame under it is its own.
  *
- * Afterwards a tap on Home's logo can `replay` Launch D over the screen (an easter egg). The replay
+ * Afterwards a tap on the machine menu's logo can `replay` Launch D over the screen (an easter egg). The replay
  * touches nothing above: it only shows, darkens the status bar while its dark is up, and ends.
  */
 interface LaunchState {

@@ -31,11 +31,11 @@ const PROCESS_EVENTS = [
 ] as const;
 
 // Libraries add globals once, when first used, and read them for the life of
-// the process: zod's and tslib's '__' names, undici's symbols, and posthog-js's
-// `self` polyfill. Libraries stay loaded across files, so these are not a leak;
-// new symbol keys are not checked at all.
+// the process: zod's and tslib's '__' names, undici's symbols, posthog-js's
+// `self` polyfill and mermaid's `injected` build flags. Libraries stay loaded
+// across files, so these are not a leak; new symbol keys are not checked at all.
 function isLibraryGlobal(name: string): boolean {
-  return name === 'self' || name.startsWith('__');
+  return name === 'self' || name === 'injected' || name.startsWith('__');
 }
 
 // Tests override these with Object.defineProperty to exercise another

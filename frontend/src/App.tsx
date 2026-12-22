@@ -1,3 +1,7 @@
+import { SessionGroupPage } from './components/sessionGroups/SessionGroupPage';
+import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
+import { TriggerSheet } from './components/triggers/TriggerSheet';
+import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
 import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
@@ -14,6 +18,7 @@ import { endEngageSettling, engageSettled, setEngageLinkUp, useRemoteEngage } fr
 import { TailnetHttpsBanner } from './components/TailnetHttpsBanner';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { followHostAccess } from './stores/readOnlyHostStore';
+import { installPageFocusGuard } from './services/pageFocusGuard';
 import { useIPCEvents } from './hooks/useIPCEvents';
 import { useNotifications } from './hooks/useNotifications';
 import { useResizable } from './hooks/useResizable';
@@ -46,7 +51,7 @@ import { ErrorDialog } from './components/ErrorDialog';
 import { PermissionDialog } from './components/PermissionDialog';
 import { DISCORD_INVITE_URL } from './components/DiscordIcon';
 import { ResumeSessionsDialog } from './components/ResumeSessionsDialog';
-import { showActionError, useErrorStore } from './stores/errorStore';
+import { showActionError, useErrorStore, reportActionFailure } from './stores/errorStore';
 import { useSessionStore } from './stores/sessionStore';
 import { openLink } from './utils/openLink';
 import { LinkPopoverHost } from './components/links/LinkPopover';
@@ -54,10 +59,9 @@ import { subscribePanelStatus } from './services/panelStatusSync';
 import { subscribeSessionActivity } from './services/sessionActivitySync';
 import { subscribeAttentionInbox, useAttentionInboxStore } from './stores/attentionInboxStore';
 import { subscribeNotify, useNotifyStore } from './stores/notifyStore';
-import { subscribeAutopilot } from './stores/autopilotStore';
 import { acceleratorFromKeys } from './components/notify/notifyFormat';
 import { openApprovals, toggleApprovals } from './components/approvals/approvalsNavigation';
-import { useConfigStore } from './stores/configStore';
+import { isSessionGroupsEnabled, useConfigStore } from './stores/configStore';
 import { usePanelStore } from './stores/panelStore';
 import { forgetRevealedTerminal, forgetRevealedTerminalsInSession } from './utils/revealedTerminals';
 import { API } from './utils/api';
@@ -98,10 +102,8 @@ import {
   queuePendingEvent,
 } from './services/posthog';
 import type { VersionInfo, VersionUpdateInfo } from './types/session';
-import type { AnalyticsIdentity, TerminalShortcut } from './types/config';
+import type { AnalyticsIdentity, TerminalShortcut } from '../../shared/types/config';
 import type { ResumableSession } from '../../shared/types/panels';
-import { useLoopsRefresh } from './stores/loopsStore';
-import { LoopDrawer } from './components/loops/LoopDrawer';
 import { useFindHotkeys } from './components/find/findRouter';
 import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
@@ -134,6 +136,8 @@ function App() {
   const [isSupportPaneOpen, setIsSupportPaneOpen] = useState(false);
   const [hasCheckedOnboarding, setHasCheckedOnboarding] = useState(false);
   const [completedOnboardingThisSession, setCompletedOnboardingThisSession] = useState(false);
+  /** Onboarding opened by itself on this launch: the person is new to Pane. */
+  const [firstRunThisLaunch, setFirstRunThisLaunch] = useState(false);
   const { visible: windowVisible, focused: windowFocused } = useWindowActive();
   const analyticsCheckStarted = useRef(false);
   const analyticsIdentityPromise = useRef<Promise<AnalyticsIdentity | undefined> | null>(null);
@@ -177,7 +181,8 @@ function App() {
   const sessions = useSessionStore(state => state.sessions);
   const isLoaded = useSessionStore(state => state.isLoaded);
   const activeSessionId = useSessionStore(state => state.activeSessionId);
-  const { fetchConfig, config: appConfig } = useConfigStore();
+  const fetchConfig = useConfigStore((state) => state.fetchConfig);
+  const appConfig = useConfigStore((state) => state.config);
   const terminalShortcuts = appConfig?.terminalShortcuts ?? EMPTY_TERMINAL_SHORTCUTS;
   const { isVisible: shortcutHintsVisible } = useShortcutHintsOverlay();
   useFocusedSurfaceScrolling(activeSessionId);
@@ -218,7 +223,8 @@ function App() {
 
   useIPCEvents();
   useEffect(() => followHostAccess(), []);
-  useLoopsRefresh();
+  // An agent's click in a browser tab never takes the person's typing (pageFocusGuard).
+  useEffect(() => installPageFocusGuard(), []);
   const { showNotification } = useNotifications();
 
   // Subscribe to live statuses and reconcile the daemon baseline on attach/reconnect.
@@ -231,8 +237,6 @@ function App() {
 
   // Pane Notify: keep the queue's snapshot, and open the inbox or its settings when main asks.
   useEffect(() => subscribeNotify(), []);
-  // Autopilot (experimental): its snapshot drives the sidebar row and its view.
-  useEffect(() => subscribeAutopilot(), []);
   // Native Wayland may never deliver the answer-all shortcut to Pane, even while it is in front
   // (GNOME 46 has no global-shortcut portal), so the window answers it itself there.
   useEffect(() => {
@@ -301,14 +305,17 @@ function App() {
     const events = window.electronAPI?.events;
     const unsubscribePanel = events?.onPanelDeleted?.((data) => {
       usePanelStore.getState().forgetPanel(data.panelId);
+      chatTabDeleted(data.panelId);
       forgetRevealedTerminal(data.panelId);
     });
+    const unsubscribeCreated = events?.onPanelCreated?.((panel) => chatTabCreated(panel.id, panel.sessionId));
     const unsubscribeSession = events?.onSessionDeleted?.((session) => {
       usePanelStore.getState().forgetSession(session.id);
       forgetRevealedTerminalsInSession(session.id);
     });
     return () => {
       unsubscribePanel?.();
+      unsubscribeCreated?.();
       unsubscribeSession?.();
     };
   }, []);
@@ -649,11 +656,19 @@ function App() {
 
     const cleanupDispose = createVisibilityAwareInterval(runCleanup, 60 * 1000);
 
-    // Immediate cleanup when switching sessions
-    const handleSessionSwitch = () => runCleanup();
+    // Defer cleanup out of the click frame so pane switches never block paint
+    let switchCleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleSessionSwitch = () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
+      switchCleanupTimer = setTimeout(() => {
+        switchCleanupTimer = null;
+        runCleanup();
+      }, 0);
+    };
     window.addEventListener('session-switched', handleSessionSwitch);
 
     return () => {
+      if (switchCleanupTimer) clearTimeout(switchCleanupTimer);
       cleanupDispose();
       window.removeEventListener('session-switched', handleSessionSwitch);
     };
@@ -688,8 +703,9 @@ function App() {
           // Existing users who upgrade won't have this preference but already have projects.
           const projectsRes = await API.projects.getAll();
           const hasExistingProjects = projectsRes.success && projectsRes.data && projectsRes.data.length > 0;
-          if (!hasExistingProjects) {
-            if (!cancelled) setIsOnboardingOpen(true);
+          if (!hasExistingProjects && !cancelled) {
+            setFirstRunThisLaunch(true);
+            setIsOnboardingOpen(true);
           }
         }
       } catch (error) {
@@ -1099,7 +1115,7 @@ function App() {
             onFeedbackClick={() => setIsFeedbackOpen(true)}
             onDiscordClick={() => {
               capture('discord_clicked', { source: 'sidebar' });
-              void window.electronAPI.openExternal(DISCORD_INVITE_URL);
+              void reportActionFailure('Could not open Discord', window.electronAPI.openExternal(DISCORD_INVITE_URL));
             }}
             onUpdateAvailableClick={() => void openAvailableUpdate()}
           />
@@ -1138,12 +1154,21 @@ function App() {
         <Welcome isOpen={isWelcomeOpen} onClose={() => setIsWelcomeOpen(false)} />
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
-        <LoopDrawer />
+        {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
+        <SnoozeBox />
+        <TriggerSheet />
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
-        <KeymapNotice onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })} />
+        <KeymapNotice
+          onOpenKeyboardShortcuts={() => openSettings({ category: 'shortcuts', setting: 'keyboard-shortcut-map' })}
+          firstRun={firstRunThisLaunch}
+          suppressed={!hasCheckedOnboarding || !hasResolvedStartupDialogs || isOnboardingOpen || isWelcomeOpen || isSettingsOpen || isAboutOpen || isFeedbackOpen
+            || isUpdateDialogOpen || isSupportPaneOpen || isResumeDialogOpen || isCommandPaletteOpen || isHelpOpen
+            || isKeyboardShortcutsOpen || isDocsOpen || showCreateSessionDialog || showAddProjectDialog
+            || !!currentError || !!currentPermissionRequest}
+        />
         <UpdateDialog
           isOpen={isUpdateDialogOpen}
           onClose={() => setIsUpdateDialogOpen(false)}
@@ -1164,6 +1189,8 @@ function App() {
         />
         {isResumeDialogOpen && (
           <ResumeSessionsDialog
+            // A host switch brings another host's list: its selection starts over.
+            key={resumableSessions.map(session => session.sessionId).join('\n')}
             isOpen={isResumeDialogOpen}
             onClose={() => setIsResumeDialogOpen(false)}
             sessions={resumableSessions}

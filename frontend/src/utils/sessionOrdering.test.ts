@@ -87,6 +87,15 @@ describe('sessionOrdering', () => {
     expect(grouped.get(1)?.map(item => item.id)).toEqual(['new', 'old']);
   });
 
+  it('leaves out the open repository Pane, which the host never lists', () => {
+    const grouped = groupSessionsByProject([
+      { ...session({ id: 'repository', projectId: 1 }), isMainRepo: true },
+      session({ id: 'listed', projectId: 1 }),
+    ]);
+
+    expect(grouped.get(1)?.map(item => item.id)).toEqual(['listed']);
+  });
+
   it('flattens sessions in project order while respecting collapsed projects', () => {
     const projects = [project(2), project(1)];
     const grouped = groupSessionsByProject([

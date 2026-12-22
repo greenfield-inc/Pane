@@ -28,6 +28,8 @@ const emptiedByPane = new Map<string, { ino: bigint; mtimeNs: bigint }>();
 export interface WriteOptions {
   /** Permission bits for a file Pane creates; an existing file keeps its own. */
   createMode?: number;
+  /** Writes only over a block already there that this accepts, decided from the same read the write is based on. */
+  onlyOver?: (owned: string) => boolean;
 }
 
 /**
@@ -37,9 +39,13 @@ export interface WriteOptions {
  * anything but a regular file, a file that isn't UTF-8, a file whose markers don't pair up, and an
  * empty file another program saved in the last moments.
  */
-export function writeOwnedBlock(file: string, markers: BlockMarkers, block: string[] | undefined, { createMode = 0o644 }: WriteOptions = {}): boolean {
+export function writeOwnedBlock(file: string, markers: BlockMarkers, block: string[] | undefined, { createMode = 0o644, onlyOver }: WriteOptions = {}): boolean {
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
     const current = readFile(file);
+    if (onlyOver) {
+      const owned = current && ownedText(current.text, markers);
+      if (owned === undefined || !onlyOver(owned)) return false;
+    }
     if (block && current?.text === '' && BigInt(Date.now()) * 1_000_000n - current.mtimeNs < JUST_SAVED_NS && !isPanesOwnEmpty(file, current)) {
       throw new LeftAlone('It is empty and was saved just now, so another program may still be writing it. Pane tries again at its next update.');
     }
@@ -54,6 +60,21 @@ export function writeOwnedBlock(file: string, markers: BlockMarkers, block: stri
     }
   }
   throw new LeftAlone('It kept changing while Pane wrote to it, so Pane left it as it was. Pane tries again at its next update.');
+}
+
+/**
+ * The file's Pane-owned lines, the marker lines included; undefined when it is missing or has none.
+ * Throws LeftAlone for a file `writeOwnedBlock` would leave alone.
+ */
+export function readOwnedBlock(file: string, markers: BlockMarkers): string | undefined {
+  const current = readFile(file);
+  return current && ownedText(current.text, markers);
+}
+
+function ownedText(text: string, markers: BlockMarkers): string | undefined {
+  const body = text.startsWith(BOM) ? text.slice(BOM.length) : text;
+  const owned = findOwned(body, markers);
+  return owned && body.slice(owned.start, owned.end);
 }
 
 function isPanesOwnEmpty(file: string, read: ReadFile): boolean {

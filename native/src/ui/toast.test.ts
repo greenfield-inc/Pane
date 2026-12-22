@@ -62,6 +62,18 @@ describe('the shared toast', () => {
   });
 });
 
+describe('kept toasts', () => {
+  it('keeps the only way back (Copy, Undo, Retry) behind a later note, and never merges two Retries', () => {
+    const copy = { id: 1, message: '“Deploy?” was already answered, so your words weren’t sent: “ship it”', keep: true, action: { label: 'Copy', onPress: () => undefined } };
+    const sent = { id: 2, message: 'Approved “Rename the table?”', tone: 'success' as const };
+    // The note shows now; Copy comes back when it leaves.
+    expect(toastsAfter([copy], sent)).toEqual([sent, copy]);
+    const retry = (id: number) => ({ id, message: 'Couldn’t read your reply to “Deploy?”.', tone: 'danger' as const, keep: true, action: { label: 'Retry', onPress: () => undefined } });
+    // Two clips, each with its own Retry, are two toasts.
+    expect(toastsAfter([retry(3)], retry(4)).map(toast => toast.id)).toEqual([3, 4]);
+  });
+});
+
 describe('the action menu', () => {
   it('lists its actions over Cancel for the iPhone action sheet, marking the destructive one', () => {
     const run = () => undefined;

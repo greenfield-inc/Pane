@@ -35,11 +35,17 @@ export interface ClientConfig {
     /** Bearer token for routes that need a signed-in caller. */
     token?: string;
     fetch?: typeof fetch;
+    /** Default per-request timeout in milliseconds (defaults to 30 s). */
+    timeoutMs?: number;
 }
 interface CallInput<T> {
     params?: Record<string, string>;
     body?: RouteBody<T>;
     query?: RouteQuery<T>;
+    /** Override per-request timeout in milliseconds. */
+    timeoutMs?: number;
+    /** Optional caller abort signal combined with the request timeout. */
+    signal?: AbortSignal;
 }
 /**
  * Calls one route and returns its parsed response. Throws CloudApiError for an error the server

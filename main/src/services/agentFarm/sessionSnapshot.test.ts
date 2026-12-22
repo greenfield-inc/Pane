@@ -117,10 +117,9 @@ describe('snapshotPluginHashes and receiptFilesHash', () => {
     return root;
   }
 
-  // Review r2: a snapshot copies only the files a plugin's receipt lists, so the dot compares only those.
-  it('hashes only the files the receipt lists, so caches and .DS_Store left in the installed folder change nothing', async () => {
+  it('leaves out what a snapshot leaves out, so caches and .DS_Store left in the installed folder change nothing', async () => {
     const plain = await receiptFilesHash(installedRoot({ 'plugin.yaml': 'name: team\n', 'agents/lead.md': 'Lead.' }), 'team');
-    const cluttered = await receiptFilesHash(installedRoot({ 'plugin.yaml': 'name: team\n', 'agents/lead.md': 'Lead.', '.DS_Store': 'x', 'skills/s/.venv/bin/python': 'x' }, ['plugin.yaml', 'agents/lead.md']), 'team');
+    const cluttered = await receiptFilesHash(installedRoot({ 'plugin.yaml': 'name: team\n', 'agents/lead.md': 'Lead.', '.DS_Store': 'x', 'notes.txt': 'x', 'skills/s/.venv/bin/python': 'x', 'skills/s/node_modules/x.js': 'x', 'skills/s/__pycache__/x.pyc': 'x', 'skills/s/big.bin': 'x'.repeat(5 * 1024 * 1024 + 1) }, ['plugin.yaml', 'agents/lead.md']), 'team');
     expect(plain).toBeDefined();
     expect(cluttered).toBe(plain);
   });
@@ -240,5 +239,11 @@ describe('ReceiptHashes', () => {
     expect(await hashes.hash('team')).toBe(await receiptFilesHash(root, 'team'));
     expect(await hashes.hash('team')).not.toBe(first);
     expect(await hashes.hash('missing')).toBeUndefined();
+    // A skill added in place, which the receipt doesn't list.
+    const before = await hashes.hash('team');
+    fs.mkdirSync(path.join(root, 'plugins', 'team', 'skills', 'map'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'plugins', 'team', 'skills', 'map', 'SKILL.md'), 'Map.');
+    expect(await hashes.hash('team')).not.toBe(before);
+    expect(await hashes.hash('team')).toBe(await receiptFilesHash(root, 'team'));
   });
 });

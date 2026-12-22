@@ -14,14 +14,15 @@ const laptop: ExtensionComputer = { id: 'laptop', name: 'Laptop', color: { light
 const ok = (result: unknown): ExtensionAnswer => ({ status: 200, body: JSON.stringify({ ok: true, result }) });
 const unknownChannel: ExtensionAnswer = { status: 404, body: JSON.stringify({ ok: false, error: { message: 'No Pane daemon command registered for that channel' } }) };
 
-/** A computer with one pinned Pane whose agent is working. */
+/** A computer with one pinned Pane whose agent is working, and a Session at work. */
 function answers(paneName: string): Record<string, ExtensionAnswer> {
   return {
     'sessions:get-all-with-projects': ok({ success: true, data: [{ id: 1, name: 'Billing', sessions: [{ id: 'p1', name: paneName, createdAt: new Date(NOW - 60_000).toISOString(), isFavorite: true }] }] }),
     'runpane:workspace:state': ok({ entries: [{ paneId: 'p1', source: 'agent', panelId: 'tab-1', to: 'working', agentType: 'claude' }] }),
     'permission:getPending': ok({ success: true, data: [] }),
     'notify:remote-snapshot': unknownChannel,
-    'orchestration-sessions:list': unknownChannel,
+    'orchestration-sessions:list': ok({ sessions: [{ id: 's1', name: 'Billing run', createdAt: new Date(NOW - 120_000).toISOString(), updatedAt: new Date(NOW - 60_000).toISOString(), associations: [], internalSessionId: 'chat-1' }] }),
+    'orchestration-sessions:activity-list': ok([{ sessionId: 's1', state: 'working', workingPanes: 1 }]),
     'mobile:status-history': unknownChannel,
   };
 }
@@ -41,7 +42,7 @@ describe('the widget extension\'s refresh', () => {
   });
 
   it('does not send a Read only computer the reads it refuses', () => {
-    expect(widgetReads(true).map(read => read.channel)).toEqual(['sessions:get-all-with-projects', 'runpane:workspace:state', 'orchestration-sessions:list', 'mobile:status-history']);
+    expect(widgetReads(true).map(read => read.channel)).toEqual(['sessions:get-all-with-projects', 'runpane:workspace:state', 'orchestration-sessions:list', 'orchestration-sessions:activity-list', 'mobile:status-history']);
   });
 
   it('builds the snapshot the app would from a computer\'s replies, and saves the computer\'s answer', async () => {

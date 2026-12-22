@@ -4,14 +4,12 @@ When one agent's tab sends another agent's tab a message through Pane, the
 receiver needs a way to answer that the sender will see. An answer typed only in
 the receiver's own chat never reaches the sender. So Pane gives each such
 message an id, `M-n`, and ends it with a reply line. The receiver answers with
-`runpane reply`, and Pane types that answer into the sender's tab. To-dos already
-work this way through `runpane todos comment`. Messages reuse the same delivery
-path.
+`runpane reply`, and Pane types that answer into the sender's tab.
 
 ## What counts as an agent's message
 
-`runpane panels submit` (which `agents send`, Session-to-Session messages and
-Autopilot's `[From Autopilot]` lines all go through) records a message when all
+`runpane panels submit` (which `agents send` and Session-to-Session messages
+go through) records a message when all
 of these hold:
 
 - the request comes from a Pane tab: the CLI or MCP server sends the caller's
@@ -20,14 +18,8 @@ of these hold:
 - that tab runs an agent: a chat tab, or a terminal tab Pane knows an agent in.
   Someone typing `runpane panels submit` in a plain shell tab is the person;
 - it isn't `--source user`, and it isn't a tab writing to itself;
-- it isn't one of Pane's own lines. Owed answers, to-do messages and replies set
-  `fromPane` on the submit and go as typed;
-- it isn't the person's own words passed on by an agent. Autopilot relays the
-  person's question or instruction with `--for-person` (request field
-  `personWords`), and any text that starts with
-  `[From the person, via Autopilot]` counts the same, so the receiver answers
-  in its chat, where Autopilot reads it. Autopilot's own lines
-  (`[From Autopilot] …`) do get a reply line.
+- it isn't one of Pane's own lines. Owed answers and replies set
+  `fromPane` on the submit and go as typed.
 
 A replayed submit, one with the same `operationId` and the same request
 (text, `--as-file-pointer` and attachments) sent after a lost response, gets
@@ -76,13 +68,15 @@ into the original sender's tab:
 reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13; answer it with runpane reply M-13 "…"] — if a waiting command already returned this reply, act on it once.
 ```
 
-Delivery reuses the path that to-do messages and owed answers take
+Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):
 
 - Pane types the reply only at a live agent's prompt. In Windows, WSL, and PTY-host
   terminals, Pane cannot verify the foreground agent and marks the typed delivery
   undelivered. Use a chat tab for automatic delivery or read the reply with
-  `messages wait` or `messages show`.
+  `messages wait` or `messages show`. `runpane reply` then says the reply is
+  recorded and prints the `runpane panels submit --panel <id>` command that
+  types it into that tab, since the tab is still there.
   A tab that is mid-turn,
   or that has unsent text in its composer, keeps the reply `queued`. Pane tries
   again when any tab goes idle, and every 3 seconds.

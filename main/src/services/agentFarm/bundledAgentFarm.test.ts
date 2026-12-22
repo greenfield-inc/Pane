@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'child_process';
 import { promisify } from 'util';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,9 +12,11 @@ import {
   agentFarmTelemetrySync,
   bundledAgentFarmProcess,
   createPaneSessionSnapshot,
+  explainPaneAgentFarmLaunch,
   installBundledAgentFarm,
   paneAgentFarmHarness,
   listPaneAgentFarmProfiles,
+  panePluginProblem,
   paneAgentFarmProcess,
   reinstallBundledPlugin,
   writeAgentFarmTelemetry,
@@ -22,6 +24,8 @@ import {
   type BundledAgentFarm,
 } from './bundledAgentFarm';
 import { parseProfileListJson, profileListEntries } from './agentFarmProfiles';
+import { AgentFarmProfiles } from '../chatTabs/agentFarm';
+import { receiptFilesHash, snapshotLocation, snapshotPluginHashes } from './sessionSnapshot';
 import { writeProfileSync } from './profileSyncFile';
 import { pendingRecoveries } from './agentFarmRecovery';
 import { configuredAgent } from '../../../../shared/agents';
@@ -738,15 +742,15 @@ describe('paneAgentFarmProcess', () => {
 
 describe('the pinned package', () => {
   // T-83 P1: Agent Farm 0.3.0 carries greenfield 0.1.0 (three profiles; every helper is a linked agent).
-  it('is 0.3.3 in both package.json files, and resolves and answers --version with this Node', () => {
+  it('is 0.3.5 in both package.json files, and resolves and answers --version with this Node', () => {
     const pin = (file: string) => JSON.parse(readFileSync(path.join(__dirname, file), 'utf8')).dependencies['@greenfieldco/agent-farm'];
-    expect([pin('../../../../package.json'), pin('../../../package.json')]).toEqual(['0.3.3', '0.3.3']);
+    expect([pin('../../../../package.json'), pin('../../../package.json')]).toEqual(['0.3.5', '0.3.5']);
     const bundle = bundledAgentFarm();
-    expect(bundle?.version).toBe('0.3.3');
+    expect(bundle?.version).toBe('0.3.5');
     if (!bundle) return;
     const process = bundledAgentFarmProcess(bundle, ['--version'], tempDir());
     // --version takes no config root; run the entry alone.
-    expect(execFileSync(process.executable, [bundle.entry, '--version'], { env: process.env, encoding: 'utf8' }).trim()).toBe('0.3.3');
+    expect(execFileSync(process.executable, [bundle.entry, '--version'], { env: process.env, encoding: 'utf8' }).trim()).toBe('0.3.5');
   });
 
   // electron-builder strips `scripts` from every package.json it packs, which changes a bundled
@@ -796,4 +800,49 @@ describe('createPaneSessionSnapshot', () => {
       .rejects.toMatchObject({ code: 'AGENT_FARM_SNAPSHOT_FAILED', message: expect.stringContaining('Error: disk full'), next: expect.stringContaining('Restart Pane') });
     await expect(createPaneSessionSnapshot(paneDir, path.join(paneDir, 's'), async () => '', null)).rejects.toMatchObject({ code: 'AGENT_FARM_SNAPSHOT_FAILED', next: expect.stringContaining('Reinstall Pane') });
   });
+});
+
+// What stopped the Chief of Staff (18 Dec 2026), with the real Agent Farm: its file asks for a skill its snapshot lacks.
+describe('a profile edited in place', () => {
+  it('names why its snapshot can\'t start, and starts from a new one once the file is fixed', async () => {
+    const paneDir = tempDir();
+    const session = realpathSync(tempDir());
+    const source = path.join(tempDir(), 'demo');
+    const write = (root: string, file: string, content: string) => { mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); writeFileSync(path.join(root, file), content); };
+    const chief = (skills: string) => `---\nharness: claude\nmodel: claude-opus-5-5\nskills: [${skills}]\n---\nYou are chief.\n`;
+    write(source, 'plugin.yaml', 'name: demo\nversion: 0.1.0\ncli_major: 0\n');
+    write(source, 'profiles/chief.yaml', 'agent: chief\n');
+    write(source, 'agents/chief.md', chief('alpha'));
+    write(source, 'skills/alpha/SKILL.md', '---\nname: alpha\ndescription: Alpha.\n---\nAlpha.\n');
+    // The shell running the tests can itself be an Agent Farm launch, whose parent isn't installed here.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('AGENT_FARM_')));
+    const install = paneAgentFarmProcess(paneDir, ['plugin', 'install', source], { env })!;
+    await promisify(execFile)(install.executable, install.args, { env: install.env });
+    const installed = path.join(agentFarmConfigRoot(paneDir), 'plugins', 'demo');
+    const take = async () => snapshotLocation(session, (await createPaneSessionSnapshot(paneDir, session)).path);
+    const reason = 'Missing skill demo/work-map required by demo/chief';
+
+    write(installed, 'agents/chief.md', chief('alpha, work-map'));
+    const broken = await take();
+    const profiles = new AgentFarmProfiles({
+      profilesOn: () => true, executable: () => undefined, sessionProfile: async () => undefined, adapter: async () => __filename, checkCli: async () => undefined,
+      bundled: async (args, _cwd, launchEnv) => paneAgentFarmProcess(paneDir, args, { env: launchEnv, profiles: true }),
+    });
+    const start = (snapshot: string) => profiles.print('demo/chief', {}, 'claude', session, env, undefined, snapshot);
+    await expect(start(broken)).rejects.toMatchObject({
+      code: 'CHAT_PROFILE_SNAPSHOT_FAILED',
+      message: expect.stringMatching(new RegExp(`^Agent Farm could not prepare demo/chief from this Session's snapshot \\(taken \\d+ \\w+ \\d\\d:\\d\\d\\): ${reason}\\.$`)),
+    });
+    expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', broken, session, env)).toBe(reason);
+    expect(await panePluginProblem(paneDir, 'demo')).toBe(`${reason}: ${path.join(installed, 'skills', 'work-map')}`);
+
+    write(installed, 'skills/work-map/SKILL.md', '---\nname: work-map\ndescription: Map.\n---\nMap.\n');
+    expect(await panePluginProblem(paneDir, 'demo')).toBeUndefined();
+    const fixed = await take();
+    expect(await explainPaneAgentFarmLaunch(paneDir, 'demo/chief', fixed, session, env)).toBeUndefined();
+    // The "changed" dot: lit on the old snapshot, off on the new one, which holds the added skill too.
+    const now = await receiptFilesHash(agentFarmConfigRoot(paneDir), 'demo');
+    expect((await snapshotPluginHashes(broken)).demo).not.toBe(now);
+    expect((await snapshotPluginHashes(fixed)).demo).toBe(now);
+  }, 60_000);
 });

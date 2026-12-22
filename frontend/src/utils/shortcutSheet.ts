@@ -80,8 +80,8 @@ const PLACEMENTS = {
     { command: 'open-session-approval', label: 'Open this Session’s approval (from its chat)' },
     { commands: ['next-approval', 'previous-approval'], label: 'Next / previous approval (from anywhere; set your own key)' },
     { reference: 'reference-approval-page' }, { reference: 'reference-approval-tabs' },
-    { reference: 'reference-approval-move' }, { reference: 'reference-approval-pick' }, { reference: 'reference-approval-highlight' }, { reference: 'reference-approval-send-highlighted' }, { reference: 'reference-approval-question' },
-    { command: 'send-approval', label: 'Send your answer' }, { reference: 'reference-approval-recommended' },
+    { reference: 'reference-approval-move' }, { reference: 'reference-approval-pick' }, { reference: 'reference-approval-question' },
+    { command: 'send-approval', label: 'Send your answer' },
     { reference: 'reference-approvals-list' }, { reference: 'reference-approvals-archive' },
     { command: 'approvals-group-by', label: 'Approvals list: Group by… (set your own key)' },
     { reference: 'reference-approvals-filter' }, { reference: 'reference-approvals-back' }, { reference: 'reference-answer-all' },
@@ -103,7 +103,12 @@ const PLACEMENTS = {
     { command: 'git-rebase-from-main' }, { command: 'git-merge-to-main' }, { command: 'git-soft-reset' },
   ],
   tools: [{ command: 'add-tool-terminal' }, { command: 'add-tool-explorer' }],
-  terminal: [],
+  terminal: [
+    { command: 'terminal-copy' },
+    { commands: ['terminal-paste', 'terminal-paste-alternate'], label: 'Paste' },
+    { command: 'terminal-clear', label: 'Clear (a second key held with it runs a two-step key)' },
+    { command: 'terminal-newline' },
+  ],
   sidebar: [],
   help: [
     { command: 'show-keyboard-shortcuts', label: 'Show keyboard shortcuts (this sheet)' },
@@ -127,6 +132,7 @@ const CATEGORY_GROUP = {
   debug: 'help',
   approvals: 'approvals',
   controller: 'navigation',
+  terminal: 'terminal',
 } satisfies Record<ShortcutMapRow['category'], SheetGroupId>;
 
 const ACCELERATOR_MODIFIERS = new Map([
@@ -201,8 +207,7 @@ export function buildShortcutSheet({ rows, answerAll, mac }: ShortcutSheetInput)
 
   const referenceRow = (reference: ReferenceRow): SheetRow => {
     placedReferences.add(reference.id);
-    let label = reference.label;
-    if (!mac) label = label.replace('⌘K', formatKeyDisplay('mod+k', false));
+    const label = reference.label;
     if (reference.answerAll) {
       return { id: reference.id, label, keys: keyCaps(chordFromAccelerator(answerAll), mac), changed: false, commandIds: [], link: 'answer-all' };
     }

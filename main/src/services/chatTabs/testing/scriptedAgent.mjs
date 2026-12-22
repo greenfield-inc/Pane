@@ -20,11 +20,8 @@
 //   stall               sends one chunk, then goes silent with no tool running until cancelled
 //   run COMMAND         runs COMMAND in a shell as a tool call (the real one, with this tab's
 //                       environment), then replies with its output
-//   [Pane · Start]      Autopilot's Start: reads `runpane autopilot waiting --json`, puts the
-//                       topmost Session's items on the stack, and lists them in an
-//                       autopilot-items block (the real CLI, through the daemon)
-//   approve it          Autopilot told to approve: says where the buttons are, as the skill says
 //   usage               reports context usage (usage_update 1234 of 200000), then replies
+//   suggest [clear|wait|draft|after|delayed|cancel|fail|own-cancel|malformed]  offers or tests follow-up predictions
 //   task [quick]        starts a background shell (an async task) and replies; it runs until stopped
 //                       with _session/async_task/stop, or with "quick" ends by itself shortly after
 //   call COMMAND        a tool call for COMMAND (not run) that stays in progress until cancelled
@@ -40,13 +37,14 @@
 // SCRIPTED_AGENT_OWN_TURN_AFTER_LOAD=1 runs a silent turn of its own shortly after each load.
 // SCRIPTED_AGENT_SKILLS=1 lists the skills simplify and audit, and answers every prompt with the parts it was sent.
 // SCRIPTED_AGENT_NO_STEERING=1 does not offer steering; SCRIPTED_AGENT_STEER_FAILS=1 answers each steer `failed` (as codex-acp can); SCRIPTED_AGENT_SIGNED_OUT=1 refuses every session with ACP authRequired; SCRIPTED_AGENT_LIST_FAILS=1 refuses session/list.
+// SCRIPTED_AGENT_REPLY_MS=<ms> waits that long before each "You said" reply, so a test can act while the turn runs.
 // SCRIPTED_AGENT_SLOW_CLOSE_MS=<ms> answers session/close only after that long (a slow shutdown).
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 const store = process.env.SCRIPTED_AGENT_STORE ?? path.join(process.cwd(), '.scripted-agent');
 mkdirSync(store, { recursive: true });
@@ -154,19 +152,21 @@ const app = agent()
     if (session) session.ownTurnStopped = true;
     return { stopped: true };
   })
+  .onNotification(methods.agent.session.cancel, ({ params }) => { const session = sessions.get(params.sessionId); if (session) session.cancelled = true; })
+  .onRequest(methods.agent.session.prompt, async request => {
+    const session = sessions.get(request.params.sessionId);
+    session.running = true;
+    try { return await prompt(request); } finally { session.running = false; }
+  })
   // As claude-agent-acp and codex-acp: into a running turn, or promptRequired when none runs and the client opted in.
+  // Registered after the prompt, as theirs is: the SDK tries handlers in order, one async step each, so a steer
+  // read together with its prompt would otherwise overtake it and find no turn.
   .onRequest('_session/steering', { parse: value => value }, ({ params }) => {
     const session = sessions.get(params.sessionId);
     if (!session?.running) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
     if (process.env.SCRIPTED_AGENT_STEER_FAILS === '1') return { outcome: 'failed' };
     (session.steered ??= []).push(params.prompt.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'));
     return { outcome: 'injected' };
-  })
-  .onNotification(methods.agent.session.cancel, ({ params }) => { const session = sessions.get(params.sessionId); if (session) session.cancelled = true; })
-  .onRequest(methods.agent.session.prompt, async request => {
-    const session = sessions.get(request.params.sessionId);
-    session.running = true;
-    try { return await prompt(request); } finally { session.running = false; }
   });
 
 async function prompt({ params, client }) {
@@ -185,41 +185,14 @@ async function prompt({ params, client }) {
       await say(`Parts: ${JSON.stringify(params.prompt.map(part => part.type === 'text' ? part.text : part.type))}`);
       return { stopReason: 'end_turn' };
     }
+    if (session.delayedSuggestion) {
+      const stale = session.delayedSuggestion;
+      session.delayedSuggestion = undefined;
+      await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: stale }] }] });
+    }
     await send({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } });
     const [word, ...rest] = text.trim().split(/\s+/);
     if (word === 'signout') throw RequestError.authRequired();
-    if (text.startsWith('[Pane · Start]') || text.startsWith('[Pane · Go on]')) {
-      const runpane = (...args) => execFileSync('runpane', args, { encoding: 'utf8', env: process.env, timeout: 20_000 });
-      const step = async (title, run) => {
-        const toolCallId = `tool-${randomUUID()}`;
-        await send({ sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'in_progress', rawInput: { command: title } });
-        try { const output = run(); await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', rawOutput: { stdout: output } }); return output; }
-        catch (error) { await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'failed', rawOutput: { stderr: String(error?.stderr ?? error) } }); throw error; }
-      };
-      let items;
-      try { items = JSON.parse(await step('runpane autopilot waiting --json', () => runpane('autopilot', 'waiting', '--json'))).items; }
-      catch { await say('I could not read what waits: runpane autopilot waiting failed.'); return { stopReason: 'end_turn' }; }
-      const local = items.filter(item => item.machineId === 'local');
-      if (local.length === 0) { await say("Nothing waits on you now; I'll keep watching."); return { stopReason: 'end_turn' }; }
-      const sessions = [...new Set(local.map(item => item.sessionName ?? 'Not in a Session'))];
-      const top = local.filter(item => (item.sessionName ?? 'Not in a Session') === sessions[0]);
-      for (const item of top) await step(`runpane autopilot stack push --item ${item.id} --json`, () => runpane('autopilot', 'stack', 'push', '--item', item.id, '--json'));
-      await say(`**${local.length} ${local.length === 1 ? 'thing waits' : 'things wait'} on you** across ${sessions.length} ${sessions.length === 1 ? 'Session' : 'Sessions'}. Tap one to open it on the stack, or ask me about any of them.\n\n\`\`\`autopilot-items\n${local.map(item => item.id).join('\n')}\n\`\`\`\n`);
-      return { stopReason: 'end_turn' };
-    }
-    if (text.startsWith('[Pane · Sentinel on]')) {
-      await say(`I'll keep your Sessions moving while you're away. I answer only what a plan or decision already settles, nudge Sessions that stall, and send anything that needs you to your phone.\n\n\`\`\`autopilot-log\n{"at":"10:12","session":"Pane Fixes","kind":"answered","what":"Keep #1215's prompts? -> yes","why":"D-21 in the cover sheet"}\n\`\`\`\n`);
-      return { stopReason: 'end_turn' };
-    }
-    if (text.startsWith('[Pane · Sentinel check]')) { await say('Checked in: nothing new.'); return { stopReason: 'end_turn' }; }
-    if (text.startsWith('[Pane · Sentinel off]')) {
-      await say(`\`\`\`autopilot-away\n{"summary":{"from":"09:58","to":"12:08"}}\n{"at":"10:12","session":"Pane Fixes","kind":"answered","what":"Keep #1215's prompts? -> yes","why":"D-21 in the cover sheet"}\n{"at":"10:38","session":"Infra","kind":"nudged","what":"orchestrator idle 25 min with a blocked report"}\n\`\`\`\n\nOne thing still needs you: the release question in Pane Fixes.`);
-      return { stopReason: 'end_turn' };
-    }
-    if (/^approve it\b/i.test(text.trim())) {
-      await say('Approvals are yours: the buttons are on the card, here in the chat.');
-      return { stopReason: 'end_turn' };
-    }
     if (word === 'crash') { await say('About to stop.'); process.exit(3); }
     if (word === 'slow') {
       while (!session.cancelled) { await say('.'); await new Promise(resolve => setTimeout(resolve, 30)); }
@@ -306,6 +279,70 @@ async function prompt({ params, client }) {
       await send({ sessionUpdate: 'tool_call', toolCallId, title: 'Edit notes.txt', kind: 'edit', status: 'in_progress', locations: [{ path: path.join(session.cwd, 'notes.txt') }] });
       await send({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', content: [{ type: 'diff', path: path.join(session.cwd, 'notes.txt'), oldText: 'a\n', newText: 'b\n' }] });
       await say('Edited.');
+      return { stopReason: 'end_turn' };
+    }
+    if (word === 'suggest') {
+      // Replay these too on load, so the client has to distinguish history from a live prediction.
+      const offer = suggestions => send({ sessionUpdate: 'session_info_update', _meta: { promptSuggestions: { suggestions } } });
+      if (rest[0] === 'malformed') {
+        let deep = { leaf: true };
+        for (let depth = 0; depth < 1000; depth += 1) deep = { nested: deep };
+        await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', suggestions: 'not-an-array', _meta: deep } });
+        await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', _meta: deep, suggestions: [{ bad: true, _meta: deep }, 42] } });
+        await say('Still readable.');
+        await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', _meta: deep, suggestions: [
+          { bad: true, _meta: deep },
+          { prompt: [{ type: 'text', text: 'Valid after deep metadata', _meta: deep }], _meta: deep },
+        ] } });
+        return { stopReason: 'end_turn' };
+      }
+      if (rest[0] === 'delayed') {
+        await say('First turn done.');
+        session.delayedSuggestion = 'Stale turn 1 suggestion';
+        return { stopReason: 'end_turn' };
+      }
+      if (rest[0] === 'after') {
+        await say('Replied.');
+        setTimeout(() => { void client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'prompt_suggestions_update', suggestions: [{ prompt: [{ type: 'text', text: 'After response.' }] }] } }); }, 20);
+        return { stopReason: 'end_turn' };
+      }
+      if (rest[0] === 'cancel') {
+        await say('Working...');
+        await offer([{ text: 'Cancelled suggestion' }]);
+        while (!session.cancelled) await new Promise(resolve => setTimeout(resolve, 20));
+        setTimeout(() => { void offer([{ text: 'Late cancelled suggestion' }]); }, 20);
+        return { stopReason: 'cancelled' };
+      }
+      if (rest[0] === 'fail') {
+        await say('About to fail.');
+        await offer([{ text: 'Failed suggestion' }]);
+        throw RequestError.internalError(undefined, 'boom');
+      }
+      if (rest[0] === 'own-cancel') {
+        await say('Started own turn.');
+        void (async () => {
+          const asyncTaskId = `autonomous-turn-${randomUUID()}`;
+          await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'async_task_spawned', asyncTaskId, name: 'Claude is working', taskType: 'turn', description: 'Background turn.', showInTranscript: false, canStop: true } });
+          await offer([{ text: 'Own turn suggestion' }]);
+          while (!session.ownTurnStopped) await new Promise(resolve => setTimeout(resolve, 20));
+          await client.notify(methods.client.session.update, { sessionId: id, update: { sessionUpdate: 'async_task_state_update', asyncTaskId, state: 'stopped' } });
+        })();
+        return { stopReason: 'end_turn' };
+      }
+      await say('The import is fixed.');
+      if (rest[0] === 'draft') {
+        await send({ sessionUpdate: 'prompt_suggestions_update', suggestions: [
+          { prompt: [{ type: 'text', text: 'Look at this' }, { type: 'image', data: 'AA==', mimeType: 'image/png' }] },
+          { prompt: [{ type: 'text', text: 'Check the build' }] },
+        ] });
+      } else {
+        await offer([{ text: '  Run the tests.  ' }, { text: 'Second choice' }]);
+        await offer([{ text: 'Run the tests.' }]);
+        await offer([{ text: 42 }]);
+        await send({ sessionUpdate: 'session_info_update', _meta: { unrelated: true } });
+        if (rest[0] === 'clear') await offer([]);
+        if (rest[0] === 'wait') while (!session.steered?.length && !session.cancelled) await new Promise(resolve => setTimeout(resolve, 20));
+      }
       return { stopReason: 'end_turn' };
     }
     if (word === 'usage') {
@@ -401,6 +438,7 @@ async function prompt({ params, client }) {
     }
     const toolCallId = `tool-${randomUUID()}`;
     await send({ sessionUpdate: 'tool_call', toolCallId, title: 'Read README.md', kind: 'read', status: 'completed' });
+    if (process.env.SCRIPTED_AGENT_REPLY_MS) await new Promise(resolve => setTimeout(resolve, Number(process.env.SCRIPTED_AGENT_REPLY_MS)));
     await say(`You said: ${text}`);
     return { stopReason: 'end_turn' };
 }

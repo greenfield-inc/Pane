@@ -5,11 +5,12 @@ import { useEffect, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { useDaemon } from '@/daemon';
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useTheme } from '@/theme';
 import { Icon, showActionMenu, Text } from '@/ui';
 
 import { PausedBadge } from '../panes/StatusBadge';
-import { tabView } from './panels';
+import { isOwnTab, tabView } from './panels';
 import { Focusable } from '../controller/Focusable';
 
 /** Each tab type's icon and the word VoiceOver reads after its title. */
@@ -26,6 +27,10 @@ export const TAB_TYPES: Record<ToolPanelType, { ios: SFSymbol; android: AndroidS
   'setup-tasks': { ios: 'checklist', android: 'checklist', label: 'setup tasks' },
   device: { ios: 'iphone', android: 'smartphone', label: 'device' },
 };
+/** A Session's Overview, which Pane draws itself. */
+const OVERVIEW = { ios: 'square.grid.2x2', android: 'dashboard', label: 'live board' } as const;
+/** A Session's Files, which the phone draws itself. */
+const FILES = { ios: 'folder', android: 'folder', label: 'files' } as const;
 const CHAT = { ios: 'bubble.left', android: 'chat_bubble', label: 'chat' } as const;
 
 /** A long press's menu for tab `title`: View live (a page tab an agent used), Close or Cancel. */
@@ -51,10 +56,6 @@ export interface LeadingTab {
   id: string;
   title: string;
   icon: { ios: SFSymbol; android: AndroidSymbol };
-  /** The word VoiceOver reads after its title, when the title doesn't say it. */
-  label?: string;
-  /** Closes it, after the long press's menu. Absent for a tab that can't be closed. */
-  onClose?: () => void;
 }
 
 export interface PanelTabsProps {
@@ -68,17 +69,20 @@ export interface PanelTabsProps {
   onClose?: (panel: ToolPanel) => void;
   /** A Session's agent chat, drawn with a chat icon. */
   chatId?: string;
-  leading?: readonly LeadingTab[];
-  onSelectLeading?: (id: string) => void;
+  leading?: LeadingTab;
+  onSelectLeading?: () => void;
+  /** The side panel's full-screen button, where there is a side panel. */
+  sidePanel?: { expanded: boolean; onToggle: () => void };
 }
 
 /**
  * The web app's tool tabs: bordered tabs on a raised strip and a square + at
  * the end that adds one. Each tab shows its type's icon; a tab that opens only
  * on the computer is dimmed, and a paused tab is grayed out behind a pause glyph. Ctrl+C lives on the floating controller.
- * A screen's own `leading` tabs come first, in the same style.
+ * A screen's own `leading` tabs come first, in the same style. Where two tabs show side by side, the
+ * desktop's Expand button sits before the +: it fills the screen with the side panel, and shrinks it.
  */
-export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading = [], onSelectLeading }: PanelTabsProps) {
+export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId, leading, onSelectLeading, sidePanel }: PanelTabsProps) {
   const theme = useTheme();
   const { colors } = theme;
   const { profile } = useDaemon();
@@ -107,6 +111,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
   };
   return (
     // On the page's wash, with no line under it: the open tab is a raised chip.
+    <BesideColumn>
     <View style={styles.bar}>
       <ScrollView
         ref={strip}
@@ -124,23 +129,22 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         accessibilityRole="tablist"
         testID="terminal-panel-tabs"
       >
-        {leading.map(({ onClose: close, ...tab }) => (
+        {leading ? (
           <StripTab
-            key={tab.id}
-            id={tab.id}
-            title={tab.title}
-            icon={tab.icon}
-            accessibilityLabel={tab.label ? `${tab.title}, ${tab.label}` : tab.title}
-            selected={tab.id === selectedId}
+            id={leading.id}
+            title={leading.title}
+            icon={leading.icon}
+            accessibilityLabel={leading.title}
+            selected={leading.id === selectedId}
             onLayout={onTabLayout}
-            onSelect={() => onSelectLeading?.(tab.id)}
-            onClose={close ? () => offerClose(tab.title, close) : undefined}
+            onSelect={() => onSelectLeading?.()}
           />
-        ))}
+        ) : null}
         {panels.map(panel => {
           const paused = Boolean(pausedMarkOf(panel));
-          const dimmed = tabView(panel) === 'placeholder' || paused;
-          const type = panel.id === chatId ? CHAT : TAB_TYPES[panel.type];
+          const view = tabView(panel);
+          const dimmed = view === 'placeholder' || paused;
+          const type = panel.id === chatId ? CHAT : view === 'overview' ? OVERVIEW : view === 'files' ? FILES : TAB_TYPES[panel.type];
           return (
             <StripTab
               key={panel.id}
@@ -148,23 +152,48 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
               title={panel.title}
               icon={type}
               accessibilityLabel={`${panel.title}, ${type.label}${paused ? ', paused' : ''}`}
-              accessibilityHint={tabView(panel) === 'placeholder' ? `Opens on ${profile.label}` : undefined}
+              accessibilityHint={view === 'placeholder' ? `Opens on ${profile.label}` : undefined}
               selected={panel.id === selectedId}
               dimmed={dimmed}
               paused={paused}
               onLayout={onTabLayout}
               onSelect={() => onSelect?.(panel)}
-              onClose={onClose ? () => onClose(panel) : undefined}
+              onClose={onClose && !isOwnTab(panel) ? () => onClose(panel) : undefined}
             />
           );
         })}
       </ScrollView>
+      {sidePanel ? <Pressable
+        testID="side-panel-expand"
+        accessibilityRole="button"
+        accessibilityLabel={sidePanel.expanded ? 'Shrink the side panel' : 'Expand the side panel to full screen'}
+        accessibilityState={{ expanded: sidePanel.expanded }}
+        // Android's 48 dp tall; on the side facing the +, half the 8 dp gap, so the two targets never overlap.
+        hitSlop={onAdd ? { top: 9, bottom: 9, left: 9, right: 4 } : 9}
+        onPress={() => {
+          void Haptics.selectionAsync();
+          sidePanel.onToggle();
+        }}
+        style={({ pressed }) => [
+          styles.add,
+          {
+            borderRadius: theme.radius.md,
+            // Expanded, it stays pressed in, as the desktop's Collapse does.
+            backgroundColor: pressed || sidePanel.expanded ? colors.surfacePressed : colors.card,
+          },
+        ]}
+      >
+        {/* The desktop's Maximize and Minimize arrows. */}
+        {sidePanel.expanded
+          ? <Icon ios="arrow.down.right.and.arrow.up.left" android="close_fullscreen" size={16} color={colors.text} />
+          : <Icon ios="arrow.up.left.and.arrow.down.right" android="open_in_full" size={16} color={colors.textSecondary} />}
+      </Pressable> : null}
       {onAdd ? <Pressable
         testID="panel-tab-add"
         accessibilityRole="button"
         accessibilityLabel="Add tool"
-        // 30 across with 9 around it: Android's 48 dp target.
-        hitSlop={9}
+        // 30 across with 9 around it: Android's 48 dp target. Beside the Expand button, half the gap on that side.
+        hitSlop={sidePanel ? { top: 9, bottom: 9, left: 4, right: 9 } : 9}
         onPress={onAdd}
         style={({ pressed }) => [
           styles.add,
@@ -177,6 +206,7 @@ export function PanelTabs({ panels, selectedId, onSelect, onAdd, onClose, chatId
         <Icon ios="plus" android="add" size={16} color={colors.textSecondary} />
       </Pressable> : null}
     </View>
+    </BesideColumn>
   );
 }
 

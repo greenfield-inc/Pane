@@ -135,3 +135,19 @@ test('the wrapper lanes are package plus 1/n to n/n, with none missing', () => {
   assert.ok(parts.length > 0, 'at least one numbered lane');
   assert.deepEqual(parts, parts.map((_, index) => `${index + 1}/${parts.length}`));
 });
+
+// The same for the Electron lanes: each suite's entries are shards 1 to n of n.
+test('each Electron suite has shards 1/n to n/n, with none missing', () => {
+  const block = WORKFLOW.replace(/\r\n/g, '\n').split(/^ {2}functional-smoke-electron:\n/m)[1].split(/^ {2}\S/m)[0];
+  const bySuite = {};
+  for (const [, suite, shard, of] of block.matchAll(/^ {10}- \{ suite: (\w+), shard: (\d+), of: (\d+) \}$/gm)) {
+    (bySuite[suite] ??= []).push(`${shard}/${of}`);
+  }
+  assert.deepEqual(Object.keys(bySuite).sort(), ['checks', 'journeys', 'remote', 'switch']);
+  for (const [suite, lanes] of Object.entries(bySuite)) {
+    assert.deepEqual(lanes, lanes.map((_, index) => `${index + 1}/${lanes.length}`), suite);
+  }
+  for (const suite of ['journeys', 'switch']) {
+    assert.match(block, new RegExp(`matrix\\.suite == '${suite}'[^\\n]*\\n {6}run: [^\\n]*--shard=\\$\\{\\{ matrix\\.shard \\}\\}/\\$\\{\\{ matrix\\.of \\}\\}`), suite);
+  }
+});

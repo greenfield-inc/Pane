@@ -37,11 +37,6 @@ describe('readTailnetSelf', () => {
     });
   });
 
-  it('counts as tailnet members only people with untagged devices in this tailnet, not users it was shared with', () => {
-    const self = readTailnetSelf(JSON.stringify(running));
-    expect(self.ok && self.tailnetLogins).toEqual(['owner@example.com', 'teammate@example.com']);
-  });
-
   it('names the one step that fixes a signed-out Tailscale or a tailnet without HTTPS certificates', () => {
     expect(readTailnetSelf(JSON.stringify({ ...running, BackendState: 'NeedsLogin' }))).toMatchObject({
       ok: false, reason: expect.stringContaining('Tailscale is signed out'), fix: expect.stringContaining('sign in'),

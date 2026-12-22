@@ -4,6 +4,7 @@ import type { ChatTabQueuedPrompt } from '../../../../shared/types/chatTab';
 import { messageReferences } from '../../../../shared/composerMentions';
 import { ComposerHighlight } from './ComposerHighlight';
 import { sendNowEffect } from './chatKeys';
+import { isImeComposing } from '../../utils/ime';
 
 /** The host keeps this many characters of a queued message as its preview; a longer one shows an ellipsis and cannot be edited from it. */
 const PREVIEW_LIMIT = 500;
@@ -19,7 +20,7 @@ export interface ChatQueueProps {
   disabled: boolean;
   /** The tab's skills, marked in the edit box as in a sent message. */
   skills?: ReadonlySet<string>;
-  /** Shown instead of the text, such as Autopilot's own lines; such a line is not editable. */
+  /** Shown instead of the text, such as Pane's own lines; such a line is not editable. */
   label?: (text: string) => ReactNode | undefined;
   onRemove: (operationId: string) => void;
   onSendNow: (operationId: string) => void;
@@ -51,7 +52,7 @@ export function ChatQueue({ queue, working, steers, disabled, skills = NO_SKILLS
           <textarea ref={input} className="chat-queue-input" aria-label="Edit queued message" autoFocus rows={2} value={editing.text}
             onChange={event => setEditing({ ...editing, text: event.target.value })}
             onKeyDown={event => {
-              if (event.nativeEvent.isComposing) return;
+              if (isImeComposing(event)) return;
               if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditing(undefined); }
               else if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save(); }
             }} />

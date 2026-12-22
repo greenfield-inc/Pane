@@ -16,7 +16,8 @@ import type { ChatTabAnswer, ChatTabClient, ChatTabConversation, ChatTabEvent, C
 import '../../frontend/src/index.css';
 
 // A chat tab's composer in a column of a chosen width (?width=360), with Claude's settings.
-// ?labels=default uses the "Default (recommended)" model, as Autopilot showed (D-120); ?labels=long a very long one.
+// ?labels=default uses the "Default (recommended)" model (D-120); ?labels=long a very long one.
+// ?labels=codex names the settings as Codex does; ?labels=claude has Claude's five.
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'dark' ? ['dark', 'dusk', 'dusk-oled'] : ['light', 'folio'];
 document.documentElement.classList.add(...theme);
@@ -27,8 +28,13 @@ const option = (value: string, name: string) => ({ value, name });
 const controls: AgentChatConfigOption[] = [
   { id: 'mode', name: 'Mode', category: 'mode', currentValue: params.get('mode') ?? 'bypassPermissions', options: [option('default', 'Default'), option('acceptEdits', 'Accept edits'), option('plan', 'Plan mode'), option('bypassPermissions', 'Bypass permissions'), option('agent-full-access', 'Full access')] },
   { id: 'model', name: 'Model', category: 'model', currentValue: longLabels ? 'default' : labels === 'long' ? 'long' : 'opus', options: [option('default', 'Default (recommended)'), option('opus', 'Opus 5.5'), option('sonnet', 'Sonnet 5.5'), option('long', 'Claude Opus 5.5 with the extended one-million-token context window')] },
-  { id: 'effort', name: 'Effort', category: 'thought_level', currentValue: longLabels ? 'default' : 'medium', options: [option('default', 'Default'), option('low', 'Low'), option('medium', 'Medium'), option('high', 'High')] },
+  { id: 'effort', name: labels === 'codex' ? 'Reasoning effort' : 'Effort', category: 'thought_level', currentValue: longLabels ? 'default' : 'medium', options: [option('default', 'Default'), option('low', 'Low'), option('medium', 'Medium'), option('high', 'High')] },
   { id: 'fast_mode', name: 'Fast mode', category: 'model_config', currentValue: 'off', options: [option('on', 'On'), option('off', 'Off')] },
+  ...(labels === 'codex' ? [{ id: 'collaboration_mode', name: 'Collaboration mode', category: 'collaboration_mode', currentValue: 'default', options: [option('default', 'Default'), option('plan', 'Plan')] }] : []),
+  ...(labels === 'claude' ? [
+    { id: 'ultracode', name: 'Ultracode', category: 'model_config', currentValue: 'off', options: [option('on', 'On'), option('off', 'Off')] },
+    { id: 'agent', name: 'Agent', category: 'model_config', currentValue: 'default', options: [option('default', 'Default'), option('explorer', 'explorer')] },
+  ] : []),
 ];
 const view: ChatTabView = {
   panelId: 'composer', agent: 'claude', generation: 1, status: params.has('working') ? 'working' : 'idle', canAttachImages: true, commands: [], permissions: [], questions: [], queue: [], messageCount: 1, controls,
@@ -65,6 +71,24 @@ if (turnCount) {
   view.transcript = { panelId: 'composer', generation: 1, revision: 0, start: everyMessage.length - windowSize, messages: everyMessage.slice(-windowSize) };
   view.messageCount = everyMessage.length;
 }
+// ?pictures=N: your latest message carries N pictures, wide, tall and square in turn, each numbered; ?text=0 sends them with no words.
+const pictureCount = Number(params.get('pictures') ?? 0);
+if (pictureCount) {
+  const pictures = Array.from({ length: pictureCount }, (_, index) => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [[1600, 900], [900, 1950], [1000, 1000]][index % 3];
+    const draw = canvas.getContext('2d')!;
+    draw.fillStyle = `hsl(${index * 67 % 360} 45% 55%)`;
+    draw.fillRect(0, 0, canvas.width, canvas.height);
+    draw.fillStyle = 'white';
+    draw.font = '600 400px "Geist Mono", monospace';
+    draw.textAlign = 'center';
+    draw.textBaseline = 'middle';
+    draw.fillText(String(index + 1), canvas.width / 2, canvas.height / 2);
+    return { type: 'content' as const, content: { type: 'image', mimeType: 'image/png', data: canvas.toDataURL('image/png').split(',')[1] } };
+  });
+  view.transcript!.messages.push({ id: 'user:pictures', role: 'user', parts: [...(params.get('text') === '0' ? [] : [{ type: 'text' as const, text: 'Here is how the settings screen looks today on each size. Can you line up the spacing?' }]), ...pictures] });
+}
 // ?times=1: each agent turn ends with Pane's turn marker, a few minutes apart, so turns show their finish time (T-138).
 if (params.has('times')) {
   const assistants = view.transcript!.messages.filter(message => message.role === 'assistant');
@@ -99,6 +123,13 @@ window.qaResumed = [];
 window.qaDismissed = 0;
 const stateListeners = new Set<(next: ChatTabView) => void>();
 const eventListeners = new Set<(event: ChatTabEvent) => void>();
+// A live prediction can arrive separately from the end of a turn.
+declare global { interface Window { qaPrediction: (status: ChatTabView['status'], text?: string) => void } }
+window.qaPrediction = (status, text) => {
+  view.status = status;
+  view.promptSuggestion = text;
+  stateListeners.forEach(listener => listener(structuredClone(view)));
+};
 // window.qaStream(text): the agent writes `text` at the end of the conversation, as a new reply or onto the one it is writing.
 declare global { interface Window { qaStream: (text: string, fresh?: boolean) => void } }
 let revision = 0;
@@ -287,7 +318,7 @@ window.qaDictation = state => {
   act: () => { window.qaCalls.push('act'); },
   dismiss: () => useDictationStore.setState({ problem: null }),
     ...named,
-    startedAt: named.phase === 'listening' ? Date.now() - 7000 : 0,
+    startedAt: named.phase === 'listening' || named.phase === 'transcribing' ? Date.now() - 7000 : 0,
   });
 };
 const dictationParam = params.get('dictation');
@@ -319,7 +350,7 @@ const root = createRoot(document.getElementById('root')!);
 const render = (mounted: boolean) => root.render(<StrictMode>
   <div className="bg-bg-secondary" style={{ height: '100vh', display: 'flex' }}>
     <div data-testid="column" className="bg-bg-primary" style={{ width, height: '100%', borderRight: '1px solid var(--color-border-primary)' }}>
-      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message Autopilot…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} />}
+      {mounted && <ChatTabPanel rendering={rendering} panelId="composer" client={client} saveFile={saveFile} placeholder={mentions ? undefined : params.get('placeholder') ?? 'Message the agent…'} session={params.get('placeholder') === 'session'} pr={pr} workers={workers} actions={actions} dock={dock} watchOnly={watchOnly} />}
     </div>
   </div>
   <LinkPopoverHost />

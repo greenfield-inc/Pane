@@ -25,7 +25,8 @@ import { thisMachineName } from '../approvals/approvalStore';
 import { isBinaryFile } from '../../utils/binaryFile';
 import { placeConversation, undoConversationPlacement, type PlacedConversation } from './conversations';
 import { addWorktree, applySnapshot, deleteRefs, importBundle, MoveGitError, placeBranch, snapshotMatches } from './gitSnapshot';
-import { moveManifestSchema, movedApprovals, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
+import { FileVersions } from '../../database/fileVersions';
+import { moveManifestSchema, movedApprovals, movedFileVersionsSchema, panelBuffersSchema, readTabFields, sessionMoveFixSchema, toJsonObject, type MoveManifest, type MovePane, type MoveRepo, type MoveTab } from './manifest';
 import { buildPathMap, mapPath, rewriteJson, rewriteJsonText, rewriteLaunchCommand, rewriteText, type PathMap } from './pathMap';
 import { arrivingPreview, previewSourcePath, relativeInside, type MovedRoot } from './filePreviews';
 import { bindMovedApprovals } from './approvals';
@@ -157,7 +158,7 @@ function moveError(error: Error | string): MoveFailure {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout.trim();
 }
 
@@ -167,7 +168,7 @@ async function tryGit(cwd: string, args: string[]): Promise<string | null> {
 
 /** Git's output as it printed it (NUL-separated lists keep a name's leading spaces). */
 async function gitRaw(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await run(windowsProgramToStart('git', { cwd, path: getShellPath() }), args, { cwd, env: { ...process.env, PATH: getShellPath() }, maxBuffer: 16 * 1024 * 1024, windowsHide: true });
   return stdout;
 }
 
@@ -755,8 +756,8 @@ export class MoveImporter {
     const arriving = JSON.parse(JSON.stringify(rewriteJson(map, record))) as OrchestrationSessionRecord;
     arriving.move = arrivingMark;
     arriving.associations = arriving.associations.filter(association => !association.machine);
-    // T-51 (W11): an older source doesn't refuse to move a to-do's Session; its to-do number names a
-    // different to-do here, so the arriving record keeps none (as moved cards keep no `todo`).
+    // An older source sends the to-do number its Session carried, and that number names a different to-do
+    // here, so the arriving record keeps none (as moved cards keep no `todo`).
     delete arriving.todoNumber;
     // Moving back: the copy that moved away keeps its owner Pane (archiving and recreating a live
     // Pane would let its teardown remove the arriving tabs); only its old tabs give way.
@@ -777,6 +778,10 @@ export class MoveImporter {
       const paneId = pane.role === 'owner' ? arriving.internalSessionId : pane.id;
       const cwd = pane.role === 'owner' ? targetFolder : placements.get(pane.id)?.worktreePath;
       if (!cwd) continue;
+      if (pane.fileVersions) {
+        const versions = decodeBoundary(JSON.parse(await fs.promises.readFile(this.receiver.filePath(moveId, pane.fileVersions), 'utf8')), movedFileVersionsSchema);
+        new FileVersions(() => sessionsDb.getDb()).arrive(paneId, versions);
+      }
       for (const tab of pane.tabs) {
         const state = decodeBoundary(rewriteJson(map, tab.state), boundary.jsonObject);
         // A file preview is never left to the remote-edit guard: the build checks and grants it here, or leaves it behind.

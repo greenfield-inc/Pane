@@ -8,6 +8,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '@/theme';
 import { ToastHost } from '@/ui/FeedbackHost';
 import { SHEET_MAX_WIDTH } from '@/ui/Sheet';
+import { tapOutsideDismisses } from '@/ui/tapOutside';
 
 import { dragOffset, dragScrimOpacity, shouldDismiss } from './sheetDrag';
 
@@ -56,6 +57,9 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
         offset.value = withTiming(0, { duration: SETTLE_MS });
       }
     });
+  const tap = Gesture.Tap().onEnd((_event, success) => {
+    if (success) scheduleOnRN(onClose);
+  });
   const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
   const scrimStyle = useAnimatedStyle(() => ({ opacity: dragScrimOpacity(offset.value, height.value) }));
 
@@ -71,7 +75,7 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
       supportedOrientations={['portrait', 'landscape']}
     >
       {/* A Modal is its own window on Android: gestures inside it need their own root. */}
-      <GestureHandlerRootView style={styles.fill}>
+      <GestureHandlerRootView style={styles.fill} {...tapOutsideDismisses}>
         <KeyboardAvoidingView behavior="padding" style={styles.stage}>
           {/* Behind the whole sheet, so the strip a drag uncovers stays dimmed. */}
           <Animated.View style={[StyleSheet.absoluteFill, scrimStyle]}>
@@ -104,14 +108,14 @@ export function ComposerSheet({ visible, onClose, onDismiss, children, testID }:
               sheetStyle,
             ]}
           >
-            <GestureDetector gesture={drag}>
+            <GestureDetector gesture={Gesture.Exclusive(drag, tap)}>
               <View
                 testID={testID ? `${testID}-handle` : undefined}
                 style={styles.handle}
                 accessible
                 accessibilityRole="button"
                 accessibilityLabel="Close sheet"
-                accessibilityHint="Drag down to close"
+                accessibilityHint="Closes the sheet. You can also drag it down"
                 // VoiceOver's and TalkBack's double tap: neither can drag.
                 accessibilityActions={[{ name: 'activate' }]}
                 onAccessibilityAction={onClose}

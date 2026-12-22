@@ -1,7 +1,7 @@
 import { ChevronDown, FolderGit2, GitBranch, GitFork, Pin, Search, X } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { generatePaneName, sanitizePaneName } from '../../utils/paneName';
+import { generatePaneName, sanitizePaneName } from '../../../../shared/utils/paneName';
 import type { RemoteBranchInfo, RemoteProjectWithSessions, RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { loadStartPinnedPreference, saveStartPinnedPreference } from '../utils/startPinnedPreference';
 

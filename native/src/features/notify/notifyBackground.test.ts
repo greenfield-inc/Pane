@@ -131,6 +131,29 @@ describe('a button pressed on an alert', () => {
   });
 });
 
+describe('a button pressed again after the question came back', () => {
+  it('answers once per alert: a repeat of the same press is dropped, and a press on the alert raised after an Undo is sent', async () => {
+    native.profiles = [{ id: 'host-1', token: 't', label: 'Work Mac', baseUrl: 'http://127.0.0.1:42157' }];
+    const question = { hostProfileId: 'host-1', notifyId: 'q-undone', notifyUi: 'approve', notifyTag: 'tag-q-undone' };
+    const press = () => native.task?.({
+      data: { actionIdentifier: 'approve', notification: { request: { identifier: 'tag-q-undone', content: { title: 'auth-refactor', data: question }, trigger: null } } },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, result: null }), { status: 200 })));
+    try {
+      await press();
+      await press();
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      // Undone on the computer: the question waits again, and its alert is drawn again under the same tag.
+      await native.task?.({ data: { data: { ...question, eventId: 'notify:q-undone:ask:2:v1', notifyTitle: 'Claude asks', notifyBody: 'auth-refactor' } } });
+      await press();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('any push from a computer', () => {
   const refreshedBy = async (data: Record<string, unknown>) => {
     native.widgets.mockClear();

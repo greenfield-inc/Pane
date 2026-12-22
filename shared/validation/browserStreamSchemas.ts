@@ -31,6 +31,7 @@ export const browserTabViewSchema: BoundarySchema<BrowserTabView> = boundary.obj
   canGoForward: boundary.boolean,
   driver: boundary.optional(driverSchema),
   size: boundary.optional(boundary.object({ width: boundary.number, height: boundary.number, mobile: boundary.boolean })),
+  zoom: boundary.optional(boundary.number),
   agentCursor: boundary.optional(boundary.object({ x: boundary.number, y: boundary.number, at: boundary.number })),
   pointer: boundary.string,
   dialog: boundary.optional(boundary.object({ type: boundary.enumeration('alert', 'confirm', 'prompt', 'beforeunload'), message: boundary.string, defaultPrompt: boundary.optional(boundary.string) })),
@@ -39,6 +40,6 @@ export const browserTabViewSchema: BoundarySchema<BrowserTabView> = boundary.obj
   logins: boundary.optional(boundary.array(boundary.object({ login: boundary.string, site: boundary.string, agent: boundary.string, at: boundary.number }))),
   page: boundary.optional(boundary.string),
   host: boundary.string,
-  signIn: boundary.optional(boundary.object({ site: boundary.string, url: boundary.string })),
+  signIn: boundary.optional(boundary.object({ site: boundary.string, url: boundary.string, passkey: boundary.optional(boundary.boolean) })),
   stopped: boundary.optional(stopSchema),
 });

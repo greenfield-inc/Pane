@@ -1,16 +1,17 @@
-import { expect, test, type Frame, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { dismissDialogs, isolatedPane, launchIsolated, runpane, type IsolatedPane } from './isolatedPane';
+import { inApprovalPage } from './approvalPageGuest';
 
 /**
  * T-181: an approval's pages keep their images when the person reviews it on another machine.
  * The same page linked by a second approval posted from outside any Pane gets that approval's own
  * scope, its folder only, so the sibling folder's image stays out.
  * Machine A holds the approval; machine B, a second isolated Pane connected to A over loopback,
- * shows its Summary and linked page as HTML text in a frame, so A sends the files beside each page
+ * shows its Explainer and linked page as HTML text in a frame, so A sends the files beside each page
  * inline. The card is posted from inside a Pane on A, so a page in the Pane's worktree may use files
  * anywhere in that worktree: the mock-up folder's `../current/x.png` shows on B. A file outside the
  * worktree still never travels.
@@ -57,15 +58,14 @@ async function shot(page: Page, name: string): Promise<void> {
 
 interface FrameImage { id: string; width: number; src: string }
 
-/** Every <img> in a frame: its id, natural width (0 when it didn't load) and how its src starts. */
-function images(frame: Frame): Promise<FrameImage[]> {
-  return frame.evaluate(() => [...document.images].map(image => ({ id: image.id, width: image.naturalWidth, src: image.getAttribute('src')?.slice(0, 30) ?? '' })));
+/** The shown page's first heading. */
+function heading(app: ElectronApplication): Promise<string> {
+  return inApprovalPage<string>(app, "document.querySelector('h1')?.textContent ?? ''").catch(() => '');
 }
 
-async function frameOf(page: Page, testId: string): Promise<Frame> {
-  const frame = await (await page.getByTestId(testId).elementHandle())?.contentFrame();
-  if (!frame) throw new Error(`no frame in ${testId}`);
-  return frame;
+/** Every <img> in the shown page: its id, natural width (0 when it didn't load) and how its src starts. */
+function images(app: ElectronApplication): Promise<FrameImage[]> {
+  return inApprovalPage<FrameImage[]>(app, "[...document.images].map(image => ({ id: image.id, width: image.naturalWidth, src: image.getAttribute('src')?.slice(0, 30) ?? '' }))");
 }
 
 /** The BloomText layout: a mock-up folder whose pages use a screenshot in a sibling folder. */
@@ -80,7 +80,7 @@ function mockups(worktree: string, outside: string): Mockups {
   const page = path.join(worktree, 'mock/index.html');
   write(page, `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><h1>Two directions</h1>${body}</body></html>`);
   const summary = path.join(worktree, 'mock/summary.html');
-  write(summary, `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><h1>Summary: pick a direction</h1>${body}</body></html>`);
+  write(summary, `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head><body><h1>Explainer: pick a direction</h1>${body}</body></html>`);
   return { page, summary };
 }
 
@@ -154,20 +154,18 @@ test('a card posted from a Pane shows its mock-ups with the worktree\'s sibling 
       await B.page.getByTestId('approvals-nav').click();
       await B.page.getByText('Q-1: Pick a direction for the BloomText mock-ups').first().click({ timeout: 60_000 });
 
-      // The Summary: the screenshot beside it, the one in the sibling folder (also a stylesheet background), not the one outside.
-      await B.page.getByRole('tab', { name: /Summary/ }).click();
-      await expect(B.page.frameLocator('[data-testid="approval-summary-frame"]').locator('h1').first()).toContainText('Summary: pick a direction', { timeout: 30_000 });
-      const summary = await frameOf(B.page, 'approval-summary-frame');
-      await expect.poll(async () => (await images(summary)).map(image => [image.id, image.width > 0]), { timeout: 10_000 }).toEqual([['a', true], ['x', true], ['out', false]]);
-      expect(await summary.evaluate(() => getComputedStyle(document.getElementById('bg') ?? document.body).backgroundImage.slice(0, 26))).toBe('url("data:image/png;base64');
+      // The Explainer: the screenshot beside it, the one in the sibling folder (also a stylesheet background), not the one outside.
+      await B.page.getByRole('tab', { name: /Explainer/ }).click();
+      await expect.poll(() => heading(B.app), { timeout: 30_000 }).toContain('Explainer: pick a direction');
+      await expect.poll(async () => (await images(B.app)).map(image => [image.id, image.width > 0]), { timeout: 10_000 }).toEqual([['a', true], ['x', true], ['out', false]]);
+      expect(await inApprovalPage(B.app, "getComputedStyle(document.getElementById('bg') ?? document.body).backgroundImage.slice(0, 26)")).toBe('url("data:image/png;base64');
       await shot(B.page, 'b-summary');
 
       // The linked page: the same.
       await B.page.getByRole('tab', { name: /Mock-ups/ }).click();
-      await expect(B.page.frameLocator('[data-testid="approvals-machine-page"]').locator('h1').first()).toContainText('Two directions', { timeout: 30_000 });
-      const linked = await frameOf(B.page, 'approvals-machine-page');
-      await expect.poll(async () => (await images(linked)).map(image => [image.id, image.width > 0]), { timeout: 10_000 }).toEqual([['a', true], ['x', true], ['out', false]]);
-      const sources = await images(linked);
+      await expect.poll(() => heading(B.app), { timeout: 30_000 }).toContain('Two directions');
+      await expect.poll(async () => (await images(B.app)).map(image => [image.id, image.width > 0]), { timeout: 10_000 }).toEqual([['a', true], ['x', true], ['out', false]]);
+      const sources = await images(B.app);
       expect(sources.find(image => image.id === 'x')?.src).toMatch(/^data:image\/png;base64/);
       expect(sources.find(image => image.id === 'out')?.src).not.toMatch(/^data:/);
       await shot(B.page, 'b-linked-page');
@@ -175,9 +173,8 @@ test('a card posted from a Pane shows its mock-ups with the worktree\'s sibling 
       // The narrow approval, the same page: its own scope applies, so the sibling folder's image stays on A.
       await B.page.getByText('Q-2: Approve the same mock-ups from outside the Pane').first().click({ timeout: 60_000 });
       await B.page.getByRole('tab', { name: /Same page/ }).click();
-      await expect(B.page.frameLocator('[data-testid="approvals-machine-page"]').locator('h1').first()).toContainText('Two directions', { timeout: 30_000 });
-      const narrowFrame = await frameOf(B.page, 'approvals-machine-page');
-      await expect.poll(async () => (await images(narrowFrame)).map(image => [image.id, image.width > 0]), { timeout: 10_000 }).toEqual([['a', true], ['x', false], ['out', false]]);
+      // The page Q-1 showed is gone before Q-2's is read: wait for Q-2's own (its sibling image stays out).
+      await expect.poll(async () => (await images(B.app).catch(() => [])).map(image => [image.id, image.width > 0]), { timeout: 30_000 }).toEqual([['a', true], ['x', false], ['out', false]]);
       await shot(B.page, 'b-narrow-page');
     } finally {
       await B.app.close();

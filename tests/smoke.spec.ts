@@ -70,6 +70,8 @@ async function openSettings(page: Page) {
   const collapseSidebarButton = page.getByRole('button', { name: 'Collapse sidebar' });
   await expect(collapseSidebarButton).toBeVisible({ timeout: 5000 });
   await collapseSidebarButton.click();
+  // The collapsed sidebar has its own Settings button: one found before the swap is gone when it is clicked.
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible({ timeout: 5000 });
 
   const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
   await expect(settingsButton).toBeVisible({ timeout: 5000 });
@@ -408,6 +410,25 @@ test('remote terminal ignores output that arrives after its panel is replaced', 
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
   }));
   expect(pageErrors).toEqual([]);
+});
+
+test('remote terminal tells the host it shows a tab before it reads that tab\'s snapshot', async ({ page }) => {
+  await openConnectedRemotePwa(page);
+  // A host sends a device only the output of the terminals it said it shows, so what the tab
+  // prints after a snapshot read first would reach nobody.
+  const calls: string[] = [];
+  await page.route('**/invoke', async route => {
+    const body = route.request().postDataJSON();
+    if (body.args?.[0] === 'anim-panel-1' && (body.channel === 'terminal:getState' || (body.channel === 'terminal:setVisibility' && body.args[1] === true))) {
+      calls.push(body.channel);
+    }
+    await route.fallback();
+  });
+
+  await page.getByRole('tab', { name: 'shell', exact: true }).click();
+
+  await expect.poll(() => calls).toContain('terminal:getState');
+  expect(calls[0]).toBe('terminal:setVisibility');
 });
 
 test('remote terminal starts a shell that nobody has started since the computer restarted', async ({ page }) => {

@@ -11,18 +11,21 @@ import { openSessionApproval, useApprovalColumnStore } from '../src/stores/appro
 import { useConfigStore } from '../src/stores/configStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
 import { useErrorStore } from '../src/stores/errorStore';
-import type { AppConfig } from '../src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
 // Approvals polish (T-151): the real column with a review card and a worker's question. Only the
 // Electron transport is faked: it records each command, each invoke, and copies files instantly.
 const commands: NotifyCommand[] = [];
-const invokes: Array<{ channel: string; args: unknown[] }> = [];
+const invokes: Array<{ channel: string; args: unknown[]; machineId?: string }> = [];
 const uploads = new Map<string, { name: string; size: number }>();
 const heldCopies: Array<() => void> = [];
 const UPLOADS = '/Users/you/repos/app/worktrees/approvals/.pane/uploads';
 const invoke = async (channel: string, ...args: unknown[]) => {
   invokes.push({ channel, args });
+  return answer(channel, args);
+};
+async function answer(channel: string, args: unknown[]) {
   if (channel === 'terminal:upload-start') {
     // SAFETY: chunkedUpload's start request.
     const request = args[0] as { uploadId: string; fileName: string; size: number };
@@ -38,7 +41,7 @@ const invoke = async (channel: string, ...args: unknown[]) => {
     return { filePath: `${UPLOADS}/${uploads.get(String(args[0]))?.name ?? 'file'}` };
   }
   return null;
-};
+}
 const unsubscribe = () => undefined;
 const api = {
   appearanceSnapshot: undefined,
@@ -52,8 +55,17 @@ const api = {
     },
   },
   invoke,
+  // A reply's files go to the machine that asked, through All machines' connection.
+  machines: {
+    run: async (machineId: string, command: { type: string; channel: string; args: unknown[] }) => {
+      invokes.push({ channel: command.channel, args: command.args, machineId });
+      return { machineId, data: await answer(command.channel, command.args) };
+    },
+    read: async (machineId: string) => ({ machineId, data: null }),
+    retry: async () => undefined,
+  },
   // A linked file reads as a short markdown page.
-  autopilot: { readDoc: async (path: string) => ({ kind: 'text', path, text: `# ${path.split('/').pop() ?? path}\n\nThe plan: ship the reply box as the chat composer.` }) },
+  documents: { readDoc: async (path: string) => ({ kind: 'text', path, text: `# ${path.split('/').pop() ?? path}\n\nThe plan: ship the reply box as the chat composer.` }) },
   customTheme: { get: async () => null },
   openExternal: async (url: string) => { invokes.push({ channel: 'openExternal', args: [url] }); },
 };
@@ -93,6 +105,8 @@ const question: NotifyItem = {
   ],
   source: { name: 'approvals-polish', agent: 'Claude', paneId: 'pane-approvals', panelId: 'tab-1' }, state: 'waiting', createdAt: now - 120_000,
 };
+// ?remote: the question came from another of the person's machines, shown here through All machines.
+if (params.has('remote')) Object.assign(question, { machineId: 'studio-mac', machine: 'Parsas-MacBook-Pro' });
 // ?surface=session: the last waiting approval of a Session, in its column beside a file tab.
 const SESSION = { id: 'omni', name: 'Omni Chat + MMS', paneId: 'omni-pane' };
 const last: NotifyItem = {

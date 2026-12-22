@@ -7,11 +7,11 @@ import { createHash, X509Certificate } from 'crypto';
 import { EventEmitter } from 'events';
 import net, { type LookupFunction } from 'net';
 import { hostname as getOsHostname } from 'os';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRemoteDaemonConfig, type RemoteDaemonConfig, type RemotePaneConnectionState } from '../../../../shared/types/remoteDaemon';
 import { primaryProfile } from '../../../../shared/types/remoteComputers';
 import type { PaneEventSink } from '../../core/eventSink';
-import { RemotePaneClient, RemotePaneClientController } from './remotePaneClient';
+import { RemotePaneClient, RemotePaneClientController, setLinkTokenRenewer } from './remotePaneClient';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { hashRemoteDaemonToken } from '../auth';
@@ -28,6 +28,11 @@ interface TestRemoteServer {
   proxyMissInvoke(count: number): void;
   /** Answer each invoke after `ms`. */
   delayInvoke(ms: number): void;
+  /** Answer every invoke that arrives from now on with a 401, at once. */
+  rejectCredentials(): void;
+  acceptCredentials(): void;
+  /** From now on take only this token, as a computer that replaced its link tokens. */
+  acceptOnly(token: string): void;
   /** Say in the ready event that this host runs a write once per request id, as P1 hosts do. */
   deduplicateRequestIds(): void;
   /** Every invoke received, in order, with its request id. */
@@ -293,7 +298,25 @@ describe('RemotePaneClient', () => {
       channel: 'session:created',
       args: [{ id: 'session-1' }],
     }]);
-    expect(server.getLastEventsClientDeviceLabel()).toBe(getOsHostname().slice(0, 80));
+    expect(server.getLastEventsClientDeviceLabel()).toBe(encodeURIComponent(getOsHostname().slice(0, 80)));
+
+    await client.disconnect();
+  });
+
+  it('connects from a computer whose name has a curly apostrophe', async () => {
+    // macOS names computers "Sam’s MacBook Pro" (U+2019), which Node refuses as a raw header value.
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const client = new RemotePaneClient({
+      id: 'profile-apostrophe',
+      label: 'Workstation',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, { eventSink: { send() {} }, hostname: () => 'Sam’s MacBook Pro' });
+
+    await client.connect();
+    expect(decodeURIComponent(server.getLastEventsClientDeviceLabel() ?? '')).toBe('Sam’s MacBook Pro');
 
     await client.disconnect();
   });
@@ -423,6 +446,45 @@ describe('RemotePaneClient', () => {
     expect(connectionStates[firstErrorIndex].errorMessage).toContain('Could not reconnect');
 
     await client.disconnect();
+  });
+
+  it('gets a new token by itself from a linked computer that replaced its tokens, and goes on', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const asked: string[] = [];
+    setLinkTokenRenewer(async (computerId) => { asked.push(computerId); return 'renewed-token'; });
+    try {
+      const client = new RemotePaneClient({
+        id: 'linked', label: 'Studio Mac', baseUrl: server.baseUrl, token: 'old-token', transport: 'http+sse',
+        relay: { computerId: 'studio', fingerprint: 'unused-over-http' },
+      });
+      await client.connect({ retryOnInitialFailure: false });
+      server.acceptOnly('renewed-token');
+
+      await expect(Promise.all([client.invoke('sessions:get-all', []), client.invoke('config:get', [])])).resolves.toHaveLength(2);
+      // One renewal for both requests, and the new token from then on.
+      expect(asked).toEqual(['studio']);
+      expect(server.getLastInvokeAuth()).toBe('Bearer renewed-token');
+      expect(client.profile.token).toBe('renewed-token');
+      await client.disconnect();
+    } finally {
+      setLinkTokenRenewer(null);
+    }
+  });
+
+  it('says the credentials were refused when the linked computer gives no new token, or the route is not a link', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    setLinkTokenRenewer(async () => null);
+    try {
+      const linked = new RemotePaneClient({ id: 'linked', label: 'Studio Mac', baseUrl: server.baseUrl, token: 'old-token', transport: 'http+sse', relay: { computerId: 'studio', fingerprint: 'unused-over-http' } });
+      await linked.connect({ retryOnInitialFailure: false });
+      server.acceptOnly('renewed-token');
+      await expect(linked.invoke('sessions:get-all', [])).rejects.toMatchObject({ code: 'ERR_REMOTE_AUTH' });
+      await linked.disconnect();
+    } finally {
+      setLinkTokenRenewer(null);
+    }
   });
 
   it('never gives up on a computer reached through a relay, and reconnects when it answers again', async () => {
@@ -559,6 +621,79 @@ describe('RemotePaneClient', () => {
     expect(server.getEventRequestCount()).toBe(2);
     expect(connectionStates.at(-1)).toBe('connected');
 
+    await client.disconnect();
+  });
+
+  it('connects again after a suspend, and reconnects when the host then goes silent', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'profile-connect-asleep',
+      label: 'Remote host',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, {
+      heartbeatStaleTimeoutMs: 40,
+      reconnectMaxDelayMs: 20,
+      onConnectionStateChange(status) {
+        connectionStates.push(status);
+      },
+    });
+    await client.connect({ retryOnInitialFailure: false });
+    client.suspend();
+
+    await client.connect({ retryOnInitialFailure: false });
+    await waitFor(() => server.getEventRequestCount() === 2 && connectionStates.at(-1) === 'connected');
+    // The test host sends no heartbeat: the silent stream is replaced.
+    await waitFor(() => server.getEventRequestCount() >= 3);
+    expect(connectionStates.slice(-3)).toContain('reconnecting');
+
+    await client.disconnect();
+  });
+
+  it('stays connected when the host refuses only one command', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({ id: 'older-host', label: 'Studio', baseUrl: server.baseUrl, token: 'secret-token', transport: 'http+sse' }, { onConnectionStateChange: (status) => { connectionStates.push(status); } });
+    await client.connect({ retryOnInitialFailure: false });
+    await expect(client.invoke('runpane:sessions:move-peers', [{}])).rejects.toThrow('Not for this device.');
+    expect(connectionStates.at(-1)).toBe('connected');
+    await client.disconnect();
+  });
+
+  it('fails terminal input in flight at once when the host rejects the credentials, and Retry now connects again', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const connectionStates: string[] = [];
+    const client = new RemotePaneClient({
+      id: 'profile-credentials-rejected',
+      label: 'Remote host',
+      baseUrl: server.baseUrl,
+      token: 'secret-token',
+      transport: 'http+sse',
+    }, {
+      onConnectionStateChange(status) {
+        connectionStates.push(status);
+      },
+    });
+    await client.connect({ retryOnInitialFailure: false });
+    // The host is still working on the input when it starts refusing this client.
+    server.delayInvoke(1_500);
+    const input = client.invoke('terminal:input', ['panel-1', 'ls']).then(() => 'answered', (error: Error) => error);
+    await waitFor(() => server.getInvokeCount() === 1);
+    server.rejectCredentials();
+
+    await expect(client.invoke('ports:list', [])).rejects.toMatchObject({ code: 'ERR_REMOTE_AUTH' });
+    expect(connectionStates.at(-1)).toBe('error');
+    await expect(Promise.race([input, sleep(300).then(() => 'still waiting')])).resolves.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+
+    server.acceptCredentials();
+    await client.retryNow();
+    await waitFor(() => connectionStates.at(-1) === 'connected');
+    expect(server.getEventRequestCount()).toBe(2);
     await client.disconnect();
   });
 });
@@ -713,6 +848,10 @@ describe('RemotePaneClient writes through a drop', () => {
     const client = new RemotePaneClient(profileFor(server, 'unconfirmed'), { reconnectDurationMs: 600, reconnectMaxDelayMs: 50 });
     await client.connect();
     server.truncateInvoke();
+    // The clock moves 40 ms with each send the host gets, so a pause of this process uses up no budget.
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => start + server.getInvokes().length * 40);
+    onTestFinished(() => clock.mockRestore());
     const started = Date.now();
 
     await expect(client.invoke('sessions:create', [])).rejects.toMatchObject({
@@ -726,6 +865,20 @@ describe('RemotePaneClient writes through a drop', () => {
     expect(ids.length).toBeGreaterThan(3);
     expect(new Set(ids).size).toBe(1);
     expect(server.getEventRequestCount()).toBe(1);
+    await client.disconnect();
+  });
+
+  it('never resends a command, since a host that restarted would run it a second time', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    server.deduplicateRequestIds();
+    const client = new RemotePaneClient(profileFor(server, 'run-again'), { reconnectDurationMs: 600, reconnectMaxDelayMs: 50 });
+    await client.connect();
+    server.truncateInvoke();
+
+    await expect(client.invoke('runpane:panels:run-again', [{ panelId: 'panel-1', startedAt: null }])).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    await sleep(300);
+    expect(server.getInvokes()).toHaveLength(1);
     await client.disconnect();
   });
 
@@ -862,12 +1015,100 @@ describe('RemotePaneClientController', () => {
     for (const channel of ['sessions:get-pane-order', 'sessions:get-resumable', 'archive:get-progress', 'ssh-hosts:list', 'terminal:get-shell-settings', 'pane-chat:intro-offer', 'sessions:set-active-session']) {
       await expect(controller.invoke(channel, [], local)).resolves.toMatchObject({ channel });
     }
+    // The chat a switch lands on reads its messages without waiting for the restore (D-658).
+    await expect(controller.invoke('agent-messages:for-panel', [], local)).resolves.toMatchObject({ channel: 'agent-messages:for-panel' });
     // A write may name a tab of the machine the window just left, so it waits for the restore.
     await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).rejects.toMatchObject({ code: 'ERR_REMOTE_OFFLINE' });
 
     controller.acknowledgeRestore(10, restoreId);
     await waitFor(() => controller.getConnectionState().status === 'connected');
     await expect(controller.invoke('terminal:saveSnapshot', ['panel', 'screen'], local)).resolves.toMatchObject({ channel: 'terminal:saveSnapshot' });
+    await controller.switchToLocalMode();
+  });
+
+  it('marks a host restore that replaces an unfinished one for the same host as a repeat, so the window keeps what it holds (D-658)', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const config = createDefaultRemoteDaemonConfig();
+    const controller = createController();
+    const restores: Array<{ hostChanged: boolean; restoreId: number; machineId?: string; repeat?: boolean }> = [];
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') {
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, machineId: boundary.optional(boundary.string), repeat: boundary.optional(boundary.boolean) })));
+        }
+      } },
+    });
+    // The window switches from this computer to the host, and the switch is saved.
+    await controller.activateProfile({ id: 'repeat', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' });
+    controller.commitActivation();
+    await waitFor(() => restores.length === 1);
+    expect(restores[0]).toEqual({ hostChanged: true, restoreId: restores[0].restoreId, machineId: 'repeat' });
+
+    // The host says ready again before the window finished restoring it.
+    server.closeEventStream();
+    await waitFor(() => restores.length === 2, 3_000);
+    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId, machineId: 'repeat', repeat: true });
+
+    controller.acknowledgeRestore(10, restores[1].restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    // Restored, a reconnect to the same host is a plain resync.
+    server.closeEventStream();
+    await waitFor(() => restores.length === 3, 3_000);
+    expect(restores[2]).toEqual({ hostChanged: false, restoreId: restores[2].restoreId });
+    controller.acknowledgeRestore(10, restores[2].restoreId);
+
+    // Back on this computer, then on the host again: a switch, so the window clears again.
+    await controller.switchToLocalMode();
+    await controller.activateProfile({ id: 'repeat', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' });
+    controller.commitActivation();
+    await waitFor(() => restores.length === 4);
+    expect(restores[3]).toEqual({ hostChanged: true, restoreId: restores[3].restoreId, machineId: 'repeat' });
+    await controller.switchToLocalMode();
+  });
+
+  it('switches back onto the connection it left moments ago, with no new dial, and restores that host (D-658)', async () => {
+    const server = await createTestRemoteServer();
+    activeServers.push(server);
+    const controller = createController();
+    const restores: Array<{ hostChanged: boolean; restoreId: number; machineId?: string; repeat?: boolean }> = [];
+    controller.initialize({
+      configManager: createConfigManagerStub(createDefaultRemoteDaemonConfig()),
+      rendererIds: () => [10],
+      rendererEventSink: { send(channel, payload) {
+        if (channel === 'remote-daemon:resync-required') {
+          restores.push(decodeBoundary(payload, boundary.object({ hostChanged: boundary.boolean, restoreId: boundary.number, machineId: boundary.optional(boundary.string), repeat: boundary.optional(boundary.boolean) })));
+        }
+      } },
+    });
+    const host = { id: 'kept', label: 'host', baseUrl: server.baseUrl, token: 'test-token', transport: 'http+sse' as const };
+    await controller.activateProfile(host);
+    controller.commitActivation();
+    await waitFor(() => restores.length === 1);
+    controller.acknowledgeRestore(10, restores[0].restoreId);
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    const dials = server.getEventRequestCount();
+
+    await controller.switchToLocalMode({ park: true });
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'local' });
+    await controller.activateProfile(host);
+    // Staged until committed: the window still shows this computer.
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'local' });
+    controller.commitActivation();
+    await waitFor(() => restores.length === 2);
+    expect(restores[1]).toEqual({ hostChanged: true, restoreId: restores[1].restoreId, machineId: 'kept' });
+    expect(controller.getConnectionState()).toMatchObject({ mode: 'remote', status: 'connected', activeProfileId: 'kept' });
+    expect(server.getEventRequestCount()).toBe(dials);
+    controller.acknowledgeRestore(10, restores[1].restoreId);
+
+    // A switch away that is not the person's (a removed computer, a config sync) closes it.
+    await controller.switchToLocalMode();
+    await controller.activateProfile(host);
+    controller.commitActivation();
+    await waitFor(() => restores.length === 3);
+    expect(server.getEventRequestCount()).toBe(dials + 1);
     await controller.switchToLocalMode();
   });
 
@@ -931,6 +1172,8 @@ describe('RemotePaneClientController', () => {
     });
     expect(controller.shouldForwardLocalRendererEvent('session:created')).toBe(false);
     expect(controller.shouldForwardLocalRendererEvent('window:focus-changed')).toBe(true);
+    // Adding an SSH host always runs on this computer, so its progress is this window's to show.
+    expect(controller.shouldForwardLocalRendererEvent('ssh:route-progress')).toBe(true);
   });
 
   it('connects a codeless profile at its address on the current tailnet, relying on Tailscale identity alone', async () => {
@@ -1627,6 +1870,8 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
   let truncateInvokes = 0;
   let proxyMisses = 0;
   let invokeDelayMs = 0;
+  let rejectsCredentials = false;
+  let onlyToken: string | undefined;
   let invokeCount = 0;
   let deduplicates = false;
   const invokes: Array<{ channel: string; args: JsonValue[]; requestId?: string }> = [];
@@ -1642,6 +1887,17 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
       lastInvokeAuth = request.headers.authorization;
       invokeCount += 1;
       lastInvokeBody = await readRequestBody(request);
+      if (rejectsCredentials || (onlyToken !== undefined && request.headers.authorization !== `Bearer ${onlyToken}`)) {
+        response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ ok: false, error: { message: 'Unauthorized' } }));
+        return;
+      }
+      if (lastInvokeBody.includes('"runpane:sessions:move-peers"')) {
+        // A host before linked moves refuses the command, not the sign-in.
+        response.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ ok: false, error: { message: 'Not for this device.', code: 'ERR_WORKSPACE_ONLY_COMMAND' } }));
+        return;
+      }
       if (invokeDelayMs) await sleep(invokeDelayMs);
       if (response.destroyed) return;
       lastInvokeHost = request.headers.host;
@@ -1734,6 +1990,9 @@ async function createTestRemoteServer(host = '127.0.0.1', basePath = ''): Promis
     truncateInvoke(count = Infinity) { truncateInvokes = count; },
     proxyMissInvoke(count) { proxyMisses = count; },
     delayInvoke(ms: number) { invokeDelayMs = ms; },
+    rejectCredentials() { rejectsCredentials = true; },
+    acceptCredentials() { rejectsCredentials = false; },
+    acceptOnly(token) { onlyToken = token; },
     deduplicateRequestIds() { deduplicates = true; },
     getInvokes() { return invokes; },
     getApplied() { return applied; },
@@ -2266,6 +2525,49 @@ describe('a switch from a window on another machine keeps that machine until the
     controller.commitActivation();
     expect(controller.getActiveRemoteClient()?.profile.id).toBe('build-box');
     expect(controller.cancelActivation('build-box')).toBe(false);
+    await controller.switchToLocalMode();
+  });
+
+  it('a switch that a newer one replaced mid-dial does not take the newer switch\'s place when it commits', async () => {
+    const studioServer = await createTestRemoteServer();
+    const buildServer = await createTestRemoteServer();
+    activeServers.push(studioServer, buildServer);
+    const config = createDefaultRemoteDaemonConfig();
+    const studio = { id: 'studio-mac', label: 'Studio Mac', routes: [{ id: `public:${studioServer.baseUrl}`, kind: 'public' as const, source: 'link' as const, baseUrl: studioServer.baseUrl, token: 'test-token' }] };
+    const build = { id: 'build-box', label: 'Build Box', routes: [{ id: `public:${buildServer.baseUrl}`, kind: 'public' as const, source: 'link' as const, baseUrl: buildServer.baseUrl, token: 'test-token' }] };
+    const slow = { id: 'slow-box', label: 'Slow Box', routes: [{ id: 'ssh:http://127.0.0.1:1', kind: 'ssh' as const, source: 'ssh' as const, baseUrl: 'http://127.0.0.1:1', token: 'test-token', ssh: { host: 'slow-box', remotePort: 42137 } }] };
+    config.client = { ...config.client, mode: 'remote', activeProfileId: 'studio-mac', computers: [studio, build, slow] };
+    // The older switch's SSH tunnel takes until the test opens it.
+    let openTunnel: (baseUrl: string) => void = () => undefined;
+    let tunnelAsked = false;
+    const tunnel = new Promise<string>(resolve => { openTunnel = resolve; });
+    const controller = createController();
+    controller.initialize({
+      configManager: createConfigManagerStub(config),
+      rendererIds: () => [1],
+      rendererEventSink: { send(channel, payload) {
+        const restore = decodeOptionalBoundary(payload, boundary.object({ restoreId: boundary.number }));
+        if (channel === 'remote-daemon:resync-required' && restore) queueMicrotask(() => controller.acknowledgeRestore(1, restore.restoreId));
+      } },
+      prepareSshRoute: () => { tunnelAsked = true; return tunnel; },
+    });
+    await waitFor(() => controller.getConnectionState().status === 'connected');
+    controller.setRecentAnswers((profileId) => {
+      const route = (profileId === 'slow-box' ? slow : build).routes[0];
+      return { routeId: route.id, baseUrl: route.baseUrl };
+    });
+
+    const older = controller.activateProfile(primaryProfile(slow));
+    older.catch(() => undefined);
+    await waitFor(() => tunnelAsked);
+    await controller.activateProfile(primaryProfile(build));
+    // The older dial ends only now, after the newer one is ready and waits for its commit.
+    openTunnel('http://127.0.0.1:1');
+    await expect(older).rejects.toMatchObject({ code: 'ERR_REMOTE_SWITCH_CANCELLED' });
+
+    controller.commitActivation();
+    await waitFor(() => controller.getConnectionState().status === 'connected' && controller.getConnectionState().activeProfileId === 'build-box');
+    expect(controller.getActiveRemoteClient()?.profile.id).toBe('build-box');
     await controller.switchToLocalMode();
   });
 

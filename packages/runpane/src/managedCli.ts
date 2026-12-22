@@ -1,3 +1,4 @@
+import { hasPaneDirEnv } from './env';
 import fs from 'node:fs';
 import path from 'node:path';
 import { boundary, decodeBoundary } from './boundaryDecoder';
@@ -67,7 +68,7 @@ function readManagedCli(binDir: string): ManagedCli | null {
  */
 function findManagedCli(paneDir?: string): ManagedCli | null {
   const own = readManagedCli(path.join(resolvePaneDirectory(paneDir), 'bin'));
-  if (own || paneDir || process.env.PANE_DIR || process.env.FOOZOL_DIR) return own;
+  if (own || paneDir || hasPaneDirEnv()) return own;
   return pathDirectories().map(readManagedCli).find(cli => cli !== null) ?? null;
 }
 

@@ -2,8 +2,8 @@
 // usage: node render.mjs <status.json> <out.html>
 // Diagrams are drawn with rough.js at render time; the page itself has no script and fetches nothing.
 // rough.mjs and the Inter font are vendored beside this file, so it needs nothing but Node.
-// Pane's copy adds, and a refresh from Agent Farm keeps: the `.qid:empty` and narrow `.qq` CSS (Needs-you rows in the
-// 359 px Overview sidebar); every link through href(); numeric counts; an allow-listed item state; a script-src 'none' CSP. example-status.json uses Pane's role and plan names.
+// Pane's copy adds, and a refresh from Agent Farm keeps: the `.qid:empty`, narrow `.qq` and wrapping `.counts` CSS (rows in the
+// 240 to 720 px Overview sidebar); every link through href(); numeric counts; an allow-listed item state; a script-src 'none' CSP. example-status.json uses Pane's role and plan names.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -162,7 +162,7 @@ code{font:.9em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:v
 .eyebrow:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--run)}
 h1{font-size:clamp(19px,2.6vw,23px);font-weight:700;letter-spacing:-.025em;line-height:1.15;margin:4px 0 0}
 h2{font-size:10.5px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:22px 0 8px}
-.counts{display:flex;gap:6px}
+.counts{display:flex;flex-wrap:wrap;gap:6px}
 .ct{display:grid;grid-template-columns:auto auto;column-gap:7px;align-items:center;padding:4px 10px 4px 7px;border-radius:10px;background:var(--paper);border:1px solid var(--line)}
 .ct .ic{grid-row:span 2;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800}
 .ct b{font-size:15px;line-height:1;font-weight:700}
@@ -245,6 +245,7 @@ details{margin-top:14px;font-size:12px;color:var(--muted)}summary{cursor:pointer
 .sec>summary:hover h2{color:var(--ink)}
 .sec .n{font-weight:600;background:var(--wash);color:var(--muted);border-radius:999px;padding:0 6px;font-size:10px;letter-spacing:0}
 @media(max-width:640px){.qq{white-space:normal}.nbody,.dbody{padding-left:14px}.need[open] summary{flex-wrap:wrap}.need[open] .qq{order:1;flex-basis:100%;overflow:visible}.ask{grid-template-columns:1fr}.act{text-align:left}.state .snext{margin-left:0;flex-basis:100%}}
+@media(max-width:320px){.need summary{flex-wrap:wrap}.qq{order:1;flex-basis:100%}}
 </style></head><body><div class="wrap">
 <div class="top"><div><div class="eyebrow">${esc(d.session.eyebrow)}</div><h1>${esc(d.session.title)}</h1></div>
 <div class="counts">${counter('run', '', c.running, 'running')}${counter('q', '', c.queued, 'queued')}${counter('done', '✓', c.done, 'done')}</div></div>
