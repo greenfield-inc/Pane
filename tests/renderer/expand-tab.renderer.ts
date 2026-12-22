@@ -129,27 +129,6 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
     await expectSamePage(page, region);
   });
 
-  test('a page on the Autopilot stack expands over the main content and collapses in place, without remounting it', async ({ page }) => {
-    await page.goto('/renderer-tests/expand-tab.html?surface=autopilot');
-    const region = '[data-testid="expandable-region"]';
-    await expect(page.locator(`${region} webview`)).toHaveCount(1);
-    const before = await layout(page);
-    const placed = await rectOf(page, region);
-    await markPage(page, region);
-
-    await page.getByTestId('autopilot-entry').getByTestId('expand-tab').click();
-    await expect(page.locator(region)).toHaveAttribute('data-expanded', 'true');
-    expect(await rectOf(page, region)).toEqual(MAIN);
-    const covered = await page.evaluate(() => document.elementFromPoint(700, 500)?.closest('[data-testid="expandable-region"]') !== null);
-    expect(covered).toBe(true);
-
-    await page.keyboard.press(EXPAND_KEY);
-    await expect(page.locator(region)).toHaveAttribute('data-expanded', 'false');
-    expect(await rectOf(page, region)).toEqual(placed);
-    expect(await layout(page)).toEqual(before);
-    await expectSamePage(page, region);
-  });
-
   test('an expanded page whose tab is left (an agent or a key switches it) collapses, so the next page starts in place', async ({ page }) => {
     await page.goto('/renderer-tests/expand-tab.html?surface=approval');
     await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
@@ -217,13 +196,13 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
   });
 
   test('F-3: a text document keeps its scroll: what the bigger size moved goes back on collapse', async ({ page }) => {
-    await page.goto('/renderer-tests/expand-tab.html?surface=autopilot&doc=text');
-    const doc = page.getByTestId('autopilot-text-doc');
+    await page.goto('/renderer-tests/expand-tab.html?surface=approval&doc=text');
+    const doc = page.getByTestId('linked-text-doc');
     await expect(doc).toBeVisible();
     // Near the end, where a taller box can't stay.
     const before = await doc.evaluate((element) => { element.scrollTop = element.scrollHeight; return element.scrollTop; });
     expect(before).toBeGreaterThan(0);
-    await page.getByTestId('autopilot-entry').getByTestId('expand-tab').click();
+    await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
     await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'true');
     await page.waitForTimeout(100);
     expect(await doc.evaluate((element) => element.scrollTop)).toBeLessThan(before);
@@ -232,7 +211,7 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
     expect(await doc.evaluate((element) => element.scrollTop)).toBe(before);
 
     // Scrolled while expanded: it stays where the person left it.
-    await page.getByTestId('autopilot-entry').getByTestId('expand-tab').click();
+    await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
     await expect(page.getByTestId('expandable-region')).toHaveAttribute('data-expanded', 'true');
     await page.waitForTimeout(100);
     await doc.evaluate((element) => { element.scrollTop = 40; });
@@ -241,24 +220,24 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
     expect(await doc.evaluate((element) => element.scrollTop)).toBe(40);
   });
 
-  test('F-4: in an expanded Summary, the page\'s own frame still takes Esc and the Expand key', async ({ page }) => {
+  test('F-4: in an expanded Explainer, the page\'s own frame still takes Esc and the Expand key', async ({ page }) => {
     await page.goto('/renderer-tests/expand-tab.html?surface=approval');
     await page.evaluate(() => window.expandTabTest.showTab('summary'));
     const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
-    await expect(frame.getByText('Summary line 1:')).toBeVisible();
+    await expect(frame.getByText('Explainer line 1:')).toBeVisible();
     const region = page.getByTestId('expandable-region');
     // The Expand key from inside the frame expands it.
-    await frame.getByText('Summary line 3:').click();
+    await frame.getByText('Explainer line 3:').click();
     await page.keyboard.press(EXPAND_KEY);
     await expect(region).toHaveAttribute('data-expanded', 'true');
     // Esc from inside the frame collapses it.
-    await frame.getByText('Summary line 3:').click();
+    await frame.getByText('Explainer line 3:').click();
     await page.keyboard.press('Escape');
     await expect(region).toHaveAttribute('data-expanded', 'false');
     // Its scroll, read through the frame, is kept too (F-3).
     const scroller = page.locator('[data-testid="approval-summary-frame"]');
     const before = await scroller.evaluate((element) => {
-      // SAFETY: the locator is the Summary's <iframe>, whose srcdoc page is same-origin.
+      // SAFETY: the locator is the Explainer's <iframe>, whose srcdoc page is same-origin.
       const root = (element as HTMLIFrameElement).contentDocument!.scrollingElement!;
       root.scrollTop = root.scrollHeight;
       return root.scrollTop;
@@ -268,7 +247,7 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
     await page.waitForTimeout(100);
     await page.getByTestId('expanded-bar').getByTestId('expand-tab').click();
     await expect(region).toHaveAttribute('data-expanded', 'false');
-    // SAFETY: as above, the Summary's same-origin <iframe>.
+    // SAFETY: as above, the Explainer's same-origin <iframe>.
     expect(await scroller.evaluate((element) => (element as HTMLIFrameElement).contentDocument!.scrollingElement!.scrollTop)).toBe(before);
   });
 
@@ -455,19 +434,19 @@ test.describe('expand a tab to fill the main content (T-161)', () => {
     await expect.poll(() => inert(page, '[data-browser-page="b2"]')).toBe(false);
   });
 
-  test('G-4: Esc typed in a field of an expanded Summary stays with the field', async ({ page }) => {
+  test('G-4: Esc typed in a field of an expanded Explainer stays with the field', async ({ page }) => {
     await page.goto('/renderer-tests/expand-tab.html?surface=approval');
     await page.evaluate(() => window.expandTabTest.showTab('summary'));
     const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
     await page.getByTestId('approval-tabs').getByTestId('expand-tab').click();
     const region = page.getByTestId('expandable-region');
     await expect(region).toHaveAttribute('data-expanded', 'true');
-    await frame.getByLabel('Summary note').click();
+    await frame.getByLabel('Explainer note').click();
     await page.keyboard.press('Escape');
     await page.waitForTimeout(200);
     await expect(region).toHaveAttribute('data-expanded', 'true');
     // Outside the field, Esc collapses.
-    await frame.getByText('Summary line 3:').click();
+    await frame.getByText('Explainer line 3:').click();
     await page.keyboard.press('Escape');
     await expect(region).toHaveAttribute('data-expanded', 'false');
   });

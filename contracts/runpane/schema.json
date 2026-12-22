@@ -656,6 +656,13 @@
             }
           }
         },
+        "compact": {
+          "description": "The agent has a /compact that summarizes the conversation, which a Session's trigger can send first. message: it takes words after it that say what to keep; plain: it takes none. Absent when it has no /compact.",
+          "enum": [
+            "message",
+            "plain"
+          ]
+        },
         "tempDirs": {
           "description": "Folders that hold the CLI's per-session temp files, named after each session's working directory. {tmp} is /tmp on macOS and Linux and the OS temp folder on Windows; {uid} is the user id. Machine health attributes these folders to Panes and offers to clear those of finished work.",
           "type": "array",
@@ -971,6 +978,11 @@
           "type": "string",
           "minLength": 1
         },
+        "provider": {
+          "description": "The company whose service reads this agent's conversations. A Session's switch on another computer names it before handing the agent a transcript (T-220).",
+          "type": "string",
+          "minLength": 1
+        },
         "profileSwitchKeepsConversation": {
           "description": "A Session switched to another Agent Farm profile of this agent keeps its conversation: the agent finds it whatever the profile. Without it, Agent Farm keeps the agent's home per profile, so a switch starts a new conversation given the transcript (T-63).",
           "type": "boolean"
@@ -1104,6 +1116,7 @@
         "messages wait",
         "panels submit-composer",
         "panels wait",
+        "run",
         "panels resume",
         "panels pause",
         "panels last-message",
@@ -1140,14 +1153,6 @@
         "notify",
         "inbox",
         "inbox ack",
-        "autopilot",
-        "autopilot status",
-        "autopilot waiting",
-        "autopilot stack",
-        "autopilot stack push",
-        "autopilot answer",
-        "autopilot close",
-        "autopilot rewrite",
         "sessions",
         "sessions list",
         "sessions create",
@@ -1170,14 +1175,6 @@
         "machine",
         "machine health",
         "machine cleanup",
-        "loops",
-        "loops list",
-        "loops create",
-        "loops update",
-        "loops run",
-        "loops pause",
-        "loops resume",
-        "loops delete",
         "todos",
         "todos create",
         "todos update",
@@ -1195,7 +1192,21 @@
         "todos start",
         "todos stop",
         "todos snooze",
-        "todos wake"
+        "todos wake",
+        "sessions snooze",
+        "sessions wake",
+        "sessions send-later",
+        "sessions add-trigger",
+        "sessions remove-trigger",
+        "groups",
+        "groups list",
+        "groups show",
+        "groups create",
+        "groups edit",
+        "groups delete",
+        "groups move",
+        "groups add",
+        "groups remove"
       ],
       "properties": {
         "default": {
@@ -1468,6 +1479,9 @@
         "panels wait": {
           "$ref": "#/$defs/helpLines"
         },
+        "run": {
+          "$ref": "#/$defs/helpLines"
+        },
         "panels resume": {
           "$ref": "#/$defs/helpLines"
         },
@@ -1573,30 +1587,6 @@
         "inbox ack": {
           "$ref": "#/$defs/helpLines"
         },
-        "autopilot": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot status": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot waiting": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot stack push": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot answer": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot close": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "autopilot rewrite": {
-          "$ref": "#/$defs/helpLines"
-        },
         "sessions": {
           "$ref": "#/$defs/helpLines"
         },
@@ -1649,30 +1639,6 @@
           "$ref": "#/$defs/helpLines"
         },
         "machine cleanup": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops list": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops create": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops update": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops run": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops pause": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops resume": {
-          "$ref": "#/$defs/helpLines"
-        },
-        "loops delete": {
           "$ref": "#/$defs/helpLines"
         },
         "todos": {
@@ -1748,6 +1714,48 @@
           "$ref": "#/$defs/helpLines"
         },
         "pr list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions snooze": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions wake": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions send-later": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions add-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions remove-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups list": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups show": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups create": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups edit": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups delete": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups move": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups add": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "groups remove": {
           "$ref": "#/$defs/helpLines"
         }
       },

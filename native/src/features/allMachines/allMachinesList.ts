@@ -1,6 +1,6 @@
 import type { AgentDisplayStatus } from '@shared/types/agentStatus';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionRecord, SessionActivity } from '@shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '@shared/types/panels';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 
@@ -19,6 +19,8 @@ export interface MachineSnapshot {
   notify?: NotifySharedState;
   /** Orchestrator Sessions; missing on hosts without them. */
   sessions?: OrchestrationSessionRecord[];
+  /** Which Sessions have an agent at work; missing on hosts that don't say, and when the read failed. */
+  activity?: SessionActivity[];
   /**
    * The lists whose read failed this time (it timed out, say): each holds its last answer, or
    * nothing when there is none. Left out when every read answered.
@@ -36,7 +38,7 @@ export interface MachineFeed {
   /** Set while the machine can't be reached: its rows are from this time, and are drawn dimmed. */
   offlineSince?: number;
   /** The machine the phone is on answers list by list: which lists are still on their way. */
-  waiting?: { lists: boolean; approvals: boolean };
+  waiting?: { lists: boolean; approvals: boolean; sessions?: boolean };
   /** It answers, but its list couldn't be read. */
   error?: string;
 }

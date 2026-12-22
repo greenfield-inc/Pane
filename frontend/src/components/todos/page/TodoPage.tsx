@@ -40,6 +40,7 @@ import { pruneForPage, readClosedTabs, readSplitHidden, writeClosedTabs, writeSp
 import { recallTodoView, rememberTodoView, restoreActiveTab } from './todoPageView';
 import { SnoozeMenu } from '../SnoozeMenu';
 import { SnoozeBanner, SnoozeHeaderButton, canSnoozeTodo, snoozeTarget, usePageSnooze } from './TodoSnoozed';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 export interface TodoPageProps {
   number: number;
@@ -342,7 +343,7 @@ function TodoPageLoaded({ detail, areaPx, rootRef, onBack, onOpenTodo, embedded,
   const openPr = useCallback(() => {
     const tab = split.all.find((item) => item.kind === 'attachment' && item.attachment.kind === 'pr');
     if (tab) openItem(tab);
-    else if (detail.pr?.url) void window.electronAPI.openExternal(detail.pr.url);
+    else if (detail.pr?.url) void reportActionFailure('Could not open the pull request', window.electronAPI.openExternal(detail.pr.url));
   }, [split.all, openItem, detail.pr?.url]);
   const scrollToSubTodos = useCallback(() => {
     const section = document.getElementById(todoSubTodosAnchor(number));

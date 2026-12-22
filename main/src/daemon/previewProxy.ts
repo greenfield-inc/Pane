@@ -69,7 +69,7 @@ export function createPreviewFiles(deps: {
 
 export type PreviewRoute =
   | { kind: 'refused'; status: number; body: string; html?: boolean }
-  | { kind: 'redirect'; location: string; setCookie: string }
+  | { kind: 'redirect'; location: string; setCookie?: string }
   | { kind: 'port'; port: number; path: string; forwardedHost: string }
   | { kind: 'files'; path: string };
 type Route = PreviewRoute;
@@ -113,7 +113,9 @@ export async function servePreviews(route: (request: http.IncomingMessage) => Pr
   const server = http.createServer((request, response) => {
     const target = route(request);
     if (target.kind === 'redirect') {
-      response.writeHead(302, { location: target.location, 'set-cookie': target.setCookie, 'cache-control': 'no-store' }).end();
+      const headers: http.OutgoingHttpHeaders = { location: target.location, 'cache-control': 'no-store' };
+      if (target.setCookie) headers['set-cookie'] = target.setCookie;
+      response.writeHead(302, headers).end();
       request.resume();
       return;
     }
@@ -298,10 +300,10 @@ function framableHeaders(headers: http.IncomingHttpHeaders): http.OutgoingHttpHe
   return result;
 }
 
-/** The Q9 notice: shown in the phone tab's frame when "Who can connect" refuses the visitor. */
-function refusalPage(message: string): string {
-  const text = escapeHtml(message);
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Not available</title><style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;text-align:center}</style></head><body><p>${text}</p></body></html>`;
+/** A refused visitor's notice, self-contained in light and dark: "Who can connect" refused them, or a relay preview had no ticket or cookie. */
+export function refusalPage(message: string, title?: string): string {
+  const heading = title ? `<h1>${escapeHtml(title)}</h1>` : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escapeHtml(title ?? 'Not available')}</title><style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;text-align:center}h1{font-size:20px;margin:0 0 8px}p{margin:0;max-width:32em}</style></head><body>${heading}<p>${escapeHtml(message)}</p></body></html>`;
 }
 
 function escapeHtml(value: string): string {

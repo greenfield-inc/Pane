@@ -3,7 +3,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
-import { applyRoutesReport, decodeComputers, isOwnComputer, verifiedTailnetName, routesReachableHere, upsertComputer, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { applyRoutesReport, decodeComputers, isOwnComputer, linkMark, verifiedTailnetName, routesReachableHere, upsertComputer, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import type { RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
 
 // Saved by v2.4.225: the same Mac once through Tailscale and once through the relay, plus a code host.
 const tailnetMac = {
@@ -143,6 +144,41 @@ describe('which saved computers are yours (D-500)', () => {
   });
 });
 
+describe('This is my computer, turned off', () => {
+  const route = (id: string) => ({ id: `relay:https://${id}.runpane.net`, kind: 'relay' as const, source: 'link' as const, baseUrl: `https://${id}.runpane.net`, token: 'tok', relay: { computerId: id, fingerprint: `fp-${id}` } });
+  const report = (machineId: string) => ({ machineId, name: 'k', relay: { id: 'k', address: 'https://k.runpane.net', fingerprint: 'fp-k', local: [] } });
+  const off: RemoteComputer = { id: 'k', label: 'k', machineId: 'k-install', mineOverride: false, routes: [route('k')] };
+
+  it('stays off when the computer reports another install id', () => {
+    expect(applyRoutesReport([off], 'k', off.routes[0], report('new-install')).computers.map((computer) => computer.mineOverride)).toEqual([false]);
+  });
+
+  it('stays off when its entry is folded into another for the same computer, and drops that one\'s mark', () => {
+    const marked: RemoteComputer = { id: 'again', label: 'k', mineOverride: true, mineLink: { clientId: 'c', computerId: 'k' }, routes: [route('k')] };
+    const { computers } = applyRoutesReport([off, marked], 'again', marked.routes[0], report('k-install'));
+    expect(computers).toMatchObject([{ id: 'again', mineOverride: false }]);
+    expect(computers[0]).not.toHaveProperty('mineLink');
+  });
+
+  it('shows a link as unconfirmed until the mark covers it, and one no mark can cover as none', () => {
+    const client = (id: string, extra: Partial<RemoteDaemonClientRecord> = {}): RemoteDaemonClientRecord => ({ id, label: id, createdAt: '', tokenHash: '', kind: 'computer', computerId: 'k', ...extra });
+    const marked: RemoteComputer = { ...off, mineOverride: true, mineLink: { clientId: 'c', computerId: 'k' } };
+    expect(linkMark(marked, [client('c')])).toBe('marked');
+    expect(linkMark(marked, [client('c2')])).toBe('unconfirmed');
+    expect(linkMark({ ...off, mineOverride: undefined, mine: 'tailscale' }, [client('c')])).toBe('unconfirmed');
+    expect(linkMark(marked, [client('c2', { mintedBy: 'phone' }), client('c3', { access: 'read' }), client('c4', { computerId: 'other' })])).toBe('none');
+    // Only what Settings shows: the computer is still theirs for everything else that reads the mark.
+    expect(isOwnComputer(marked)).toBe(true);
+  });
+
+  it('reads the link a mark covers only beside a mark that is on', () => {
+    const saved = { id: 'k', label: 'k', mineLink: { clientId: 'c', computerId: 'k' }, routes: [{ ...route('k') }] };
+    expect(decodeComputers([{ ...saved, mineOverride: true }])[0].mineLink).toEqual(saved.mineLink);
+    expect(decodeComputers([{ ...saved, mineOverride: false }])[0]).not.toHaveProperty('mineLink');
+    expect(decodeComputers([saved])[0]).not.toHaveProperty('mineLink');
+  });
+});
+
 describe('merging computers', () => {
   const relayRoute = { id: 'relay:https://k7xq2m4n8p3r5t6v.runpane.net', kind: 'relay' as const, source: 'link' as const, baseUrl: 'https://k7xq2m4n8p3r5t6v.runpane.net', token: 'tok', relay: { computerId: 'k7xq2m4n8p3r5t6v', fingerprint: 'fp' } };
   const devbox: RemoteComputer = { id: 'relay-k7xq2m4n8p3r5t6v', label: 'devbox', machineId: 'devbox-install', routes: [relayRoute] };
@@ -165,6 +201,16 @@ describe('merging computers', () => {
     });
     expect(id).toBe(devbox.id);
     expect(computers[0].routes.map((route) => route.kind)).toEqual(['tailscale', 'relay']);
+  });
+
+  it('keeps the link of a computer whose other entry is off and not linked, and turns it off', () => {
+    const ended: RemoteComputer = { id: 'ended', label: 'devbox', machineId: 'new-install', mineOverride: false, routes: [{ ...relayRoute, token: '' }] };
+    const { computers } = applyRoutesReport([ended, { ...devbox, machineId: undefined }], devbox.id, relayRoute, {
+      machineId: 'new-install',
+      name: 'devbox',
+      relay: { id: 'k7xq2m4n8p3r5t6v', address: 'https://k7xq2m4n8p3r5t6v.runpane.net', fingerprint: 'fp', local: [] },
+    });
+    expect(computers).toMatchObject([{ id: devbox.id, mineOverride: false, routes: [{ kind: 'relay', token: 'tok' }] }]);
   });
 
   it('saves the routes a computer reports, all with the credential it was reached with', () => {

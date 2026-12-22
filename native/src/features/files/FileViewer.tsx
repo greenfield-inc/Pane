@@ -1,16 +1,14 @@
 import { LegendList } from '@legendapp/list/react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useState, type ReactNode } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { filePreviewKind } from '@shared/utils/filePreview';
 
 import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, showActionMenu, Skeleton, SkeletonSwap, Text } from '@/ui';
+import { ActionMenu, Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
 
 import { useLinkRenderer } from '../links/LinkMenu';
 import { shareText } from '../share/share';
@@ -18,6 +16,7 @@ import { StateScreen } from '../tabs/StateScreen';
 import { TabFooter } from '../tabs/TabFooter';
 import { fileViewer, formatSize, highlightLines, languageOf, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, parentOf, posixPath, type Token } from './files';
 import { useFileBinary, useFileText, useFolder } from './useFiles';
+import { ZoomableImage } from './ZoomableImage';
 
 export interface FileViewerProps {
   /** The Pane whose worktree holds the file. */
@@ -53,14 +52,14 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   const copyPath = () => void Clipboard.setStringAsync(path);
   // A file the phone read as text can leave it as text: to Notes, Mail, a chat.
   const contents = text.data?.kind === 'text' ? text.data.content : undefined;
-  const openMenu = () => showActionMenu({
+  const menu = {
     title: name,
     message: path,
     actions: [
-      { label: 'Copy path', icon: { ios: 'doc.on.doc', android: 'content_copy' }, onPress: copyPath },
+      { label: 'Copy path', icon: { ios: 'doc.on.doc', android: 'content_copy' } as const, onPress: copyPath },
       ...(contents ? [{ label: 'Share file', icon: { ios: 'square.and.arrow.up', android: 'share' } as const, onPress: () => shareText({ title: name, text: contents }) }] : []),
     ],
-  });
+  };
 
   const loading = lookingUp || (viewer === 'image' ? image.isPending : (viewer === 'code' || viewer === 'markdown') && text.isPending);
   // Preview and Source show while a Markdown file loads too, so the header stays put when it lands.
@@ -94,9 +93,11 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
       <Text variant="headline" numberOfLines={1} style={styles.title} accessibilityRole="header">{name}</Text>
       <View style={styles.trailing}>
         {views ?? (
-          <Pressable testID="file-menu" accessibilityRole="button" accessibilityLabel="More" hitSlop={6} onPress={openMenu} style={styles.more}>
-            <Icon ios="ellipsis" android="more_horiz" size={18} color={colors.textSecondary} />
-          </Pressable>
+          <ActionMenu menu={menu} testID="file-menu" label="More" hitSlop={6} style={styles.more}>
+            <View style={styles.more}>
+              <Icon ios="ellipsis" android="more_horiz" size={18} color={colors.textSecondary} />
+            </View>
+          </ActionMenu>
         )}
       </View>
     </View>
@@ -142,7 +143,7 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   } else if (viewer === 'image') {
     body = image.data
       ? (
-        <ZoomableImage uri={`data:${imageType(path)};base64,${image.data}`} label={name} />
+        <ZoomableImage testID="file-image" uri={`data:${imageType(path)};base64,${image.data}`} label={name} />
       )
       : <ErrorState title={`Couldn’t open ${name}`} error={image.error} onRetry={() => void image.refetch()} />;
     footer = size !== undefined ? `Image · ${formatSize(size)}` : 'Image';
@@ -199,56 +200,6 @@ function FileSkeleton({ viewer }: { viewer: ReturnType<typeof fileViewer> }) {
   );
 }
 
-const MAX_ZOOM = 6;
-
-/** An image to pinch: two fingers zoom and move it, and a double tap fits it again. */
-function ZoomableImage({ uri, label }: { uri: string; label: string }) {
-  const { colors } = useTheme();
-  const scale = useSharedValue(1);
-  const startScale = useSharedValue(1);
-  const x = useSharedValue(0);
-  const y = useSharedValue(0);
-  const startX = useSharedValue(0);
-  const startY = useSharedValue(0);
-  const pinch = Gesture.Pinch()
-    .onStart(() => { startScale.value = scale.value; })
-    .onUpdate(event => { scale.value = Math.min(MAX_ZOOM, Math.max(1, startScale.value * event.scale)); })
-    .onEnd(() => {
-      if (scale.value > 1) return;
-      x.value = withTiming(0);
-      y.value = withTiming(0);
-    });
-  // Two fingers, so a one-finger swipe still moves between tabs.
-  const pan = Gesture.Pan()
-    .minPointers(2)
-    .onStart(() => {
-      startX.value = x.value;
-      startY.value = y.value;
-    })
-    .onUpdate(event => {
-      if (scale.value <= 1) return;
-      x.value = startX.value + event.translationX;
-      y.value = startY.value + event.translationY;
-    });
-  const fit = Gesture.Tap()
-    .numberOfTaps(2)
-    .onEnd(() => {
-      scale.value = withTiming(1);
-      x.value = withTiming(0);
-      y.value = withTiming(0);
-    });
-  const zoomed = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }] }));
-  return (
-    <GestureDetector gesture={Gesture.Race(fit, Gesture.Simultaneous(pinch, pan))}>
-      <View testID="file-image" collapsable={false} style={[styles.imageContent, { backgroundColor: colors.surfaceRaised }]}>
-        <Animated.View style={[styles.imageFrame, zoomed]}>
-          <Image source={{ uri }} resizeMode="contain" style={styles.image} accessibilityLabel={label} />
-        </Animated.View>
-      </View>
-    </GestureDetector>
-  );
-}
-
 function CodeView({ content, language }: { content: string; language: Parameters<typeof highlightLines>[1] }) {
   const theme = useTheme();
   const lines = highlightLines(content, language);
@@ -275,10 +226,12 @@ function CodeView({ content, language }: { content: string; language: Parameters
   );
 }
 
-function MarkdownView({ content }: { content: string }) {
+/** A Markdown file, rendered. `linked`: one an agent linked, which loads nothing from the network and opens only web links. */
+export function MarkdownView({ content, linked = false }: { content: string; linked?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
-  const renderer = useLinkRenderer();
+  // Not selectable in part: on iOS each selectable block watches every tap, too many for a long file (D-2).
+  const renderer = useLinkRenderer(undefined, { linked, selectable: false });
   const rendered = useMarkdown(content, { colorScheme: theme.scheme, renderer, styles: {
     text: { color: colors.text, fontSize: 16 * theme.uiScale, lineHeight: 26 * theme.uiScale },
     link: { color: colors.accentText },
@@ -324,7 +277,4 @@ const styles = StyleSheet.create({
   codeNumber: { width: 21, alignItems: 'flex-end' },
   markdownBones: { gap: 12 },
   markdownLine: { height: 26, justifyContent: 'center' },
-  imageContent: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  imageFrame: { width: '100%', alignItems: 'center' },
-  image: { width: '100%', aspectRatio: 1 },
 });

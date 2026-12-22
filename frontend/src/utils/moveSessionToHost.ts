@@ -1,6 +1,7 @@
 import type { PaneChatAgent } from '../../../shared/types/paneChat';
 import type { RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import { computerTailnetName, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import { computerTailnetName, isLinkedComputer, isWatchedComputer, machineNameKey, type RemoteComputer } from '../../../shared/types/remoteComputers';
+import type { LinkedMoveComputer } from '../../../shared/types/sessionMove';
 import { LOCAL_MACHINE_ID, type MachineState } from '../../../shared/types/machineConnections';
 import type { TailnetMachine, TailnetMachineList } from '../../../shared/types/workspaceAccess';
 
@@ -8,27 +9,28 @@ import type { TailnetMachine, TailnetMachineList } from '../../../shared/types/w
  * Moving a Session to another host is the existing `runpane handoff`, run by the Session's own
  * agent from its folder: Pane only asks the agent, and the agent writes the note.
  */
-export function moveToHostPrompt(agent: PaneChatAgent, machine: string): string {
-  return `Hand this Session off to ${agent} on ${machine}. Use the handoff skill: write the note from `
+export function moveToHostPrompt(agent: PaneChatAgent, to: Pick<MoveTarget, 'name' | 'computerId'>): string {
+  // A linked computer goes by its id: its name can match another machine.
+  const destination = to.computerId ? `${agent} --machine "${to.computerId}"` : `"${agent} on ${to.name}"`;
+  return `Hand this Session off to ${agent} on ${to.name}. Use the handoff skill: write the note from `
     + '`runpane handoff --template`, check it with `--dry-run`, then run '
-    + `\`runpane handoff "${agent} on ${machine}" --note-file <note>\` from this Session's folder. `
+    + `\`runpane handoff ${destination} --note-file <note>\` from this Session's folder. `
     + 'Don\'t push anything. Tell me the Session it created.';
 }
 
-/** Where the Sessions on screen live: this computer, a Tailscale machine, or a host Pane cannot place. */
+/** Where the Sessions on screen live: this computer, a Tailscale machine, a computer linked with full access, or one that can't move them for this computer. */
 export type SessionHost =
   | { kind: 'local' }
   | { kind: 'tailnet'; machine: string }
+  | { kind: 'linked' }
   | { kind: 'paired'; reason: string };
 
 function hostOfComputer(computer: RemoteComputer): SessionHost {
   const tailnet = computerTailnetName(computer);
   if (tailnet) return { kind: 'tailnet', machine: tailnet.machine };
-  return {
-    kind: 'paired',
-    reason: `${computer.label} has no Tailscale route, so Pane can't tell which machine it is on your tailnet. `
-      + 'Moving a Session works between your machines on Tailscale: switch to it from the sidebar machine menu or Settings → Remote Access → Computers.',
-  };
+  if (isLinkedComputer(computer)) return { kind: 'linked' };
+  if (isWatchedComputer(computer)) return { kind: 'paired', reason: `You can only watch ${computer.label}.` };
+  return { kind: 'paired', reason: `Link ${computer.label} first, in Settings › Remote Access.` };
 }
 
 /** The host the window shows. */
@@ -46,7 +48,7 @@ export function sessionHostForMachine(config: Pick<RemoteDaemonConfig, 'client'>
   if (computer) return hostOfComputer(computer);
   return {
     kind: 'paired',
-    reason: 'Pane no longer has this machine saved, so it can\'t ask its Session to move. Add it again in Settings → Remote Access, then try again.',
+    reason: 'This computer is no longer saved.',
   };
 }
 
@@ -57,20 +59,26 @@ export function sessionHostForMachine(config: Pick<RemoteDaemonConfig, 'client'>
 export function moveBlockedReason(host: SessionHost, machine?: { name: string; status: MachineState['status'] | undefined }): string | null {
   if (host.kind === 'paired') return host.reason;
   if (machine && machine.status !== 'online') {
-    return `${machine.name} is ${machine.status === 'connecting' ? 'still connecting' : 'offline'}, so its Session's agent can't be asked to hand off. `
-      + `Use Retry on ${machine.name}, then try again once it is back.`;
+    return `${machine.name} is ${machine.status === 'connecting' ? 'still connecting' : 'offline'}.`;
   }
   return null;
 }
 
 export interface MoveTarget {
   name: string;
+  /** A linked computer's id on the Session's host, which reaches it over its saved routes. */
+  computerId?: string;
   os?: TailnetMachine['os'];
   /** The owner's Tailscale login, set only for a teammate's machine. */
   owner?: string;
   available: boolean;
   /** Why the Session can't move there; set only when unavailable. */
   reason?: string;
+}
+
+/** What tells two targets apart: a linked computer can share its name with another machine. */
+export function moveTargetKey(target: Pick<MoveTarget, 'name' | 'computerId'>): string {
+  return target.computerId ?? target.name;
 }
 
 export type MoveTargetList =
@@ -117,5 +125,23 @@ export function moveTargets({ machines, sessionHost, thisComputer }: {
       return target;
     });
   if (host && thisComputer) targets.unshift(thisComputer);
+  return { ok: true, targets, noneReachable: !targets.some(target => target.available) };
+}
+
+/**
+ * The list with the computers linked with the Session's host. One that is also on Tailscale keeps
+ * its Tailscale entry while that can take the Session; otherwise its saved routes replace it.
+ */
+export function withLinkedComputers(list: MoveTargetList, computers: readonly LinkedMoveComputer[]): MoveTargetList {
+  if (computers.length === 0) return list;
+  const targets = list.ok ? [...list.targets] : [];
+  for (const computer of computers) {
+    const target: MoveTarget = { name: computer.name, computerId: computer.id, available: !computer.readOnly };
+    if (computer.readOnly) target.reason = 'You can only watch it';
+    const names = [computer.name, computer.tailnetMachine].flatMap(name => (name ? [machineNameKey(name)] : []));
+    const same = targets.findIndex(candidate => !candidate.owner && !candidate.computerId && names.includes(machineNameKey(candidate.name)));
+    if (same < 0) targets.push(target);
+    else if (!targets[same].available && target.available) targets[same] = target;
+  }
   return { ok: true, targets, noneReachable: !targets.some(target => target.available) };
 }

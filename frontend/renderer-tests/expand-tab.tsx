@@ -6,9 +6,6 @@ import { createDefaultRemoteDaemonConfig } from '../../shared/types/remoteDaemon
 import type { ToolPanel } from '../../shared/types/panels';
 import { ThemeProvider } from '../src/contexts/ThemeProvider';
 import { ApprovalColumn } from '../src/components/approvals/ApprovalColumn';
-import { AutopilotStack } from '../src/components/autopilot/AutopilotStack';
-import { useAutopilotStore } from '../src/stores/autopilotStore';
-import type { AutopilotSnapshot } from '../../shared/types/autopilot';
 import type { TodoAttachment, TodoDetail, TodoRecord } from '../../shared/types/todos';
 import { TodoSplit } from '../src/components/todos/page/TodoSplit';
 import type { TodoSplitItem } from '../src/components/todos/page/splitTabs';
@@ -21,7 +18,7 @@ import { useNotifyStore } from '../src/stores/notifyStore';
 import { useApprovalColumnStore } from '../src/stores/approvalColumnStore';
 import { useNavigationStore } from '../src/stores/navigationStore';
 import { useExpandedTabStore } from '../src/stores/expandedTabStore';
-import type { AppConfig } from '../src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
 // Expand a tab to fill the main content (T-161): a browser tab in a split, drawn by the real BrowserLayer
@@ -36,12 +33,16 @@ const namespace = (name: string) => new Proxy(method(name), { get: (_target, key
 const api = {
   // No snapshot: the theme follows the system (the test's colour scheme).
   appearanceSnapshot: undefined,
+  // No walled-off pages (D-680): plain Chromium has no <webview>, so the Explainer shows in its
+  // same-origin frame, as in the web app. The desktop's walled-off page gets Esc and the Expand key
+  // the way every webview page does (useGuestEscape, main's key forwarding).
+  approvalPages: undefined,
   // The toolbar's Ports count: nothing listening.
   invoke: (channel: string) => (channel === 'ports:list' ? Promise.resolve({ host: 'this machine', ports: [] }) : empty()),
-  // An approval's Summary: a long page Pane writes, in its sandboxed frame.
-  machines: { read: () => Promise.resolve({ data: { kind: 'template', html: `<!doctype html><html><body style="margin:0;padding:16px;font:14px system-ui"><label>Note <input aria-label="Summary note"></label>${Array.from({ length: 120 }, (_, line) => `<p>Summary line ${line + 1}: what is being decided and why.</p>`).join('')}</body></html>` } }) },
-  // A document on the Autopilot stack (&doc=text): its text, which plain Chromium shows (it has no <webview>).
-  autopilot: { readDoc: (file: string) => Promise.resolve({ kind: 'text', path: file, text: Array.from({ length: 60 }, (_, line) => `Round 13 notes, line ${line + 1}: the to-dos and Forms direction.`).join('\n') }) },
+  // An approval's Explainer: a long page Pane writes, in its sandboxed frame.
+  machines: { read: () => Promise.resolve({ data: { kind: 'template', html: `<!doctype html><html><body style="margin:0;padding:16px;font:14px system-ui"><label>Note <input aria-label="Explainer note"></label>${Array.from({ length: 120 }, (_, line) => `<p>Explainer line ${line + 1}: what is being decided and why.</p>`).join('')}</body></html>` } }) },
+  // An approval's file link (&doc=text): its text, which plain Chromium shows (it has no <webview>).
+  documents: { readDoc: (file: string) => Promise.resolve({ kind: 'text', path: file, text: Array.from({ length: 60 }, (_, line) => `Round 13 notes, line ${line + 1}: the to-dos and Forms direction.`).join('\n') }) },
 };
 // SAFETY: `key in target` checked it is one of the fixture's own fields.
 Object.defineProperty(window, 'electronAPI', { configurable: true, value: new Proxy(api, { get: (target, key) => (key in target ? target[key as keyof typeof target] : namespace(String(key))) }) });
@@ -64,7 +65,7 @@ const browserPanel: ToolPanel = {
 const item: NotifyItem = {
   id: 'q19', ui: 'options', title: 'Q-19: To-dos round 13, the prototypes',
   choices: [{ label: 'Ship it', recommended: true }, { label: 'Wait' }],
-  links: [{ label: 'Web prototype', url: PAGE_URL }],
+  links: [new URLSearchParams(location.search).get('doc') === 'text' ? { label: 'round-13-notes.md', path: '/tmp/round-13-notes.md' } : { label: 'Web prototype', url: PAGE_URL }],
   source: { name: 'todos-feature', agent: 'Claude' }, state: 'waiting', createdAt: Date.now() - 60_000,
 };
 const snapshot: NotifySnapshot = {
@@ -72,15 +73,7 @@ const snapshot: NotifySnapshot = {
   shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [], cardsOn: { kind: 'any' }, thisMachine: null,
 };
 useNotifyStore.setState({ snapshot });
-// The Autopilot stack (?surface=autopilot): one entry whose page is the mock-up.
-// SAFETY: a fixture snapshot with the fields the stack reads (its state and stack).
-useAutopilotStore.setState({ snapshot: {
-  state: 'running',
-  stack: { shownId: 'e1', entries: [{ id: 'e1', ref: { kind: 'url', url: PAGE_URL }, title: 'Web prototype for round 13', addedAt: Date.now() - 60_000, tabs: [
-    new URLSearchParams(location.search).get('doc') === 'text' ? { kind: 'file', label: 'round-13-notes.md', path: '/tmp/round-13-notes.md' } : { kind: 'url', label: 'Web prototype', url: PAGE_URL },
-  ] }] },
-} as AutopilotSnapshot });
-useApprovalColumnStore.setState((state) => ({ open: { ...state.open, approvals: { itemId: item.id, tab: 'link:0:Web prototype' } } }));
+useApprovalColumnStore.setState((state) => ({ open: { ...state.open, approvals: { itemId: item.id, tab: `link:0:${item.links?.[0]?.label ?? ''}` } } }));
 
 // The browser tab's slot: shown, switched away (another tab in its split), or closed.
 type SlotState = 'active' | 'inactive' | 'closed';
@@ -210,11 +203,9 @@ createRoot(document.getElementById('root')!).render(
         <div className="relative flex min-w-0 flex-1" data-testid="split-right">
           {surface === 'approval'
             ? <ApprovalColumn surface="approvals" itemId={item.id} order={[item.id]} onSelect={() => undefined} groupLabel="To-dos approvals" items={[item]} />
-            : surface === 'autopilot'
-              ? <div className="flex min-w-0 flex-1 flex-col"><AutopilotStack /></div>
-              : surface === 'todo'
-                ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
-                : <Slot />}
+            : surface === 'todo'
+              ? <TodoSplit detail={todoDetail} split={{ all: [todoItem], extras: [], closed: [], items: [todoItem], active: 0, hidden: false, reveal: null, todoShown: false }} dispatch={() => undefined} approval={null} onOpenApproval={() => undefined} onCloseApproval={() => undefined} onAttached={() => undefined} idBase="fixture" />
+              : <Slot />}
         </div>
         <LateBrowserSplit />
         <RightSidebar />

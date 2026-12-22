@@ -760,17 +760,11 @@ test('with Profiles off, there is no Profiles row or page, and nothing reads pro
   await expect(page.getByTestId('profiles-nav')).toHaveCount(0);
   await expect(page.getByTestId('profiles-sidebar')).toHaveCount(0);
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
   await expect(page.getByTestId('compact-profiles')).toHaveCount(0);
   // SAFETY: installElectronApiMock adds this control before the app loads.
   const calls = await page.evaluate(() => (window as typeof window & { __paneTestElectronMock: { getProfilesCalls: () => string[] } }).__paneTestElectronMock.getProfilesCalls());
   expect(calls).toEqual([]);
-});
-
-test('the Profiles row opens Profiles and, clicked again, returns to where you were', async ({ page }) => {
-  await openProfilesTab(page);
-  await expect(page.getByTestId('profiles-nav')).toHaveAttribute('aria-pressed', 'true');
-  await page.getByTestId('profiles-nav').click();
-  await expect(page.getByTestId('profiles-view')).toHaveCount(0);
 });
 
 for (const theme of ['light', 'dark']) {
@@ -908,31 +902,6 @@ test('with no Pane to open in, the tab action says so and starts nothing (T-83 P
   expect((await panelCreates(page)).length).toBe(before);
   await expect(page.getByTestId('profiles-view')).toBeVisible();
 });
-
-// PANE_PROFILES_SHOTS=<dir> saves the tab action, the opened tab and the no-Pane notice, light and dark (T-83 P4).
-for (const theme of ['light', 'dark']) {
-  test(`tab action screenshots, ${theme}`, async ({ page }) => {
-    test.skip(!shotsDir, 'set PANE_PROFILES_SHOTS to save screenshots');
-    await openProfilesFromPane(page, theme);
-    const tree = page.getByRole('tree', { name: 'greenfield/orchestrator files' });
-    await tree.getByTestId('profiles-tree-orchestrator/sub:planner').click();
-    await tree.getByTestId('profiles-tree-orchestrator/sub:qa-and-fix').hover();
-    await shot(page, `tab-action-tree-${theme}`);
-    await page.getByTestId('profiles-cover-open-tab').click();
-    await expect(page.getByRole('tab', { name: /Planner/ })).toHaveAttribute('aria-selected', 'true');
-    await shot(page, `tab-opened-${theme}`);
-  });
-
-  test(`tab action no-Pane notice screenshot, ${theme}`, async ({ page }) => {
-    test.skip(!shotsDir, 'set PANE_PROFILES_SHOTS to save screenshots');
-    await openProfilesTab(page, { theme });
-    await page.getByTestId('profile-row-greenfield-orchestrator').click();
-    await page.getByTestId('profiles-tree-orchestrator/sub:planner').click();
-    await page.getByTestId('profiles-tree-tab-orchestrator/sub:planner').click();
-    await expect(page.getByTestId('profiles-notice')).toBeVisible();
-    await shot(page, `tab-no-pane-${theme}`);
-  });
-}
 
 test('the open file\'s folder closes and opens again, and the file stays selected (build 8 feedback 4)', async ({ page }) => {
   await openProfilesTab(page);

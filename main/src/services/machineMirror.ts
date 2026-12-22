@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { promises } from 'fs';
 import path from 'path';
 import type { PaneCommandValue } from '../daemon/commandRegistry';
@@ -554,9 +555,14 @@ function recentKey(machineId: string, sessionId: string): string {
 
 /** A temporary file readable only by this user, then renamed over the file, so a reader sees the old copy or the new one. */
 async function writeAtomically(file: string, contents: string): Promise<void> {
-  const temporary = `${file}.${process.pid}.tmp`;
-  await promises.writeFile(temporary, contents, { mode: 0o600 });
-  await promises.rename(temporary, file);
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await promises.writeFile(temporary, contents, { mode: 0o600 });
+    await promises.rename(temporary, file);
+  } catch (error) {
+    await promises.rm(temporary, { force: true });
+    throw error;
+  }
 }
 
 function emptyMirror(machineId: string): Mirror {

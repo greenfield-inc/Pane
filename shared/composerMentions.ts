@@ -307,7 +307,7 @@ export function matchedParts(text: string, query: string): Array<{ text: string;
   return parts;
 }
 
-/** The empty message box's text. Unchanged for Autopilot and a host too old for @. */
+/** The empty message box's text. Unchanged for a host too old for @. */
 export function composerPlaceholder(mentions: ChatTabMentions | undefined, options: { session?: boolean; phone?: boolean } = {}): string {
   const plain = options.session ? 'Ask the Session anything' : 'Ask anything';
   if (!mentions?.files) return plain;

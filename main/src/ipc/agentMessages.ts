@@ -39,6 +39,20 @@ function callerPanel(requested: string | undefined): string | undefined {
 }
 
 /**
+ * What to do with a reply Pane couldn't type. Where Pane can't see what runs in the receiver's
+ * terminal (Windows, WSL, the PTY host) the tab is still there: the reply is recorded for it to
+ * read, and the sender can type it there itself. A tab that is gone has no one left to tell.
+ */
+function undeliveredNext(reply: RunpaneReplyResult['reply']): string {
+  const { receiver } = reply;
+  const why = reply.undeliveredReason ?? 'its tab is gone';
+  if (reply.undeliveredReason !== 'its tab takes no typed messages here' || !receiver.panelId) {
+    return `It can't reach ${receiver.name}: ${why}. Pass it on another way, such as runpane notify.`;
+  }
+  return `Pane didn't type it into ${receiver.name}'s tab: ${why} (Pane can't check what runs in that terminal). The reply is recorded, and ${receiver.name} reads it with runpane messages show ${reply.replyTo ?? reply.ref}. To put it in front of them now, type it yourself: runpane panels submit --panel ${receiver.panelId} --text "<your reply>" --yes.`;
+}
+
+/**
  * `runpane reply`, `runpane messages list|show|wait` (agents), and the app's read of a tab's
  * messages (T-104; T-105 draws them). docs/AGENT_MESSAGES.md has the shapes.
  */
@@ -50,7 +64,7 @@ export function registerAgentMessageHandlers(ipcMain: IpcMainHandleLike, service
     const result = await service().reply({ to: requireRef(request.message), body: request.text, callerPanelId: callerPanel(request.callerPanelId) });
     const next = result.delivery === 'queued'
       ? `Pane types it into ${result.reply.receiver.name}'s tab at its next prompt. Check with runpane messages show ${result.reply.replyTo ?? result.reply.ref}.`
-      : result.delivery === 'undelivered' ? `It can't reach ${result.reply.receiver.name}: ${result.reply.undeliveredReason ?? 'its tab is gone'}. Pass it on another way, such as runpane notify.` : undefined;
+      : result.delivery === 'undelivered' ? undeliveredNext(result.reply) : undefined;
     return next ? { ok: true, ...result, next } : { ok: true, ...result };
   });
 

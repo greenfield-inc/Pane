@@ -1,3 +1,5 @@
+import { sendShows, type ChatTabViewerState } from '@shared/chatTabViewer';
+import type { AgentChatMessage } from '@shared/types/agentChat';
 import type { ChatTabQueuedPrompt, ChatTabSend } from '@shared/types/chatTab';
 
 /** The same limits desktop's composer puts on an attached image. */
@@ -36,4 +38,40 @@ export function queuedLabel(item: Pick<ChatTabQueuedPrompt, 'text' | 'images' | 
   const count = item.imageCount ?? item.images?.length ?? 0;
   if (count === 1) return '1 image';
   return count > 1 ? `${count} images` : 'Image';
+}
+
+/** The queue without what the conversation already shows: a message is in both for a moment as the host sends it. */
+export function stillQueued(queue: readonly ChatTabQueuedPrompt[], messages: readonly Pick<AgentChatMessage, 'id'>[]): ChatTabQueuedPrompt[] {
+  return queue.filter(item => !messages.some(message => message.id === `user:${item.operationId}`));
+}
+
+/**
+ * The message to show as sending: the one this screen just sent (`leaving`), or one still being
+ * confirmed as the screen opens. None once the chat holds it, or once it was `returned` to the box.
+ * An idle chat passes a message through its queue on the way in, so there only the conversation counts.
+ */
+export function messageOnItsWay(
+  { view, transcript, pendingDelivery, confirmingDelivery }: Pick<ChatTabViewerState, 'view' | 'transcript' | 'pendingDelivery' | 'confirmingDelivery'>,
+  { leaving, returned, working }: { leaving?: ChatTabSend; returned?: ChatTabSend; working: boolean },
+): ChatTabSend | undefined {
+  const request = leaving ?? (confirmingDelivery ? pendingDelivery : undefined);
+  if (!request || request === returned) return undefined;
+  return sendShows({ view: working ? view : undefined, transcript }, request.operationId) ? undefined : request;
+}
+
+/** A message on its way to a working agent, as the queue entry it becomes. */
+export function sendingPrompt({ operationId, text, images }: ChatTabSend): ChatTabQueuedPrompt {
+  return { operationId, text, queuedAt: '', ...(images ? { imageCount: images.length } : null) };
+}
+
+/** How long after a send iOS may still put its correction in the emptied box. */
+const CORRECTION_MS = 500;
+
+/**
+ * Whether `text`, the first change to a box a send just emptied, is iOS applying the correction it was
+ * offering for the last word, not typing: a whole word at once, or that word again.
+ */
+export function isLateCorrection(text: string, { sent, sinceMs }: { sent: string; sinceMs: number }): boolean {
+  const word = text.trim();
+  return sinceMs < CORRECTION_MS && word !== '' && (word.length > 1 || sent.split(/\s/).at(-1)?.toLowerCase() === word.toLowerCase());
 }

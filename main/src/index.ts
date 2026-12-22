@@ -1,13 +1,15 @@
 // Answer --version before any import below logs or touches the database.
+import { getViteDevPort, isOsIntegrationDisabled, launchesWithoutFocus } from './utils/env';
 import './versionQuery';
 // Run a script given as the first argument as Node, before the app can open a window.
 import './scriptLaunch';
 // Before anything reads a worktree: stop Electron locking .asar files that are not Pane's own.
 import './asarGuard';
-// Load ReadableStream polyfill before any other imports
-import './polyfills/readablestream';
 import { getChatTabManager } from './services/chatTabs';
-import { syntheticInputInFlight } from './services/browser/pageDriver';
+import { driverSendingKey, pageMayHaveTakenFocus, personLeftPage, syntheticInputInFlight } from './services/browser/pageDriver';
+import { HOLD_MS, KeyHold, replayEvents, type FocusSettled, type HeldKey } from './services/browser/keyHold';
+import { pageZoomer } from './services/browser/pageZoom';
+import type { ZoomStep } from '../../shared/utils/zoomSteps';
 import { disposeDevices, setDeviceMachines } from './ipc/devices';
 import { acknowledgeUpdateQuiescence } from './services/updateShutdown';
 
@@ -15,6 +17,7 @@ import { registerStartupNotice } from './ipc/startup-notice';
 
 import { hasHeadlessDaemonLaunchArg, hasRemoteSetupLaunchArg } from './utils/runtimeMode';
 import { getAppDirectory } from './utils/appDirectory';
+import { keepTestLaunchInactive, raiseWindow, showAtLaunch } from './utils/windowActivation';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { boundary, decodeBoundary } from '../../shared/validation/boundaryDecoder';
@@ -27,11 +30,19 @@ const launchRemoteSetup = hasRemoteSetupLaunchArg();
 // Fix GTK 2/3 and GTK 4 conflict on Linux (Electron 36 issue)
 // This MUST be done before importing electron
 import { app, powerMonitor, protocol } from 'electron';
+// Imported here, before its use below: the compiled requires run in this order.
+import { APPROVAL_PAGE_SCHEME } from '../../shared/types/approvalPage';
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'pane-media',
   privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true },
+}, {
+  // Approval pages (D-680): standard, so each page's host is an origin of its own.
+  scheme: APPROVAL_PAGE_SCHEME,
+  privileges: { standard: true, secure: true },
 }]);
+
+keepTestLaunchInactive();
 
 if (process.platform === 'darwin') {
   // Work around unrecoverable Skia Graphite rendering glitches on macOS.
@@ -81,7 +92,7 @@ if (process.platform === 'win32') {
 }
 
 // Now import the rest of electron
-import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, WebContents, webContents, WebContentsView, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
+import { autoUpdater as nativeAutoUpdater, BrowserWindow, ipcMain, screen, dialog, session, Notification, WebContents, webContents, type BrowserWindowConstructorOptions, type IpcMainEvent } from 'electron';
 import * as path from 'path';
 import * as os from 'os';
 import type { SessionManager } from './services/sessionManager';
@@ -90,6 +101,7 @@ import {
   activePaneChords,
   appZoomForInput,
   applyAppZoom,
+  pageZoomForInput,
   areKeyboardShortcutsEnabled,
   createMenuKeyState,
   isWindowCloseInput,
@@ -133,8 +145,15 @@ import { getUpdateCapabilities } from './utils/updateCapabilities';
 import { UIStateManager } from './services/uiStateManager';
 import { getActiveRemoteHostId } from '../../shared/types/remoteDaemon';
 import { encodeLaunchChatArg } from '../../shared/types/hostNavigation';
-import { cancelRestartToUpdate, setUpdateAvailable, setUpdateReady, startRestartToUpdate } from './services/restartToUpdate/restartToUpdate';
-import type { CliManagerFactory } from './services/cliManagerFactory';
+import { cancelRestartToUpdate, getRestartToUpdateState, restartToUpdate, setRunningInBackground, setUpdateAvailable, setUpdateReady, startRestartToUpdate } from './services/restartToUpdate/restartToUpdate';
+import { startsInBackground } from './services/restartToUpdate/restoreNote';
+import { QuitController, type QuitAnswer, type RunningWork } from './services/quit/quitController';
+import { keepAwakePluggedInUpdate, keepsAwakePluggedIn, quitQuestion } from './services/quit/quitQuestion';
+import { onQuitWithoutAsking, quitWithoutAsking } from './services/quit/quitWithoutAsking';
+import { hasTray } from './services/quit/trayHost';
+import { readRunningWork } from './services/quit/runningWork';
+import { logsManager } from './services/panels/logPanel/logsManager';
+import type { ClaudeCodeManager } from './services/panels/claude/claudeCodeManager';
 import { setupConsoleWrapper } from './utils/consoleWrapper';
 import * as fs from 'fs';
 import { terminalPanelManager } from './services/terminalPanelManager';
@@ -144,6 +163,8 @@ import { worktreePoolManager } from './services/worktreePoolManager';
 import { removePaneFsmonitorConfig } from './services/gitPerformanceConfig';
 import { usageManager } from './services/usage/usageManager';
 import { SharedCredentialSync } from './services/sharedCredentialSync';
+import { SessionGroupSync } from './services/sessionGroupSync';
+import { sessionGroupStore } from './services/sessionGroups';
 import { profileSync } from './ipc/profiles';
 import { startSecretLeases } from './services/secretLeaseRuntime';
 import { MachineConnections, remoteMachineAccess } from './services/machineConnections';
@@ -169,14 +190,18 @@ import { runRemoteSetupCli } from './daemon/setupRemoteHostCli';
 import { PowerSaveManager } from './services/powerSaveManager';
 import { warmShellPath } from './utils/shellPath';
 import { routeWebviewPopups } from './services/webviewPopups';
-import { popupTabFor, refuseSignIn } from './services/browser/browserHost';
+import { chromeUserAgent } from './services/browser/chromeUserAgent';
+import { closeHostedPagesWithWindow, isBrowserPageHost, popupTabFor, refuseSignIn, resumeHostingPages } from './services/browser/browserHost';
 import { openExternalUrl } from './utils/openExternalUrl';
 import { offerAppLink, openOfferedAppLink } from './services/browser/appLinks';
 import { PaneError, paneErrorText } from '../../shared/paneError';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL, type BrowserTabNotice } from '../../shared/types/browser';
 import type { PaneWebviewContext } from './core/runtime';
 import { DOCS_BROWSER_PARTITION } from '../../shared/constants/browserPartitions';
 import { hardenWebviewPreferences } from './services/webviewPreferences';
+import { approvalPagePreferences, confineApprovalPage, isApprovalPageWebview } from './services/approvalPageRules';
+import { approvalPageSession, registerApprovalPageIpc } from './services/approvalPageSession';
+import { closeInlineDevTools, openInlineDevTools, resizeInlineDevTools } from './services/browser/browserPanelHost';
 import { APP_MENU_ACTION_CHANNEL, attachEditContextMenu, installApplicationMenu, type AppMenuAction } from './services/nativeMenus';
 import { fitBoundsToWorkAreas, parseSavedWindowState, trackWindowState, WINDOW_STATE_KEY } from './utils/windowState';
 
@@ -184,6 +209,7 @@ export let mainWindow: BrowserWindow | null = null;
 
 // Map webContentsId → {panelId, sessionId} for webview popup interception.
 // Populated by browser-panel:register-webview IPC, consumed by did-attach-webview handler.
+// Entries go when their page is destroyed (browserPanelHost.ts).
 export const webviewContextMap = new Map<number, PaneWebviewContext>();
 
 /** Shows a line under a browser tab's address bar: an app link to confirm, a sign-in that refused Pane, a download. */
@@ -193,9 +219,11 @@ function sendTabNotice(panelId: string, notice: BrowserTabNotice): void {
 
 // Browser-tab webviews whose Pane find bar is open, so Escape in the page closes it.
 const findActiveWebviews = new Set<number>();
+/** Pages shown inside one of Pane's find surfaces (an approval's linked page): Pane's find keys are Pane's there. */
+const paneFindWebviews = new Set<number>();
+/** The browser tab with focus in Pane's window but not in its page (its toolbar, find bar or streamed page): the zoom keys are its. */
+let focusedBrowserTab: string | undefined;
 
-// Active DevTools WebContentsViews, keyed by the page webContentsId they inspect
-const activeDevToolsViews = new Map<number, Electron.WebContentsView>();
 let devToolsHandlersRegistered = false;
 let appearanceConfigSyncRegistered = false;
 
@@ -207,7 +235,31 @@ const registeredPartitions = new Set<string>();
 let shutdownInProgress = false;
 // On macOS, closing the window hides it unless Pane is quitting.
 let appIsQuitting = false;
+// A logout, a shutdown or a kill: Pane asks nothing and ends as fast as it can.
+let systemIsEnding = false;
 let mainWindowRevealed = false;
+
+/** A key as the keyboard sent it, from before-input-event. */
+function heldKey(input: Electron.Input): HeldKey | undefined {
+  if (input.type !== 'keyDown' && input.type !== 'keyUp') return undefined;
+  const modifiers = (['shift', 'control', 'alt', 'meta'] as const).filter(name => input[name]);
+  return { type: input.type, key: input.key, code: input.code, modifiers };
+}
+
+/** Holds the person's keys a page catches after an agent's click took focus, until the window has it back. */
+const keyHold = new KeyHold({
+  later: run => {
+    const timer = setTimeout(run, HOLD_MS);
+    return () => clearTimeout(timer);
+  },
+  toWindow: keys => {
+    const contents = mainWindow?.webContents;
+    if (!contents || contents.isDestroyed()) return;
+    for (const key of keys) for (const event of replayEvents(key)) contents.sendInputEvent(event);
+  },
+});
+/** Pane's own page, as the main window loaded it. */
+let paneDocument: string | null = null;
 // The renderer's first render with data; menu actions and pane:// links wait for it.
 let rendererReady = false;
 let flushWindowState: (() => void) | null = null;
@@ -297,6 +349,7 @@ function setAppTitle() {
 // Service instances (configManager exported for shell preference access)
 export let configManager: ConfigManager;
 let sharedCredentialSync: SharedCredentialSync | null = null;
+let sessionGroupSync: SessionGroupSync | null = null;
 /** This computer's copy of the chat Sessions on the owner's other machines (T-116 PR 5). */
 let machineMirror: MachineMirror | null = null;
 /** Told once the mirror exists, so windows that subscribed earlier hear it (review SF-2). */
@@ -305,7 +358,7 @@ let machineConnections: MachineConnections | null = null;
 let logger: Logger;
 export let sessionManager: SessionManager;
 let worktreeManager: WorktreeManager;
-let cliManagerFactory: CliManagerFactory;
+let claudeCodeManager: ClaudeCodeManager;
 let gitStatusManager: GitStatusManager;
 let databaseService: DatabaseService;
 let runCommandManager: RunCommandManager;
@@ -372,11 +425,152 @@ function sendMenuAction(action: AppMenuAction): void {
   mainWindow.webContents.send(APP_MENU_ACTION_CHANNEL, action);
 }
 
+/**
+ * Pane keeps running without its window: agents, approvals and phone access carry on, and the tray
+ * icon, or opening Pane again, brings the window back.
+ */
+function stayInBackground(): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return;
+  flushWindowState?.();
+  // While Pane starts, its window may not have shown yet: now it must not appear until Pane is opened.
+  mainWindowRevealed = true;
+  hideWindow(win, () => {
+    setRunningInBackground(true);
+    app.dock?.hide();
+    paneDaemonHost?.services.notifyService?.setRunningInBackground(true);
+    void hasTray().then((tray) => {
+      if (tray || !Notification.isSupported()) return;
+      const notice = new Notification({
+        title: 'Pane is still running',
+        body: 'Open Pane again to come back. To stop it, choose Quit and stop agents in its More menu.',
+      });
+      notice.on('click', showMainWindow);
+      notice.show();
+    });
+  });
+}
+
+/** Pane has its window again, however it was opened. */
+function leaveBackground(): void {
+  setRunningInBackground(false);
+  paneDaemonHost?.services.notifyService?.setRunningInBackground(false);
+  // dock.show() also activates Pane.
+  if (app.dock?.isVisible() === false && !launchesWithoutFocus()) void app.dock.show();
+}
+
+/** macOS can't hide a full-screen window, so it leaves full screen first. */
+function hideWindow(win: BrowserWindow, hidden: () => void = () => {}): void {
+  const hide = () => {
+    win.hide();
+    hidden();
+  };
+  if (process.platform === 'darwin' && win.isFullScreen()) {
+    win.once('leave-full-screen', hide);
+    win.setFullScreen(false);
+  } else {
+    hide();
+  }
+}
+
+/** "Keep 4 agents running?", over Pane's window. */
+async function askBeforeQuitting(running: RunningWork, signal: AbortSignal): Promise<QuitAnswer> {
+  const tray = await hasTray();
+  const config = configManager.getConfig();
+  const question = quitQuestion(running, { platform: process.platform, tray, keepsAwake: keepsAwakePluggedIn(config) });
+  // Without a window to attach to, macOS would hold the main process, and every agent, until the answer.
+  showMainWindow();
+  const options: Electron.MessageBoxOptions = {
+    type: 'question',
+    message: question.message,
+    detail: question.detail,
+    checkboxLabel: question.checkboxLabel,
+    checkboxChecked: question.checkboxLabel !== undefined,
+    buttons: ['Keep running', 'Quit and stop agents', 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+    signal,
+  };
+  const { response, checkboxChecked } = await (mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showMessageBox(mainWindow, options)
+    : dialog.showMessageBox(options));
+  if (signal.aborted || response === 2) return 'cancel';
+  if (response === 1) return 'stop';
+  await configManager.updateConfig({ quitBehavior: 'keep-running' });
+  if (question.checkboxLabel && checkboxChecked) await configManager.updateConfig(keepAwakePluggedInUpdate(config));
+  return 'keep-running';
+}
+
+const quitController = new QuitController({
+  behavior: () => configManager?.getConfig().quitBehavior ?? 'ask',
+  running: readRunningWork,
+  ask: askBeforeQuitting,
+  stayInBackground,
+  quit: () => app.quit(),
+});
+
+/** Marks every running agent interrupted, so the next launch resumes it. */
+async function markAgentsInterrupted(): Promise<Map<string, string[]>> {
+  const interrupted = await markTerminalPanelsInterrupted(
+    terminalPanelManager.getAllPanelIds(),
+    panelId => panelManager.getPanel(panelId),
+    (panelId, updates) => panelManager.updatePanel(panelId, updates),
+  );
+  for (const sessionId of interrupted.keys()) databaseService?.updateSession(sessionId, { status: 'interrupted' });
+  return interrupted;
+}
+
+const withoutQueryOrHash = (url: string): string => url.split(/[?#]/u)[0];
+
+/** "Quit and stop agents" from the sidebar. A page a link opened in Pane's window, or a frame in it, can't end agents. */
+function quitFromSidebar(event: Electron.IpcMainInvokeEvent): void {
+  const frame = event.senderFrame;
+  if (!frame || frame !== mainWindow?.webContents.mainFrame || withoutQueryOrHash(frame.url) !== paneDocument) {
+    throw new PaneError('ERR_QUIT_SENDER', 'Only Pane itself can quit and stop agents, and another page asked. Nothing was stopped.', 'Quit Pane from its own menu.');
+  }
+  quitWithoutAsking();
+}
+
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  raiseWindow(mainWindow);
+  // macOS reports 'show' only once part of the window is uncovered.
+  leaveBackground();
+}
+
+/**
+ * Tells a logout, a shutdown and a kill from a person quitting, since all of them arrive as an
+ * ordinary quit. Windows needs nothing here: it ends Pane without a quit (`session-end`).
+ */
+function watchSystemQuit(): void {
+  const ending = () => {
+    systemIsEnding = true;
+    quitController.approve();
+    // The system may end Pane before the shutdown below has waited for its agents.
+    void markAgentsInterrupted();
+  };
+  const electronPowerMonitor: NodeJS.EventEmitter = powerMonitor;
+  // Electron asks Linux to delay a shutdown only when 'shutdown' isn't the first event listened for.
+  electronPowerMonitor.on('resume', () => {});
+  electronPowerMonitor.on('shutdown', (event: Electron.Event) => {
+    ending();
+    // macOS sends the quit itself right after this. On Linux holding the shutdown back, for at most
+    // logind's few seconds, gives Pane time to save.
+    if (process.platform !== 'linux') return;
+    event.preventDefault();
+    app.quit();
+  });
+  if (process.platform === 'win32') return;
+  // Electron installs its own handlers, which quit too, once its ready event has returned.
+  setImmediate(() => {
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+      process.once(signal, () => {
+        ending();
+        app.quit();
+      });
+    }
+  });
 }
 
 /**
@@ -609,17 +803,22 @@ async function createWindow() {
       : { height: WINDOW_CONTROLS_OVERLAY_HEIGHT };
   }
   const win = new BrowserWindow(mainWindowOptions);
+  const launchInBackground = startsInBackground(getAppDirectory());
   mainWindow = win;
+  win.webContents.once('did-navigate', (_event, url) => { paneDocument = withoutQueryOrHash(url); });
+  resumeHostingPages();
   ensureNativeThemeForwarding(() => mainWindow);
 
   const revealWindow = (reason: 'first paint' | 'timeout') => {
     if (mainWindowRevealed || win.isDestroyed()) return;
     mainWindowRevealed = true;
+    if (launchInBackground) {
+      console.log('[Main] Restarted to update from the background; the window stays hidden');
+      stayInBackground();
+      return;
+    }
     console.log(`[Main] Showing window (${reason})`);
-    // maximize() also shows the window.
-    if (savedWindowState?.isMaximized) win.maximize();
-    else win.show();
-    if (savedWindowState?.isFullScreen) win.setFullScreen(true);
+    showAtLaunch(win, savedWindowState);
   };
   const markRendererReady = () => {
     clearTimeout(rendererFallback);
@@ -654,16 +853,17 @@ async function createWindow() {
   });
 
   win.on('close', (event) => {
-    if (process.platform !== 'darwin' || appIsQuitting) return;
-    // Keep the window and its renderer so reopening from the Dock is instant.
+    if (appIsQuitting) return;
     event.preventDefault();
-    if (win.isFullScreen()) {
-      win.once('leave-full-screen', () => win.hide());
-      win.setFullScreen(false);
-    } else {
-      win.hide();
-    }
+    // macOS keeps the window and its renderer so reopening from the Dock is instant.
+    if (process.platform === 'darwin') hideWindow(win);
+    // Elsewhere closing the window quits Pane, or leaves it running, as Settings says.
+    else app.quit();
   });
+  win.on('show', leaveBackground);
+  // Windows ends Pane as soon as this returns and sends no quit, so agents are marked here to resume
+  // next time. Every step up to the saved rows is synchronous or an already settled promise.
+  win.on('session-end', () => void markAgentsInterrupted());
 
   attachEditContextMenu(win.webContents);
 
@@ -688,9 +888,14 @@ async function createWindow() {
   });
 
   // Security and opacity hook for every webview tag, including the docs dialog
-  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, _params) => {
+  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences, params) => {
     hardenWebviewPreferences(webPreferences);
+    // An approval page (D-680): scripts on, walled off, with Pane's own preload in an isolated world.
+    if (isApprovalPageWebview(params)) approvalPagePreferences(webPreferences, __dirname);
   });
+  // Before any webview names the partition: it must be created with this session's setup.
+  approvalPageSession();
+  registerApprovalPageIpc();
 
   // Set up popup interception on webviews IMMEDIATELY when they attach (before any page loads).
   // This prevents the race condition where a page calls window.open() before dom-ready fires.
@@ -715,17 +920,22 @@ async function createWindow() {
       popupTab: popupTabFor,
     });
 
+    // An approval page goes nowhere and opens nothing; its links reach Pane through its preload (D-680).
+    if (wvContents.session === approvalPageSession()) confineApprovalPage(wvContents);
+
     wvContents.setBackgroundThrottling(true);
     // One cleanup per guest, however many times its find bar opens and closes.
     const guestId = wvContents.id;
-    wvContents.once('destroyed', () => findActiveWebviews.delete(guestId));
+    wvContents.once('destroyed', () => { findActiveWebviews.delete(guestId); paneFindWebviews.delete(guestId); });
 
     // Forward Pane's hotkeys from webview to renderer (see webviewKeyForwarding.ts).
     // Webviews are separate processes — keyboard events inside them never reach
     // the renderer's window listener where the hotkey system lives. Pane's find
     // keys (Cmd/Ctrl+F, Cmd/Ctrl+G, Shift+Cmd/Ctrl+G) are taken from browser
-    // tabs only, and Escape only while that tab's find bar is open; the Docs
-    // dialog webview and every other key stay with the page.
+    // tabs and from pages inside a Pane find surface (an approval's pages, which
+    // the renderer names with browser-panel:set-pane-find), and Escape
+    // only while the find bar searching that page is open; every other key
+    // stays with the page.
     // A page keeps the first step of a two-step key (⌘K is many sites' search);
     // this remembers it so ⌘K ⌘M still reaches Pane (D-250).
     // Clicks inside a page never reach Pane's DOM, so the split it sits in
@@ -735,7 +945,26 @@ async function createWindow() {
       if (context) mainWindow?.webContents.send('browser-panel:page-focused', { panelId: context.panelId });
     });
     const keySequence = createWebviewSequenceState();
+    const zoomer = pageZoomer(wvContents);
+    zoomer.onChange(zoom => {
+      const context = webviewContextMap.get(wvContents.id);
+      if (context) mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_CHANNEL, { panelId: context.panelId, zoom });
+    });
+    wvContents.on('input-event', (_event, input) => {
+      if (input.type !== 'mouseWheel' || !input.modifiers?.includes('control')) return;
+      if (!webviewContextMap.has(wvContents.id) || syntheticInputInFlight(wvContents.id)) return;
+      void zoomer.personPinched().catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+    });
     wvContents.on('before-input-event', (event, input) => {
+      // The person's keys that reach a page an agent's click may just have focused wait until the window has focus back.
+      const key = heldKey(input);
+      if (key && !driverSendingKey(wvContents.id)) {
+        const mayHold = key.type === 'keyDown' && webviewContextMap.has(wvContents.id) && pageMayHaveTakenFocus(wvContents.id);
+        if (keyHold.pageKey(wvContents.id, key, mayHold)) {
+          event.preventDefault();
+          return;
+        }
+      }
       if (input.type !== 'keyDown') return;
       // An agent's keys belong to the page: Meta+W from browser_press never closes a Pane tab.
       if (syntheticInputInFlight(wvContents.id)) return;
@@ -743,10 +972,18 @@ async function createWindow() {
       const forwarded = webviewKeysToForward(input, {
         config: configManager.getConfig(),
         isBrowserTab,
-        findActive: isBrowserTab && findActiveWebviews.has(wvContents.id),
+        // An approval's linked page or web page: Pane's find searches it. Any other page keeps its keys.
+        paneFind: isBrowserTab || paneFindWebviews.has(wvContents.id),
+        findActive: findActiveWebviews.has(wvContents.id),
       }, keySequence);
       if (forwarded.length === 0) {
-        // ⌘= / ⌘- / ⌘⇧0 in a page zoom Pane's window, not the page (T-125).
+        // ⌘= / ⌘- / ⌘⇧0 zoom a browser tab's page, and from any other page (the docs dialog's) Pane's window.
+        const pageZoom = isBrowserTab ? pageZoomForInput(input, configManager.getConfig()) : null;
+        if (pageZoom) {
+          event.preventDefault();
+          void zoomer.step(pageZoom).catch(cause => console.warn('[BrowserPanel] Could not zoom the page:', cause));
+          return;
+        }
         const zoom = appZoomForInput(input, configManager.getConfig());
         if (zoom && mainWindow && !mainWindow.isDestroyed()) {
           event.preventDefault();
@@ -759,7 +996,8 @@ async function createWindow() {
       if (input.key === 'Escape') {
         // Names the tab, since focus in Pane's window may be anywhere while the page has it.
         const context = webviewContextMap.get(wvContents.id);
-        if (context) mainWindow?.webContents.send('browser-panel:find-escape', { panelId: context.panelId });
+        // A browser tab is named by its tab; an approval's page by its guest, which its surface searches.
+        mainWindow?.webContents.send('browser-panel:find-escape', context ? { panelId: context.panelId } : { webContentsId: wvContents.id });
         return;
       }
       for (const press of forwarded) {
@@ -814,9 +1052,7 @@ async function createWindow() {
     }
   });
 
-  // Inline DevTools: create a WebContentsView overlay at the specified bounds.
-  // WebContentsView from the main process satisfies setDevToolsWebContents' requirement
-  // that the target has never navigated (webview-to-webview is broken since Electron 3).
+  // Browser tab handlers; inline DevTools live in browserPanelHost.ts.
   // Guard: only register once (createWindow can be called again on macOS activate).
   if (!devToolsHandlersRegistered) {
   devToolsHandlersRegistered = true;
@@ -828,6 +1064,12 @@ async function createWindow() {
       return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : 'Pane could not open the app' };
     }
   });
+  ipcMain.handle('browser-panel:set-pane-find', (_, wcId: number) => {
+    // The guest's 'destroyed' handler (did-attach-webview) removes it when it goes.
+    const guest = webContents.fromId(wcId);
+    if (guest && !guest.isDestroyed()) paneFindWebviews.add(wcId);
+    return { success: true };
+  });
   ipcMain.handle('browser-panel:set-find-active', (_, wcId: number, active: boolean) => {
     // The guest's 'destroyed' handler (did-attach-webview) removes it when it goes.
     const guest = webContents.fromId(wcId);
@@ -835,49 +1077,49 @@ async function createWindow() {
     else findActiveWebviews.delete(wcId);
     return { success: true };
   });
-  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
+  ipcMain.handle('browser-panel:zoom', async (_, wcId: number, step: ZoomStep) => {
+    const guest = webviewContextMap.has(wcId) ? webContents.fromId(wcId) : undefined;
+    if (!guest || guest.isDestroyed()) return { success: false, error: 'The page is not open yet' };
     try {
-      const pageWC = webContents.fromId(pageWcId);
-      if (!pageWC || !mainWindow) return { success: false, error: 'WebContents or window not found' };
-
-      // Clean up any existing devtools view for this page
-      const existing = activeDevToolsViews.get(pageWcId);
-      if (existing) {
-        mainWindow.contentView.removeChildView(existing);
-        existing.webContents.close();
-      }
-
-      const devtoolsView = new WebContentsView();
-      mainWindow.contentView.addChildView(devtoolsView);
-      devtoolsView.setBounds(bounds);
-
-      pageWC.setDevToolsWebContents(devtoolsView.webContents);
-      pageWC.openDevTools({ mode: 'detach' });
-
-      activeDevToolsViews.set(pageWcId, devtoolsView);
+      await pageZoomer(guest).step(step);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Pane could not zoom the page' };
+    }
+  });
+  // The browser tab whose toolbar, find bar or streamed page has focus in the window, for the zoom keys.
+  ipcMain.handle('browser-panel:set-focused', (_, panelId: string, focused: boolean) => {
+    if (focused) focusedBrowserTab = panelId;
+    else if (focusedBrowserTab === panelId) focusedBrowserTab = undefined;
+    return { success: true };
+  });
+  // A page took the window's keyboard focus: the window gives it back when an agent's click moved it.
+  ipcMain.handle('browser-panel:page-took-focus', (_, wcId: number) => ({ success: true, keep: !pageMayHaveTakenFocus(wcId) }));
+  // The window says where focus settled after a page had it: keys the page caught go back only to where they were typed.
+  ipcMain.handle('browser-panel:page-focus-settled', (_, wcId: number, where: FocusSettled) => {
+    if (where !== 'kept') personLeftPage(wcId);
+    keyHold.settled(wcId, where);
+    return { success: true };
+  });
+  ipcMain.handle('browser-panel:open-devtools-inline', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
+    try {
+      if (!mainWindow) return { success: false, error: 'WebContents or window not found' };
+      openInlineDevTools(mainWindow, pageWcId, bounds);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to open inline devtools:', error);
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : error instanceof Error ? error.message : String(error) };
     }
   });
 
-  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: { x: number; y: number; width: number; height: number }) => {
-    const view = activeDevToolsViews.get(pageWcId);
-    if (view) view.setBounds(bounds);
+  ipcMain.handle('browser-panel:resize-devtools', async (_, pageWcId: number, bounds: Electron.Rectangle) => {
+    resizeInlineDevTools(pageWcId, bounds);
     return { success: true };
   });
 
   ipcMain.handle('browser-panel:close-devtools', async (_, pageWcId: number) => {
     try {
-      const view = activeDevToolsViews.get(pageWcId);
-      if (view && mainWindow) {
-        mainWindow.contentView.removeChildView(view);
-        view.webContents.close();
-        activeDevToolsViews.delete(pageWcId);
-      }
-      const pageWC = webContents.fromId(pageWcId);
-      if (pageWC) pageWC.closeDevTools();
+      closeInlineDevTools(pageWcId);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to close devtools:', error);
@@ -893,7 +1135,15 @@ async function createWindow() {
   // re-emit the key as a DOM keydown via IPC so the renderer's hotkey system sees it.
   // View › Zoom's keys are answered here too, on this window (appZoomForInput).
   const menuKeys = createMenuKeyState();
+  // A reloaded window has no focus until its tabs report it again.
+  mainWindow.webContents.on('did-finish-load', () => { focusedBrowserTab = undefined; });
   mainWindow.webContents.on('before-input-event', (event, input) => {
+    // Keys after ones a page caught wait behind them, so the person's text arrives in order.
+    const key = heldKey(input);
+    if (key && keyHold.windowKey(key)) {
+      event.preventDefault();
+      return;
+    }
     const config = configManager.getConfig();
     const shortcutsOn = areKeyboardShortcutsEnabled(config);
     const takeFromMenu = shortcutsOn && menuKeyTakenFromWindow(input, config, menuKeys);
@@ -909,6 +1159,12 @@ async function createWindow() {
       });
       return;
     }
+    const pageZoom = focusedBrowserTab ? pageZoomForInput(input, config) : null;
+    if (pageZoom) {
+      event.preventDefault();
+      mainWindow?.webContents.send(BROWSER_PAGE_ZOOM_KEY_CHANNEL, { panelId: focusedBrowserTab, step: pageZoom });
+      return;
+    }
     // Main zooms the window itself: the menu never matches a plain ⌘= (appZoomForInput).
     const zoom = appZoomForInput(input, config);
     if (zoom && mainWindow) {
@@ -918,7 +1174,7 @@ async function createWindow() {
   });
 
   if (isDevelopment) {
-    const devPort = process.env.VITE_PORT || process.env.PORT || '4521';
+    const devPort = getViteDevPort();
     await mainWindow.loadURL(`http://localhost:${devPort}`);
     // DevTools stay closed unless asked for: PANE_OPEN_DEVTOOLS=1 pnpm dev.
     if (process.env.PANE_OPEN_DEVTOOLS === '1') {
@@ -969,6 +1225,8 @@ async function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // Hidden windows holding browser tabs' pages never keep Pane open without its window.
+    closeHostedPagesWithWindow();
     mainWindowRevealed = false;
     rendererReady = false;
     // No window is no one looking; a new window's renderer reports itself on screen.
@@ -1294,7 +1552,7 @@ async function initializeServices() {
   databaseService = services.databaseService;
   sessionManager = services.sessionManager;
   worktreeManager = services.worktreeManager;
-  cliManagerFactory = services.cliManagerFactory;
+  claudeCodeManager = services.claudeCodeManager;
   gitStatusManager = services.gitStatusManager;
   runCommandManager = services.runCommandManager;
   versionChecker = services.versionChecker;
@@ -1324,6 +1582,7 @@ async function initializeServices() {
 
   leaderboardService = new LeaderboardService(configManager);
   registerLeaderboardHandlers(ipcMain, leaderboardService);
+  usageManager.onScanComplete(() => { void leaderboardService.submitAfterScan(); });
 
   // One connection per saved machine, shared by key sharing and All machines; started with key sharing.
   const { commandRegistry } = paneDaemonHost;
@@ -1478,6 +1737,12 @@ async function initializeServices() {
   });
 }
 
+// Web pages (browser tabs, their hidden pages and sign-in popups, the docs viewer) see a plain Chrome,
+// in the app and in the headless daemon. Each uses its own session; Pane's window keeps the default one.
+app.on('session-created', created => {
+  if (created !== session.defaultSession) created.setUserAgent(chromeUserAgent(created.getUserAgent()));
+});
+
 if (launchRemoteSetup) {
   // A rejection here used to go unhandled, which left the process alive with no
   // output instead of failing: remote setup is a print-and-exit path, so a throw
@@ -1509,15 +1774,17 @@ if (launchRemoteSetup) {
     if (link || process.platform !== 'darwin') showMainWindow();
     if (link) openPaneLink(link);
   });
-  if (process.platform === 'darwin') {
+  // electron-updater sends this on every platform before its quit.
+  nativeAutoUpdater.on('before-quit-for-update', () => {
+    quitController.approve();
     // Squirrel closes every window before it installs an update.
-    nativeAutoUpdater.on('before-quit-for-update', () => {
-      appIsQuitting = true;
-    });
-  }
+    if (process.platform === 'darwin') appIsQuitting = true;
+  });
+  onQuitWithoutAsking(() => quitController.approve());
 
   app.whenReady().then(async () => {
     appStartTime = Date.now();
+    watchSystemQuit();
     if (process.platform === 'darwin') {
       app.dock?.setIcon(path.join(__dirname, '../assets/icon-macos.png'));
     }
@@ -1532,6 +1799,7 @@ if (launchRemoteSetup) {
         onZoom: (zoom) => {
           if (mainWindow && !mainWindow.isDestroyed()) applyAppZoom(mainWindow.webContents, zoom);
         },
+        onQuitAndStopAgents: quitWithoutAsking,
         paneChords: activePaneChords(config),
         settingsAccelerator: settingsMenuAccelerator(config),
         resetCustomTheme: configManager ? {
@@ -1547,7 +1815,7 @@ if (launchRemoteSetup) {
       app.exit(0);
       return;
     }
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1' && app.isPackaged) {
+    if (!isOsIntegrationDisabled() && app.isPackaged) {
       if (!app.isDefaultProtocolClient(PANE_LINK_SCHEME)) app.setAsDefaultProtocolClient(PANE_LINK_SCHEME);
       registerAppImageLinkHandler();
     }
@@ -1562,7 +1830,7 @@ if (launchRemoteSetup) {
     configManager.customTheme.on('changed', () => installMenu(configManager.getConfig()));
     syncAutoStartOnBoot(app, configManager.getConfig().autoStartOnBoot !== false);
     void addRunpaneToUserPathBestEffort();
-    if (process.env.PANE_DISABLE_OS_INTEGRATION !== '1') setTimeout(() => syncPaneMcpForApp({
+    if (!isOsIntegrationDisabled()) setTimeout(() => syncPaneMcpForApp({
       isPackaged: app.isPackaged,
       config: configManager.getConfig(),
       getProjects: () => databaseService.getAllProjects(),
@@ -1582,6 +1850,7 @@ if (launchRemoteSetup) {
     showMainWindow();
     openPaneLink(decodeBoundary(link, boundary.string));
   });
+  ipcMain.handle('app:quit-and-stop-agents', quitFromSidebar);
   registerStartupNotice(ipcMain, path.join(getAppDirectory(), '.running'));
 
   // Start the ptyHost supervisor before the window opens so the renderer's
@@ -1609,11 +1878,8 @@ if (launchRemoteSetup) {
         const respawnTasks: Array<Promise<void>> = [
           terminalPanelManager.respawnAll(),
         ];
-        if (cliManagerFactory) {
-          const managers = cliManagerFactory.getAllManagers();
-          for (const manager of managers) {
-            respawnTasks.push(manager.respawnAll());
-          }
+        if (claudeCodeManager) {
+          respawnTasks.push(claudeCodeManager.respawnAll());
         }
         if (runCommandManager) {
           respawnTasks.push(runCommandManager.respawnAll());
@@ -1633,8 +1899,29 @@ if (launchRemoteSetup) {
     console.log('[ptyHost] usePtyHost setting is disabled; skipping supervisor fork');
   }
 
+  // Before the window loads, which can take seconds: Pane can be reopened meanwhile.
+  app.on('activate', () => {
+    if (mainWindow) {
+      // Before the first reveal, the window's first paint decides when to show.
+      if (mainWindowRevealed) showMainWindow();
+      return;
+    }
+    // Hidden windows holding browser tabs' pages are not app windows.
+    if (BrowserWindow.getAllWindows().every(isBrowserPageHost)) {
+      console.log('[Main] Activating app, creating new window...');
+      createWindow();
+    }
+  });
+
   await createWindow();
   console.log('[Main] Window created successfully');
+  paneDaemonHost?.services.notifyService?.showAppInTray({
+    runningAgents: () => terminalPanelManager.openAgentCount() + getChatTabManager().runningPanelIds().length,
+    readyUpdate: () => getRestartToUpdateState().readyVersion,
+    openPane: showMainWindow,
+    restartToUpdate: () => restartToUpdate('tray'),
+    quitAndStopAgents: quitWithoutAsking,
+  });
 
   analyticsManager.startHeartbeat();
 
@@ -1757,6 +2044,9 @@ if (launchRemoteSetup) {
     void machineMirror.start().catch(error => console.warn('[Machine mirror] Could not start:', error));
     sharedCredentialSync = new SharedCredentialSync(configManager, machineConnections);
     sharedCredentialSync.start();
+    // Session Groups, with their icons, order and instructions, are the same on every computer.
+    sessionGroupSync = new SessionGroupSync(sessionGroupStore(getAppDirectory()), machineConnections);
+    sessionGroupSync.start();
     // Every profile save reaches your other computers, and a computer that was away catches up (T-63 PR 6).
     profileSync()?.start(machineConnections);
     // Secret leases: renewal reminders, and pushing a lease again to a machine that lost it.
@@ -1766,30 +2056,15 @@ if (launchRemoteSetup) {
   // Index agent CLI transcripts for the usage page. Read-only, and deferred so
   // a first pass over a large ~/.claude never delays window creation.
   setTimeout(() => {
-    void usageManager.start()
-      .then(() => leaderboardService.submitOnAppOpen())
-      .catch(error => {
-        console.warn('[Usage] Failed to start transcript indexing:', error);
-      });
-  }, 8000);
-
-    app.on('activate', () => {
-      if (mainWindow) {
-        // Before the first reveal, the window's first paint decides when to show.
-        if (mainWindowRevealed) showMainWindow();
-        return;
-      }
-      if (BrowserWindow.getAllWindows().length === 0) {
-        console.log('[Main] Activating app, creating new window...');
-        createWindow();
-      }
+    void usageManager.start().catch(error => {
+      console.warn('[Usage] Failed to start transcript indexing:', error);
     });
+  }, 8000);
   });
 
+  // Pane hides its window rather than closing it, so this is a window lost some other way.
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      app.quit();
-    }
+    if (process.platform !== 'darwin') quitWithoutAsking();
   });
 
   app.on('before-quit', async (event) => {
@@ -1803,28 +2078,23 @@ if (launchRemoteSetup) {
 
   logToFile('before-quit fired');
 
-  usageManager.stop();
-  void sharedCredentialSync?.stop();
-  void machineMirror?.stop();
-  profileSync()?.stop();
-  void machineConnections?.stop();
-
-  // Guard against multiple shutdown attempts
+  // Pane exits by itself once the shutdown below is done. A second quit meanwhile must not end it sooner.
+  event.preventDefault();
   if (shutdownInProgress) {
     logToFile('shutdown already in progress, skipping');
     return;
   }
-
-  // Prevent default quit behavior - we'll manually exit when ready
-  event.preventDefault();
+  if (!quitController.request()) return;
   shutdownInProgress = true;
   appIsQuitting = true;
   flushWindowState?.();
   logToFile('shutdown started');
 
   // Check if there are active archive tasks (before try/finally so "Wait" can cancel quit)
-  if (archiveProgressManager && archiveProgressManager.hasActiveTasks()) {
+  if (!systemIsEnding && archiveProgressManager && archiveProgressManager.hasActiveTasks()) {
     console.log('[Main] Archive tasks in progress, showing warning dialog...');
+    // Quitting from the tray, the window is hidden and would hide the question with it.
+    showMainWindow();
     const activeCount = archiveProgressManager.getActiveTaskCount();
     const choice = mainWindow
       ? dialog.showMessageBoxSync(mainWindow, {
@@ -1850,6 +2120,7 @@ if (launchRemoteSetup) {
       // User chose to wait - reset guard and cancel quit
       shutdownInProgress = false;
       appIsQuitting = false;
+      quitController.cancel();
       cancelRestartToUpdate();
       return;
     }
@@ -1858,6 +2129,15 @@ if (launchRemoteSetup) {
     archiveProgressManager.clearAll();
   }
 
+  // Closing the window on Windows and Linux takes it away at once; the shutdown below needs a few seconds.
+  if (process.platform !== 'darwin' && mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+
+  usageManager.stop();
+  void sharedCredentialSync?.stop();
+  sessionGroupSync?.stop();
+  void machineMirror?.stop();
+  profileSync()?.stop();
+  void machineConnections?.stop();
   analyticsManager?.stopHeartbeat();
   powerSaveManager?.dispose();
   powerSaveManager = null;
@@ -1891,18 +2171,8 @@ if (launchRemoteSetup) {
     const shutdownStartTime = Date.now();
     logToFile('Phase 1: sending Ctrl+C to all terminals');
     console.log('[Main] Graceful shutdown: sending Ctrl+C to all terminals...');
-    const signaledPanels = terminalPanelManager.sendCtrlCToAll();
+    const signaledPanels = await terminalPanelManager.interruptAllTerminals();
     logToFile(`Signaled ${signaledPanels.length} terminals: ${signaledPanels.join(', ')}`);
-    if (signaledPanels.length > 0) {
-      // Send a second Ctrl+C after a short delay to ensure Claude exits
-      await new Promise(resolve => setTimeout(resolve, 200));
-      terminalPanelManager.sendCtrlCToAll();
-      logToFile('Sent second Ctrl+C, waiting 2s...');
-      // Wait for Claude to fully exit and release session locks
-      console.log(`[Main] Waiting for ${signaledPanels.length} terminal(s) to exit (2s)...`);
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      logToFile('2s wait complete');
-    }
 
     // Phase 2: Save terminal states and mark CLI agent terminals as interrupted
     logToFile('Phase 2: saving terminal states');
@@ -1911,12 +2181,7 @@ if (launchRemoteSetup) {
 
     // Find all terminal panels running supported CLI agents and mark them as interrupted.
     // Each panel is decoded independently so malformed legacy state cannot abort cleanup.
-    const allTerminalPanelIds = terminalPanelManager.getAllPanelIds();
-    const interruptedPanels = await markTerminalPanelsInterrupted(
-      allTerminalPanelIds,
-      panelId => panelManager.getPanel(panelId),
-      (panelId, updates) => panelManager.updatePanel(panelId, updates),
-    );
+    const interruptedPanels = await markAgentsInterrupted();
     for (const panelIds of interruptedPanels.values()) {
       for (const panelId of panelIds) {
         logToFile(`Marked terminal panel ${panelId} as interrupted`);
@@ -1928,14 +2193,6 @@ if (launchRemoteSetup) {
 
     console.log(`[Main] Graceful shutdown: found ${interruptedPanels.size} session(s) with interrupted terminals`);
 
-    // Phase 3: Mark sessions as interrupted in DB
-    for (const [sessionId, panelIds] of interruptedPanels) {
-      if (databaseService) {
-        databaseService.updateSession(sessionId, { status: 'interrupted' });
-        console.log(`[Main] Marked session ${sessionId} as interrupted (${panelIds.length} panel${panelIds.length > 1 ? 's' : ''})`);
-      }
-    }
-
     console.log(`[Main] Graceful shutdown: marked ${interruptedPanels.size} session${interruptedPanels.size !== 1 ? 's' : ''} as interrupted`);
 
     // After terminal states are saved, so slow devices never cost agents their resume: device_run
@@ -1946,10 +2203,11 @@ if (launchRemoteSetup) {
     // Kill all terminal panel PTY processes so Claude doesn't survive as an orphan
     logToFile('Destroying all terminal panel processes');
     console.log('[Main] Destroying all terminal panel processes...');
+    await logsManager.cleanup().catch(error => console.error('[Main] Run scripts could not all stop; continuing shutdown:', error));
     await terminalPanelManager.terminateAllTerminals();
     console.log('[Main] Terminal panel processes destroyed');
 
-    // Phase 4: Host/runtime cleanup
+    // Phase 3: Host/runtime cleanup
     console.log('[Main] Shutting down daemon host services...');
 
     if (paneDaemonHost) {
@@ -1957,6 +2215,10 @@ if (launchRemoteSetup) {
       paneDaemonHost = null;
       console.log('[Main] Daemon host services stopped');
     }
+
+    // After the managers killed their PTYs: stops the host and cancels a
+    // pending restart, so nothing forks while the app exits.
+    ptyHostSupervisor?.stop();
 
     acknowledgeUpdateQuiescence();
 
@@ -1972,9 +2234,10 @@ if (launchRemoteSetup) {
         const sessionDurationSeconds = Math.floor((Date.now() - appStartTime) / 1000);
 
         const { net } = await import('electron');
-        await net.fetch(`${host}/capture/`, {
+        const response = await net.fetch(`${host}/capture/`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(1_500),
           body: JSON.stringify({
             api_key: apiKey,
             event: 'app_closed',
@@ -1996,6 +2259,7 @@ if (launchRemoteSetup) {
             timestamp: new Date().toISOString(),
           }),
         });
+        await response.body?.cancel().catch(() => undefined);
       } catch (error) {
         console.error('[Analytics] Failed to track app_closed event:', error);
       }

@@ -21,6 +21,17 @@ export const launchColors = {
   dot: '#eef1f4',
 } as const;
 
+/** The file viewer's colors, the same in both themes: dark like Photos, so a page or a picture stands out. */
+export const viewerColors = {
+  background: '#101113',
+  text: '#ffffff',
+  textMuted: 'rgba(255, 255, 255, 0.7)',
+  fill: 'rgba(255, 255, 255, 0.12)',
+  edge: 'rgba(255, 255, 255, 0.14)',
+  dot: 'rgba(255, 255, 255, 0.35)',
+  shadow: '#000000',
+} as const;
+
 /**
  * Machine colors by slot for the widgets and the Watch, which draw in the system's light or dark rather than
  * the chosen theme. Screens use the theme's own (useTheme().machine, from --color-machine-*).

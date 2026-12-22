@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatAgentEntry } from '@shared/types/chatTab';
 import type { ToolPanel } from '@shared/types/panels';
 
-import { followsHost, newPanelOptions, pickPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, newPanelOptions, pickPanel, sessionFilesPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 
 function panel(id: string, type: ToolPanel['type'], position: number, customState?: object): ToolPanel {
   return {
@@ -106,18 +106,28 @@ describe('followsHost', () => {
   });
 });
 
+describe('isOwnTab', () => {
+  it('keeps a Session’s Files on the phone: the host is never asked to bring it forward or close it', () => {
+    const files = sessionFilesPanel({ session: { id: 's-1' }, panel: panel('claude', 'terminal', 0) });
+    expect(tabView(files)).toBe('files');
+    expect(isOwnTab(files)).toBe(true);
+    expect(isOwnTab(panel('claude', 'terminal', 0))).toBe(false);
+  });
+});
+
 describe('sessionWorkspacePanels', () => {
-  const session = { panelIds: { claude: 'claude-chat', codex: 'codex-chat', cursor: 'cursor-chat', opencode: 'opencode-chat', pi: 'pi-chat', agy: 'agy-chat' } };
+  const session = { id: 's-1', panelIds: { claude: 'claude-chat', codex: 'codex-chat', cursor: 'cursor-chat', opencode: 'opencode-chat', pi: 'pi-chat', agy: 'agy-chat' } };
   const workspace = [panel('shell', 'terminal', 0), panel('codex-chat', 'terminal', 1), panel('claude-chat', 'terminal', 2), panel('server', 'terminal', 3)];
 
-  it('puts the current agent’s chat first, then the workspace’s own terminals, hiding other agents’ chats', () => {
+  it('puts the current agent’s chat first, the Overview beside it, then the workspace’s own terminals, hiding other agents’ chats', () => {
     const tabs = sessionWorkspacePanels({ session, panel: panel('claude-chat', 'terminal', 2) }, workspace);
-    expect(tabs.map(p => p.id)).toEqual(['claude-chat', 'shell', 'server']);
+    expect(tabs.map(p => p.id)).toEqual(['claude-chat', 'session-overview:s-1', 'shell', 'server']);
+    expect(tabs.map(tabView)).toEqual(['terminal', 'overview', 'terminal', 'terminal']);
   });
 
   it('shows the chat the host returned before the panel list includes it', () => {
     const tabs = sessionWorkspacePanels({ session, panel: panel('cursor-chat', 'terminal', 9) }, [panel('shell', 'terminal', 0)]);
-    expect(tabs.map(p => p.id)).toEqual(['cursor-chat', 'shell']);
+    expect(tabs.map(p => p.id)).toEqual(['cursor-chat', 'session-overview:s-1', 'shell']);
   });
 });
 

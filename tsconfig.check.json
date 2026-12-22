@@ -8,7 +8,6 @@
     { "path": "main/tsconfig.check.json" },
     { "path": "packages/runpane/tsconfig.check.json" },
     { "path": "glasses" },
-    { "path": "mobile" },
     { "path": "native" },
     { "path": "native/terminal-web" },
     { "path": "tests/renderer" }

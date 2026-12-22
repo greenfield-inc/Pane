@@ -53,6 +53,14 @@ export function chatTabClient(client: RemoteDaemonClient): ChatTabClient {
       callback(view);
     }),
     // A reconnect (including a return from the background) reloads the newest window, then applies new events.
-    onReconnect: callback => client.onStatus(state => { if (state.status === 'connected') callback(); }),
+    // Only on the change to connected: each heartbeat reports it again.
+    onReconnect: callback => {
+      let previous = client.getState().status;
+      return client.onStatus(({ status }) => {
+        const returned = status === 'connected' && previous !== 'connected';
+        previous = status;
+        if (returned) callback();
+      });
+    },
   };
 }

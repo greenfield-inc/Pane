@@ -154,7 +154,7 @@ test('an agent that marks no skills, and an older host', async ({ page }, testIn
   await input.pressSequentially('$s');
   await expect(options(page)).toHaveCount(0);
   await page.goto('/chat-tab-composer.html?skills=1&width=640');
-  await expect(input).toHaveAttribute('placeholder', 'Message Autopilot…');
+  await expect(input).toHaveAttribute('placeholder', 'Message the agent…');
   await input.pressSequentially('@comp');
   await expect(options(page)).toHaveCount(0);
   await input.fill('');

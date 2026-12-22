@@ -11,12 +11,12 @@ import { Toggle } from './ui/Toggle';
 import { Button, IconButton } from './ui/Button';
 import { AddProjectDialog } from './AddProjectDialog';
 import { CloneFromGitHubDialog } from './CloneFromGitHubDialog';
-import { formatDistanceToNow, isValidTimestamp } from '../utils/timestampUtils';
+import { formatDistanceToNow, isValidTimestamp } from '../../../shared/utils/timestampUtils';
 import { ALL_THEME_OPTIONS, getThemeLabel } from '../../../shared/theme/themeCatalog';
 import { CUSTOM_THEME_ID } from '../../../shared/types/appearance';
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
-import type { PreferredShell } from '../types/config';
+import type { PreferredShell } from '../../../shared/types/config';
 import { useHostShellSettings } from '../hooks/useHostShellSettings';
 import { capture } from '../services/posthog';
 import { DISCORD_INVITE_URL, DiscordIcon } from './DiscordIcon';
@@ -276,7 +276,7 @@ export function HomePage() {
 
   const recentSessions = useMemo(() => {
     return sessions
-      .filter((s): s is Session & { lastActivity: string } => !s.archived && isValidTimestamp(s.lastActivity))
+      .filter((s): s is Session & { lastActivity: string } => !s.archived && !s.isHidden && !s.isMainRepo && isValidTimestamp(s.lastActivity))
       .sort((a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime())
       .slice(0, 8);
   }, [sessions]);

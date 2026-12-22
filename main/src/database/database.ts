@@ -2,7 +2,7 @@ import Database from "better-sqlite3-multiple-ciphers";
 import type { NewPanePlacement } from '../../../shared/utils/paneOrder';
 import { readFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import { createRequire } from "node:module";
 import type {
   Project,
@@ -24,7 +24,7 @@ import type {
   ToolPanelState,
   ToolPanelMetadata,
 } from "../../../shared/types/panels";
-import type { GitStatus } from "../types/session";
+import type { GitStatus } from "../../../shared/types/session";
 import {
   boundary,
   decodeBoundary,
@@ -43,6 +43,7 @@ import {
 } from "./panelBufferMigration";
 import { ensureApprovalsSchema } from "./approvalsSchema";
 import { ensureTodosSchema } from "./todosSchema";
+import { ensureFileVersionsSchema } from "./fileVersions";
 import { ensureAgentMessagesSchema } from "./agentMessagesSchema";
 
 /**
@@ -350,6 +351,7 @@ export class DatabaseService {
   private runMigrations(): void {
     ensureApprovalsSchema(this.db);
     ensureTodosSchema(this.db);
+    ensureFileVersionsSchema(this.db);
     ensureAgentMessagesSchema(this.db);
 
     // Check if archived column exists
@@ -2212,7 +2214,7 @@ export class DatabaseService {
 
           if (!hasDiffPanel) {
             // Create diff panel for this session
-            const panelId = uuidv4();
+            const panelId = randomUUID();
             const now = new Date().toISOString();
 
             this.db
@@ -3656,6 +3658,7 @@ export class DatabaseService {
     this.db.prepare("DELETE FROM conversation_messages WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_outputs WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_git_status_cache WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM file_versions WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM tool_panels WHERE session_id = ?").run(sessionId);
   }
 

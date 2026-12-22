@@ -125,6 +125,13 @@ app:
   `~/.codex/AGENTS.md`, as the installed app does. Point `CLAUDE_CONFIG_DIR`
   and `CODEX_HOME` at temporary folders, or set
   `PANE_DISABLE_OS_INTEGRATION=1` to leave them alone.
+- **Focus**: on macOS a launched Pane comes to the front and pulls the person
+  out of the app they are in, and out of its Space when it is full screen. A
+  test, benchmark or script that launches Pane sets `PANE_TEST_NO_ACTIVATE=1`
+  (as `tests/isolatedPane.ts` and the benchmarks do): Pane then never becomes
+  the active app, shows its window inactive and behind, never goes full screen,
+  and keeps approval cards inside its window. Don't set it when you launch Pane
+  to use it yourself.
 - **The launch animation** plays over the app the first time a fresh data
   directory opens (`frontend/src/launchIntro/`). Set
   `PANE_DISABLE_LAUNCH_INTRO=1` to start straight in the app; the Playwright
@@ -197,19 +204,18 @@ To test approvals' timers without waiting, start a dev build with
   runs and reports but `CI result` does not wait for, each with the reason in
   its comment. A spec moves back to its required config once that is fixed.
   A failed Electron run uploads its traces and screenshots as the
-  `electron-test-results-<shard>` artifact.
-- `pnpm test:chat-tabs` runs the chat tab journeys and the loop Session journey
-  (`tests/loop-sessions.spec.ts`): it launches Electron from
+  `electron-test-results-<suite>-<shard>` artifact.
+- `pnpm test:chat-tabs` runs the chat tab journeys: it launches Electron from
   `main/dist` (run `pnpm build:main` first) with the scripted ACP agent, each
   test in its own temporary `PANE_DIR`, and serves the renderer from plain Vite.
-  CI runs the specs `playwright.chat-tabs.config.ts` lists, in two shards, with
+  CI runs the specs `playwright.chat-tabs.config.ts` lists, in four shards, with
   `PANE_ELECTRON_E2E=1` so the remote browser and browser auth specs run too.
 - A new spec runs only once a CI config lists it: CI fails until it is in
   `playwright.ci.minimal.config.ts`, `playwright.chat-tabs.config.ts`, or the
   `NOT_IN_CI` list in `scripts/ci-test-inventory.mjs` with its reason.
 - The tests load the renderer from Vite in Chromium, with a mocked Electron API
   (`tests/electronApiMock.ts`). `pnpm test:ci:minimal` starts Vite alone. To
-  start Vite, `pnpm test` and `pnpm test:ci` run `pnpm electron-dev` on port
+  start Vite, `pnpm test` runs `pnpm electron-dev` on port
   `4521`, which also opens an Electron window against your data directory, so
   set `PANE_DIR` for the run. Don't run two Playwright commands on the
   same port at once: the second can attach to or kill the first one's server.
@@ -326,7 +332,8 @@ themselves.
 - `pnpm lint` runs Oxlint, the boundary-decoder conformance check, the
   agent-facts check and Knip; `pnpm lint:code` runs all but Knip. Blocking lint
   is the floor for new code. See [docs/lint/oxlint.md](docs/lint/oxlint.md) and
-  [docs/lint/anti-slop.md](docs/lint/anti-slop.md).
+  [docs/lint/anti-slop.md](docs/lint/anti-slop.md). Review checks that need
+  judgment are in [docs/lint/decision-lints.md](docs/lint/decision-lints.md).
 - Two-space indentation. `camelCase` for variables and functions, `PascalCase`
   for React components and types, `kebab-case` for other filenames.
 - There is no formatter; follow the surrounding code. The pre-push hook

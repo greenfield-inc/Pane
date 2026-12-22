@@ -6,11 +6,11 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { cachedPageCount, clearPageAssetCache, inlinePageAssets, pageRoot, type InlineOptions } from './inline';
 import { descriptorStat, readServed } from './safeRead';
-import { nativeImageResizer, type ImageResizer, type NativeImageModule } from './resize';
+import { isThumbnailOf, nativeImageResizer, type ImageResizer, type NativeImageModule } from './resize';
 import { assetWarnings, cardPageWarnings, pageAssetWarnings } from './warnings';
 import { cssReferences } from './css';
-import { decodeReferences, htmlParts, srcsetCandidates } from './html';
-import { imageSize } from './imageSize';
+import { decodeReferences, htmlParts, srcsetCandidates } from '../../../../shared/utils/html';
+import { imageSize } from '../../../../shared/utils/imageSize';
 
 // Every root here is passed explicitly (`scopes`): nothing walks up looking for .git, so the suite
 // behaves the same when the temporary folder is itself inside a git worktree.
@@ -408,6 +408,37 @@ describe('admission', () => {
     expect(await resize(pngHeader(3200, 3200), 'image/png', 1600)).toEqual({ bytes: Buffer.alloc(1600), type: 'image/png' });
   });
 
+  it.each([
+    ['a wide picture', [3200, 1800], [1024, 1024], 'decoded'],
+    ['a square picture', [2000, 2000], [1024, 1024], 'decoded'],
+    ['a wide picture', [3200, 1800], [1600, 900], 'thumbnail'],
+  ] as const)('given %s of %j and a thumbnail of %j, sends the %s one', async (_name, [width, height], [madeWidth, madeHeight], sent) => {
+    const image = (size: { width: number; height: number }, png: Buffer) => ({
+      isEmpty: () => false,
+      getSize: () => size,
+      resize: () => image({ width: 1600, height: 900 }, Buffer.from('decoded')),
+      toPNG: () => png,
+      toJPEG: () => Buffer.alloc(1_000),
+    });
+    const thumbnail = pngHeader(madeWidth, madeHeight);
+    // As on macOS, the thumbnail says it has the size that was asked for, whatever its pixels are.
+    const native: NativeImageModule = { createFromBuffer: () => image({ width, height }, Buffer.alloc(0)), createThumbnailFromPath: async (_file, box) => image(box, thumbnail) };
+    const resized = await nativeImageResizer({ native, thumbnails: true })(pngHeader(width, height), 'image/png', 1600);
+    expect(resized?.bytes).toEqual(sent === 'thumbnail' ? thumbnail : Buffer.from('decoded'));
+  });
+
+  it('knows a thumbnail of a picture by its shape, as the picture is shown', () => {
+    expect(isThumbnailOf(pngHeader(1366, 768), pngHeader(3200, 1800))).toBe(true);
+    expect(isThumbnailOf(pngHeader(512, 512), pngHeader(3200, 1800))).toBe(false);
+    // A JPEG stored 3200 × 1800 that its EXIF tag turns on its side.
+    const turned = Buffer.from('ffd8ffe100224578696600004d4d002a00000008000101120003000000010006000000000000ffc000110807080c8003012200021101031101', 'hex');
+    turned.writeUInt16BE(1800, turned.indexOf('ffc0', 0, 'hex') + 5);
+    turned.writeUInt16BE(3200, turned.indexOf('ffc0', 0, 'hex') + 7);
+    expect(imageSize(turned)).toEqual({ width: 3200, height: 1800 });
+    expect(isThumbnailOf(pngHeader(768, 1366), turned)).toBe(true);
+    expect(isThumbnailOf(pngHeader(1366, 768), turned)).toBe(false);
+  });
+
   it('reads at most its tags, keeping only those that can name a file', () => {
     const scan = htmlParts('<p><img src=a.png><b><img src=b.png>', 3);
     expect(scan.truncated).toBe(true);
@@ -526,7 +557,9 @@ describe('the page budget', () => {
     const html = '<img src="shots/wide.png"><img src="shots/also.png"><img src="shots/many.png">';
     const result = await inline(html, page, { budget: 6000, resize, machine: 'mini' });
     expect(result.downscaled).toEqual(['shots/wide.png']);
-    expect(result.html).toContain(`data:image/jpeg;base64,${b64('SMALL')}`);
+    // Marked with the file the page used, so a screen can ask for the original (D-680); the others aren't.
+    expect(result.html).toContain(`data:image/jpeg;base64,${b64('SMALL')}" data-pane-original="shots/wide.png"`);
+    expect(result.html.match(/data-pane-original/g)).toHaveLength(1);
     expect(result.placeholders).toEqual(expect.arrayContaining([{ ref: 'shots/many.png', reason: 'pixel-limit', bytes: 3000 }]));
     expect(Buffer.byteLength(result.html)).toBeLessThanOrEqual(6000);
     expect(Buffer.from(result.html.match(/data:image\/svg\+xml;base64,([^"]+)/)?.[1] ?? '', 'base64').toString()).toContain('open it on mini');
@@ -597,7 +630,7 @@ describe('pageRoot', () => {
 });
 
 describe('post-time warnings', () => {
-  it('names each reference that will not show and why, for links and the Summary page', async () => {
+  it('names each reference that will not show and why, for links and the Explainer page', async () => {
     const { work, mock } = workspace();
     const link = path.join(mock, 'mock.html');
     const summary = path.join(mock, 'summary.html');
@@ -608,7 +641,7 @@ describe('post-time warnings', () => {
     expect(narrow).toEqual([
       expect.stringMatching(/^mock\.html references \.\.\/current\/b\.png: outside .* Move it beside the page/),
       expect.stringMatching(/^mock\.html references gone\.png: not there/),
-      expect.stringMatching(/^summary\.html is a Summary page, which loads nothing from the network, so https:\/\/example\.com\/x\.png won't show/),
+      expect.stringMatching(/^summary\.html is an Explainer page, which loads nothing from the network, so https:\/\/example\.com\/x\.png won't show/),
     ]);
     // With the worktree as the approval's folder, the sibling folder is fine; links the card had before aren't checked again.
     expect(await cardPageWarnings({ links: [{ label: 'Mock', path: link }] }, { scopes: [work] })).toEqual([expect.stringMatching(/gone\.png: not there/)]);

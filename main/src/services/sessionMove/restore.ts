@@ -16,7 +16,7 @@ const run = promisify(execFile);
  * from, the work is reapplied and the ref goes. Anything else leaves the worktree as restored.
  */
 export async function reapplyMoveSnapshot(worktreePath: string, paneId: string): Promise<boolean> {
-  const git = async (args: string[]) => (await run(windowsProgramToStart('git', { cwd: worktreePath, path: getShellPath() }), args, { cwd: worktreePath, env: { ...process.env, PATH: getShellPath() } })).stdout.trim();
+  const git = async (args: string[]) => (await run(windowsProgramToStart('git', { cwd: worktreePath, path: getShellPath() }), args, { cwd: worktreePath, env: { ...process.env, PATH: getShellPath() }, windowsHide: true })).stdout.trim();
   const ref = `refs/pane/move/${paneId}`;
   try {
     const snapshot = await git(['rev-parse', '--verify', '--quiet', ref]);

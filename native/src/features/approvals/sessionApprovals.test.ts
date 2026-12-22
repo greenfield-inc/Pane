@@ -3,8 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
 import type { TodoListRow, TodoRecord, TodosSnapshot } from '@shared/types/todos';
 
-import { approvalPager } from './approvals';
-import { qnSegments, sessionApprovalOrder, sessionApprovalToOpen, sessionApprovalsLabel, sessionPillShowsLabel, sessionQnTargets, sessionTodoScope, sessionWaitingApprovals } from './sessionApprovals';
+import { qnSegments, sessionApprovalOrder, sessionApprovalToOpen, sessionApprovalsLabel, sessionOpenApprovals, sessionPillShowsLabel, sessionQnTargets, sessionTodoScope, sessionWaitingApprovals } from './sessionApprovals';
 
 const japlan = { id: 'sess-japlan', name: 'Japlan', paneId: 'ws-japlan' };
 const fixes = { id: 'sess-fixes', name: 'Pane Fixes', paneId: 'ws-fixes' };
@@ -52,6 +51,12 @@ describe('sessionApprovalOrder', () => {
   it('is empty before the first snapshot and for a Session with nothing waiting', () => {
     expect(sessionApprovalOrder(undefined, japlan.id)).toEqual([]);
     expect(sessionApprovalOrder(state, 'sess-none')).toEqual([]);
+  });
+});
+
+describe('sessionOpenApprovals', () => {
+  it('keeps the one an agent is reading a reply to, so the board does not call its work stuck', () => {
+    expect(sessionOpenApprovals(at(q2, reading, answered, otherQ2), japlan.id).map(open => open.id)).toEqual(['reading', 'kyoto']);
   });
 });
 
@@ -213,12 +218,5 @@ describe('the Session header pill', () => {
     expect(sessionPillShowsLabel({ barWidth: 800, textScale: 1.3 })).toBe(true);
     // Before the bar is measured the pill stays compact, so the title is never pushed off for a frame.
     expect(sessionPillShowsLabel({ barWidth: null, textScale: 1 })).toBe(false);
-  });
-});
-
-describe('approvalPager in a Session', () => {
-  it('names the Session\'s list under the count', () => {
-    expect(approvalPager(['merge', 'ryokan', 'kyoto'], 'ryokan', 'waiting', 'session')).toEqual({ count: '2 of 3', list: 'in this Session', spoken: 'Approvals, 2 of 3 in this Session. Back' });
-    expect(approvalPager(['merge'], 'merge', 'waiting')).toEqual({ count: '1 of 1', list: 'waiting', spoken: 'Approvals, 1 of 1 waiting. Back' });
   });
 });

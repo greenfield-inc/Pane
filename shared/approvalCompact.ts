@@ -60,10 +60,12 @@ export function cutAtWord(text: string, max: number): string {
 
 /** Without anything in brackets or #123, and with the spaces those left tidied. */
 function tidy(text: string): string {
-  return text
-    .replace(/\([^)]*\)/gu, '')
+  // Each step reads the text once: no bracket is looked for past the last ")", and a run of spaces
+  // is tried only from its start. A subtitle can be any length.
+  const brackets = text.lastIndexOf(')') + 1;
+  return (text.slice(0, brackets).replace(/\([^)]*\)/gu, '') + text.slice(brackets))
     .replace(/#\d+/gu, '')
-    .replace(/\s+([?:,.])/gu, '$1')
+    .replace(/(?<!\s)\s+([?:,.])/gu, '$1')
     .replace(/\s{2,}/gu, ' ')
     .trim();
 }
@@ -93,7 +95,7 @@ export function cutHeadline(title: string): string {
 
 /** The cut-down subhead: the subtitle's first sentence (of its first line), cut at a word to 80. Undefined without a subtitle. */
 export function cutSubhead(context: string | undefined): string | undefined {
-  const line = context?.split(/\r?\n/u).map(part => part.trim()).find(Boolean);
+  const line = context?.split(/\r\n?|\n/u).map(part => part.trim()).find(Boolean);
   if (!line) return undefined;
   const sentence = tidy(line).split(/(?<=[.?!])\s/u)[0]?.trim();
   return sentence ? cutAtWord(sentence, COMPACT_SUBHEAD_MAX) : undefined;

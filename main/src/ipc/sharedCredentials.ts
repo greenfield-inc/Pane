@@ -2,8 +2,11 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { getPaneEventSink } from '../core/runtime';
 import {
+  applyExperimentalSwitches,
   applyNotifySwitch,
   applySharedCredentials,
+  experimentalSwitchesSchema,
+  readExperimentalSwitches,
   readNotifySwitch,
   readSharedCredentials,
   sharedCredentialsSchema,
@@ -28,9 +31,7 @@ export function registerSharedCredentialHandlers(
   const { configManager } = services;
   const readAll = async () => ({
     ...readSharedCredentials(configManager.getConfig()),
-    paneSecrets: await secrets.exportForSync(),
-    paneSecretReferences: secrets.exportReferencesForSync(),
-    paneLogins: await secrets.exportLoginsForSync(),
+    ...await secrets.exportForSync(),
   });
   commandRegistry.register('credentials:shared:get', async (_input: PaneCommandValue, trusted: PaneCommandValue) => {
     // The local socket passes a caller's own "trusted" argument, so only paired devices over HTTP may sync.
@@ -47,6 +48,7 @@ export function registerSharedCredentialHandlers(
       ...(incoming.paneSecrets ? await secrets.applyFromSync(incoming.paneSecrets) : []),
       ...(incoming.paneSecretReferences ? await secrets.applyReferencesFromSync(incoming.paneSecretReferences) : []),
       ...(incoming.paneLogins ? await secrets.applyLoginsFromSync(incoming.paneLogins) : []),
+      ...(incoming.paneSecretSites ? await secrets.applyStartSitesFromSync(incoming.paneSecretSites) : []),
     ];
     // Carries no values, so no key ever rides an event.
     if (changed.length + changedSecrets.length > 0) getPaneEventSink().send('remote:settings-changed');
@@ -63,5 +65,16 @@ export function registerSharedCredentialHandlers(
     const { notifySwitch, changed } = await applyNotifySwitch(configManager, decodeBoundary(input, sharedNotifySwitchSchema));
     if (changed) getPaneEventSink().send('remote:settings-changed');
     return notifySwitch;
+  });
+  // The synced Experimental switches, with the same callers and their own commands for the same reason.
+  commandRegistry.register('experimental:switches:get', (_input: PaneCommandValue, trusted: PaneCommandValue) => {
+    decodeBoundary(trusted, trustedSchema);
+    return readExperimentalSwitches(configManager.getConfig());
+  });
+  commandRegistry.register('experimental:switches:apply', async (input: PaneCommandValue, trusted: PaneCommandValue) => {
+    decodeBoundary(trusted, trustedSchema);
+    const { switches, changed } = await applyExperimentalSwitches(configManager, decodeBoundary(input, experimentalSwitchesSchema));
+    if (changed) getPaneEventSink().send('remote:settings-changed');
+    return switches;
   });
 }

@@ -171,8 +171,8 @@ blocked rules for every prompt or dialog that can replace its input box. Pi
 keeps its footer and widgets below a dialog, so pi's `live_dialog` scans the
 whole visible screen for a dialog frame: a border row, then the highlighted
 option (`→ `) or the key hint ending in `cancel`, then a border row. Such a
-frame anywhere reads blocked, which holds rather than guesses. Loops and handoff session
-carrying do not offer pi yet.
+frame anywhere reads blocked, which holds rather than guesses. Handoff session
+carrying does not offer pi yet.
 
 `main/src/services/agents/agentResume.ts` → `resolveResumeId` maps the agent to the
 resume id shown in the resume dialog. `sessionManager.resumeInterruptedSessions` and

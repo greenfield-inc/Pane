@@ -144,7 +144,7 @@ describe('installApplicationMenu: View › Zoom', () => {
       return {} as Electron.Menu;
     });
     const onZoom = vi.fn();
-    installApplicationMenu({ isPackaged: true, onAction: vi.fn(), onZoom });
+    installApplicationMenu({ isPackaged: true, onAction: vi.fn(), onZoom, onQuitAndStopAgents: vi.fn() });
 
     const viewItems = template.find(menu => menu.label === 'View')?.submenu;
     // SAFETY: View's submenu is an array of constructor options in nativeMenus.ts.

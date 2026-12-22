@@ -8,11 +8,14 @@ import { chatTabViewer, firstPaintWindow } from '../../../shared/chatTabViewer';
 import { switchMark } from '../../../shared/switchMarks';
 import { useAllMachinesStore } from '../stores/allMachinesStore';
 import { machineMirrorApi, useMachineMirrorStore } from '../stores/machineMirrorStore';
-import { heldRemoteChat, remoteChatClient, showFullRemoteChat, remoteSessionKey, useRemoteSessionView, type RemoteSessionEntry, type RemoteSessionTarget } from '../stores/remoteSessionView';
+import { heldRemoteChat, remoteChatClient, showFullRemoteChat, shownRemoteChat, remoteSessionKey, useRemoteSessionView, type RemoteSessionEntry, type RemoteSessionTarget } from '../stores/remoteSessionView';
 import { clickEngages, dismissKept, engageKey, engageRemoteSession, holdRemoteText, keptEngage, useRemoteEngage, type EngageCause, type HeldText } from '../services/remoteEngage';
 import type { MachineMirrorListing, MachineMirrorSync } from '../../../shared/types/machineMirror';
 import type { MachineState } from '../../../shared/types/machineConnections';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
+import { isImeComposing } from '../utils/ime';
+import type { ChatRendering } from './chatTab/chatRendering';
+import { useTriggerLines } from './triggers/triggerView';
 
 /** Controls of the read-only view a click on doesn't engage (Earlier messages, a link). */
 const VIEW_CONTROLS = 'button, a, [role="tab"], [role="button"], summary';
@@ -93,8 +96,8 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
     viewer.setStartOnRead(false);
     // Left, it keeps nothing and pushes none of this computer's kept chats out; the next visit paints the mirror's window.
     viewer.setKeepOnClose(false);
-    viewer.prime(firstPaintWindow(chat), performance.now());
-  }, [client, chat]);
+    viewer.prime(firstPaintWindow(shownRemoteChat(machineId, entry) ?? chat), performance.now());
+  }, [client, chat, machineId, entry]);
   const panelId = chat?.panelId;
   useEffect(() => {
     if (!panelId || held) return undefined;
@@ -123,6 +126,11 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
     switchMark('remote:paint', { machineId, sessionId, n: shown, status: readAt > 0 ? 'filled' : 'mirror' });
   }, [machineId, sessionId, shown, readAt]);
 
+  // A message a trigger sent says so under it, as on the Session's own computer.
+  const triggerSent = useAllMachinesStore(state => state.snapshots[machineId]?.sessions.find(item => item.id === sessionId)?.triggerSent);
+  const fromTrigger = useTriggerLines(triggerSent);
+  const rendering = useMemo<ChatRendering>(() => ({ fromTrigger }), [fromTrigger]);
+
   let body: React.ReactNode;
   if (terminal) {
     body = <RemoteNote>This Session&apos;s agent runs in a terminal. Press Enter to open it on {machineName}.</RemoteNote>;
@@ -130,6 +138,7 @@ export function RemoteSessionPanel({ target, entry, listing, machine, row, earli
     body = <ChatTabPanel
       key={`${machineId}:${chat.panelId}`}
       panelId={chat.panelId}
+      rendering={rendering}
       client={client}
       connected={online}
       machine={{ id: machineId, name: machineName, os: null, slot: 0, letters: '', local: false }}
@@ -248,7 +257,7 @@ export function HeldComposerBox({ target, machineName, held, failure, engagingCa
             if (event.target.value) engageRemoteSession(target, 'type');
           }}
           onKeyDown={event => {
-            if (event.nativeEvent.isComposing) return;
+            if (isImeComposing(event)) return;
             if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
               event.preventDefault();
               engageRemoteSession(target, 'enter', { send: true });
@@ -341,7 +350,7 @@ export function KeptBar({ kept, machineName, now = Date.now(), takesFocus = fals
         aria-label={`Message on ${machineName}, not sent yet`}
         onChange={event => holdRemoteText(target, event.target.value)}
         onKeyDown={event => {
-          if (event.nativeEvent.isComposing) return;
+          if (isImeComposing(event)) return;
           if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
             event.preventDefault();
             engageRemoteSession(target, 'enter', { send: true });

@@ -28,7 +28,7 @@ import { clearRemoteSession, showRemoteSession } from '../stores/remoteSessionVi
 import { armRestEngage, cancelRemoteEngage } from './remoteEngage';
 import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
-import type { AppConfig } from '../types/config';
+import type { AppConfig } from '../../../shared/types/config';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 
 /** How long the cursor rests on a row before its Session is selected and its agent starts. */

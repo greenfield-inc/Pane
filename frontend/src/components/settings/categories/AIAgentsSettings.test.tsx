@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AIAgentsSettings } from './AIAgentsSettings';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { AppConfig } from '../../../types/config';
+import type { AppConfig } from '../../../../../shared/types/config';
 import { DEFAULT_SETTINGS_PREFERENCES } from '../../../types/settings';
 
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, '\'').replace(/\s+/g, ' ');

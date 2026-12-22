@@ -35,7 +35,7 @@ const sharedOverviews = new WeakMap<SessionWorkerSource, Map<string, SharedOverv
 
 /**
  * Follows one Session's overview with at most one read out at a time per source and Session,
- * however many watches there are, so a watch replaced mid-read (Autopilot's walk changing) joins
+ * however many watches there are, so a watch replaced mid-read joins
  * the read already out instead of starting another (review F-3 on #1281). `refresh` asks for a
  * read: during one, it reads once more after it. `join` reads only when none is out. Reads still
  * queued when the last watch stops are dropped.
@@ -93,7 +93,7 @@ export function useSessionWorkers(source: SessionWorkerSource, sessionId: string
 }
 
 /**
- * Keeps the worker lines of several Sessions current, such as the ones Autopilot walks
+ * Keeps the worker lines of several Sessions current
  * (D-276), and arrives merged in the order of `sessionIds`. One subscription serves them all:
  * a change read again only the Session it names, and a change naming none reads every one
  * (review F-3 on #1281). A failed or empty read keeps that Session's last lines. Returns the stop.
@@ -124,16 +124,4 @@ export function watchManySessionWorkers(source: SessionWorkerSource, sessionIds:
   });
   follows.forEach(follow => follow.join());
   return () => { live = false; if (timer) clearTimeout(timer); unsubscribe(); follows.forEach(follow => follow.stop()); };
-}
-
-/** The worker lines of several Sessions; `sessionIds` is compared by value, so a new array with the same ids keeps the watches. */
-export function useManySessionWorkers(source: SessionWorkerSource, sessionIds: readonly string[]): ChatWorkerLine[] {
-  const key = sessionIds.join('\n');
-  const [workers, setWorkers] = useState<ChatWorkerLine[]>([]);
-  useEffect(() => {
-    setWorkers([]);
-    if (!key) return;
-    return watchManySessionWorkers(source, key.split('\n'), setWorkers);
-  }, [source, key]);
-  return workers;
 }

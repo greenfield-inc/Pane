@@ -2,7 +2,7 @@ import type { AllMachinesList, RecentRow } from '@/features/allMachines/allMachi
 import { sessionKey, waitingCounts } from '@/features/approvals/approvals';
 
 /**
- * Home's four tiles: each counts something and, when selected, lists it below. Ready is not one
+ * The four counts the collapsed rail and the widgets show (and the onboarding draws). Ready is not one
  * (D-17): a Pane that finished unseen is still listed under All panes, and widgets on builds from
  * before still link to `tile=ready`, which opens All panes.
  */
@@ -11,7 +11,7 @@ export type BoardTile = 'all' | 'needs' | 'working' | 'pinned';
 export type PaneRecentRow = Extract<RecentRow, { type: 'pane' }>;
 
 /**
- * The tiles' counts. Needs you counts what waits on you: approvals (not answers held for Undo,
+ * What each counts. Needs you counts what waits on you: approvals (not answers held for Undo,
  * replies the agent is reading, stale items or machines that are offline) and Panes blocked at a
  * terminal prompt (D-81). Working counts Panes whose agent works, leaving paused ones out. Pinned
  * counts the pinned Panes on machines the phone can reach. All panes counts every open Pane.
@@ -36,7 +36,7 @@ export function tilePanes(recent: readonly RecentRow[], tile: 'working' | 'ready
 }
 
 /**
- * The Panes the Pinned tile lists: pinned, on a machine the phone can reach, newest activity
+ * The Panes a Pinned list holds: pinned, on a machine the phone can reach, newest activity
  * first. Paused ones stay: a pin is the person's own mark, whatever the agent is doing.
  */
 export function pinnedPanes(recent: readonly RecentRow[]): PaneRecentRow[] {

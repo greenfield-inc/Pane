@@ -18,7 +18,10 @@ export interface UsageEvent {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  /** All cache writes, whatever their lifetime. */
   cacheCreationTokens: number;
+  /** The part of `cacheCreationTokens` written with Anthropic's 1-hour lifetime, which costs more. */
+  cacheCreation1hTokens?: number;
   /** Provider session id from the transcript, when present. */
   agentSessionId: string | null;
   /** Message id — the primary dedupe key across re-scans. */
@@ -34,6 +37,8 @@ export interface ModelPrice {
   outputPerMTok: number;
   cacheReadPerMTok: number;
   cacheWritePerMTok: number;
+  /** Anthropic's 1-hour cache writes. Left out when the provider has no separate rate. */
+  cacheWrite1hPerMTok?: number;
 }
 
 export interface UsageTotals {
@@ -208,8 +213,11 @@ export interface UsageReport {
  *     session and no cwd, so those rows have to be read again.
  * v4: Codex rate-limit fields that the provider reports but v3 dropped:
  *     credits, rate_limit_reached_type, spend_control_reached, limit_name.
+ * v5: Codex repeats a `token_count` event without new usage, and v4 counted
+ *     each repeat. Claude cache writes now record their 1-hour part, and
+ *     `<synthetic>` error turns are skipped.
  */
-export const USAGE_PARSER_VERSION = 4;
+export const USAGE_PARSER_VERSION = 5;
 export const DEFAULT_USAGE_RANGE_DAYS = 30;
 /** Events older than this are swept at startup to bound the table. */
 export const USAGE_RETENTION_DAYS = 180;

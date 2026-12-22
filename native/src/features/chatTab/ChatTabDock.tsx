@@ -9,6 +9,7 @@ import type { AgentChatPermission } from '@shared/types/agentChat';
 import type { ChatTabAnswer, ChatTabProblem, ChatTabQuestion, ChatTabQueuedPrompt } from '@shared/types/chatTab';
 import type { JsonValue } from '@shared/validation/boundaryDecoder';
 
+import { RowTouch } from '@/features/panes/RowTouch';
 import { monoFontFamily, scaleType, useTheme } from '@/theme';
 import { Icon, Text } from '@/ui';
 
@@ -45,19 +46,20 @@ export function ProblemBanner({ problem, agent, busy, readOnly, onRestart, onSig
 
 function Plan({ text }: { text: string }) {
   const theme = useTheme();
-  const renderer = useLinkRenderer();
+  // The box is capped at 220 pt and doesn't scroll down, so its tables keep columns that wrap the fewest lines.
+  const renderer = useLinkRenderer(undefined, { windowTables: true });
   const content = useMarkdown(text, { colorScheme: theme.scheme, renderer, styles: { text: { color: theme.chat.foreground, fontSize: 14 * theme.uiScale, lineHeight: 20 * theme.uiScale } } });
   return <View style={[styles.detail, { borderColor: theme.chat.border, backgroundColor: theme.chat.background }]}>{content}</View>;
 }
 
-/** An approval docked above the composer with exactly the adapter's choices (round 2 phone screen). */
+/** An approval docked above the composer with exactly the adapter's choices (round 2 phone screen). A plan's code and tables scroll sideways, so RowTouch is around the buttons only. */
 export function ApprovalCard({ permission, agent, disabled, onAnswer }: { permission: AgentChatPermission; agent: string; disabled: boolean; onAnswer: (optionId: string) => void }) {
   const theme = useTheme();
   const summary = permissionSummary(permission, agent);
   return <View testID="chat-approval" style={[styles.card, { borderColor: theme.colors.warning, backgroundColor: theme.chat.card }]}>
     <View style={styles.row}><Icon ios="exclamationmark.shield" android="shield" size={16} color={theme.colors.warning} /><Text variant="headline" style={{ color: theme.chat.foreground, flexShrink: 1 }}>{summary.heading}</Text></View>
     {summary.plan ? <Plan text={summary.plan} /> : summary.detail ? <Text selectable numberOfLines={6} variant="footnote" style={[styles.detail, { color: theme.chat.foreground, borderColor: theme.chat.border, fontFamily: monoFontFamily }]}>{summary.detail}</Text> : null}
-    <View style={styles.choices}>{permission.options.map((option, index) => <DockButton key={option.optionId} testID={`chat-approval-${index}`} title={option.name} primary={index === 0} disabled={disabled} onPress={() => onAnswer(option.optionId)} />)}</View>
+    <RowTouch style={styles.choices}>{permission.options.map((option, index) => <DockButton key={option.optionId} testID={`chat-approval-${index}`} title={option.name} primary={index === 0} disabled={disabled} onPress={() => onAnswer(option.optionId)} />)}</RowTouch>
     <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>or type to tell {agent} what to do instead</Text>
   </View>;
 }
@@ -69,13 +71,13 @@ function QuestionInput({ field, value, disabled, heading, onChange }: { field: Q
     {!!field.title && <Text variant={heading ? 'headline' : 'subhead'} style={{ color: heading ? theme.chat.foreground : theme.chat.mutedForeground }}>{field.title}</Text>}
     {heading && !!field.description && <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{field.description}</Text>}
     {field.kind === 'single' || field.kind === 'multiple'
-      ? <View style={styles.choices}>{field.choices.map(choice => {
+      ? <RowTouch style={styles.choices}>{field.choices.map(choice => {
         const chosen = field.kind === 'single' ? value === choice.value : Array.isArray(value) && value.includes(choice.value);
         return <DockButton key={choice.value} testID={`chat-choice-${choice.value}`} title={choice.title} primary={chosen} disabled={disabled} onPress={() => {
           if (field.kind === 'single') onChange(choice.value);
           else { const list = Array.isArray(value) ? value : []; onChange(chosen ? list.filter(entry => entry !== choice.value) : [...list, choice.value]); }
         }} />;
-      })}</View>
+      })}</RowTouch>
       : <TextInput testID={`chat-field-${field.key}`} accessibilityLabel={field.title} placeholder={field.required ? 'Your answer' : 'Your own answer (optional)'} placeholderTextColor={theme.chat.mutedForeground} editable={!disabled}
         value={typeof value === 'string' ? value : ''} onChangeText={onChange} style={[scaleType(styles.input, theme.uiScale), { color: theme.chat.foreground, borderColor: theme.chat.border }]} />}
   </View>;
@@ -103,10 +105,10 @@ export function QuestionCard({ question, disabled, onAnswer }: { question: ChatT
       <Text variant="headline" style={{ color: theme.chat.foreground }}>{question.message}</Text>
       {fields.map(field => <QuestionInput key={field.key} field={field.title === question.message ? { ...field, title: '' } : field} heading={false} value={values[field.key]} disabled={disabled} onChange={value => set(field.key, value)} />)}
       {unshown.length > 0 && <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>Pane can't show {unshown.join(', ')}, so you can only skip this question.</Text>}
-      <View style={styles.row}>
+      <RowTouch style={styles.row}>
         <DockButton testID="chat-question-answer" title="Answer" primary disabled={disabled || !content} onPress={answer} />
         <DockButton testID="chat-question-skip" title="Skip" disabled={disabled} onPress={() => onAnswer({ action: 'decline' })} />
-      </View>
+      </RowTouch>
     </View>;
   }
   const step = steps[index] ?? [];
@@ -125,28 +127,34 @@ export function QuestionCard({ question, disabled, onAnswer }: { question: ChatT
       <Text testID="chat-question-count" variant="footnote" style={{ color: theme.chat.mutedForeground }}>{index + 1} of {steps.length}</Text>
     </View>
     {step.map((field, position) => <QuestionInput key={field.key} field={field} heading={position === 0} value={values[field.key]} disabled={disabled} onChange={value => set(field.key, value)} />)}
-    {last && <View style={[styles.review, { borderColor: theme.chat.border }]}>
+    {last && <RowTouch style={[styles.review, { borderColor: theme.chat.border }]}>
       {steps.slice(0, -1).map((earlier, position) => <Pressable key={position} testID={`chat-question-review-${position}`} accessibilityRole="button" accessibilityLabel={`Change: ${earlier[0]?.title ?? ''}`} onPress={() => setIndex(position)} style={styles.reviewRow}>
         <Text variant="footnote" numberOfLines={1} style={{ color: theme.chat.mutedForeground, maxWidth: '40%' }}>{earlier[0]?.title}</Text>
         <Text variant="footnote" numberOfLines={1} style={{ color: theme.chat.foreground, flex: 1 }}>{stepSummary(earlier, values) ?? 'Skipped'}</Text>
       </Pressable>)}
-    </View>}
-    <View style={styles.row}>
+    </RowTouch>}
+    <RowTouch style={styles.row}>
       {last
         ? <DockButton testID="chat-question-answer" title="Answer" primary disabled={disabled || !content} onPress={answer} />
         : <DockButton testID="chat-question-next" title="Next" primary disabled={disabled || !stepSummary(step, values)} onPress={() => setIndex(index + 1)} />}
       <DockButton testID="chat-question-skip" title="Skip" disabled={disabled} onPress={skip} />
       {index > 0 && <DockButton testID="chat-question-back" title="Back" disabled={disabled} onPress={() => setIndex(index - 1)} />}
-    </View>
+    </RowTouch>
   </View>;
 }
 
-export function QueueList({ queue, onRemove, label }: { queue: ChatTabQueuedPrompt[]; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
+/** Messages waiting for the agent: not in the conversation yet, so each says when it goes above its words. */
+export function QueueList({ queue, sending, onRemove, label }: { queue: ChatTabQueuedPrompt[]; /** The operation ID of one the computer doesn't have yet. */ sending?: string; onRemove: (operationId: string) => void; label?: (text: string) => string | undefined }) {
   const theme = useTheme();
-  return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { borderColor: theme.chat.border }]}>
-    <Text variant="subhead" numberOfLines={1} style={{ color: theme.chat.foreground, flex: 1 }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
-    <Text variant="footnote" style={{ color: theme.chat.mutedForeground }}>{index === 0 ? 'Sends next' : 'Queued'}</Text>
-    <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" onPress={() => onRemove(item.operationId)} style={styles.icon}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
+  return <View style={styles.queue}>{queue.map((item, index) => <View key={item.operationId} testID="chat-queued" style={[styles.queued, { backgroundColor: theme.chat.muted }]}>
+    <View style={styles.queuedText}>
+      <View style={styles.queuedWhen}>
+        <Icon ios="clock" android="schedule" size={13} color={theme.chat.mutedForeground} />
+        <Text variant="rowDetail" style={{ color: theme.chat.mutedForeground, fontWeight: '600' }}>{item.operationId === sending ? 'Sending' : index === 0 ? 'Sends next' : 'Queued'}</Text>
+      </View>
+      <Text variant="subhead" numberOfLines={2} style={{ color: theme.chat.foreground }}>{label?.(item.text) ?? queuedLabel(item)}</Text>
+    </View>
+    <Pressable testID="chat-unqueue" accessibilityRole="button" accessibilityLabel="Remove from queue" disabled={item.operationId === sending} onPress={() => onRemove(item.operationId)} style={[styles.icon, item.operationId === sending ? { opacity: 0.5 } : null]}><Icon ios="xmark" android="close" size={14} color={theme.chat.mutedForeground} /></Pressable>
   </View>)}</View>;
 }
 
@@ -163,6 +171,8 @@ const styles = StyleSheet.create({
   reviewRow: { flexDirection: 'row', gap: 12, minHeight: 32, alignItems: 'center' },
   input: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, minHeight: 44, paddingHorizontal: 10, fontSize: 16 },
   queue: { gap: 6 },
-  queued: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: StyleSheet.hairlineWidth, borderStyle: 'dashed', borderRadius: 12, paddingLeft: 12 },
+  queued: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 16, paddingLeft: 14 },
+  queuedText: { flex: 1, paddingVertical: 8, gap: 1 },
+  queuedWhen: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
 });

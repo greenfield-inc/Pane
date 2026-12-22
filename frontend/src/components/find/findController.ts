@@ -106,6 +106,7 @@ export function registerFindTarget(panelId: string, target: FindTarget): () => v
   }
   return () => {
     if (targets.get(panelId) === target) targets.delete(panelId);
+    focusBefore.delete(panelId);
   };
 }
 
@@ -122,6 +123,7 @@ export function syncFindMode(panelId: string): void {
   const mode = target.adapter.mode();
   if (mode === 'native') {
     target.adapter.clear();
+    focusBefore.delete(panelId);
     updateBar(panelId, { open: false, result: EMPTY_RESULT, noText: false });
     return;
   }
@@ -137,7 +139,7 @@ export function syncFindMode(panelId: string): void {
 }
 
 /**
- * The tab's content was replaced wholesale (a Summary frame reloaded, a
+ * The tab's content was replaced wholesale (an Explainer frame reloaded, a
  * reference page finished loading): run the open query again from scratch.
  */
 export function refreshFind(panelId: string): void {
@@ -169,6 +171,7 @@ export function openFind(panelId: string, options: { seed?: boolean } = {}): boo
   if (mode === 'native') return false;
 
   const bar = getFindBar(panelId);
+  if (!bar.open) rememberFocus(panelId);
   const noText = mode === 'none';
   const seed = noText || options.seed === false ? null : seedFromSelection(target.adapter);
   const query = seed ?? bar.query;
@@ -209,12 +212,29 @@ export function stepFind(panelId: string, direction: 'next' | 'prev'): boolean {
   return true;
 }
 
+// What had focus as each bar opened: a page, a field, a button. Esc gives it back.
+const focusBefore = new Map<string, HTMLElement>();
+
+function rememberFocus(panelId: string): void {
+  focusBefore.delete(panelId);
+  // Unit tests run the controller without a page.
+  if (!('document' in globalThis)) return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== document.body && !active.dataset.findInput) focusBefore.set(panelId, active);
+}
+
 export function closeFind(panelId: string): void {
   const bar = getFindBar(panelId);
   if (!bar.open) return;
   const target = targets.get(panelId);
   target?.adapter.clear();
   updateBar(panelId, { open: false, result: EMPTY_RESULT, noText: false });
+  const before = focusBefore.get(panelId);
+  focusBefore.delete(panelId);
+  if (before?.isConnected) {
+    before.focus({ preventScroll: true });
+    if (document.activeElement === before) return;
+  }
   target?.adapter.restoreFocus?.();
 }
 
@@ -232,5 +252,6 @@ export function closeFindWithin(container: { contains(node: Element): boolean })
 
 export function resetFindForTests(): void {
   targets.clear();
+  focusBefore.clear();
   useFindStore.setState({ bars: {} });
 }

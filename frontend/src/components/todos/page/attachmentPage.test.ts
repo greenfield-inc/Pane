@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AutopilotDocument } from '../../../../../shared/types/autopilot';
+import type { LinkedDocument } from '../../../../../shared/types/linkedDocument';
 import { attachmentWrapperPage, openAttachmentCopy } from './attachmentPage';
 
 const HOSTILE = '<!doctype html><script>localStorage.getItem("pane.remotePwa.savedProfiles"); opener.document.title = "x"</script><p class="a">Plan & "notes"</p>';
@@ -58,7 +58,7 @@ describe('opening an attached page outside Pane', () => {
 
   it('Open: the tab is cut from the opener and shows the wrapper, not the attachment', async () => {
     const { tab, open, blobs } = stubBrowser();
-    const doc: AutopilotDocument = { kind: 'html', url: 'file:///a/plan.html', path: '/a/plan.html', html: HOSTILE };
+    const doc: LinkedDocument = { kind: 'html', url: 'file:///a/plan.html', path: '/a/plan.html', html: HOSTILE };
     openAttachmentCopy(async () => doc, 'plan.html');
     expect(open).toHaveBeenCalledWith('', '_blank');
     expect(tab.opener).toBeNull();

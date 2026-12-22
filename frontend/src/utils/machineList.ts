@@ -1,10 +1,11 @@
 import { MACHINE_COLOR_NAMES, assignMachineColorSlots, preferredMachineColorSlot, settleMachineColorSlots } from '../../../shared/utils/machineColor';
 import { assignMachineLetters, machineMarkKey, resolveMachineMark, type MachineColorName, type MachineMarkOverrides } from '../../../shared/utils/machineMarks';
-import { formatDistanceToNow } from './timestampUtils';
+import { formatDistanceToNow } from '../../../shared/utils/timestampUtils';
 import {
   COMPUTER_ROUTE_LABELS,
   findComputer,
   isWatchedComputer,
+  usableRoutes,
   routeProfile,
   type ComputerRouteKind,
   type RemoteComputer,
@@ -232,7 +233,9 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
     const machine = joined.get(computer.id);
     const state = statesById.get(computer.id);
     const routeInUse = active ? connectionState.activeRouteId : state?.routeId;
-    const routes = computer.routes.map((route): RoutePill => ({
+    // A computer that stays listed only because it is turned off keeps a route with no token: it isn't linked.
+    const usable = usableRoutes(computer);
+    const routes = usable.map((route): RoutePill => ({
       id: route.id,
       kind: route.kind,
       label: COMPUTER_ROUTE_LABELS[route.kind],
@@ -240,12 +243,12 @@ function listMachines({ connectionState, computers, tailnet, localName, localOs,
       down: tailscaleDown && route.kind === 'tailscale',
     }));
     const needsLink = routes.every((route) => route.down);
-    const tailscaleOnly = computer.routes.every((route) => route.kind === 'tailscale');
-    const inUse = computer.routes.find((route) => route.id === routeInUse) ?? computer.routes[0];
+    const tailscaleOnly = usable.every((route) => route.kind === 'tailscale');
+    const inUse = usable.find((route) => route.id === routeInUse) ?? usable[0] ?? computer.routes[0];
     const os = computer.os ?? machine?.os ?? null;
     const base = { id: computer.id, name: computer.label, os, kind: 'computer' as const, slot: slotFor(colorName(computer)), routes, needsLink, computer, profile: routeProfile(computer, inUse), tailnet: machine, readOnly: isWatchedComputer(computer) };
 
-    const idle = idleState({ machine, state, needsLink, tailscaleOnly, tailnetListed: tailnet?.ok === true });
+    const idle = idleState({ machine, state, linked: usable.length > 0, needsLink, tailscaleOnly, tailnetListed: tailnet?.ok === true });
     // An active computer that now wants a password asks for it instead of retrying the stored one.
     const needsPassword = active && connectionState.status !== 'connected' && idle.action === 'password';
     if (!active) return { ...base, active, presence: idle.presence, stateText: idle.stateText, subtitle: subtitle(os, idle.stateText), action: idle.action };
@@ -292,14 +295,17 @@ interface IdleState {
 }
 
 /** A saved computer agents do not run on now: what All machines or the Tailscale listing says of it. */
-function idleState({ machine, state, needsLink, tailscaleOnly, tailnetListed }: {
+function idleState({ machine, state, linked, needsLink, tailscaleOnly, tailnetListed }: {
   machine: TailnetMachine | undefined;
   /** The Tailscale listing answered. */
   tailnetListed: boolean;
   state: MachineState | undefined;
+  /** It has a route to connect on. */
+  linked: boolean;
   needsLink: boolean;
   tailscaleOnly: boolean;
 }): IdleState {
+  if (!linked) return { presence: 'dimmed', stateText: 'Not linked', action: 'none' };
   if (needsLink) return { presence: 'dimmed', stateText: SIGNED_OUT, action: 'none' };
   if (state?.status === 'online') return { presence: 'solid', stateText: 'Online', action: 'switch' };
   if (state?.status === 'offline') {

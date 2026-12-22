@@ -31,6 +31,7 @@ export const AGENTS_CONFIG = {
       "transcriptDirs": [
         ".claude/projects"
       ],
+      "compact": "message",
       "tempDirs": [
         "{tmp}/claude-{uid}"
       ],
@@ -66,6 +67,7 @@ export const AGENTS_CONFIG = {
           "claude-acp"
         ],
         "profileModel": "claude-opus-5-5",
+        "provider": "Anthropic",
         "profileSwitchKeepsConversation": true
       },
       "models": {
@@ -124,6 +126,7 @@ export const AGENTS_CONFIG = {
         ".codex/sessions",
         ".codex/archived_sessions"
       ],
+      "compact": "plain",
       "signIn": [
         "login"
       ],
@@ -150,7 +153,8 @@ export const AGENTS_CONFIG = {
         "registryIds": [
           "codex-acp"
         ],
-        "profileModel": "gpt-6-astra"
+        "profileModel": "gpt-6-astra",
+        "provider": "OpenAI"
       },
       "models": {
         "flag": "-m",
