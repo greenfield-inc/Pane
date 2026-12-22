@@ -23,6 +23,11 @@ export function isAccountId(value: string): value is AccountId {
   return ACCOUNT_ID.test(value);
 }
 
+/** The vendor whose accounts an agent runs on; undefined for an agent without accounts. */
+export function agentAccountVendor(agent: string | undefined): AccountVendor | undefined {
+  return ACCOUNT_VENDORS.find(vendor => vendor === agent);
+}
+
 export function accountVendor(id: AccountId): AccountVendor {
   return id.startsWith('claude/') ? 'claude' : 'codex';
 }
@@ -95,6 +100,15 @@ export interface AgentAccount {
   removed?: true;
 }
 
+/** What is left of one of a plan's limits. */
+export interface AccountLimit {
+  leftPercent: number;
+  /** When it resets, in the tool's own words. */
+  resets?: string;
+  /** The same as an ISO time, when Pane could read it. */
+  resetsAt?: string;
+}
+
 /** What the vendor's own tool says about an account on this computer. */
 export interface AgentAccountStatus {
   state: 'signed-in' | 'signed-out' | 'other-login' | 'unknown';
@@ -103,8 +117,11 @@ export interface AgentAccountStatus {
   plan?: string;
   /** Who it is signed in as, where the tool says. */
   login?: { email: string; organization?: string };
-  /** This week's usage; absent when the tool doesn't report one Pane can read. */
-  week?: { leftPercent: number; resets?: string };
+  /** The 5-hour and weekly limits; each absent when the tool doesn't report one Pane can read. An older Pane has no `fiveHour`. */
+  fiveHour?: AccountLimit;
+  week?: AccountLimit;
+  /** When the tool was asked for the limits (ISO); absent without any. */
+  limitsAt?: string;
 }
 
 /** A sign-in the dialog runs (services/accountSignIn.ts), as the dialog that asked sees it. Nobody else gets it. */
@@ -154,4 +171,29 @@ export const accountIdSchema: BoundarySchema<AccountId> = {
 export const accountChoicesSchema: BoundarySchema<AccountChoices> = boundary.object({
   claude: boundary.optional(boundary.refine(accountIdSchema, id => accountVendor(id) === 'claude', 'expected a Claude account')),
   codex: boundary.optional(boundary.refine(accountIdSchema, id => accountVendor(id) === 'codex', 'expected a ChatGPT account')),
+});
+
+/** `accounts:list` and `accounts:status` as another computer answers them. */
+export const agentAccountsSchema: BoundarySchema<AgentAccount[]> = boundary.array(boundary.object({
+  id: accountIdSchema,
+  vendor: boundary.enumeration(...ACCOUNT_VENDORS),
+  name: boundary.string,
+  isDefault: boundary.boolean,
+  folder: boundary.string,
+  removed: boundary.optional(boundary.literal(true)),
+}));
+
+const accountLimitSchema: BoundarySchema<AccountLimit> = boundary.object({
+  leftPercent: boundary.number,
+  resets: boundary.optional(boundary.string),
+  resetsAt: boundary.optional(boundary.string),
+});
+
+export const agentAccountStatusSchema: BoundarySchema<AgentAccountStatus> = boundary.object({
+  state: boundary.enumeration('signed-in', 'signed-out', 'other-login', 'unknown'),
+  detail: boundary.optional(boundary.string),
+  plan: boundary.optional(boundary.string),
+  fiveHour: boundary.optional(accountLimitSchema),
+  week: boundary.optional(accountLimitSchema),
+  limitsAt: boundary.optional(boundary.string),
 });

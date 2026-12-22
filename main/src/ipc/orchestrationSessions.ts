@@ -67,6 +67,7 @@ const createSchema = boundary.object({
   nameFromFirstMessage: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
   groupId: boundary.optional(boundary.nonEmptyString),
+  accounts: boundary.optional(accountChoicesSchema),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
@@ -163,6 +164,7 @@ export function registerOrchestrationSessionHandlers(
     // Its presence says Session create takes a model and effort (a phone ships before this computer's Pane).
     // Listed with chat tabs off too: a terminal Session takes a model.
     chatChoices: await withStartingModels(getChatTabManager().agentChoices()),
+    accountChoice: true,
   })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {

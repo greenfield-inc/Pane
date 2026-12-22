@@ -5,6 +5,7 @@ import type { AppServices } from './types';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import {
+  agentAccountVendor,
   ACCOUNT_VENDOR_INFO,
   accountIdSchema,
   accountNameProblem,
@@ -20,7 +21,7 @@ import {
 import { accountSignInOf, type TerminalPanelState } from '../../../shared/types/panels';
 import { getPaneEventSink } from '../core/runtime';
 import { AccountSignIns } from '../services/accountSignIn';
-import { accountName, agentAccountVendor, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, tabAccounts } from '../services/agentAccounts';
+import { accountName, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, tabAccounts } from '../services/agentAccounts';
 import { resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';

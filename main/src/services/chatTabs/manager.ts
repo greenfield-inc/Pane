@@ -19,7 +19,7 @@ import { QueuedBodies } from './queuedBodies';
 import { SentMessages } from './sentMessages';
 import { agentContent, contentTexts, promptContent, type PromptBody } from './skillDispatch';
 import { RISKY_AGENT_MODES, agentConfig, agentLabel } from '../../../../shared/agents';
-import { agentAccountVendor } from '../agentAccounts';
+import { agentAccountVendor } from '../../../../shared/types/agentAccounts';
 import { arrangeComposerControls, isRiskyMode, paneFullAccessOn } from '../../../../shared/chatComposerControls';
 import type { SessionAgentChoices } from '../../../../shared/types/orchestrationSession';
 import { dividerProfiles, launchProfileRef } from '../../../../shared/agentProfiles';

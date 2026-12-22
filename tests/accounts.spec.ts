@@ -1,14 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { AccountSignIn, AgentAccount, AgentAccountStatus } from '../shared/types/agentAccounts';
-import { normalizeRemoteDaemonConfig, type RemoteDaemonConfig } from '../shared/types/remoteDaemon';
+import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { gotoApp } from './electronApiMock';
-import { dismissStartupDialogs, installSessionsFixture, sessionFixture } from './orchestrationSessionsFixture';
+import { dismissStartupDialogs, installSessionsFixture, sessionFixture, type SessionFixtureOptions } from './orchestrationSessionsFixture';
 
 const account = (vendor: AgentAccount['vendor'], slug: string, name: string, isDefault = false): AgentAccount => ({ id: `${vendor}/${slug}`, vendor, name, isDefault, folder: `/made/up/${vendor}/${slug}` });
 const ORIGINAL = [account('claude', 'main', 'personal', true), account('codex', 'main', 'personal', true)];
+const from = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 const STATUSES = {
-  'claude/main': { state: 'signed-in', plan: 'Max', week: { leftPercent: 4, resets: 'Dec 25, 9pm' } },
-  'claude/work': { state: 'signed-in', plan: 'Pro', week: { leftPercent: 62, resets: 'Dec 28, 9am' } },
+  'claude/main': { state: 'signed-in', plan: 'Max', limitsAt: from(0), fiveHour: { leftPercent: 35, resetsAt: from(2) }, week: { leftPercent: 4, resetsAt: from(55) } },
+  'claude/work': { state: 'signed-in', plan: 'Pro', limitsAt: from(0), fiveHour: { leftPercent: 80, resetsAt: from(4) }, week: { leftPercent: 62, resetsAt: from(140) } },
   'claude/side': { state: 'signed-out' },
   'codex/main': { state: 'signed-in', plan: 'Plus' },
 } satisfies Record<string, AgentAccountStatus>;
@@ -24,8 +25,8 @@ declare global {
   }
 }
 
-async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}, config: { remoteDaemon?: RemoteDaemonConfig } = {}) {
-  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme, ...config } });
+async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded', profiles?: boolean, fixture: SessionFixtureOptions = {}, session: Partial<Parameters<typeof installSessionsFixture>[1][number]> = {}) {
+  await installSessionsFixture(page, [{ ...sessionFixture('shop', 'Shop launch', '', '', '2026-12-20T10:00:00.000Z'), ...session }], [], { initialConfig: { theme, ...(profiles !== undefined && { sessionProfilesEnabled: profiles }) }, ...fixture });
   await page.addInitScript(({ list, statuses }) => {
     let current = list;
     const listeners = new Set<() => void>();
@@ -106,7 +107,102 @@ test('a Session uses another account, and the title bar says so until it goes ba
   await page.getByTestId('session-account').press('ArrowRight');
   await expect(menu.getByRole('menuitemradio', { name: /work/ })).toHaveAttribute('aria-checked', 'true');
   await menu.getByRole('menuitemradio', { name: /default/ }).click();
-  await expect(page.getByTestId('session-account-chip')).toHaveCount(0);
+  // The default has 4% of its week left, so the title bar names it too, in amber.
+  const chip = page.getByTestId('session-account-chip');
+  await expect(chip).toHaveText('Claude · personal· 4% of week left');
+  await expect(chip).toHaveAttribute('data-low', '');
+  await chip.click();
+  await expect(menu).toContainText('personal: 4% of the week left until');
+  await expect(menu).toContainText('A running agent keeps its account until you restart it.');
+  await menu.getByRole('menuitem', { name: 'Use Claude · work' }).click();
+  await expect(chip).toHaveText('Claude · work');
+  await expect(chip).not.toHaveAttribute('data-low', '');
+});
+
+const createInput = (page: Page) => page.evaluate(() => {
+  // SAFETY: installSessionsFixture adds this control before the app loads.
+  const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationCreateInputs: () => JsonObject[] } };
+  return mockWindow.__paneTestElectronMock.getOrchestrationCreateInputs()[0];
+});
+
+for (const profiles of [true, false]) {
+  test(`New Session ${profiles ? 'page' : 'dialog'}: names the default, suggests the account with the most left, and creates on it once tapped`, async ({ page }) => {
+    await open(page, [...ORIGINAL, account('claude', 'work', 'work'), account('claude', 'side', 'side project')], 'light-rounded', profiles);
+    await page.getByTestId('new-orchestration-session').click();
+    const field = page.getByTestId('new-session-account');
+    const button = page.getByTestId('new-session-account-button');
+    await expect(button).toContainText('Claude · personal');
+    await expect(button).toContainText('The default on this');
+    await expect(button).toContainText('35% left');
+    await expect(field.getByTestId('account-suggestion')).toContainText('personal: 4% of the week left until');
+    await expect(field.getByTestId('account-suggestion')).toContainText('work has the most left to use now (62% of the week).');
+    // Escape closes the list, not New Session.
+    await button.click();
+    const list = page.getByRole('menu', { name: 'Claude account' });
+    await expect(list.getByRole('menuitemradio', { name: /side project/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(list).toBeHidden();
+    await field.getByRole('button', { name: 'Use Claude · work' }).click();
+    await expect(button).toContainText('Chosen for this Session');
+    await expect(field.getByTestId('account-suggestion')).toHaveCount(0);
+    await page.getByRole('button', { name: profiles ? 'Create session' : 'Create Session', exact: true }).click();
+    await expect.poll(() => createInput(page)).toMatchObject({ agent: 'claude', accounts: { claude: 'claude/work' } });
+  });
+}
+
+test('a linked computer uses its own accounts and limits, and an older Pane there shows them without a choice', async ({ page }) => {
+  const remote = (id: string) => ({ id, label: id, kind: 'remote' as const, status: 'online' as const, offlineSince: null });
+  const reads = (runtimes: JsonObject, status: JsonObject) => ({
+    'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:list': { success: true, data: { sessions: [] } },
+    'orchestration-sessions:runtimes': { success: true, data: { distributions: [], chatTabs: true, ...runtimes } },
+    'accounts:list': { success: true, data: [{ ...account('claude', 'main', 'studio', true) }, { ...account('claude', 'work', 'work') }] },
+    'accounts:status': { success: true, data: status },
+  });
+  await open(page, [...ORIGINAL, account('claude', 'work', 'work')], 'light-rounded', true, {
+    machineConnections: {
+      machines: [{ id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null }, remote('build-box'), remote('old-box')],
+      reads: {
+        'build-box': reads({ accountChoice: true }, { state: 'signed-in', limitsAt: from(0), fiveHour: { leftPercent: 71, resetsAt: from(3) }, week: { leftPercent: 48, resetsAt: from(90) } }),
+        'old-box': reads({}, { state: 'signed-in', week: { leftPercent: 33, resets: 'Dec 28, 9am' } }),
+      },
+    },
+    machines: { machineRunAnswers: { 'build-box': { 'create-session': { success: true, data: { session: { id: 'remote-session' } } } } } },
+  });
+  const runOn = async (name: string) => {
+    await page.getByRole('button', { name: 'Run on', exact: true }).click();
+    await page.getByRole('menuitemradio', { name, exact: true }).click();
+  };
+  await page.getByTestId('new-orchestration-session').click();
+  const button = page.getByTestId('new-session-account-button');
+  await page.getByRole('button', { name: 'Use Claude · work' }).click();
+  await runOn('old-box');
+  await expect(button).toContainText('33% left');
+  await expect(button).toContainText('unknown');
+  await expect(button).toBeDisabled();
+  await expect(page.getByTestId('new-session-account')).toContainText('Update Pane on old-box');
+  await runOn('build-box');
+  // What was picked for this computer isn't carried over.
+  await expect(button).toContainText('Claude · studio');
+  await expect(button).toContainText('The default on build-box');
+  await expect(button).toContainText('71% left');
+  await button.click();
+  await page.getByRole('menuitemradio', { name: /Claude · work/ }).click();
+  await page.getByTestId('create-new-submit').click();
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ machineId: string; command: JsonObject }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns();
+  })).toContainEqual({ machineId: 'build-box', command: { type: 'create-session', input: expect.objectContaining({ accounts: { claude: 'claude/work' } }) } });
+});
+
+test('New Session offers no account with one login per tool, and sends none', async ({ page }) => {
+  await open(page, ORIGINAL, 'light-rounded', true);
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(page.getByTestId('create-new-submit')).toBeVisible();
+  await expect(page.getByTestId('new-session-account')).toHaveCount(0);
+  await page.getByTestId('create-new-submit').click();
+  await expect.poll(() => createInput(page)).toBeTruthy();
+  expect(await createInput(page)).not.toHaveProperty('accounts');
 });
 
 test('Settings lists the accounts, adds one by name and makes another the default', async ({ page }) => {
@@ -201,8 +297,8 @@ test('each way a sign-in can end offers the next step', async ({ page }) => {
 });
 
 test('on a linked computer the prompt is open from the start, and the page opens in this browser', async ({ page }) => {
-  const remoteDaemon = normalizeRemoteDaemonConfig({ client: { mode: 'remote', activeProfileId: 'studio', profiles: [], computers: [{ id: 'studio', label: 'studio-mac', routes: [{ id: 'lan:studio', kind: 'lan', source: 'link', baseUrl: 'http://192.0.2.7:42137', token: 'made-up' }] }] } });
-  await open(page, SIDE, 'light-rounded', {}, { remoteDaemon });
+  const remoteDaemon = { client: { mode: 'remote', activeProfileId: 'studio', profiles: [], computers: [{ id: 'studio', label: 'studio-mac', routes: [{ id: 'lan:studio', kind: 'lan', source: 'link', baseUrl: 'http://192.0.2.7:42137', token: 'made-up' }] }] } };
+  await open(page, SIDE, 'light-rounded', undefined, { initialConfig: { remoteDaemon } });
   await page.keyboard.press('ControlOrMeta+Comma');
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
   await next(page, { state: 'waiting', link: LINK, output: PROMPT });
@@ -225,7 +321,7 @@ test('a Session whose account is signed out says so, signs in over it and starts
         : invoke(channel, ...args);
     });
   });
-  await open(page, SIDE, 'light-rounded', { accounts: { claude: 'claude/side' } });
+  await open(page, SIDE, 'light-rounded', undefined, {}, { accounts: { claude: 'claude/side' } });
   await page.getByTestId('orchestration-session-shop').click();
   const card = page.getByTestId('account-signed-out');
   await expect(card).toContainText('Claude · side project isn\'t signed in on');
