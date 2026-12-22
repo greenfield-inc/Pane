@@ -1364,6 +1364,19 @@ export interface RunpanePanelOpenResult {
   placement: RunpanePanelOpenPlacement;
   active: boolean;
   reused: boolean;
+  /** Present when the opened host HTML page names local files a connected desktop won't load. */
+  warnings?: RunpanePanelOpenWarning[];
+}
+
+/**
+ * A host file page loads, on a connected desktop, only files in its own folder and the folders
+ * inside it. `OUTSIDE_PAGE_FOLDER` lists the files the page names outside it; the tab still opens.
+ */
+export interface RunpanePanelOpenWarning {
+  code: 'OUTSIDE_PAGE_FOLDER';
+  /** Host paths of the referenced files outside the page's folder. */
+  files: string[];
+  fix: string;
 }
 
 export interface RunpanePanelCloseRequest {
