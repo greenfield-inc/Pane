@@ -4,6 +4,7 @@ import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, 
 import type { MachineCommand, MachineReadChannel, MachineResult, MachineState } from '../../../shared/types/machineConnections';
 import { SESSION_LIST_SUMMARY, type OrchestrationSessionCreateInput, type SessionRuntimes } from '../../../shared/types/orchestrationSession';
 import { agentFarmProfileListSchema, type AgentFarmProfileList } from '../../../shared/types/agentFarmProfiles';
+import { chatControlSchema } from '../../../shared/types/chatTabDecoders';
 import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { MachineEntry, MachineOs } from './machineList';
 import { startOwnPaneCreation } from './ownPaneCreations';
@@ -106,6 +107,7 @@ const runtimesSchema = boundary.object({
   distributions: boundary.array(boundary.string),
   promptAtLaunch: boundary.optional(boundary.boolean),
   chatTabs: boundary.optional(boundary.boolean),
+  chatChoices: boundary.optional(boundary.record(boundary.object({ model: boundary.optional(chatControlSchema), effort: boundary.optional(chatControlSchema) }))),
 });
 const sessionNamesSchema = boundary.object({ sessions: boundary.array(boundary.object({ name: boundary.string })) });
 const createdPaneSchema = boundary.object({ id: boundary.nonEmptyString, clientRequestId: boundary.optional(boundary.string) });

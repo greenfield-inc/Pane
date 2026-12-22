@@ -1,7 +1,7 @@
 import { agentConfig, agentLabel } from '@shared/agents';
 import { triggerLabels, type ComposerControls } from '@shared/chatComposerControls';
+import { chosenValue as chosen, defaultModelValue as defaultValue } from '@shared/newSession/modelPick';
 import { modelDisplayName, type SessionChoice } from '@shared/newSession/sessionChoices';
-import type { AgentChatConfigOption } from '@shared/types/agentChat';
 import type { AgentFarmProfileEntry, AgentFarmProfileVariant } from '@shared/types/agentFarmProfiles';
 import type { OrchestrationSessionCreateInput, SessionRuntimes } from '@shared/types/orchestrationSession';
 
@@ -79,18 +79,6 @@ export function modelChoice({ to, profiles, runtimes, inChat, machineName, remem
     label: [labels.model ?? defaultLabel, labels.effort].filter(Boolean).join(' · '),
     input: { ...(model && { model }), ...(effort && { effort }) },
   };
-}
-
-/** The remembered value when this computer offers it. */
-function chosen(control: AgentChatConfigOption | undefined, value: string | undefined): string | undefined {
-  return value !== undefined && control?.options.some(option => option.value === value) ? value : undefined;
-}
-
-/** The choice that leaves the agent on its own model: "Default", or the model Pane's plain profile names, by id or as shown. */
-function defaultValue(control: AgentChatConfigOption, defaultModel: string): string {
-  const shown = modelDisplayName(defaultModel);
-  const named = (option: { value: string; name: string }) => option.value === defaultModel || option.name.replace(/\s*\((recommended|default)\)\s*$/i, '') === shown;
-  return (control.options.find(option => option.value === 'default') ?? control.options.find(named))?.value ?? '';
 }
 
 export function variantLabel({ model, effort }: Pick<AgentFarmProfileVariant, 'model' | 'effort'>): string {

@@ -88,9 +88,10 @@ The agent or profile appears above the message. The list starts with plain
 Claude and Codex. The message grows from about three lines to 60% of the
 window before it scrolls. Use **+** for **Upload images** or **Pin on start**.
 The latter changes the same **Start pinned** setting as **More options**.
-For plain Claude and Codex, the default model appears beside the send arrow.
-Hover over it for guidance on the launch command. A profile chooses its own
-model. **Run on** and **More options** sit below the message, followed by the
+For plain Claude and Codex, pick the model beside the send arrow, in the same
+menu a chat's composer has; it isn't remembered for the next Session. A profile
+or a launch command of your own sets the model instead, and the page says so.
+**Run on** and **More options** sit below the message, followed by the
 three most recent Sessions. Click a Session to open it.
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
@@ -1727,12 +1728,19 @@ own: the Session's chat sets them before its first message, as
 `runpane panels create --chat --model --effort` does. Create refuses them with
 a profile (`ERR_SESSION_CHOICES`; pick a variant, `plugin/profile:variant`,
 instead), including one the launch command or the computer's default launch
-command names, and for a Session that would start in a terminal. The Session
-keeps them until its chat is made, so a create cut short still starts on them.
+command names. The Session keeps them until its chat is made, so a create cut
+short still starts on them. A Session that starts in a terminal takes only
+`model`, which Pane adds to Claude's or Codex's own launch command
+(`claude --dangerously-skip-permissions --model sonnet`), so a restart or resume
+runs it again. There it may hold only letters, digits and `. _ : / - [ ]`; with
+an effort or a launch command of the caller's it is refused.
 `orchestration-sessions:runtimes` answers `chatChoices`, each chat agent's Model
-and Effort as its newest chat tab there last showed them; an agent that hasn't
-run a chat has none. The phone's New Session lists them, and sends a model only
-to a computer that answers `chatChoices`, checked again before each try.
+and Effort as its newest chat tab there last showed them, also after Pane
+restarts. Until an agent has run a chat there, the list comes from its installed
+CLI, without a sign-in: Claude Code's short names (`opus`, `sonnet`…, from
+`claude --help`) or `codex debug models`. An agent that can't say has none. New
+Session on the desktop (model only) and the phone list them. The phone sends a
+model only to a computer that answers `chatChoices`, checked again before each try.
 
 `orchestration-sessions:list`, `:select` and `:reorder` take `{ summary: true }`
 as their last argument. The answer then leaves each Session's `activity` log and

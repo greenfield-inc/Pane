@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { Session } from '../types/session';
 import { getChatTabManager } from '../services/chatTabs';
+import { withStartingModels } from '../services/chatTabs/startingModels';
 import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { previewLoopSchedule } from '../services/loops/loopSchedule';
@@ -160,7 +161,8 @@ export function registerOrchestrationSessionHandlers(
     promptAtLaunch: terminalPanelManager.launchShellIsPosix(),
     chatTabs: services.configManager.getConfig().chatTabsEnabled === true,
     // Its presence says Session create takes a model and effort (a phone ships before this computer's Pane).
-    chatChoices: services.configManager.getConfig().chatTabsEnabled === true ? getChatTabManager().agentChoices() : {},
+    // Listed with chat tabs off too: a terminal Session takes a model.
+    chatChoices: await withStartingModels(getChatTabManager().agentChoices()),
   })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:runtimes');
   const requireManager = () => {

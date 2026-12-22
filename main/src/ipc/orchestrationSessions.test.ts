@@ -39,7 +39,7 @@ describe('orchestration-sessions:runtimes', () => {
 
     const result = await registry.invokeRemote('orchestration-sessions:runtimes', []);
 
-    expect(result).toEqual({ success: true, data: expect.objectContaining({ promptAtLaunch: false, chatTabs: true, chatChoices: {} }) });
+    expect(result).toEqual({ success: true, data: expect.objectContaining({ promptAtLaunch: false, chatTabs: true, chatChoices: expect.any(Object) }) });
     posix.mockRestore();
   });
 });

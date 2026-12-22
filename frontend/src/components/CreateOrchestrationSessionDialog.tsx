@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { Pin } from 'lucide-react';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
-import type { OrchestrationSessionCreateInput } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionCreateInput, SessionRuntimes } from '../../../shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, PANE_ONE_TIME_PROMPT_OPENING, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { DEFAULT_SESSION_PROFILE, type SessionInstructionMode } from '../../../shared/types/sessionProfile';
 import { CONFIGURED_AGENT_IDS } from '../../../shared/agents';
@@ -15,6 +15,9 @@ import { Button } from './ui/Button';
 import { Input, Textarea } from './ui/Input';
 import { Toggle } from './ui/Toggle';
 import { SessionLaunchFields } from './SessionLaunchFields';
+import { SessionModelMenu } from './createNew/SessionModelMenu';
+import { modelMenu } from '../../../shared/newSession/modelPick';
+import './agentChat/agentChat.css';
 
 import { ChatComposerMenu } from './chatTab/ChatComposerMenu';
 import { ComposerHighlight } from './chatTab/ComposerHighlight';
@@ -63,8 +66,8 @@ interface CreateOrchestrationSessionDialogProps {
   machineId?: string;
   /** That machine's OS, which decides the agents offered; this computer's when left out. */
   environment?: ProjectEnvironment;
-  /** Reads that machine's WSL distributions; the active host's when left out. */
-  readRuntimes?: () => Promise<{ success: boolean; data?: { distributions: string[] } }>;
+  /** Reads how that machine runs Sessions (its WSL distributions and models); the active host's when left out. */
+  readRuntimes?: () => Promise<{ success: boolean; data?: SessionRuntimes }>;
 }
 
 interface SessionCreationForm {
@@ -108,17 +111,20 @@ export function CreateOrchestrationSessionDialog(props: CreateOrchestrationSessi
 }
 
 export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, onSubmittingChange, machineName, machineId, environment, readRuntimes }: CreateOrchestrationSessionDialogProps) {
-  const [distributions, setDistributions] = useState<string[]>([]);
+  const [runtimes, setRuntimes] = useState<SessionRuntimes | null>(null);
+  const distributions = runtimes?.distributions ?? [];
+  const [pickedModels, setPickedModels] = useState<Readonly<Record<string, string>>>({});
   const [wslDistribution, setWslDistribution] = useState('');
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     setWslDistribution('');
-    setDistributions([]);
-    const runtimes = readRuntimes ?? window.electronAPI?.orchestrationSessions?.runtimes;
-    void runtimes?.().then(result => {
-      if (!cancelled && result.success) setDistributions(result.data?.distributions ?? []);
-    }).catch(() => undefined);
+    setRuntimes(null);
+    setPickedModels({});
+    const read = readRuntimes ?? window.electronAPI?.orchestrationSessions?.runtimes;
+    void read?.().then(result => {
+      if (!cancelled) setRuntimes(result.data ?? { distributions: [] });
+    }).catch(() => { if (!cancelled) setRuntimes({ distributions: [] }); });
     return () => { cancelled = true; };
   }, [isOpen, readRuntimes]);
   const [{ agent, name, goal, launchCommand, customResume, profile, instructionMode, startPinned, error }, dispatch] = useReducer(sessionCreationReducer, null, config => initialSessionCreationForm(config, environment));
@@ -168,6 +174,11 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
     dispatch({ type: 'update', values: defaultLaunch(config, agent) });
   }, [isOpen, agent, config]);
 
+  const model = modelMenu({
+    here: !readRuntimes, machineName: machineName ?? 'this computer', runtimes, chatTabsHere: config?.chatTabsEnabled === true,
+    wsl: !!wslDistribution, agent, profile: false, launchCommand, customResume,
+  }, pickedModels[agent]);
+
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (isSubmitting) return;
@@ -187,6 +198,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
         name: name.trim() || undefined,
         goal: goal.trim() || undefined,
         ...(hasMentions && (customResume ? { context: prompt } : { openingPrompt: `${PANE_ONE_TIME_PROMPT_OPENING} when this Session was created. The user entered:\n\n${prompt}` })),
+        ...(model && 'model' in model && { model: model.model }),
         launchCommand,
         profile,
         instructionMode,
@@ -258,6 +270,12 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
               })}
             </div>
           </fieldset>
+          {model && (
+            <div className="agent-chat flex items-center justify-between !bg-transparent">
+              <span className="text-label font-medium text-text-primary">Model</span>
+              <SessionModelMenu menu={model} disabled={isSubmitting} onPick={value => setPickedModels(current => ({ ...current, [agent]: value }))} />
+            </div>
+          )}
           {distributions.length > 0 && (
             <div className="space-y-2">
               <label htmlFor="session-runtime" className="text-label font-medium text-text-primary">Run agent in</label>
