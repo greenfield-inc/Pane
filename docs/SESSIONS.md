@@ -2395,7 +2395,14 @@ worker prompt ends with:
 When finished or blocked, run
 runpane report --state <ready|blocked|failed|done> --pr <number> --head <sha> --summary-file <path>
 (add --question "<question>" when blocked).
+If a message about this work also asks for a reply after you report, reply in
+one line that points at the report ("Done; see my report"), not a copy of it.
 ```
+
+The report is the worker's answer. When the orchestrator also sent it a
+message (`panels submit`, `agents send`) about the same work, the worker's
+`runpane reply` points at the report instead of repeating it, so the
+orchestrator reads the result once.
 
 Inside a Pane terminal `runpane report` finds its own panel through
 `PANE_SESSION_ID` and `PANE_PANEL_ID`; elsewhere pass `--pane` and `--panel`.
