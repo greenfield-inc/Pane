@@ -1,5 +1,6 @@
 import { Suspense, lazy, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import type { BrowserPanelState, ToolPanel } from '../../../../../shared/types/panels';
+import { useCardTabStore } from '../../../stores/cardTabStore';
 import { usePanelStore } from '../../../stores/panelStore';
 import { panelApi } from '../../../services/panelApi';
 import { PanelErrorBoundary } from '../PanelErrorBoundary';
@@ -54,6 +55,8 @@ function setInertUnder(id: string | null): void {
   const slot = slots.get(panelId)?.element;
   if (page && slot) inertUnder = { id, undo: inertBackground(page, slot) };
 }
+/** A page in an approval card: over the card, which can lie over a split at z-30 (SplitApprovalOverlay). */
+const CARD_PAGE_Z_INDEX = 31;
 /** The tab this render draws expanded, if any. */
 interface DrawnExpanded { expanded: string | null }
 /** How long an expanded tab may take to come into view (its tab is selected first) before it collapses. */
@@ -94,6 +97,7 @@ export function BrowserSlot({ panel, isActive }: { panel: ToolPanel; isActive: b
 export const BrowserLayer = memo(function BrowserLayer() {
   useSyncExternalStore(subscribe, () => version);
   const panelsBySession = usePanelStore(state => state.panels);
+  const inCards = useCardTabStore(state => state.cards);
   const [, relayout] = useState(0);
   // On a desktop showing another computer's Pane, tabs stream from that computer (S3).
   const runtime = useRemoteRuntimeState();
@@ -223,7 +227,7 @@ export const BrowserLayer = memo(function BrowserLayer() {
           position: 'fixed',
           ...rect,
           // Above the panel area it covers, below every popover, dropdown and dialog.
-          zIndex: expanded ? EXPANDED_Z_INDEX : visible ? 1 : 0,
+          zIndex: expanded ? EXPANDED_Z_INDEX : !visible ? 0 : inCards[id]?.length ? CARD_PAGE_Z_INDEX : 1,
           visibility: painting ? 'visible' : 'hidden',
           opacity: visible ? 1 : 0,
           pointerEvents: visible ? 'auto' : 'none',

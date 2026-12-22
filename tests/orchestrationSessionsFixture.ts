@@ -107,6 +107,7 @@ export type SessionFixtureOptions = {
   /** Saved machines, for a Session that meets another machine's. */
   machineConnections?: ElectronApiMockOptions['machineConnections'];
   computers?: ElectronApiMockOptions['computers'];
+  sessionReads?: ElectronApiMockOptions['sessionReads'];
   /** The host's Session activity baseline (orchestration-sessions:activity-list); absent, the host has none. */
   sessionActivity?: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }>;
   /** This computer's Agent Farm profiles, for the New Session palette (T-63). */
@@ -207,6 +208,7 @@ export async function installSessionsFixture(
     initialLayout: fixtureOptions.initialLayout,
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,
+    sessionReads: fixtureOptions.sessionReads,
     agentFarmProfiles: fixtureOptions.agentFarmProfiles,
     profileEditor: fixtureOptions.profileEditor,
     ...fixtureOptions.machines,

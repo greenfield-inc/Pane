@@ -195,7 +195,7 @@ describe('ApprovalColumn: a link to a Pane tab (#1975)', () => {
   });
 
   it("names the tab by its own title, Pane and machine, and the asker's label only when it differs", () => {
-    const header = (title: string, machine?: string) => renderToStaticMarkup(<TabLinkHeader link={signIn} pane={{ name: 'api-fix' }} panel={{ title }} machine={machine} />);
+    const header = (title: string, machine?: string) => renderToStaticMarkup(<TabLinkHeader link={signIn} name="api-fix" panel={{ title }} machine={machine} />);
     const misleading = header('Terminal (zsh)', 'mac-studio');
     expect(text(misleading)).toBe('Terminal (zsh) · in api-fix on mac-studio Linked as “Open Stripe sign-in” Open in Pane');
     expect(text(header('Open Stripe sign-in'))).toBe('Open Stripe sign-in · in api-fix Open in Pane');

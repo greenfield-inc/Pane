@@ -52,7 +52,7 @@ test('says where each loop went, and Got it is the end of it', async ({ page }) 
   await expect(dialog(page)).toHaveCount(0);
   expect(await seen(page)).toBe('1');
 
-  await page.reload();
+  await gotoApp(page);
   await expect(page.getByTestId('sessions-section-header')).toBeVisible();
   await page.waitForTimeout(1_000);
   await expect(dialog(page)).toHaveCount(0);
