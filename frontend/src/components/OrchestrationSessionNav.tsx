@@ -31,6 +31,7 @@ import { Input } from './ui/Input';
 import { LoadingStatus } from './ui/Skeleton';
 import { Tooltip } from './ui/Tooltip';
 import { UndoToast } from './ui/UndoToast';
+import { SessionAccountMenuItem } from './SessionAccountMenu';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { cn } from '../utils/cn';
 import { SessionName } from './SessionName';
@@ -965,6 +966,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
           menu.returnFocusTo?.focus();
           setSwitching({ sessionName: menu.sessionName, preview }); onClose();
         }} onClose={() => { menu?.returnFocusTo?.focus(); onClose(); }} />
+        {menuSession && <SessionAccountMenuItem session={menuSession} onClose={onClose} />}
         <PopoverButton
           role="menuitem"
           // Focusable while unavailable, so arrow keys reach it and its reason is announced.

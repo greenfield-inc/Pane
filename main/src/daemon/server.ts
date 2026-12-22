@@ -31,6 +31,7 @@ const DAEMON_EVENT_PREFIXES = [
 ] as const;
 
 const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
+  'accounts:changed',
   'git-status-loading',
   // A member Pane's reports and exits, for a Session on another computer (`RemoteMemberEvents`).
   'workspace:entry',

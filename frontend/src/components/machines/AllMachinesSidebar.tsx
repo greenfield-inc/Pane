@@ -15,6 +15,7 @@ import { readProfiles } from '../../utils/newOnMachine';
 import { showActionError, useErrorStore } from '../../stores/errorStore';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../../shared/types/orchestrationSession';
+import { SessionAccountMenuItem } from '../SessionAccountMenu';
 import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
@@ -161,6 +162,8 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   // A Session's own machine says whether any of its terminal agent tabs can switch to chat, and if not, why.
   // The machine the app is on is this window's host, read and turned on like the Sessions sidebar does.
   const onThisMachine = useAllMachinesStore(state => state.entries.find(entry => entry.active)?.id === machineId);
+  // Only the machine this window is on says which accounts it has and is signed in to.
+  const hereSession = useOrchestrationSessionStore(state => onThisMachine ? state.sessions.find(candidate => candidate.id === session?.session.id) : undefined);
   const switchMenu = useSessionSwitchPreview(onThisMachine ? { kind: 'here' } : { kind: 'machine', machineId }, session?.session.id ?? null, onThisMachine ? 'this machine' : menu?.machine.name || 'that machine');
   const [switching, setSwitching] = useState<{ machineId: string; sessionName: string; preview: SessionChatSwitchPreview } | null>(null);
   // Where focus was when the menu opened, so Turn on chat tabs, which only closes it, can hand focus back.
@@ -228,6 +231,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         {session && (
           <SessionSwitchMenuItem menu={switchMenu} onOpen={preview => { setSwitching({ machineId, sessionName: session.session.name || 'Session', preview }); onClose(); }} onClose={() => { opener.current?.focus(); onClose(); }} />
         )}
+        {hereSession && <SessionAccountMenuItem session={hereSession} onClose={onClose} />}
         {session && (
           <PopoverButton
             role="menuitem"

@@ -195,6 +195,7 @@ function createTerminal(overrides: Partial<TerminalUnderTest> = {}): TerminalUnd
       kill: vi.fn(),
       onExit: vi.fn(() => ({ dispose: vi.fn() })),
     },
+    accounts: { ids: {}, env: {} },
     isPtyHost: false,
     panelId: 'panel-1',
     sessionId: 'session-1',

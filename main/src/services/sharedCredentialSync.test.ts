@@ -467,6 +467,50 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     await expect(there.secrets.readLogin('bank', 'PIN')).rejects.toMatchObject({ code: 'SECRET_NOT_FOUND' });
   });
 
+  it('carries the names of accounts between two computers, and nothing about signing in', async () => {
+    const hostFor = async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-account-sync-'));
+      dirs.push(dir);
+      vi.stubEnv('PANE_DIR', dir);
+      const configManager = new ConfigManager();
+      await configManager.initialize();
+      const registry = new PaneCommandRegistry();
+      // SAFETY: These handlers read only configManager from the services bag.
+      registerSharedCredentialHandlers({ configManager } as AppServices, registry, new PaneSecretStore(configManager, keychainSecretBackend(new FakeKeychain(), 'Pane (test)'), () => 'this-mac'));
+      return { configManager, registry };
+    };
+    const here = await hostFor();
+    const there = await hostFor();
+    const carried: string[] = [];
+    const sync = new TrackedSync(here.configManager, {
+      subscribe: () => () => undefined,
+      remotes: () => [{
+        id: 'other',
+        invoke: async (channel: string, args: unknown[]) => {
+          if (channel.startsWith('accounts:')) carried.push(JSON.stringify(args));
+          const input: PaneCommandValue = JSON.parse(JSON.stringify(args[0] ?? null));
+          return overTheWire(await there.registry.invokeRemote(channel, [input, { clientId: 'paired' }]));
+        },
+      }],
+    });
+    running.push(sync);
+    sync.start();
+    await here.configManager.updateConfig({ agentAccounts: { 'claude/work': { name: 'work', changedAt: 5 } }, agentAccountDefaults: { claude: 'claude/work' }, agentAccountOriginalNames: { claude: 'personal' } });
+    await settled();
+
+    expect(there.configManager.getConfig().agentAccounts).toEqual({ 'claude/work': { name: 'work', changedAt: 5 } });
+    // The default and the original login's name belong to each computer.
+    expect(there.configManager.getConfig().agentAccountDefaults).toBeUndefined();
+    expect(there.configManager.getConfig().agentAccountOriginalNames).toBeUndefined();
+    expect(carried).toEqual(['[]', '[{"claude/work":{"name":"work","changedAt":5}}]']);
+
+    // A removal there wins here, and an id that isn't one never becomes a folder.
+    await there.registry.invokeRemote('accounts:names:apply', [{ 'claude/work': { name: 'work', changedAt: 9, removed: true }, 'claude/../../x': { name: 'x', changedAt: 9 }, 'claude/main': { name: 'x', changedAt: 9 } }, { clientId: 'paired' }]);
+    await here.configManager.updateConfig({ notify: { enabled: false, position: 'top-right' } });
+    await settled();
+    expect(here.configManager.getConfig().agentAccounts).toEqual({ 'claude/work': { name: 'work', changedAt: 9, removed: true } });
+  });
+
   it('sends a local turn-off to a machine that is behind, carrying this machine\'s time', async () => {
     const peer = machine('build-box', { enabled: true, changedAt: 0 });
     const { configManager } = await start([peer]);

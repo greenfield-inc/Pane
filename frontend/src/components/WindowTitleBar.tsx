@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties } from 'react';
 import { isArchivedOrchestrationSession, useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { sessionAccount, useAccountsRefresh, useAccountsStore } from '../stores/accountsStore';
+import { ACCOUNT_VENDORS } from '../../../shared/types/agentAccounts';
+import { SessionAccountChips } from './SessionAccountMenu';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useTitleBarSlotStore } from '../stores/titleBarSlotStore';
@@ -161,6 +164,10 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
     ));
     return owners.find(session => session.id === state.selectedSessionId) ?? owners[0];
   });
+  const shownSession = useOrchestrationSessionStore(state => activeView === 'pane-chat' ? state.sessions.find(session => session.id === state.selectedSessionId) : parentSession);
+  const accounts = useAccountsStore(state => state.accounts);
+  useAccountsRefresh();
+  const accountChips = shownSession && ACCOUNT_VENDORS.some(vendor => sessionAccount(shownSession, accounts, vendor)) ? shownSession : null;
   const setActiveSession = useSessionStore(state => state.setActiveSession);
   const navigateToPaneChat = useNavigationStore(state => state.navigateToPaneChat);
   const selectOrchestrationSession = useOrchestrationSessionStore(state => state.select);
@@ -295,7 +302,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
             )}
             {machineName && <span className="flex-shrink-0 text-text-tertiary" data-testid="window-title-bar-machine">on {machineName}</span>}
           </div>
-          {pills.length > 0 && (
+          {(pills.length > 0 || accountChips) && (
             // Anchored past the end of the title rather than laid out after it, so a
             // pill appearing or clearing never nudges the centered name sideways.
             <div
@@ -303,6 +310,7 @@ export function WindowTitleBar({ projects, sidebarWidth, sidebarCollapsed, contr
               className="absolute left-full top-1/2 flex -translate-y-1/2 items-center gap-1 pl-2"
               data-testid="window-title-bar-pills"
             >
+              {accountChips && <SessionAccountChips session={accountChips} />}
               {pills.map(pill => (
                 <Badge
                   key={pill.key}

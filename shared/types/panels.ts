@@ -1,3 +1,4 @@
+import { isAccountId, type AccountId } from './agentAccounts';
 import type { ChatPanelState } from './chatTab';
 import type { CustomCommandResume } from './customCommandResume';
 import type { DiffScope } from './gitDiff';
@@ -208,6 +209,14 @@ export function commandOf(panel: Pick<ToolPanel, 'type' | 'state'>): TerminalCom
   return (panel.state.customState as TerminalPanelState | undefined)?.command;
 }
 
+/** The account a sign-in tab signs in to; undefined for every other tab. */
+export function accountSignInOf(panel: Pick<ToolPanel, 'type' | 'state'>): AccountId | undefined {
+  if (panel.type !== 'terminal') return undefined;
+  // SAFETY: a terminal panel's custom state is the TerminalPanelState contract.
+  const id = (panel.state.customState as TerminalPanelState | undefined)?.accountSignIn;
+  return id && isAccountId(id) ? id : undefined;
+}
+
 export interface TerminalPanelState {
   // Basic state (implemented in Phase 1-2)
   isInitialized?: boolean;       // Whether PTY process has been started
@@ -254,6 +263,8 @@ export interface TerminalPanelState {
   wasInterrupted?: boolean;          // Whether this terminal was active when app shutdown occurred
   /** The tab runs this one command instead of an interactive shell (`runpane run`). Host-owned. */
   command?: TerminalCommand;
+  /** The tab's command signs in to this account (AccountId), so it runs on that account's folder. Host-owned. */
+  accountSignIn?: string;
   /** Set by Pause and cleared only by an explicit resume; while set, nothing starts this tab. Host-owned. */
   paused?: TerminalPausedMark;
   updateResumeHold?: string;         // Update operation that stopped the panel; released by explicit resume, or when the panel starts after that update ended.

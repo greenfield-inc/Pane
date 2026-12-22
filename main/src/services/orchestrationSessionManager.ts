@@ -887,6 +887,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         name,
         archived: input.archived ?? current.archived === true,
         isPinned: input.isPinned ?? current.isPinned === true,
+        accounts: input.accounts ?? current.accounts,
         agent,
         launchCommand,
         customResume,

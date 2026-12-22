@@ -10,6 +10,7 @@ import type { RunpanePaneArchiveBlockCode } from './runpaneOrchestration';
 import { boundary, decodeOptionalBoundary, type JsonObject } from '../validation/boundaryDecoder';
 import type { SessionAgentProfile } from './agentFarmProfiles';
 import type { SessionTrigger, SessionTriggerSent } from './sessionTrigger';
+import type { AccountChoices } from './agentAccounts';
 
 /** Stable identifier of the built-in orchestration session imported from Pane Chat. */
 export const LEGACY_ORCHESTRATION_SESSION_ID = 'legacy-pane-chat';
@@ -149,6 +150,8 @@ export interface OrchestrationSessionRecord {
   archivedAt?: string;
   /** Durable UI pin marker. Older records omit this field and read as unpinned. */
   isPinned?: boolean;
+  /** The accounts its orchestrator and workers use where they differ from the computer's defaults (docs/ACCOUNTS.md). Stored. */
+  accounts?: AccountChoices;
   /**
    * The to-do this Session belongs to (T-n), written with the record's first write so no list shows
    * it as a Session of its own, even before the to-do stores the Session's id. Older records omit it.
@@ -585,6 +588,7 @@ export interface OrchestrationSessionUpdateInput {
   name?: string;
   archived?: boolean;
   isPinned?: boolean;
+  accounts?: AccountChoices;
   agent?: PaneChatAgent;
   launchCommand?: string;
   customResume?: CustomCommandResume | null;

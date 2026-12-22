@@ -102,6 +102,7 @@ const daemonFrameSchema: BoundarySchema<PaneDaemonFrame> = boundary.union(
 );
 
 export const DAEMON_OWNED_CHANNEL_PREFIXES = [
+  'accounts:',
   'agent-messages:',
   'agent-usage:',
   // Only `autopilot:read-doc` and `autopilot:doc-preview` are left: linked files, named for older phones and machines.

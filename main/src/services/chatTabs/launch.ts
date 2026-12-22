@@ -19,6 +19,7 @@ import { adapterEntry, checkAgentCli } from '../agentChat/adapterSetup';
 import { hostCommand, npmShimScript } from '../agentChat/hostCommand';
 import { agentConfig, agentLabel, type AgentConfig, type AgentChatConfig } from '../../../../shared/agents';
 import { panePortFor } from '../panePort';
+import { agentAccountVendor, claudeMcpServersFile, requireTabAccount, tabAccounts } from '../agentAccounts';
 import type { ChatTabLauncher, ResolvedLaunch } from './manager';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject } from '../../../../shared/validation/boundaryDecoder';
 import { claudeSessionFolderSettings, isSessionFolderSettings } from '../agents/sessionFolderAccess';
@@ -134,6 +135,9 @@ export class AgentChatLauncher implements ChatTabLauncher {
     const env = chatTabEnv(panel, state, project.env);
     const scratch = await this.options.context.scratchDirectory?.(panel);
     if (scratch) env.PANE_SCRATCH_DIR = scratch;
+    const accounts = tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: sessionId });
+    const accountVendor = agentAccountVendor(state.agent);
+    Object.assign(env, accounts.env);
     const agent = agentConfig(state.agent);
     if (!agent?.chat) return this.registryLaunch(state, env);
     const chat = agent.chat;
@@ -144,12 +148,16 @@ export class AgentChatLauncher implements ChatTabLauncher {
     }
     // Chat tabs always run the person's installed, unmodified CLI.
     if (chat.adapter) env[chat.adapter.executableEnv] = npmShimScript(executable, chat.adapter.npmShimScript) ?? executable;
-    // The owner's key is a Pane secret: a tab a teammate opened signs in on its own.
-    const key = panel.metadata?.teammate ? undefined : this.options.secrets.apiKey(state.agent);
+    // The owner's key is a Pane secret: a tab a teammate opened signs in on its own. It would also replace a chosen account.
+    const key = panel.metadata?.teammate || (accountVendor && accounts.ids[accountVendor]) ? undefined : this.options.secrets.apiKey(state.agent);
     if (key) for (const name of chat.apiKeyEnv ?? []) env[name] = key;
+    // A chat's agent starts without a shell, so only this environment can bring another login.
+    await requireTabAccount(accounts, accountVendor, env, { interactive: false, cwd: state.cwd });
     if (state.launch.kind === 'profile') {
       if (!this.options.profiles) throw new PaneError('CHAT_PROFILE_UNSUPPORTED', 'This Pane cannot start Agent Farm profiles in chat tabs yet.', 'Start the profile in a terminal tab.');
-      return this.options.profiles.resolve(panel, state, env);
+      const launch = await this.options.profiles.resolve(panel, state, env);
+      launch.meta = withOwnMcpServers(launch.meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
+      return launch;
     }
     // The CLI is checked in the folder and environment it will run in (#1236).
     await checkAgentCli(state.agent, executable, { cwd: state.cwd, env });
@@ -164,7 +172,7 @@ export class AgentChatLauncher implements ChatTabLauncher {
     if (!chat.adapter) launch.ownCli = true;
     Object.assign(launch, fullAccessLaunch(chat, state.launch));
     const meta = withPaneMcpPluginDenied(sessionFolderMeta(state), paneMcp ? chat.adapter?.sessionFolderSettingsMeta : undefined);
-    if (meta) launch.meta = meta;
+    launch.meta = withOwnMcpServers(meta, chat.adapter?.sessionFolderSettingsMeta, claudeMcpServersFile(accounts.ids.claude));
     return launch;
   }
 
@@ -385,6 +393,14 @@ function withPaneMcpPluginDenied(meta: JsonObject | undefined, namespace: string
   const options = decodeOptionalBoundary(meta?.[namespace], boundary.object({ options: boundary.object({ settings: boundary.jsonObject }) }));
   const settings = options?.options.settings ?? {};
   return { ...meta, [namespace]: { options: { settings: { ...settings, ...PANE_MCP_PLUGIN_DENY_SETTINGS } } } };
+}
+
+/** On an added account Claude doesn't read the person's own MCP servers; `file` names them, and nothing changes without one. */
+function withOwnMcpServers(meta: JsonObject | undefined, namespace: string | undefined, file: string | undefined): JsonObject | undefined {
+  const options = decodeOptionalBoundary(meta?.[namespace ?? ''], boundary.object({ options: boundary.jsonObject }))?.options;
+  // A strict launch keeps only its own servers, whichever account it runs on.
+  if (!namespace || !file || options?.strictMcpConfig === true) return meta;
+  return { ...meta, [namespace]: { ...decodeOptionalBoundary(meta?.[namespace], boundary.jsonObject), options: { ...options, extraArgs: { ...decodeOptionalBoundary(options?.extraArgs, boundary.jsonObject), 'mcp-config': file } } } };
 }
 
 export function sessionFolderMeta(state: Pick<ChatPanelState, 'agent' | 'cwd' | 'sessionFolder'>, platform: NodeJS.Platform = process.platform): JsonObject | undefined {
