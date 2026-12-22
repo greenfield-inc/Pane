@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { cn } from '../utils/cn';
 import { dropOrder, stepOrder, type SessionDropTarget } from '../utils/sessionReorder';
+import { showDragCount } from '../utils/sessionDrag';
 
 /** A drag of a sidebar row being reordered; its own type, so tiles and tabs never take it. */
 const ROW_DRAG_MIME = 'application/x-pane-sidebar-row';
@@ -18,7 +19,7 @@ export interface RowReorder {
   drag: {
     draggable: true;
     onDragStart: (event: DragEvent<HTMLElement>) => void;
-    onDragEnd: () => void;
+    onDragEnd: (event: DragEvent<HTMLElement>) => void;
     onDragOver: (event: DragEvent<HTMLElement>) => void;
     onDragLeave: (event: DragEvent<HTMLElement>) => void;
     onDrop: (event: DragEvent<HTMLElement>) => void;
@@ -40,12 +41,12 @@ export function DropLine({ edge }: { edge: SessionDropTarget['edge'] | null }) {
 }
 
 /**
- * Drag and Alt+Up/Down for sidebar rows. A drag moves a row only within the list it started in;
+ * Drag and Alt+Up/Down for sidebar rows. A drag moves a row, or the selected rows it is one of, only within the list it started in;
  * a keyboard move refocuses the row once it is drawn in its new place. Rows carry `data-row-key`,
  * and the control to refocus inside them `data-row-open`.
  */
 export function useRowReorder(announce: (message: string) => void) {
-  const origin = useRef<{ list: string; key: string } | null>(null);
+  const origin = useRef<{ list: string; keys: string[]; label: string } | null>(null);
   const [drop, setDrop] = useState<{ list: string; key: string; edge: SessionDropTarget['edge'] } | null>(null);
   const focusAfterMove = useRef<string | null>(null);
 
@@ -57,22 +58,25 @@ export function useRowReorder(announce: (message: string) => void) {
     if (row && document.activeElement !== row) row.focus();
   });
 
-  const move = (list: ReorderList, key: string, label: string, order: string[] | null) => {
+  const move = (list: ReorderList, keys: string[], label: string, order: string[] | null) => {
     if (!order) return;
     list.save(order);
-    announce(`Moved ${label} to position ${order.indexOf(key) + 1} of ${order.length}`);
+    announce(`Moved ${label} to position ${order.indexOf(keys[0]) + 1} of ${order.length}`);
   };
 
-  return (list: ReorderList, key: string, label: string): RowReorder => {
-    const fromThisList = () => (origin.current?.list === list.id && origin.current.key !== key ? origin.current : null);
+  /** `together`: the selected rows dragging this one moves, in list order, and what to call them ("3 Sessions"). */
+  return (list: ReorderList, key: string, label: string, together?: { keys: string[]; label: string }): RowReorder => {
+    const fromThisList = () => (origin.current?.list === list.id && !origin.current.keys.includes(key) ? origin.current : null);
     return {
       drag: {
         draggable: true,
         onDragStart: (event) => {
+          const several = together && together.keys.length > 1 ? together : null;
           event.dataTransfer.setData(ROW_DRAG_MIME, key);
           event.dataTransfer.setData('text/plain', label);
           event.dataTransfer.effectAllowed = 'move';
-          origin.current = { list: list.id, key };
+          if (several) showDragCount(event.dataTransfer, several.label);
+          origin.current = { list: list.id, keys: several?.keys ?? [key], label: several?.label ?? label };
         },
         onDragEnd: () => {
           origin.current = null;
@@ -96,7 +100,7 @@ export function useRowReorder(announce: (message: string) => void) {
           event.preventDefault();
           origin.current = null;
           setDrop(null);
-          move(list, from.key, event.dataTransfer.getData('text/plain') || label, dropOrder(list.keys, from.key, { targetId: key, edge: dropEdge(event) }));
+          move(list, from.keys, from.label, dropOrder(list.keys, from.keys, { targetId: key, edge: dropEdge(event) }));
         },
       },
       onKeyDown: (event) => {
@@ -105,7 +109,7 @@ export function useRowReorder(announce: (message: string) => void) {
         event.stopPropagation();
         const order = stepOrder(list.keys, key, event.key === 'ArrowUp' ? -1 : 1);
         if (order) focusAfterMove.current = key;
-        move(list, key, label, order);
+        move(list, [key], label, order);
       },
       indicator: drop?.list === list.id && drop.key === key ? drop.edge : null,
     };

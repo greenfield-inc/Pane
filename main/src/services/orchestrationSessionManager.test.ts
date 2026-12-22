@@ -4071,6 +4071,44 @@ describe('OrchestrationSessionManager', () => {
     expect(preserved).toMatchObject({ name: 'Alpha', context: 'Keep this context', revision: first.session.revision });
   });
 
+  it('gives an archived Session\'s name to a new or renamed Session, renaming the archived one, and still refuses an active one\'s (D-764)', async () => {
+    const fixture = createFixture();
+    let old: Awaited<ReturnType<typeof fixture.manager.create>>;
+    let older: typeof old;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-03T12:00:00'));
+      old = await fixture.manager.create({ name: 'Billing' });
+      await fixture.manager.update({ sessionId: old.session.id }, { archived: true });
+      vi.setSystemTime(new Date('2026-12-05T12:00:00'));
+      older = await fixture.manager.create({ name: 'Billing (archived Dec 3)' });
+      await fixture.manager.update({ sessionId: older.session.id }, { archived: true });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const fresh = await fixture.manager.create({ name: ' billing ' });
+    expect(fresh.session.name).toBe('billing');
+    expect(await fixture.manager.get({ sessionId: old.session.id })).toMatchObject({ name: 'Billing (archived Dec 3) 2', archived: true });
+    expect((await fixture.manager.get({ name: 'billing' })).id).toBe(fresh.session.id);
+
+    // An active holder still refuses, and nothing is renamed.
+    await expect(fixture.manager.create({ name: 'Billing' })).rejects.toThrow('already exists');
+    const other = await fixture.manager.create({ name: 'Payroll' });
+    await expect(fixture.manager.update({ sessionId: other.session.id }, { name: 'BILLING' })).rejects.toThrow('already exists');
+
+    // Renaming to an archived Session's name frees it the same way.
+    const renamed = await fixture.manager.update({ sessionId: other.session.id }, { name: 'Billing (archived Dec 3)' });
+    expect(renamed.name).toBe('Billing (archived Dec 3)');
+    expect((await fixture.manager.get({ sessionId: older.session.id })).name).toBe('Billing (archived Dec 3) (archived Dec 5)');
+
+    // Restoring keeps the new name.
+    const restored = await fixture.manager.update({ sessionId: old.session.id }, { archived: false });
+    expect(restored).toMatchObject({ name: 'Billing (archived Dec 3) 2', archived: false });
+    const names = (await fixture.manager.list()).sessions.map(session => session.name.toLowerCase());
+    expect(new Set(names).size).toBe(names.length);
+  });
+
   it('archives and restores a Session durably without changing its owner, history, or associations', async () => {
     const fixture = createFixture();
     const created = await fixture.manager.create({

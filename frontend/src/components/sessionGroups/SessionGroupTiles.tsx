@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { LayoutGrid, MoreHorizontal, Plus } from 'lucide-react';
 import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
-import { carriesMachineSession, carriesSession, readDraggedMachineSession, readDraggedSessionId } from '../../utils/sessionDrag';
+import { carriesMachineSession, carriesSession, readDraggedMachineSessions, readDraggedSessionIds } from '../../utils/sessionDrag';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
-import { commandOnMachine } from '../../utils/machineRowActions';
 import { Tooltip } from '../ui/Tooltip';
 import { cn } from '../../utils/cn';
 import { GroupIcon } from './GroupIcon';
 import { NewGroupDialog } from './NewGroupDialog';
 import { useGroupCounts } from './useGroupCounts';
+import { groupMachineSessions } from './groupMachineSessions';
 
 const GROUP_DRAG_MIME = 'application/x-pane-session-group';
 const ALL = 'all';
@@ -16,7 +16,7 @@ const ALL = 'all';
 /**
  * The Session Group tiles under Search: All, each group, and New at the end. A click filters the
  * Sessions list in this window to the group; another click, or the tile's •••, opens its page.
- * Dropping a Session on a tile moves it into that group; dragging a tile reorders them.
+ * Dropping Sessions on a tile moves them into that group; dragging a tile reorders them.
  */
 export function SessionGroupTiles() {
   const groups = useSessionGroupsStore(state => state.groups);
@@ -54,12 +54,15 @@ export function SessionGroupTiles() {
       void reorder(ids).catch(fail('The tile order was not saved.'));
       return;
     }
-    // Dropping on All takes the Session out of its group.
+    // Dropping on All takes the Sessions out of their group.
     const groupId = target === ALL ? null : target;
-    const onMachine = readDraggedMachineSession(event.dataTransfer);
-    const sessionId = readDraggedSessionId(event.dataTransfer);
-    const moved = onMachine ? commandOnMachine(onMachine.machineId, { type: 'group-session', sessionId: onMachine.sessionId, groupId }) : sessionId ? assign([sessionId], groupId) : null;
-    void moved?.catch(fail('The Session was not moved.'));
+    const onMachines = readDraggedMachineSessions(event.dataTransfer);
+    if (onMachines.length > 0) {
+      void groupMachineSessions(onMachines, groupId).then(failure => { if (failure) setError(failure); });
+      return;
+    }
+    const sessionIds = readDraggedSessionIds(event.dataTransfer);
+    if (sessionIds.length > 0) void assign(sessionIds, groupId).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
   };
 
   const dropOn = (target: string) => ({
