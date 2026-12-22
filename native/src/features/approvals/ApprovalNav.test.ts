@@ -40,7 +40,7 @@ it('stacks the approval’s parts over Back, the open one marked', () => {
   expect(group.at(-1)?.type).toBe('StripBack');
   const buttons = group.slice(0, -1).map(element => StripThumb(element.props as Parameters<typeof StripThumb>[0]).props);
   expect(buttons.map(({ testID, label, badge, on }) => ({ testID, label, badge, on }))).toEqual([
-    { testID: 'approval-part-questions', label: 'Questions, 1 question', badge: '1', on: false },
+    { testID: 'approval-part-questions', label: 'Decide, 1 question', badge: '1', on: false },
     { testID: 'approval-part-files', label: 'Files', badge: undefined, on: true },
     { testID: 'approval-part-explainer', label: 'Explainer', badge: undefined, on: false },
     { testID: 'approval-part-activity', label: 'Activity, 1 entry', badge: '1', on: false },

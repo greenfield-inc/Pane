@@ -102,6 +102,30 @@ describe('autopilot:read-doc', () => {
     expect(await read([file, { inline: true, approval: 'no-such-approval' }])).toMatchObject({ kind: 'missing' });
   });
 
+  it('serves an option\'s picture to its own approval only, and only a picture', async () => {
+    const at = (name: string) => path.join(root, name);
+    for (const name of ['bar.png', 'column.webp', 'other.png', 'notes.txt']) fs.writeFileSync(at(name), name);
+    fs.writeFileSync(at('huge.png'), Buffer.alloc(8 * 1024 * 1024 + 1));
+    const registry = new PaneCommandRegistry();
+    registerReadDoc(registry, { queue, attachedFiles: () => [], scopes: { paneWorktree: () => undefined } });
+    const ask = (id: string, question: Parameters<NotifyQueue['ask']>[0]['question']) => {
+      const controller = new AbortController();
+      pending.push(controller);
+      void queue.ask({ id, question, source: { paneId: 'p1', panelId: id, name: 'checkout', agent: 'Claude' } }, controller.signal).catch(() => undefined);
+    };
+    ask('looks', { ui: 'options', title: 'Which look?', questions: [
+      { title: 'Desktop?', choices: [{ label: 'Bar', image: at('bar.png') }, { label: 'Notes', image: at('notes.txt') }] },
+      { title: 'Phone?', choices: [{ label: 'Column', image: at('column.webp') }, { label: 'Gone', image: at('gone.png') }, { label: 'Huge', image: at('huge.png') }] },
+    ] });
+    ask('else', { ui: 'options', title: 'Ship it?', choices: [{ label: 'Yes' }, { label: 'No' }] });
+    const read = (name: string, options: Record<string, string>) => registry.invoke('autopilot:read-doc', [at(name), { inline: true, ...options }]);
+    const looks = { approval: 'looks' };
+    for (const name of ['bar.png', 'column.webp']) expect(await read(name, looks)).toMatchObject({ kind: 'image' });
+    for (const name of ['gone.png', 'huge.png', 'notes.txt', 'other.png']) expect(await read(name, looks)).toMatchObject({ kind: 'missing' });
+    expect(await read('bar.png', { approval: 'else' })).toMatchObject({ kind: 'missing' });
+    expect(await read('bar.png', {})).toMatchObject({ kind: 'missing' });
+  });
+
   it('refuses a page past the inline limit by naming the limit, which another machine reads as too large, not gone', async () => {
     const file = path.join(root, 'linked', 'huge.html');
     fs.mkdirSync(path.dirname(file), { recursive: true });

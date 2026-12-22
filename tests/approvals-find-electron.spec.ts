@@ -121,7 +121,8 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     await page.getByText('Q-11: Pick the lighthouse colour').first().click();
 
     // Inside the linked HTML page (a <webview> at its own pane-page:// address, D-680): ⌘F, then ⌘G from the page itself.
-    await page.getByRole('tab', { name: /^Page/ }).click();
+    await page.getByRole('tab', { name: /^Files/ }).click();
+    await page.getByTestId('approval-reference').filter({ hasText: /^Page/ }).click();
     const webview = page.getByTestId('linked-webview');
     await expect(webview).toBeVisible({ timeout: 20_000 });
     await expect.poll(() => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents()
@@ -159,7 +160,8 @@ test('Approvals in the desktop app: ⌘F after opening it, and inside a linked p
     }
 
     // Inside a web page (a PR page, say).
-    await page.getByRole('tab', { name: /^Web/ }).click();
+    await page.getByRole('tab', { name: /^Files/ }).click();
+    await page.getByTestId('approval-reference').filter({ hasText: /^Web/ }).click();
     await expect.poll(() => evaluateInMain(app, ({ webContents }) => webContents.getAllWebContents()
       .some(contents => contents.getType() === 'webview' && contents.getURL().includes('/pr') && !contents.isLoading())), { timeout: 20_000 }).toBe(true);
     await page.getByTestId('linked-webview').click();

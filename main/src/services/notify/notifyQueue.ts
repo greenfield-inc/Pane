@@ -1084,8 +1084,12 @@ export class NotifyQueue extends EventEmitter {
     item.version = (item.version ?? 1) + 1;
     const by = item.reply?.reader?.name ?? askerName(item);
     item.revision = { asked, whatChanged: update.whatChanged.split('\n').map(line => line.trim()).filter(Boolean), by, at: now };
-    // A newer reply still on its way to the reader stays; the one this version answers is done.
-    if (item.reply?.state !== 'reading') item.reply = undefined;
+    // A newer reply still on its way to the reader stays; the one this version answers is done, its words kept.
+    if (item.reply?.state !== 'reading') {
+      const replied = item.reply?.text.trim();
+      if (replied) item.revision.replied = replied;
+      item.reply = undefined;
+    }
     item.readyAgain = now;
     this.unannounced.add(item.id);
     clearTimeout(entry.graceTimer);

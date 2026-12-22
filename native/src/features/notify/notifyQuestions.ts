@@ -1,5 +1,5 @@
 import { approvalStatus } from '@shared/approvalStatus';
-import type { NotifyAnswer, NotifyItem, NotifyRevision, NotifySharedState, NotifyUi } from '@shared/types/notify';
+import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifyUi } from '@shared/types/notify';
 
 /** The desktop card's kind labels (frontend/src/components/notify/notifyFormat.ts). */
 export const NOTIFY_KIND_LABEL = {
@@ -49,20 +49,6 @@ export function replyStatus(item: NotifyItem): ReplyStatus | null {
   if (!line || !reply || (item.state === 'waiting' && item.readyAgain !== undefined)) return line;
   const quote = `You wrote: “${reply.text}”${reply.picks?.some(Boolean) ? ` (picked: ${reply.picks.filter(Boolean).join(' · ')})` : ''}`;
   return { ...line, detail: quote };
-}
-
-/** The detail screen's What changed: the version, the person's question, and the asker's lines. */
-export interface RevisionNote {
-  version: number;
-  asked: string;
-  by: string;
-  whatChanged: string[];
-}
-
-export function revisionNote(item: NotifyItem): RevisionNote | null {
-  const revision: NotifyRevision | undefined = item.revision;
-  if (!revision) return null;
-  return { version: item.version ?? 2, asked: revision.asked, by: revision.by, whatChanged: revision.whatChanged.filter(line => line.trim()) };
 }
 
 /** A typed reply, which its reader takes as an answer or a question, rather than an answer as it stands. */

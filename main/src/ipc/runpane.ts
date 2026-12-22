@@ -80,6 +80,7 @@ import { summaryFiles } from '../services/notify/notifyService';
 import { approvalScopes, workerReportItem } from '../services/pageAssets/scopes';
 import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { checkNotifyOptions } from './notify';
+import { withPicturePaths } from '../services/notify/choicePictures';
 import { agentReportOptionFields } from '../services/workspaceJournalSchema';
 import { isCliAgentType, resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
 import { assertDirectOpenCodeLaunchCommand } from '../services/agents/opencodeLaunch';
@@ -2364,8 +2365,8 @@ export function registerRunpaneHandlers(
       const parsed = parseReportRequest(request);
       // To-dos is removed: a --todo is dropped here, so the report lands and is stored without it.
       const todoService = activeTodoService(services);
-      const normalized = todoService ? parsed : { ...parsed, todo: undefined };
-      const panel = resolveAgentPanel(normalized.panelId);
+      const panel = resolveAgentPanel(parsed.panelId);
+      const normalized = withPicturePaths(todoService ? parsed : { ...parsed, todo: undefined }, services.sessionManager.getSession(panel.sessionId)?.worktreePath);
       // To-dos (D-408): a --todo that names no open to-do is refused before anything is recorded, when this
       // machine can tell the to-do is its own. T-51 (D-4): a Pane in no Session here may be a member of a
       // Session on another machine, which reads the number as its own to-do; this machine then records nothing.

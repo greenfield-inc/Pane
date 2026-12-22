@@ -4117,7 +4117,7 @@
       {
         "name": "--choices",
         "value": "<json>",
-        "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?} (needsText and image are deprecated and still accepted); with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
+        "description": "notify --ui options: 1 to 9 choices as a JSON array of {label, detail?, recommended?, short?, image?} (image: an image file's path, shown with the choice and opened full screen; needsText is deprecated and still accepted); with --update a reworded choice adds \"was\", its old label. report --state blocked takes the same, as its card's buttons. todos comment --escalate (and todos ask when it goes to the person) take the same, as the person's card's buttons."
       },
       {
         "name": "--detail",

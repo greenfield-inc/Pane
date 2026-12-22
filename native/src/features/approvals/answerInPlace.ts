@@ -1,5 +1,5 @@
-import { boxText, withBoxText, pickedAnswer, questionsOf, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
-import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
+import { boxText, withBoxText, pickedAnswer, questionsOf, sendingWords, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import type { NotifyAnswer, NotifyChoice, NotifyItem } from '@shared/types/notify';
 
 /**
  * Answering an approval where it stands: on its card in a Session's chat and on the Session's
@@ -48,10 +48,7 @@ export function draftAnswer(item: NotifyItem, picks: readonly string[], draft: D
   return pickedAnswer(item, picks, draft.text);
 }
 
-interface PlacedOption {
-  label: string;
-  detail?: string;
-  recommended: boolean;
+interface PlacedOption extends NotifyChoice {
   on: boolean;
 }
 
@@ -61,12 +58,8 @@ export interface PlacedQuestion {
   /** "2. Image previews", or null on a card that asks one thing, which its own title says. */
   title: string | null;
   why?: string;
-  /** What the asker said about the picked option. */
-  pickedDetail?: string;
   options: PlacedOption[];
   answered: boolean;
-  /** Answered only by words typed elsewhere on the card: nothing is picked or typed on it. */
-  byReply?: boolean;
 }
 
 export function placedQuestions(item: NotifyItem, picks: readonly string[], draft: Draft): PlacedQuestion[] {
@@ -76,7 +69,7 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
     return [{
       at: 0,
       title: null,
-      options: (item.suggestions ?? []).map(label => ({ label, recommended: false, on: draft.text === label })),
+      options: (item.suggestions ?? []).map(label => ({ label, on: draft.text === label })),
       answered: Boolean(draft.text.trim()),
     }];
   }
@@ -85,15 +78,12 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
   return questionsOf(item).map((question, at): PlacedQuestion => {
     const pick = picks[at] ?? '';
     const why = question.why?.trim();
-    const pickedDetail = question.choices.find(choice => choice.label === pick)?.detail?.trim();
     return {
       at,
       title: several ? `${at + 1}. ${question.title}` : item.questions?.length ? question.title : null,
-      options: question.choices.map(choice => ({ label: choice.label, detail: choice.detail, recommended: choice.recommended === true, on: choice.label === pick })),
+      options: question.choices.map(choice => ({ ...choice, on: choice.label === pick })),
       ...(why ? { why } : {}),
-      ...(pickedDetail ? { pickedDetail } : {}),
       answered: Boolean(pick || replied),
-      ...(!pick && replied ? { byReply: true } : {}),
     };
   });
 }
@@ -114,19 +104,12 @@ export function answersInPlace(item: NotifyItem): boolean {
   return item.ui === 'options' || item.ui === 'ask' || (item.ui === 'approve' && !item.lease);
 }
 
-/**
- * What Send does: "0 of 3 answered" until one question of several is, then "Send 1 of 3 answers" until
- * every one is. It waits for `copying`, the files still on their way.
- */
-export function sendLabel(questions: readonly Pick<PlacedQuestion, 'answered' | 'byReply'>[], copying: readonly string[] = []): { title: string; ready: boolean } {
-  if (copying.length) return { title: `Waiting for ${copying.length === 1 ? copying[0] : `${copying.length} files`}`, ready: false };
-  const answered = questions.filter(question => question.answered).length;
-  const ready = answered > 0;
-  if (questions.length > 1 && answered < questions.length) return { title: ready ? `Send ${answered} of ${questions.length} answers` : `${answered} of ${questions.length} answered`, ready };
-  // Questions answered only by words typed elsewhere aren't answers of their own.
-  const own = questions.filter(question => !question.byReply).length;
-  if (questions.length > 1 && own === 0) return { title: 'Send reply', ready };
-  return { title: own > 1 ? `Send ${own} answers` : 'Send answer', ready };
+/** What Send would send, for the line under it, or what it waits for: `copying`, the files still on their way, or a first answer. */
+export function sendState(item: NotifyItem, picks: readonly string[], text: string, copying: readonly string[] = []): { line: string; ready: boolean } {
+  if (copying.length) return { line: `Waiting for ${copying.length === 1 ? copying[0] : `${copying.length} files`}`, ready: false };
+  const words = sendingWords(item, picks, text);
+  if (words) return { line: `Sends ${words}`, ready: true };
+  return { line: asksSeveral(item) ? `0 of ${item.questions?.length} answered` : '', ready: false };
 }
 
 /** The first question still open, and what a tap on Send with nothing to send reads out. Null once any question is answered. */

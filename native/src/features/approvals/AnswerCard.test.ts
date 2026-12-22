@@ -16,13 +16,15 @@ vi.mock('@/ui', () => ({ Icon: 'Icon', Text: 'Text', pressedOpacity: () => 1 }))
 vi.mock('@/ui/toast', () => ({ showToast: () => undefined }));
 vi.mock('@/features/controller/Focusable', () => ({ Focusable: 'Focusable' }));
 vi.mock('@/features/notify/AgentPromptActions', () => ({ AgentPromptActions: 'AgentPromptActions' }));
-vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: 'ReplyStatusLines', RevisionLines: 'RevisionLines' }));
+vi.mock('@/features/notify/QuestionForm', () => ({ ReplyStatusLines: 'ReplyStatusLines' }));
 vi.mock('@/features/upload/UploadReceipts', () => ({ UploadReceipts: 'UploadReceipts' }));
 vi.mock('@/features/composer/composerDrafts', async () => {
   const { DraftStore } = await import('@/features/composer/draftStore');
   const saved = new Map<string, string>();
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
+vi.mock('./OptionPicture', () => ({ OptionPicture: 'OptionPicture' }));
+vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, target: phone.target, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
 vi.mock('./ReplyVoice', () => ({ useFooterBar: () => undefined, usePicksWithWords: (_card: string, send: (picks: string[], text: string) => void) => (picks: string[]) => send(picks, ''), useWordsFirst: () => (_card: string, then: (words: string) => void) => then(''), useCardVoice: () => ({ phase: 'idle', finishAndSend: () => false }) }));
@@ -75,9 +77,7 @@ it('shows on the Approvals tab what the asker explained, and nothing where they 
   expect(words(`answer-context-${item.id}`)).toBe('QA passed on both Macs.');
   expect(words('answer-why-0')).toBe('CI is green.');
   expect(find('answer-why-1')).toBeUndefined();
-  expect(find('answer-detail-0')).toBeUndefined();
-  press('answer-option-0-0');
-  expect(words('answer-detail-0')).toBe('Also deletes the old table');
+  expect(words('answer-option-0-0')).toContain('Also deletes the old table');
 });
 
 it('shows all of the command an approval would run, however long', () => {
@@ -98,7 +98,7 @@ it('says which question is left above its options while none is answered', () =>
 
 it('sends some of the answers once one question is answered, then all of them', () => {
   press('answer-option-0-0');
-  expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toBe('Send 1 of 2 answers');
+  expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toBe('Send, Sends 1 of 2 answers');
   press(`answer-send-${item.id}`);
   expect(phone.sent).toEqual([{ picks: ['Merge', ''] }]);
 });
@@ -107,7 +107,7 @@ it('cannot send while a file is on its way', () => {
   press('answer-option-0-0');
   press('answer-option-1-1');
   phone.copying = ['layout.png'];
-  expect(find(`answer-send-${item.id}`)?.props).toMatchObject({ disabled: true, accessibilityLabel: 'Waiting for layout.png' });
+  expect(find(`answer-send-${item.id}`)?.props).toMatchObject({ disabled: true, accessibilityLabel: 'Send, Waiting for layout.png' });
 });
 
 it('offers no Send while the computer is away', () => {
@@ -155,7 +155,7 @@ it('keeps an open question’s reply when the question is reworded, and sends it
 
 it('has one reply row for the whole card, which goes with any picks (D-653)', () => {
   expect(card().filter(element => String(element.props.testID).startsWith('answer-own'))).toEqual([]);
-  expect(words(`answer-reply-${item.id}`)).toBe('Reply, or ask about it');
+  expect(words(`answer-reply-${item.id}`)).toBe('Comment, or ask about it');
   press('answer-option-0-0');
   setBoxText(`approval/host-1/${item.id}`, 'reply', 'Announce it Monday');
   expect(words(`answer-reply-${item.id}`)).toBe('“Announce it Monday”');
@@ -163,4 +163,26 @@ it('has one reply row for the whole card, which goes with any picks (D-653)', ()
   expect(phone.sent).toEqual([{ picks: ['Merge', ''], text: 'Announce it Monday' }]);
   item = { ...item, optionsOnly: true };
   expect(find(`answer-reply-${item.id}`)).toBeUndefined();
+});
+
+it('shows an update under the options: the person’s own words, the answer and what changed', () => {
+  const { questions } = item;
+  item = {
+    ...item, version: 2, versions: [{ version: 1, title: item.title, context: item.context, questions: [{ ...questions![0], choices: [{ label: 'Merge' }] }, questions![1]], at: 1 }],
+    revision: { asked: 'Can it wait?', replied: 'can this wait??', whatChanged: ['It can wait'], by: 'lead', at: 2 },
+  };
+  expect(words('approval-said')).toBe('can this wait??');
+  expect(words('approval-answered')).toBe('It can wait');
+  expect(find('approval-put-as')).toBeUndefined();
+  expect(words('approval-see-changes')).toBe('Changed 2 options · See what changed');
+  expect(find('approval-diff')).toBeUndefined();
+  // An older Pane keeps only the asker's wording: it is never shown as the person's.
+  item = { ...item, revision: { ...item.revision!, replied: undefined } };
+  expect(find('approval-said')).toBeUndefined();
+  expect(words('approval-put-as')).toBe('On your question, as the agent put it: Can it wait?');
+});
+
+it('shows an option’s picture beside it, asked for by its approval', () => {
+  item = { ...item, questions: [{ title: 'Which look?', choices: [{ label: 'Bar', image: '/made-up/bar.png' }, { label: 'Column' }] }] };
+  expect(card().filter(element => element.type === 'OptionPicture').map(element => element.props)).toMatchObject([{ path: '/made-up/bar.png', approval: item.id }]);
 });

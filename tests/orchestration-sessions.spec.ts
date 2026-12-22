@@ -4234,7 +4234,7 @@ test('an approval covers the Session\'s right split exactly, and ✕ shows it ag
   const split = page.getByTestId('session-approval-split');
   await expect(split).toBeVisible();
   await expect(split.getByTestId('approval-pager')).toHaveText('1 of 2');
-  await expect(split.getByTestId('approval-column-close')).toHaveText('Close split');
+  await expect(split.getByTestId('approval-column-close')).toHaveAccessibleName('Close split');
   const created = testInfo.outputPath('session-approval-created-split.png');
   await page.screenshot({ path: created });
   await testInfo.attach('session-approval-created-split.png', { path: created, contentType: 'image/png' });
@@ -4263,7 +4263,7 @@ test('an approval covers the Session\'s right split exactly, and ✕ shows it ag
   await page.getByTestId('session-approvals-button').click();
   const overlay = page.getByTestId('session-approval-overlay');
   await expect(overlay).toBeVisible();
-  await expect(overlay.getByTestId('approval-column-close')).toHaveText('Back to plan.html');
+  await expect(overlay.getByTestId('approval-column-close')).toHaveAccessibleName('Back to plan.html');
   const covered = await layoutBox(overlay);
   expect(covered).toEqual(rightBefore);
   // The split underneath stays mounted at its size, and the chat beside it doesn't move.
