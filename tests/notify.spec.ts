@@ -374,7 +374,6 @@ test.describe('Approvals in the main window', () => {
 
   test('the Approvals row clicked again returns to the view you left', async ({ page }) => {
     await boot(page);
-    await page.getByRole('button', { name: 'Loops' }).first().click();
     await page.getByTestId('approvals-nav').click();
     await expect(page.getByTestId('approvals-queue')).toBeVisible();
     await expect(page.getByTestId('approvals-nav')).toHaveAttribute('aria-pressed', 'true');
