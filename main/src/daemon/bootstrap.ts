@@ -121,6 +121,7 @@ import { createAgentMessageHost } from '../services/agentMessages/agentMessageHo
 import { AGENT_MESSAGES_CHANGED_EVENT } from '../../../shared/types/agentMessages';
 import { autoContinueEnabled } from '../../../shared/autoContinue';
 import { readAutoContinueFrom } from '../services/autoContinue/autoContinueFeature';
+import { readSessionWorkersFrom } from '../services/sessionWorkersGuide';
 import { SessionWaker } from '../services/autoContinue/sessionWaker';
 import { createSessionWakerHost } from '../services/autoContinue/sessionWakerHost';
 import { SessionTimers } from '../services/sessionTimers';
@@ -221,6 +222,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       return type === 'chat' || type === 'terminal' ? type : undefined;
     },
   });
+  readSessionWorkersFrom(() => configManager.getConfig());
   // Outside edits to config.json (by hand, a script, an agent) reload at once.
   configManager.startWatching();
   installPaneRuntime(rendererEventSink, configManager, options.getPtyHostRuntime, getWebviewContextMap);
@@ -691,7 +693,15 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     return autoContinueEnabled(config) ? `on:${config.usePtyHost === true}` : 'off';
   };
   let sessionFoldersSay = sessionTextState();
+  const workersOn = () => configManager.getConfig().sessionWorkersEnabled === true;
+  let foldersHaveWorkers = workersOn();
   configManager.on('config-updated', () => {
+    // Sessions: Branches and Workers picks the instructions of the Sessions that get events; no other folder is touched.
+    if (workersOn() !== foldersHaveWorkers) {
+      foldersHaveWorkers = workersOn();
+      void orchestrationSessionManager.refreshSessionInstructions((_instructions, session) => session.events === true)
+        .catch(error => logger.warn('[Sessions] Could not rewrite Session folders after Branches and Workers changed', error instanceof Error ? error : undefined));
+    }
     const next = sessionTextState();
     if (next === sessionFoldersSay) return;
     sessionFoldersSay = next;

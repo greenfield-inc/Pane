@@ -133,7 +133,7 @@ export interface OrchestrationSessionRecord {
   wslDistribution?: string;
   /** Agent tab id to its short name (`runpane workers`), closed tabs' too, so none is reused. A Pane from before it drops them; they are given again. */
   workerNames?: Record<string, string>;
-  /** Its orchestrator has run `runpane next` or a card `runpane ask`, so with Sessions: Branches and Workers on, Pane types events into its tab. */
+  /** Created with Sessions: Branches and Workers on, or its orchestrator has run `runpane next` or a card `runpane ask`: while that is on, Pane types events into its tab and gives it the workers guide. */
   events?: true;
   /** Durable recovery anchor for an in-place conversation transfer. */
   promotedFrom?: { paneId: string; panelId: string };

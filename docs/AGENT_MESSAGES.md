@@ -147,8 +147,11 @@ counts it as waiting rather than working, as it does for `runpane notify`.
 
 With Settings > Advanced > Experimental > Sessions: Branches and Workers on, a
 Session's orchestrator can get everything that happened in its Session as one
-ordered list. The first `runpane next` or `runpane ask --title …` it runs turns
-this on for that Session. In every other Session nothing changes.
+ordered list. A Session created with the setting on gets this from the start; in one
+created before, the first `runpane next` or `runpane ask --title …` its orchestrator
+runs turns it on. In every other Session nothing changes. The same Sessions get
+Pane's short guide to these commands in place of the Pane recipe
+([Sessions](SESSIONS.md#sessions-that-run-their-own-workers)).
 Turning the setting off stops new events; the ones already recorded are still typed.
 
 An event is a message (`M-n`) queued for the orchestrator:

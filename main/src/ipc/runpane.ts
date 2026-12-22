@@ -109,6 +109,7 @@ import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract
 import { withSessionFolderAccess } from '../services/agents/sessionFolderAccess';
 import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import type { NamedWorker } from '../services/sessionWorkers';
+import { usesWorkersGuide, WORKER_NOTE } from '../services/sessionWorkersGuide';
 import { RUNPANE_DAEMON_FEATURES, type RunpaneInboxAnswer } from '../../../shared/types/runpaneOrchestration';
 import type { NotifyItem } from '../../../shared/types/notify';
 import { isAgentSupportedOnPlatform } from '../../../shared/constants/agentLaunchPresets';
@@ -982,10 +983,11 @@ export function registerRunpaneHandlers(
     ), result => ({ resultCount: result.workers.length }));
   });
 
-  commandRegistry.register('runpane:sessions:name-worker', async (request: PaneCommandValue): Promise<NamedWorker & { ok: true }> => {
+  commandRegistry.register('runpane:sessions:name-worker', async (request: PaneCommandValue): Promise<NamedWorker & { ok: true; note?: string }> => {
     return withRunpaneAction(services, 'sessions:name-worker', {}, async () => {
       const { sessionId, name, panelId } = decodeBoundary(request, boundary.object({ sessionId: boundary.nonEmptyString, name: boundary.string, panelId: boundary.optional(boundary.nonEmptyString) }));
-      return { ok: true, ...await requireOrchestrationSessionManager(services).nameWorker({ sessionId }, name, panelId) };
+      const manager = requireOrchestrationSessionManager(services);
+      return { ok: true, ...await manager.nameWorker({ sessionId }, name, panelId), note: usesWorkersGuide(await manager.get({ sessionId })) ? WORKER_NOTE : undefined };
     });
   });
 

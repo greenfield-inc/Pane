@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
+import { readSessionWorkersFrom } from './sessionWorkersGuide';
 import { sessionGroupStore } from './sessionGroups';
 import { prepareSessionWorkspace, sessionWorkspacePath, isPristineSessionWorkspace, sessionGitCeiling, discardSessionScaffold, statusPageRenderer, writeSessionProfile, clearSessionProfile } from './sessionWorkspace';
 
@@ -63,6 +64,52 @@ describe('Session workspace instructions', () => {
     const { groupId: _left, ...ungrouped } = record;
     prepareSessionWorkspace(record.id, undefined, ungrouped);
     expect(await agents()).not.toContain('Session Group');
+  });
+
+  describe('with Sessions: Branches and Workers', () => {
+    const record: OrchestrationSessionRecord = {
+      id: 'shop', name: 'Shop search', agent: 'claude', internalSessionId: 'owner',
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-12-22', updatedAt: '2026-12-22',
+    };
+    let on = false;
+    beforeEach(() => { on = false; readSessionWorkersFrom(() => ({ sessionWorkersEnabled: on })); });
+    afterEach(() => readSessionWorkersFrom(() => undefined));
+
+    /** Every file in the Session folder, by path. */
+    const written = async (session: OrchestrationSessionRecord) => {
+      const cwd = prepareSessionWorkspace(session.id, undefined, session);
+      const files = (await fs.readdir(cwd, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile());
+      return Object.fromEntries(await Promise.all(files.map(async entry => {
+        const file = path.join(entry.parentPath, entry.name);
+        return [path.relative(cwd, file).split(path.sep).join('/'), await fs.readFile(file, 'utf8')];
+      })));
+    };
+
+    it.each(['standard', 'minimal', 'custom'] as const)('gives a %s Session that gets events the guide alone, and its exact old folder back when the setting goes off', async instructionMode => {
+      const session = { ...record, instructionMode };
+      const before = await written(session);
+      on = true;
+      expect(await written(session)).toEqual(before);
+
+      const withEvents = { ...session, events: true as const };
+      const taught = await written(withEvents);
+      expect(taught['AGENTS.md']).toContain('## Pane essentials: running workers');
+      expect(taught['AGENTS.md']).not.toMatch(/runpane (panes create|panels (create|screen|wait|submit)|watch|inbox)|pane-orchestrat/);
+      expect(taught['.claude/skills/wrap-up/SKILL.md']).not.toContain('runpane');
+      expect(taught['.claude/settings.json']).toContain('"pane-orchestration": "user-invocable-only"');
+      expect(isPristineSessionWorkspace(withEvents)).toBe(true);
+
+      on = false;
+      expect(await written(withEvents)).toEqual(before);
+    });
+
+    it('hides only the replaced skills from a Standard Session', async () => {
+      on = true;
+      const settings = (await written({ ...record, events: true }))['.claude/settings.json'];
+      expect(Object.keys(JSON.parse(settings).skillOverrides)).toEqual(['orchestrate-sessions', 'pane-orchestration', 'runpane', 'pane-orchestrator']);
+    });
   });
 
   it.each(['runtime-context.md', '.pane-runtime/runpane', '.pane-runtime/notes.txt', 'notes.txt'])('retains failed WSL scaffolds with user content in %s', async fileName => {
