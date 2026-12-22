@@ -78,7 +78,9 @@ the user asks.
   scheduled prompt, timer, `sleep` loop or file or disk poll, even when a
   profile describes one.
 - Workers end with `runpane report --state <ready|blocked|failed|done> --summary-file <path>`
-  (`--question` when blocked, `--pr` and `--head` when there is a PR).
+  (`--question` when blocked, `--pr` and `--head` when there is a PR). A worker
+  that has reported answers a message about that work in one line that points at
+  the report ("Done; see my report"), never a second copy of it.
 
 ## With the pane MCP tools
 

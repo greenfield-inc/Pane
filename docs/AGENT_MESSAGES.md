@@ -68,6 +68,13 @@ into the original sender's tab:
 reply: M-12 → "Yes: the API is frozen until Friday." (from the "Billing" Session orchestrator) [M-13; answer it with runpane reply M-13 "…"] — if a waiting command already returned this reply, act on it once.
 ```
 
+A worker that has already handed its work back with `runpane report` doesn't
+repeat that report in a reply: the orchestrator received it as a REPORT and
+reads it with `runpane agents status`. Its reply to a message about the same
+work is one line that points at the report, such as
+`runpane reply M-12 "Done; see my report"`, so the orchestrator reads the
+result once.
+
 Delivery reuses the path that owed answers take
 (`typeIntoLocalTab`):
 
