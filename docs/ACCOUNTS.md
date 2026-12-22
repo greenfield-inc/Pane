@@ -26,7 +26,8 @@ so a worker nobody is watching doesn't stop there. Only those yes flags are writ
 ## Which account an agent uses
 
 1. The Session's account, from **Account** in its menu, for its orchestrator and every agent in its Panes.
-   The title bar shows it while it differs from this computer's default.
+   The title bar shows it while it differs from this computer's default. (Linux has no title
+   bar; the Session's menu names it.)
 2. Otherwise this computer's default for that vendor, set in Settings → Accounts.
 
 A change takes effect as each agent starts. Running agents keep the account they started on.

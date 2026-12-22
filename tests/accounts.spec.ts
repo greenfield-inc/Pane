@@ -52,6 +52,8 @@ test('someone with one login per tool sees no Account item', async ({ page }) =>
 });
 
 test('a Session uses another account, and the title bar says so until it goes back to the default', async ({ page }) => {
+  // Linux has no title bar to show the chip in.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' }));
   await open(page, [...ORIGINAL, account('claude', 'work', 'work'), account('claude', 'side', 'side project')]);
   await page.getByTestId('orchestration-session-shop').click();
   // The Session's terminal takes focus once it is ready, which would take it from an open menu.
