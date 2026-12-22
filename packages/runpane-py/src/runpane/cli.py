@@ -749,8 +749,8 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.exec_command = take_exec_command(args, parsed.command)
     if parsed.command == "secrets lease":
         parsed.secret_names = take_secret_names(args)
-    if parsed.command == "relay":
-        # Every word after `relay` is pane-relay's; this package points to npx instead.
+    if parsed.command in {"relay", "start", "send"}:
+        # This package points to npx instead, whatever the words were.
         del args[:]
     if parsed.command == "link" and args and not args[0].startswith("-"):
         parsed.pairing_link = args.pop(0)
@@ -2162,6 +2162,8 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "agents status": lambda parsed, context: run_unsupported_contract(parsed, context),
     "agents send": lambda parsed, context: run_unsupported_contract(parsed, context),
     "workers": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "start": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "send": lambda parsed, context: run_unsupported_contract(parsed, context),
 }
 _contract_commands = {command["name"] for command in RUNPANE_CONTRACT["commands"]}
 _missing_handlers = _contract_commands - COMMAND_HANDLERS.keys()

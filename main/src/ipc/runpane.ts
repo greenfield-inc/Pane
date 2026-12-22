@@ -56,6 +56,7 @@ import { getPaneEventSink } from '../core/runtime';
 import { syncPaneHomeSkill } from '../services/paneHomeSkill';
 import { fastCheckWorkingDirectory, hasUntrackedWork, listCommitsAhead } from '../services/gitPlumbingCommands';
 import { assertNewBranchName } from '../services/worktreeManager';
+import { sendToWorker, startWorker, type WorkerCommandHost, type WorkerSendResult, type WorkerStartResult } from './runpaneWorkers';
 import { queuedSetupMessage, type TaskQueue } from '../services/taskQueue';
 import { assessComposerEvidence, firstNonEmptyLine, hasConfiguredCodexScreen, isSlashCommandInput, looksLikePendingComposer } from './runpaneComposerEvidence';
 import { presentStoppedPanel, projectWorkspaceEntry } from '../services/workspaceJournal';
@@ -325,6 +326,9 @@ const RUNPANE_CHANNELS = [
   'runpane:sessions:associate-remote',
   'runpane:panes:overview',
   'runpane:sessions:workers',
+  'runpane:sessions:name-worker',
+  'runpane:workers:start',
+  'runpane:workers:send',
   'runpane:sessions:detach',
   'runpane:sessions:overview',
   'runpane:locks:acquire',
@@ -571,6 +575,16 @@ function inboxAnswer(item: NotifyItem): RunpaneInboxAnswer {
   if (item.decision) answer.decision = item.decision;
   return answer;
 }
+const workerStartRequestSchema = boundary.object({
+  name: boundary.nonEmptyString,
+  repo: boundary.string,
+  branch: boundary.nonEmptyString,
+  baseBranch: boundary.optional(boundary.nonEmptyString),
+  tool: boundary.json,
+  associateSession: boundary.optional(boundary.nonEmptyString),
+  callerPanelId: boundary.optional(boundary.nonEmptyString),
+  timeoutMs: boundary.optional(boundary.number),
+});
 const lockListRequestSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
 });
@@ -967,6 +981,42 @@ export function registerRunpaneHandlers(
     ), result => ({ resultCount: result.workers.length }));
   });
 
+  commandRegistry.register('runpane:sessions:name-worker', async (request: PaneCommandValue): Promise<{ ok: true }> => {
+    return withRunpaneAction(services, 'sessions:name-worker', {}, async () => {
+      const { sessionId, name, panelId } = decodeBoundary(request, boundary.object({ sessionId: boundary.nonEmptyString, name: boundary.string, panelId: boundary.optional(boundary.nonEmptyString) }));
+      await requireOrchestrationSessionManager(services).nameWorker({ sessionId }, name, panelId);
+      return { ok: true };
+    });
+  });
+
+  const workerHost: WorkerCommandHost = {
+    services,
+    commands: commandRegistry,
+    branchPlace: async (repo, branch) => {
+      const context = sessionManager.getProjectContextByProjectId(repo.id);
+      return context ? branchPlace(services, repo, branch, context.pathResolver, context.commandRunner) : undefined;
+    },
+    agentOf: panelId => terminalPanelManager.getTerminalSnapshot(panelId)?.agentType,
+    composerFor: panelId => composerFor(panelId, undefined),
+    submitOnlyToAgent,
+  };
+
+  commandRegistry.register('runpane:workers:start', async (request: PaneCommandValue): Promise<WorkerStartResult> => {
+    return withRunpaneAction(services, 'workers:start', {}, async () => {
+      const input = decodeBoundary(request, workerStartRequestSchema);
+      const repo = resolveRepoSelector(databaseService.getAllProjects(), input.repo);
+      const tool = parseRunpaneToolSpec(input.tool, 'Worker start request');
+      return startWorker(workerHost, repo, { ...input, tool, command: resolveToolSpec(tool, new PathResolver(repo).environment).command });
+    }, result => ({ paneId: result.paneId, panelId: result.panelId }));
+  });
+
+  commandRegistry.register('runpane:workers:send', async (request: PaneCommandValue): Promise<WorkerSendResult> => {
+    return withRunpaneAction(services, 'workers:send', {}, async () => {
+      const { panelId, input, expectReply } = decodeBoundary(request, boundary.object({ panelId: boundary.nonEmptyString, input: boundary.nonEmptyString, expectReply: boundary.boolean }));
+      return sendToWorker(workerHost, panelId, resolveAgentPanel(panelId).sessionId, input, expectReply);
+    });
+  });
+
   commandRegistry.register('runpane:locks:acquire', async (request: PaneCommandValue): Promise<RunpaneLockAcquireResult> => {
     return withRunpaneAction(services, 'locks:acquire', {}, async () => {
       const normalized: RunpaneLockAcquireRequest = decodeBoundary(request, lockAcquireRequestSchema);
@@ -1213,6 +1263,7 @@ export function registerRunpaneHandlers(
           const created = await createPaneItem(services, repo, item, index, {
             timeoutMs: normalized.timeoutMs,
             waitReady: normalized.waitReady,
+            waitSetup: normalized.waitSetup,
             readyTimeoutMs: normalized.readyTimeoutMs,
             activate: resolvePaneCreateActivation(normalized, item),
             associateSession,
@@ -1975,7 +2026,7 @@ export function registerRunpaneHandlers(
         }
         outgoing = isMessage ? messages?.beginMessage({
           callerPanelId, receiverPanelId: panel.id, body: toSend.input, source: normalized.source,
-          operationId: normalized.operationId, requestKey,
+          operationId: normalized.operationId, requestKey, expectReply: normalized.expectReply,
           pointer: pointerFields.promptFile ? { promptFile: pointerFields.promptFile, attachments: pointerFields.attachments ?? [] } : undefined,
         }) : undefined;
       } finally {
@@ -3151,6 +3202,7 @@ async function readPanelLastMessage(
 interface PaneCreateItemOptions {
   timeoutMs?: number;
   waitReady?: boolean;
+  waitSetup?: boolean;
   readyTimeoutMs?: number;
   activate?: boolean;
   associateSession?: string;
@@ -3796,7 +3848,7 @@ async function createPaneItem(
   try {
     // Checked again under the creation lock; this early check keeps a bad or
     // taken branch name from reaching the queue and its failure toast.
-    await validateRequestedBranch(services, repo, item.branch);
+    if (!item.existingBranch) await validateRequestedBranch(services, repo, item.branch);
     // One budget covers the Pane's creation and an unqueued setup, as when setup ran inside the job.
     const createDeadline = Date.now() + (options.timeoutMs ?? DEFAULT_PANE_CREATE_TIMEOUT_MS);
     const sessionResult = await taskQueue.createSessionAndWait({
@@ -3805,6 +3857,7 @@ async function createPaneItem(
       projectId: repo.id,
       baseBranch: item.baseBranch,
       branchName: item.branch,
+      existingBranch: item.existingBranch,
       toolType: 'none',
       startPinned: item.pinned,
       activateOnCreate: options.activate !== false,
@@ -3824,7 +3877,7 @@ async function createPaneItem(
 
     // A queued setup can wait longer than any caller should block, so report the
     // Pane now and launch its agent once setup finishes.
-    const setupPosition = taskQueue.setupQueuePosition(session.id);
+    const setupPosition = options.waitSetup ? undefined : taskQueue.setupQueuePosition(session.id);
     const setupState = setupPosition === undefined
       ? await taskQueue.waitForSetupWithin(session.id, Math.max(0, createDeadline - Date.now()))
       : 'running';
@@ -3930,14 +3983,14 @@ async function validateRequestedBranch(services: AppServices, repo: Project, bra
   await assertNewBranchName(repo.path, branch, context.commandRunner);
 }
 
-/** 1 branch = 1 Pane: a branch already checked out by a Pane gets new work as a tab there. */
-async function assertBranchHasNoPane(
+/** The worktree that has the branch checked out, and the Pane on it. */
+async function branchPlace(
   services: AppServices,
   repo: Project,
   branch: string,
   pathResolver: PathResolver,
   commandRunner: CommandRunner,
-): Promise<void> {
+): Promise<{ worktreePath: string; pane?: { id: string; name: string } } | undefined> {
   const worktree = (await services.worktreeManager.listWorktrees(repo.path, commandRunner))
     .find(entry => entry.branch === branch);
   if (!worktree) return;
@@ -3947,7 +4000,18 @@ async function assertBranchHasNoPane(
   } catch {
     return;
   }
-  const pane = findSessionByWorktreeIdentity(services.databaseService.getAllSessions(repo.id), identityPath, pathResolver);
+  return { worktreePath: worktree.path, pane: findSessionByWorktreeIdentity(services.databaseService.getAllSessions(repo.id), identityPath, pathResolver) };
+}
+
+/** 1 branch = 1 Pane: a branch already checked out by a Pane gets new work as a tab there. */
+async function assertBranchHasNoPane(
+  services: AppServices,
+  repo: Project,
+  branch: string,
+  pathResolver: PathResolver,
+  commandRunner: CommandRunner,
+): Promise<void> {
+  const pane = (await branchPlace(services, repo, branch, pathResolver, commandRunner))?.pane;
   if (!pane) return;
   throw new RunpaneCodedError(
     `Branch '${branch}' already has Pane "${pane.name}" (${pane.id}). Add this work to it as a new tab: `
@@ -5754,6 +5818,7 @@ function parsePaneCreateRequest(value: PaneCommandValue): RunpanePaneCreateReque
     dryRun: optionalBoolean(value.dryRun),
     timeoutMs: optionalNumber(value.timeoutMs),
     waitReady: optionalBoolean(value.waitReady),
+    waitSetup: optionalBoolean(value.waitSetup),
     readyTimeoutMs: parsePositiveInteger(value.readyTimeoutMs, 'readyTimeoutMs'),
     concurrency: parsePositiveInteger(value.concurrency, 'concurrency'),
     noFocus: optionalBoolean(value.noFocus),
@@ -6355,6 +6420,7 @@ function parsePanelSubmitRequest(value: PaneCommandValue): RunpanePanelSubmitReq
     expectReport: optionalBoolean(value.expectReport),
     agentOnly: optionalBoolean(value.agentOnly),
     fromPane: optionalBoolean(value.fromPane),
+    expectReply: optionalBoolean(value.expectReply),
   };
 }
 
@@ -7519,6 +7585,7 @@ function parsePaneCreateItem(value: PaneCommandValue, index: number): RunpanePan
     name,
     worktreeName: optionalString(value.worktreeName),
     branch: optionalString(value.branch),
+    existingBranch: optionalBoolean(value.existingBranch),
     baseBranch: optionalString(value.baseBranch),
     sessionPrompt: optionalString(value.sessionPrompt),
     // CLI/daemon-created Panes pin by default so orchestrated work stays visible

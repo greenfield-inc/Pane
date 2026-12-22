@@ -3124,6 +3124,18 @@ describe('OrchestrationSessionManager', () => {
   });
 
   describe('workers', () => {
+    it('takes a name for a new worker only when it is one Pane gives, and none ever had it', async () => {
+      const fixture = createFixture();
+      const { session } = await fixture.manager.create({ name: 'Shop', agent: 'claude' });
+      const selector = { sessionId: session.id };
+      await expect(fixture.manager.nameWorker(selector, 'Search Page')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME' });
+      await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
+      await fixture.manager.nameWorker(selector, 'search-page', 'named-tab');
+      await expect(fixture.manager.nameWorker(selector, 'search-page')).rejects.toMatchObject({ code: 'ERR_WORKER_NAME_TAKEN' });
+      await fixture.manager.dropWorkerName(selector, 'named-tab');
+      await expect(fixture.manager.nameWorker(selector, 'search-page')).resolves.toBeUndefined();
+    });
+
     const agentPanel = (id: string, paneId: string, title = 'Claude') => {
       const panel = createPanel(id, paneId, title);
       panel.state.customState = { ...panel.state.customState, isCliPanel: true };

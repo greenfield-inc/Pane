@@ -2953,12 +2953,21 @@ const sessionWorkersResultSchema = boundary.object({
   problems: boundary.array(boundary.string),
 });
 
-export async function runWorkers(parsed: ParsedArgs, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+/** The Session whose workers a command is about: --session, else the one this terminal orchestrates. */
+export function requireWorkersSession(parsed: ParsedArgs, env: NodeJS.ProcessEnv): string {
   const sessionId = inboxSession(parsed, env);
   if (!sessionId) {
-    throw new RunpaneError('ERR_WORKERS_SESSION_REQUIRED', 'runpane workers needs a Session.', 'Pass --session <id|name>; `runpane sessions list` has them.');
+    throw new RunpaneError('ERR_WORKERS_SESSION_REQUIRED', `runpane ${parsed.command} needs a Session.`, 'Pass --session <id|name>; `runpane sessions list` has them.');
   }
-  const result = await invokeDaemon('runpane:sessions:workers', [{ sessionId }], sessionWorkersResultSchema, { paneDir: parsed.paneDir });
+  return sessionId;
+}
+
+export function readWorkers(parsed: ParsedArgs, sessionId: string): Promise<ReturnType<typeof sessionWorkersResultSchema.decode>> {
+  return invokeDaemon('runpane:sessions:workers', [{ sessionId }], sessionWorkersResultSchema, { paneDir: parsed.paneDir });
+}
+
+export async function runWorkers(parsed: ParsedArgs, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const result = await readWorkers(parsed, requireWorkersSession(parsed, env));
   if (parsed.json) {
     printJson(result);
     return 0;
@@ -4722,7 +4731,7 @@ export async function buildPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCr
   return request;
 }
 
-const remoteAssociationResultSchema = boundary.object({
+export const remoteAssociationResultSchema = boundary.object({
   machine: boundary.object({ id: boundary.string, label: boundary.string }),
   warning: boundary.optional(boundary.object({ code: boundary.string, message: boundary.string, next: boundary.string })),
 });
@@ -4790,7 +4799,7 @@ async function confirmRepoAdd(parsed: ParsedArgs, request: RepoAddRequest): Prom
   }
 }
 
-async function buildToolSpec(parsed: ParsedArgs, command = 'panes create'): Promise<PaneToolSpec> {
+export async function buildToolSpec(parsed: ParsedArgs, command = 'panes create'): Promise<PaneToolSpec> {
   const initialInput = resolveInitialInput(parsed);
   if (parsed.asFilePointer && initialInput === undefined) {
     throw new Error(`--as-file-pointer needs a prompt: pass --prompt or --initial-input-file to runpane ${command}.`);
@@ -5160,7 +5169,7 @@ async function askAgentChoice(): Promise<RunpaneAgent> {
   }
 }
 
-function readInputSource(source: string): string {
+export function readInputSource(source: string): string {
   if (source === '-') {
     return fs.readFileSync(0, 'utf8');
   }

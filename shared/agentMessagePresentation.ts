@@ -36,7 +36,7 @@ export type ChatAgentLine =
   /** Pane's own line about an approval (`answer: Q-4 → … (by you)`), vouched for by its record: a system line (T-133). */
   | { type: 'pane'; kind: 'answer' | 'reply' | 'closed' | 'correction'; refs: string[] };
 
-const ROUTE_HEAD = /Reply with runpane reply (M-[0-9]+) "…": it reaches /u;
+const ROUTE_HEAD = /(?:Reply with|No reply is needed;) runpane reply (M-[0-9]+) "…":? (?:it )?reaches /u;
 const ROUTE_END = /, who never sees your own chat\.\s*$/u;
 const REPLY_HEAD = /^reply: (M-[0-9]+) → "/u;
 const REPLY_FROM = '" (from ';
@@ -64,7 +64,7 @@ function paneInSession(name: string): { pane: string; session: string } | undefi
 
 /**
  * Pane's last line on a message, `Reply with runpane reply M-12 "…": it reaches <sender>, who never
- * sees your own chat.`: where it starts (the blank lines before it included), its id and its sender.
+ * sees your own chat.` (or `No reply is needed; runpane reply M-12 "…" reaches <sender>, …`): where it starts (the blank lines before it included), its id and its sender.
  */
 function replyRoute(text: string): { index: number; ref: string; name: string } | undefined {
   const end = ROUTE_END.exec(text);

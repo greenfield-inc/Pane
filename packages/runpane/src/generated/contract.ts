@@ -2702,6 +2702,28 @@ const CONTRACT_SECTION_11 = [
     "localControl": true
   },
   {
+    "name": "start",
+    "summary": "Start a worker in a Session on a branch, and return once it has begun its brief.",
+    "usage": [
+      "runpane start <name> --repo <selector> --branch <name> --brief <path|-> (--profile <ref>|--agent <agent>|--tool-command <command>) [--base-branch <ref>] [--session <id|name>] [--timeout-ms <ms>] [--json] [--pane-dir <path>]"
+    ],
+    "wrappers": [
+      "npm"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "send",
+    "summary": "Send a worker a message by name, and say so only when it was delivered.",
+    "usage": [
+      "runpane send <name> (<message>|--input-file <path|->) [--expect-reply] [--session <id|name>] [--json] [--pane-dir <path>]"
+    ],
+    "wrappers": [
+      "npm"
+    ],
+    "localControl": true
+  },
+  {
     "name": "report",
     "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
     "usage": [
@@ -4344,7 +4366,12 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--profile",
       "value": "<ref>",
-      "description": "sessions switch-profile only: the Agent Farm profile to switch to, such as greenfield/orchestrator or pane/claude."
+      "description": "sessions switch-profile and start: the Agent Farm profile, such as greenfield/orchestrator or pane/claude."
+    },
+    {
+      "name": "--brief",
+      "value": "<path|->",
+      "description": "start only: the file with the worker's first message."
     },
     {
       "name": "--variant",
@@ -4535,6 +4562,10 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--no-expect-report",
       "description": "Send work without waiting for a `runpane report` (fire-and-forget input); no agent.report.missing follows."
+    },
+    {
+      "name": "--expect-reply",
+      "description": "send only: ask the worker for an answer, and expect a report."
     },
     {
       "name": "--all",
@@ -6085,6 +6116,44 @@ const CONTRACT_SECTION_13 = {
       "States: starting, busy, idle, waiting (on a prompt), usage-limit, exited, done, or unknown when Pane can't tell.",
       "",
       "Options:",
+      "  --session <id|name>             Session id or name; defaults to the one this terminal orchestrates.",
+      "  --json                          Print machine-readable output.",
+      "  --pane-dir <path>               Connect to a specific Pane data directory."
+    ],
+    "start": [
+      "Usage:",
+      "  runpane start <name> --repo <selector> --branch <name> --brief <path|-> (--profile <ref>|--agent <agent>|--tool-command <command>) [--base-branch <ref>] [--session <id|name>] [--timeout-ms <ms>] [--json] [--pane-dir <path>]",
+      "",
+      "Start a worker in a Session on a branch, and return once it has begun its brief.",
+      "",
+      "Nothing is made when the launch command can't start, or when someone else's open pull request uses the branch.",
+      "When the agent ends at once, what the call made is removed and its last screen is in the error. A worker that waits at a prompt, or is still being set up, is kept: `ok` is false and `error` says why.",
+      "For a worker on a linked computer: `runpane workspace <machine> start …`. `runpane send` finds the computer by itself.",
+      "",
+      "Options:",
+      "  --repo <selector>               Repository: active, id, exact path, or saved name.",
+      "  --branch <name>                 Its branch. A worktree, or a branch, that is already there is reused.",
+      "  --brief <path|->                File with the worker's first message.",
+      "  --profile <ref>                 Agent Farm profile to run.",
+      "  --agent <agent>                 Run this agent instead of a profile; with --tool-command, the agent it runs.",
+      "  --tool-command <command>        Run this command instead of a profile.",
+      "  --base-branch <ref>             What a new branch starts from.",
+      "  --timeout-ms <ms>               How long the worktree's setup may take; 600000 by default.",
+      "  --session <id|name>             Session id or name; defaults to the one this terminal orchestrates.",
+      "  --json                          Print machine-readable output.",
+      "  --pane-dir <path>               Connect to a specific Pane data directory."
+    ],
+    "send": [
+      "Usage:",
+      "  runpane send <name> (<message>|--input-file <path|->) [--expect-reply] [--session <id|name>] [--json] [--pane-dir <path>]",
+      "",
+      "Send a worker a message by name, and say so only when it was delivered.",
+      "",
+      "An agent that ended is restarted first. A worker at a permission prompt or its usage limit, or still starting, gets nothing: `error` says why and `screen` shows it.",
+      "",
+      "Options:",
+      "  --input-file <path|->           Read the message from a file or stdin.",
+      "  --expect-reply                  Ask for an answer, and expect a report. Without it none is owed.",
       "  --session <id|name>             Session id or name; defaults to the one this terminal orchestrates.",
       "  --json                          Print machine-readable output.",
       "  --pane-dir <path>               Connect to a specific Pane data directory."
@@ -9029,6 +9098,20 @@ const CONTRACT_SECTION_13 = {
       "",
       "`runpane workers` ships in the npm package and the Pane app, not in the Python package.",
       "Run it with Node instead: npx --yes runpane@latest workers"
+    ],
+    "start": [
+      "Usage:",
+      "  runpane start <name> --repo <selector> --branch <name> --brief <path|-> (--profile <ref>|--agent <agent>|--tool-command <command>) [--base-branch <ref>] [--session <id|name>] [--timeout-ms <ms>] [--json] [--pane-dir <path>]",
+      "",
+      "`runpane start` ships in the npm package and the Pane app, not in the Python package.",
+      "Run it with Node instead: npx --yes runpane@latest start"
+    ],
+    "send": [
+      "Usage:",
+      "  runpane send <name> (<message>|--input-file <path|->) [--expect-reply] [--session <id|name>] [--json] [--pane-dir <path>]",
+      "",
+      "`runpane send` ships in the npm package and the Pane app, not in the Python package.",
+      "Run it with Node instead: npx --yes runpane@latest send"
     ],
     "sessions": [
       "Usage:",
@@ -19252,6 +19335,160 @@ const CONTRACT_SECTION_16 = {
       }
     }
   },
+  "workerStartResult": {
+    "type": "object",
+    "required": [
+      "ok",
+      "name",
+      "paneId",
+      "branch",
+      "warnings"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "name": {
+        "type": "string"
+      },
+      "paneId": {
+        "type": "string"
+      },
+      "panelId": {
+        "type": "string"
+      },
+      "branch": {
+        "type": "string"
+      },
+      "worktreePath": {
+        "type": "string"
+      },
+      "reused": {
+        "enum": [
+          "pane",
+          "worktree",
+          "branch"
+        ],
+        "description": "What the branch already had, used instead of made."
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "machine": {
+        "type": "string",
+        "description": "The computer it runs on, when not this one."
+      },
+      "error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "workerSendResult": {
+    "type": "object",
+    "required": [
+      "ok",
+      "delivered",
+      "restarted",
+      "name",
+      "paneId",
+      "panelId"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "delivered": {
+        "type": "boolean"
+      },
+      "restarted": {
+        "type": "boolean",
+        "description": "Its agent had ended and was started again first."
+      },
+      "delivery": {
+        "type": "object",
+        "required": [
+          "state",
+          "evidence"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "taken",
+              "queued",
+              "in-composer",
+              "unknown"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "messageId": {
+        "type": "string"
+      },
+      "screen": {
+        "type": "string",
+        "description": "What the worker shows, when it did not get the message."
+      },
+      "error": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string"
+          }
+        }
+      },
+      "name": {
+        "type": "string"
+      },
+      "machine": {
+        "type": "string"
+      },
+      "paneId": {
+        "type": "string"
+      },
+      "panelId": {
+        "type": "string"
+      }
+    }
+  },
   "agentSendResult": {
     "type": "object",
     "required": [
@@ -28327,6 +28564,152 @@ const CONTRACT_SECTION_17 = {
       ],
       "notes": [
         "`since` is when Pane last saw the state change, and null when it did not see it. `unknown` means Pane can't tell."
+      ]
+    },
+    "start": {
+      "name": "start",
+      "summary": "Start a worker in a Session on a branch, and return once it has begun its brief.",
+      "details": "Experimental.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<name>",
+          "required": true,
+          "description": "The worker's name: up to 40 lowercase letters, digits and dashes, never used before in the Session."
+        },
+        {
+          "name": "--repo",
+          "value": "<selector>",
+          "required": true,
+          "description": "Repository: active, id, exact path, or saved name."
+        },
+        {
+          "name": "--branch",
+          "value": "<name>",
+          "required": true,
+          "description": "Its branch. A worktree, or a branch, that is already there is reused."
+        },
+        {
+          "name": "--brief",
+          "value": "<path|->",
+          "required": true,
+          "description": "File with the worker's first message."
+        },
+        {
+          "name": "--profile",
+          "value": "<ref>",
+          "required": false,
+          "description": "Agent Farm profile to run."
+        },
+        {
+          "name": "--agent",
+          "value": "<agent>",
+          "required": false,
+          "description": "Run this agent instead of a profile; with --tool-command, the agent it runs."
+        },
+        {
+          "name": "--tool-command",
+          "value": "<command>",
+          "required": false,
+          "description": "Run this command instead of a profile."
+        },
+        {
+          "name": "--base-branch",
+          "value": "<ref>",
+          "required": false,
+          "description": "What a new branch starts from."
+        },
+        {
+          "name": "--timeout-ms",
+          "value": "<ms>",
+          "required": false,
+          "description": "How long the worktree's setup may take; 600000 by default."
+        },
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": false,
+          "description": "Session id or name; defaults to the one this terminal orchestrates."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane start search-page --profile greenfield/builder --repo shop --branch search-page --brief brief.md --json"
+      ],
+      "jsonSchemas": [
+        "workerStartResult"
+      ],
+      "notes": [
+        "Nothing is made when the launch command can't start, or when someone else's open pull request uses the branch.",
+        "When the agent ends at once, what the call made is removed and its last screen is in the error. A worker that waits at a prompt, or is still being set up, is kept: `ok` is false and `error` says why.",
+        "For a worker on a linked computer: `runpane workspace <machine> start …`. `runpane send` finds the computer by itself."
+      ]
+    },
+    "send": {
+      "name": "send",
+      "summary": "Send a worker a message by name, and say so only when it was delivered.",
+      "details": "Experimental.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "<name>",
+          "required": true,
+          "description": "The worker's name, from runpane workers."
+        },
+        {
+          "name": "<message>",
+          "required": false,
+          "description": "The message, in quotes."
+        },
+        {
+          "name": "--input-file",
+          "value": "<path|->",
+          "required": false,
+          "description": "Read the message from a file or stdin."
+        },
+        {
+          "name": "--expect-reply",
+          "required": false,
+          "description": "Ask for an answer, and expect a report. Without it none is owed."
+        },
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": false,
+          "description": "Session id or name; defaults to the one this terminal orchestrates."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane send search-page \"Also sort the results by date.\" --json"
+      ],
+      "jsonSchemas": [
+        "workerSendResult"
+      ],
+      "notes": [
+        "An agent that ended is restarted first. A worker at a permission prompt or its usage limit, or still starting, gets nothing: `error` says why and `screen` shows it."
       ]
     },
     "report": {

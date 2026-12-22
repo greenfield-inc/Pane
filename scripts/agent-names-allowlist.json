@@ -59,6 +59,10 @@
     "reason": "Deferred terminal composer delivery evidence per agent.",
     "count": 3
   },
+  "main/src/ipc/runpaneWorkers.ts": {
+    "reason": "Deferred terminal composer delivery: the two agents whose input box Pane reads.",
+    "count": 2
+  },
   "main/src/ipc/session.ts": {
     "reason": "Persisted record shape: the legacy toolType column and Claude Code panel type store the literal.",
     "count": 3

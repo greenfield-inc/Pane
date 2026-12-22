@@ -219,17 +219,12 @@ export async function resolveDefaultWorktreeBase(
 // characters that need no quoting on top of Git's own ref-name rules.
 const REQUESTED_BRANCH_PATTERN = /^[A-Za-z0-9._/+,=@%-]+$/;
 
-/**
- * Checks a caller-requested branch name before a worktree is created on it.
- * The name must be a valid new branch (`git check-ref-format --branch`) that
- * does not exist yet; Pane never renames or reuses a branch that was asked for
- * by name. Returns the name exactly as requested.
- */
-export async function assertNewBranchName(
+/** Checks that a requested branch name is one Git takes (`git check-ref-format --branch`), and says whether the branch exists. */
+export async function requestedBranchExists(
   projectPath: string,
   branchName: string,
   commandRunner: CommandRunner,
-): Promise<string> {
+): Promise<boolean> {
   if (!branchName || branchName.trim() !== branchName) {
     throw new Error(`Invalid branch name '${branchName}': it must be non-empty with no surrounding whitespace.`);
   }
@@ -241,13 +236,25 @@ export async function assertNewBranchName(
   } catch {
     throw new Error(`Invalid branch name '${branchName}': git check-ref-format --branch rejected it.`);
   }
-  let exists = true;
   try {
     await commandRunner.execFile('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], projectPath);
+    return true;
   } catch {
-    exists = false;
+    return false;
   }
-  if (exists) {
+}
+
+/**
+ * Checks a caller-requested branch name before a worktree is created on it.
+ * The name must be a valid new branch that does not exist yet; Pane never renames
+ * or reuses a branch that was asked for by name. Returns the name exactly as requested.
+ */
+export async function assertNewBranchName(
+  projectPath: string,
+  branchName: string,
+  commandRunner: CommandRunner,
+): Promise<string> {
+  if (await requestedBranchExists(projectPath, branchName, commandRunner)) {
     throw new Error(`Branch '${branchName}' already exists. Choose a new --branch name, or adopt an existing worktree with \`runpane panes adopt\`.`);
   }
   return branchName;
@@ -471,8 +478,8 @@ export class WorktreeManager {
    * optionally checks out the specified branch.
    *
    * `branchName` names the new worktree branch exactly (for example
-   * `agents/w5a`); it must not exist yet. Without it the branch is the
-   * worktree name.
+   * `agents/w5a`); it must not exist yet, unless `existingBranch` asks for a
+   * worktree on it as it is. Without it the branch is the worktree name.
    *
    * A remote-tracking base is fetched first (capped, outside the repository
    * lock), so the worktree starts at the remote's tip. If that fails the
@@ -486,12 +493,15 @@ export class WorktreeManager {
     worktreeFolder: string | undefined,
     pathResolver: PathResolver,
     commandRunner: CommandRunner,
-    options: { branchName?: string } = {},
+    options: { branchName?: string; existingBranch?: boolean } = {},
   ): Promise<{ worktreePath: string; baseCommit: string | undefined; baseBranch: string | undefined; base?: RunpanePaneBase }> {
     if (!useWorktree && options.branchName) {
       throw new Error('A branch name can only be requested for a Pane with its own worktree.');
     }
     if (useWorktree) {
+      if (options.existingBranch && options.branchName) {
+        return this.createWorktree(projectPath, worktreeName, options.branchName, undefined, worktreeFolder, pathResolver, commandRunner);
+      }
       const requestedBranch = options.branchName
         ? await assertNewBranchName(projectPath, options.branchName, commandRunner)
         : undefined;

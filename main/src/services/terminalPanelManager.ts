@@ -3611,7 +3611,10 @@ export class TerminalPanelManager extends EventEmitter {
     const snapshot = this.getTerminalSnapshot(panelId);
     const writtenAt = terminal.launchCommandWrittenAt;
     const atShell = await this.isOwnShellInForeground(terminal);
-    const launching = terminal.heldInitialInput !== undefined
+    // Held until the agent is first idle, also when its brief went out with the launch: that one is at work.
+    const panel = panelManager.getPanel(panelId);
+    const briefWaits = terminal.heldInitialInput !== undefined && !(panel && terminalCustomState(panel.state).initialInputSentAt);
+    const launching = briefWaits
       || (snapshot?.isCliPanel === true && snapshot.isCliReady !== true)
       || (writtenAt !== undefined && Date.now() - writtenAt < LAUNCH_EXIT_GRACE_MS);
     return { terminal: {

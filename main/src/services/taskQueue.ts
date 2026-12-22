@@ -54,6 +54,8 @@ interface CreateSessionJob {
   baseBranch?: string;
   /** Exact new branch for the worktree; defaults to the (sanitized, uniquified) worktree name. */
   branchName?: string;
+  /** `branchName` exists: the worktree is made on it as it is. */
+  existingBranch?: boolean;
   toolType?: 'claude' | 'none';
   startPinned?: boolean;
   activateOnCreate?: boolean;
@@ -292,7 +294,7 @@ export class TaskQueue {
           // Resolve working directory — worktree or project directory
           const { worktreePath, baseCommit, baseBranch: actualBaseBranch, base } = await worktreeManager.resolveWorkingDirectory(
             targetProject.path, worktreeName, baseBranch, !job.data.isMainRepo, targetProject.worktree_folder || undefined, ctx.pathResolver, ctx.commandRunner,
-            { branchName: job.data.branchName }
+            { branchName: job.data.branchName, existingBranch: job.data.existingBranch }
           );
 
           // For non-worktree sessions, clear worktree_name so archival cleanup

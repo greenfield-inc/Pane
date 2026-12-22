@@ -16,6 +16,7 @@ import { runLinksCreate } from './links';
 import { runNotify } from './notify';
 import { runTodos } from './todos';
 import { runMessages } from './messages';
+import { runSend, runStart } from './workerCommands';
 import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
 import { runLink } from './pairingLink';
@@ -261,6 +262,12 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   },
   'agents send': async (parsed, _telemetryContext) => {
     return runAgentsSend(parsed);
+  },
+  'start': async (parsed, _telemetryContext) => {
+    return runStart(parsed);
+  },
+  'send': async (parsed, _telemetryContext) => {
+    return runSend(parsed);
   },
   'workers': async (parsed, _telemetryContext) => {
     return runWorkers(parsed);
