@@ -29,7 +29,7 @@ const BAND = 999;
 
 /** The query's segments: lowercased, `\` read as `/`, a leading `./` and trailing `/` dropped. */
 export function pathSearchSegments(query: string): string[] {
-  return query.toLowerCase().replaceAll('\\', '/').split(/\s+/)
+  return query.toLowerCase().replace(/\\/g, '/').split(/\s+/)
     .map(segment => segment.replace(/^\.\//, '').replace(/\/+$/, ''))
     .filter(Boolean);
 }
