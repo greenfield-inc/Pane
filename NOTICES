@@ -1498,6 +1498,11 @@ Package: client-only
 Version: 0.0.1
 Homepage: https://reactjs.org/
 
+Package: combined-stream
+Version: 1.0.8
+Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
+Homepage: https://github.com/felixge/node-combined-stream
+
 Package: compare-version
 Version: 0.1.2
 Author: Kevin Mårtensson
@@ -1511,6 +1516,11 @@ Package: cssesc
 Version: 3.0.0
 Author: Mathias Bynens
 Homepage: https://mths.be/cssesc
+
+Package: delayed-stream
+Version: 1.0.0
+Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
+Homepage: https://github.com/felixge/node-delayed-stream
 
 Package: dlv
 Version: 1.1.3
@@ -1561,6 +1571,11 @@ Package: fastdom
 Version: 1.0.12
 Author: Wilson Page
 Homepage: https://github.com/wilsonpage/fastdom
+
+Package: form-data
+Version: 4.0.6
+Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
+Repository: git://github.com/form-data/form-data.git
 
 Package: hermes-compiler
 Version: 250829098.0.17
@@ -1754,6 +1769,11 @@ Version: 0.8.0
 Author: Benjamin Tan
 Homepage: https://github.com/bnjmnt4n/regjsgen
 
+Package: retry
+Version: 0.12.0
+Author: Tim Koschützki <tim@debuggable.com> (http://debuggable.com/)
+Homepage: https://github.com/tim-kos/node-retry
+
 Package: server-only
 Version: 0.0.1
 Homepage: https://reactjs.org/
@@ -1816,6 +1836,36 @@ Homepage: https://github.com/mathiasbynens/unicode-property-aliases-ecmascript
 Package: use-composed-ref
 Version: 1.4.0
 Homepage: https://github.com/Andarist/use-composed-ref#readme
+
+Package: vscode-jsonrpc
+Version: 8.2.0
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-jsonrpc
+Version: 9.0.3
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver
+Version: 9.0.1
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver-protocol
+Version: 3.17.5
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver-textdocument
+Version: 1.0.12
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
+
+Package: vscode-languageserver-types
+Version: 3.17.5
+Author: Microsoft Corporation
+Repository: https://github.com/Microsoft/vscode-languageserver-node.git
 
 Package: yoga-layout
 Version: 3.2.1
@@ -10587,38 +10637,6 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: combined-stream
-Version: 1.0.8
-Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
-Homepage: https://github.com/felixge/node-combined-stream
-
-Package: delayed-stream
-Version: 1.0.0
-Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
-Homepage: https://github.com/felixge/node-delayed-stream
-
-Copyright (c) 2011 Debuggable Limited <felix@debuggable.com>
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
 Package: comma-separated-tokens
 Version: 2.0.3
 Author: Titus Wormer <tituswormer@gmail.com> (https://wooorm.com)
@@ -13686,33 +13704,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
-Package: form-data
-Version: 4.0.6
-Author: Felix Geisendörfer <felix@debuggable.com> (http://debuggable.com/)
-Repository: git://github.com/form-data/form-data.git
-
-Copyright (c) 2012 Felix Geisendörfer (felix@debuggable.com) and contributors
-
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
-
- The above copyright notice and this permission notice shall be included in
- all copies or substantial portions of the Software.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
@@ -19513,35 +19504,6 @@ THE SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-Package: retry
-Version: 0.12.0
-Author: Tim Koschützki <tim@debuggable.com> (http://debuggable.com/)
-Homepage: https://github.com/tim-kos/node-retry
-
-Copyright (c) 2011:
-Tim Koschützki (tim@debuggable.com)
-Felix Geisendörfer (felix@debuggable.com)
-
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
-
- The above copyright notice and this permission notice shall be included in
- all copies or substantial portions of the Software.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
 Package: reusify
 Version: 1.1.0
 Author: Matteo Collina <hello@matteocollina.com>
@@ -23098,50 +23060,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 --------------------------------------------------------------------------------
 
-Package: vscode-jsonrpc
-Version: 8.2.0
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-jsonrpc
-Version: 9.0.3
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver
-Version: 9.0.1
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver-protocol
-Version: 3.17.5
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver-textdocument
-Version: 1.0.12
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Package: vscode-languageserver-types
-Version: 3.17.5
-Author: Microsoft Corporation
-Repository: https://github.com/Microsoft/vscode-languageserver-node.git
-
-Copyright (c) Microsoft Corporation
-
-All rights reserved.
-
-MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED *AS IS*, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
---------------------------------------------------------------------------------
-
 Package: vscode-uri
 Version: 3.0.8
 Author: Microsoft
@@ -25171,6 +25089,11 @@ Version: 0.100.0
 Author: Zed Industries
 Homepage: https://github.com/agentclientprotocol/claude-agent-acp#readme
 
+Package: @agentclientprotocol/claude-agent-acp
+Version: 0.119.2
+Author: Zed Industries
+Homepage: https://github.com/agentclientprotocol/claude-agent-acp#readme
+
 Package: @agentclientprotocol/sdk
 Version: 2.0.1
 Author: Zed Industries
@@ -25178,6 +25101,16 @@ Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
 
 Package: @agentclientprotocol/sdk
 Version: 2.1.0
+Author: Zed Industries
+Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
+
+Package: @agentclientprotocol/sdk
+Version: 2.15.0
+Author: Zed Industries
+Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
+
+Package: @agentclientprotocol/sdk
+Version: 2.16.0
 Author: Zed Industries
 Homepage: https://github.com/agentclientprotocol/typescript-sdk#readme
 
@@ -25378,6 +25311,11 @@ Apache License
    limitations under the License.
 
 --------------------------------------------------------------------------------
+
+Package: @agentclientprotocol/codex-acp
+Version: 2.17.0
+Author: Agent Client Protocol
+Homepage: https://github.com/agentclientprotocol/codex-acp#readme
 
 Package: @agentclientprotocol/codex-acp
 Version: 2.5.0
@@ -26412,6 +26350,10 @@ the full license text.
 
 Package: @openai/codex
 Version: 0.165.0
+Repository: git+https://github.com/openai/codex.git
+
+Package: @openai/codex
+Version: 0.179.0
 Repository: git+https://github.com/openai/codex.git
 
 Package: bser
@@ -31434,15 +31376,8 @@ Version: 5.10.0
 Author: Sindre Sorhus
 Repository: sindresorhus/type-fest
 
-MIT License
-
-Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+License: (MIT OR CC0-1.0)
+Package license text unavailable; no standard fallback is bundled for this declaration.
 
 --------------------------------------------------------------------------------
 
@@ -32094,6 +32029,24 @@ founders@million.dev.
 2. Selling the Software, or offering it to third parties as a paid, hosted, or
    managed product or service (including any commercial API or SaaS offering)
    whose value derives entirely or substantially from the Software.
+
+--------------------------------------------------------------------------------
+
+================================================================================
+## SEE LICENSE IN README.md LICENSE
+================================================================================
+
+Package: @anthropic-ai/claude-agent-sdk
+Version: 0.3.316
+Author: Anthropic <support@anthropic.com>
+Homepage: https://github.com/anthropics/claude-agent-sdk-typescript
+
+Package: @anthropic-ai/claude-agent-sdk
+Version: 0.3.355
+Author: Anthropic <support@anthropic.com>
+Homepage: https://github.com/anthropics/claude-agent-sdk-typescript
+
+© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.
 
 --------------------------------------------------------------------------------
 
@@ -33482,19 +33435,6 @@ FOR ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
---------------------------------------------------------------------------------
-
-================================================================================
-## SEE LICENSE IN README.md LICENSE
-================================================================================
-
-Package: @anthropic-ai/claude-agent-sdk
-Version: 0.3.316
-Author: Anthropic <support@anthropic.com>
-Homepage: https://github.com/anthropics/claude-agent-sdk-typescript
-
-© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.
 
 --------------------------------------------------------------------------------
 

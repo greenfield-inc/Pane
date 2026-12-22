@@ -322,7 +322,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     });
   });
   const executionTracker = new ExecutionTracker(sessionManager, gitDiffManager);
-  const worktreeNameGenerator = new WorktreeNameGenerator(configManager);
+  const worktreeNameGenerator = new WorktreeNameGenerator();
   const runCommandManager = new RunCommandManager(databaseService);
   const versionChecker = new VersionChecker(configManager, logger);
   // Terminals launched below find this build's runpane first on PATH.

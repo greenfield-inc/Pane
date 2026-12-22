@@ -86,6 +86,27 @@ export const AGENTS_CONFIG = {
           "format": "json-logged-in"
         }
       },
+      "naming": {
+        "model": "haiku",
+        "args": [
+          "-p",
+          "--output-format",
+          "json",
+          "--permission-mode",
+          "dontAsk",
+          "--strict-mcp-config",
+          "--tools=",
+          "--disable-slash-commands",
+          "--no-session-persistence"
+        ],
+        "output": "result-json",
+        "settings": {
+          "flag": "--settings",
+          "value": {
+            "disableAllHooks": true
+          }
+        }
+      },
       "ask": {
         "args": [
           "-p",
@@ -171,6 +192,30 @@ export const AGENTS_CONFIG = {
           ],
           "format": "text"
         }
+      },
+      "naming": {
+        "model": "gpt-6-luna",
+        "args": [
+          "exec",
+          "--ephemeral",
+          "--skip-git-repo-check",
+          "-s",
+          "read-only",
+          "--config",
+          "model_reasoning_effort=low",
+          "--config",
+          "features.hooks=false",
+          "--config",
+          "features.plugins=false",
+          "--config",
+          "features.apps=false"
+        ],
+        "output": "last-message-file",
+        "mcpList": [
+          "mcp",
+          "list",
+          "--json"
+        ]
       },
       "ask": {
         "args": [
