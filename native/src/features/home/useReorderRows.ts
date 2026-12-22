@@ -13,7 +13,8 @@ export function useReorderRows(scope: string) {
   const reorder = useReorderSessions();
   return (rows: readonly SessionRow[], row: SessionRow): Reorder => {
     const list = listOf(rows, row);
-    const index = list.indexOf(row);
+    // By key: the list can hand a row from a newer read than the one it renders.
+    const index = list.findIndex(item => item.key === row.key);
     return {
       scope,
       list: reorderList(row),

@@ -70,6 +70,8 @@ export function DragToGroup({ name, enabled, onDrop, onHold, reorder, lifted, ch
   const index = reorder?.index ?? -1;
   const count = reorder?.count ?? 0;
   const held = () => {
+    // A row with no menu stays held, so a slower start still drags.
+    if (!onHold) return;
     setTimeout(() => {
       if (mode.value !== 'held') return;
       mode.value = 'menu';
