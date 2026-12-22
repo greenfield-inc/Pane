@@ -1250,7 +1250,14 @@ the agent says so in the chat. `runpane sessions get` shows `snooze`,
 
 Session Groups is experimental and off until you turn on **Settings ›
 Advanced › Experimental › Session Groups**. Phones paired to the computer
-follow its switch (a Pane without the switch counts as off). Turning it off
+follow its switch (a Pane without the switch counts as off). The switch
+follows you to your other computers in Pane, as the other Experimental
+switches do except Autopilot, Auto-continue Sessions, Use this Mac from your
+phone and Attention inbox: the latest change wins, and a Pane too old for it
+keeps its own. Only a change you make travels, so a switch left as it was
+before this sync existed stays as it is on each computer until you change it. Dragging
+another computer's Session onto a tile while that computer has Session Groups
+off is refused and says so, with nothing changed. Turning it off
 hides the tiles, the group pages and drag onto a group, and keeps every group
 and the Sessions in it; turning it back on shows them again. While it is off,
 `runpane groups` still works, and a grouped Session's agent still reads its
@@ -2083,7 +2090,8 @@ after the next release. The sections below are the reference for each piece.
 ## Auto-continue
 
 Auto-continue Sessions is an experimental switch in Settings > Advanced >
-Experimental (`autoContinueSessions` in `config.json`), off by default. With it
+Experimental (`autoContinueSessions` in `config.json`), off by default. It is
+set on each computer and never syncs to your others, since it starts turns. With it
 off, an orchestrator waits with its own watch, as the next section says, and
 nothing in this section applies.
 

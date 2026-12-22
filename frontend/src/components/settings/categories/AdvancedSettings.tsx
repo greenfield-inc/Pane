@@ -169,7 +169,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Experimental">
+      <SettingsSection title="Experimental" description={`Turning a switch here on or off does the same on your other computers in Pane, except Autopilot, Auto-continue Sessions${platform === 'darwin' ? ', Use this Mac from your phone' : ''} and Attention inbox, which stay as set on each computer.`}>
         <SettingRow
           settingId="mission-control"
           label="Mission Control"
@@ -225,7 +225,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
           <SettingRow
             settingId="remote-screen"
             label="Use this Mac from your phone (experimental)"
-            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use."
+            description="Phones linked with Full access get a screen button that shows this Mac full screen, to tap, type and scroll. Turning it off ends a screen in use. It applies to this Mac only, never to your other computers, since it hands control of this Mac to your phone."
             saveState={persistence.saveStates['remote-screen']}
           >
             <ImmediateToggle
@@ -238,7 +238,7 @@ export function AdvancedSettings({ persistence, platform, onDirtyChange }: Advan
         <SettingRow
           settingId="auto-continue"
           label="Auto-continue Sessions"
-          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. It applies to the Sessions on this computer whose orchestrator is in a chat tab, or is Claude Code or Codex in a terminal.${platform === 'win32' ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
+          description={`Pane continues a Session's orchestrator when a worker finishes, asks or stops, or when a pull request needs a look. Each update starts a turn on your agent's plan. It applies to the Sessions on this computer whose orchestrator is in a chat tab, or is Claude Code or Codex in a terminal, and stays as set on this computer, never on your other computers, since it starts turns here.${platform === 'win32' ? ' Orchestrators in Windows and WSL terminals keep their own watch for now; chat tabs continue.' : config.usePtyHost ? ' While the isolated PTY host is on, orchestrators in terminals keep their own watch; chat tabs continue.' : ''}`}
           saveState={persistence.saveStates['auto-continue']}
         >
           <ImmediateToggle

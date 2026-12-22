@@ -37,4 +37,14 @@ describe('groupMachineSessions', () => {
     ], 'g1');
     expect(failure).toBe('2 of 3 Sessions were not moved: Photo move (Laptop is offline); Link check (No group with that id here).');
   });
+
+  it('gives a reason the Sessions share once, after their names', async () => {
+    machines({ here: 'ok', desk: 'refused' });
+    const failure = await groupMachineSessions([
+      { machineId: 'desk', sessionId: 's1', name: 'Garden shop' },
+      { machineId: 'here', sessionId: 's2', name: 'Photo move' },
+      { machineId: 'desk', sessionId: 's3', name: 'Link check' },
+    ], 'g1');
+    expect(failure).toBe('2 of 3 Sessions were not moved: Garden shop, Link check (No group with that id here).');
+  });
 });
