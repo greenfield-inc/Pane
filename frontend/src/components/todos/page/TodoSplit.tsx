@@ -434,7 +434,6 @@ function ApprovalOverSplit({ baseRef, detail, approval, onOpenApproval, onClose,
             itemId={approval.id}
             order={order}
             onSelect={onOpenApproval}
-            groupLabel={`${detail.todo.ref} approvals`}
             closeLabel={closeLabel}
             onClose={onClose}
             renderOrigin={(origin) => <ApprovalOrigin item={origin} />}

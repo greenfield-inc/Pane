@@ -1,5 +1,4 @@
-import type { NotifyChoice, NotifyItem, NotifyLink, NotifySubQuestion, NotifyVersion } from '../../../../shared/types/notify';
-import { questionsOf } from '../../../../shared/approvalReply';
+import type { NotifyItem, NotifyLink } from '../../../../shared/types/notify';
 import { newestFirst } from '../../../../shared/approvalOrder';
 import { EMPTY_TODO_SCOPE, inTodoScope, type TodoApprovalScope } from '../../../../shared/sessionTodos';
 import { machineOfItem } from '../../../../shared/todoKey';
@@ -8,55 +7,9 @@ import { isOpenForSession } from '../../../../shared/approvalOpen';
 import { approvalStatus, replyReader, sentenceStart } from '../../../../shared/approvalStatus';
 
 /**
- * The approval column's logic (P3 of the approval card), kept apart from its rendering: the
- * questions an item asks, how each option changed since the version before, how the person's
- * reply was taken, and the order the pager walks.
+ * The approval column's logic (P3 of the approval card), kept apart from its rendering: its
+ * tabs, how the person's reply was taken, and the order the pager walks.
  */
-
-/** One question as the column shows it: an options approval's own choices count as one. */
-export interface CardQuestion {
-  title: string;
-  /** Why this question matters, shown under it. */
-  why?: string;
-  choices: CardChoice[];
-  /** Choices the version before had and this one dropped: shown struck out, once. */
-  removed: string[];
-}
-
-interface CardChoice extends NotifyChoice {
-  /** Added in this version. */
-  mark?: 'new';
-}
-
-/** The version before this one, if the asker updated it. */
-export function previousVersion(item: NotifyItem): NotifyVersion | undefined {
-  return item.versions?.at(-1);
-}
-
-/**
- * The current questions, each choice marked against the version before (D-246): NEW where it was
- * added (a reworded one, named by `was`, isn't), and the dropped ones.
- */
-export function markedQuestions(item: NotifyItem): CardQuestion[] {
-  const current = questionsOf(item);
-  const before = previousVersion(item);
-  const withWhy = (question: NotifySubQuestion, card: Omit<CardQuestion, 'why'>): CardQuestion => (question.why ? { ...card, why: question.why } : card);
-  if (!before) return current.map(question => withWhy(question, { title: question.title, choices: question.choices.map(choice => ({ ...choice })), removed: [] }));
-  const earlier = questionsOf({ ui: item.ui, title: before.title, choices: before.choices, questions: before.questions });
-  return current.map((question, index) => {
-    const old = earlier[index]?.choices ?? [];
-    const used = new Set<string>();
-    const choices = question.choices.map((choice): CardChoice => {
-      const match = old.find(candidate => candidate.label === (choice.was ?? choice.label));
-      if (!match) return { ...choice, mark: 'new' };
-      used.add(match.label);
-      return { ...choice };
-    });
-    const removed: string[] = [];
-    for (const choice of old) if (!used.has(choice.label)) removed.push(choice.label);
-    return withWhy(question, { title: question.title, choices, removed });
-  });
-}
 
 /** How the person's reply stands, as one quiet line with its tone. */
 export interface ReplyLine {
@@ -102,21 +55,28 @@ export function isBeingRead(item: NotifyItem): boolean {
   return item.state === 'waiting' && (item.reply?.state === 'reading' || item.reply?.state === 'question');
 }
 
-/** A pager dot's colour: the open one, ready again, being read or asked about, or waiting. */
-export function dotTone(item: NotifyItem | undefined, current: boolean): 'current' | 'info' | 'warning' | 'muted' {
-  if (current) return 'current';
-  if (!item) return 'muted';
-  if (item.readyAgain !== undefined && item.state === 'waiting') return 'info';
-  if (isBeingRead(item)) return 'warning';
-  return 'muted';
-}
-
 /** The column's tabs, in order (D-224): Decide, Explainer, each reference, the chat where it was asked. */
 export type CardTab =
   | { kind: 'qa'; key: 'qa'; label: string }
   | { kind: 'summary'; key: 'summary'; label: string }
   | { kind: 'link'; key: string; label: string; link: NotifyLink; index: number }
   | { kind: 'origin'; key: 'origin'; label: string };
+
+export type LinkCardTab = Extract<CardTab, { kind: 'link' }>;
+
+/** The header's tabs: two or more files share one, with their count. */
+export type HeaderTab = CardTab | { kind: 'files'; key: 'files'; label: 'Files'; count: number };
+
+/** `more`: files the card counts but doesn't link (a to-do's other attachments). */
+export function headerTabs(tabs: readonly CardTab[], more = 0): HeaderTab[] {
+  const count = tabs.filter(tab => tab.kind === 'link').length + more;
+  if (count < 2) return [...tabs];
+  const first = tabs.findIndex(tab => tab.kind === 'link');
+  return tabs.flatMap((tab, at): HeaderTab[] => {
+    if (tab.kind !== 'link') return [tab];
+    return at === first ? [{ kind: 'files', key: 'files', label: 'Files', count }] : [];
+  });
+}
 
 /** `inChat`: the panel the person is already looking at; the origin tab is left out when it's that one. */
 export function cardTabs(item: NotifyItem, inChat?: string): CardTab[] {

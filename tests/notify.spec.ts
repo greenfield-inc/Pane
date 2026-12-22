@@ -109,8 +109,8 @@ test.describe('Approvals in the main window', () => {
     const column = page.getByTestId('approval-column');
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await expect(column.getByTestId('approval-pager')).toHaveText('1 of 3');
-    // Decide first, then Explainer, each reference, and the chat where it was asked (D-224).
-    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', 'plan.html', 'PR #812', "auth-refactor's tab"]);
+    // Decide first, then Explainer, its files under one tab, and the chat where it was asked (D-224).
+    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', /^Files\s*2$/, "auth-refactor's tab"]);
     // Nothing starts picked, recommended or not, and Send waits for a pick (D-385).
     await expect(column.locator('[role="radio"][aria-checked="true"]')).toHaveCount(0);
     await expect(column.getByTestId('approval-send')).toBeDisabled();
@@ -149,7 +149,6 @@ test.describe('Approvals in the main window', () => {
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     const dismiss = column.getByRole('button', { name: 'Dismiss' });
     await expect(dismiss).toBeVisible();
-    await expect(dismiss).toHaveText('Dismiss');
     await dismiss.click();
 
     // Nothing answered: it only leaves the floating strip, and the next approval down the list opens.

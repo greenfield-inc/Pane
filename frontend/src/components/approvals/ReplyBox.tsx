@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { isImeComposing } from '../../utils/ime';
-import { ArrowUp, FileText, LoaderCircle, Plus, X } from 'lucide-react';
+import { FileText, LoaderCircle, Plus, X } from 'lucide-react';
 import { boxText, type ReplyBoxName } from '../../../../shared/approvalReply';
 import { addBoxWords, approvalDraft, setBoxText, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { registerControllerTarget } from '../../controller/controllerTargets';
@@ -205,9 +205,7 @@ export function ReplyBox({ card, box, label, placeholder, onSend, canSend, sendT
             </>
           ) : (
             <ComposerTooltip content={sendTip ?? 'Send'} side="top">
-              <button type="button" aria-label="Send" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className="chat-send" data-testid={sendTestId}>
-                <ArrowUp size={16} strokeWidth={2.25} aria-hidden />
-              </button>
+              <button type="button" disabled={!canSend} aria-busy={dictation.sending || undefined} onClick={send} className="chat-send" data-testid={sendTestId}>Send</button>
             </ComposerTooltip>
           )}
         </div>

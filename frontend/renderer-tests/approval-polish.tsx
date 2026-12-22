@@ -146,7 +146,7 @@ function Column() {
   return (
     <div className="flex h-screen bg-bg-primary">
       <div className="flex min-w-0 flex-1" data-focus-region="approvals">
-        <ApprovalColumn surface="approvals" itemId={itemId} order={order} onSelect={setItemId} groupLabel="Approvals polish approvals" items={items} />
+        <ApprovalColumn surface="approvals" itemId={itemId} order={order} onSelect={setItemId} items={items} />
       </div>
     </div>
   );
@@ -160,7 +160,7 @@ function SessionColumn() {
       <div className="flex min-w-0 flex-1 flex-col p-6 text-text-primary" data-testid="file-tab">cover-sheet.html</div>
       {open && (
         <div className="flex w-1/2 min-w-0 border-l border-border-primary">
-          <SessionApprovalColumn sessionId={SESSION.id} sessionName={SESSION.name} closeLabel="Back to cover-sheet.html" onClose={() => useApprovalColumnStore.getState().close(`session:${SESSION.id}`)} />
+          <SessionApprovalColumn sessionId={SESSION.id} closeLabel="Back to cover-sheet.html" onClose={() => useApprovalColumnStore.getState().close(`session:${SESSION.id}`)} />
         </div>
       )}
     </div>

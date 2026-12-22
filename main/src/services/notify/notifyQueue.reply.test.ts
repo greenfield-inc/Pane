@@ -267,8 +267,8 @@ describe('NotifyQueue replies (the reply contract)', () => {
         expect(queue.took({}, result.replyId, 'question')).toEqual({ took: 'question', id: 'q20' });
         expect(item(queue, 'q20')).toMatchObject({ state: 'answered', reply: { state: 'answer' } });
       }
-      const updated = queue.update({}, result.replyId, { asked: 'Can it be undone?', whatChanged: 'Added the undo path', context: 'One reverse UPDATE undoes it.' });
-      expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', version: 2, context: 'One reverse UPDATE undoes it.' });
+      const updated = queue.update({}, result.replyId, { asked: 'Whether it can be undone', whatChanged: 'Added the undo path', context: 'One reverse UPDATE undoes it.' });
+      expect(item(queue, 'q20')).toMatchObject({ state: 'waiting', version: 2, revision: { asked: 'Whether it can be undone', replied: 'Can it be undone?' }, context: 'One reverse UPDATE undoes it.' });
       expect(item(queue, 'q20')?.readyAgain).toBeDefined();
       expect(item(queue, 'q20')?.answerSummary).toBeUndefined();
       expect(queue.snapshot().queue).toContain('q20');
@@ -353,6 +353,8 @@ describe('NotifyQueue replies (the reply contract)', () => {
     // The asker refreshes its own card (a loop's next run, say): no question of the person's to quote.
     queue.update({ panelId: 'orch' }, 'Q-20', { asked: '', whatChanged: 'Two more items' });
     expect(item(queue, 'q20')).toMatchObject({ version: 2, revision: { asked: '', whatChanged: ['Two more items'] } });
+    // Nobody typed anything, so it has no words of the person's.
+    expect(item(queue, 'q20')?.revision).not.toHaveProperty('replied');
 
     queue.run({ type: 'answer', id: 'q20', answer: { picks: [], text: 'Which two?' } });
     await vi.advanceTimersByTimeAsync(1);
@@ -419,6 +421,7 @@ describe('NotifyQueue replies (the reply contract)', () => {
     const v2 = item(queue, 'q20');
     expect(v2).toMatchObject({ state: 'waiting', version: 2, revision: { asked: 'Can the switch be turned off again if the test goes badly?', by: 'the Doozy orchestrator' } });
     expect(v2?.revision?.whatChanged).toHaveLength(3);
+    expect(v2?.revision?.replied).toBe('Can the switch be turned off again if the test goes badly?');
     expect(v2?.readyAgain).toBeDefined();
     expect(v2?.reply).toBeUndefined();
     expect(v2?.versions).toEqual([{ version: 1, title: v1?.title, context: v1?.context, questions: v1?.questions, at: v1?.createdAt }]);

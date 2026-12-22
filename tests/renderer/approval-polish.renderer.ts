@@ -6,6 +6,11 @@ declare global {
 
 const commands = (page: Page) => page.evaluate(() => window.approvalPolishTest.commands());
 const invokes = (page: Page) => page.evaluate(() => window.approvalPolishTest.invokes());
+/** Opens one of the card's files, listed in its Files tab. */
+const openFile = async (page: Page, name: string) => {
+  await page.getByRole('tab', { name: /^Files/ }).click();
+  await page.getByTestId('approval-reference').filter({ hasText: name }).click();
+};
 const box = (page: Page) => page.getByTestId('approval-reply-box');
 const paste = (page: Page, name: string) => box(page).evaluate((element, fileName) => {
   const data = new DataTransfer();
@@ -68,12 +73,12 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q30', answer: { picks: [''], text: 'A more normal example\n/Users/you/repos/app/worktrees/approvals/.pane/uploads/shot.png' }, version: 1 }]);
   });
 
-  test('a copy that finishes while a reference is open is attached on coming back to Decide (F-1)', async ({ page }) => {
+  test('a copy that finishes while a file is open is attached on coming back to Decide (F-1)', async ({ page }) => {
     await page.goto('/renderer-tests/approval-polish.html?slowcopy');
     await box(page).fill('See attached');
     await paste(page, 'shot.png');
     await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'true');
-    await page.getByRole('tab', { name: 'plan.md' }).click();
+    await openFile(page, 'plan.md');
     await page.evaluate(() => window.approvalPolishTest.finishCopies());
     await page.getByRole('tab', { name: 'Decide' }).click();
     await expect(page.getByTestId('approval-attachment')).toHaveAttribute('aria-busy', 'false');
@@ -113,50 +118,45 @@ test.describe('the approval reply box is the chat composer (T-152)', () => {
   });
 });
 
-test.describe('right-click on an approval tab (T-153)', () => {
+test.describe('right-click on an approval’s file (T-153)', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/renderer-tests/approval-polish.html');
   });
 
-  test('a page tab: Copy URL, Refresh, Open in browser, Open in a Pane tab, Close tab', async ({ page }) => {
-    await page.getByRole('tab', { name: 'PR #1800' }).click({ button: 'right' });
+  test('a page tab: Copy URL, Refresh, Open in browser, Open in a Pane tab', async ({ page }) => {
+    await openFile(page, 'PR #1800');
+    await page.getByTestId('approval-reference').filter({ hasText: 'PR #1800' }).click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'PR #1800 actions' });
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy URL', 'Refresh', 'Open in browser', 'Open in a Pane tab', 'Close tab']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy URL', 'Refresh', 'Open in browser', 'Open in a Pane tab']);
     await menu.getByRole('menuitem', { name: 'Open in a Pane tab' }).click();
     expect((await invokes(page)).find((call) => call.channel === 'runpane:panels:open')?.args[0]).toEqual({ paneId: 'pane-approvals', url: 'https://github.com/greenfield-inc/Pane/pull/1800', placement: 'split', source: 'user' });
   });
 
-  test('a file tab: Copy path, Reveal, Open in a Pane tab, Close tab; Close takes it off until its reference opens it again', async ({ page }) => {
-    await page.getByRole('tab', { name: 'plan.md' }).click({ button: 'right' });
+  test('a file tab: Copy path, Reveal, Open in a Pane tab', async ({ page }) => {
+    await openFile(page, 'plan.md');
+    await page.getByTestId('approval-reference').filter({ hasText: 'plan.md' }).click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'plan.md actions' });
-    await expect(menu.getByRole('menuitem')).toHaveText(['Copy path', /^(Reveal in Finder|Show in Explorer|Show in folder)$/, 'Open in a Pane tab', 'Close tab']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Copy path', /^(Reveal in Finder|Show in Explorer|Show in folder)$/, 'Open in a Pane tab']);
     await menu.getByRole('menuitem', { name: /Reveal in Finder|Show in/ }).click();
     expect((await invokes(page)).find((call) => call.channel === 'app:showItemInFolder')?.args).toEqual(['/Users/you/repos/app/worktrees/approvals/plan.md', 'pane-approvals']);
-    await page.getByRole('tab', { name: 'plan.md' }).click({ button: 'right' });
-    await page.getByRole('menu', { name: 'plan.md actions' }).getByRole('menuitem', { name: 'Close tab' }).click();
-    await expect(page.getByRole('tab', { name: 'plan.md' })).toHaveCount(0);
-    await page.getByTestId('approval-reference').filter({ hasText: 'plan.md' }).click();
-    await expect(page.getByRole('tab', { name: 'plan.md' })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('a Reveal that fails says why, though main answered rather than threw (F-3)', async ({ page }) => {
     await page.goto('/renderer-tests/approval-polish.html?revealfails');
-    await page.getByRole('tab', { name: 'plan.md' }).click({ button: 'right' });
+    await openFile(page, 'plan.md');
+    await page.getByTestId('approval-reference').filter({ hasText: 'plan.md' }).click({ button: 'right' });
     await page.getByRole('menu', { name: 'plan.md actions' }).getByRole('menuitem', { name: /Reveal in Finder|Show in/ }).click();
     await expect.poll(() => page.evaluate(() => window.approvalPolishTest.error())).toMatchObject({ title: 'Could not show the file', error: 'plan.md is no longer at that path.' });
   });
-
-  test('a References chip has the same menu', async ({ page }) => {
-    await page.getByTestId('approval-reference').filter({ hasText: 'PR #1800' }).click({ button: 'right' });
-    await expect(page.getByRole('menu', { name: 'PR #1800 actions' }).getByRole('menuitem')).toHaveText(['Copy URL', 'Refresh', 'Open in browser', 'Open in a Pane tab', 'Close tab']);
-  });
 });
 
-test('a to-do review card: the summary as its subtitle, References and +84 more (T-154)', async ({ page }) => {
+test('a to-do review card: the summary as its subtitle, and every file counted in Files (T-154)', async ({ page }) => {
   await page.goto('/renderer-tests/approval-polish.html?card=review');
   await expect(page.locator('[data-review-part="headline"]')).toHaveText(/^Switching to another Mac’s chat Sessions is now instant/);
   await expect(page.locator('[data-review-part="try"]')).toHaveText(/^Try it: on build 13/);
   await expect(page.locator('[data-review-part="accept"]')).toHaveText(/^Accept means: the last three PRs merge in order/);
+  await expect(page.getByRole('tab', { name: /^Files\s*89$/ })).toBeVisible();
+  await page.getByRole('tab', { name: /^Files/ }).click();
   await expect(page.getByTestId('approval-reference')).toHaveCount(5);
   await expect(page.getByTestId('approval-references-more')).toHaveText('+84 more');
 });

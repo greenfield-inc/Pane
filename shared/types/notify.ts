@@ -70,7 +70,10 @@ export interface NotifyChoice {
    * button out. Agents now say in `detail` that a choice needs words instead.
    */
   needsText?: boolean;
-  /** Deprecated (it fed the approvals shelf, now gone): accepted from agents and ignored. */
+  /**
+   * A picture of this choice: an image file on the asking machine, shown with it and opened full screen.
+   * Older machines and phones ignore it.
+   */
   image?: string;
   /**
    * `--update` only: the label this choice had in the version before, when it was reworded. A
@@ -623,8 +626,10 @@ export interface NotifyVersion {
 
 /** Why a version exists: the person's question, and what the asker changed for it. */
 export interface NotifyRevision {
-  /** The person's question, as they typed it. */
+  /** The person's question, as the asker put it (`--asked`): not always their words. */
   asked: string;
+  /** What the person typed, as they typed it. Absent when they typed nothing, and on older cards. */
+  replied?: string;
   /** The asker's own lines, one per change. */
   whatChanged: string[];
   /** Who changed it: the reader's name. */
