@@ -886,9 +886,7 @@ the agent:
   the question still waits on every screen.
 - **A gallery profile's update that can do more**
   ([the profile gallery](CHAT_TABS.md#the-profile-gallery)) is accepted only in a Pane
-  window, on its computer or another paired one of yours. A phone, an agent, or an older Pane
-  passing an answer on is refused with `ERR_NOTIFY_NEEDS_WINDOW`; Not now and Pin work from
-  any screen.
+  window. Accept from anywhere else is refused with `ERR_NOTIFY_NEEDS_WINDOW`.
 - **A headless host** (`runpane install daemon`, remote setup, workspace
   hosts) has no screen of its own: it creates no round window, tray icon or
   shortcut, and its questions show on every desktop that has it saved and on

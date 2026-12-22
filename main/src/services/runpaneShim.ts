@@ -278,12 +278,13 @@ function agentFarmLauncher(target: AgentFarmShimTarget, launchAs: string): strin
     "const end = args.includes('--') ? args.indexOf('--') : args.length;",
     'const options = args.slice(0, end);',
     'const first = args[0];',
+    "const registry = () => { try { return JSON.parse(require('fs').readFileSync(require('path').join(configRoot, 'settings.json'), 'utf8')).registry.url; } catch { return undefined; } };",
     "if (args.length === 0 || first === 'init' || (first === 'doctor' && args.length === 1)) {",
     "  const command = first ? `agent-farm ${first}` : 'agent-farm with no command';",
     "  process.stderr.write(`agent-farm: ${command} only works on ~/.config/agent-farm, and Pane's Agent Farm keeps its profiles in ${configRoot}. Nothing was run. Run agent-farm help to see the commands, which use Pane's folder.\\n`);",
     '  process.exitCode = 2;',
-    // Accepting what a gallery profile can do is the person's, in Pane's window; an agent's terminal can't.
-    "} else if (options.some(arg => arg === '--accept' || arg.startsWith('--accept='))) {",
+    // While the gallery is on, what a profile can do is accepted in Pane's window.
+    "} else if (options.some(arg => arg === '--accept' || arg.startsWith('--accept=')) && registry()) {",
     "  process.stderr.write('agent-farm: What a gallery profile can do is accepted in Pane, not in a terminal. Nothing was changed. The person can open Profiles in Pane, read what it can do, and accept it there.\\n');",
     '  process.exitCode = 2;',
     '} else {',

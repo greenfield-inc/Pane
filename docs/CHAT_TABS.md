@@ -984,9 +984,8 @@ browse. The bundled Agent Farm does the rest (`ProfileGallery` in
 - **The yes.** Before an install, the window lists everything the version can do. The yes
   sends the fingerprint that was shown, main refuses any other, and Agent Farm installs
   exactly that version (`--accept`). The `profiles:gallery-*` channels are the window's own,
-  not daemon commands, so an agent, a phone or a web page can't call them, and `agent-farm`
-  in Pane's terminals refuses `--accept`. An agent runs as you, though: one that starts
-  Agent Farm's own files outside that command is not stopped.
+  not daemon commands. While a registry is set, `agent-farm` in Pane's terminals refuses
+  `--accept`.
 - **Updates.** Agent Farm looks for them at launches, at most daily, and takes one a day
   after its release by itself unless it can do more or clashes with your edits. Pane adds no
   clock: it watches `.plugins`, and an update that waits raises one approval card

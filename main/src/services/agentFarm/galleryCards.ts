@@ -41,7 +41,7 @@ export function galleryCard({ profile, version, follows, waiting }: Waiting): No
   if (waiting.clashes.length) {
     return card({
       title: `${title} changes files you edited too`,
-      context: `${from} Nothing was changed; you still have ${version}.\n${waiting.clashes.map(file => `• ${file}`).join('\n')}\nYour agent can combine both. Anything new it can do is asked after that.`,
+      context: `${from} Nothing was installed; you still have ${version}.\n${waiting.clashes.map(file => `• ${file}`).join('\n')}\nYour agent can combine both. Anything new it can do is asked after that.`,
     }, [MERGE, NOT_NOW, ...pin]);
   }
   const powers = waiting.fresh.map(power => `• ${galleryPowerText(power)}`).join('\n');

@@ -175,9 +175,13 @@ describe('the agent-farm shim', () => {
     expect(agentFarm(state, ['run', 'greenfield/planner', '--', '--resume', 'x']).stdout.trim()).toBe(`AF run|greenfield/planner|--config-root|${configRoot}|--|--resume|x NODE=1`);
   });
 
-  it.skipIf(process.platform === 'win32')('refuses to accept what a gallery profile can do from a terminal', () => {
+  it.skipIf(process.platform === 'win32')('refuses to accept what a gallery profile can do from a terminal, while the gallery is on', () => {
     const state = installWithAgentFarm();
-    const refused = agentFarm(state, ['update', '@night-owls/night-shift', '--accept', 'f2']);
+    const accept = ['update', '@night-owls/night-shift', '--accept', 'f2'];
+    expect(agentFarm(state, accept).stdout).toContain('AF update|@night-owls/night-shift|--accept|f2');
+    fs.mkdirSync(configRoot, { recursive: true });
+    fs.writeFileSync(path.join(configRoot, 'settings.json'), JSON.stringify({ registry: { url: 'http://127.0.0.1:9' } }));
+    const refused = agentFarm(state, accept);
     expect(refused).toMatchObject({ status: 2, stdout: '' });
     expect(refused.stderr).toContain('accepted in Pane, not in a terminal');
     expect(agentFarm(state, ['update', '@night-owls/night-shift']).stdout).toContain('AF update|@night-owls/night-shift');
