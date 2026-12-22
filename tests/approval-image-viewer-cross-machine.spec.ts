@@ -232,12 +232,12 @@ test('another machine\'s approval: its pages run walled off, and every image ope
         "Opens the page's own lightbox · Explainer",
         'Big screenshot · Explainer',
         'Plan diagram · Plan',
-        'Shot · Shot',
+        'Shot',
         'Sign-up screen · Explainer',
       ]);
       await expect(B.page.getByRole('tab', { name: /Explainer/ })).toHaveAttribute('aria-selected', 'true');
       await B.page.keyboard.press('ArrowLeft');
-      await expect(B.page.getByTestId('approval-image-caption')).toHaveText('Shot · Shot');
+      await expect(B.page.getByTestId('approval-image-caption')).toHaveText('Shot');
       // A long screenshot opens at Full size; F fits it.
       await expect(viewer).toHaveAttribute('data-mode', 'full', { timeout: 10_000 });
       await shot(B.page, 'b-viewer-long-full');
@@ -262,7 +262,7 @@ test('another machine\'s approval: its pages run walled off, and every image ope
       await B.page.getByRole('tab', { name: /^Files/ }).click();
       await B.page.getByTestId('approval-reference').filter({ hasText: /^Shot/ }).click();
       await B.page.getByTestId('linked-image-doc').getByRole('button').click();
-      await expect(B.page.getByTestId('approval-image-caption')).toHaveText('Shot · Shot');
+      await expect(B.page.getByTestId('approval-image-caption')).toHaveText('Shot');
       await B.page.keyboard.press('Escape');
     } finally {
       await B.app.close();
