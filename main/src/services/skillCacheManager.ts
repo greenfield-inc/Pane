@@ -700,7 +700,9 @@ When a pane finishes something a human will read, have it run the
    folder; name files in it by absolute path, not \`$PANE_SESSION_DIR\`.
    End every worker prompt with: "When finished or blocked, run
    \`runpane report --state <ready|blocked|failed|done> --pr <number> --head <sha> --summary-file <path>\`
-   (add \`--question "<question>"\` when blocked)." Have workers keep any
+   (add \`--question "<question>"\` when blocked). If a message about this work
+   also asks for a reply after you report, reply in one line that points at the
+   report ("Done; see my report"), not a copy of it." Have workers keep any
    status file in their worktree's \`.pane/prompts/\` folder (git-ignored once a
    brief arrives there with \`--as-file-pointer\`); an
    untracked file elsewhere in the worktree keeps its Pane from archiving.

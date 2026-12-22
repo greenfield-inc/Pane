@@ -124,7 +124,9 @@ in every implementation prompt:
   here as a REPORT with the question.
 - End every worker prompt with: "When finished or blocked, run
   `runpane report --state <ready|blocked|failed|done> --pr <number> --head <sha> --summary-file <path>`
-  (add `--question "<question>"` when blocked)." Inside a Pane terminal the
+  (add `--question "<question>"` when blocked). If a message about this work
+  also asks for a reply after you report, reply in one line that points at the
+  report ("Done; see my report"), not a copy of it." Inside a Pane terminal the
   report finds its own panel; the worker needs no ids.
 - Save pages and records to Grain when connected, otherwise as `page`
   describes.
