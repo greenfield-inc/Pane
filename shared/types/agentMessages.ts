@@ -92,14 +92,14 @@ export function parseMessageRef(value: string): number | undefined {
  * The phrases every surface that teaches the rule must carry, word for word (whitespace aside):
  * replyRule.test.ts checks them, so a change to the reply syntax can't leave a stale copy behind.
  */
-export const REPLY_RULE_PHRASES = ['runpane reply M-12 "…"', 'never only in your own chat', 'act on each reply once'] as const;
+export const REPLY_RULE_PHRASES = ['runpane reply M-12 "…"', 'never only in your own chat', 'act on each reply once', 'Done; see my report'] as const;
 
 /**
  * The rule every agent instruction carries (the Session AGENTS.md's capabilities section and
  * orchestrator mode, the pane-orchestrator and pane-orchestration skills; runpane agent-context has the same
  * words in its workspace rules).
  */
-export const AGENT_REPLY_RULE = 'A message from another agent (another Session\'s orchestrator, a worker) ends with a reply line, `Reply with runpane reply M-12 "…"`: answer it with `runpane reply M-12 "…"`, never only in your own chat, which the sender never sees. Its reply is typed into your current tab (the Session\'s current orchestrator tab after a handoff) as `reply: M-12 → "…"`, even when `--await-reply` or `runpane messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13).';
+export const AGENT_REPLY_RULE = 'A message from another agent (another Session\'s orchestrator, a worker) ends with a reply line, `Reply with runpane reply M-12 "…"`: answer it with `runpane reply M-12 "…"`, never only in your own chat, which the sender never sees. Its reply is typed into your current tab (the Session\'s current orchestrator tab after a handoff) as `reply: M-12 → "…"`, even when `--await-reply` or `runpane messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it ("Done; see my report"), never a second copy of the report: the sender can read it with `runpane agents status`.';
 
 /** The app's channel for a tab's messages, and the event that says they changed. */
 export const AGENT_MESSAGES_FOR_PANEL_CHANNEL = 'agent-messages:for-panel';

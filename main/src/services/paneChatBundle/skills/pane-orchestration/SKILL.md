@@ -318,7 +318,9 @@ Pane. Map your states onto the four:
 | no viable repair left | `failed` |
 
 A note that needs no answer needs no report: every report wakes the
-orchestrator.
+orchestrator. The report is the answer: when a message about the same work
+also asks for a reply, the worker replies in one line that points at the
+report ("Done; see my report"), never a second copy of it.
 
 **Reading one.** On a REPORT, run `runpane agents status --panel <panel id> --json`
 (or read that worker's `panes[].panels[].report` in `sessions overview`) for
@@ -336,6 +338,8 @@ For workers with no protocol of their own, end the brief with:
 When finished or blocked, run
 runpane report --state <ready|blocked|failed|done> --pr <number> --head <sha> --summary-file <path>
 (add --question "<question>" when blocked).
+If a message about this work also asks for a reply after you report, reply in
+one line that points at the report ("Done; see my report"), not a copy of it.
 Pane may type a line into this tab. `answer: Q-n → <answer> (by you)` is your
 answer. `closed: Q-n (by you)` and `correction: Q-n → <answer> (by you)` are the
 person's word too: drop the question, or take the correction over the answer.
@@ -384,7 +388,10 @@ still types that reply into your current tab (after a Session handoff, the
 Session's current orchestrator tab), so act on each reply once, by its id, from the
 call's result or the line, whichever comes first. `runpane messages list` and
 `messages show M-12` say what was answered. Text the person sends (Pane's UI, a
-shell tab, `--source user`) gets no reply line.
+shell tab, `--source user`) gets no reply line. A worker that already ran
+`runpane report` answers a message about that work in one line that points at
+the report ("Done; see my report"), never a second copy of it: the report
+already reached you.
 
 <!-- approvals-rules:start: Pane's approvals text (main/src/services/approvalsRules.ts); approvalsRules.test.ts fails if it differs -->
 ## Asking the person in Pane

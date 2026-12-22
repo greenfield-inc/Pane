@@ -6080,6 +6080,8 @@ const CONTRACT_SECTION_13 = {
       "Inside a Pane terminal the panel comes from PANE_SESSION_ID and PANE_PANEL_ID.",
       "It prints how many watches were waiting and received it (\"Delivered to 1 waiting watcher.\"). With no Session and",
       "nobody waiting, the report is still stored: a named-cursor watch receives it when it next waits.",
+      "The report is your answer: if the orchestrator also sent you a message about this work, reply with",
+      "one line that points at it (`runpane reply M-12 \"Done; see my report\"`), not a second copy.",
       "",
       "With --state blocked the person sees the question as a card. Its buttons come from --choices or",
       "--questions, else from needs_you in the status file passed as --summary-file. A --question that",
@@ -7323,7 +7325,7 @@ const CONTRACT_SECTION_13 = {
       "follows a Session's orchestrator to its current tab, even when the sender's --await-reply call also returned it.",
       "",
       "Rules:",
-      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13).",
+      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it (\"Done; see my report\"), never a second copy of the report: the sender can read it with `runpane agents status`.",
       "",
       "Options:",
       "  <message>                      The message id from its reply line, such as M-12.",
@@ -9014,6 +9016,8 @@ const CONTRACT_SECTION_13 = {
       "Inside a Pane terminal the panel comes from PANE_SESSION_ID and PANE_PANEL_ID.",
       "It prints how many watches were waiting and received it (\"Delivered to 1 waiting watcher.\"). With no Session and",
       "nobody waiting, the report is still stored: a named-cursor watch receives it when it next waits.",
+      "The report is your answer: if the orchestrator also sent you a message about this work, reply with",
+      "one line that points at it (`runpane reply M-12 \"Done; see my report\"`), not a second copy.",
       "",
       "With --state blocked the person sees the question as a card. Its buttons come from --choices or",
       "--questions, else from needs_you in the status file passed as --summary-file. A --question that",
@@ -10036,7 +10040,7 @@ const CONTRACT_SECTION_13 = {
       "follows a Session's orchestrator to its current tab, even when the sender's --await-reply call also returned it.",
       "",
       "Rules:",
-      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13).",
+      "  - A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it (\"Done; see my report\"), never a second copy of the report: the sender can read it with `runpane agents status`.",
       "",
       "Options:",
       "  <message>                      The message id from its reply line, such as M-12.",
@@ -23507,7 +23511,7 @@ const CONTRACT_SECTION_17 = {
     "Pane: one per feature (one worktree, one branch). Before creating one, find the feature's Pane (`runpane panes list --json`, match the branch) and create one only when none exists.",
     "Tab: reviews, review reruns, QA, fixes and follow-ups for a feature go in new tabs in its Pane (`runpane panels create --pane <id>`), never a new Pane or a plain `git worktree`.",
     "Scratch: in Pane, put temporary files, clones, captures, downloads, logs and test instances (an isolated PANE_DIR and HOME for QA) in `$PANE_SCRATCH_DIR`, not /tmp or your tool's own scratchpad. When the feature is done, archive the Pane and Pane cleans it up.",
-    "Messages: a message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply M-12 \"…\"`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+    "Messages: a message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply M-12 \"…\"`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it (\"Done; see my report\"), never a second copy of the report: the sender can read it with `runpane agents status`."
   ],
   "brief": {
     "title": "Pane agent context",
@@ -28153,7 +28157,7 @@ const CONTRACT_SECTION_17 = {
     "report": {
       "name": "report",
       "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
-      "details": "Run this as a delegated worker when you finish, fail, or get blocked, as the last step of your task. The orchestrator receives it as an agent.report watch event and treats it as the completion signal. It prints whether anyone was waiting for it.",
+      "details": "Run this as a delegated worker when you finish, fail, or get blocked, as the last step of your task. The orchestrator receives it as an agent.report watch event and treats it as the completion signal. It prints whether anyone was waiting for it. If the orchestrator also sent you a message about this work, answer it with a one-line `runpane reply` that points at the report (\"Done; see my report\"), not a second copy of it.",
       "requiresPaneDaemon": true,
       "mutates": true,
       "arguments": [
@@ -32005,7 +32009,7 @@ const CONTRACT_SECTION_17 = {
         "replyResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it (\"Done; see my report\"), never a second copy of the report: the sender can read it with `runpane agents status`."
       ]
     },
     "messages list": {
@@ -32051,7 +32055,7 @@ const CONTRACT_SECTION_17 = {
         "messageListResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it (\"Done; see my report\"), never a second copy of the report: the sender can read it with `runpane agents status`."
       ]
     },
     "messages show": {
@@ -32085,7 +32089,7 @@ const CONTRACT_SECTION_17 = {
         "messageShowResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it (\"Done; see my report\"), never a second copy of the report: the sender can read it with `runpane agents status`."
       ]
     },
     "messages wait": {
@@ -32125,7 +32129,7 @@ const CONTRACT_SECTION_17 = {
         "messageWaitResult"
       ],
       "notes": [
-        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13)."
+        "A message from another agent ends with a reply line (`Reply with runpane reply M-12 \"…\"`): answer it with `runpane reply`, never only in your own chat, which the sender never sees. A reply to yours is typed into your current tab (the Session's current orchestrator tab after a handoff) even when `--await-reply` or `messages wait` already returned it, and a Pane crash can type it twice: act on each reply once, by its id (M-13). Already handed the work back with `runpane report`? Reply in one line that points at it (\"Done; see my report\"), never a second copy of the report: the sender can read it with `runpane agents status`."
       ]
     },
     "sessions snooze": {
