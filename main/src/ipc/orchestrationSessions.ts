@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/types/orchestrationSession';
 import type { Session } from '../types/session';
 import { getChatTabManager } from '../services/chatTabs';
+import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { SESSION_SNAPSHOTS_CHANNEL, type SessionSnapshotsRequest } from '../../../shared/types/sessionSnapshot';
@@ -85,6 +86,7 @@ const updateSchema = boundary.object({
   name: boundary.optional(orchestrationTextSchema),
   archived: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
+  accounts: boundary.optional(accountChoicesSchema),
   agent: boundary.optional(configuredAgentSchema),
   launchCommand: boundary.optional(orchestrationTextSchema),
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),

@@ -32,6 +32,7 @@ const DAEMON_EVENT_PREFIXES = [
 ] as const;
 
 const DAEMON_EVENT_EXACT_CHANNELS = new Set<string>([
+  'accounts:changed',
   // Autopilot's snapshot, so the phone's Autopilot row and walk bar follow the desktop.
   'autopilot:changed',
   'git-status-loading',

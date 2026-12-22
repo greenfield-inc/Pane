@@ -2,6 +2,22 @@
 
 pnpm applies these through `patchedDependencies` in `pnpm-workspace.yaml`.
 
+## @greenfieldco/agent-farm
+
+Agent Farm runs Codex in a private home it builds per profile and folder, with
+the person's `auth.json` linked in. The home didn't depend on the account, so a
+second account in the same folder failed on the first one's links, and an
+account with no login could run on the login linked before. The patch, in
+`dist/runtime.js` (`codexHome`), acts only when `AGENT_FARM_CODEX_ACCOUNT` is
+set, which Pane does for an account the person added
+(`main/src/services/agentAccounts.ts`):
+
+1. The account is part of the home's identity, so each account has its own.
+2. A start whose account has no `auth.json` is refused.
+
+`main/src/services/agentFarm/codexAccountHome.test.ts` runs the patched
+function. Drop the patch once a release has both.
+
 ## @xterm/addon-search
 
 Find in a terminal searches a soft-wrapped line (a long log line, minified

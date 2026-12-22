@@ -78,6 +78,7 @@ import type { LeaderboardResponse, LeaderboardStatus, LeaderboardSubmitResult, L
 import type { Loop, LoopInput, LoopSchedulePreview } from '../../../shared/types/loop';
 import type { SessionTriggerInput } from '../../../shared/types/sessionTrigger';
 import type { SessionGroup, SessionGroupInput } from '../../../shared/types/sessionGroups';
+import type { AccountId, AccountVendor, AgentAccount, AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { SetupExportResult, SetupExportSummary, SetupFile, SetupImportPreview, SetupSectionId } from '../../../shared/types/setupTransfer';
 import type { MissionControlAgentPanel, MissionControlSnapshotRequest, MissionControlSnapshotResult } from '../../../shared/types/missionControl';
 import type { CreateSessionRequest } from '../../../shared/types/session';
@@ -373,6 +374,17 @@ interface ElectronAPI {
     delete: (group: string) => Promise<IPCResponse<{ group: SessionGroup; sessionIds: string[] }>>;
     reorder: (ids: string[]) => Promise<IPCResponse<SessionGroup[]>>;
     assign: (sessionIds: string[], group: string | null) => Promise<IPCResponse<{ group: SessionGroup | null; sessionIds: string[] }>>;
+  };
+
+  // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.
+  accounts?: {
+    list: () => Promise<IPCResponse<AgentAccount[]>>;
+    status: (id: AccountId) => Promise<IPCResponse<AgentAccountStatus>>;
+    add: (vendor: AccountVendor, name: string) => Promise<IPCResponse<{ id: AccountId }>>;
+    rename: (id: AccountId, name: string) => Promise<IPCResponse<{ id: AccountId }>>;
+    remove: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
+    setDefault: (id: AccountId) => Promise<IPCResponse<{ id: AccountId }>>;
+    signIn: (id: AccountId, paneId?: string) => Promise<IPCResponse<{ paneId: string; panelId: string }>>;
   };
 
   // Token usage, cost and rate-limit reporting
@@ -713,6 +725,7 @@ interface ElectronAPI {
     /** Loops or their runs changed; read them again with `loops.list`. */
     onLoopsChanged: (callback: () => void) => () => void;
     onSessionGroupsChanged?: (callback: () => void) => () => void;
+    onAccountsChanged?: (callback: () => void) => () => void;
     onTodosChanged: (callback: () => void) => () => void;
     onAgentMessagesChanged: (callback: () => void) => () => void;
     onPaneFocusRequested: (callback: (data: RunpanePaneFocusRequestedEvent) => void) => () => void;

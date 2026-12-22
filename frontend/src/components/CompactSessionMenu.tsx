@@ -155,7 +155,7 @@ function RenameWorktreeDialog({ session, onClose }: { session: Session; onClose:
 
 /** Asks for a new name and saves it with `save`, which throws to show why it failed. */
 export function RenameDialog({ noun, initialName, save, onClose, selectOnOpen = false }: {
-  noun: 'Pane' | 'Session';
+  noun: 'Pane' | 'Session' | 'account';
   initialName: string;
   save: (name: string) => Promise<void>;
   onClose: () => void;

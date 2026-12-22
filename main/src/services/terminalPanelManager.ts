@@ -17,7 +17,7 @@ import * as pty from '@lydell/node-pty';
 import { EventEmitter } from 'events';
 import { filterSyncBlockClears, SYNC_END } from './syncBlockClearFilter';
 import { sessionMovingError } from '../../../shared/types/sessionMove';
-import { ToolPanel, TerminalPanelState, commandOf, pausedMarkOf, type TerminalCommand, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
+import { ToolPanel, TerminalPanelState, accountSignInOf, commandOf, pausedMarkOf, type TerminalCommand, type TerminalConversationReport, type TerminalPausedMark, type TerminalRelaunch, type TerminalRelaunchFailure, type TerminalRelaunchRequest } from '../../../shared/types/panels';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import { getPaneDaemonEventSink, getPaneEventSink, getPtyHostRuntime, getRuntimeConfigManager, type PtyHandleLike, type PtyHostRuntime } from '../core/runtime';
 import { panelManager } from './panelManager';
@@ -206,7 +206,8 @@ import { agentConfig, agentLabel } from '../../../shared/agents';
 import { isPosixShell, quoteShellWord } from './agents/shellWord';
 import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
-import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withPaneMcpConfig } from './paneMcpEndpoint';
+import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withMcpConfigFile, withPaneMcpConfig } from './paneMcpEndpoint';
+import { accountEnv, accountShellPrefix, agentAccountVendor, claudeMcpServersFile, refuseUnreachableAccount, requireTabAccount, tabAccounts, type TabAccounts } from './agentAccounts';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
 import {
   bracketedPaste,
@@ -533,6 +534,9 @@ interface TerminalProcess {
   screenChangedAt?: number;
   /** A native Claude Session's own folder, whose trust menu the status poll answers until Claude is first ready. */
   claudeTrustFolder?: string;
+  /** The accounts the shell started with, and the environment an agent in it inherits (agentAccounts.ts). */
+  accounts: TabAccounts;
+  spawnEnv: Record<string, string>;
   /** The screen Pane last answered the trust menu on, so one frame gets one key. */
   claudeTrustAnsweredScreen?: ScreenState;
   /** The CLI came up with typed initial input still to send; the status poll sends it. */
@@ -769,6 +773,9 @@ export class TerminalPanelManager extends EventEmitter {
     }
     // Only a tab that holds a live token gets the flag: a relaunch in a shell spawned without one stays on stdio.
     if (direct) resolution.commandToRun = withPaneMcpConfig(panelId, state.agentType, resolution.commandToRun, shellType);
+    // On an added account Claude doesn't read the person's own MCP servers. They go first, so Pane's file wins a shared name.
+    const ownServers = direct ? claudeMcpServersFile(this.terminals.get(panelId)?.accounts.ids.claude) : undefined;
+    if (ownServers) resolution.commandToRun = withMcpConfigFile(state.agentType, resolution.commandToRun, shellType, ownServers);
     return resolution;
   }
 
@@ -2048,11 +2055,17 @@ export class TerminalPanelManager extends EventEmitter {
     if (!terminal || terminal.destroying || !initialCommand) {
       throw new Error(`Panel ${panelId} has no live shell with a launch command to run again`);
     }
+    // The account can have changed since the shell started; the agent takes the one chosen now.
+    const accounts = terminal.isWSL || !panel ? terminal.accounts : tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: terminalCustomState(panel.state).orchestrationSessionId });
+    const accountPrefix = accountShellPrefix(terminal.accounts, accounts, terminal.shellProcessName);
+    if (accountPrefix === undefined) throw new PaneError('ACCOUNT_SHELL', `Panel ${panelId}'s shell can't take the folder of its account, so the agent was not started again.`, 'Close the tab and open it again.');
+    await requireTabAccount(accounts, agentAccountVendor(terminal.agentType ?? resolveAgentTypeFromCommand(initialCommand)), { ...terminal.spawnEnv, ...accounts.env }, { interactive: true });
+    terminal.accounts = accounts;
     const launch = await this.resolveLaunchInShell(panelId, initialCommand);
     if (this.terminals.get(panelId) !== terminal || terminal.destroying) {
       throw new Error(`Panel ${panelId} closed before its launch command could run again`);
     }
-    this.writeToTerminal(panelId, `${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
+    this.writeToTerminal(panelId, `${accountPrefix}${this.bindRelaunch(terminal, launch, launch.commandToRun)}\r`);
     terminal.launchCommandWrittenAt = Date.now();
     terminal.launchedCommand = launch.commandToRun;
     this.watchRelaunch(terminal);
@@ -2312,6 +2325,7 @@ export class TerminalPanelManager extends EventEmitter {
       console.error(`[TerminalPanelManager] Failed to save the output of panel ${panelId}:`, error);
     }
     await this.recordCommandEnd(terminal, exit, lost);
+    this.emit('command-ended', panelId);
     if (this.terminals.get(panelId) !== terminal) return;
     // Asked to stop: whatever it left running ends too. One that ended by itself may leave a server up.
     if (terminal.stopTracker && terminal.destroying) terminal.destroying.reaped = this.reapStoppedProcesses(panelId, terminal.stopTracker);
@@ -2512,6 +2526,15 @@ export class TerminalPanelManager extends EventEmitter {
       launchStatePersistedBeforeSpawn = true;
     }
     const panelCustomState = launchResolution?.customState ?? existingState;
+    const signIn = accountSignInOf(panel);
+    const accounts: TabAccounts = signIn ? { ids: {}, env: accountEnv(signIn) }
+      : panelCustomState.sshHost ? { ids: {}, env: {} }
+        : tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: panelCustomState.orchestrationSessionId });
+    const accountVendor = agentAccountVendor(panelCustomState.agentType ?? commandAgent);
+    if (isWSL) {
+      refuseUnreachableAccount(accounts, accountVendor, 'WSL');
+      accounts.env = {};
+    }
     const updateResumeNonce = updateOperationId ? randomUUID() : undefined;
     const wslEnvVars: Record<string, string> = isWSL
       ? {
@@ -2572,6 +2595,7 @@ export class TerminalPanelManager extends EventEmitter {
       // The project's variables override the inherited environment; Pane's
       // own PATH, WORKTREE_PATH and PANE_* below always win.
       ...projectEnv.env,
+      ...accounts.env,
       PATH: enhancedPath,
       WORKTREE_PATH: cwd,
       PANE_SESSION_ID: panel.sessionId,
@@ -2601,6 +2625,10 @@ export class TerminalPanelManager extends EventEmitter {
       : withRunpaneOnPath({ name: shellType, args: shellArgs }, roleEnv);
     shellArgs = launch.args;
     const spawnEnv = launch.env;
+    if (!command && !isWSL) {
+      await requireTabAccount(accounts, accountVendor, spawnEnv, { interactive: true });
+      if (!panelManager.getPanel(panel.id) || this.terminals.has(panel.id)) return;
+    }
     // A tab whose agent reaches Pane's tools over HTTP gets a token; Pane knows the tab by it alone, and tools
     // run with this environment and folder. WSL and SSH agents can't reach this machine's loopback, and
     // wrapped or preserved commands run as saved, so those keep `runpane mcp` over stdio.
@@ -2721,6 +2749,8 @@ export class TerminalPanelManager extends EventEmitter {
       launchId: randomUUID(),
       heldInput: process.platform === 'win32' && !wslContext && !command ? [] : undefined,
       claudeTrustFolder,
+      accounts,
+      spawnEnv,
       programResume: programResumeToken
         ? new ProgramResumeRecords(programResumeToken, process.platform === 'win32' && !wslContext ? 'windows' : 'posix')
         : undefined,

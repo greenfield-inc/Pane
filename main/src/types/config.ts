@@ -4,6 +4,7 @@ import type { LeaderboardConfig } from '../../../shared/types/leaderboard';
 import type { WorkspaceAccessConfig } from '../../../shared/types/workspaceAccess';
 import type { SessionRetention } from '../../../shared/types/orchestrationSession';
 import type { SyncedExperimentalSwitch } from '../../../shared/types/experimentalSwitches';
+import type { AccountChoices, AccountNames, AccountVendor } from '../../../shared/types/agentAccounts';
 
 /** The saved config: the shared settings plus the fields only main reads. */
 export interface AppConfig extends SharedAppConfig {
@@ -27,6 +28,12 @@ export interface AppConfig extends SharedAppConfig {
   notifyCardsOnChangedAt?: number;
   /** Epoch ms each synced Experimental switch (SYNCED_EXPERIMENTAL_SWITCHES) last changed, on the machine where the person changed it. Absent: 0. */
   experimentalSwitchesChangedAt?: Partial<Record<SyncedExperimentalSwitch, number>>;
+  /** The names of the accounts the person added (docs/ACCOUNTS.md), the same on all their computers. Never a login. */
+  agentAccounts?: AccountNames;
+  /** The account each vendor's agents use on this computer. Absent: the login its tool already had. */
+  agentAccountDefaults?: AccountChoices;
+  /** What the person calls the login each tool already had here. */
+  agentAccountOriginalNames?: Partial<Record<AccountVendor, string>>;
   /** This Pane install's id, which other machines know it by (as "Show cards on" names it). Created on first start. */
   machineId?: string;
   // Entries each Session keeps before the oldest are dropped; a missing value uses the default

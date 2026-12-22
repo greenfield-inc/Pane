@@ -1,0 +1,408 @@
+import { execFile } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import {
+  ACCOUNT_VENDOR_INFO,
+  ACCOUNT_VENDORS,
+  accountTitle,
+  accountVendor,
+  isAccountId,
+  isOriginalAccount,
+  originalAccount,
+  type AccountId,
+  type AccountVendor,
+  type AgentAccount,
+  type AgentAccountStatus,
+} from '../../../shared/types/agentAccounts';
+import { PaneError } from '../../../shared/paneError';
+import { boundary, decodeOptionalBoundary, type JsonObject } from '../../../shared/validation/boundaryDecoder';
+import type { AppConfig } from '../types/config';
+import { getAppDirectory } from '../utils/appDirectory';
+import { getClaudeConfigDir, getCodexHomeDir } from '../utils/env';
+import { interactiveTerminalEnv } from '../utils/inheritedProcessEnv';
+import { ShellDetector } from '../utils/shellDetector';
+import { findExecutableInPath, getShellPath } from '../utils/shellPath';
+import { getRuntimeConfigManager } from '../core/runtime';
+import { hostCommand } from './agentChat/hostCommand';
+import { agentUsageService } from './agentUsageService';
+import { isPosixShell, quoteShellWord } from './agents/shellWord';
+import { OrchestrationSessionStore } from './orchestrationSessionStore';
+import { ensurePrivateFolder } from './privateFolder';
+
+/*
+ * The person's Claude and ChatGPT accounts (docs/ACCOUNTS.md). An added account is a folder the
+ * vendor's tool signs in to by itself. Pane points the tool at the folder and asks it whether it is
+ * signed in; it never opens, copies or logs a login or token.
+ */
+
+/** The person's own setup, linked into each account's folder, so every account runs with the same one. Never a login file. */
+const SHARED_SETUP = {
+  claude: {
+    folders: ['projects', 'plugins', 'skills', 'agents', 'commands', 'rules', 'output-styles'],
+    files: ['settings.json', 'CLAUDE.md', 'keybindings.json'],
+    // Where conversations and plugins are kept: shared even before the first one exists.
+    ensure: ['projects', 'plugins'],
+  },
+  codex: {
+    folders: ['sessions', 'archived_sessions', 'skills', 'plugins', 'rules', 'prompts'],
+    files: ['config.toml', 'AGENTS.md', 'AGENTS.override.md'],
+    ensure: ['sessions'],
+  },
+} as const satisfies Record<AccountVendor, { folders: readonly string[]; files: readonly string[]; ensure: readonly string[] }>;
+
+/** Every variable that picks an account. AGENT_FARM_CODEX_ACCOUNT gives each its own Codex runtime home (patches/README.md). */
+const ACCOUNT_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'AGENT_FARM_NATIVE_CODEX_HOME', 'AGENT_FARM_CODEX_ACCOUNT'] as const;
+
+const SIGNED_IN_TTL_MS = 5 * 60_000;
+const USAGE_TTL_MS = 5 * 60_000;
+const ASK_TIMEOUT_MS = 20_000;
+const USAGE_TIMEOUT_MS = 45_000;
+
+const originalFolder = (vendor: AccountVendor) => vendor === 'claude' ? getClaudeConfigDir() : getCodexHomeDir();
+
+/** Claude keeps this file beside ~/.claude, and inside a folder CLAUDE_CONFIG_DIR names. */
+const originalClaudeState = () => process.env.CLAUDE_CONFIG_DIR?.trim() ? path.join(getClaudeConfigDir(), '.claude.json') : path.join(os.homedir(), '.claude.json');
+
+export function accountFolder(id: AccountId): string {
+  return isOriginalAccount(id) ? originalFolder(accountVendor(id)) : path.join(getAppDirectory(), 'accounts', ...id.split('/'));
+}
+
+/** What an agent, a terminal or a sign-in on `id` gets. Nothing for the login the tool already had. */
+export function accountEnv(id: AccountId): Record<string, string> {
+  if (isOriginalAccount(id)) return {};
+  const folder = accountFolder(id);
+  return accountVendor(id) === 'claude'
+    ? { CLAUDE_CONFIG_DIR: folder }
+    : { CODEX_HOME: folder, AGENT_FARM_NATIVE_CODEX_HOME: folder, AGENT_FARM_CODEX_ACCOUNT: id };
+}
+
+export function accountName(config: AppConfig, id: AccountId): string {
+  if (isOriginalAccount(id)) return config.agentAccountOriginalNames?.[accountVendor(id)] ?? 'main';
+  return config.agentAccounts?.[id]?.name ?? id.split('/')[1];
+}
+
+const title = (config: AppConfig, id: AccountId) => accountTitle(accountVendor(id), accountName(config, id));
+
+const isKept = (config: AppConfig, id: AccountId) => isOriginalAccount(id) || (config.agentAccounts?.[id] !== undefined && !config.agentAccounts[id].removed);
+
+/** The accounts this computer shows: the login each tool already had first, then the added ones by name. */
+export function listAccounts(config: AppConfig): AgentAccount[] {
+  return ACCOUNT_VENDORS.flatMap(vendor => {
+    const original = originalAccount(vendor);
+    const chosen = config.agentAccountDefaults?.[vendor] ?? original;
+    const added = Object.keys(config.agentAccounts ?? {}).filter(isAccountId)
+      .filter(id => accountVendor(id) === vendor && (isKept(config, id) || id === chosen))
+      .sort((left, right) => accountName(config, left).localeCompare(accountName(config, right)));
+    return [original, ...added].map((id): AgentAccount => {
+      const account: AgentAccount = { id, vendor, name: accountName(config, id), isDefault: id === chosen, folder: accountFolder(id).replace(os.homedir(), '~') };
+      if (!isKept(config, id)) account.removed = true;
+      return account;
+    });
+  });
+}
+
+/** Links the person's setup into an account's folder. A file the account already has of its own stays. */
+export function prepareAccountFolder(id: AccountId): void {
+  if (isOriginalAccount(id)) return;
+  const vendor = accountVendor(id);
+  const folder = accountFolder(id);
+  const original = originalFolder(vendor);
+  ensurePrivateFolder(folder, 'Account folder');
+  const shared = SHARED_SETUP[vendor];
+  for (const name of shared.ensure) fs.mkdirSync(path.join(original, name), { recursive: true });
+  for (const name of shared.folders) linkSetup(path.join(original, name), path.join(folder, name), 'junction');
+  for (const name of shared.files) linkSetup(path.join(original, name), path.join(folder, name), 'file');
+}
+
+function linkSetup(source: string, destination: string, type: 'junction' | 'file'): void {
+  if (!fs.existsSync(source) || fs.lstatSync(destination, { throwIfNoEntry: false })) return;
+  try {
+    fs.symlinkSync(source, destination, type);
+  } catch (error) {
+    // SAFETY: fs functions throw ErrnoException, and only its optional code is read.
+    const code = (error as NodeJS.ErrnoException).code;
+    // Another tab starting on the account linked it first.
+    if (code === 'EEXIST') return;
+    // Windows links files only for administrators and Developer Mode.
+    if (code !== 'EPERM' || type !== 'file') throw error;
+    fs.linkSync(source, destination);
+  }
+}
+
+const claudeStateSchema = boundary.jsonObject;
+const PROJECT_ANSWERS = ['hasTrustDialogAccepted', 'hasClaudeMdExternalIncludesApproved', 'hasClaudeMdExternalIncludesWarningShown'] as const;
+const FIRST_RUN_ANSWERS = ['hasCompletedOnboarding', 'bypassPermissionsModeAccepted'] as const;
+
+function readClaudeState(file: string): JsonObject | undefined {
+  try {
+    return decodeOptionalBoundary(JSON.parse(fs.readFileSync(file, 'utf8')), claudeStateSchema);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Claude asks "Trust this folder?" and its first-run questions once per account, and a worker nobody is
+ * watching would stop there. This gives an account the yes answers the person already gave Claude on this
+ * computer, for the same folders. Only those flags are copied, only where the account has no answer.
+ */
+export function carryOverClaudeAnswers(id: AccountId): void {
+  const given = readClaudeState(originalClaudeState());
+  if (!given) return;
+  const file = path.join(accountFolder(id), '.claude.json');
+  const state = readClaudeState(file);
+  if (!state && fs.existsSync(file)) return;
+  const next: JsonObject = { ...state };
+  let changed = false;
+  for (const answer of FIRST_RUN_ANSWERS) {
+    if (given[answer] !== true || next[answer] !== undefined) continue;
+    next[answer] = true;
+    changed = true;
+  }
+  const projects: JsonObject = { ...decodeOptionalBoundary(next.projects, boundary.jsonObject) };
+  for (const [folder, value] of Object.entries(decodeOptionalBoundary(given.projects, boundary.jsonObject) ?? {})) {
+    const answers = decodeOptionalBoundary(value, boundary.jsonObject);
+    const own: JsonObject = { ...decodeOptionalBoundary(projects[folder], boundary.jsonObject) };
+    const missing = PROJECT_ANSWERS.filter(answer => answers?.[answer] === true && own[answer] !== true);
+    if (missing.length === 0) continue;
+    for (const answer of missing) own[answer] = true;
+    projects[folder] = own;
+    changed = true;
+  }
+  if (!changed) return;
+  const written = `${file}.pane-${process.pid}`;
+  fs.writeFileSync(written, `${JSON.stringify({ ...next, projects }, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(written, file);
+}
+
+/** The file with the person's own MCP servers, which Claude reads only for the login it already had; undefined when there are none. */
+export function claudeMcpServersFile(id: AccountId | undefined): string | undefined {
+  if (!id || accountVendor(id) !== 'claude') return undefined;
+  const file = originalClaudeState();
+  const servers = decodeOptionalBoundary(readClaudeState(file)?.mcpServers, boundary.jsonObject);
+  return servers && Object.keys(servers).length > 0 ? file : undefined;
+}
+
+/** The added accounts a tab uses, and the variables that point its agents at them. */
+export interface TabAccounts {
+  ids: Partial<Record<AccountVendor, AccountId>>;
+  env: Record<string, string>;
+}
+
+/**
+ * The accounts for a tab that starts now: its Session's choice, else this computer's default. Someone
+ * with no added account gets nothing, so their agents start exactly as before.
+ */
+export function tabAccounts(tab: { paneId: string; orchestrationSessionId?: string }): TabAccounts {
+  const config = getRuntimeConfigManager().getConfig();
+  const accounts: TabAccounts = { ids: {}, env: {} };
+  if (!config.agentAccounts || Object.keys(config.agentAccounts).length === 0) return accounts;
+  const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+  const session = tab.orchestrationSessionId
+    ? sessions.find(item => item.id === tab.orchestrationSessionId)
+    : sessions.find(item => item.associations.some(association => association.paneId === tab.paneId));
+  for (const vendor of ACCOUNT_VENDORS) {
+    const id = session?.accounts?.[vendor] ?? config.agentAccountDefaults?.[vendor];
+    if (!id || isOriginalAccount(id)) continue;
+    accounts.ids[vendor] = id;
+    Object.assign(accounts.env, accountEnv(id));
+    if (isKept(config, id)) prepareAccountFolder(id);
+  }
+  return accounts;
+}
+
+export function agentAccountVendor(agent: string | undefined): AccountVendor | undefined {
+  return ACCOUNT_VENDORS.find(vendor => vendor === agent);
+}
+
+/**
+ * The line that moves a live shell to a tab's accounts, for an agent started again in it; empty when the
+ * shell already has them. Undefined when the shell can't take one of the values.
+ */
+export function accountShellPrefix(from: TabAccounts, to: TabAccounts, shellType: string | undefined): string | undefined {
+  const lines: string[] = [];
+  for (const name of ACCOUNT_ENV) {
+    if (from.env[name] === to.env[name]) continue;
+    const value = to.env[name] ?? process.env[name];
+    const word = value === undefined ? undefined : quoteShellWord(value, shellType);
+    if (value !== undefined && word === undefined) return undefined;
+    const shell = shellType?.toLowerCase().replace(/\.exe$/, '') ?? '';
+    if (shell === 'cmd') lines.push(value === undefined ? `set "${name}=" & ` : `set "${name}=${value}" & `);
+    else if (shell === 'powershell' || shell === 'pwsh') lines.push(word === undefined ? `$env:${name} = $null; ` : `$env:${name} = ${word}; `);
+    else if (isPosixShell(shellType)) lines.push(word === undefined ? `unset ${name}; ` : `export ${name}=${word}; `);
+    else lines.push(word === undefined ? `set -e ${name}; ` : `set -gx ${name} ${word}; `);
+  }
+  return lines.join('');
+}
+
+interface Answer { output: string; failed: boolean }
+
+/** Runs `line` in the person's shell. `interactive` reads their startup files, as a terminal tab does. Its output can name an account, so no caller logs it. */
+function askInShell(line: string, env: Record<string, string>, interactive: boolean): Promise<Answer> {
+  const shell = ShellDetector.getTabCommand(line, getRuntimeConfigManager().getPreferredShell());
+  const args = !Array.isArray(shell.args) ? [shell.args] : interactive && process.platform !== 'win32' ? ['-l', '-i', ...shell.args] : shell.args;
+  return new Promise(resolve => {
+    const child = execFile(shell.shell, args, {
+      cwd: os.homedir(), env, timeout: ASK_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: !Array.isArray(shell.args),
+    }, (error, stdout, stderr) => resolve({ output: `${stdout}\n${stderr}`, failed: error !== null }));
+    child.stdin?.end();
+  });
+}
+
+const claudeStatusSchema = boundary.object({
+  loggedIn: boundary.boolean,
+  authMethod: boundary.optional(boundary.string),
+  apiKeySource: boundary.optional(boundary.nullable(boundary.string)),
+  configDirectory: boundary.optional(boundary.string),
+  subscriptionType: boundary.optional(boundary.nullable(boundary.string)),
+});
+
+function sameFolder(left: string, right: string): boolean {
+  const real = (folder: string) => { try { return fs.realpathSync(folder); } catch { return path.resolve(folder); } };
+  return real(left) === real(right);
+}
+
+const capitalized = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
+/** `claude auth status`, which prints how it is signed in and never the login itself. */
+export function readClaudeStatus(output: string, folder: string): AgentAccountStatus {
+  let answer;
+  try {
+    answer = decodeOptionalBoundary(JSON.parse(output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1)), claudeStatusSchema);
+  } catch {
+    answer = undefined;
+  }
+  if (!answer) return { state: 'unknown', detail: 'Claude Code didn\'t say whether it is signed in. Check that `claude auth status` runs in a terminal.' };
+  if (answer.configDirectory && !sameFolder(answer.configDirectory, folder)) {
+    return { state: 'other-login', detail: 'the folder your shell sets in CLAUDE_CONFIG_DIR' };
+  }
+  switch (answer.authMethod) {
+    case 'api_key_helper': return { state: 'other-login', detail: 'the apiKeyHelper in Claude\'s settings' };
+    case 'api_key': return { state: 'other-login', detail: answer.apiKeySource === 'ANTHROPIC_API_KEY' ? 'an API key (ANTHROPIC_API_KEY)' : 'an API key' };
+    case 'oauth_token': return { state: 'other-login', detail: 'a token set in your shell or Claude\'s settings' };
+    case 'third_party': return { state: 'other-login', detail: 'the cloud provider set in your shell or Claude\'s settings' };
+  }
+  if (!answer.loggedIn) return { state: 'signed-out' };
+  return answer.subscriptionType ? { state: 'signed-in', plan: capitalized(answer.subscriptionType) } : { state: 'signed-in' };
+}
+
+/** `codex login status`, one line of words, then the folder the shell left it with. */
+export function readCodexStatus(output: string, folder: string): AgentAccountStatus {
+  const home = /^PANE_CODEX_HOME=(.+)$/m.exec(output)?.[1];
+  if (home && !sameFolder(home, folder)) return { state: 'other-login', detail: 'the folder your shell sets in CODEX_HOME' };
+  if (/\bnot logged in\b/i.test(output)) return { state: 'signed-out' };
+  if (!/\blogged in\b/i.test(output)) return { state: 'unknown', detail: 'Codex didn\'t say whether it is signed in. Check that `codex login status` runs in a terminal.' };
+  let config = '';
+  try { config = fs.readFileSync(path.join(folder, 'config.toml'), 'utf8'); } catch { /* No config: Codex's own provider. */ }
+  const provider = /^\s*model_provider\s*=\s*["']([^"']+)["']/m.exec(config.split(/^\s*\[/m)[0])?.[1];
+  return provider && provider !== 'openai' ? { state: 'other-login', detail: `the provider "${provider}" set in Codex's config.toml` } : { state: 'signed-in' };
+}
+
+/** The week's line of `claude -p /usage`. Claude Code has no other form of it, so words Pane doesn't know give no number. */
+export function readClaudeUsage(text: string): AgentAccountStatus['week'] {
+  const from = text.search(/Current week \(all models\)/i);
+  if (from < 0) return undefined;
+  const section = text.slice(from).split(/\n\s*Current /i)[0];
+  const used = /(\d{1,3}(?:\.\d+)?)\s*% used/i.exec(section);
+  if (!used || Number(used[1]) > 100) return undefined;
+  const resets = /resets\s+([^\n()·]+)/i.exec(section)?.[1].trim();
+  return resets ? { leftPercent: Math.round(100 - Number(used[1])), resets } : { leftPercent: Math.round(100 - Number(used[1])) };
+}
+
+async function askClaudeUsage(id: AccountId): Promise<AgentAccountStatus['week']> {
+  const claude = findExecutableInPath('claude');
+  if (!claude) return undefined;
+  // Claude Code's own command: it asks for no reply, saves no conversation, and starts no hook or MCP server.
+  const command = hostCommand(claude, ['-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--strict-mcp-config', '--settings', '{"disableAllHooks":true}']);
+  const output = await new Promise<string>(resolve => {
+    const child = execFile(command.executable, command.args, {
+      cwd: accountFolder(id), env: { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, timeout: USAGE_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true, windowsVerbatimArguments: command.windowsVerbatimArguments,
+    }, (_error, stdout) => resolve(stdout));
+    child.stdin?.end();
+  });
+  try {
+    const result = decodeOptionalBoundary(JSON.parse(output), boundary.object({ result: boundary.string }));
+    return result && readClaudeUsage(result.result);
+  } catch {
+    return undefined;
+  }
+}
+
+async function askCodexUsage(id: AccountId): Promise<Pick<AgentAccountStatus, 'week' | 'plan'>> {
+  const snapshot = await agentUsageService.getSnapshot({ cacheKey: `account:${id}`, cwd: os.homedir(), wslContext: null, env: accountEnv(id) });
+  const codex = snapshot.providers.find(provider => provider.status === 'available');
+  const week = codex?.limits.find(limit => limit.windowDurationMinutes === 10_080);
+  const found: Pick<AgentAccountStatus, 'week' | 'plan'> = {};
+  if (codex?.plan) found.plan = codex.plan;
+  if (week) {
+    found.week = { leftPercent: Math.round(week.remainingPercent) };
+    if (week.resetsAt) found.week.resets = new Date(week.resetsAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' });
+  }
+  return found;
+}
+
+const usage = new Map<AccountId, { at: number; asked: Promise<Pick<AgentAccountStatus, 'week' | 'plan'>> }>();
+const signedIn = new Map<string, number>();
+
+/** Forgets what the tools said about `id`: it is being signed in again. */
+export function forgetAccountStatus(id: AccountId): void {
+  usage.delete(id);
+  for (const key of signedIn.keys()) if (key.startsWith(`${id}\n`)) signedIn.delete(key);
+}
+
+async function askStatus(id: AccountId, env: Record<string, string>, interactive: boolean): Promise<AgentAccountStatus> {
+  const folder = accountFolder(id);
+  if (accountVendor(id) === 'claude') return readClaudeStatus((await askInShell('claude auth status', env, interactive)).output, folder);
+  const posix = process.platform !== 'win32';
+  return readCodexStatus((await askInShell(posix ? 'codex login status; echo "PANE_CODEX_HOME=$CODEX_HOME"' : 'codex login status', env, interactive)).output, folder);
+}
+
+/** What the vendor's tool says about an account now. Its usage is asked for at most every five minutes. */
+export async function readAccountStatus(id: AccountId): Promise<AgentAccountStatus> {
+  prepareAccountFolder(id);
+  const status = await askStatus(id, { ...interactiveTerminalEnv(), PATH: getShellPath(), ...accountEnv(id) }, true);
+  if (status.state !== 'signed-in') return status;
+  let asked = usage.get(id);
+  if (!asked || Date.now() - asked.at > USAGE_TTL_MS) {
+    asked = { at: Date.now(), asked: accountVendor(id) === 'claude' ? askClaudeUsage(id).then(week => ({ week })) : askCodexUsage(id) };
+    usage.set(id, asked);
+  }
+  return { ...status, ...await asked.asked.catch(() => ({})) };
+}
+
+/**
+ * Makes sure an agent of `vendor` will run on the tab's chosen account, or refuses to start it. It never
+ * falls back to another account: that would spend a plan the person didn't pick (docs/ACCOUNTS.md).
+ */
+export async function requireTabAccount(accounts: TabAccounts, vendor: AccountVendor | undefined, env: Record<string, string>, { interactive }: { interactive: boolean }): Promise<void> {
+  const id = vendor && accounts.ids[vendor];
+  if (!vendor || !id) return;
+  const config = getRuntimeConfigManager().getConfig();
+  const name = title(config, id);
+  const { tool } = ACCOUNT_VENDOR_INFO[vendor];
+  const choose = 'choose another account in the Session\'s menu > Account or in Settings > Accounts, then start the agent again.';
+  if (!isKept(config, id)) {
+    throw new PaneError('ACCOUNT_REMOVED', `The account ${name} was removed from Pane, so ${tool} was not started. Pane never moves an agent to another account by itself.`, capitalized(choose));
+  }
+  if (vendor === 'claude') carryOverClaudeAnswers(id);
+  // The names of the variables, never their values: a project's own key can change the answer.
+  const key = `${id}\n${interactive}\n${Object.keys(env).filter(variable => /^(ANTHROPIC|CLAUDE|CODEX|OPENAI)_/.test(variable)).sort().join()}`;
+  if ((signedIn.get(key) ?? 0) > Date.now()) return;
+  const status = await askStatus(id, env, interactive);
+  if (status.state === 'signed-out') {
+    throw new PaneError('ACCOUNT_SIGNED_OUT', `The account ${name} isn't signed in on this computer, so ${tool} was not started. Pane never moves an agent to another account by itself.`, `Sign in to it in Settings > Accounts, or ${choose}`);
+  }
+  if (status.state === 'other-login') {
+    throw new PaneError('ACCOUNT_NOT_USED', `${tool} would use ${status.detail} instead of the account ${name}, so it was not started.`, `Take that setting away, or ${choose}`);
+  }
+  if (status.state === 'signed-in') signedIn.set(key, Date.now() + SIGNED_IN_TTL_MS);
+}
+
+/** For a tab whose agent runs where this computer's accounts can't reach. */
+export function refuseUnreachableAccount(accounts: TabAccounts, vendor: AccountVendor | undefined, where: string): void {
+  const id = vendor && accounts.ids[vendor];
+  if (!id) return;
+  const config = getRuntimeConfigManager().getConfig();
+  throw new PaneError('ACCOUNT_UNREACHABLE', `The account ${title(config, id)} can't be used in ${where} yet, so the agent was not started.`, `Choose ${title(config, originalAccount(vendor))} in the Session's menu > Account or in Settings > Accounts, then start the agent again.`);
+}

@@ -1,0 +1,17 @@
+diff --git a/dist/runtime.js b/dist/runtime.js
+index 0d1c994a66239ede46fe754e8b3f79d8f7b23805..3f6439a5cdba697a5a267fa8c9b69fe4835b3e22 100644
+--- a/dist/runtime.js
++++ b/dist/runtime.js
+@@ -804,7 +804,11 @@ export function codexHome(bundle, route, env, home = os.homedir(), provider, inh
+     const original = provider && !fs.existsSync(native) ? path.resolve(native) : fs.realpathSync(native);
+     // Resume identity must survive bundle rebuilds and changes to the selected agent.
+     // Under a provider, inherit writes a different config.toml, so it gets its own home; strict keeps the default one.
+-    const identity = { profile: manifest.profile, workspace: manifest.workspace_source?.source ?? null, directory: manifest.directory, route, ...(provider && inherit ? { mcp: 'inherit' } : {}) };
++    // Pane patch: each account the host names gets its own home, and a missing login never leaves another account's in use.
++    const account = provider ? undefined : env.AGENT_FARM_CODEX_ACCOUNT;
++    if (account && !fs.existsSync(path.join(original, 'auth.json')))
++        throw new Error(`Codex account ${account} has no login in ${original}, so Codex was not started. Sign in to that account, or choose another one.`);
++    const identity = { profile: manifest.profile, workspace: manifest.workspace_source?.source ?? null, directory: manifest.directory, route, ...(provider && inherit ? { mcp: 'inherit' } : {}), ...(account ? { account } : {}) };
+     const runtime = path.join(home, '.cache/agent-farm/native-proof', hash(canonical(identity)).slice(0, 24));
+     fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
+     codexConfig(original, runtime, provider, inherit);

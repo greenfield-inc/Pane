@@ -1,0 +1,63 @@
+# Accounts
+
+Settings → Accounts lists your Claude and ChatGPT accounts on this computer. Each account signs in
+through the vendor's own tool, in its own folder. Pane keeps only the name you gave it: it never reads,
+stores, copies, syncs or forwards a login, and never sends a request with one.
+
+The login you already had (`~/.claude`, `~/.codex`) is the first account of each vendor and the default.
+Until you add another, agents start exactly as before.
+
+## Add an account
+
+**Add a Claude account** asks for a name and opens a tab running `claude auth login` (`codex login` for
+ChatGPT). The tab closes once the tool says you're signed in. If it fails, the tab stays with the tool's
+own words and **Run again**.
+
+The folder is `<PANE_DIR>/accounts/<vendor>/<name>`, readable only by you. Your own setup is linked into
+it, so an agent works the same on every account: for Claude your settings, instructions, skills, plugins
+and conversations; for Codex your config, instructions, prompts, skills and conversations. The files that
+hold logins are never linked.
+
+Claude also asks some things once per account: its first-run questions, "Trust this folder?" and imported
+instructions. Pane carries over the ones you already answered yes on this computer, for the same folders,
+so a worker nobody is watching doesn't stop there. Only those yes flags are written to the account's
+`.claude.json`.
+
+## Which account an agent uses
+
+1. The Session's account, from **Account** in its menu, for its orchestrator and every agent in its Panes.
+   The title bar shows it while it differs from this computer's default.
+2. Otherwise this computer's default for that vendor, set in Settings → Accounts.
+
+A change takes effect as each agent starts. Running agents keep the account they started on.
+
+An agent whose account was removed, isn't signed in here, or wouldn't be used isn't started, and the tab
+says why. Pane never picks another account by itself. "Wouldn't be used" means the tool says something
+comes before the account's login: an API key in your shell or in Claude's settings (`ANTHROPIC_API_KEY`,
+`apiKeyHelper`), or a shell file that sets `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Pane names it, never its
+value.
+
+Status and what's left of the week come from the tools (`claude auth status`, `claude -p /usage`,
+`codex login status` and Codex's own usage answer), asked when the page or menu opens and at most every
+five minutes for usage. An answer Pane doesn't recognise shows no number.
+
+## Your other computers
+
+The names follow you, on the same syncs as [the Approvals switch](SHARED_CREDENTIALS.md#the-approvals-switch)
+(`accounts:names:get`, `accounts:names:apply`); the newest change to each name wins. Sign-ins, folders, the
+default and the name of the first account stay on each computer, so each one signs in for itself.
+
+## Remove an account
+
+**Remove from Pane** takes the name off every computer. Nothing is deleted or signed out: the dialog shows
+the folder, and deleting it is up to you. A Session that used the account starts no agents of that vendor
+until you choose another.
+
+## Limits
+
+- Agents in WSL and on SSH hosts use the login they have there. Pane refuses to start a WSL agent on an
+  added account.
+- On an added Claude account your own MCP servers from `~/.claude.json` still load, but the ones you saved
+  for a single project there don't, and neither do any for an Agent Farm profile in a terminal.
+- A Pane that a Session has on another computer uses that computer's default.
+- Agent Farm needs a [patch](../patches/README.md#greenfieldcoagent-farm) for Codex accounts.
