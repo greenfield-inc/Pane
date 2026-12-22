@@ -173,6 +173,7 @@ const sessionSchema = boundary.object({
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
   workerNames: boundary.optional(boundary.record(boundary.nonEmptyString)),
+  events: boundary.optional(boundary.literal(true)),
   snooze: boundary.optional(snoozeSchema),
   triggers: boundary.optional(boundary.array(triggerSchema)),
   triggerSent: boundary.optional(boundary.array(triggerSentSchema)),
@@ -238,6 +239,8 @@ export interface OrchestrationSessionMembership {
   /** The tab of the Session's own agent (its orchestrator), if it has one. */
   agentPanelId: string | null;
   panelIds: string[];
+  /** It gets events (`runpane next`), while the switch is on. */
+  events: boolean;
   associations: Array<{ paneId: string; panelIds: string[]; machine?: OrchestrationAssociation['machine'] }>;
 }
 
@@ -578,6 +581,7 @@ function membershipOf(session: OrchestrationSessionRecord): OrchestrationSession
     agent: session.agent,
     agentPanelId: session.panelIds[session.agent] ?? null,
     panelIds: Object.values(session.panelIds),
+    events: session.events === true,
     associations: session.associations.map(association => {
       const member: OrchestrationSessionMembership['associations'][number] = { paneId: association.paneId, panelIds: [...association.panelIds] };
       if (association.machine) member.machine = { ...association.machine };

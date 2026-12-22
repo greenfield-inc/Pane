@@ -2700,6 +2700,17 @@
       "localControl": true
     },
     {
+      "name": "next",
+      "summary": "Print what happened in your Session since you last looked, in order.",
+      "usage": [
+        "runpane next [--wait] [--timeout <duration>] [--json] [--pane-dir <path>]"
+      ],
+      "wrappers": [
+        "npm"
+      ],
+      "localControl": true
+    },
+    {
       "name": "report",
       "summary": "Hand back a worker's structured report: state, PR, head commit, summary, and the question when blocked.",
       "usage": [
@@ -3945,12 +3956,12 @@
       {
         "name": "--wait",
         "value": "<milliseconds>",
-        "description": "lock acquire: how long to wait for a held lock to come free; 0 (the default) returns at once. On panels submit, panels create and panes create, --wait takes no value: block until that panel reports, misses its report, waits on a prompt, or exits, then print one JSON result. On run, --wait takes no value either: block until the command ends, then exit with its status."
+        "description": "lock acquire: how long to wait for a held lock to come free; 0 (the default) returns at once. On panels submit, panels create and panes create, --wait takes no value: block until that panel reports, misses its report, waits on a prompt, or exits, then print one JSON result. On next it takes no value: wait for the next event. On run, --wait takes no value either: block until the command ends, then exit with its status."
       },
       {
         "name": "--timeout",
         "value": "<duration>",
-        "description": "With --wait or --await-reply (or messages wait): give up after this long (30m, 2h; 0 waits without limit with --wait) and exit 124. On run, the command keeps running."
+        "description": "With --wait or --await-reply (or messages wait): give up after this long (30m, 2h; 0 waits without limit with --wait) and exit 124. On next, it goes with --wait. On run, the command keeps running."
       },
       {
         "name": "--note",
@@ -6130,6 +6141,23 @@
         "  --json                          Print machine-readable output.",
         "  --pane-dir <path>               Connect to a specific Pane data directory."
       ],
+      "next": [
+        "Usage:",
+        "  runpane next [--wait] [--timeout <duration>] [--json] [--pane-dir <path>]",
+        "",
+        "Print what happened in your Session since you last looked, in order.",
+        "",
+        "For a Session's orchestrator, with Settings > Advanced > Experimental > Sessions: Branches and Workers on.",
+        "Events are workers' reports and replies, what the person answered on a card, a worker that stopped (at a prompt, its usage limit, its agent ended, or no report), and pull requests merged or closed.",
+        "The first `next` or `ask` turns events on for the Session. From then on Pane also types them into your tab at an empty prompt; one printed here is not typed.",
+        "Pane keeps your place, also when it restarts or another tab takes over the Session. If Pane stops between typing an event and saving that, the same M-n is typed again: act on each id once.",
+        "",
+        "Options:",
+        "  --wait                          When there is none, wait for the next one.",
+        "  --timeout <duration>            With --wait: give up after this long (30m, 2h) and exit 124.",
+        "  --json                          Print machine-readable output.",
+        "  --pane-dir <path>               Connect to a specific Pane data directory."
+      ],
       "sessions": [
         "Usage:",
         "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger> [options]",
@@ -6463,7 +6491,14 @@
       "ask": [
         "Usage:",
         "  runpane ask --agent <claude|codex|cursor|opencode> (--prompt \"<question>\" | --prompt-file <path|->) [--model <model>] [--machine <name>] [--repo <selector> | --pane <pane-id>] [--timeout <duration>] [--json]",
+        "  runpane ask --title <text> [--ui <options|approve|ask|info>] [--choices <json>] [any other field of runpane notify] [--json]",
         "",
+        "With --title, ask the person: the card is posted, this returns at once with its id and Q-n, and the answer",
+        "comes to your Session's orchestrator as an event (runpane next). It takes what runpane notify takes; --ui",
+        "defaults to options with --choices or --questions, else ask. --relays <item> passes on a worker's card,",
+        "--update <Q-n> asks one again.",
+        "",
+        "With --agent, ask an agent:",
         "Ask one agent one question and print its answer. The agent runs once, headless and read-only:",
         "it can read files but not edit them or run shell commands. No tab is opened.",
         "",
@@ -6475,7 +6510,8 @@
         "",
         "Examples:",
         "  runpane ask --agent claude --model sonnet --prompt \"Is this migration safe to run twice?\" --repo Pane --json",
-        "  runpane ask --agent codex --machine parsa-devbox --repo \"Pane (win)\" --prompt \"Why does this test fail on Windows?\""
+        "  runpane ask --agent codex --machine parsa-devbox --repo \"Pane (win)\" --prompt \"Why does this test fail on Windows?\"",
+        "  runpane ask --title \"Which page ships first?\" --choices '[{\"label\":\"Search\"},{\"label\":\"Cart\"}]'"
       ],
       "models": [
         "Usage:",
@@ -9085,6 +9121,13 @@
         "`runpane send` ships in the npm package and the Pane app, not in the Python package.",
         "Run it with Node instead: npx --yes runpane@latest send"
       ],
+      "next": [
+        "Usage:",
+        "  runpane next [--wait] [--timeout <duration>] [--json] [--pane-dir <path>]",
+        "",
+        "`runpane next` ships in the npm package and the Pane app, not in the Python package.",
+        "Run it with Node instead: npx --yes runpane@latest next"
+      ],
       "sessions": [
         "Usage:",
         "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger> [options]",
@@ -10645,7 +10688,7 @@
       "`runpane links create` builds `pane://open?...` links, which select what they name and never change Pane state, and `pane://new?...` start links, which ask the person before Pane starts an agent on the prompt.",
       "`runpane docs search|read` search and read Pane docs, help, and installed Pane Chat skills offline. They ship in the npm package and the Pane app only.",
       "`runpane handoff` hands a task to another agent on this or another of your machines. The sending agent writes the note from `runpane handoff --template` (goal, current state, done and verified, in progress, next steps, decisions and constraints, open questions, how to verify, git state); `runpane handoff \"claude opus on parsas-macbook-pro\" --note-file ~/handoff.md` checks every section is filled in, requires the branch to be pushed (or pushes it with `--push`, never forcing), writes the note to that machine's `~/.pane/handoffs/` and starts the agent in a new Pane branched from the sender's branch. When the sender is a Pane tab running a Claude, Codex, Cursor or OpenCode session and the receiver is the same agent, the handoff carries that session: on another machine its files are copied into that machine's agent store and the receiver resumes the same id; on this machine the receiver resumes a fork, because two agents never resume one session on one machine. The receiver starts with no prompt, and the CLI runs the continuity check and reports JSON `continuity.result` `continued`, `inconclusive` (exit 0; `next` gives a probe question) or `not-continued` (exit 1; the receiver is kept and `next` gives the `--note-only` command). `--note-only`, a different agent, or a tab with no carried session starts a fresh agent with the note (`fresh-agent`). JSON `continuity` is `{ carried, result, agent, sessionId, resumedId, fork, files, bytes, checks: { resumedById, restartResumes, historyLoaded, originalUntouched?, originalAppended? }, reason, next }`: `sessionId` is the sender's session, `resumedId` the id the receiver resumes (the fork's on this machine), `checks` are the continuity checks (`historyLoaded` is null when there was nothing to compare; `originalUntouched` is set for forks), and a dry run sets `carried`, `sessionId`, `fork`, `files` and `bytes` with no `result`. After `continued` or `inconclusive` the sending agent ends its turn and makes no more changes on the branch. An OpenCode session travels as its export: `opencode export` on this machine, then `opencode import` inside the receiving repository there, and an OpenCode receiver is accepted only to continue an OpenCode session. A Cursor session is carried only to another machine, best effort since Cursor's store is undocumented: Cursor has no fork, and a copied chat still writes to the original, so on this machine the result is `not-continued` and nothing is started. A destination's agent store is assumed at its default location (`~/.claude`, `~/.codex`, `~/.cursor`); a copy already there is replaced only when the sender's holds all of it and no agent there runs it, otherwise nothing is copied and the result is `not-continued`. A destination Pane too old to resume a carried session is refused before anything is sent (`ERR_HANDOFF_RESUME_UNSUPPORTED`). From a Session's terminal it skips git and creates a Session with the same name, goal and agent on the other machine instead; a same-agent Session starts on the sender's conversation. The receiver reports back to the sender's panel.",
-      "`runpane ask --agent <agent> --prompt \"<question>\"` asks one agent one read-only question and prints its answer, with no tab left behind: the agent's own headless mode runs once, on this machine or another one (`--machine`), in a saved repository (`--repo`, a WSL repository runs in WSL) or a Pane's worktree (`--pane`), with any model it accepts (`--model`). It can read files but not edit them or run shell commands; an agent with no such mode is refused (`ERR_ASK_UNSUPPORTED`). A missing agent, a sign-in error, an unknown model and a timeout each fail with the agent's own words and the next step. Use it for a second opinion or a question to another model; work that edits files goes to a tab.",
+      "`runpane ask --agent <agent> --prompt \"<question>\"` asks one agent one read-only question and prints its answer, with no tab left behind: the agent's own headless mode runs once, on this machine or another one (`--machine`), in a saved repository (`--repo`, a WSL repository runs in WSL) or a Pane's worktree (`--pane`), with any model it accepts (`--model`). It can read files but not edit them or run shell commands; an agent with no such mode is refused (`ERR_ASK_UNSUPPORTED`). A missing agent, a sign-in error, an unknown model and a timeout each fail with the agent's own words and the next step. Use it for a second opinion or a question to another model; work that edits files goes to a tab. Without `--agent`, `runpane ask --title \"<question>\"` asks the person: it takes what `runpane notify` takes, posts the card and returns at once with its Q-n, and the answer reaches the Session's orchestrator as an event ([A Session's events](AGENT_MESSAGES.md#a-sessions-events)).",
       "`runpane models` lists the models each installed agent offers, read from the agent's own list on every call, with its sign-in as the agent reports it. `--all` covers this machine, every saved machine and their WSL; `--agent` and `--search` narrow the rows. A machine that does not answer is one `unreachable` row, one this computer only watches is one `read only` row, and a list that can't be read is `list unavailable`.",
       "`runpane pr watch`: Register durable GitHub PR monitoring for a Pane.",
       "`runpane pr unwatch`: Remove a Pane’s explicit PR registration.",
@@ -19452,6 +19495,88 @@
         },
         "panelId": {
           "type": "string"
+        }
+      }
+    },
+    "sessionNextResult": {
+      "type": "object",
+      "required": [
+        "ok",
+        "events"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "kind",
+              "at",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The message it is, such as M-41: the same however often it arrives."
+              },
+              "kind": {
+                "enum": [
+                  "report",
+                  "no-report",
+                  "reply",
+                  "answer",
+                  "blocked",
+                  "exited",
+                  "pr"
+                ]
+              },
+              "at": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string",
+                "description": "The worker's name, as runpane send takes it."
+              },
+              "replyTo": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "askCardResult": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "description": "The card's id. Absent for an update (ui info), which nothing answers."
+        },
+        "ref": {
+          "type": "string",
+          "description": "The Q-n its title starts with."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -28674,6 +28799,50 @@
         ],
         "notes": [
           "An agent that ended is restarted first. A worker the person paused, at a permission prompt or its usage limit, or still starting, gets nothing: `error` says why and `screen` shows it."
+        ]
+      },
+      "next": {
+        "name": "next",
+        "summary": "Print what happened in your Session since you last looked, in order.",
+        "details": "Experimental. Only for a Session's current orchestrator, with Sessions: Branches and Workers on. An event counts as read once printed.",
+        "requiresPaneDaemon": true,
+        "mutates": true,
+        "arguments": [
+          {
+            "name": "--wait",
+            "required": false,
+            "description": "When there is none, wait for the next one.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "--timeout",
+            "value": "<duration>",
+            "required": false,
+            "description": "With --wait: give up after this long and exit 124."
+          },
+          {
+            "name": "--json",
+            "required": false,
+            "description": "Print machine-readable output."
+          },
+          {
+            "name": "--pane-dir",
+            "value": "<path>",
+            "required": false,
+            "description": "Connect to a specific Pane data directory."
+          }
+        ],
+        "examples": [
+          "runpane next --json"
+        ],
+        "jsonSchemas": [
+          "sessionNextResult",
+          "askCardResult"
+        ],
+        "notes": [
+          "`runpane ask --title \"<question>\"` posts a card and returns at once; its answer is an event."
         ]
       },
       "report": {

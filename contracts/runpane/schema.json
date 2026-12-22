@@ -1147,6 +1147,7 @@
         "workers",
         "start",
         "send",
+        "next",
         "report",
         "notify",
         "inbox",
@@ -1580,6 +1581,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "send": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "next": {
           "$ref": "#/$defs/helpLines"
         },
         "report": {

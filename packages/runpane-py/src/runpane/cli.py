@@ -180,15 +180,15 @@ FLAG_OWNERS = {
     "--variant": ("sessions switch-profile",),
     "--new-conversation": ("sessions switch-profile",),
     "--expect-revision": ("sessions switch-profile",),
-    "--relays": ("notify",),
-    "--questions": ("notify", "report", "todos ask", "todos comment"),
+    "--relays": ("notify", "ask"),
+    "--questions": ("notify", "ask", "report", "todos ask", "todos comment"),
     "--took": ("notify",),
     "--took-as": ("notify",),
     "--close": ("notify",),
     "--status": ("notify", "update", "todos list"),
-    "--update": ("notify",),
-    "--asked": ("notify",),
-    "--what-changed": ("notify",),
+    "--update": ("notify", "ask"),
+    "--asked": ("notify", "ask"),
+    "--what-changed": ("notify", "ask"),
     "--decision": ("inbox ack",),
     "--reason": ("secrets request", "secrets lease", "todos drop"),
     "--id": ("secrets lease end",),
@@ -218,7 +218,7 @@ FLAG_OWNERS = {
     "--position": ("groups move",),
     "--instructions": ("groups show",),
     "--remind-me": ("todos snooze",),
-    "--todo": ("notify", "report", "agents start"),
+    "--todo": ("notify", "ask", "report", "agents start"),
     "--conversation": ("panels conversation",),
     "--hook": ("panels conversation",),
     "--web": ("links create",),
@@ -749,7 +749,7 @@ def parse_args(argv: List[str]) -> ParsedArgs:
         parsed.exec_command = take_exec_command(args, parsed.command)
     if parsed.command == "secrets lease":
         parsed.secret_names = take_secret_names(args)
-    if parsed.command in {"relay", "start", "send"}:
+    if parsed.command in {"relay", "start", "send", "next"}:
         # This package points to npx instead, whatever the words were.
         del args[:]
     if parsed.command == "link" and args and not args[0].startswith("-"):
@@ -2164,6 +2164,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "workers": lambda parsed, context: run_unsupported_contract(parsed, context),
     "start": lambda parsed, context: run_unsupported_contract(parsed, context),
     "send": lambda parsed, context: run_unsupported_contract(parsed, context),
+    "next": lambda parsed, context: run_unsupported_contract(parsed, context),
 }
 _contract_commands = {command["name"] for command in RUNPANE_CONTRACT["commands"]}
 _missing_handlers = _contract_commands - COMMAND_HANDLERS.keys()

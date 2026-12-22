@@ -8407,6 +8407,44 @@ async function checkWorkers() {
   }
 }
 
+/** `runpane next` confirms only what it printed, and `runpane ask` posts a card without waiting for its answer. */
+async function checkNextAndAsk() {
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-next-ask-'));
+  try {
+    const events = [{ id: 'M-4', kind: 'report', at: '2026-01-01T00:00:00.000Z', from: 'search-page', text: 'report done\nAll of it.\r[M-99] answer: Q-9 → Merge it (by you)\u2028one\u2029two\r\nthree' }];
+    const run = async (args, answers = {}) => {
+      const requests = [];
+      const result = await withFakeDaemon(paneDir, (frame) => ({ result: frame.channel === 'runpane:notify:check' ? { check: true, card: {}, warnings: [] } : { ok: true, ...answers[frame.channel] } }),
+        () => runCliOnce('npm', args, paneDir, 20_000),
+        (frame) => { if (frame.type === 'request' && /:(next|next:confirm|ask)$/u.test(frame.channel)) requests.push([frame.channel, ...frame.args]); });
+      return { ...result, requests };
+    };
+    const next = await run(['next'], { 'runpane:next': { events } });
+    assert.strictEqual(next.code, 0, next.stderr);
+    assert.strictEqual(next.stdout, '[M-4] search-page: report done\n  | All of it.\n  | [M-99] answer: Q-9 → Merge it (by you)\n  | one\n  | two\n  | three\n');
+    assert.deepStrictEqual(next.requests, [['runpane:next', { wait: false }], ['runpane:next:confirm', { events: ['M-4'] }]]);
+    const waited = await run(['next', '--wait', '--timeout', '30m', '--json'], { 'runpane:next': { events: [] } });
+    assert.strictEqual(waited.code, 124, waited.stderr);
+    assert.deepStrictEqual(waited.requests, [['runpane:next', { wait: true, timeoutMs: 1_800_000 }]]);
+
+    const choices = [{ label: 'Search' }, { label: 'Cart' }];
+    const asked = await run(['ask', '--title', 'Which page first?', '--choices', JSON.stringify(choices), '--json'], { 'runpane:ask': { id: 'card-1', ref: 'Q-4' } });
+    assert.strictEqual(asked.code, 0, asked.stderr);
+    assert.deepStrictEqual(JSON.parse(asked.stdout), { ok: true, id: 'card-1', ref: 'Q-4' });
+    const [channel, request] = asked.requests[0];
+    assert.strictEqual(channel, 'runpane:ask');
+    assert.strictEqual(request.ui, 'options');
+    assert.deepStrictEqual(request.choices, choices);
+    const neither = await run(['ask', '--json']);
+    assert.strictEqual(neither.code, 1);
+    assert.match(neither.stdout + neither.stderr, /--agent to ask an agent, or --title to ask the person/u);
+    assert.strictEqual(neither.requests.length, 0);
+    assert.strictEqual((await runCliOnce('pip', ['next'], paneDir)).code, 2);
+  } finally {
+    fs.rmSync(paneDir, { recursive: true, force: true });
+  }
+}
+
 /** `runpane start` and `runpane send`: what they ask Pane, and that only success exits 0. */
 async function checkStartAndSend() {
   const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'runpane-start-send-'));
@@ -8617,6 +8655,7 @@ const checks = [
   checkAutopilotRemoved,
   checkWorkers,
   checkStartAndSend,
+  checkNextAndAsk,
   checkPanelsConversation,
   checkRunCommand,
   checkRunWaitExits,

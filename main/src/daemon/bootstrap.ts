@@ -112,6 +112,9 @@ import { sessionWorkspacePath } from '../services/sessionWorkspace';
 import { TodoService } from '../services/todos/todoService';
 import { TodoStore } from '../services/todos/todoStore';
 import { createTodoHost } from '../services/todos/todoHost';
+import { SessionEvents } from '../services/sessionEvents/sessionEvents';
+import { SessionEventRecorder } from '../services/sessionEvents/sessionEventRecorder';
+import { createSessionEventRecorderHost, createSessionEventsHost } from '../services/sessionEvents/sessionEventsHost';
 import { AgentMessageService } from '../services/agentMessages/agentMessageService';
 import { AgentMessageStore } from '../services/agentMessages/agentMessageStore';
 import { createAgentMessageHost } from '../services/agentMessages/agentMessageHost';
@@ -649,6 +652,10 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   services.agentMessageService = agentMessageService;
   daemonServices.agentMessageService = agentMessageService;
   let agentMessagesChangedTimer: ReturnType<typeof setTimeout> | undefined;
+  const sessionEvents = new SessionEvents(new AgentMessageStore(databaseService.getDb()), createSessionEventsHost(services, commandRegistry, orchestrationSessionManager), () => { agentMessageService.emit('changed'); });
+  services.sessionEvents = sessionEvents;
+  daemonServices.sessionEvents = sessionEvents;
+  agentMessageService.on('changed', () => sessionEvents.arrived());
   agentMessageService.on('changed', () => {
     if (agentMessagesChangedTimer) return;
     agentMessagesChangedTimer = setTimeout(() => {
@@ -659,10 +666,14 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
   let agentMessageTimer: ReturnType<typeof setInterval> | undefined;
   if (duties.housekeeping) {
     agentMessageService.start();
-    const flushMessages = () => { void agentMessageService.flush().catch(error => logger.warn('[Messages] reply delivery failed', error instanceof Error ? error : undefined)); };
+    const flushMessages = () => { void agentMessageService.flush().catch(error => logger.warn('[Messages] reply delivery failed', error instanceof Error ? error : undefined)); void sessionEvents.flush().catch(error => logger.warn('[Events] delivery failed', error instanceof Error ? error : undefined)); };
     agentMessageTimer = setInterval(flushMessages, 3_000);
     terminalPanelManager.on('agent-status', (change: { state: string }) => { if (change.state === 'idle') flushMessages(); });
   }
+  const wakerHost = createSessionWakerHost(services, commandRegistry, orchestrationSessionManager);
+  const eventRecorder = duties.housekeeping
+    ? new SessionEventRecorder(workspaceJournal, sessionEvents, createSessionEventRecorderHost(services, orchestrationSessionManager, wakerHost))
+    : undefined;
   // Auto-continue Sessions: starts an orchestrator's next turn when its workers or their PRs have news.
   const sessionWaker = duties.housekeeping && services.sessionInbox && services.workspaceWatchLeases
     ? new SessionWaker({
@@ -670,7 +681,7 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       cursors: workspaceCursorStore,
       leases: services.workspaceWatchLeases,
       inbox: services.sessionInbox,
-      host: createSessionWakerHost(services, commandRegistry, orchestrationSessionManager),
+      host: wakerHost,
     })
     : undefined;
   sessionWaker?.start();
@@ -1179,6 +1190,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       sessionTimers.stop();
       claudeCheckBacks.stop();
       clearInterval(agentMessageTimer);
+      // Before terminals stop: their exits during shutdown are no events.
+      eventRecorder?.dispose();
       machineHealth.stop();
       finishedPanes.stop();
       autoPauser.stop();

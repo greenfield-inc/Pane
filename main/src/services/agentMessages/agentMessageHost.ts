@@ -5,6 +5,7 @@ import type { AppServices } from '../../ipc/types';
 import { getChatTabManager } from '../chatTabs';
 import { panelManager } from '../panelManager';
 import { terminalPanelManager } from '../terminalPanelManager';
+import { sessionGetsEvents } from '../sessionEvents/sessionEventsHost';
 import type { AgentMessageHost, MessagePanelInfo } from './agentMessageService';
 
 const panelAgentSchema = boundary.object({ agentType: boundary.optional(boundary.string) });
@@ -66,6 +67,8 @@ export function createAgentMessageHost(services: AppServices, commandRegistry: P
     },
 
     typeIntoTab: (panelId, text) => typeIntoLocalTab(commandRegistry, panelId, text),
+
+    getsEvents: sessionId => sessionGetsEvents(services, sessionId),
 
     log(message: string, error?: Error | string): void {
       if (error) services.logger?.warn(message, error instanceof Error ? error : new Error(error));

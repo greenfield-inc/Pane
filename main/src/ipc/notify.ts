@@ -42,6 +42,7 @@ import type { MachineHealthCard } from '../../../shared/types/machineHealth';
 import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
 import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
+import type { SessionEvents } from '../services/sessionEvents/sessionEvents';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import { thisMachineName, type ApprovalStore } from '../services/approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
@@ -365,6 +366,7 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'wor
   };
   /** A worker's blocked report's question is an item. */
   sessionInbox?: { all(): RunpaneInboxItem[]; subscribe(listener: () => void): () => void; subscribeEnded(listener: (ended: SessionInboxEnded) => void): () => void; ack?(ids: readonly string[]): void };
+  sessionEvents?: SessionEvents;
   approvalStore?: ApprovalStore;
   approvalImport?: JsonStoreImportOutcome;
 };
@@ -607,11 +609,14 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
         manager.off?.('session-updated', listener);
       };
     },
-    typeIntoTab: async (panelId, text, paneId) => {
+    typeIntoTab: async (panelId, text, paneId, cardKey) => {
+      if (cardKey && services.sessionEvents?.recordCardLine(panelId, cardKey, text)) return 'delivered';
       // A Session member on another machine: that machine's Pane runs the same checks before it types.
       const member = !panelManager.getPanel(panelId) && paneId ? services.orchestrationSessionManager?.remoteMember?.(paneId) : undefined;
       return member && memberMachines ? typeIntoMemberTab(memberMachines, member.machine.id, panelId, text) : typeHere(panelId, text);
     },
+    takesEvents: (panelId) => services.sessionEvents?.takesTab(panelId) === true,
+    answerCollected: (versionKey) => { services.sessionEvents?.dropAnswer(versionKey); },
     idleSeconds: () => (hasHeadlessDaemonLaunchArg() ? Infinity : idleSeconds()),
     cardsOn: () => cardsOnStatus(services.configManager.getConfig(), readingMachines.has, machineList?.() ?? []),
     tabAlive: (panelId) => panelManager.getPanel(panelId) !== undefined,
@@ -646,8 +651,10 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     return cardPageWarnings({ links: request.links }, { known: stored, summaryPage: request.summaryPage, scopes }).catch(() => []);
   };
 
-  commandRegistry.register('runpane:notify', async (request: PaneCommandValue): Promise<NotifyResult> => {
+  // `runpane ask` passes `returnAtOnce`: the card is posted, and its answer comes as an event.
+  commandRegistry.register('runpane:notify', async (request: PaneCommandValue, returnAtOnce?: PaneCommandValue): Promise<NotifyResult> => {
     const parsed = parseNotifyRequest(request);
+    if (returnAtOnce === true) parsed.returnAfterMs = 0;
     const todoRef = decodeOptionalBoundary(request, boundary.object({ todo: boundary.optional(boundary.string) }))?.todo?.trim();
     if (todoRef) parsed.todoRef = todoRef;
     const teammate = teammatePaneCaller();

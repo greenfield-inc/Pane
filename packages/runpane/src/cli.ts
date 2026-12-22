@@ -16,6 +16,7 @@ import { runLinksCreate } from './links';
 import { runNotify } from './notify';
 import { runTodos } from './todos';
 import { runMessages } from './messages';
+import { asksPerson, runAskPerson, runNext } from './sessionEvents';
 import { runSend, runStart } from './workerCommands';
 import { EXIT_NOT_RUN, runCommandInTab } from './run';
 import { isTodoCommand, todosDisabledError, todosOn } from './todosFeature';
@@ -174,6 +175,8 @@ const THIS_MACHINE_ONLY = new Set<string>([
   'docs search', 'docs read', 'agents start', 'handoff', 'relay',
   // These pick their own machine with --machine (or --all).
   'ask', 'models',
+  // A Session's events are its orchestrator's, whose tab is here.
+  'next',
   // Workspace commands pick their own machine; `workspace state` is a daemon call and passes through.
   'workspace list', 'workspace enable', 'workspace disable', 'workspace read', 'workspace write', 'workspace exec',
   // These read or change this machine's own secret store; another machine runs its own.
@@ -408,7 +411,8 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'workspace write': async (parsed) => runWorkspaceWrite(parsed),
   'workspace exec': async (parsed) => runWorkspaceExec(parsed),
   'handoff': async (parsed) => runHandoff(parsed),
-  'ask': async (parsed) => runAsk(parsed),
+  'ask': async (parsed) => asksPerson(parsed) ? runAskPerson(parsed) : runAsk(parsed),
+  'next': async (parsed) => runNext(parsed),
   'models': async (parsed) => runModels(parsed),
   'relay': async (parsed) => runRelay(parsed.execCommand ?? []),
   'link': async (parsed) => runLink(parsed),
