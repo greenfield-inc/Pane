@@ -10,12 +10,15 @@ test('remote browser loads host HTML, assets and linked pages through the remote
   const paneDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-remote-browser-'));
   const app = await electron.launch({
     args: [path.resolve('tests/fixtures/remote-browser-main.cjs')],
-    env: { ...process.env, PANE_DIR: paneDir },
+    env: { ...process.env, PANE_DIR: paneDir, PANE_DISABLE_LAUNCH_INTRO: '1', PANE_TEST_NO_ACTIVATE: '1' },
   });
   try {
     const page = await app.firstWindow();
     page.on('pageerror', error => console.error(error.stack));
     const fixture = path.resolve('tests/fixtures/remote-browser-renderer.tsx').replaceAll('\\', '/');
+    // A static script tag, so the load event page.goto waits for comes after Vite has compiled the
+    // fixture. A dynamic import() let goto return first, and on a cold Vite server the compile then
+    // ran against the 5 s assertion timeout of the first wait on the fixture below.
     await page.route('**/remote-preview-test', route => route.fulfill({
       contentType: 'text/html',
       body: `<html><body style="margin:0"><div id="root" style="height:100vh"></div><script type="module">
@@ -24,8 +27,7 @@ test('remote browser loads host HTML, assets and linked pages through the remote
         window.$RefreshReg$ = () => {};
         window.$RefreshSig$ = () => type => type;
         window.__vite_plugin_react_preamble_installed__ = true;
-        await import('/@fs/${fixture}');
-      </script></body></html>`,
+      </script><script type="module" src="/@fs/${fixture}"></script></body></html>`,
     }));
     await page.goto(`${baseURL}/remote-preview-test`);
     const externalUrl: string = await page.evaluate(() => window.electronAPI.invoke('preview-test:host-url'));
@@ -38,9 +40,18 @@ test('remote browser loads host HTML, assets and linked pages through the remote
     expect((await page.evaluate(() => window.electronAPI.invoke('preview-test:requests'))).persisted).toEqual([]);
     await page.evaluate(() => window.electronAPI.invoke('preview-test:release-preparation'));
     await expect(page.locator('webview')).toBeVisible();
-    const guest = async <T>(script: string): Promise<T> => page.locator('webview').evaluate(
-      // SAFETY: This locator selects Electron's webview tag in the Electron client fixture.
-      (element, code) => (element as Electron.WebviewTag).executeJavaScript(code, true), script,
+    // A webview the host just replaced is in the DOM before its dom-ready event, and
+    // executeJavaScript throws until then. Report that as a value so polls keep waiting.
+    const guest = async <T>(script: string): Promise<T | 'webview not ready'> => page.locator('webview').evaluate(
+      async (element, code) => {
+        try {
+          // SAFETY: This locator selects Electron's webview tag in the Electron client fixture.
+          return await (element as Electron.WebviewTag).executeJavaScript(code, true);
+        } catch (error) {
+          if (String(error).includes('dom-ready event emitted')) return 'webview not ready';
+          throw error;
+        }
+      }, script,
     );
     await expect.poll(() => guest('location.href')).toBe(externalUrl);
     await page.locator('input').fill(initialEntryUrl);
@@ -62,8 +73,9 @@ test('remote browser loads host HTML, assets and linked pages through the remote
     await page.waitForTimeout(2200);
     await page.getByTitle('Back', { exact: true }).click();
     await expect.poll(() => guest('document.body.innerText')).toContain('Rendered from the host');
+    // The address bar follows the tab's did-navigate handler, which can run after the guest shows the page.
+    await expect(page.locator('input')).toHaveValue(/\/index\.html$/);
     const entryUrl = await page.locator('input').inputValue();
-    expect(entryUrl).toMatch(/\/index\.html$/);
     await guest('document.querySelector("a").click()');
     await expect.poll(() => guest('document.body.innerText')).toContain('Sibling navigation works');
     await page.locator('input').fill(entryUrl);
@@ -83,7 +95,20 @@ test('remote browser loads host HTML, assets and linked pages through the remote
       sessionId: 'test-pane', type: 'browser', initialState: { currentUrl: url },
     }]), attackerUrl)).rejects.toThrow('on the host');
     await guest('location.href = new URL("../private.txt", location.href).href');
-    await expect.poll(() => guest('document.body.innerText')).toContain('Unable to read this file from the host');
+    await expect.poll(() => guest('document.body.innerText')).toContain("outside this page's folder");
+    // A refused stylesheet never shows in the page, so the tab names it under the address bar.
+    await guest(`location.href = new URL("parent-asset.html", ${JSON.stringify(entryUrl)}).href`);
+    await expect.poll(() => guest('document.body.innerText')).toContain('Page with a parent asset');
+    const refusedNotice = page.getByRole('button', { name: "1 file wasn't loaded (outside this page's folder)" });
+    await expect(refusedNotice).toBeVisible();
+    await expect(page.getByText(/private\.txt because it is outside this page's folder/)).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('refused-file-collapsed.png') });
+    await refusedNotice.click();
+    await expect(page.getByText(/private\.txt because it is outside this page's folder/)).toBeVisible();
+    await expect(page.getByText(/^Next: Move the file/)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('refused-file-expanded.png') });
+    await page.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(refusedNotice).toHaveCount(0);
     await page.evaluate(() => window.electronAPI.invoke('preview-test:disconnect'));
     await page.getByTitle('Refresh', { exact: true }).click();
     await expect.poll(() => guest('document.body.innerText')).toContain('The connected host has changed');
@@ -120,7 +145,7 @@ test('remote browser loads host HTML, assets and linked pages through the remote
     await expect.poll(() => guest('location.href')).toBe(externalUrl);
     await page.evaluate(() => window.electronAPI.invoke('preview-test:host-http'));
     await expect.poll(() => guest('location.href')).toBe(externalUrl);
-    await expect.poll(() => guest('document.cookie')).toContain('project-session=available');
+    await expect.poll(() => guest('document.cookie')).toContain('shared-session=available');
     const nextHttpUrl = `${externalUrl}?next=1`;
     await page.locator('input').fill(nextHttpUrl);
     await page.locator('input').press('Enter');

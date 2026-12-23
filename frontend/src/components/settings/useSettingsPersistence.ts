@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { UpdateConfigRequest } from '../../types/config';
+import { API } from '../../utils/api';
+import type { UpdateConfigRequest } from '../../../../shared/types/config';
 import {
   DEFAULT_SETTINGS_PREFERENCES,
   SETTINGS_PREFERENCE_KEYS,
@@ -10,12 +11,14 @@ import {
   type SettingsSettingId,
 } from '../../types/settings';
 import { useConfigStore } from '../../stores/configStore';
+import { useAttentionInboxStore } from '../../stores/attentionInboxStore';
 
 type PreferenceName = keyof SettingsPreferenceValues;
 
 const PREFERENCE_KEY_BY_NAME = {
   autoRenameSessionsToPr: SETTINGS_PREFERENCE_KEYS.autoRenameSessionsToPr,
   sidebarPaneRowLayout: SETTINGS_PREFERENCE_KEYS.sidebarPaneRowLayout,
+  sidebarAttentionInbox: SETTINGS_PREFERENCE_KEYS.sidebarAttentionInbox,
   atTerminalPasteMode: SETTINGS_PREFERENCE_KEYS.atTerminalPasteMode,
   atTerminalLineCount: SETTINGS_PREFERENCE_KEYS.atTerminalLineCount,
 } satisfies Record<PreferenceName, string>;
@@ -23,6 +26,7 @@ const PREFERENCE_KEY_BY_NAME = {
 const PREFERENCE_SETTING_ID = {
   autoRenameSessionsToPr: 'auto-rename-pr',
   sidebarPaneRowLayout: 'sidebar-pane-rows',
+  sidebarAttentionInbox: 'attention-inbox',
   atTerminalPasteMode: 'terminal-reference-paste-mode',
   atTerminalLineCount: 'terminal-reference-line-count',
 } satisfies Record<PreferenceName, SettingsSettingId>;
@@ -50,14 +54,7 @@ export function useSettingsPersistence(isOpen: boolean) {
   const loadPreferences = useCallback(async () => {
     setPreferencesLoading(true);
     try {
-      // SAFETY: The named IPC/API channel contract establishes this response payload type.
-      const response = await window.electron?.invoke('preferences:get-all') as {
-        success?: boolean;
-        data?: Record<string, string>;
-        error?: string;
-      } | undefined;
-      if (!response?.success) throw new Error(response?.error || 'Failed to load preferences');
-      setPreferences(parseSettingsPreferences(response.data ?? {}));
+      setPreferences(parseSettingsPreferences(await API.preferences.getAll()));
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to load preferences';
       for (const settingId of Object.values(PREFERENCE_SETTING_ID)) {
@@ -123,16 +120,13 @@ export function useSettingsPersistence(isOpen: boolean) {
     const settingId = PREFERENCE_SETTING_ID[name];
     setSaveState(settingId, { state: 'saving' });
     try {
-      // SAFETY: The named IPC/API channel contract establishes this response payload type.
-      const response = await window.electron?.invoke(
-        'preferences:set',
-        PREFERENCE_KEY_BY_NAME[name],
-        serializeSettingPreference(name, value),
-      ) as { success?: boolean; error?: string } | undefined;
-      if (!response?.success) throw new Error(response?.error || 'Failed to save preference');
+      await API.preferences.set(PREFERENCE_KEY_BY_NAME[name], serializeSettingPreference(name, value));
       setPreferences((current) => ({ ...current, [name]: value }));
       if (name === 'sidebarPaneRowLayout') {
         window.dispatchEvent(new CustomEvent('sidebar-pane-row-layout-changed', { detail: { layout: value } }));
+      }
+      if (name === 'sidebarAttentionInbox') {
+        useAttentionInboxStore.getState().setEnabled(value === true);
       }
       setSaveState(settingId, { state: 'saved' });
       return true;

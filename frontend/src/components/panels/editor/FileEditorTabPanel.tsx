@@ -1,22 +1,33 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { FileEditorView } from './FileEditorView';
 import { DiffTabView } from '../diff/DiffTabView';
 import { EditorPanelState, ToolPanel } from '../../../../../shared/types/panels';
 import { panelApi } from '../../../services/panelApi';
-import { debounce } from '../../../utils/debounce';
+import { createEditorStateWriter } from './editorStateWriter';
+import { useRemoteRuntimeState } from '../../../hooks/useRemoteRuntimeState';
 import { usePanelStore } from '../../../stores/panelStore';
 import { editorTitleFor, pinEditorPanel } from '../../../services/openFileInEditor';
+import { FindBar } from '../../find/FindBar';
+import { useSurfaceFind } from '../../find/surfaceFind';
 
 interface FileEditorTabPanelProps {
   panel: ToolPanel;
   isActive: boolean;
 }
 
+/** Tabs whose editor is open now, by panel: each says for itself whether it has unsaved text. */
+const editorsOnScreen = new Set<string>();
+
 /** A center `editor` tab: one file, persisted cursor/scroll, pins itself on edit. */
 const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive }) => {
   // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
   const editorState = panel.state?.customState as EditorPanelState | undefined;
   const filePath = editorState?.filePath ?? '';
+  const { connectionState: remote } = useRemoteRuntimeState();
+  // Previews (markdown, notebook, tables, the single-file diff) use Pane's
+  // find; Monaco keeps its own, and media tabs say there is nothing to search.
+  const findRootRef = useRef<HTMLDivElement>(null);
+  useSurfaceFind(panel.id, findRootRef);
 
   useEffect(() => {
     if (isActive && !panel.state?.hasBeenViewed) {
@@ -24,7 +35,7 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
     }
   }, [isActive, panel.id, panel.state]);
 
-  const [debouncedUpdate] = useState(() => debounce((panelId: string, sessionId: string, newState: Partial<EditorPanelState>) => {
+  const [stateWriter] = useState(() => createEditorStateWriter((panelId: string, sessionId: string, newState: Partial<EditorPanelState>) => {
     const current = usePanelStore.getState().getSessionPanels(sessionId).find((p) => p.id === panelId);
     if (!current) return;
     // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
@@ -41,25 +52,25 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
     });
   }, 500));
 
-  useEffect(() => () => { debouncedUpdate.flush?.(); }, [debouncedUpdate]);
+  useEffect(() => () => { stateWriter.flush(); }, [stateWriter]);
   useEffect(() => {
-    const flush = () => debouncedUpdate.flush?.();
+    const flush = () => stateWriter.flush();
     window.addEventListener('session-switched', flush);
     return () => window.removeEventListener('session-switched', flush);
-  }, [debouncedUpdate]);
+  }, [stateWriter]);
   useEffect(() => {
-    if (!isActive) debouncedUpdate.flush?.();
-  }, [debouncedUpdate, isActive]);
+    if (!isActive) stateWriter.flush();
+  }, [stateWriter, isActive]);
   // A preview tab re-targeted to another file: whatever the previous file had
   // queued (cursor, scroll, dirty flag, its own path) must not land on the
   // new target's state.
   useEffect(() => {
-    debouncedUpdate.cancel?.();
-  }, [debouncedUpdate, filePath]);
+    stateWriter.cancel();
+  }, [stateWriter, filePath]);
 
   const handleStateChange = useCallback((newState: Partial<EditorPanelState>) => {
-    debouncedUpdate(panel.id, panel.sessionId, newState);
-  }, [debouncedUpdate, panel.id, panel.sessionId]);
+    stateWriter.update(panel.id, panel.sessionId, newState);
+  }, [stateWriter, panel.id, panel.sessionId]);
 
   const handleFileChange = useCallback((changedPath: string | undefined, isDirty: boolean) => {
     if (!changedPath) return;
@@ -67,6 +78,22 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
     if (title !== panel.title) panelApi.updatePanel(panel.id, { title });
     handleStateChange({ isDirty });
   }, [panel.id, panel.title, handleStateChange]);
+
+  // The save that leaving the tab starts ends after the editor is gone, so the tab hears of it here.
+  const handleClosed = useCallback((closedPath: string, isDirty: boolean) => {
+    const current = usePanelStore.getState().getSessionPanels(panel.sessionId).find((p) => p.id === panel.id);
+    // SAFETY: The panel type discriminator determines the corresponding custom-state shape.
+    const shown = current?.state?.customState as EditorPanelState | undefined;
+    if (!current || shown?.filePath !== closedPath || editorsOnScreen.has(panel.id)) return;
+    const title = editorTitleFor(closedPath, isDirty);
+    if (title !== current.title) void panelApi.updatePanel(panel.id, { title });
+    stateWriter.update(panel.id, panel.sessionId, { isDirty });
+  }, [panel.id, panel.sessionId, stateWriter]);
+  useEffect(() => {
+    if (!isActive) return;
+    editorsOnScreen.add(panel.id);
+    return () => { editorsOnScreen.delete(panel.id); };
+  }, [isActive, panel.id]);
 
   const handleUserEdit = useCallback(() => {
     const current = usePanelStore.getState().getSessionPanels(panel.sessionId).find((p) => p.id === panel.id);
@@ -86,21 +113,25 @@ const FileEditorTabPanel: React.FC<FileEditorTabPanelProps> = ({ panel, isActive
 
   if (editorState?.diff) {
     return (
-      <div className="h-full w-full">
+      <div ref={findRootRef} tabIndex={-1} className="relative h-full w-full outline-none">
         <DiffTabView sessionId={panel.sessionId} filePath={filePath} diffRef={editorState.diff} />
+        <FindBar panelId={panel.id} className="top-12" />
       </div>
     );
   }
 
   return (
-    <div className="h-full w-full">
+    <div ref={findRootRef} tabIndex={-1} className="relative h-full w-full outline-none">
+      <FindBar panelId={panel.id} className="top-[5.25rem]" />
       <FileEditorView
         sessionId={panel.sessionId}
         filePath={filePath}
         initialState={editorState}
         onFileChange={handleFileChange}
         onStateChange={handleStateChange}
+        onClosed={handleClosed}
         onUserEdit={handleUserEdit}
+        machine={remote.mode === 'remote' ? { name: remote.activeProfileLabel ?? 'The linked computer', offline: remote.status !== 'connected' } : null}
       />
     </div>
   );

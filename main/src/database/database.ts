@@ -1,7 +1,8 @@
 import Database from "better-sqlite3-multiple-ciphers";
+import type { NewPanePlacement } from '../../../shared/utils/paneOrder';
 import { readFileSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "crypto";
 import { createRequire } from "node:module";
 import type {
   Project,
@@ -23,21 +24,27 @@ import type {
   ToolPanelState,
   ToolPanelMetadata,
 } from "../../../shared/types/panels";
-import type { GitStatus } from "../types/session";
+import type { GitStatus } from "../../../shared/types/session";
 import {
   boundary,
   decodeBoundary,
   decodeOptionalBoundary,
   type JsonObject,
 } from "../../../shared/validation/boundaryDecoder";
+import type { ProjectEnvVar } from "../../../shared/types/projectEnvVars";
 import { JOURNEYS, type Journey, type JourneyTimingSummary } from "../../../shared/types/journeyTimings";
 import { PanelBufferStore, splitPanelBufferState, type PanelBuffers } from "./panelBuffers";
 import { ensureUsageRollup } from "../services/usage/usageRollup";
+import { ensureArchiveCleanup, readArchiveCleanupJobs, readArchiveCleanupJob, writeArchiveCleanupJob, deleteCompletedArchiveCleanupJobs, type ArchiveCleanupJob } from './archiveCleanup';
 import {
   migratePanelBuffers,
   unwrapStringWrappedPanelState,
   type PanelBufferMigrationResult,
 } from "./panelBufferMigration";
+import { ensureApprovalsSchema } from "./approvalsSchema";
+import { ensureTodosSchema } from "./todosSchema";
+import { ensureFileVersionsSchema } from "./fileVersions";
+import { ensureAgentMessagesSchema } from "./agentMessagesSchema";
 
 /**
  * Hard ceiling on one serialized `tool_panels.state` row. Terminal bytes live
@@ -225,6 +232,13 @@ export interface PanelBufferMigrationOutcome {
   error: Error | null;
 }
 
+
+/** The ui_state key holding where this host puts new Panes (`top` or `bottom`). */
+const NEW_PANE_PLACEMENT_KEY = 'panes.newPanePlacement';
+
+/** An archived Pane's rows, set aside under other ids while a move back replaces it. */
+export interface SetAsideSession { id: string; asideId: string; panelIds: Record<string, string>; hidden: number }
+
 export class DatabaseService {
   private db: Database.Database;
   private readonly dbPath: string;
@@ -335,6 +349,11 @@ export class DatabaseService {
   }
 
   private runMigrations(): void {
+    ensureApprovalsSchema(this.db);
+    ensureTodosSchema(this.db);
+    ensureFileVersionsSchema(this.db);
+    ensureAgentMessagesSchema(this.db);
+
     // Check if archived column exists
     interface SqliteTableInfo {
       cid: number;
@@ -844,6 +863,27 @@ export class DatabaseService {
         }
       }
     }
+
+    // Per-project environment variables. A keychain row stores only the item's
+    // service and account, and a secret row only the Pane secret's address; no
+    // secret value ever reaches this database.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS project_env_vars (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        key TEXT NOT NULL,
+        source TEXT NOT NULL CHECK(source IN ('plain', 'keychain', 'secret')),
+        value TEXT,
+        keychain_service TEXT,
+        keychain_account TEXT,
+        secret_project TEXT,
+        secret_name TEXT,
+        order_index INTEGER NOT NULL DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(project_id, key),
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      )
+    `);
 
     // Check if display_order columns exist
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
@@ -2174,7 +2214,7 @@ export class DatabaseService {
 
           if (!hasDiffPanel) {
             // Create diff panel for this session
-            const panelId = uuidv4();
+            const panelId = randomUUID();
             const now = new Date().toISOString();
 
             this.db
@@ -2553,6 +2593,7 @@ export class DatabaseService {
     }
 
     ensureUsageRollup(this.db);
+    ensureArchiveCleanup(this.db);
 
     // Keep this ownership migration after legacy table-rebuild migrations above,
     // since those intentionally reconstruct sessions from an older column set.
@@ -2759,8 +2800,49 @@ export class DatabaseService {
   }
 
   deleteProject(id: number): boolean {
+    // Foreign keys are not enforced on this connection, so cascade by hand.
+    this.db.prepare("DELETE FROM project_env_vars WHERE project_id = ?").run(id);
     const result = this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
     return result.changes > 0;
+  }
+
+  // Project environment variables
+  getProjectEnvVars(projectId: number): ProjectEnvVar[] {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const rows = this.db
+      .prepare(
+        "SELECT key, source, value, keychain_service, keychain_account, secret_project, secret_name FROM project_env_vars WHERE project_id = ? ORDER BY order_index ASC, id ASC",
+      )
+      .all(projectId) as Array<{
+      key: string;
+      source: 'plain' | 'keychain' | 'secret';
+      value: string | null;
+      keychain_service: string | null;
+      keychain_account: string | null;
+      secret_project: string | null;
+      secret_name: string | null;
+    }>;
+    return rows.map((row): ProjectEnvVar => {
+      if (row.source === 'plain') return { key: row.key, source: 'plain', value: row.value ?? '' };
+      if (row.source === 'secret') return { key: row.key, source: 'secret', project: row.secret_project ?? '', name: row.secret_name ?? '' };
+      return { key: row.key, source: 'keychain', service: row.keychain_service ?? '', account: row.keychain_account ?? '' };
+    });
+  }
+
+  /** Replace a project's variables with `variables`, in that order. */
+  replaceProjectEnvVars(projectId: number, variables: readonly ProjectEnvVar[]): void {
+    const insert = this.db.prepare(`
+      INSERT INTO project_env_vars (project_id, key, source, value, keychain_service, keychain_account, secret_project, secret_name, order_index)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM project_env_vars WHERE project_id = ?").run(projectId);
+      variables.forEach((variable, index) => {
+        if (variable.source === 'plain') insert.run(projectId, variable.key, 'plain', variable.value, null, null, null, null, index);
+        else if (variable.source === 'keychain') insert.run(projectId, variable.key, 'keychain', null, variable.service, variable.account, null, null, index);
+        else insert.run(projectId, variable.key, 'secret', null, null, null, variable.project, variable.name, index);
+      });
+    })();
   }
 
   // Folder operations
@@ -3152,7 +3234,11 @@ export class DatabaseService {
         maxSessionOrder?.max_order ?? -1,
         maxFolderOrder?.max_order ?? -1,
       );
-      const displayOrder = maxOrder + 1;
+      // The sidebar lists the highest display_order first: a new Pane takes the top, or the
+      // bottom once Sort was set to Oldest first on this host.
+      const displayOrder = this.getUIState(NEW_PANE_PLACEMENT_KEY) === 'bottom'
+        ? this.minPaneDisplayOrder(data.project_id ?? null) - 1
+        : maxOrder + 1;
 
       this.db
         .prepare(
@@ -3329,6 +3415,18 @@ export class DatabaseService {
       .all() as Session[];
   }
 
+  /** The newest archived worktree Pane ids outside the given projects, at most `limit`. */
+  getArchivedSessionIds(limit: number, excludeProjectIds: number[] = []): string[] {
+    const excluded = excludeProjectIds.length > 0 ? ` AND project_id NOT IN (${excludeProjectIds.map(() => '?').join(', ')})` : '';
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM sessions WHERE archived = 1 AND (is_main_repo = 0 OR is_main_repo IS NULL) AND (is_hidden = 0 OR is_hidden IS NULL)${excluded} ORDER BY updated_at DESC LIMIT ?`,
+      )
+      .all(...excludeProjectIds, limit) as Array<{ id: string }>;
+    return rows.map(row => row.id);
+  }
+
   getMainRepoSession(projectId: number): Session | undefined {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     return this.db
@@ -3466,13 +3564,13 @@ export class DatabaseService {
   }
 
   setSessionFavorite(id: string, pinned: boolean): Session | undefined {
+    // Pinning is metadata, not session activity: preserve updated_at and existing pin order.
     this.db.prepare(`
       UPDATE sessions SET
         is_favorite = @pinned,
         favorite_pinned_at = CASE WHEN @pinned
           THEN COALESCE(favorite_pinned_at, CURRENT_TIMESTAMP)
-          ELSE NULL END,
-        updated_at = CURRENT_TIMESTAMP
+          ELSE NULL END
       WHERE id = @id
     `).run({ id, pinned: pinned ? 1 : 0 });
 
@@ -3493,16 +3591,38 @@ export class DatabaseService {
     return this.getSession(id);
   }
 
-  archiveSession(id: string): boolean {
-    const result = this.db
-      .prepare(
-        "UPDATE sessions SET archived = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-      )
-      .run(id);
-    return result.changes > 0;
+  getArchiveCleanupJobs(): ArchiveCleanupJob[] {
+    return readArchiveCleanupJobs(this.db);
+  }
+
+  saveArchiveCleanupJob(job: ArchiveCleanupJob): void {
+    writeArchiveCleanupJob(this.db, job);
+  }
+
+  deleteCompletedArchiveCleanupJobs(sessionId?: string): void {
+    deleteCompletedArchiveCleanupJobs(this.db, sessionId);
+  }
+
+  archiveSession(id: string, cleanup?: ArchiveCleanupJob): boolean {
+    return this.db.transaction(() => {
+      if (cleanup && cleanup.sessionId !== id) throw new Error('Archive cleanup session mismatch');
+      const previous = cleanup ? readArchiveCleanupJob(this.db, id) : undefined;
+      if (previous && previous.status !== 'completed') {
+        throw new Error('Archive cleanup is already pending');
+      }
+      const result = this.db
+        .prepare("UPDATE sessions SET archived = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .run(id);
+      if (result.changes > 0 && cleanup) writeArchiveCleanupJob(this.db, cleanup);
+      return result.changes > 0;
+    })();
   }
 
   restoreSession(id: string): boolean {
+    const cleanup = readArchiveCleanupJob(this.db, id);
+    if (cleanup && cleanup.status !== 'completed') {
+      throw new Error('Finish archive cleanup before restoring this pane');
+    }
     const result = this.db
       .prepare(
         "UPDATE sessions SET archived = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
@@ -3538,6 +3658,7 @@ export class DatabaseService {
     this.db.prepare("DELETE FROM conversation_messages WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_outputs WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM session_git_status_cache WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM file_versions WHERE session_id = ?").run(sessionId);
     this.db.prepare("DELETE FROM tool_panels WHERE session_id = ?").run(sessionId);
   }
 
@@ -3556,6 +3677,53 @@ export class DatabaseService {
         .run(id);
       return result.changes > 0;
     });
+  }
+
+  /**
+   * Moving a Session back (sessionMove/importer.ts): an archived Pane gives way to an arriving Pane
+   * with the same id. Nothing it owns is deleted yet: its row, tabs and every row keyed by its
+   * `session_id` or tab `panel_id` (history, outputs, terminal buffers) move under `aside` ids,
+   * hidden. `restoreSetAsideSession` puts them back unchanged; once the move commits,
+   * `deleteArchivedSessionPermanently(aside.id)` removes them.
+   */
+  setArchivedSessionAside(id: string, asideId: string): SetAsideSession | null {
+    return this.transaction(() => {
+      // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+      const row = this.db.prepare("SELECT is_hidden FROM sessions WHERE id = ? AND archived = 1").get(id) as { is_hidden: number | null } | undefined;
+      if (!row) return null;
+      // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+      const panels = this.db.prepare("SELECT id FROM tool_panels WHERE session_id = ?").all(id) as Array<{ id: string }>;
+      const panelIds = Object.fromEntries(panels.map(panel => [panel.id, `${panel.id}.${asideId}`]));
+      this.rekeySession(id, asideId, panelIds, 1);
+      return { id, asideId, panelIds, hidden: row.is_hidden ?? 0 };
+    });
+  }
+
+  /** Undoes `setArchivedSessionAside`, once the arriving Pane with the same id is gone. */
+  restoreSetAsideSession(aside: SetAsideSession): void {
+    this.transaction(() => {
+      this.rekeySession(aside.asideId, aside.id, Object.fromEntries(Object.entries(aside.panelIds).map(([original, moved]) => [moved, original])), aside.hidden);
+    });
+  }
+
+  private rekeySession(from: string, to: string, panelIds: Record<string, string>, hidden: number): void {
+    this.db.pragma("defer_foreign_keys = ON");
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%'").all() as Array<{ name: string }>;
+    for (const { name } of tables) {
+      // SAFETY: PRAGMA table_info returns one row per column with its name.
+      const columns = new Set((this.db.prepare(`PRAGMA table_info("${name}")`).all() as Array<{ name: string }>).map(column => column.name));
+      if (columns.has("session_id")) this.db.prepare(`UPDATE "${name}" SET session_id = ? WHERE session_id = ?`).run(to, from);
+      if (columns.has("panel_id")) {
+        const update = this.db.prepare(`UPDATE "${name}" SET panel_id = ? WHERE panel_id = ?`);
+        for (const [panelFrom, panelTo] of Object.entries(panelIds)) update.run(panelTo, panelFrom);
+      }
+    }
+    const panel = this.db.prepare("UPDATE tool_panels SET id = ? WHERE id = ?");
+    for (const [panelFrom, panelTo] of Object.entries(panelIds)) panel.run(panelTo, panelFrom);
+    this.db.prepare("UPDATE sessions SET id = ?, is_hidden = ? WHERE id = ?").run(to, hidden, from);
+    const active = this.db.prepare("UPDATE sessions SET active_panel_id = ? WHERE id = ? AND active_panel_id = ?");
+    for (const [panelFrom, panelTo] of Object.entries(panelIds)) active.run(panelTo, to, panelFrom);
   }
 
   deleteArchivedSessionsPermanently(): number {
@@ -4295,6 +4463,45 @@ export class DatabaseService {
     updateMany(projectOrders);
   }
 
+  /** The lowest display_order among a project's listed Panes, or 0 when it has none. */
+  private minPaneDisplayOrder(projectId: number | null): number {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const row = this.db
+      .prepare(
+        `
+        SELECT MIN(display_order) as min_order
+        FROM sessions
+        WHERE project_id = ?
+          AND (archived = 0 OR archived IS NULL)
+          AND (is_main_repo = 0 OR is_main_repo IS NULL)
+      `,
+      )
+      .get(projectId) as { min_order: number | null };
+    return row?.min_order ?? 0;
+  }
+
+  /** Where this host puts new Panes, as Sort last set it; null until Sort is picked. */
+  getNewPanePlacement(): NewPanePlacement | null {
+    const value = this.getUIState(NEW_PANE_PLACEMENT_KEY);
+    return value === 'top' || value === 'bottom' ? value : null;
+  }
+
+  setNewPanePlacement(placement: NewPanePlacement): void {
+    this.setUIState(NEW_PANE_PLACEMENT_KEY, placement);
+  }
+
+  /**
+   * Writes each Pane's display_order and nothing else (timestamps and activity stay as they
+   * were), and, when given, where new Panes land. All of it saves, or none of it does.
+   */
+  setPaneDisplayOrders(orders: ReadonlyArray<{ id: string; displayOrder: number }>, placement?: NewPanePlacement): void {
+    const stmt = this.db.prepare('UPDATE sessions SET display_order = ? WHERE id = ?');
+    this.transaction(() => {
+      for (const { id, displayOrder } of orders) stmt.run(displayOrder, id);
+      if (placement) this.setNewPanePlacement(placement);
+    });
+  }
+
   reorderSessions(
     sessionOrders: Array<{ id: string; displayOrder: number }>,
   ): void {
@@ -4854,6 +5061,33 @@ export class DatabaseService {
 
   // Panel rows never carry terminal bytes (see panel_buffers), so one query
   // serves both startup summaries and full restoration reads.
+  /**
+   * Each terminal tab's pause mark (its JSON, or null when running), read with one indexed query
+   * instead of parsing every tab's state. One Pane when `sessionId` is given, else every Pane.
+   */
+  getTerminalPauseMarks(sessionId?: string): Array<{ session_id: string; paused: string | null }> {
+    // json_valid keeps one tab with unreadable state from failing every Pane read.
+    const columns = "SELECT session_id, CASE WHEN json_valid(state) THEN json_extract(state, '$.customState.paused') END AS paused";
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    return (sessionId === undefined
+      ? this.db.prepare(`${columns} FROM tool_panels WHERE type = 'terminal'`).all()
+      // `+type` keeps the planner off the type index, which would read every terminal tab ever created.
+      : this.db.prepare(`${columns} FROM tool_panels WHERE session_id = ? AND +type = 'terminal'`).all(sessionId)) as Array<{ session_id: string; paused: string | null }>;
+  }
+
+  /** A Pane's tabs as ids and types only, for hot reads that need nothing else (the Session row's activity). */
+  getPanelTypesForSession(sessionId: string): Array<{ id: string; type: string }> {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    return this.db.prepare("SELECT id, type FROM tool_panels WHERE session_id = ?").all(sessionId) as Array<{ id: string; type: string }>;
+  }
+
+  /** Whether a Pane is archived, or undefined when there is no such Pane. */
+  isSessionArchived(id: string): boolean | undefined {
+    // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
+    const row = this.db.prepare("SELECT archived FROM sessions WHERE id = ?").get(id) as { archived: number | null } | undefined;
+    return row === undefined ? undefined : Boolean(row.archived);
+  }
+
   getPanelsForSession(sessionId: string): ToolPanel[] {
     // SAFETY: This fixed SQLite query projection matches the declared row type at this database boundary.
     const rows = this.db

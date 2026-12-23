@@ -45,9 +45,12 @@ export class VersionChecker {
       const currentVersion = app.getVersion();
 
       // Fetch latest release from GitHub API
-      const response = await fetch('https://api.github.com/repos/greenfield-inc/Pane/releases/latest');
-      
+      const response = await fetch('https://api.github.com/repos/greenfield-inc/Pane/releases/latest', {
+        signal: AbortSignal.timeout(15_000),
+      });
+
       if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
         throw new Error(`GitHub API returned ${response.status}: ${response.statusText}`);
       }
 
@@ -83,7 +86,7 @@ export class VersionChecker {
         hasUpdate,
         releaseUrl: release.html_url,
         downloadUrl: this.findMacDmgDownloadUrl(release),
-        releaseNotes: release.body ?? undefined,
+        releaseNotes: release.body ? inAppReleaseNotes(release.body) : undefined,
         publishedAt: release.published_at
       };
     } catch (error) {
@@ -204,4 +207,10 @@ export class VersionChecker {
       return false;
     }
   }
+}
+
+// The release script appends a Download section after this marker for the GitHub page;
+// the app is already installed, so it shows the notes above the marker without HTML comments.
+function inAppReleaseNotes(body: string): string {
+  return body.split('<!-- pane-download-links -->')[0].replace(/<!--[\s\S]*?-->/g, '').trim();
 }

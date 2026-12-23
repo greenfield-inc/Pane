@@ -1,13 +1,22 @@
-import { sortTabBarPanels } from '../utils/sort-tab-bar-panels';
+import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { API } from '../utils/api';
 import { useSessionStore } from '../stores/sessionStore';
 import type { Session } from '../types/session';
 import { PanelTabBar } from './panels/PanelTabBar';
+import { TabStripSkeleton } from './panels/TabStripSkeleton';
+import { TerminalSkeleton } from './panels/TerminalSkeleton';
+import { useSkeletonHold } from './ui/Skeleton';
 import { PanelContainer } from './panels/PanelContainer';
 import { usePanelStore } from '../stores/panelStore';
 import { panelApi } from '../services/panelApi';
-import type { ToolPanel, ToolPanelType, TerminalPanelState } from '../../../shared/types/panels';
+import { requestBrowserNavigation } from './panels/browser/browserNavigation';
+import { useConfigStore } from '../stores/configStore';
+import { readPaneLayout, rememberPaneLayout } from '../utils/paneLayoutMemory';
+import { createSingleGroupLayout } from '../utils/panelLayout';
+import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
+import type { PanelActivationRequest, ToolPanel, ToolPanelType, TerminalPanelState } from '../../../shared/types/panels';
 import type { PanelCreateOptions } from '../types/panelComponents';
 import { SessionProvider } from '../contexts/SessionContext';
 import { DetailPanel } from './DetailPanel';
@@ -21,14 +30,15 @@ import { useMainRepoGitActions } from '../hooks/useMainRepoGitActions';
 import { useProjectViewActionsStore } from '../stores/projectViewActionsStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import { PANEL_CAPABILITIES } from '../../../shared/types/panels';
-import { shouldActivateReopenedPanel } from '../utils/panelLayout';
 import type { ProjectEnvironment } from '../../../shared/types/panels';
+import type { ConfiguredIde } from '../../../shared/utils/ideCommands';
+import { LoadingStatus } from './ui/Skeleton';
 
 interface ProjectViewProps {
   projectId: number;
   projectName: string;
   projectEnvironment: ProjectEnvironment | undefined;
-  configuredIDECommand?: string | null;
+  configuredIDE?: ConfiguredIde;
   onConfigureIDE: () => void;
 }
 
@@ -36,7 +46,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   projectId, 
   projectName,
   projectEnvironment,
-  configuredIDECommand,
+  configuredIDE,
   onConfigureIDE,
 }) => {
   const [mainRepoSessionId, setMainRepoSessionId] = useState<string | null>(null);
@@ -48,7 +58,10 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   }>({ projectId, worktreePath: null, branch: null });
   const [sessionLoadingState, setSessionLoadingState] = useState({ projectId, isLoading: true });
   const sessionRequestGeneration = useRef(0);
-  const isLoadingSession = sessionLoadingState.projectId !== projectId || sessionLoadingState.isLoading;
+  const loadingSession = sessionLoadingState.projectId !== projectId || sessionLoadingState.isLoading;
+  // The skeleton waits 150 ms, stays 300 ms once shown, then the session fades in.
+  const sessionHold = useSkeletonHold(loadingSession);
+  const isLoadingSession = sessionHold.holding;
   const activeMainRepoSession = mainRepoSession?.projectId === projectId ? mainRepoSession : null;
   const activeWorktreePath = activeMainRepoSession?.worktreePath ?? null;
   const detectedBranch = branchState.projectId === projectId
@@ -65,7 +78,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     addPanel,
     removePanel,
     updatePanelState,
-  } = usePanelStore();
+  } = usePanelStore(useShallow(state => ({
+    panels: state.panels,
+    activePanels: state.activePanels,
+    setPanels: state.setPanels,
+    setActivePanel: state.setActivePanel,
+    addPanel: state.addPanel,
+    removePanel: state.removePanel,
+    updatePanelState: state.updatePanelState,
+  })));
 
   // Detail panel state
   const [detailVisible, setDetailVisible] = useState(() => {
@@ -97,26 +118,74 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     enabled: detailVisible && !immersiveMode,
   });
 
-  // Load panels when main repo session changes (no auto-creation, matches worktree session behavior)
+  // This desktop's own tab for the repository Pane, kept like a worktree
+  // Pane's layout memory as a single group.
+  const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
+  const shownPanelId = usePanelStore(state => mainRepoSessionId ? state.activePanels[mainRepoSessionId] : undefined);
+  // Read when the repository opens; the remembered tab belongs to that host.
+  const hostIdRef = useRef(hostId);
   useEffect(() => {
+    hostIdRef.current = hostId;
+  }, [hostId]);
+  useEffect(() => {
+    if (!mainRepoSessionId || !shownPanelId) return;
+    rememberPaneLayout(hostIdRef.current, mainRepoSessionId, createSingleGroupLayout([shownPanelId], shownPanelId));
+  }, [mainRepoSessionId, shownPanelId]);
+
+  // Load panels when main repo session changes (no auto-creation, matches worktree session behavior)
+  // The repository whose tab this visit has restored; activation requests wait for it.
+  const [restoredSessionId, setRestoredSessionId] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setRestoredSessionId(null);
     if (mainRepoSessionId) {
+      const loadHostId = hostIdRef.current;
+      const ownsLoad = () => !cancelled && hostIdRef.current === loadHostId;
       panelApi.loadPanelsForSession(mainRepoSessionId).then(async (loadedPanels) => {
+        if (!ownsLoad()) return;
         setPanels(mainRepoSessionId, loadedPanels);
+
+        // This desktop's remembered tab wins; the host's last-used tab and
+        // the default are only for a repository it has not shown.
+        const remembered = await readPaneLayout(loadHostId, mainRepoSessionId);
+        if (!ownsLoad()) return;
+        const rememberedId = remembered?.root.type === 'group' ? remembered.root.activePanelId : null;
+        if (rememberedId && loadedPanels.some(p => p.id === rememberedId)) {
+          setActivePanelInStore(mainRepoSessionId, rememberedId);
+          setRestoredSessionId(mainRepoSessionId);
+          return;
+        }
 
         // Pick default active: the first working panel (Explorer and Review
         // live in the inspector, not the stage).
         const fallback = loadedPanels.find(p => p.type !== 'diff' && p.type !== 'explorer');
 
         const activePanel = await panelApi.getActivePanel(mainRepoSessionId);
+        if (!ownsLoad()) return;
         if (activePanel) {
           setActivePanelInStore(mainRepoSessionId, activePanel.id);
         } else if (fallback) {
           setActivePanelInStore(mainRepoSessionId, fallback.id);
           await panelApi.setActivePanel(mainRepoSessionId, fallback.id);
+          if (!ownsLoad()) return;
         }
+        setRestoredSessionId(mainRepoSessionId);
       });
     }
+    return () => { cancelled = true; };
   }, [mainRepoSessionId, setPanels, setActivePanelInStore]);
+
+  // A tab the host or an agent brought forward applies after this visit's
+  // restore, so a slower memory read cannot replace it.
+  const activationRequest = usePanelStore(state => mainRepoSessionId ? state.activationRequests[mainRepoSessionId] : undefined);
+  useEffect(() => {
+    if (!activationRequest || !mainRepoSessionId || restoredSessionId !== mainRepoSessionId) return;
+    const store = usePanelStore.getState();
+    store.clearActivationRequest(mainRepoSessionId);
+    if (store.panels[mainRepoSessionId]?.some(p => p.id === activationRequest.panelId)) {
+      setActivePanelInStore(mainRepoSessionId, activationRequest.panelId);
+    }
+  }, [activationRequest, mainRepoSessionId, restoredSessionId, setActivePanelInStore]);
   
   // Get panels for current main repo session
   const sessionPanels = useMemo(
@@ -127,7 +196,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const filesPanel = useMemo(() => sessionPanels.find(p => p.type === 'explorer'), [sessionPanels]);
   const changesPanel = useMemo(() => sessionPanels.find(p => p.type === 'diff'), [sessionPanels]);
   const workingPanels = useMemo(
-    () => sortTabBarPanels(sessionPanels.filter(p => p.type !== 'explorer' && p.type !== 'diff')),
+    () => sessionPanels.filter(p => p.type !== 'explorer' && p.type !== 'diff'),
     [sessionPanels]
   );
 
@@ -262,9 +331,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       await panelApi.updatePanel(existingPanel.id, { title, state: updatedPanel.state });
       updatePanelState(updatedPanel);
       await handlePanelSelect(updatedPanel);
-      window.dispatchEvent(new CustomEvent('browser-panel:navigate', {
-        detail: { url, sessionId: mainRepoSessionId },
-      }));
+      requestBrowserNavigation({ url, sessionId: mainRepoSessionId, panelId: existingPanel.id });
       return;
     }
 
@@ -350,9 +417,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     if (!mainRepoSessionId) return;
 
     const selectMainSession = (state: ReturnType<typeof useSessionStore.getState>) => (
-      state.activeMainRepoSession?.id === mainRepoSessionId
-        ? state.activeMainRepoSession
-        : state.sessions.find(s => s.id === mainRepoSessionId)
+      state.sessions.find(s => s.id === mainRepoSessionId)
     );
     let previousSession = selectMainSession(useSessionStore.getState());
     const unsubscribe = useSessionStore.subscribe((state) => {
@@ -367,6 +432,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     return unsubscribe;
   }, [mainRepoSessionId]);
 
+  const readOnly = useReadOnlyHost();
   const mainRepoGit = useMainRepoGitActions(mainRepoSessionId, mainRepoSession);
 
   // Listen for panel updates from the backend
@@ -382,22 +448,25 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       }
     };
 
-    // Reopening a file through `runpane panels open` updates its existing tab.
     const handlePanelUpdated = (panel: ToolPanel) => {
-      if (panel.sessionId !== mainRepoSessionId) return;
-      const previous = usePanelStore.getState().panels[mainRepoSessionId]?.find(p => p.id === panel.id);
-      updatePanelState(panel);
-      if (shouldActivateReopenedPanel(panel, previous)) setActivePanelInStore(mainRepoSessionId, panel.id);
+      if (panel.sessionId === mainRepoSessionId) updatePanelState(panel);
+    };
+
+    // The host or an agent brought a tab forward, as `runpane panels open` does.
+    const handleActivationRequested = (request: PanelActivationRequest) => {
+      if (request.sessionId === mainRepoSessionId) usePanelStore.getState().requestActivation(request);
     };
 
     // Listen for panel events
     const unsubscribeCreated = window.electronAPI?.events?.onPanelCreated?.(handlePanelCreated);
     const unsubscribeUpdated = window.electronAPI?.events?.onPanelUpdated?.(handlePanelUpdated);
+    const unsubscribeActivation = window.electronAPI?.events?.onPanelActivationRequested?.(handleActivationRequested);
 
     // Cleanup
     return () => {
       unsubscribeCreated?.();
       unsubscribeUpdated?.();
+      unsubscribeActivation?.();
     };
   }, [mainRepoSessionId, addPanel, updatePanelState, setActivePanelInStore]);
 
@@ -416,7 +485,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           onConfigureIDE={onConfigureIDE}
           onSetTracking={mainRepoGit.handleOpenSetTracking}
           trackingBranch={mainRepoGit.currentUpstream}
-          configuredIDECommand={configuredIDECommand}
+          configuredIDE={configuredIDE}
           isRemoteMode={mainRepoGit.isRemoteMode}
         >
           {/* Tab bar at top */}
@@ -434,32 +503,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           />
 
           {/* Content area: center panels + right detail */}
-          <div ref={projectContentBox.ref} className="pane-project-content flex-1 flex flex-row min-h-0 min-w-0">
+          <div ref={projectContentBox.ref} className="pane-project-content flex-1 flex flex-row min-h-0 min-w-0" data-expand-stage>
             {/* Center: panel content */}
             <div className="flex-1 relative min-h-0 min-w-0 overflow-hidden">
               {isLoadingSession ? (
-                <div
-                  role="status"
-                  aria-label="Loading main repository session"
-                  className="h-full animate-pulse"
-                >
-                  <div className="flex items-center justify-between px-3 py-1.5 border-b border-border-primary bg-surface-secondary">
-                    <div className="h-3 w-28 bg-surface-tertiary rounded" />
-                    <div className="flex items-center gap-2">
-                      <div className="h-3.5 w-3.5 bg-surface-tertiary rounded" />
-                      <div className="h-3.5 w-3.5 bg-surface-tertiary rounded" />
-                    </div>
-                  </div>
-                  <div className="p-4 space-y-3">
-                    <div className="h-4 w-40 bg-surface-tertiary rounded" />
-                    <div className="h-3 w-full bg-surface-tertiary rounded" />
-                    <div className="h-3 w-3/4 bg-surface-tertiary rounded" />
-                    <div className="h-3 w-5/6 bg-surface-tertiary rounded" />
-                    <div className="h-3 w-2/3 bg-surface-tertiary rounded" />
-                  </div>
+                <div className="relative h-full bg-[var(--color-terminal-bg)]">
+                  <LoadingStatus label="Loading main repository session" />
+                  <TerminalSkeleton />
                 </div>
               ) : workingPanels.length > 0 && currentActivePanel ? (
-                workingPanels.map(panel => {
+                <div className="contents" data-skeleton-reveal={sessionHold.reveal ? '' : undefined}>{workingPanels.map(panel => {
                   const isActive = panel.id === currentActivePanel.id;
                   return (
                     <div
@@ -477,7 +530,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       />
                     </div>
                   );
-                })
+                })}</div>
               ) : (
                 <div className="flex h-full items-center justify-center">
                   <button
@@ -519,31 +572,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
       {/* Loading state when no session yet */}
       {!activeMainRepoSession && isLoadingSession && (
-        <div
-          role="status"
-          aria-label="Loading main repository session"
-          className="flex-1 animate-pulse"
-        >
-          {/* Tab bar skeleton */}
-          <div className="flex items-center gap-1 px-2 py-1 border-b border-border-primary bg-surface-secondary">
-            {[1, 2, 3].map(i => (
-              <div key={i} className="h-7 w-20 bg-surface-tertiary rounded" />
-            ))}
-          </div>
-          {/* Panel content skeleton */}
-          <div className="p-4 space-y-3">
-            <div className="h-4 w-48 bg-surface-tertiary rounded" />
-            <div className="h-3 w-full bg-surface-tertiary rounded" />
-            <div className="h-3 w-3/4 bg-surface-tertiary rounded" />
-            <div className="h-3 w-5/6 bg-surface-tertiary rounded" />
-            <div className="h-3 w-1/2 bg-surface-tertiary rounded" />
-          </div>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <LoadingStatus label="Loading main repository session" />
+          <TabStripSkeleton titles={['Terminal']} inset="pr-2" />
+          <div className="relative min-h-0 flex-1 bg-[var(--color-terminal-bg)]"><TerminalSkeleton /></div>
         </div>
       )}
 
       {!activeMainRepoSession && !isLoadingSession && (
         <div className="flex-1 flex items-center justify-center text-text-secondary">
-          No session selected
+          {readOnly ? 'A read-only computer does not show its main workspaces. Open a Pane to watch it.' : 'No session selected'}
         </div>
       )}
 

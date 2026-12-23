@@ -42,13 +42,76 @@ if (textarea) {
 // Focus and mouse reports and replies to terminal queries still go to the host.
 terminal.onData(data => post({ type: 'input', data }));
 
+/** The font the phone asked for, and the smallest one a fixed grid shrinks to before it pans. */
+let baseFontSize = 12;
+const MIN_GRID_FONT_SIZE = 8;
+/** Another screen's size while that screen sets it; null fits the terminal to the phone. */
+let grid: { cols: number; rows: number } | null = null;
+/** Points at the bottom covered by the phone's own notice; a fixed grid pans that much further so its last rows clear it. */
+let bottomInset = 0;
+const insetSpacer = document.createElement('div');
+insetSpacer.style.display = 'none';
+container.appendChild(insetSpacer);
+
 let lastSize = { cols: 0, rows: 0 };
+/** Tells the phone the grid that fits it; while another screen sets the size, the phone reports it without taking the size. */
+function reportSize(cols: number, rows: number): void {
+  if (cols === lastSize.cols && rows === lastSize.rows) return;
+  lastSize = { cols, rows };
+  post({ type: 'resize', ...lastSize });
+}
+
+/** Draws the fixed grid in the largest font that fits its width, panning what doesn't fit at the smallest. */
+function layoutGrid({ cols, rows }: { cols: number; rows: number }): void {
+  const element = terminal.element;
+  const screen = element?.querySelector<HTMLElement>('.xterm-screen');
+  if (!element || !screen || container.clientWidth <= 0) return;
+  const atEnd = container.scrollTop + container.clientHeight >= container.scrollHeight - 1;
+  if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows);
+  // Measured at the phone's own font: after a turn or a fold, taking the size back then
+  // resizes the program once, to the grid that fits now, not first to the old one.
+  if (terminal.options.fontSize !== baseFontSize) terminal.options.fontSize = baseFontSize;
+  const fits = fit.proposeDimensions();
+  if (fits && Number.isFinite(fits.cols) && Number.isFinite(fits.rows)) reportSize(fits.cols, fits.rows);
+  for (let size = baseFontSize; size >= MIN_GRID_FONT_SIZE; size -= 0.5) {
+    if (terminal.options.fontSize !== size) terminal.options.fontSize = size;
+    if (screen.offsetWidth <= container.clientWidth) break;
+  }
+  container.style.overflow = 'hidden';
+  element.style.width = `${screen.offsetWidth}px`;
+  element.style.height = `${screen.offsetHeight}px`;
+  insetSpacer.style.display = '';
+  insetSpacer.style.height = `${bottomInset}px`;
+  // The prompt sits at the end, so a grid taller than the phone opens there and stays there.
+  if (atEnd) container.scrollTop = container.scrollHeight;
+}
+
+let panRemainder = 0;
+function pan(dx: number, dy: number): void {
+  container.scrollLeft += dx;
+  const before = container.scrollTop;
+  container.scrollTop += dy;
+  // scrollTop rounds; only what an edge stopped scrolls the scrollback.
+  const stopped = dy < 0 ? container.scrollTop <= 0 : container.scrollTop + container.clientHeight >= container.scrollHeight - 1;
+  const rowHeight = (terminal.element?.offsetHeight ?? 0) / terminal.rows;
+  if (!stopped || rowHeight <= 0) {
+    panRemainder = 0;
+    return;
+  }
+  panRemainder += dy - (container.scrollTop - before);
+  const lines = Math.trunc(panRemainder / rowHeight);
+  panRemainder -= lines * rowHeight;
+  if (lines !== 0) terminal.scrollLines(lines);
+}
+
 function refit(): void {
+  if (grid) {
+    layoutGrid(grid);
+    return;
+  }
   if (container.clientWidth <= 0 || container.clientHeight <= 0) return;
   fit.fit();
-  if (terminal.cols === lastSize.cols && terminal.rows === lastSize.rows) return;
-  lastSize = { cols: terminal.cols, rows: terminal.rows };
-  post({ type: 'resize', ...lastSize });
+  reportSize(terminal.cols, terminal.rows);
 }
 new ResizeObserver(() => requestAnimationFrame(refit)).observe(container);
 
@@ -82,6 +145,34 @@ terminal.onScroll(() => {
   post({ type: 'scrolled', atBottom });
 });
 
+/**
+ * Scrolls by `lines` (negative is up). A full-screen app on the alternate
+ * screen, or any app that asked for mouse events, keeps no scrollback here and
+ * scrolls itself, so it gets wheel input: one wheel line per line. xterm turns
+ * each into a mouse-wheel report when the app asked for mouse events, or an
+ * arrow key otherwise, just as it does for a desktop mouse wheel.
+ */
+function scroll(lines: number): void {
+  const appScrolls = terminal.buffer.active.type === 'alternate' || terminal.modes.mouseTrackingMode !== 'none';
+  if (!appScrolls) {
+    terminal.scrollLines(lines);
+    return;
+  }
+  const screen = terminal.element?.querySelector('.xterm-screen');
+  if (!screen) return;
+  const box = screen.getBoundingClientRect();
+  for (let line = 0; line < Math.abs(lines); line++) {
+    screen.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: Math.sign(lines),
+      deltaMode: WheelEvent.DOM_DELTA_LINE,
+      clientX: box.left + box.width / 2,
+      clientY: box.top + box.height / 2,
+      bubbles: true,
+      cancelable: true,
+    }));
+  }
+}
+
 function write(data: string): void {
   terminal.write(data, () => post({ type: 'written', units: data.length }));
 }
@@ -97,15 +188,40 @@ window.paneTerminal = {
         write(command.data);
         break;
       case 'scroll':
-        terminal.scrollLines(command.lines);
+        scroll(command.lines);
         break;
       case 'scrollToBottom':
         terminal.scrollToBottom();
+        if (grid) container.scrollTop = container.scrollHeight;
+        break;
+      case 'grid':
+        grid = { cols: command.cols, rows: command.rows };
+        layoutGrid(grid);
+        break;
+      case 'fit':
+        if (!grid) break;
+        grid = null;
+        container.style.overflow = '';
+        insetSpacer.style.display = 'none';
+        if (terminal.element) {
+          terminal.element.style.width = '';
+          terminal.element.style.height = '';
+        }
+        terminal.options.fontSize = baseFontSize;
+        refit();
+        break;
+      case 'inset':
+        bottomInset = command.bottom;
+        if (grid) layoutGrid(grid);
+        break;
+      case 'pan':
+        pan(command.dx, command.dy);
         break;
       case 'theme':
         document.body.style.backgroundColor = command.theme.background ?? '';
         terminal.options.theme = command.theme;
-        if (terminal.options.fontSize !== command.fontSize) {
+        if (baseFontSize !== command.fontSize) {
+          baseFontSize = command.fontSize;
           terminal.options.fontSize = command.fontSize;
           refit();
         }

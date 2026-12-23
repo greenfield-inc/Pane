@@ -1,6 +1,6 @@
 ---
 name: verify-app
-description: Use when behaviour must be proven in the running application: journeys, screenshots for visual checks, external effects, or reproducing a bug. Never fixes.
+description: "Use when behaviour must be proven in the running application: journeys, screenshots for visual checks, external effects, or reproducing a bug. Never fixes."
 ---
 
 # Verify app
@@ -12,11 +12,12 @@ Prove what works with evidence, say what you could not determine, and leave a tr
 1. Confirm the target: branch or commit (including any uncommitted changes), worktree, journey numbers or check names, exact URL or route, expected results, and design reference. Use any navigation hints you are given. Report it if the target changes during verification.
 2. Check tools and sign-ins before starting anything long: browser automation, the dev server or simulator, test accounts, and any connector needed to read back external effects. If something is missing, stop and report it as the reason.
 3. Use test-mode keys, test accounts, local containers, and staging-safe endpoints. Never touch production unless the person explicitly asked.
-4. Reuse the running app and authenticated session whenever possible. Start only the missing authorized services, record them, and keep to one server or listener per service. When you are dispatched for a focused check of named journeys, stay on those journeys; if it needs broad setup or repository investigation, report that to the caller.
+4. Reuse the running app and authenticated session whenever possible. Start only the missing authorized services, record them, and keep to one server or listener per service. A focused verification dispatch checks only the named journeys; if it needs broad setup or repository investigation, report that to the caller.
 
 ## Drive the journeys
 
 - Use browser automation. Select elements by what a user sees: labels, button text, placeholders, routes.
+- For a mobile app, use Pane's device tools: `device_open`, `device_run` to build it, `device_act` (`snapshot -i`, `press @eN --settle`) to drive it, and `device_screenshot` for evidence; `device_close` when done.
 - Use a unique marker for anything you create, such as `agent-e2e-<timestamp>`, so it can be found and removed.
 - Go directly to the requested route. Prefer accessible selectors and targeted snapshots. Capture the visual states the criteria name, plus evidence of failures and important outcomes; skip screenshots of routine clicks and unrelated viewports. Name files in journey order, for example `01-open-invoice.png`, in the caller's evidence folder outside tracked source.
 - Record video only when asked, or when a timing or interaction criterion needs it. Wait for explicit readiness signals instead of fixed sleeps.
@@ -34,7 +35,7 @@ Follow the reported steps from a clean state. Capture console output and failed 
 ## Report
 
 ```
-Verdict: all-proven | partial | blocked-environment | blocked-sign-in | bug-found
+Verdict: all-proven | partial | blocked-env | blocked-auth | product-bug-found
 Target:  <commit>
 
 | Validation ID / journey | Result | Evidence |

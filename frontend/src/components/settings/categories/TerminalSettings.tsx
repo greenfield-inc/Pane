@@ -1,3 +1,5 @@
+import { AT_TERMINAL_LINE_COUNT_PRESETS } from '../../../types/settings';
+import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../../../shared/types/appearance';
 import { useEffect, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { IconButton } from '../../ui/Button';
@@ -11,30 +13,45 @@ import {
 } from '../../ui/Select';
 import { SettingsSection } from '../../ui/SettingsSection';
 import { SettingRow, SettingsPage } from '../SettingRow';
-import { SegmentedControl } from '../SettingsControls';
+import { ImmediateToggle, SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { PreferredShell, PreferredTerminalPowerMode } from '../../../types/config';
+import type { PreferredShell, PreferredTerminalPowerMode } from '../../../../../shared/types/config';
+import { isCopyOnSelectEnabled } from '../../../stores/configStore';
 import { useHostShellSettings } from '../../../hooks/useHostShellSettings';
+import { rendererTerminalPlatform } from '../../../utils/platformUtils';
+import { TerminalTakenKeys } from './TerminalTakenKeys';
+import { terminalKeyboardSettings, type TerminalOptionAsMeta, type TerminalPlatform } from '../../../../../shared/terminal/terminalKeyPolicy';
+
+const OPTION_AS_META_OPTIONS: ReadonlyArray<{ id: TerminalOptionAsMeta; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'both', label: 'Both' },
+  { id: 'left', label: 'Left only' },
+  { id: 'right', label: 'Right only' },
+];
 
 interface TerminalSettingsProps {
   persistence: SettingsPersistence;
   systemMonoFonts: string[];
+  /** The computer this window runs on. A setting for one platform is shown only there. */
+  platform?: TerminalPlatform;
 }
 
-export function TerminalSettings({ persistence, systemMonoFonts }: TerminalSettingsProps) {
+export function TerminalSettings({ persistence, systemMonoFonts, platform = rendererTerminalPlatform() }: TerminalSettingsProps) {
   const config = persistence.config!;
-  const saveTerminalLineCount = (value: number) => {
-    // SAFETY: SegmentedControl values are generated from the four supported line-count literals below.
-    return persistence.savePreference('atTerminalLineCount', value as 100 | 300 | 500 | -1);
-  };
   const hostShell = useHostShellSettings();
   const savePreferredShell = (value: string) => {
     // SAFETY: Select options use only PreferredShell identifiers supplied by the backend.
     return persistence.runSave('terminal-shell', () => hostShell.setPreferredShell(value as PreferredShell));
   };
-  const [customFont, setCustomFont] = useState(config.terminalFontFamily ?? 'Geist Mono');
-  useEffect(() => setCustomFont(config.terminalFontFamily ?? 'Geist Mono'), [config.terminalFontFamily]);
-  const fontSize = config.terminalFontSize ?? 14;
+  const fontFamily = config.terminalFontFamily ?? 'Geist Mono';
+  const [customFont, setCustomFont] = useState(fontFamily);
+  useEffect(() => setCustomFont(fontFamily), [fontFamily]);
+  // The current font always has an option, so the select never shows blank for the
+  // bundled default or a custom name. Dot-prefixed families are hidden system fonts.
+  const fontOptions = [...new Set([fontFamily, ...systemMonoFonts.filter((font) => !font.startsWith('.'))])];
+  const fontSize = config.terminalFontSize ?? DEFAULT_TERMINAL_FONT_SIZE;
+  const isRemoteMode = config.remoteDaemon?.client.mode === 'remote';
+  const referencesEnabled = config.terminalReferencesEnabled !== false;
 
   return (
     <SettingsPage title="Terminal" description="Defaults for terminal panels across all projects.">
@@ -49,12 +66,12 @@ export function TerminalSettings({ persistence, systemMonoFonts }: TerminalSetti
           <div className="w-full space-y-2 sm:w-72">
             {systemMonoFonts.length > 0 && (
               <Select
-                value={config.terminalFontFamily ?? 'Geist Mono'}
+                value={fontFamily}
                 onValueChange={(value) => void persistence.saveConfig('terminal-font-family', { terminalFontFamily: value })}
               >
                 <SelectTrigger aria-label="Terminal font family"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {systemMonoFonts.map((font) => <SelectItem key={font} value={font}>{font}</SelectItem>)}
+                  {fontOptions.map((font) => <SelectItem key={font} value={font}>{font}</SelectItem>)}
                 </SelectContent>
               </Select>
             )}
@@ -119,15 +136,83 @@ export function TerminalSettings({ persistence, systemMonoFonts }: TerminalSetti
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title="Terminal references" description="Defaults used when @ references scrollback from another terminal in the same pane.">
+      <SettingsSection title="Keyboard">
+        {platform === 'mac' && (
+          <SettingRow
+            settingId="terminal-option-as-meta"
+            label="Option as Meta"
+            description="Option with a key sends Escape and the key, so Option+B and Option+F move by word in a shell. Off leaves Option typing your layout's characters. Left only or Right only keeps the other Option key for those characters."
+            saveState={persistence.saveStates['terminal-option-as-meta']}
+            align="start"
+          >
+            <SegmentedControl<TerminalOptionAsMeta>
+              label="Option as Meta"
+              columns={4}
+              value={terminalKeyboardSettings(config, 'mac').optionAsMeta}
+              options={OPTION_AS_META_OPTIONS}
+              onChange={(value) => void persistence.saveConfig('terminal-option-as-meta', { terminalOptionAsMeta: value })}
+            />
+          </SettingRow>
+        )}
+        <TerminalTakenKeys persistence={persistence} platform={platform} />
+      </SettingsSection>
+
+      <SettingsSection title="Selection">
+        {platform === 'windows' && (
+          <SettingRow
+            settingId="terminal-ctrl-c-copies-selection"
+            label="Ctrl+C copies selected text"
+            description="With text selected, Ctrl+C copies it and clears the selection; with nothing selected it interrupts the program as usual. Turn this off to make Ctrl+C always interrupt. Ctrl+Shift+C copies either way."
+            saveState={persistence.saveStates['terminal-ctrl-c-copies-selection']}
+          >
+            <ImmediateToggle
+              label="Ctrl+C copies selected text"
+              value={config.terminalCtrlCCopiesSelection !== false}
+              onSave={(value) => persistence.saveConfig('terminal-ctrl-c-copies-selection', { terminalCtrlCCopiesSelection: value })}
+            />
+          </SettingRow>
+        )}
+        <SettingRow
+          settingId="terminal-copy-on-select"
+          label="Copy on select"
+          description={isRemoteMode
+            ? 'Always on while connected to a remote Pane, so the text lands on this computer\'s clipboard.'
+            : 'Selecting text copies it at once, instead of showing a Copy button. Right-click still offers every clipboard option.'}
+          saveState={persistence.saveStates['terminal-copy-on-select']}
+          disabled={isRemoteMode}
+        >
+          <ImmediateToggle
+            label="Copy on select"
+            value={isCopyOnSelectEnabled(config)}
+            disabled={isRemoteMode}
+            onSave={(value) => persistence.saveConfig('terminal-copy-on-select', { terminalCopyOnSelect: value })}
+          />
+        </SettingRow>
+      </SettingsSection>
+
+      <SettingsSection title="Terminal references" description="Type @ in a terminal to paste scrollback from another terminal in the same pane.">
+        <SettingRow
+          settingId="terminal-references-enabled"
+          label="Reference terminals with @"
+          description="Typing @ opens a picker of the pane's other terminals. When off, @ is typed like any other character."
+          saveState={persistence.saveStates['terminal-references-enabled']}
+        >
+          <ImmediateToggle
+            label="Reference terminals with @"
+            value={referencesEnabled}
+            onSave={(value) => persistence.saveConfig('terminal-references-enabled', { terminalReferencesEnabled: value })}
+          />
+        </SettingRow>
         <SettingRow
           settingId="terminal-reference-paste-mode"
           label="Paste mode"
           description="Paste clean scrollback text directly or write it to a file and insert a reference."
           saveState={persistence.saveStates['terminal-reference-paste-mode']}
+          disabled={!referencesEnabled}
         >
           <SegmentedControl
             label="Default terminal reference paste mode"
+            disabled={!referencesEnabled}
             value={persistence.preferences.atTerminalPasteMode}
             options={[{ id: 'raw', label: 'Raw paste' }, { id: 'embed', label: 'Embed file' }]}
             onChange={(value) => void persistence.savePreference('atTerminalPasteMode', value)}
@@ -138,13 +223,15 @@ export function TerminalSettings({ persistence, systemMonoFonts }: TerminalSetti
           label="Line count"
           description="Default number of scrollback lines to include."
           saveState={persistence.saveStates['terminal-reference-line-count']}
+          disabled={!referencesEnabled}
         >
           <SegmentedControl
             label="Default terminal reference line count"
+            disabled={!referencesEnabled}
             value={persistence.preferences.atTerminalLineCount}
             columns={4}
-            options={[100, 300, 500, -1].map((value) => ({ id: value, label: value === -1 ? 'All' : String(value) }))}
-            onChange={(value) => void saveTerminalLineCount(value)}
+            options={AT_TERMINAL_LINE_COUNT_PRESETS.map((value) => ({ id: value, label: value === -1 ? 'All' : String(value) }))}
+            onChange={(value) => void persistence.savePreference('atTerminalLineCount', value)}
           />
         </SettingRow>
       </SettingsSection>

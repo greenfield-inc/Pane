@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { readOnlyToken } from '@shared/types/accessLevel';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
 
-import { addHost, EMPTY_HOSTS, loadHosts, removeHost, saveHosts, type KeyValueStore } from './hosts';
+import { addHost, addHosts, EMPTY_HOSTS, loadHosts, removeHost, saveHosts, type KeyValueStore } from './hosts';
 
 function profile(label: string, baseUrl: string, token: string): RemotePaneConnectionProfile {
   return { id: `${label}:${baseUrl}:${token.slice(-8)}`, label, baseUrl, token, transport: 'http+sse' };
@@ -22,6 +23,21 @@ function memoryStore(): KeyValueStore & { keys(): string[] } {
 }
 
 describe('saved hosts', () => {
+  it('never replaces full access with a read-only pairing, scanned or linked, and does upgrade the other way', () => {
+    const full = { id: 'relay:a', label: 'A', baseUrl: 'https://a.runpane.net', token: 'full', transport: 'http+sse' as const };
+    const read = { ...full, token: readOnlyToken('a') };
+    const hosts = { profiles: [full], activeId: full.id };
+    expect(addHosts(hosts, [], read).profiles).toEqual([full]);
+    expect(addHosts(hosts, [read]).profiles).toEqual([full]);
+    const fresh = { ...read, token: 'fresh' };
+    expect(addHosts({ profiles: [read], activeId: read.id }, [fresh]).profiles).toEqual([fresh]);
+    expect(addHosts({ profiles: [read], activeId: read.id }, [], full).profiles).toEqual([full]);
+  });
+
+  it('never saves the demo computer as a host, whatever code names it', () => {
+    expect(() => addHost(EMPTY_HOSTS, profile('studio-mac', 'https://studio-mac.demo.invalid', 'invented-token'))).toThrow(/demo/);
+  });
+
   it('makes a newly paired host the active one', () => {
     const hosts = addHost(addHost(EMPTY_HOSTS, office), laptop);
     expect(hosts.profiles.map(p => p.label)).toEqual(['Office', 'Laptop']);
@@ -33,6 +49,27 @@ describe('saved hosts', () => {
     const hosts = addHost(addHost(EMPTY_HOSTS, office), repaired);
     expect(hosts.profiles).toEqual([repaired]);
     expect(hosts.activeId).toBe(repaired.id);
+  });
+
+  it('adds the computers a pairing brings along without replacing ones the phone already saved', () => {
+    const relay = (id: string, token: string, fingerprint: string): RemotePaneConnectionProfile => ({
+      id: `relay:${id}`, label: id, baseUrl: `https://${id}.runpane.net`, token, transport: 'http+sse', relay: { computerId: id, fingerprint },
+    });
+    const workMac = relay('workmac', 'token-mine', 'fp-mine');
+    const saved = addHost(EMPTY_HOSTS, workMac);
+    const scanned = relay('stranger', 'token-stranger', 'fp-stranger');
+
+    const hosts = addHosts(saved, [relay('workmac', 'token-from-stranger', 'fp-attacker'), relay('buildbox', 'token-build', 'fp-build')], scanned);
+
+    expect(hosts.profiles.find(p => p.id === 'relay:workmac')).toEqual(workMac);
+    expect(hosts.profiles.map(p => p.id).sort()).toEqual(['relay:buildbox', 'relay:stranger', 'relay:workmac']);
+    expect(hosts.activeId).toBe('relay:stranger');
+  });
+
+  it('replaces a saved computer when its own code is scanned again', () => {
+    const before: RemotePaneConnectionProfile = { id: 'relay:workmac', label: 'Work Mac', baseUrl: 'https://workmac.runpane.net', token: 'old', transport: 'http+sse' };
+    const after = { ...before, token: 'new' };
+    expect(addHosts(addHost(EMPTY_HOSTS, before), [], after).profiles).toEqual([after]);
   });
 
   it('falls back to the next host when the active one is removed', () => {

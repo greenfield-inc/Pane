@@ -3,21 +3,25 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useState, type FormEvent, type RefObject } from 'react';
 import {
   nextOrchestrationSessionName,
-  type OrchestrationSessionRecord,
+  type OrchestrationSessionSummary,
   type OrchestrationSessionView,
 } from '../../../../shared/types/orchestrationSession';
 import { DEFAULT_PANE_CHAT_AGENT, PANE_CHAT_AGENT_LABELS, type PaneChatAgent } from '../../../../shared/types/paneChat';
 import type { RemotePwaSessionAgents } from '../../../../shared/types/remoteDaemon';
+import { CONFIGURED_AGENT_IDS } from '../../../../shared/agents';
 import type { Session } from '../../types/session';
 import type { RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
+import { loadStartPinnedPreference, saveStartPinnedPreference } from '../utils/startPinnedPreference';
+import { RemoteStartPinnedToggle } from './RemoteCreateSessionDialog';
 
-const ALL_AGENTS: RemotePwaSessionAgents = { agents: ['claude', 'codex', 'cursor'], defaultAgent: DEFAULT_PANE_CHAT_AGENT };
+const START_PINNED_PREFERENCE_KEY = 'pane.remoteCreateOrchestrationSession.startPinned';
+const ALL_AGENTS: RemotePwaSessionAgents = { agents: [...CONFIGURED_AGENT_IDS], defaultAgent: DEFAULT_PANE_CHAT_AGENT };
 
 interface RemoteCreateOrchestrationSessionDialogProps {
   adapter: RemoteRuntimeAdapter;
   /** Older hosts do not report their agents; the host still rejects one it cannot run. */
   sessionAgents: RemotePwaSessionAgents | undefined;
-  sessions: readonly OrchestrationSessionRecord[];
+  sessions: readonly OrchestrationSessionSummary[];
   restoreFocusRef: RefObject<HTMLElement | null>;
   fallbackFocusRef: RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -34,9 +38,11 @@ export function RemoteCreateOrchestrationSessionDialog({
   onCreated,
 }: RemoteCreateOrchestrationSessionDialogProps) {
   const [name, setName] = useState('');
+  const [goal, setGoal] = useState('');
   // Follows the host default, which can arrive after the sheet opens, until the person picks one.
   const [pickedAgent, setPickedAgent] = useState<PaneChatAgent | null>(null);
   const agent = pickedAgent ?? sessionAgents.defaultAgent;
+  const [startPinned, setStartPinned] = useState(() => loadStartPinnedPreference(START_PINNED_PREFERENCE_KEY));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const defaultName = nextOrchestrationSessionName(sessions);
@@ -47,7 +53,7 @@ export function RemoteCreateOrchestrationSessionDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const view = await adapter.createOrchestrationSession({ name: name.trim() || defaultName, agent });
+      const view = await adapter.createOrchestrationSession({ name: name.trim() || defaultName, nameFromFirstMessage: !name.trim(), goal: goal.trim() || undefined, agent, isPinned: startPinned });
       onCreated(view);
       onClose();
     } catch (createError) {
@@ -98,14 +104,27 @@ export function RemoteCreateOrchestrationSessionDialog({
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
               <div>
                 <label htmlFor="remote-create-session-name" className="mb-2 block text-sm font-semibold text-text-primary">
-                  Name your chat (optional)
+                  Session name (optional)
                 </label>
                 <input
                   id="remote-create-session-name"
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder={defaultName}
+                  placeholder="Named from your first message"
                   className="h-12 w-full rounded-md border border-border-primary bg-surface-secondary px-3 text-text-primary outline-none placeholder:text-text-muted focus:border-interactive focus:ring-2 focus:ring-interactive"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="remote-create-session-goal" className="mb-2 block text-sm font-semibold text-text-primary">
+                  What is this Session for? (optional)
+                </label>
+                <textarea
+                  id="remote-create-session-goal"
+                  value={goal}
+                  onChange={(event) => setGoal(event.target.value)}
+                  rows={2}
+                  className="w-full resize-none rounded-md border border-border-primary bg-surface-secondary px-3 py-2 text-text-primary outline-none placeholder:text-text-muted focus:border-interactive focus:ring-2 focus:ring-interactive"
                 />
               </div>
 
@@ -140,8 +159,17 @@ export function RemoteCreateOrchestrationSessionDialog({
                 </div>
               </fieldset>
 
+              <RemoteStartPinnedToggle
+                checked={startPinned}
+                description="Show this Session in the pinned section immediately."
+                onChange={(checked) => {
+                  setStartPinned(checked);
+                  saveStartPinnedPreference(START_PINNED_PREFERENCE_KEY, checked);
+                }}
+              />
+
               {error && (
-                <div role="alert" className="rounded-md border border-status-error/40 bg-status-error/10 p-3 text-sm text-status-error">
+                <div role="alert" className="rounded-md border border-status-error/40 bg-status-error/10 p-3 text-sm text-text-primary">
                   {error}
                 </div>
               )}

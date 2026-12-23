@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, Download, GitCommitHorizontal, RefreshCw, Undo2, Upload } from 'lucide-react';
 import { API } from '../utils/api';
 import type { GitCommands, Session } from '../types/session';
-import { useCommittedRef } from './useCommittedRef';
 import { useConfigStore } from '../stores/configStore';
 import { useErrorStore } from '../stores/errorStore';
 
@@ -12,7 +11,8 @@ interface GitOperationResponse {
 }
 
 export function useMainRepoGitActions(sessionId: string | null, session: Session | null) {
-  const sessionIdRef = useCommittedRef(sessionId);
+  const currentSessionId = useRef(sessionId);
+  currentSessionId.current = sessionId;
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gitCommands, setGitCommands] = useState<GitCommands | null>(null);
@@ -27,15 +27,10 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
   const refreshStashState = useCallback(async () => {
     if (!sessionId) return;
     const response = await API.sessions.hasStash(sessionId);
-    if (sessionIdRef.current === sessionId && response.success) setHasStash(response.data);
-  }, [sessionId, sessionIdRef]);
+    if (response.success) setHasStash(response.data);
+  }, [sessionId]);
 
   useEffect(() => {
-    setShowSetTrackingDialog(false);
-    setShowCommitDialog(false);
-    setRemoteBranches([]);
-    setError(null);
-    setIsRunning(false);
     if (!sessionId) {
       setGitCommands(null);
       setHasStash(false);
@@ -63,7 +58,7 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
     });
 
     return () => { cancelled = true; };
-  }, [sessionId, sessionIdRef]);
+  }, [sessionId]);
 
   const runOperation = useCallback(async (
     operation: (activeSessionId: string) => Promise<GitOperationResponse>,
@@ -74,20 +69,18 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
     setError(null);
     try {
       const response = await operation(sessionId);
-      if (sessionIdRef.current !== sessionId) return false;
       if (!response.success) {
         setError(response.error || failureMessage);
         return false;
       }
       return true;
     } catch (operationError) {
-      if (sessionIdRef.current !== sessionId) return false;
       setError(operationError instanceof Error ? operationError.message : failureMessage);
       return false;
     } finally {
-      if (sessionIdRef.current === sessionId) setIsRunning(false);
+      setIsRunning(false);
     }
-  }, [sessionId, sessionIdRef]);
+  }, [sessionId]);
 
   const handleFetch = useCallback(() => {
     void runOperation(API.sessions.gitFetch, 'Failed to fetch from remote');
@@ -96,8 +89,17 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
     void runOperation(API.sessions.gitPull, 'Failed to pull from remote');
   }, [runOperation]);
   const handlePush = useCallback(() => {
-    void runOperation(API.sessions.gitPush, 'Failed to push to remote');
-  }, [runOperation]);
+    void runOperation(API.sessions.gitPush, 'Failed to push to remote').then(async (success) => {
+      if (!success || !sessionId) return;
+      const response = await API.sessions.getUpstream(sessionId);
+      if (currentSessionId.current === sessionId && response.success) {
+        setCurrentUpstream(response.data);
+        setIsUpstreamLoaded(true);
+      }
+    }).catch((refreshError) => {
+      console.error('Failed to refresh upstream after push:', refreshError);
+    });
+  }, [runOperation, sessionId]);
   const handleStash = useCallback(() => {
     void runOperation(API.sessions.gitStash, 'Failed to stash changes').then((success) => {
       if (success) void refreshStashState();
@@ -126,15 +128,13 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
         API.sessions.getRemoteBranches(sessionId),
         API.sessions.getUpstream(sessionId),
       ]);
-      if (sessionIdRef.current !== sessionId) return;
       if (branchesResponse.success) setRemoteBranches(branchesResponse.data || []);
       if (upstreamResponse.success) setCurrentUpstream(upstreamResponse.data);
       setShowSetTrackingDialog(true);
     } catch (loadError) {
-      if (sessionIdRef.current !== sessionId) return;
       setError(loadError instanceof Error ? loadError.message : 'Failed to load remote branches');
     }
-  }, [sessionId, sessionIdRef]);
+  }, [sessionId]);
 
   const handleSelectUpstream = useCallback((branch: string) => {
     setShowSetTrackingDialog(false);
@@ -142,9 +142,9 @@ export function useMainRepoGitActions(sessionId: string | null, session: Session
       (activeSessionId) => API.sessions.setUpstream(activeSessionId, branch),
       'Failed to set tracking branch',
     ).then((success) => {
-      if (success && sessionIdRef.current === sessionId) setCurrentUpstream(branch);
+      if (success) setCurrentUpstream(branch);
     });
-  }, [runOperation, sessionId, sessionIdRef]);
+  }, [runOperation]);
 
   const handleOpenIDE = useCallback(async (ideKey?: string) => {
     if (!sessionId || isRemoteMode) return;

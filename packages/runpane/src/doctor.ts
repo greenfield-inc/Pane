@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readWorkspaceSummary, type WorkspaceSummary } from './workspace';
 import { boundary } from './boundaryDecoder';
 import {
   getPaneDaemonEndpoint,
@@ -14,9 +15,11 @@ import {
 import { resolveExistingPanePath } from './installers';
 import { detectPlatform, type PanePlatform } from './platform';
 import { RUNPANE_CONTRACT } from './generated/contract';
-import { resolveRelease } from './releases';
+import { githubToken, resolveRelease } from './releases';
 import { getPaneVersion, getWrapperVersion } from './version';
+import { checkCliInstalls, fixCliInstalls, type CliInstallsCheck } from './managedCli';
 import type { BoundarySchema } from './boundaryDecoder';
+import { paneIntro, renderPaneIntro, type PaneIntro } from './paneIntro';
 
 const DOCTOR_DAEMON_TIMEOUT_MS = 5_000;
 const DOCTOR_RELEASE_TIMEOUT_MS = 5_000;
@@ -147,6 +150,10 @@ const daemonDoctorResultSchema: BoundarySchema<DaemonDoctorResult> = boundary.ob
   }),
 });
 
+/**
+ * The release lookup. It never decides the top-level `ok`: a GitHub outage or rate limit is a
+ * `severity: 'warning'` with a `next` step, while Pane itself may be perfectly healthy.
+ */
 interface DoctorReleaseCheck {
   ok: boolean;
   tagName?: string;
@@ -154,7 +161,12 @@ interface DoctorReleaseCheck {
   format?: string;
   preferredDownloadUrl?: string;
   fallbackDownloadUrl?: string;
+  cached?: boolean;
+  fetchedAt?: string;
+  severity?: 'warning';
+  code?: string;
   error?: string;
+  next?: string;
 }
 
 interface DoctorInstalledPaneCheck {
@@ -172,6 +184,8 @@ interface DoctorDaemonCheck {
 }
 
 interface DoctorReport {
+  intro: PaneIntro;
+  workspaceRules: readonly string[];
   ok: boolean;
   source: 'npm' | 'pip';
   wrapper: {
@@ -186,14 +200,13 @@ interface DoctorReport {
   daemon: DoctorDaemonCheck;
   remoteDaemonService: RemoteDaemonServiceDoctorCheck;
   remoteSetup: RemoteSetupDoctorCheck;
+  cliInstalls: CliInstallsCheck;
   watchDefaults: DoctorWatchDefaults;
+  workspaces: WorkspaceSummary;
   nextCommands: string[];
 }
 
-type DoctorWatchDefaults = Omit<
-  typeof RUNPANE_CONTRACT.defaults.watch,
-  'format' | 'agentsOnly' | 'includeHeldInputPresence'
-> & { kinds: 'all' };
+type DoctorWatchDefaults = typeof RUNPANE_CONTRACT.defaults.watch;
 
 interface RemoteDaemonServiceDoctorCheck {
   paneDir: string;
@@ -291,6 +304,7 @@ export function prepareDoctorFailureReport(parsed: ParsedArgs, doctor: DoctorRep
       error: doctor.daemon.error,
     },
     remoteSetup: doctor.remoteSetup,
+    cliInstalls: doctor.cliInstalls,
   };
   const diagnosticsText = JSON.stringify(diagnostics, null, 2);
   const fence = markdownFence(requestedTitle, evidence, diagnosticsText);
@@ -391,16 +405,16 @@ export function fileDoctorFailureReport(prepared: PreparedDoctorReport): void {
   const { title } = prepared;
   const fallbackUrl = `https://github.com/${PANE_REPO}/issues/new?title=${encodeURIComponent(title)}`;
   prepared.fallbackUrl = fallbackUrl;
-  const auth = childProcess.spawnSync('gh', ['auth', 'status'], { encoding: 'utf8', timeout: 10_000 });
+  const auth = childProcess.spawnSync('gh', ['auth', 'status'], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
   if (auth.error || auth.status !== 0) {
     prepared.ok = false;
     prepared.error = auth.error?.message || auth.stderr?.trim() || 'gh auth status failed';
     return;
   }
   const baseArgs = ['issue', 'create', '--repo', PANE_REPO, '--title', title, '--body-file', prepared.path];
-  let created = childProcess.spawnSync('gh', [...baseArgs, '--label', 'bug'], { encoding: 'utf8', timeout: 30_000 });
+  let created = childProcess.spawnSync('gh', [...baseArgs, '--label', 'bug'], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   if (created.status !== 0 && !created.error && /label|could not add/iu.test(created.stderr ?? '')) {
-    created = childProcess.spawnSync('gh', baseArgs, { encoding: 'utf8', timeout: 30_000 });
+    created = childProcess.spawnSync('gh', baseArgs, { encoding: 'utf8', timeout: 30_000, windowsHide: true });
   }
   const issueUrl = created.stdout?.trim().split(/\s+/u).find(value => ISSUE_URL_PATTERN.test(value));
   if (created.error || created.status !== 0 || !issueUrl) {
@@ -437,20 +451,23 @@ async function buildDoctorReport(parsed: ParsedArgs, source: 'npm' | 'pip'): Pro
   const endpoint = getPaneDaemonEndpoint(paneDir);
   const platform = collectPlatform();
   const releasePromise = platform.ok
-    ? collectReleaseCheck(parsed, source, platform.platform)
+    ? collectReleaseCheck(parsed, source, platform.platform, releaseCacheFile(paneDir))
     : Promise.resolve({ ok: false, error: platform.error });
   const installedPane = collectInstalledPane(parsed.panePath);
   const daemonPromise = collectDaemonHealth(parsed.paneDir, endpoint);
-  const [release, daemon] = await Promise.all([releasePromise, daemonPromise]);
+  const [release, daemon, workspaces] = await Promise.all([releasePromise, daemonPromise, readWorkspaceSummary(parsed.paneDir)]);
   const remoteDaemonService = await collectRemoteDaemonServiceCheck(parsed, paneDir, daemon);
   const remoteSetup = collectRemoteSetupCheck(
     platform.ok ? platform.platform : undefined,
     'format' in release ? release.format : undefined,
   );
   addRemoteDaemonHealthDiagnostic(remoteSetup, remoteDaemonService);
+  const cliInstalls = parsed.fix ? fixCliInstalls(checkCliInstalls(parsed.paneDir), parsed.paneDir) : checkCliInstalls(parsed.paneDir);
 
   return {
-    ok: release.ok && daemon.reachable && remoteSetup.ready,
+    intro: paneIntro(paneDir),
+    workspaceRules: RUNPANE_CONTRACT.agentContext.workspaceRules,
+    ok: platform.ok && daemon.reachable && remoteSetup.ready && (cliInstalls.fixed ?? []).every(result => result.ok),
     source,
     wrapper: {
       runtime: 'node',
@@ -464,7 +481,9 @@ async function buildDoctorReport(parsed: ParsedArgs, source: 'npm' | 'pip'): Pro
     daemon,
     remoteDaemonService,
     remoteSetup,
+    cliInstalls,
     watchDefaults: watchDefaults(),
+    workspaces,
     nextCommands: [
       'runpane agent-context --json',
       'runpane agent-context --command "<command>" --json',
@@ -847,10 +866,23 @@ function collectPlatform(): { ok: true; platform: PanePlatform } | { ok: false; 
   }
 }
 
-async function collectReleaseCheck(
+/** Where doctor keeps its last good release lookup, so repeated runs don't spend GitHub's rate limit. */
+export function releaseCacheFile(paneDir: string): string {
+  return path.join(paneDir, 'runpane', 'release-cache.json');
+}
+
+/** The step after a failed release lookup; Pane itself is not affected by one. */
+export function releaseLookupNext(hasToken: boolean): string {
+  return hasToken
+    ? 'Check that GH_TOKEN or GITHUB_TOKEN holds a valid GitHub token, or rerun runpane doctor later. Pane itself is not affected.'
+    : 'Set GH_TOKEN or GITHUB_TOKEN to a GitHub token to raise GitHub\'s rate limit, or rerun runpane doctor later. Pane itself is not affected.';
+}
+
+export async function collectReleaseCheck(
   parsed: ParsedArgs,
   source: 'npm' | 'pip',
-  platform: PanePlatform
+  platform: PanePlatform,
+  cacheFile: string,
 ): Promise<DoctorReleaseCheck> {
   try {
     const release = await resolveRelease({
@@ -861,8 +893,9 @@ async function collectReleaseCheck(
       format: parsed.format,
       target: 'client',
       fetchTimeoutMs: DOCTOR_RELEASE_TIMEOUT_MS,
+      cacheFile,
     });
-    return {
+    const check: DoctorReleaseCheck = {
       ok: true,
       tagName: release.release.tag_name,
       artifactName: release.artifact.name,
@@ -870,10 +903,24 @@ async function collectReleaseCheck(
       preferredDownloadUrl: release.preferredDownloadUrl,
       fallbackDownloadUrl: release.fallbackDownloadUrl,
     };
+    if (release.lookup) {
+      check.cached = release.lookup.cached;
+      check.fetchedAt = release.lookup.fetchedAt;
+      if (release.lookup.refreshError !== undefined) {
+        check.severity = 'warning';
+        check.code = 'RUNPANE_RELEASE_CHECK_CACHED';
+        check.error = `Could not refresh the release lookup (${release.lookup.refreshError}), so this is the one cached at ${release.lookup.fetchedAt}.`;
+        check.next = releaseLookupNext(githubToken() !== undefined);
+      }
+    }
+    return check;
   } catch (error) {
     return {
       ok: false,
-      error: errorMessage(error),
+      severity: 'warning',
+      code: 'RUNPANE_RELEASE_CHECK_FAILED',
+      error: `Could not look up the latest Pane release, and no recent lookup is cached: ${errorMessage(error)}`,
+      next: releaseLookupNext(githubToken() !== undefined),
     };
   }
 }
@@ -912,7 +959,7 @@ async function collectDaemonHealth(paneDir: string | undefined, endpoint: PaneDa
   }
 }
 
-function resolveDaemonRecoveryCommand(endpoint: PaneDaemonEndpoint, message: string): string {
+export function resolveDaemonRecoveryCommand(endpoint: PaneDaemonEndpoint, message: string): string {
   if (
     endpoint.transport === 'unix'
     && (message.includes('ECONNREFUSED') || fs.existsSync(endpoint.path))
@@ -920,31 +967,42 @@ function resolveDaemonRecoveryCommand(endpoint: PaneDaemonEndpoint, message: str
     return 'Quit Pane completely, reopen Pane, then rerun runpane doctor --json';
   }
 
+  if (endpoint.transport === 'unix') {
+    // Not running, or a /tmp cleanup deleted the socket of a running Pane, which re-creates it.
+    return 'Open Pane. If it is already open, wait 5 s for it to re-create its socket, or quit and reopen Pane. Then rerun runpane doctor --json';
+  }
+
   return 'Open Pane, then rerun runpane doctor --json';
 }
 
 export function watchDefaults(): DoctorWatchDefaults {
-  const { heartbeatSeconds, idleAfterMs, settleMs, blockedSettleMs, minIntervalMs, idleBackoff } = RUNPANE_CONTRACT.defaults.watch;
-  return { heartbeatSeconds, idleAfterMs, settleMs, blockedSettleMs, minIntervalMs, idleBackoff, kinds: 'all' };
+  return RUNPANE_CONTRACT.defaults.watch;
 }
 
 export function formatWatchDefaults(defaults: DoctorWatchDefaults): string {
-  return `Watch defaults (--follow): heartbeat ${defaults.heartbeatSeconds}s, idle-after ${defaults.idleAfterMs}ms, `
-    + `settle ${defaults.settleMs}ms, blocked-settle ${defaults.blockedSettleMs}ms, min-interval ${defaults.minIntervalMs}ms, `
-    + `idle-backoff ${defaults.idleBackoff ? 'on' : 'off'}, kinds ${defaults.kinds}`;
+  const follow = defaults.follow;
+  return `Watch defaults (--follow): heartbeat ${follow.heartbeat}, idle-after ${follow.idleAfter}, `
+    + `ready-settle ${follow.readySettle}, blocked-settle ${follow.blockedSettle}, min-interval ${follow.minInterval}, `
+    + `expire-after ${follow.expireAfter}, idle-backoff ${follow.idleBackoff ? 'on' : 'off'}, kinds ${follow.kinds.join(',')}`;
 }
 
 function renderDoctorText(report: DoctorReport): void {
+  console.log(renderPaneIntro(report.intro, report.workspaceRules));
+  console.log('');
   if (report.platform) {
     console.log(`Platform: ${report.platform.os}/${report.platform.arch}`);
   }
 
   if (report.release.ok) {
-    console.log(`Latest release: ${report.release.tagName}`);
+    console.log(`Latest release: ${report.release.tagName}${report.release.cached ? ` (cached ${report.release.fetchedAt})` : ''}`);
     console.log(`Selected artifact: ${report.release.artifactName}`);
     console.log(`Website URL: ${report.release.preferredDownloadUrl}`);
     console.log(`GitHub fallback: ${report.release.fallbackDownloadUrl}`);
-  } else {
+  }
+  if (report.release.severity === 'warning') {
+    console.error(`Release check warning: ${report.release.error ?? 'unknown error'}`);
+    if (report.release.next) console.error(`Next: ${report.release.next}`);
+  } else if (!report.release.ok) {
     console.error(`Release check: failed - ${report.release.error ?? 'unknown error'}`);
   }
 
@@ -978,9 +1036,31 @@ function renderDoctorText(report: DoctorReport): void {
     }
   }
 
+  renderCliInstalls(report.cliInstalls);
   console.log(formatWatchDefaults(report.watchDefaults));
+  for (const line of report.workspaces.lines) console.log(line);
   console.log('Agent discovery: run "runpane doctor --json" before Pane actions, then "runpane agent-context --json" for full CLI context.');
   console.log('Remote setup: run "runpane setup" for guided setup, or "runpane install daemon --label <name>" for scripting.');
+}
+
+function renderCliInstalls(check: CliInstallsCheck): void {
+  console.log('runpane on PATH, first wins:');
+  if (check.installs.length === 0) console.log('  none');
+  for (const install of check.installs) {
+    const origin = install.origin === 'pane' ? 'Pane-managed'
+      : install.origin === 'npm' ? `npm global, prefix ${install.npmPrefix}` : 'other';
+    console.log(`  ${install.path}  ${install.version ?? 'unknown version'}  (${origin})`);
+  }
+  for (const result of check.fixed ?? []) {
+    console.log(result.ok ? `  Fixed: ${result.command}` : `  Fix failed: ${result.command} - ${result.error}`);
+  }
+  for (const warning of check.warnings) {
+    console.log(`  Warning ${warning.code}: ${warning.message}`);
+    console.log(`  Fix: ${warning.fix}`);
+  }
+  if (check.warnings.some(warning => warning.code === 'RUNPANE_STALE_INSTALL')) {
+    console.log('  Run "runpane doctor --fix" to update the stale npm installs.');
+  }
 }
 
 function errorMessage(cause: unknown): string {
