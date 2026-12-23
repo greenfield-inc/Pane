@@ -154,9 +154,14 @@ export class ChunkedUploadStore {
     const cutoff = this.now() - ABANDONED_UPLOAD_MS;
     await Promise.all(names.filter(name => name.endsWith('.json')).map(async name => {
       const uploadId = name.slice(0, -'.json'.length);
-      await this.exclusive(uploadId, async () => {
+      const abandoned = async () => {
         const stat = await fs.stat(path.join(this.dir, name)).catch(() => null);
-        if (stat && stat.mtimeMs < cutoff) await this.remove(uploadId);
+        return stat !== null && stat.mtimeMs < cutoff;
+      };
+      // Asked again under the lock, since the upload may have resumed. A fresh one is never waited for.
+      if (!await abandoned()) return;
+      await this.exclusive(uploadId, async () => {
+        if (await abandoned()) await this.remove(uploadId);
       });
     }));
   }
