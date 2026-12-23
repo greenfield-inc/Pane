@@ -14,6 +14,42 @@ export interface SessionToolSpec {
   customResume?: CustomCommandResume | null;
 }
 
+/** One thing the Session stage can open, as its "+" menu and an empty right side offer it. */
+export interface SessionTool {
+  id: string;
+  name: string;
+  icon: React.ReactNode;
+  /** One of the built-in agents. */
+  isAgent?: boolean;
+  spec: SessionToolSpec;
+}
+
+const ICON = 'h-3.5 w-3.5 flex-shrink-0';
+
+/** Everything a Session's stage can open now, in the "+" menu's order. */
+export function useSessionTools(): SessionTool[] {
+  const customCommands = useConfigStore(state => state.config?.customCommands);
+  const notesEnabled = useConfigStore(state => isNotesEnabled(state.config));
+  return useMemo<SessionTool[]>(() => [
+    ...(notesEnabled ? [{ id: 'notes', name: 'Notes', icon: <FileText className={ICON} />, spec: { type: 'notes' as const, title: 'Notes' } }] : []),
+    { id: 'terminal', name: 'Terminal', icon: <Terminal className={ICON} />, spec: { type: 'terminal', title: 'Terminal' } },
+    { id: 'browser', name: 'Browser', icon: <Globe className={ICON} />, spec: { type: 'browser', title: 'Browser' } },
+    ...visibleAgentPresets().map(preset => ({
+      id: `preset-${preset.id}`,
+      name: preset.title,
+      icon: getCliBrandIcon(preset.iconKey, ICON),
+      isAgent: true,
+      spec: { type: 'terminal' as const, title: preset.title, initialCommand: preset.command },
+    })),
+    ...(customCommands ?? []).map((command, index) => ({
+      id: `custom-${index}`,
+      name: command.name,
+      icon: getCliBrandIcon(command.command, ICON) ?? <TerminalSquare className={ICON} />,
+      spec: { type: 'terminal' as const, title: command.name, initialCommand: command.command, customResume: command.resume },
+    })),
+  ], [customCommands, notesEnabled]);
+}
+
 /**
  * The Session stage's "+" menu: the same tools a pane's Add tool menu offers —
  * a terminal, a browser, the built-in agents, and saved custom commands — opened
@@ -23,31 +59,12 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
   onAdd: (tool: SessionToolSpec) => void;
   disabled?: boolean;
 }) {
-  const customCommands = useConfigStore(state => state.config?.customCommands);
-  const notesEnabled = useConfigStore(state => isNotesEnabled(state.config));
-  const items = useMemo<DropdownItem[]>(() => {
-    const labelled = (icon: React.ReactNode, text: string) => (
-      <span className="flex min-w-0 items-center gap-2">{icon}<span className="truncate">{text}</span></span>
-    );
-    return [
-      ...(notesEnabled ? [{ id: 'notes', label: labelled(<FileText className="h-3.5 w-3.5" />, 'Notes'), onClick: () => onAdd({ type: 'notes', title: 'Notes' }) }] : []),
-      { id: 'terminal', label: labelled(<Terminal className="h-3.5 w-3.5 flex-shrink-0" />, 'Terminal'), onClick: () => onAdd({ type: 'terminal', title: 'Terminal' }) },
-      { id: 'browser', label: labelled(<Globe className="h-3.5 w-3.5 flex-shrink-0" />, 'Browser'), onClick: () => onAdd({ type: 'browser', title: 'Browser' }) },
-      ...visibleAgentPresets().map(preset => ({
-        id: `preset-${preset.id}`,
-        label: labelled(getCliBrandIcon(preset.iconKey, 'h-3.5 w-3.5 flex-shrink-0'), preset.title),
-        onClick: () => onAdd({ type: 'terminal', title: preset.title, initialCommand: preset.command }),
-      })),
-      ...(customCommands ?? []).map((command, index) => ({
-        id: `custom-${index}`,
-        label: labelled(
-          getCliBrandIcon(command.command, 'h-3.5 w-3.5 flex-shrink-0') ?? <TerminalSquare className="h-3.5 w-3.5 flex-shrink-0" />,
-          command.name,
-        ),
-        onClick: () => onAdd({ type: 'terminal', title: command.name, initialCommand: command.command, customResume: command.resume }),
-      })),
-    ];
-  }, [customCommands, notesEnabled, onAdd]);
+  const tools = useSessionTools();
+  const items = useMemo<DropdownItem[]>(() => tools.map(tool => ({
+    id: tool.id,
+    label: <span className="flex min-w-0 items-center gap-2">{tool.icon}<span className="truncate">{tool.name}</span></span>,
+    onClick: () => onAdd(tool.spec),
+  })), [tools, onAdd]);
 
   return (
     <Dropdown

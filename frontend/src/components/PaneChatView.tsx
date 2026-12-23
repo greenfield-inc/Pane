@@ -1007,7 +1007,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
       {showSettings && <SessionSettingsDialog record={newestFullRecord(view.session, overview?.session)} onClose={() => setShowSettings(false)} onSave={saveOverview} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <SessionProvider session={view.internalSession}>
-          <SessionWorkspacePanels agentPanel={view.panel} agentPanelIds={Object.values(view.session.panelIds)}
+          <SessionWorkspacePanels session={view.session} agentPanel={view.panel} agentPanelIds={Object.values(view.session.panelIds)}
             toolbarActions={sessionControls}
             stageNotice={showsTrustPrompt && <FolderTrustNotice />}
             approval={{
