@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CLI_AGENT_TYPES,
   isCliAgentType,
+  isPlainAgentCommand,
   isShellProcessName,
   isVersionedExecutableName,
   resolveAgentTypeFromCommand,
@@ -12,7 +13,7 @@ import {
 type CommandClassificationCase = {
   name: string;
   command: string | undefined;
-  expected: 'claude' | 'codex' | 'cursor' | undefined;
+  expected: string | undefined;
   platformHint?: NodeJS.Platform;
 };
 
@@ -20,6 +21,19 @@ const COMMAND_CLASSIFICATION_CASES: CommandClassificationCase[] = [
   { name: 'direct Claude command', command: 'claude --dangerously-skip-permissions', expected: 'claude' },
   { name: 'direct Codex command', command: 'codex --yolo', expected: 'codex' },
   { name: 'direct Cursor command', command: 'cursor-agent --force --trust', expected: 'cursor' },
+  { name: 'direct OpenCode command', command: 'opencode --auto', expected: 'opencode' },
+  { name: 'quoted OpenCode command', command: "'opencode' --auto", expected: 'opencode' },
+  { name: 'direct Pi command', command: 'pi', expected: 'pi' },
+  { name: 'Pi command with flags', command: 'pi --thinking high', expected: 'pi' },
+  { name: 'Pi by absolute path', command: '/opt/homebrew/bin/pi', expected: 'pi' },
+  { name: 'Pi after an environment assignment', command: 'PI_OFFLINE=1 pi', expected: 'pi' },
+  { name: 'direct Antigravity command', command: 'agy --dangerously-skip-permissions', expected: 'agy' },
+  { name: 'Antigravity by ~/.local/bin path', command: '/Users/dev/.local/bin/agy --dangerously-skip-permissions', expected: 'agy' },
+  {
+    name: 'path-qualified OpenCode command',
+    command: '/usr/local/bin/opencode --auto',
+    expected: 'opencode',
+  },
   {
     name: 'POSIX single-quoted path with spaces',
     command: "'/opt/OpenAI tools/codex' --yolo",
@@ -131,6 +145,9 @@ const COMMAND_CLASSIFICATION_CASES: CommandClassificationCase[] = [
   { name: 'agent-like directory name', command: '/tmp/claude-501/x.sh', expected: undefined },
   { name: 'Claude executable substring', command: 'claude-code-something', expected: undefined },
   { name: 'Cursor executable substring', command: 'mycursor-agent', expected: undefined },
+  { name: 'OpenCode executable substring', command: 'my-opencode-wrapper', expected: undefined },
+  { name: 'Pi executable substring', command: 'pip install -e .', expected: undefined },
+  { name: 'Pi as an ssh user', command: 'ssh pi@raspberrypi.local', expected: undefined },
   { name: 'agent name in an argument', command: 'echo cursor-agent', expected: undefined },
   { name: 'shell option without command mode', command: 'bash --norc cursor-agent', expected: undefined },
   { name: 'unterminated single quote', command: "'cursor-agent", expected: undefined },
@@ -147,7 +164,7 @@ const COMMAND_CLASSIFICATION_CASES: CommandClassificationCase[] = [
 
 describe('CLI_AGENT_TYPES', () => {
   it('lists the supported agents', () => {
-    expect([...CLI_AGENT_TYPES].sort()).toEqual(['claude', 'codex', 'cursor']);
+    expect([...CLI_AGENT_TYPES].sort()).toEqual(['agy', 'claude', 'codex', 'cursor', 'opencode', 'pi']);
   });
 });
 
@@ -156,6 +173,9 @@ describe('isCliAgentType', () => {
     expect(isCliAgentType('claude')).toBe(true);
     expect(isCliAgentType('codex')).toBe(true);
     expect(isCliAgentType('cursor')).toBe(true);
+    expect(isCliAgentType('opencode')).toBe(true);
+    expect(isCliAgentType('pi')).toBe(true);
+    expect(isCliAgentType('agy')).toBe(true);
     expect(isCliAgentType('aider')).toBe(false);
     expect(isCliAgentType(undefined)).toBe(false);
     expect(isCliAgentType(null)).toBe(false);
@@ -174,10 +194,18 @@ describe('foreground process identity', () => {
     ['claude', 'claude'],
     ['codex', 'codex'],
     ['cursor-agent', 'cursor'],
+    ['opencode', 'opencode'],
+    ['/usr/local/bin/opencode', 'opencode'],
+    ['pi', 'pi'],
+    ['agy', 'agy'],
+    ['/Users/dev/.local/bin/agy', 'agy'],
+    ['agy-helper', undefined],
+    ['pip', undefined],
     ['/usr/local/bin/codex', 'codex'],
     ['codex.exe', 'codex'],
     ['node', undefined],
     ['agent-farm', undefined],
+    ['my-opencode-wrapper', undefined],
     ['2.1.283', undefined],
     [undefined, undefined],
   ] as const)('maps process %s to %s', (name, expected) => {
@@ -202,5 +230,16 @@ describe('foreground process identity', () => {
     expect(resolveAgentTypeFromExecutablePath('/opt/homebrew/Caskroom/codex/0.157.1/bin/codex')).toBe('codex');
     expect(resolveAgentTypeFromExecutablePath('/Users/me/tools/versions/2.1.283')).toBeUndefined();
     expect(resolveAgentTypeFromExecutablePath(undefined)).toBeUndefined();
+  });
+});
+
+describe('isPlainAgentCommand', () => {
+  // Pane answers Claude's trust prompt for a Session's own folder only for a plain command.
+  it.each([`claude 'fix #123 today'`, 'claude --model opus'])('treats %s as plain', (command) => {
+    expect(isPlainAgentCommand(command, 'claude')).toBe(true);
+  });
+
+  it.each(['claude && echo done', 'claude "$(cat rules.md)"', 'claude > log.txt'])('treats %s as more than one program run', (command) => {
+    expect(isPlainAgentCommand(command, 'claude')).toBe(false);
   });
 });

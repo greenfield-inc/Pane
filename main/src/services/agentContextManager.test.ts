@@ -1,9 +1,10 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyManagedAgentsMdSetting,
+  dropTodosFromManagedAgentsMd,
   ensureProjectAgentContext,
   PANE_AGENT_CONTEXT_END,
   PANE_AGENT_CONTEXT_START,
@@ -59,6 +60,65 @@ describe('agentContextManager', () => {
     expect(content).toContain(PANE_AGENT_CONTEXT_END);
   });
 
+  describe('with To-dos removed', () => {
+    const paragraph = 'To-dos: `runpane todos` (or the `todos_*` MCP tools) is a work list Pane keeps moving.\n';
+    /** A repository whose section an earlier Pane wrote with To-dos on. */
+    async function publishedWithTodos(): Promise<{ path: string; agentsFile: string; without: string }> {
+      const projectPath = await createTempProject();
+      const agentsFile = path.join(projectPath, 'AGENTS.md');
+      await fs.writeFile(agentsFile, '# Repo Rules\n\nTo-dos: ours, not Pane\'s.\n', 'utf8');
+      await ensureProjectAgentContext({ path: projectPath }, enabledConfig());
+      const without = await fs.readFile(agentsFile, 'utf8');
+      await fs.writeFile(agentsFile, without.replace(PANE_AGENT_CONTEXT_END, `${paragraph}${PANE_AGENT_CONTEXT_END}`), 'utf8');
+      return { path: projectPath, agentsFile, without };
+    }
+
+    it('writes no To-dos paragraph', async () => {
+      const projectPath = await createTempProject();
+      await ensureProjectAgentContext({ path: projectPath }, enabledConfig());
+      const content = await fs.readFile(path.join(projectPath, 'AGENTS.md'), 'utf8');
+      expect(content).not.toMatch(/to-do|todos|--todo/i);
+      expect(content).toContain('This repository is used with [Pane]');
+    });
+
+    it('takes the paragraph out of every repository that has it, keeps the person\'s own lines, and writes once', async () => {
+      const published = [await publishedWithTodos(), await publishedWithTodos()];
+      await dropTodosFromManagedAgentsMd(enabledConfig(), published);
+      for (const { agentsFile, without } of published) expect(await fs.readFile(agentsFile, 'utf8')).toBe(without);
+      const written = (await fs.stat(published[0].agentsFile)).mtimeMs;
+      await dropTodosFromManagedAgentsMd(enabledConfig(), published);
+      expect((await fs.stat(published[0].agentsFile)).mtimeMs).toBe(written);
+    });
+
+    it('publishes nothing in a repository without Pane\'s section, and passes one that is gone', async () => {
+      const bare = await createTempProject();
+      const mine = await createTempProject();
+      await fs.writeFile(path.join(mine, 'AGENTS.md'), 'To-dos: mine\n', 'utf8');
+      const last = await publishedWithTodos();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await dropTodosFromManagedAgentsMd(enabledConfig(), [{ path: bare }, { path: mine }, { path: path.join(bare, 'gone') }, last]);
+      warn.mockRestore();
+      await expect(fs.access(path.join(bare, 'AGENTS.md'))).rejects.toThrow();
+      expect(await fs.readFile(path.join(mine, 'AGENTS.md'), 'utf8')).toBe('To-dos: mine\n');
+      expect(await fs.readFile(last.agentsFile, 'utf8')).toBe(last.without);
+    });
+
+    it('never puts back a section taken out by turning publishing off at the same time', async () => {
+      const published = await Promise.all(Array.from({ length: 12 }, () => publishedWithTodos()));
+      await Promise.all([
+        dropTodosFromManagedAgentsMd(enabledConfig(), published),
+        applyManagedAgentsMdSetting(disabledConfig(), { all: () => published, active: () => null }),
+      ]);
+      for (const { agentsFile } of published) expect(await fs.readFile(agentsFile, 'utf8')).not.toContain(PANE_AGENT_CONTEXT_START);
+    });
+
+    it('leaves the section alone while publishing is off', async () => {
+      const { path: projectPath, agentsFile } = await publishedWithTodos();
+      await dropTodosFromManagedAgentsMd(disabledConfig(), [{ path: projectPath }]);
+      expect(await fs.readFile(agentsFile, 'utf8')).toContain(paragraph);
+    });
+  });
+
   it('leaves repositories untouched when the setting is absent', async () => {
     const projectPath = await createTempProject();
 
@@ -85,6 +145,44 @@ describe('agentContextManager', () => {
     const kept = await fs.readFile(path.join(inactive, 'AGENTS.md'), 'utf8');
     expect(kept).toContain('Keep this line.');
     expect(kept).not.toContain(PANE_AGENT_CONTEXT_START);
+  });
+
+  const toggle = (config: ReturnType<typeof enabledConfig>, projectPath: string) =>
+    applyManagedAgentsMdSetting(config, { all: () => [{ path: projectPath }], active: () => ({ path: projectPath }) });
+
+  it.each([
+    ['text with a final line break', '# Repo Rules\n\nKeep this line.\n'],
+    ['text without a final line break', '# Repo Rules\n\nKeep this line.'],
+    ['CRLF text', '# Repo Rules\r\n\r\nKeep this line.\r\n'],
+    ['a byte order mark', '﻿# Repo Rules\n'],
+    ['blank lines only', '\n\n'],
+  ])('gives back %s byte for byte after publishing turns on, on again and off', async (_name, own) => {
+    const projectPath = await createTempProject();
+    const agentsPath = path.join(projectPath, 'AGENTS.md');
+    await fs.writeFile(agentsPath, own, 'utf8');
+
+    expect(await toggle(enabledConfig(), projectPath)).toBe(true);
+    const on = await fs.readFile(agentsPath, 'utf8');
+    expect(on.startsWith(own)).toBe(true);
+    expect(on).toContain(PANE_AGENT_CONTEXT_END);
+    expect(await toggle(enabledConfig(), projectPath)).toBe(true);
+    await expect(fs.readFile(agentsPath, 'utf8')).resolves.toBe(on);
+
+    expect(await toggle(disabledConfig(), projectPath)).toBe(true);
+    await expect(fs.readFile(agentsPath, 'utf8')).resolves.toBe(own);
+  });
+
+  it('leaves AGENTS.md alone when a Pane section in it has no end marker', async () => {
+    const projectPath = await createTempProject();
+    const agentsPath = path.join(projectPath, 'AGENTS.md');
+    const own = `# Repo Rules\n${PANE_AGENT_CONTEXT_START}\nhalf a section\n\n# My own section\nKeep this line.\n`;
+    await fs.writeFile(agentsPath, own, 'utf8');
+
+    // Left alone is a settled outcome, so the cleanup that runs at launch doesn't fail every time.
+    expect(await toggle(enabledConfig(), projectPath)).toBe(true);
+    expect(await toggle(disabledConfig(), projectPath)).toBe(true);
+    await expect(fs.readFile(agentsPath, 'utf8')).resolves.toBe(own);
+    await expect(ensureProjectAgentContext({ path: projectPath }, enabledConfig())).resolves.toMatchObject({ changed: false, skipped: 'unsafe-file' });
   });
 
   it('retries removal when a saved project becomes available again', async () => {

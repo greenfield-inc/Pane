@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generatePaneName, sanitizePaneName, type PaneNameBranchInfo } from './paneName';
+import { generatePaneName, sanitizePaneName, type PaneNameBranchInfo } from '../../../shared/utils/paneName';
 
 function branch(overrides: Partial<PaneNameBranchInfo> & Pick<PaneNameBranchInfo, 'name'>): PaneNameBranchInfo {
   return {

@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CommandRunner } from '../../utils/commandRunner';
+import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { CommandRunner } from '../../utils/commandRunner';
 
 function partialMock<Contract>(implementation: Partial<Contract>): Contract {
   // SAFETY: Each test fixture implements every dependency member reached by
   // its scenario; unexpected calls fail immediately.
   return implementation as Contract;
 }
-import type { PathResolver } from '../../utils/pathResolver';
+import { PathResolver } from '../../utils/pathResolver';
 import { resolveDefaultWorktreeBase, WorktreeManager } from '../worktreeManager';
 import { worktreePoolManager } from '../worktreePoolManager';
 
@@ -124,7 +127,7 @@ describe('WorktreeManager.resolveWorkingDirectory', () => {
       undefined,
       true,
       undefined,
-      partialMock<PathResolver>({}),
+      new PathResolver({ path: '/repo' }),
       runner,
     );
 
@@ -141,6 +144,7 @@ describe('WorktreeManager.resolveWorkingDirectory', () => {
       worktreePath: '/repo/worktrees/pane',
       baseCommit: 'base-commit',
       baseBranch: 'origin/main',
+      base: { ref: 'origin/main', commit: 'base-commit', refresh: 'skipped' },
     });
   });
 
@@ -169,7 +173,7 @@ describe('WorktreeManager.resolveWorkingDirectory', () => {
       undefined,
       true,
       undefined,
-      partialMock<PathResolver>({}),
+      new PathResolver({ path: '/repo' }),
       runner,
     );
 
@@ -216,7 +220,7 @@ describe('WorktreeManager.resolveWorkingDirectory', () => {
     });
 
     await manager.resolveWorkingDirectory(
-      '/repo', 'w5a', 'release/foo', true, undefined, partialMock<PathResolver>({}), runner,
+      '/repo', 'w5a', 'release/foo', true, undefined, new PathResolver({ path: '/repo' }), runner,
       { branchName: 'agents/w5a' },
     );
 
@@ -240,7 +244,7 @@ describe('WorktreeManager.resolveWorkingDirectory', () => {
     const createWorktree = vi.spyOn(manager, 'createWorktree');
 
     await expect(manager.resolveWorkingDirectory(
-      '/repo', 'w5a', 'origin/main', true, undefined, partialMock<PathResolver>({}), runner,
+      '/repo', 'w5a', 'origin/main', true, undefined, new PathResolver({ path: '/repo' }), runner,
       { branchName },
     )).rejects.toThrow(message);
     expect(claimReserve).not.toHaveBeenCalled();
@@ -250,8 +254,8 @@ describe('WorktreeManager.resolveWorkingDirectory', () => {
   it('renames a claimed reserve branch to the exact requested name', async () => {
     const runner = commandRunner(async command => {
       if (command === 'git check-ref-format --branch agents/w5a') return { stdout: 'agents/w5a\n', stderr: '' };
-      if (command === 'git fetch' || command.startsWith('git worktree add -b ')) return { stdout: '', stderr: '' };
-      if (command === 'git rev-parse --verify --end-of-options origin/main') {
+      if (command.startsWith('git worktree add -b ')) return { stdout: '', stderr: '' };
+      if (command === 'git rev-parse --verify --end-of-options origin/main^{commit}') {
         return { stdout: 'base-commit\n', stderr: '' };
       }
       if (command.startsWith('git worktree move ') || command.startsWith('git branch -m ')) return { stdout: '', stderr: '' };
@@ -425,4 +429,151 @@ describe('WorktreeManager.getSessionLocalBaseBranch', () => {
 
     expect(localBaseBranch).toBe('release');
   });
+});
+
+describe('WorktreeManager.initializeProject', () => {
+  const commands: Array<Promise<unknown>> = [];
+
+  async function initRepo(): Promise<{ repo: string; runner: CommandRunner }> {
+    const repo = await mkdtemp(join(tmpdir(), 'pane-worktree-exclude-'));
+    const runner = new CommandRunner({ path: repo });
+    // initializeProject starts git in the background (fast config, trash sweep)
+    // without awaiting it. Record every command so cleanup can wait for them.
+    const execFile = runner.execFile.bind(runner);
+    vi.spyOn(runner, 'execFile').mockImplementation((...args) => {
+      const command = execFile(...args);
+      commands.push(command);
+      return command;
+    });
+    await runner.execFile('git', ['init', '--initial-branch=main'], repo);
+    await runner.execFile('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'init'], repo);
+    return { repo, runner };
+  }
+
+  // On Windows a folder a running git sits in cannot be deleted, and files stay
+  // locked briefly after git exits. Wait for every command, including ones a
+  // finished command started, then remove.
+  async function removeRepo(repo: string): Promise<void> {
+    let settled: number;
+    do {
+      settled = commands.length;
+      await Promise.allSettled(commands);
+      await new Promise(resolve => setImmediate(resolve));
+    } while (settled !== commands.length);
+    commands.length = 0;
+    await rm(repo, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+  }
+
+  it("keeps Pane's worktree folder out of the main checkout's git status", async () => {
+    const { repo, runner } = await initRepo();
+    try {
+      await new WorktreeManager().initializeProject(repo, undefined, new PathResolver({ path: repo }), runner);
+      await runner.execFile('git', ['worktree', 'add', '-b', 'feature', join(repo, 'worktrees', 'feature')], repo);
+
+      const { stdout } = await runner.execFile('git', ['status', '--porcelain'], repo);
+      expect(stdout).toBe('');
+    } finally {
+      await removeRepo(repo);
+    }
+  });
+
+  it('hides a worktree folder named with ignore-pattern characters literally', async () => {
+    const { repo, runner } = await initRepo();
+    try {
+      await new WorktreeManager().initializeProject(repo, 'trees[1]', new PathResolver({ path: repo }), runner);
+      await runner.execFile('git', ['worktree', 'add', '-b', 'feature', join(repo, 'trees[1]', 'feature')], repo);
+      await mkdir(join(repo, 'trees1'));
+      await writeFile(join(repo, 'trees1', 'source.ts'), '');
+
+      const { stdout } = await runner.execFile('git', ['status', '--porcelain'], repo);
+      expect(stdout).toBe('?? trees1/\n');
+    } finally {
+      await removeRepo(repo);
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps a backslash in a POSIX folder name literal', async () => {
+    const { repo, runner } = await initRepo();
+    try {
+      await new WorktreeManager().initializeProject(repo, 'trees\\1', new PathResolver({ path: repo }), runner);
+      await runner.execFile('git', ['worktree', 'add', '-b', 'feature', join(repo, 'trees\\1', 'feature')], repo);
+      await mkdir(join(repo, 'trees', '1'), { recursive: true });
+      await writeFile(join(repo, 'trees', '1', 'source.ts'), '');
+
+      const { stdout } = await runner.execFile('git', ['status', '--porcelain'], repo);
+      expect(stdout).toBe('?? trees/\n');
+    } finally {
+      await removeRepo(repo);
+    }
+  });
+
+  it('hides a custom worktree folder that a reserve worktree creates', async () => {
+    const { repo, runner } = await initRepo();
+    try {
+      await new WorktreeManager().seedReserve(repo, 'custom-trees', new PathResolver({ path: repo }), runner);
+
+      const { stdout } = await runner.execFile('git', ['status', '--porcelain'], repo);
+      expect(stdout).toBe('');
+    } finally {
+      await removeRepo(repo);
+    }
+  });
+
+describe('removeWorktreeAtPath reports a worktree removed only when its folder is gone', () => {
+  /** A project inside WSL: Pane leaves removal to git there, so git's answer is all it has. */
+  function wslRunner(removeWorktree: () => Promise<void>): CommandRunner {
+    return partialMock<CommandRunner>({
+      wslContext: partialMock<NonNullable<CommandRunner['wslContext']>>({ distribution: 'Ubuntu' }),
+      execFile: vi.fn(async (_file, args) => {
+        if (args.includes('remove')) await removeWorktree();
+        return { stdout: '', stderr: '', exitCode: 0 };
+      }),
+    });
+  }
+  const gitForgotIt = async () => {
+    throw Object.assign(new Error('git failed'), { stderr: "fatal: 'feature' is not a working tree" });
+  };
+  async function leftover(): Promise<{ project: string; folder: string }> {
+    const project = await mkdtemp(join(tmpdir(), 'pane-not-removed-'));
+    const folder = join(project, 'worktrees', 'feature');
+    await mkdir(join(folder, 'node_modules'), { recursive: true });
+    await writeFile(join(folder, 'node_modules', 'held.asar'), 'still here');
+    return { project, folder };
+  }
+
+  it('fails when git reports the worktree removed and the folder is still on disk', async () => {
+    const { project, folder } = await leftover();
+    try {
+      await expect(new WorktreeManager().removeWorktreeAtPath(project, folder, undefined, new PathResolver({ path: project }), wslRunner(async () => undefined)))
+        .rejects.toMatchObject({
+          code: 'ERR_WORKTREE_NOT_REMOVED',
+          message: `Git no longer has a worktree at ${folder}, but the folder is still on disk.`,
+          next: 'Close any program using the folder, then delete the folder yourself. Pane will not remove it later.',
+        });
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it('fails the same way for a folder git has already forgotten, instead of calling it removed', async () => {
+    const { project, folder } = await leftover();
+    try {
+      await expect(new WorktreeManager().removeWorktreeAtPath(project, folder, undefined, new PathResolver({ path: project }), wslRunner(gitForgotIt)))
+        .rejects.toMatchObject({ code: 'ERR_WORKTREE_NOT_REMOVED' });
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+
+  it('still counts a worktree git has forgotten as removed once its folder is gone', async () => {
+    const { project, folder } = await leftover();
+    try {
+      await rm(folder, { recursive: true });
+      await expect(new WorktreeManager().removeWorktreeAtPath(project, folder, undefined, new PathResolver({ path: project }), wslRunner(gitForgotIt)))
+        .resolves.toBe('done');
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
+  });
+});
 });

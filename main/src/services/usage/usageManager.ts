@@ -1,4 +1,5 @@
 import { existsSync } from 'fs';
+import { createPausableInterval, type PausableInterval } from '../../utils/pausableInterval';
 import { stat } from 'fs/promises';
 import { homedir } from 'os';
 import { join } from 'path';
@@ -10,6 +11,10 @@ import { isFileUnchanged, resolveStartOffset, scanJsonlFile } from './jsonlScann
 import { getPricingSource } from './modelPricing';
 import { OpenRouterPriceProvider } from './openRouterPriceProvider';
 import { getAppDirectory } from '../../utils/appDirectory';
+import { agentLogsDirectory } from '../archiveRetention';
+import { readUsageAccounts } from './usageAccounts';
+import { getUsageMachineIdentity } from './usageMachineId';
+import type { LeaderboardSnapshot } from '../../../../shared/types/leaderboard';
 import {
   DEFAULT_USAGE_RANGE_DAYS,
   USAGE_PARSER_VERSION,
@@ -44,10 +49,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function transcriptRoots(): TranscriptRoot[] {
   const home = homedir();
-  return [
+  const homeRoots: TranscriptRoot[] = [
     { provider: 'claude', path: join(home, '.claude', 'projects') },
     { provider: 'codex', path: join(home, '.codex', 'sessions') },
   ];
+  // Logs Pane kept from folders it deleted (archiveRetention.ts); moved, never copied, so nothing counts twice.
+  return [...homeRoots, ...homeRoots.map(root => ({ provider: root.provider, path: join(agentLogsDirectory(), root.provider) }))];
 }
 
 /**
@@ -66,19 +73,21 @@ export class UsageManager {
     roots?: () => TranscriptRoot[];
     repository?: UsageRepository;
     scanFile?: typeof scanJsonlFile;
-    createPriceProvider?: () => Pick<OpenRouterPriceProvider, 'start' | 'stop'>;
+    createPriceProvider?: () => Pick<OpenRouterPriceProvider, 'start' | 'stop' | 'setPaused'>;
   } = {}) {}
 
   // Resolved on first use, not in the constructor: this module is imported at
   // load time and the database handle is only guaranteed after initialisation.
   private repositoryRef: UsageRepository | null = null;
   private aggregatorRef: UsageAggregator | null = null;
-  private priceProvider: Pick<OpenRouterPriceProvider, 'start' | 'stop'> | null = null;
-  private pollingTimer: NodeJS.Timeout | undefined;
+  private priceProvider: Pick<OpenRouterPriceProvider, 'start' | 'stop' | 'setPaused'> | null = null;
+  private polling: PausableInterval | undefined;
+  private paused = false;
   private started = false;
   private generation = 0;
   private scanQueue: Promise<void> = Promise.resolve();
   private pendingScan: Promise<void> | null = null;
+  private scanCompleteListener: (() => void) | undefined;
 
   private status: UsageIndexStatus = {
     lastScanStartedMs: null,
@@ -109,6 +118,7 @@ export class UsageManager {
 
     this.priceProvider = this.dependencies.createPriceProvider?.() ?? new OpenRouterPriceProvider(getAppDirectory());
     this.priceProvider.start();
+    this.priceProvider.setPaused(this.paused);
 
     try {
       this.repository.pruneOlderThan(Date.now() - USAGE_RETENTION_DAYS * DAY_MS);
@@ -117,18 +127,28 @@ export class UsageManager {
     }
 
     void this.requestScan();
-    this.pollingTimer = setInterval(() => {
-      void this.requestScan();
-    }, USAGE_POLL_INTERVAL_MS);
-    this.pollingTimer.unref();
+    this.polling = createPausableInterval(() => void this.requestScan(), USAGE_POLL_INTERVAL_MS);
+    this.polling.setPaused(this.paused);
+  }
+
+  /** While paused (nobody is looking), scheduled scans and price refreshes wait; one runs on resume if any was due. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.polling?.setPaused(paused);
+    this.priceProvider?.setPaused(paused);
+  }
+
+  /** Called after every scan that read every file without an error. */
+  onScanComplete(listener: () => void): void {
+    this.scanCompleteListener = listener;
   }
 
   stop(): void {
     this.started = false;
     this.priceProvider?.stop();
     this.priceProvider = null;
-    if (this.pollingTimer) clearInterval(this.pollingTimer);
-    this.pollingTimer = undefined;
+    this.polling?.stop();
+    this.polling = undefined;
     this.generation += 1;
     this.pendingScan = null;
     this.status = { ...this.status, scanning: false };
@@ -160,9 +180,15 @@ export class UsageManager {
       byProject: this.aggregator.getByProject(fromMs, toMs, providers),
       byPane: this.aggregator.getByPane(fromMs, toMs, providers),
       rateLimits: this.safeRateLimits(nowMs, providers),
+      accounts: readUsageAccounts().filter(account => !providers?.length || providers.includes(account.provider)),
       index: this.getStatus(),
       pricingAsOf: getPricingSource(),
     };
+  }
+
+  /** This machine's last `windowDays` UTC days for the leaderboard, with the id that tells its transcripts apart. */
+  async getLeaderboardSnapshot(windowDays = DEFAULT_USAGE_RANGE_DAYS): Promise<LeaderboardSnapshot> {
+    return { ...await getUsageMachineIdentity(), ...this.aggregator.getLeaderboardUsage(Date.now(), windowDays) };
   }
 
   getPaneCosts(request?: UsageReportRequest): PaneCostsReport {
@@ -258,6 +284,7 @@ export class UsageManager {
           // Preserve the last successful reconciliation across errors and stop.
           lastScanFinishedMs: scanError === null ? Date.now() : this.status.lastScanFinishedMs,
         };
+        if (scanError === null) this.scanCompleteListener?.();
       }
     }
   }
@@ -274,11 +301,9 @@ export class UsageManager {
       let recorded = this.repository.getFileCursor(path);
 
       // A parser fix must reach transcripts that were already indexed, so a
-      // version mismatch discards this file's rows and re-reads it in full.
-      if (recorded && recorded.parserVersion !== USAGE_PARSER_VERSION) {
-        this.repository.forgetFile(path);
-        recorded = null;
-      }
+      // version mismatch re-reads the file in full and replaces its rows.
+      const replaceExisting = recorded !== null && recorded.parserVersion !== USAGE_PARSER_VERSION;
+      if (replaceExisting) recorded = null;
 
       if (isFileUnchanged(recorded, stats)) return;
 
@@ -302,7 +327,8 @@ export class UsageManager {
           parseContext: scanned.context,
         },
         scanned.events,
-        Date.now()
+        Date.now(),
+        { replaceExisting }
       );
 
       this.repository.recordRateLimits(scanned.rateLimits);

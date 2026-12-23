@@ -6,7 +6,7 @@ import { TerminalEmulatorHostConnection } from './terminalEmulatorClient';
 describe('RemoteTerminalEmulator', () => {
   it('pushes screen changes so synchronous reads catch up without a refresh', async () => {
     const emulator = inProcessEmulatorHost().createEmulator(20, 3);
-    emulator.write('\x1b]0;agent title\x07\x1b[?1049h\x1b[Hworking');
+    emulator.write('\x1b]0;agent title\x07\x1b[?1049h\x1b[Hworking\x1b]7501;state=working:app=cargo\x1b\\');
 
     await vi.waitFor(() => expect(emulator.state).toEqual({
       screenText: 'working',
@@ -15,7 +15,19 @@ describe('RemoteTerminalEmulator', () => {
       isAlternateScreen: true,
       oscTitle: 'agent title',
       oscProgress: '',
+      programStatus: { state: 'working', app: 'cargo' },
+      scrollbackFull: false,
     }));
+    emulator.dispose();
+  });
+
+  it('pushes a change to the program status alone, with the screen unchanged', async () => {
+    const emulator = inProcessEmulatorHost().createEmulator(20, 3);
+    emulator.write('same\x1b]7501;state=blocked\x1b\\');
+    await vi.waitFor(() => expect(emulator.state.programStatus).toEqual({ state: 'blocked' }));
+    emulator.write('\x1b]7501;state=working\x1b\\');
+    await vi.waitFor(() => expect(emulator.state.programStatus).toEqual({ state: 'working' }));
+    expect(emulator.state.screenText).toBe('same');
     emulator.dispose();
   });
 
@@ -47,11 +59,24 @@ describe('RemoteTerminalEmulator', () => {
     const thread = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
     const emulator = new TerminalEmulatorHostConnection(thread).createEmulator(20, 3);
     const pending = emulator.restoreSnapshot();
+    expect(emulator.isLive).toBe(true);
 
     thread.emit('exit');
 
+    // Its owner reads this to stop counting on the model's console-request answers.
+    expect(emulator.isLive).toBe(false);
     await expect(pending).resolves.toBeNull();
     await expect(emulator.refresh()).resolves.toMatchObject({ screenText: '' });
+  });
+
+  it('resolves pending requests to null when the worker does not answer within the request deadline', async () => {
+    const thread = Object.assign(new EventEmitter(), { postMessage: vi.fn(), unref: vi.fn() });
+    const connection = new TerminalEmulatorHostConnection(thread, 50);
+    const emulator = connection.createEmulator(20, 3);
+
+    const started = Date.now();
+    await expect(emulator.restoreSnapshot()).resolves.toBeNull();
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });
 
@@ -61,16 +86,21 @@ it('recovers an existing handle with retained history and its latest dimensions 
   const reconnect = vi.fn(() => replacement);
   const emulator = new TerminalEmulatorHostConnection(deadHost).createEmulator(20, 3, {
     reconnect,
-    replay: () => 'retained\r\n123456789',
+    replay: () => 'retained\x1b[6n\r\n123456789',
   });
+  const answers: string[] = [];
+  emulator.onConsoleQuery = answer => answers.push(answer);
   emulator.write('discarded old history\r\nretained\r\n123456789');
   emulator.resize(5, 4);
   deadHost.emit('exit');
 
   expect((await emulator.refresh()).screenText).toBe('retai\nned\n12345\n6789');
-  emulator.write('\r\nlive');
+  // The program got its answer when it first asked, so the replay answers nothing.
+  expect(answers).toEqual([]);
+  emulator.write('\r\nlive\x1b[6n');
   expect((await emulator.refresh()).screenText).toBe('ned\n12345\n6789\nlive');
   expect(await emulator.readScrollback(100)).not.toContain('discarded old history');
+  expect(answers).toEqual(['\x1b[4;5R']);
   expect(reconnect).toHaveBeenCalledOnce();
   emulator.dispose();
 });

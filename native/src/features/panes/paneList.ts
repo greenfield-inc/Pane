@@ -1,7 +1,8 @@
 import type { AgentDisplayStatus } from '@shared/types/agentStatus';
 import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { TerminalPausedMark } from '@shared/types/panels';
 
-/** The fields of `sessions:get-all-with-projects` the app reads (main/src/types/session.ts). */
+/** The fields of `sessions:get-all-with-projects` the app reads (shared/types/session.ts). */
 interface PaneSession {
   id: string;
   name: string;
@@ -10,6 +11,13 @@ interface PaneSession {
   favoritePinnedAt?: string;
   archived?: boolean;
   isHidden?: boolean;
+  /** ISO times. Older hosts may leave either out. */
+  createdAt?: string;
+  lastActivity?: string;
+  /** When someone last opened it, on any device, as SQLite's UTC `YYYY-MM-DD HH:MM:SS`. */
+  lastViewedAt?: string;
+  /** Set while every terminal tab is paused. Older hosts leave it out. */
+  paused?: TerminalPausedMark;
 }
 
 export interface ProjectWithPanes {
@@ -29,6 +37,7 @@ export interface PaneListEntry {
   isFavorite: boolean;
   status: AgentDisplayStatus;
   agent?: string;
+  paused?: TerminalPausedMark;
 }
 
 export type SidebarSection = 'pinned' | 'sessions' | 'repositories' | 'archived';
@@ -46,12 +55,12 @@ export type SidebarItem =
     session: OrchestrationSessionRecord;
     label: string;
     paneCount: number;
-    /** Identifies this row's nested panes; a pinned Session has a second, separate row. */
-    nestedKey: string;
     nestedExpanded: boolean;
   }
   | { type: 'archived'; key: string; kind: 'session' | 'pane'; id: string; label: string; detail?: string }
-  | { type: 'note'; key: string; text: string; danger?: boolean };
+  | { type: 'note'; key: string; text: string; danger?: boolean; retry?: 'sessions' | 'archived' }
+  /** Archived's rows while they load, drawn as a skeleton. */
+  | { type: 'loading'; key: string };
 
 interface StatusLookup {
   status: (paneId: string) => AgentDisplayStatus;
@@ -63,11 +72,12 @@ export interface SidebarInput {
   /** `unavailable` on hosts without Sessions; undefined while they load. */
   sessions: OrchestrationSessionRecord[] | 'unavailable' | undefined;
   sessionsError?: string;
+  archivedError?: string;
   /** Loaded the first time Archived opens; undefined until then. */
   archivedProjects: ProjectWithPanes[] | undefined;
   expanded: SectionExpansion;
-  /** `nestedKey`s whose panes are hidden. */
-  collapsedSessions: ReadonlySet<string>;
+  /** The Sessions whose panes show; the rest are collapsed. */
+  openSessions: readonly string[];
   query: string;
   lookup: StatusLookup;
 }
@@ -77,8 +87,8 @@ export interface SidebarInput {
  * Pinned (Sessions, then panes newest pin first), Sessions with their panes
  * nested, Repositories with every pane, and Archived. A collapsed section keeps
  * its header. `query` keeps Sessions and panes whose names contain every word;
- * while searching, empty sections and repositories are left out, and nothing is
- * returned when no Session or pane matches.
+ * while searching, empty sections and repositories are left out (Archived too,
+ * once it is open and loaded), and nothing is returned when nothing matches.
  */
 export function buildSidebar(input: SidebarInput): SidebarItem[] {
   const { expanded } = input;
@@ -104,6 +114,7 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
         isFavorite: Boolean(session.isFavorite),
         status: input.lookup.status(session.id),
         agent: input.lookup.agent(session.id),
+        paused: session.paused,
       };
       paneById.set(pane.id, pane);
       if (!matches(`${session.name} ${project.name} ${session.baseBranch ?? ''}`)) continue;
@@ -120,9 +131,9 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
   const sessionRows = (session: OrchestrationSessionRecord, placement: 'pinned' | 'sessions'): SidebarItem[] => {
     const panes = session.associations.flatMap(association => paneById.get(association.paneId) ?? []);
     const nestedKey = `${placement}:${session.id}`;
-    const nestedExpanded = !input.collapsedSessions.has(nestedKey);
+    const nestedExpanded = input.openSessions.includes(session.id);
     return [
-      { type: 'session', key: nestedKey, session, label: session.name || 'Untitled', paneCount: panes.length, nestedKey, nestedExpanded },
+      { type: 'session', key: nestedKey, session, label: session.name || 'Untitled', paneCount: panes.length, nestedExpanded },
       ...(nestedExpanded ? panes.map(pane => ({ type: 'pane' as const, key: `${nestedKey}:${pane.id}`, pane, label: pane.name, nested: true })) : []),
     ];
   };
@@ -140,7 +151,7 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
   }
   if (sessionsSupported && (!searching || activeSessions.length > 0)) {
     items.push(...section('sessions', 'Sessions', () => {
-      if (input.sessionsError) return [{ type: 'note', key: 'sessions-error', text: input.sessionsError, danger: true }];
+      if (input.sessionsError) return [{ type: 'note', key: 'sessions-error', text: input.sessionsError, danger: true, retry: 'sessions' }];
       if (Array.isArray(input.sessions) && activeSessions.length === 0) {
         return [{ type: 'note', key: 'sessions-empty', text: 'Create a Session to keep intent and discussion together.' }];
       }
@@ -153,8 +164,6 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
       ...panes.map(pane => ({ type: 'pane' as const, key: pane.id, pane, label: pane.name })),
     ])));
   }
-  if (searching && items.length === 0) return [];
-
   const archivedSessions = allSessions
     .filter(session => session.archived && matches(session.name))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -162,10 +171,17 @@ export function buildSidebar(input: SidebarInput): SidebarItem[] {
     .filter(pane => matches(`${pane.name} ${project.name}`))
     .map(pane => ({ pane, project })));
   const archivedCount = input.archivedProjects ? archivedSessions.length + archivedPanes.length : undefined;
-  items.push(...section('archived', 'Archived', () => {
-    if (!input.archivedProjects) return [{ type: 'note', key: 'archived-loading', text: 'Loading archived panes…' }];
+  // An open, loaded archive with no match says nothing during a search.
+  const archivedMatches = !(searching && expanded.archived && archivedCount === 0 && !input.archivedError);
+  if (searching && items.length === 0 && !(expanded.archived && archivedMatches)) return [];
+  if (archivedMatches) items.push(...section('archived', 'Archived', () => {
+    const errors: SidebarItem[] = input.archivedError ? [{ type: 'note', key: 'archived-error', text: input.archivedError, danger: true, retry: 'archived' }] : [];
+    if (!input.archivedProjects && errors.length) return errors;
+    if (!input.archivedProjects) return [{ type: 'loading', key: 'archived-loading' }];
+    if (archivedCount === 0 && errors.length) return errors;
     if (archivedCount === 0) return [{ type: 'note', key: 'archived-empty', text: 'No archived panes' }];
     return [
+      ...errors,
       ...archivedSessions.map(session => ({
         type: 'archived' as const, key: `archived-${session.id}`, kind: 'session' as const, id: session.id, label: session.name || 'Untitled',
       })),
@@ -197,4 +213,12 @@ export function toggleFavorite(projects: ProjectWithPanes[], paneId: string, now
 
 export function removePane(projects: ProjectWithPanes[], paneId: string): ProjectWithPanes[] {
   return projects.map(project => ({ ...project, sessions: project.sessions?.filter(session => session.id !== paneId) }));
+}
+
+/** Optimistic copy of a Pane pause or resume, until the host's update lands. */
+export function setPanePaused(projects: ProjectWithPanes[], paneId: string, paused: TerminalPausedMark | undefined): ProjectWithPanes[] {
+  return projects.map(project => ({
+    ...project,
+    sessions: project.sessions?.map(session => session.id === paneId ? { ...session, paused } : session),
+  }));
 }

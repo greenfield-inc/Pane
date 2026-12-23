@@ -18,6 +18,10 @@ import type { ConfigManager } from '../services/configManager';
 import type { Project } from '../database/models';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { createRequire } from 'node:module';
+import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
+import type { ProjectEnvVarInput } from '../../../shared/types/projectEnvVars';
+import { ProjectEnvService } from '../services/projectEnvVars';
+import { markScratchArchived } from '../services/archiveRetention';
 
 const loadProjectDependency = createRequire(__filename);
 
@@ -72,6 +76,79 @@ async function stopProjectScriptInternal(projectId?: number): Promise<{ success:
   }
 }
 
+/**
+ * Saves Project Settings: the one write path for the settings dialog (`projects:update`)
+ * and `runpane repos update`. It drops the cached project context, rebuilds the run
+ * commands, and emits `project:updated` so every open window reloads the project.
+ */
+export function saveProjectSettings(
+  services: Pick<AppServices, 'databaseService' | 'sessionManager' | 'analyticsManager'>,
+  projectId: number,
+  updates: UpdateProjectRequest,
+): Project | undefined {
+  const { databaseService, sessionManager, analyticsManager } = services;
+  // Invalidate cached PathResolver/CommandRunner in case WSL settings changed
+  sessionManager.invalidateProjectContext(projectId);
+
+  // A \\wsl.localhost\<distro>\... path is stored the way projects:create stores
+  // it: the Linux path plus the distro. Saved raw, every git call ran
+  // `cd '\\wsl.localhost\...'` inside WSL and failed. Any other path is kept as
+  // typed, so editing a WSL project to a plain Linux path doesn't drop its distro.
+  const location = updates.path !== undefined ? resolveProjectRegistration(updates.path) : null;
+  const normalizedUpdates = location?.wsl_enabled
+    ? { ...updates, path: location.path, wsl_enabled: true, wsl_distribution: location.wsl_distribution }
+    : updates;
+
+  // Update the project
+  const project = databaseService.updateProject(projectId, normalizedUpdates);
+
+  // If run_script was updated, also update the run commands table
+  if (updates.run_script !== undefined) {
+    // Delete existing run commands
+    databaseService.deleteProjectRunCommands(projectId);
+
+    // Add new run commands from the multiline script
+    // Treat empty string and null the same - both mean no commands
+    if (updates.run_script && updates.run_script.trim()) {
+      const commands = updates.run_script.split('\n').filter((cmd: string) => cmd.trim());
+      commands.forEach((command: string, index: number) => {
+        databaseService.createRunCommand(
+          projectId,
+          command.trim(),
+          `Command ${index + 1}`,
+          index
+        );
+      });
+    }
+  }
+
+  // Emit event to notify frontend about project update
+  if (project) {
+    sessionManager.emit('project:updated', project);
+  }
+
+  // Track project settings update
+  if (analyticsManager && project) {
+    // Determine which category of setting was updated
+    let settingCategory = 'other';
+    if (updates.system_prompt !== undefined) {
+      settingCategory = 'system_prompt';
+    } else if (updates.run_script !== undefined || updates.build_script !== undefined) {
+      settingCategory = 'scripts';
+    } else if (updates.open_ide_command !== undefined) {
+      settingCategory = 'ide';
+    } else if (updates.name !== undefined) {
+      settingCategory = 'name';
+    }
+
+    analyticsManager.track('project_settings_updated', {
+      setting_category: settingCategory
+    });
+  }
+
+  return project;
+}
+
 const DAEMON_PROJECT_CHANNELS = [
   'projects:get-all',
   'projects:get-active',
@@ -88,15 +165,51 @@ const DAEMON_PROJECT_CHANNELS = [
   'projects:detect-config',
   'projects:resolve-run-script',
   'projects:run-script',
+  'projects:get-env-vars',
+  'projects:set-env-vars',
 ] as const;
+
+const projectEnvVarInputsSchema = boundary.array(boundary.union(
+  boundary.object({ key: boundary.string, source: boundary.literal('secret'), project: boundary.string, name: boundary.string, value: boundary.optional(boundary.string) }),
+  boundary.object({ key: boundary.string, source: boundary.literal('keychain'), service: boundary.string, account: boundary.string }),
+  boundary.object({ key: boundary.string, source: boundary.literal('plain'), value: boundary.string }),
+));
 
 export function registerProjectHandlers(
   ipcMain: IpcMain,
   services: AppServices,
   commandRegistry: PaneCommandRegistry,
   scriptRuntime: ProjectScriptRuntime = projectScriptRuntime,
+  projectEnv: ProjectEnvService = new ProjectEnvService(services.databaseService),
 ): void {
   const { databaseService, sessionManager, worktreeManager, analyticsManager, configManager } = services;
+
+  // Values of keychain and Pane secret variables never leave main: both channels
+  // return only references.
+  commandRegistry.register('projects:get-env-vars', async (projectId: number) => {
+    try {
+      return { success: true, data: projectEnv.list(decodeBoundary(projectId, boundary.number)) };
+    } catch (error) {
+      console.error('[Main] Failed to read project environment variables:', reasonOf(error));
+      // The renderer gets only text from IPC, so a PaneError travels as "<message> Next: <next>".
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : `Pane could not read the project's environment variables: ${reasonOf(error)}.` };
+    }
+  });
+
+  commandRegistry.register('projects:set-env-vars', async (projectId: number, inputs: ProjectEnvVarInput[]) => {
+    try {
+      const saved = await projectEnv.save(
+        decodeBoundary(projectId, boundary.number),
+        decodeBoundary(inputs, projectEnvVarInputsSchema),
+      );
+      analyticsManager?.track('project_settings_updated', { setting_category: 'env_vars' });
+      return { success: true, data: saved };
+    } catch (error) {
+      // Never log `inputs`: it can hold a secret.
+      console.error('[Main] Failed to save project environment variables:', reasonOf(error));
+      return { success: false, error: error instanceof PaneError ? paneErrorText(error) : `Pane could not save the project's environment variables: ${reasonOf(error)}.` };
+    }
+  });
 
   commandRegistry.register('projects:get-all', async () => {
     try {
@@ -206,6 +319,7 @@ export function registerProjectHandlers(
       }
 
       console.log('[Main] Project created successfully:', project);
+      sessionManager.emit('project:list-changed');
 
       if (project) {
         await updateProjectAgentContextBestEffort(project, configManager, 'project create');
@@ -272,7 +386,7 @@ export function registerProjectHandlers(
         sessionManager.setActiveProject(project);
         const ctx = sessionManager.getProjectContextByProjectId(parseInt(projectId));
         if (ctx) {
-          await worktreeManager.initializeProject(project.path, undefined, ctx.pathResolver, ctx.commandRunner);
+          await worktreeManager.initializeProject(project.path, project.worktree_folder || undefined, ctx.pathResolver, ctx.commandRunner);
         }
 
         await updateProjectAgentContextBestEffort(project, configManager, 'project activate');
@@ -296,58 +410,7 @@ export function registerProjectHandlers(
 
   commandRegistry.register('projects:update', async (projectId: string, updates: UpdateProjectRequest) => {
     try {
-      const projectIdNum = parseInt(projectId);
-
-      // Invalidate cached PathResolver/CommandRunner in case WSL settings changed
-      sessionManager.invalidateProjectContext(projectIdNum);
-
-      // Update the project
-      const project = databaseService.updateProject(projectIdNum, updates);
-
-      // If run_script was updated, also update the run commands table
-      if (updates.run_script !== undefined) {
-        // Delete existing run commands
-        databaseService.deleteProjectRunCommands(projectIdNum);
-
-        // Add new run commands from the multiline script
-        // Treat empty string and null the same - both mean no commands
-        if (updates.run_script && updates.run_script.trim()) {
-          const commands = updates.run_script.split('\n').filter((cmd: string) => cmd.trim());
-          commands.forEach((command: string, index: number) => {
-            databaseService.createRunCommand(
-              projectIdNum,
-              command.trim(),
-              `Command ${index + 1}`,
-              index
-            );
-          });
-        }
-      }
-
-      // Emit event to notify frontend about project update
-      if (project) {
-        sessionManager.emit('project:updated', project);
-      }
-
-      // Track project settings update
-      if (analyticsManager && project) {
-        // Determine which category of setting was updated
-        let settingCategory = 'other';
-        if (updates.system_prompt !== undefined) {
-          settingCategory = 'system_prompt';
-        } else if (updates.run_script !== undefined || updates.build_script !== undefined) {
-          settingCategory = 'scripts';
-        } else if (updates.open_ide_command !== undefined) {
-          settingCategory = 'ide';
-        } else if (updates.name !== undefined) {
-          settingCategory = 'name';
-        }
-
-        analyticsManager.track('project_settings_updated', {
-          setting_category: settingCategory
-        });
-      }
-
+      const project = saveProjectSettings(services, parseInt(projectId), updates);
       return { success: true, data: project };
     } catch (error) {
       console.error('Failed to update project:', error);
@@ -446,6 +509,13 @@ export function registerProjectHandlers(
 
       // Now safe to delete the project
       const success = databaseService.deleteProject(projectIdNum);
+      if (success) {
+        // Gone for good, once the delete committed: each Pane's <pane-dir>/scratch folder goes at the next expiry pass.
+        for (const session of allProjectSessions) {
+          await markScratchArchived(session.id, new Date(0)).catch(error => console.warn(`[Main] could not mark ${session.id}'s scratch for deletion:`, error));
+        }
+      }
+      sessionManager.emit('project:list-changed');
       return { success: true, data: success };
     } catch (error) {
       console.error('Failed to delete project:', error);

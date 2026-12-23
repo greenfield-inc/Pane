@@ -40,6 +40,11 @@ export interface AgentDetectionResult {
   skipStateUpdate: boolean;
   /** Id of the winning rule, or null when the idle fallback was used. */
   matchedRuleId: string | null;
+  /**
+   * The program reported this state itself (OSC 7501), so it stands as is:
+   * output, startup grace and screen rules do not change it.
+   */
+  reported?: boolean;
 }
 
 /** Payload of the `panel:agentStatus` IPC event. */
@@ -49,4 +54,15 @@ export interface PanelAgentStatusEvent {
   state: AgentState;
   /** Winning rule id or a short reason string, for debugging. */
   reason: string | null;
+  /** The CLI agent in the panel; absent for a plain shell. */
+  agentType?: string;
+  /** On idle: the agent showed its own working signal (spinner, working chrome) since its last idle. */
+  workedVisibly?: boolean;
+  /**
+   * On a chat tab's idle after working: whether the turn that just ended ended with text the person
+   * can read, taken at the turn's end (T-117). Terminal tabs leave it out; the host reads their transcript.
+   */
+  turnEndedWithText?: boolean;
+  /** On blocked: the screen lines of the prompt the agent waits on. */
+  screenLines?: string[];
 }

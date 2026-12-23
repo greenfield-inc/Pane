@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 import { getShellPath } from '../utils/shellPath';
-import type { AnalyticsIdentity } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 
 function commandEnv(): NodeJS.ProcessEnv {
   return { ...process.env, PATH: getShellPath() };

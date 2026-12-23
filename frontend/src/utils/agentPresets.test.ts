@@ -13,6 +13,9 @@ describe('visibleAgentPresets', () => {
       'claude',
       'codex',
       'cursor',
+      'opencode',
+      'pi',
+      'agy',
     ]);
   });
 
@@ -22,10 +25,16 @@ describe('visibleAgentPresets', () => {
     expect(visibleAgentPresets('windows').map(preset => preset.id)).toEqual([
       'claude',
       'codex',
+      'opencode',
+      'pi',
+      'agy',
     ]);
     expect(visibleAgentPresets().map(preset => preset.id)).toEqual([
       'claude',
       'codex',
+      'opencode',
+      'pi',
+      'agy',
     ]);
   });
 
@@ -34,6 +43,9 @@ describe('visibleAgentPresets', () => {
     expect(visibleAgentPresets('windows').map(preset => preset.id)).toEqual([
       'claude',
       'codex',
+      'opencode',
+      'pi',
+      'agy',
     ]);
 
     vi.stubGlobal('navigator', { platform: 'Win32' });
@@ -41,11 +53,17 @@ describe('visibleAgentPresets', () => {
       'claude',
       'codex',
       'cursor',
+      'opencode',
+      'pi',
+      'agy',
     ]);
     expect(visibleAgentPresets('linux').map(preset => preset.id)).toEqual([
       'claude',
       'codex',
       'cursor',
+      'opencode',
+      'pi',
+      'agy',
     ]);
   });
 });

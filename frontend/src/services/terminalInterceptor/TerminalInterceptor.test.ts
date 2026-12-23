@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { TerminalInterceptor } from './TerminalInterceptor';
 import { createAtTerminalHandler } from './handlers/atTerminalHandler';
 
-function setup() {
+function setup(enabled = true) {
   const onFlush = vi.fn();
   const onCopy = vi.fn(async () => {});
   const interceptor = new TerminalInterceptor({ onStateChange: vi.fn(), onFlush });
@@ -10,6 +10,7 @@ function setup() {
     sessionId: 'session',
     currentPanelId: 'current',
     hasOtherTerminals: () => true,
+    isEnabled: () => enabled,
     getTerminals: async () => [
       { panelId: 'one', title: 'First', preview: [] },
       { panelId: 'two', title: 'Second', preview: [] },
@@ -58,10 +59,31 @@ describe('TerminalInterceptor keyboard protocols', () => {
     expect(interceptor.handleInput('\x1b[20;58;0;0;128;1_').consumed).toBe(false);
     interceptor.handleInput('\x1b[70;33;102;1;0;1_');
     expect(interceptor.getState().buffer).toBe('f');
-    interceptor.handleInput('\x1b[27;1;27;1;0;1_');
+    expect(interceptor.handleInput('\x1b[27;1;27;1;0;1_').consumed).toBe(true);
     expect(onFlush).toHaveBeenCalledWith('@f');
     expect(interceptor.getState().active).toBe(false);
     expect(interceptor.handleInput('\x1b[27;1;27;0;0;1_').consumed).toBe(true);
+  });
+
+  it('consumes Escape used to cancel the picker without sending a shell Meta prefix', () => {
+    const { interceptor, onFlush } = setup();
+    interceptor.handleInput('@');
+    interceptor.handleInput('f');
+    expect(interceptor.handleInput('\x1b')).toEqual({ consumed: true });
+    expect(onFlush.mock.calls).toEqual([['@f']]);
+    expect(interceptor.handleInput('x')).toEqual({ consumed: false });
+  });
+
+  it.each([
+    'pasted text', '日本語', 'é', '\x03', '\x04', ' ',
+    '\x1b[67;46;3;1;8;1_',
+  ])('flushes the picker prefix once and forwards cancelling input unchanged: %j', (data) => {
+    const { interceptor, onFlush } = setup();
+    interceptor.handleInput('@');
+    interceptor.handleInput('f');
+    expect(interceptor.handleInput(data)).toEqual({ consumed: false });
+    expect(onFlush.mock.calls).toEqual([['@f']]);
+    expect(interceptor.getState().active).toBe(false);
   });
 
   it('preserves Backspace dismissal of an empty @ filter', () => {
@@ -70,6 +92,12 @@ describe('TerminalInterceptor keyboard protocols', () => {
     expect(interceptor.handleInput('\x1b[8;14;8;1;0;1_').consumed).toBe(true);
     expect(interceptor.getState().active).toBe(false);
     expect(onFlush).not.toHaveBeenCalled();
+  });
+
+  it('passes @ through when terminal references are turned off', () => {
+    const { interceptor } = setup(false);
+    expect(interceptor.handleInput('@')).toEqual({ consumed: false });
+    expect(interceptor.getState().active).toBe(false);
   });
 
   it('does not activate @ for Alt+@ or a key release', () => {

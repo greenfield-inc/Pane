@@ -1,10 +1,11 @@
-import { customCommandResumeSchema, type CustomCommandResume } from '../../../shared/types/customCommandResume';
 /**
  * Session management for Pane.
  * Note: "Sessions" are called "Panes" in the UI. Internally they remain
  * "sessions" in code, database, and IPC to avoid a massive refactor.
  */
 
+import { customCommandResumeSchema, effectiveCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
+import { configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
 import { randomUUID } from 'crypto';
 import { EventEmitter } from 'events';
 import { existsSync } from 'fs';
@@ -12,11 +13,13 @@ import type { Session, SessionUpdate, SessionOutput } from '../types/session';
 import type { DatabaseService } from '../database/database';
 import type { Session as DbSession, CreateSessionData, UpdateSessionData, ConversationMessage, PromptMarker, ExecutionDiff, CreateExecutionDiffData, Project } from '../database/models';
 import { TerminalSessionManager } from './terminalSessionManager';
-import type { ToolPanelState, ResumableSession } from '../../../shared/types/panels';
-import { formatForDisplay } from '../utils/timestampUtils';
+import { parseSessionTimestampMs } from './paneInactivity';
+import { pausedMarkSchema } from '../../../shared/types/autoPause';
+import { pausedMarkOf, type TerminalPausedMark, type TerminalPanelState, type ToolPanelState, type ResumableSession } from '../../../shared/types/panels';
+import { formatForDisplay } from '../../../shared/utils/timestampUtils';
 import { isCliAgentType, resolveAgentTypeFromCommand } from './agents/agentIdentity';
 import { resolveResumeId } from './agents/agentResume';
-import { boundary, decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 interface CreateSessionOptions {
   detached?: boolean;
@@ -28,6 +31,16 @@ interface ProjectContext {
   project: Project;
   pathResolver: PathResolver;
   commandRunner: CommandRunner;
+}
+
+/** A script's last lines go to the session log (which keeps 1,000 entries); its result keeps all of it. */
+const SCRIPT_LOG_LINES = 500;
+
+function logTail(sessionId: string, level: 'info' | 'warn', output: string, label: string): void {
+  const lines = output.split('\n').filter(line => line.trim());
+  const shown = lines.slice(-SCRIPT_LOG_LINES);
+  if (lines.length > shown.length) addSessionLog(sessionId, level, `[${(lines.length - shown.length).toLocaleString('en-US')} earlier lines not shown]`, label);
+  for (const line of shown) addSessionLog(sessionId, level, line, label);
 }
 
 interface CommandExecutionError {
@@ -99,7 +112,10 @@ const terminalResumeStateSchema = boundary.object({
   customResume: boundary.optional(boundary.nullable(customCommandResumeSchema)),
   wasInterrupted: boundary.optional(boundary.boolean),
   initialCommand: boundary.optional(boundary.string),
-  agentType: boundary.optional(boundary.enumeration('claude', 'codex', 'cursor')),
+  launchMode: boundary.optional(boundary.literal('wrapped')),
+  preserveLaunchCommand: boundary.optional(boundary.boolean),
+  sshHost: boundary.optional(boundary.string),
+  agentType: boundary.optional(configuredAgentSchema),
   agentSessionId: boundary.optional(boundary.string),
   hasClaudeSessionId: boundary.optional(boundary.boolean),
 });
@@ -108,7 +124,10 @@ function parseTerminalResumeState(value: ToolPanelState['customState']): {
   customResume?: CustomCommandResume | null;
   wasInterrupted?: boolean;
   initialCommand?: string;
-  agentType?: 'claude' | 'codex' | 'cursor';
+  launchMode?: 'wrapped';
+  preserveLaunchCommand?: boolean;
+  sshHost?: string;
+  agentType?: ConfiguredAgentId;
   agentSessionId?: string;
   hasClaudeSessionId?: boolean;
 } | undefined {
@@ -119,6 +138,13 @@ function parseTerminalResumeState(value: ToolPanelState['customState']): {
   }
 }
 
+
+function terminalCustomState(value: ToolPanelState['customState']): TerminalPanelState {
+  // SAFETY: This helper is called only for panels whose type is terminal; their
+  // persisted custom state is the TerminalPanelState contract.
+  return (value ?? {}) as TerminalPanelState;
+}
+
 function normalizeDbOutputType(type: DbSessionOutputType): SessionOutput['type'] {
   return type === 'system' ? 'stdout' : type;
 }
@@ -126,24 +152,31 @@ function normalizeDbOutputType(type: DbSessionOutputType): SessionOutput['type']
 type DbSessionOutputType = import('../database/models').SessionOutput['type'];
 
 // Interface for panel state with custom state that can hold any AI-specific data
-import { addSessionLog } from '../ipc/logs';
+import { addSessionLog, cleanupSessionLogs, startSessionLogs } from './session-logs';
 import { PathResolver } from '../utils/pathResolver';
-import { CommandRunner } from '../utils/commandRunner';
+import { CommandRunner, type CommandRunOptions } from '../utils/commandRunner';
+import { COMMAND_OUTPUT_LIMIT } from '../utils/commandExecutor';
 import { withLock } from '../utils/mutex';
 import { detectGitBase } from './worktreeManager';
 import { panelManager } from './panelManager';
+import { ProjectEnvService, type ResolvedProjectEnv } from './projectEnvVars';
+import { teammatePaneCaller } from '../daemon/commandRegistry';
 import type { AnalyticsManager } from './analyticsManager';
+import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
+import { comparePaneOrder, type NewPanePlacement, type PaneOrderSettings } from '../../../shared/utils/paneOrder';
 
 export class SessionManager extends EventEmitter {
   private activeSessions: Map<string, Session> = new Map();
   private activeProject: Project | null = null;
   private terminalSessionManager: TerminalSessionManager;
+  private readonly projectEnv: ProjectEnvService;
   private autoContextBuffers: Map<string, SessionOutput[]> = new Map();
   private analyticsManager: AnalyticsManager | null = null;
   private projectContextCache = new Map<number, { pathResolver: PathResolver; commandRunner: CommandRunner }>();
 
   constructor(public db: DatabaseService, analyticsManager?: AnalyticsManager) {
     super();
+    this.projectEnv = new ProjectEnvService(db);
     // Increase max listeners to prevent warnings when many components listen to events
     // This is expected since multiple SessionListItem components and project tree views listen to events
     this.setMaxListeners(100);
@@ -272,6 +305,9 @@ export class SessionManager extends EventEmitter {
     // Hidden sessions are included for crash recovery, but not emitted to the
     // normal renderer session list.
     const dbSessions = this.db.getAllSessions(undefined, { includeHidden: true });
+    for (const session of dbSessions) {
+      if (!session.archived) startSessionLogs(session.id);
+    }
     const visibleDbSessions = dbSessions.filter(s => !s.is_hidden);
 
     // Partition sessions by status
@@ -291,10 +327,32 @@ export class SessionManager extends EventEmitter {
     }
 
     // Load all sessions from database
-    this.emit('sessions-loaded', visibleDbSessions.map(this.convertDbSessionToSession.bind(this)));
+    this.emit('sessions-loaded', this.toSessions(visibleDbSessions));
   }
 
-  private convertDbSessionToSession(dbSession: DbSession): Session {
+  /** Converts many Panes with one read of every tab's pause mark. */
+  private toSessions(dbSessions: DbSession[]): Session[] {
+    const marks = dbSessions.length > 1 ? this.pausedMarks() : undefined;
+    return dbSessions.map(dbSession => this.convertDbSessionToSession(dbSession, marks));
+  }
+
+  /**
+   * Each Pane's paused mark: set when the Pane has terminal tabs and every one is paused, as the
+   * latest of their marks. Read from the marks alone, so no tab state is parsed.
+   */
+  private pausedMarks(sessionId?: string): Map<string, TerminalPausedMark | null> {
+    const marks = new Map<string, TerminalPausedMark | null>();
+    for (const row of this.db.getTerminalPauseMarks(sessionId)) {
+      const previous = marks.get(row.session_id);
+      if (previous === null) continue;
+      const mark = row.paused === null ? undefined : decodeOptionalBoundary(JSON.parse(row.paused), pausedMarkSchema);
+      if (!mark) { marks.set(row.session_id, null); continue; }
+      if (!previous || mark.at > previous.at) marks.set(row.session_id, mark);
+    }
+    return marks;
+  }
+
+  private convertDbSessionToSession(dbSession: DbSession, pausedMarks?: Map<string, TerminalPausedMark | null>): Session {
     const toolTypeFromDb = dbSession.tool_type;
     const normalizedToolType: 'claude' | 'none' = toolTypeFromDb === 'none'
         ? 'none'
@@ -305,17 +363,16 @@ export class SessionManager extends EventEmitter {
       name: dbSession.name,
       worktreePath: dbSession.worktree_path,
       prompt: dbSession.initial_prompt,
-      status: this.mapDbStatusToSessionStatus(dbSession.status),
+      status: this.mapDbStatusToSessionStatus(dbSession.status, Boolean(dbSession.archived)),
       statusMessage: dbSession.worktree_ownership === 'external' && !existsSync(dbSession.worktree_path)
         ? 'External worktree directory is missing'
         : dbSession.status_message,
       pid: dbSession.pid,
-      createdAt: new Date(dbSession.created_at),
-      lastActivity: new Date(dbSession.updated_at),
+      createdAt: new Date(parseSessionTimestampMs(dbSession.created_at)),
+      lastActivity: new Date(parseSessionTimestampMs(dbSession.updated_at)),
       output: [], // Will be loaded separately by frontend when needed
       jsonMessages: [], // Will be loaded separately by frontend when needed
       error: dbSession.exit_code && dbSession.exit_code !== 0 ? `Exit code: ${dbSession.exit_code}` : undefined,
-      isRunning: false,
       lastViewedAt: dbSession.last_viewed_at,
       permissionMode: dbSession.permission_mode,
       runStartedAt: dbSession.run_started_at,
@@ -324,11 +381,12 @@ export class SessionManager extends EventEmitter {
       projectId: dbSession.project_id ?? undefined,
       folderId: dbSession.folder_id,
       displayOrder: dbSession.display_order, // Include displayOrder for proper sorting
-      isFavorite: dbSession.is_favorite,
+      isFavorite: Boolean(dbSession.is_favorite),
       favoritePinnedAt: dbSession.favorite_pinned_at ?? undefined,
       // Model is now managed at panel level
       toolType: normalizedToolType,
-      archived: dbSession.archived || false,
+      archived: Boolean(dbSession.archived),
+      paused: (pausedMarks ?? this.pausedMarks(dbSession.id)).get(dbSession.id) ?? undefined,
       isHidden: !!dbSession.is_hidden,
       baseCommit: dbSession.base_commit,
       baseBranch: dbSession.base_branch,
@@ -336,10 +394,11 @@ export class SessionManager extends EventEmitter {
     };
   }
 
-  private mapDbStatusToSessionStatus(dbStatus: string): Session['status'] {
+  /** Archiving stops a Pane's processes and leaves its row's status as it was, so an archived row never reads as live. */
+  private mapDbStatusToSessionStatus(dbStatus: string, archived: boolean): Session['status'] {
     switch (dbStatus) {
-      case 'pending': return 'initializing';
-      case 'running': return 'running';
+      case 'pending': return archived ? 'stopped' : 'initializing';
+      case 'running': return archived ? 'stopped' : 'running';
       case 'interrupted': return 'stopped'; // Map interrupted to stopped for frontend display (resume dialog handles these separately)
       case 'stopped':
       case 'completed': return 'stopped';
@@ -362,17 +421,77 @@ export class SessionManager extends EventEmitter {
   getAllSessions(): Session[] {
     // Return all sessions regardless of active project
     const dbSessions = this.db.getAllSessions();
-    return dbSessions.map(this.convertDbSessionToSession.bind(this));
+    return this.toSessions(dbSessions);
   }
 
   getPowerSaveSnapshotSessions(): Session[] {
     const dbSessions = this.db.getPowerSaveSnapshotSessions();
-    return dbSessions.map(this.convertDbSessionToSession.bind(this));
+    return this.toSessions(dbSessions);
   }
 
   getSessionsForProject(projectId: number): Session[] {
     const dbSessions = this.db.getAllSessions(projectId);
-    return dbSessions.map(this.convertDbSessionToSession.bind(this));
+    return this.toSessions(dbSessions);
+  }
+
+  /** A project's listed Panes (hidden ones too) in the order the sidebar shows them. */
+  private panesInOrder(projectId: number): DbSession[] {
+    return this.db.getAllSessions(projectId, { includeHidden: true })
+      .sort((a, b) => comparePaneOrder({ displayOrder: a.display_order, createdAt: a.created_at }, { displayOrder: b.display_order, createdAt: b.created_at }));
+  }
+
+  /** The display_order writes that make `ordered` a project's order, highest first. */
+  private paneOrderChanges(ordered: readonly DbSession[]): Array<{ id: string; displayOrder: number }> {
+    return ordered
+      .map((pane, index) => ({ id: pane.id, displayOrder: ordered.length - 1 - index, before: pane.display_order }))
+      .filter(({ displayOrder, before }) => displayOrder !== before)
+      .map(({ id, displayOrder }) => ({ id, displayOrder }));
+  }
+
+  /**
+   * Saves every change in one transaction, then tells viewers about each Pane that moved. The
+   * order is saved by then, so a viewer that cannot be told is logged, not reported as a failure.
+   */
+  private savePaneOrders(changes: ReadonlyArray<{ id: string; displayOrder: number }>, placement?: NewPanePlacement): string[] {
+    if (changes.length === 0 && !placement) return [];
+    this.db.setPaneDisplayOrders(changes, placement);
+    for (const { id } of changes) {
+      try {
+        this.publishSessionMetadata(id, this.db.getSession(id));
+      } catch (error) {
+        console.warn(`[SessionManager] The Pane order is saved, but viewers were not told that ${id} moved:`, error);
+      }
+    }
+    return changes.map(({ id }) => id);
+  }
+
+  /**
+   * Puts the listed Panes of a project in the given order within the places they hold, as a
+   * drag does; ids that are not the project's listed Panes are ignored. Timestamps are kept.
+   * Returns the ids of the Panes whose saved place changed.
+   */
+  reorderPanesInProject(projectId: number, paneIds: readonly string[]): string[] {
+    const panes = this.panesInOrder(projectId);
+    return this.savePaneOrders(this.paneOrderChanges(moveWithinOwnPlaces(panes, paneIds, (pane) => pane.id)));
+  }
+
+  /**
+   * Sort, picked once: re-sorts every project's Panes by creation, newest or oldest first, and
+   * puts new Panes on top (newest) or at the bottom (oldest) from then on. Drags still hold after.
+   * Every project and the placement save together, or nothing changes.
+   */
+  sortPanes(order: 'newest' | 'oldest'): string[] {
+    const changes = this.db.getAllProjects().flatMap((project) => {
+      const created = this.panesInOrder(project.id)
+        .sort((a, b) => comparePaneOrder({ createdAt: a.created_at }, { createdAt: b.created_at }));
+      return this.paneOrderChanges(order === 'newest' ? created : created.reverse());
+    });
+    return this.savePaneOrders(changes, order === 'newest' ? 'top' : 'bottom');
+  }
+
+  getPaneOrderSettings(): PaneOrderSettings {
+    const placement = this.db.getNewPanePlacement();
+    return { newPanes: placement ?? 'top', chosen: placement !== null };
   }
 
   getSession(id: string): Session | undefined {
@@ -436,9 +555,6 @@ export class SessionManager extends EventEmitter {
       throw new Error(`Session with ID ${id} already exists`);
     }
     
-    // Add log entry for session creation
-    addSessionLog(id, 'info', `Creating session: ${name}`, 'SessionManager');
-    
     let targetProject: Project | null = null;
     const isDetached = options?.detached === true;
     
@@ -479,6 +595,8 @@ export class SessionManager extends EventEmitter {
     };
 
     const dbSession = this.db.createSession(sessionData);
+    startSessionLogs(id);
+    addSessionLog(id, 'info', `Creating session: ${name}`, 'SessionManager');
     
     const session = this.convertDbSessionToSession(dbSession);
     session.toolType = toolType || session.toolType;
@@ -588,13 +706,38 @@ export class SessionManager extends EventEmitter {
 
   emitSessionCreated(
     session: Session,
-    options: { activateOnCreate?: boolean; createDefaultTerminalOnCreate?: boolean } = {},
+    options: { activateOnCreate?: boolean; createDefaultTerminalOnCreate?: boolean; clientRequestId?: string } = {},
   ): void {
     this.emit('session-created', {
       ...session,
       activateOnCreate: options.activateOnCreate !== false,
       createDefaultTerminalOnCreate: options.createDefaultTerminalOnCreate !== false,
+      clientRequestId: options.clientRequestId,
     });
+  }
+
+  renameSession(id: string, name: string): Session {
+    const trimmedName = name.trim();
+    if (!trimmedName) throw new Error('Session name must be non-empty');
+    return this.publishSessionMetadata(id, this.db.updateSession(id, { name: trimmedName }));
+  }
+
+  setFavorite(id: string, pinned: boolean): Session {
+    return this.publishSessionMetadata(id, this.db.setSessionFavorite(id, pinned));
+  }
+
+  /** Re-sends a Pane after its tabs paused or resumed, so every client grays it out or back. */
+  publishPausedChange(id: string): void {
+    const dbSession = this.db.getSession(id);
+    if (dbSession) this.publishSessionMetadata(id, dbSession);
+  }
+
+  private publishSessionMetadata(id: string, updated: DbSession | undefined): Session {
+    if (!updated) throw new Error(`Session ${id} not found`);
+    const session = this.convertDbSessionToSession(updated);
+    this.activeSessions.set(id, session);
+    this.emit('session-updated', session);
+    return session;
   }
 
   updateSession(id: string, update: SessionUpdate): void {
@@ -610,7 +753,9 @@ export class SessionManager extends EventEmitter {
       addSessionLog(id, 'error', `Session error: ${update.error}`, 'SessionManager');
     }
 
+    const { run_started_at: runStartedAt, ...sessionUpdate } = update;
     const dbUpdate: UpdateSessionData = {};
+    if (runStartedAt !== undefined) dbUpdate.run_started_at = runStartedAt;
 
     if (update.status !== undefined) {
       dbUpdate.status = this.mapSessionStatusToDbStatus(update.status);
@@ -635,7 +780,7 @@ export class SessionManager extends EventEmitter {
     const session = this.convertDbSessionToSession(updatedDbSession);
 
     // Apply any additional updates not stored in DB
-    Object.assign(session, update);
+    Object.assign(session, sessionUpdate);
 
     this.activeSessions.set(id, session);
     this.emit('session-updated', session);
@@ -799,7 +944,11 @@ export class SessionManager extends EventEmitter {
     }));
   }
 
-  async archiveSession(id: string): Promise<void> {
+  getArchiveProcessPids(id: string): number[] {
+    return this.terminalSessionManager.getArchiveProcessPids(id);
+  }
+
+  async archiveSession(id: string, options: { trackedTeardown?: boolean } = {}): Promise<void> {
     // Track session archival with analytics before archiving
     if (this.analyticsManager) {
       const dbSession = this.db.getSession(id);
@@ -821,9 +970,11 @@ export class SessionManager extends EventEmitter {
     }
 
     // Close terminal session if it exists
-    await this.terminalSessionManager.closeTerminalSession(id);
+    if (options.trackedTeardown) this.terminalSessionManager.retireForArchive(id);
+    else await this.terminalSessionManager.closeTerminalSession(id);
     
     this.activeSessions.delete(id);
+    cleanupSessionLogs(id);
     this.emit('session-deleted', { id }); // Keep the same event name for frontend compatibility
   }
 
@@ -1110,6 +1261,11 @@ export class SessionManager extends EventEmitter {
     this.db.clearSessionOutputs(id);
   }
 
+  /** Drops a Pane from memory only; its saved rows stay (a move back sets an archived Pane aside). */
+  forgetSession(id: string): void {
+    this.activeSessions.delete(id);
+  }
+
   markSessionAsViewed(id: string): void {
     const updatedDbSession = this.db.markSessionAsViewed(id);
     if (updatedDbSession) {
@@ -1209,6 +1365,12 @@ export class SessionManager extends EventEmitter {
     return null;
   }
 
+  /** The environment variables of the project that owns this Pane, for any process Pane starts in it. */
+  /** The project's variables for a process `teammate` started (null: the owner). */
+  resolveProjectEnv(sessionId: string, teammate: string | null): Promise<ResolvedProjectEnv> {
+    return this.projectEnv.resolveForSession(sessionId, teammate);
+  }
+
   /** Run project cleanup commands in the same environment as setup commands. */
   runArchiveScript(sessionId: string, commands: string[], cwd: string, commandRunner: CommandRunner): Promise<{ success: boolean; output: string }> {
     return this.runScriptCommands('Archive', sessionId, commands, cwd, commandRunner);
@@ -1225,25 +1387,28 @@ export class SessionManager extends EventEmitter {
     let allOutput = '';
     let overallSuccess = true;
 
+    const projectEnv = await this.resolveProjectEnv(sessionId, teammatePaneCaller());
+    for (const warning of projectEnv.warnings) addSessionLog(sessionId, 'warn', warning, label);
+    // The person's own lines: a script in the worktree (build.cmd) may be named without a folder.
+    const options: CommandRunOptions = { localPrograms: true };
+    if (label === 'Build') options.timeout = 0;
+    if (Object.keys(projectEnv.env).length > 0) options.env = projectEnv.env;
+
     for (const command of commands) {
       if (command.trim()) {
         console.log(`[SessionManager] Executing ${label.toLowerCase()} command: ${command}`);
         addSessionLog(sessionId, 'info', `$ ${command}`, label);
 
         try {
-          const { stdout, stderr } = await commandRunner.execAsync(command, worktreePath, label === 'Build' ? { timeout: 0 } : undefined);
+          const { stdout, stderr } = await commandRunner.execAsync(command, worktreePath, options);
 
           if (stdout) {
             allOutput += stdout;
-            stdout.split('\n').filter(line => line.trim()).forEach(line => {
-              addSessionLog(sessionId, 'info', line, label);
-            });
+            logTail(sessionId, 'info', stdout, label);
           }
           if (stderr) {
             allOutput += stderr;
-            stderr.split('\n').filter(line => line.trim()).forEach(line => {
-              addSessionLog(sessionId, 'warn', line, label);
-            });
+            logTail(sessionId, 'warn', stderr, label);
           }
         } catch (cmdError) {
           console.error(`[SessionManager] ${label} command failed: ${command}`, cmdError);
@@ -1255,7 +1420,9 @@ export class SessionManager extends EventEmitter {
               message: boundary.optional(boundary.string),
             }));
           } catch { /* String(cmdError) remains the fallback. */ }
-          const errorMessage = error.stderr || error.stdout || error.message || String(cmdError);
+          const errorMessage = cmdError instanceof Error && 'code' in cmdError && cmdError.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+            ? `Pane stopped it after it printed more than ${COMMAND_OUTPUT_LIMIT / 1024 / 1024} MB of output. Make it quieter (or send its output to a file) and run it again.`
+            : error.stderr || error.stdout || error.message || String(cmdError);
           allOutput += errorMessage;
 
           addSessionLog(sessionId, 'error', `Command failed: ${command}`, label);
@@ -1438,7 +1605,7 @@ export class SessionManager extends EventEmitter {
       for (const panel of panels) {
         if (panel.type === 'terminal') {
           const termState = parseTerminalResumeState(panel.state?.customState);
-          if (termState?.wasInterrupted && termState?.initialCommand) {
+          if (termState?.wasInterrupted && termState?.initialCommand && !pausedMarkOf(panel)) {
             const agentType = termState.agentType ?? resolveAgentTypeFromCommand(termState.initialCommand);
             const resumeId = resolveResumeId(agentType, panel.id, termState);
             if (resumeId) {
@@ -1461,9 +1628,15 @@ export class SessionManager extends EventEmitter {
     return result;
   }
 
-  async resumeInterruptedSessions(sessionIds: string[]): Promise<void> {
+  /**
+   * Relaunches each interrupted agent panel on its saved conversation. A panel
+   * that fails does not stop the others; its Pane stays interrupted and is
+   * returned in `failedSessionIds`.
+   */
+  async resumeInterruptedSessions(sessionIds: string[]): Promise<{ failedSessionIds: string[] }> {
     console.log(`[SessionManager] resumeInterruptedSessions called with ${sessionIds.length} session(s): ${sessionIds.join(', ')}`);
     const { terminalPanelManager } = await import('./terminalPanelManager');
+    const failedSessionIds: string[] = [];
 
     for (const sessionId of sessionIds) {
       const dbSession = this.db.getSession(sessionId);
@@ -1476,17 +1649,18 @@ export class SessionManager extends EventEmitter {
       const panels = this.db.getPanelsForSession(sessionId);
       console.log(`[SessionManager] Session ${sessionId} has ${panels.length} panel(s): ${panels.map(p => `${p.id} (${p.type})`).join(', ')}`);
       let resumedPanelCount = 0;
+      let failedPanelCount = 0;
 
       for (const panel of panels) {
         if (panel.type === 'terminal') {
           const termState = parseTerminalResumeState(panel.state?.customState);
 
-          if (termState?.wasInterrupted && termState?.initialCommand) {
+          if (termState?.wasInterrupted && termState?.initialCommand && !pausedMarkOf(panel)) {
             const state = panel.state;
-            const customState = { ...(state.customState ?? {}), ...termState };
+            const customState: TerminalPanelState = { ...terminalCustomState(state.customState), ...termState };
             const agentType = customState.agentType ?? resolveAgentTypeFromCommand(customState.initialCommand);
 
-            if (!isCliAgentType(agentType) && !customState.customResume) {
+            if (!isCliAgentType(agentType) && !effectiveCustomResume(customState)) {
               continue;
             }
             customState.agentType = agentType;
@@ -1505,18 +1679,29 @@ export class SessionManager extends EventEmitter {
 
             const reloadedPanel = panelManager.getPanel(panel.id) ?? this.db.getPanel(panel.id);
             if (reloadedPanel) {
-              await terminalPanelManager.initializeTerminal(reloadedPanel, worktreePath);
-              console.log(`[SessionManager] Resumed terminal panel ${panel.id} via launch-time ${agentType} resolver`);
-              resumedPanelCount++;
+              try {
+                await terminalPanelManager.initializeTerminal(reloadedPanel, worktreePath);
+                console.log(`[SessionManager] Resumed terminal panel ${panel.id} via launch-time ${agentType} resolver`);
+                resumedPanelCount++;
+              } catch (error) {
+                failedPanelCount++;
+                console.error(`[SessionManager] Failed to resume panel ${panel.id}:`, error);
+              }
             }
           }
         }
       }
 
-      // Update session status to running
-      this.updateSession(sessionId, { status: 'running' });
+      if (failedPanelCount > 0) {
+        failedSessionIds.push(sessionId);
+        console.warn(`[SessionManager] Session ${sessionId} stays interrupted: ${failedPanelCount} panel(s) failed to resume`);
+        continue;
+      }
+      // Stored as a new agent Pane is: its live status follows its terminals, so an idle one never reads as running.
+      this.updateSession(sessionId, { status: 'stopped' });
       console.log(`[SessionManager] Resumed session ${sessionId}: ${resumedPanelCount} panels`);
     }
+    return { failedSessionIds };
   }
 
   async dismissInterruptedSessions(sessionIds: string[]): Promise<void> {

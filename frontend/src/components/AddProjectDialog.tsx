@@ -5,7 +5,9 @@ import { Button } from './ui/Button';
 import { EnhancedInput } from './ui/EnhancedInput';
 import { FieldWithTooltip } from './ui/FieldWithTooltip';
 import { Card } from './ui/Card';
+import { Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { API } from '../utils/api';
+import { showActionError } from '../stores/errorStore';
 import { useNavigationStore } from '../stores/navigationStore';
 import type { CreateProjectRequest } from '../types/project';
 
@@ -59,6 +61,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
       const response = await API.projects.create(projectToCreate);
       if (!response.success || !response.data) {
         console.error('Failed to create project:', response.error);
+        showActionError('Could not add the project', response.error);
         return;
       }
 
@@ -74,6 +77,7 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
       navigateToProject(newProjectId);
     } catch (e) {
       console.error('Failed to create project:', e);
+      showActionError('Could not add the project', e);
     }
   };
 
@@ -159,9 +163,18 @@ export function AddProjectDialog({ isOpen, onClose }: AddProjectDialogProps) {
               <Card variant="bordered" padding="md">
                 <div className="flex items-center gap-2 text-sm text-text-secondary">
                   <GitBranch className="w-4 h-4" />
-                  <span className={`font-mono ${branchDetectionFailed ? 'text-status-error' : ''}`}>
-                    {detectedBranch ?? (branchDetectionFailed ? 'Could not detect a git branch' : 'Detecting...')}
-                  </span>
+                  {branchDetectionFailed ? (
+                    <span className="font-mono text-status-error">{detectedBranch ?? 'Could not detect a git branch'}</span>
+                  ) : (
+                    <SkeletonSwap loading={detectedBranch === null} skeleton={
+                      <>
+                        <LoadingStatus label="Detecting the git branch" />
+                        <Skeleton className="font-mono"><TextBone text="main" /></Skeleton>
+                      </>
+                    }>
+                      <span className="font-mono">{detectedBranch}</span>
+                    </SkeletonSwap>
+                  )}
                 </div>
               </Card>
             </FieldWithTooltip>

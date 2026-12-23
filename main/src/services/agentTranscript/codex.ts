@@ -1,5 +1,5 @@
+import { getCodexHomeDir } from '../../utils/env';
 import { promises as fs } from 'fs';
-import os from 'os';
 import path from 'path';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { decodeJsonLine, listDir, textContent, timestampMs, type TranscriptEntry } from './tail';
@@ -21,7 +21,7 @@ const META_READ_BYTES = 64 * 1024;
 const rolloutCwds = new Map<string, string | null>();
 
 function codexSessionsRoot(): string {
-  return path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+  return path.join(getCodexHomeDir(), 'sessions');
 }
 
 const userContent = textContent('input_text');
@@ -56,13 +56,23 @@ export function parseCodexLine(line: string): TranscriptEntry | undefined {
   if (row.type === 'response_item' && payload.type === 'message' && 'role' in payload) {
     if (payload.role === 'user') {
       const text = decodeOptionalBoundary(payload.content, userContent);
-      return text && !isInjectedContext(text) ? { kind: 'user', text, timestampMs: at } : undefined;
+      if (!text) return undefined;
+      return { kind: isInjectedContext(text) ? 'boundary' : 'user', text, timestampMs: at };
     }
     if (payload.role === 'assistant') {
       const text = decodeOptionalBoundary(payload.content, assistantContent);
       return text ? { kind: 'assistant', text, timestampMs: at, messageId: payload.id } : undefined;
     }
     return undefined;
+  }
+
+  // function_call, custom_tool_call, local_shell_call, web_search_call: never their outputs.
+  if (row.type === 'response_item' && payload.type.endsWith('_call')) {
+    return { kind: 'tool', text: '', timestampMs: at };
+  }
+
+  if (row.type === 'event_msg' && payload.type === 'turn_aborted') {
+    return { kind: 'interrupted', text: '', timestampMs: at, cutOff: true };
   }
 
   if (row.type === 'event_msg' && payload.type === 'user_message' && 'message' in payload) {
