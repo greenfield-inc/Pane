@@ -1,6 +1,6 @@
 ---
 name: verify-app
-description: Use when behaviour must be proven in the running application: journeys, screenshots for visual checks, external effects, or reproducing a bug. Never fixes.
+description: "Use when behaviour must be proven in the running application: journeys, screenshots for visual checks, external effects, or reproducing a bug. Never fixes."
 ---
 
 # Verify app

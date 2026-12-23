@@ -180,5 +180,72 @@ describe('relay agent', () => {
     expect(relay.hellos).toHaveLength(1);
     expect(agent.getState()).toMatchObject({ status: 'connecting' });
   }, 10_000);
+
+  it('recovers and retries when the relay closes cleanly (EOF) before sending HTTP 101', async () => {
+    let connections = 0;
+    const server = tls.createServer({ key: fixture('relay.key'), cert: fixture('relay.pem') }, (socket) => {
+      connections += 1;
+      socket.once('data', () => {
+        socket.end(); // Clean FIN before HTTP 101 headers
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    // SAFETY: the server is bound to 127.0.0.1 so address() returns an AddressInfo.
+    const port = (server.address() as AddressInfo).port;
+    const key = await loadComputerKey({ read: async () => fixture('computer.key').toString(), write: async () => undefined });
+    const agent = new RelayAgent({
+      relayHost: RELAY_HOST,
+      connectHost: '127.0.0.1',
+      relayPort: port,
+      key,
+      displayName: () => 'Studio Mac',
+      localAddresses: () => [],
+      ca: fixture('ca.pem'),
+      onClient: (stream) => stream.destroy(),
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+
+    await waitFor(() => connections >= 2, 'the agent to retry after clean EOF before 101');
+    expect(agent.getState()).toMatchObject({ status: 'connecting' });
+  }, 10_000);
+
+  it('times out and retries if the relay stalls after HTTP 101 without sending welcome', async () => {
+    let connections = 0;
+    const sockets: tls.TLSSocket[] = [];
+    const server = tls.createServer({ key: fixture('relay.key'), cert: fixture('relay.pem') }, (socket) => {
+      connections += 1;
+      sockets.push(socket);
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: pane-relay/1\r\nConnection: Upgrade\r\n\r\n');
+        // Never send challenge or welcome
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => {
+      for (const s of sockets) s.destroy();
+      return new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    // SAFETY: the server is bound to 127.0.0.1 so address() returns an AddressInfo.
+    const port = (server.address() as AddressInfo).port;
+    const key = await loadComputerKey({ read: async () => fixture('computer.key').toString(), write: async () => undefined });
+    const agent = new RelayAgent({
+      relayHost: RELAY_HOST,
+      connectHost: '127.0.0.1',
+      relayPort: port,
+      key,
+      displayName: () => 'Studio Mac',
+      localAddresses: () => [],
+      ca: fixture('ca.pem'),
+      handshakeTimeoutMs: 120,
+      onClient: (stream) => stream.destroy(),
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+
+    await waitFor(() => connections >= 2, 'the agent to time out and retry after stalled post-101 socket');
+    expect(agent.getState()).toMatchObject({ status: 'connecting' });
+  }, 10_000);
 });
 

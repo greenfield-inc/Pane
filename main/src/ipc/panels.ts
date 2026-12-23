@@ -17,6 +17,7 @@ import { databaseService } from '../services/database';
 import { parseStoredPanelLayout } from '../services/sessionSnapshotSources';
 import { BrowserPanelState, CreatePanelRequest, PanelEventType, SessionPanelLayout, ToolPanel, commandOf, pausedMarkOf } from '../../../shared/types/panels';
 import type { AppServices } from './types';
+import type { TerminalResizeOptions } from '../../../shared/types/terminalSize';
 import type { PanelAgentStatusEvent } from '../../../shared/types/agentStatus';
 import { PANE_CHAT_SESSION_ID } from '../../../shared/types/paneChat';
 import { getAppSubdirectory } from '../utils/appDirectory';
@@ -545,6 +546,7 @@ const DAEMON_PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const clientOptions = boundary.object({ chatTabs: boundary.optional(boundary.boolean), chatAgents: boundary.optional(boundary.boolean) });
@@ -626,9 +628,9 @@ export function registerPanelHandlers(
       if (panel?.type === 'terminal') {
         await terminalPanelManager.destroyTerminal(panelId, { saveState: false });
       }
-      if (panel?.type === 'chat') await getChatTabManager().close(panelId);
-
-      await panelManager.deletePanel(panelId);
+      const remove = () => panelManager.deletePanel(panelId);
+      if (panel?.type === 'chat') await getChatTabManager().close(panelId, remove);
+      else await remove();
       if (panel && pausedPane) terminalPanelManager.emit('pause-changed', { panelIds: [], paneIds: [panel.sessionId], paused: false });
       return { success: true };
     } catch (error) {
@@ -850,9 +852,9 @@ export function registerPanelHandlers(
 
   
   // Panel-specific terminal handlers (called via panels: namespace from frontend)
-  commandRegistry.register('panels:resize-terminal', async (panelId: string, cols: number, rows: number) => {
+  commandRegistry.register('panels:resize-terminal', async (panelId: string, cols: number, rows: number, options?: TerminalResizeOptions) => {
     try {
-      await terminalPanelManager.resizeTerminal(panelId, cols, rows);
+      await terminalPanelManager.resizeTerminal(panelId, cols, rows, options);
       return { success: true };
     } catch (error) {
       console.error('[IPC] Failed to resize terminal:', error);
@@ -890,7 +892,7 @@ export function registerPanelHandlers(
     panelId: string,
     cols: number,
     rows: number,
-    options?: { force?: boolean },
+    options?: TerminalResizeOptions & { label?: string },
   ) => {
     return terminalPanelManager.resizeTerminal(panelId, cols, rows, options);
   });
@@ -1059,6 +1061,13 @@ export function registerPanelHandlers(
     }));
   commandRegistry.register('terminal:upload-cancel', (uploadId: PaneCommandValue) =>
     uploadStore(services.configManager).cancel(decodeBoundary(uploadId, boundary.nonEmptyString)));
+
+  // Whether a file sent here is still here, for a chat's restored draft. Null for a path outside
+  // the folder uploads land in (a WSL Pane's, say): nothing is told about any other file.
+  commandRegistry.register('terminal:upload-exists', (filePath: PaneCommandValue) => {
+    const landed = path.resolve(decodeBoundary(filePath, boundary.nonEmptyString));
+    return landed.startsWith(getAppSubdirectory('files') + path.sep) ? existsSync(landed) : null;
+  });
 
   // Check if a panel type should be auto-created (not previously closed by user)
   commandRegistry.register('panels:shouldAutoCreate', async (sessionId: string, panelType: string) => {

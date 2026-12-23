@@ -14,7 +14,6 @@ import type {
   RemotePaneConnectionState,
 } from '../shared/types/remoteDaemon';
 import type { SubmitFeedbackRequest } from '../shared/types/feedback';
-import type { Loop, LoopInput, LoopSchedulePreview } from '../shared/types/loop';
 import type { TailnetMachineList, WorkspaceAccessSummary } from '../shared/types/workspaceAccess';
 import type { GlassesAccessState, GlassesRevokeEverywhereResult } from '../shared/types/glasses';
 import type { JsonObject, JsonValue } from '../shared/validation/boundaryDecoder';
@@ -26,7 +25,7 @@ import type { PaneSecretEdit, PaneSecretsOverview, PaneSecretWebsite, SecretLeas
 import type { MachineCommand, MachineConnectionsEvent, MachineState } from '../shared/types/machineConnections';
 import type { RelayPairingInfo, RelayStatus } from '../shared/types/relay';
 import type { ComputerRoute, ComputerRoutesReport, RemoteComputer } from '../shared/types/remoteComputers';
-import type { AutopilotDocument } from '../shared/types/autopilot';
+import type { LinkedDocument } from '../shared/types/linkedDocument';
 import type { TodoAction, TodoActivity, TodoAttachment, TodoCreateInput, TodoDetail, TodoSnooze, TodoStatus, TodosSnapshot } from '../shared/types/todos';
 
 type MockEventValue = JsonValue | object | undefined;
@@ -43,8 +42,8 @@ export interface TodosMockOptions {
   details: Record<number, TodoDetail>;
   /** todos:create answers with this fixture to-do (its `details` entry), as if it had just been made. Absent: create is refused. */
   createdNumber?: number;
-  /** autopilot.readDoc answers by path; any other path reads as the text `Contents of <path>`. */
-  docs?: Record<string, AutopilotDocument>;
+  /** documents.readDoc answers by path; any other path reads as the text `Contents of <path>`. */
+  docs?: Record<string, LinkedDocument>;
   /** readDoc answers an image path (png, jpg, gif, webp, svg) not in `docs` as this image (round 8, T-5). */
   imageDataUrl?: string;
   /**
@@ -52,37 +51,6 @@ export interface TodosMockOptions {
    * "You attached <kind>: <label>", so the thread shows what was sent. Off: the thread stays as the fixture has it.
    */
   recordActivity?: boolean;
-}
-
-/** One `todos:act` the page sent, as getInvokeCalls('todos:act') returns it. */
-interface TodoActCall {
-  channel: 'todos:act';
-  args: [TodoAction];
-}
-
-/** One `todos:create` the New to-do dialog sent (round 9): the mock records it and still refuses it. */
-interface TodoCreateCall {
-  channel: 'todos:create';
-  args: [TodoCreateInput];
-}
-
-/** The to-do hooks on `window.__paneTestElectronMock`, for a spec's `declare global`. */
-export interface TodosMockHooks {
-  getInvokeCalls(channel: 'todos:act'): TodoActCall[];
-  getInvokeCalls(channel: 'todos:create'): TodoCreateCall[];
-  /** While on, a reply (a comment with `replyTo`) fails as main refuses a bad target; returns the words the page shows. */
-  setTodoReplyRefusal(on: boolean): string;
-  /** Stands in for main after a change elsewhere (an answer moves a to-do on): a new list, then todos:changed. */
-  setTodosSnapshot(snapshot: TodosSnapshot): void;
-  /**
-   * Stands in for main switching this window to saved computer `computerId` (All machines, T-37): config names
-   * it, its to-dos replace these without a todos:changed, then the host-change resync.
-   */
-  switchTodosHost(computerId: string, todos: Pick<TodosMockOptions, 'snapshot' | 'details'>): void;
-  /** The approvals' commands sent so far (an answer, a close). */
-  getNotifyCommands(): NotifyCommand[];
-  /** Stands in for main: a new approvals snapshot. */
-  emitNotifySnapshot(snapshot: NotifySnapshot): void;
 }
 
 /** What the mock keeps in sessionStorage, so a reload keeps what attach and detach changed. */
@@ -115,12 +83,9 @@ export type ElectronApiMockOptions = {
   notificationsSupported?: boolean;
   mainAnalyticsEvents?: AnalyticsMainEvent[];
   initialProjects?: JsonObject[];
-  /** autopilot:snapshot answer; absent: no Autopilot API, as in a build without it. */
-  autopilotSnapshot?: JsonObject;
   initialSessions?: JsonObject[];
   /** The host runs an older Pane with no Pane order commands: they fail as the remote client says. */
   paneOrderUnsupported?: boolean;
-  initialLoops?: Loop[];
   /** remote-daemon:list-tailnet-machines answer. */
   tailnetMachines?: TailnetMachineList;
   /** Remote connections end in `error` with this message instead of connecting. */
@@ -167,7 +132,12 @@ export type ElectronApiMockOptions = {
   initialAgentUsage?: JsonObject;
   initialUsageReport?: JsonObject;
   initialLeaderboardStatus?: JsonObject;
+  /** The 30-day board. */
   initialLeaderboard?: JsonObject;
+  /** The 7-day board; the 30-day one answers without it. */
+  initialLeaderboard7d?: JsonObject;
+  /** The boards once the person has left. */
+  leaderboardAfterLeave?: JsonObject;
   forcedAgentUsageError?: string;
   detectedBranch?: string | null;
   detectedBranchByPath?: Record<string, string | null>;
@@ -233,6 +203,8 @@ export type ElectronApiMockOptions = {
     codeTtlMs?: number;
     /** What the "everywhere" commands report. */
     everywhere?: { removed: string[]; notReached: string[] };
+    /** Linked computers `relay:link-status` names as not updated yet. */
+    notUpdated?: Array<{ id: string; name: string }>;
     /** This computer's relay certificate from the start. */
     certificate?: RelayStatus['certificate'];
   };
@@ -243,7 +215,7 @@ export type ElectronApiMockOptions = {
   /**
    * Serves window.electronAPI.todos from these to-dos; absent, the API is too. Every todos:act is recorded
    * (getInvokeCalls('todos:act')), attach and detach change the fixture, and todos:changed follows each act.
-   * Without autopilotSnapshot it also serves a quiet Autopilot API whose readDoc answers from `docs`.
+   * It also serves electronAPI.documents, whose readDoc answers from `docs`.
    */
   todos?: TodosMockOptions;
   /** What dialog.openFile picks; absent: nothing (null). */
@@ -466,32 +438,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     let mockProjects = clone(mockOptions.initialProjects ?? []);
     let mockSessions = clone(mockOptions.initialSessions ?? []);
     const mockArchivedSessions: JsonObject[] = [];
-    let mockLoops = clone(mockOptions.initialLoops ?? []);
-    /** A plausible loops:preview answer for the form's preset shapes. */
-    const previewLoopCron = (cron: string): LoopSchedulePreview => {
-      const fields = cron.trim().split(/\s+/);
-      if (fields.length !== 5) return { ok: false, error: 'A cron has five fields' };
-      const [minute, hour, , , weekday] = fields;
-      if (!/^\d+$/.test(minute)) return { ok: false, error: 'Loops run at most once an hour' };
-      // Main's wording (`describeSchedule`): "Daily at 3:00 AM".
-      const at = (h: string) => `${Number(h) % 12 || 12}:${minute.padStart(2, '0')} ${Number(h) < 12 ? 'AM' : 'PM'}`;
-      const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-      const step = /^\*\/(\d+)$/.exec(hour);
-      const scheduleText = hour === '*' ? 'Hourly, on the hour'
-        : step ? `Every ${step[1]} hours`
-        : weekday === '1-5' ? `Every weekday (Monday to Friday) at ${at(hour)}`
-        : weekday !== '*' ? `Weekly on ${days[Number(weekday) % 7] ?? weekday} at ${at(hour)}`
-        : `Daily at ${at(hour)}`;
-      // Daily shapes repeat at their time each day; hourly ones on the hour.
-      const next = new Date();
-      next.setSeconds(0, 0);
-      next.setMinutes(Number(minute));
-      const everyMs = /^\d+$/.test(hour) ? 86_400_000 : 3_600_000;
-      if (everyMs === 86_400_000) next.setHours(Number(hour));
-      while (next.getTime() <= Date.now()) next.setTime(next.getTime() + everyMs);
-      const nextRunsAtMs = [0, 1, 2].map((index) => next.getTime() + index * everyMs);
-      return { ok: true, scheduleText, nextRunAtMs: nextRunsAtMs[0], nextRunsAtMs };
-    };
     let mockPanels = clone(mockOptions.initialPanels ?? []);
     let nextPanelId = mockPanels.length + 1;
     const heldSshPanelReads: Array<() => void> = [];
@@ -742,6 +688,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (prop === 'onTerminalOutput') {
           return (callback: MockEventCallback) => subscribe('terminal-output', callback);
         }
+        if (prop === 'onTerminalSize') {
+          return (callback: MockEventCallback) => subscribe('terminal:size', callback);
+        }
         if (prop === 'onTerminalCliReady') {
           return (callback: MockEventCallback) => subscribe('terminal:cliReady', callback);
         }
@@ -759,9 +708,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         }
         if (prop === 'onSessionCreated') {
           return (callback: MockEventCallback) => subscribe('session:created', callback);
-        }
-        if (prop === 'onLoopsChanged') {
-          return (callback: MockEventCallback) => subscribe('loops:changed', callback);
         }
         if (prop === 'onSessionsLoaded') {
           return (callback: MockEventCallback) => subscribe('sessions:loaded', callback);
@@ -987,6 +933,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         if (!computer) return Promise.reject(new Error(`Error invoking remote method 'computers:set-mine': Error: No saved computer ${computerId}.`));
         if (mine === null) delete computer.mineOverride;
         else computer.mineOverride = mine;
+        delete computer.mineLink;
+        const relayId = computer.routes.find((route) => route.relay)?.relay?.computerId;
+        const link = mine && relayId ? remoteDaemonConfig.host.clients.find((client) => client.kind === 'computer' && !client.mintedBy && client.computerId === relayId) : undefined;
+        if (link && relayId) computer.mineLink = { clientId: link.id, computerId: relayId };
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(computer));
       }
@@ -1000,9 +950,10 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return Promise.resolve(clone(computer));
       }
       if (channel === 'relay:remove-phone-everywhere' || channel === 'relay:unlink-computer-everywhere') {
-        // SAFETY: the renderer sends { clientId } or { computerId } to these two commands.
-        const target = args[0] as { clientId?: string; computerId?: string };
-        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!target.computerId || client.computerId !== target.computerId));
+        // SAFETY: the renderer sends { clientId } or { computerId, also? } to these two commands.
+        const target = args[0] as { clientId?: string; computerId?: string; also?: string[] };
+        const gone = [target.computerId, ...(target.also ?? [])].filter((id): id is string => id !== undefined);
+        remoteDaemonConfig.host.clients = remoteDaemonConfig.host.clients.filter((client) => client.id !== target.clientId && (!client.computerId || !gone.includes(client.computerId)));
         // Unlinking a computer drops its relay routes; a computer left with none goes from the list.
         for (const computer of seededComputers) {
           computer.routes = computer.routes.filter((route) => !target.computerId || route.relay?.computerId !== target.computerId);
@@ -1010,6 +961,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         seededComputers.splice(0, seededComputers.length, ...seededComputers.filter((computer) => computer.routes.length > 0));
         syncRemoteDaemonConfig();
         return Promise.resolve(clone(relayOptions.everywhere ?? { removed: ['devbox'], notReached: [] }));
+      }
+      if (channel === 'relay:link-status') {
+        return Promise.resolve(clone({ notUpdated: relayOptions.notUpdated ?? [] }));
       }
       if (channel === 'panels:get-layout') {
         return success(clone(key && mockLayouts.has(key) ? mockLayouts.get(key) : mockOptions.initialLayout ?? null));
@@ -1085,7 +1039,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       onChime: (callback: MockEventCallback) => subscribe('notify:chime', callback),
       onNavigate: (callback: MockEventCallback) => subscribe('notify:navigate', callback),
       resizeWindow: (size: NotifyWindowSize) => { notifyWindowSizes.push(clone(size)); },
-      focusWindow: () => Promise.resolve(),
     } : undefined;
     const machineConnections = mockOptions.machineConnections ?? {
       machines: [{ id: 'local', label: 'This computer', kind: 'local' as const, status: 'online' as const, offlineSince: null }],
@@ -1095,6 +1048,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const machineLatencyCalls: string[] = [];
     const machineReads: Array<{ machineId: string; channel: string }> = [];
     const machineListeners = new Set<(event: MachineConnectionsEvent) => void>();
+    let leftLeaderboard = false;
     /** The usage report this computer answers, on `usage.getReport` and as a `machines:read`. */
     const usageReport = () => clone(mockOptions.initialUsageReport ?? {
       totals: {
@@ -1392,41 +1346,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         return success({ todo: clone(detail.todo) });
       },
     } : undefined;
-    const readTodoDoc = (path: string): Promise<AutopilotDocument> =>
+    const readTodoDoc = (path: string): Promise<LinkedDocument> =>
       Promise.resolve(clone(mockOptions.todos?.docs?.[path] ?? mockTodoImage(path) ?? { kind: 'text', path, text: `Contents of ${path}` }));
-    function mockTodoImage(path: string): AutopilotDocument | undefined {
+    function mockTodoImage(path: string): LinkedDocument | undefined {
       const dataUrl = mockOptions.todos?.imageDataUrl;
       return dataUrl && /\.(png|jpe?g|gif|webp|svg)$/i.test(path) ? { kind: 'image', path, dataUrl } : undefined;
     }
-    // A to-do's files read through Autopilot's readDoc; the rest of Autopilot never answers, so it stays quiet.
-    const quietAutopilotApi = () => new Proxy({ readDoc: readTodoDoc, onChanged: () => unsubscribe }, {
-      get(target, prop: string | symbol) {
-        if (prop in target) return Object.getOwnPropertyDescriptor(target, prop)?.value;
-        return () => new Promise(() => undefined);
-      },
-    });
-    const autopilotSnapshot = mockOptions.autopilotSnapshot;
-    // Settings › Autopilot (D-196): the file's text, saved as main would (trimmed; applied at once while it runs).
-    let autopilotInstructions = '';
-    const autopilotSaves: string[] = [];
-    const instructionsView = () => ({
-      text: autopilotInstructions,
-      path: '/Users/demo/.pane/autopilot/instructions.md',
-      builtIn: '# Pane Autopilot\n\nYou are Autopilot: one always-running agent above the person\'s Pane Sessions.\n\n## Never\n- Never answer an approval, a question card or a permission prompt.',
-      status: !autopilotInstructions ? 'none' : autopilotSnapshot?.state === 'stopped' ? 'next-start' : 'applied',
-    });
-    const autopilotApi = autopilotSnapshot ? {
-      instructions: () => Promise.resolve(instructionsView()),
-      setInstructions: (text: string) => {
-        autopilotSaves.push(text);
-        autopilotInstructions = text.trim();
-        return Promise.resolve(instructionsView());
-      },
-      snapshot: () => Promise.resolve(clone(autopilotSnapshot)),
-      opened: () => Promise.resolve(clone(autopilotSnapshot)),
-      onChanged: () => unsubscribe,
-      readDoc: readTodoDoc,
-    } : todosApi ? quietAutopilotApi() : undefined;
+    // A to-do's files read through the linked-file read.
+    const documentsApi = todosApi ? { readDoc: readTodoDoc } : undefined;
     // window.electronAPI.chatTab, served when a fixture panel is a chat tab: an idle Claude chat with no messages.
     const chatTabApi = mockPanels.some((panel) => panel.type === 'chat') ? (() => {
       const messagesOf = (panelId: string) => (mockOptions.chatMessages?.[panelId] ?? [])
@@ -1692,7 +1619,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
     const electronAPI = {
       // Absent without the option, so the Profiles row stays hidden in other specs.
       profiles: recordedProfilesApi,
-      autopilot: autopilotApi,
+      documents: documentsApi,
       todos: todosApi,
       chatTab: chatTabWithProfiles,
       notify: notifyApi,
@@ -1714,6 +1641,7 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           uncleanShutdownPending = false;
           return Promise.resolve(detected);
         },
+        quitAndStopAgents: () => Promise.resolve(),
         isFocused: () => Promise.resolve(mockOptions.initialWindowFocused !== false),
         reportVisibility: () => {},
         answerStartLink: (answer: JsonObject) => {
@@ -1882,10 +1810,14 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
           lastSubmittedAtMs: null,
           doNotTrack: false,
         })),
-        join: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        leave: () => success(undefined),
-        sendNow: () => success({ rank: 1, displayName: '@testuser', verified: true, total: 1, installs: 1 }),
-        fetch: () => success(clone(mockOptions.initialLeaderboard ?? {
+        join: () => success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 }),
+        leave: () => { leftLeaderboard = true; return success(undefined); },
+        sendNow: () => {
+          trackCall('leaderboard:send-now', []);
+          return success({ rank: 1, displayName: '@testuser', verified: false, total: 1, installs: 1 });
+        },
+        fetch: (window?: string) => success(clone((leftLeaderboard ? mockOptions.leaderboardAfterLeave : undefined)
+          ?? (window === '7d' ? mockOptions.initialLeaderboard7d : undefined) ?? mockOptions.initialLeaderboard ?? {
           windowDays: 30,
           total: 0,
           entries: [],
@@ -2124,78 +2056,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
       }),
       resourceMonitor: namespace({
         getSnapshot: () => success(null),
-      }),
-      loops: namespace({
-        list: () => success(clone(mockLoops)),
-        save: (input: LoopInput) => {
-          const preview = previewLoopCron(input.cron);
-          if (!preview.ok) return Promise.resolve({ success: false, error: preview.error });
-          const existingIndex = input.id ? mockLoops.findIndex((loop) => loop.id === input.id) : -1;
-          const existing = existingIndex >= 0 ? mockLoops[existingIndex] : undefined;
-          const loop: Loop = {
-            ...input,
-            id: existing?.id ?? `loop-${mockLoops.length + 1}`,
-            createdAtMs: existing?.createdAtMs ?? Date.now(),
-            nextRunAtMs: input.enabled ? preview.nextRunAtMs : null,
-            scheduleText: preview.scheduleText,
-            runs: existing?.runs ?? [],
-          };
-          if (existingIndex >= 0) mockLoops[existingIndex] = loop;
-          else mockLoops.push(loop);
-          return success(clone(loop));
-        },
-        delete: (id: string) => {
-          mockLoops = mockLoops.filter((loop) => loop.id !== id);
-          return success();
-        },
-        setEnabled: (id: string, enabled: boolean) => {
-          const loop = mockLoops.find((candidate) => candidate.id === id);
-          if (!loop) return Promise.resolve({ success: false, error: 'Loop not found' });
-          loop.enabled = enabled;
-          const preview = previewLoopCron(loop.cron);
-          loop.nextRunAtMs = enabled && preview.ok ? preview.nextRunAtMs : null;
-          return success(clone(loop));
-        },
-        // Starts a run as main does: a new running Pane in the loop's project, named after the loop.
-        runNow: (id: string) => {
-          const loop = mockLoops.find((candidate) => candidate.id === id);
-          if (!loop) return Promise.resolve({ success: false, error: 'Loop not found' });
-          const now = new Date();
-          const slug = loop.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-          const when = `${now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${now.toTimeString().slice(0, 5)}`;
-          const sessionId = `${loop.id}-run-${loop.runs.length + 1}`;
-          const session = {
-            id: sessionId,
-            name: `${slug} · ${when}`,
-            projectId: loop.projectId,
-            worktreePath: `/tmp/worktrees/${slug}-${loop.runs.length + 1}`,
-            prompt: loop.initialInput ?? '',
-            status: 'running',
-            createdAt: now.toISOString(),
-            lastActivity: now.toISOString(),
-            output: [],
-            jsonMessages: [],
-            permissionMode: 'ignore',
-            toolType: 'none',
-            archived: false,
-            isHidden: false,
-            isFavorite: false,
-          };
-          mockSessions.push(session);
-          loop.runs = [{
-            id: `${sessionId}-record`,
-            loopId: loop.id,
-            slotAtMs: now.getTime(),
-            trigger: 'manual' as const,
-            status: 'started' as const,
-            error: null,
-            sessionId,
-          }, ...loop.runs].slice(0, 10);
-          emit('session:created', clone(session));
-          emit('loops:changed');
-          return success(clone(loop));
-        },
-        preview: (cron: string) => success(previewLoopCron(cron)),
       }),
       sessions: namespace({
         // Pasted or dropped files (a to-do's composer saves them so): each "saved" under /tmp/pane-images by its name.
@@ -2640,9 +2500,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         getChatSends() {
           return clone(chatSends);
         },
-        getAutopilotInstructionSaves() {
-          return clone(autopilotSaves);
-        },
         getPreferences() {
           return clone(preferences);
         },
@@ -2841,6 +2698,9 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         emitPanelTerminalOutput(sessionId: string, panelId: string, output: string) {
           emit('terminal-output', { sessionId, panelId, output });
         },
+        emitTerminalSize(size: { panelId: string; cols: number; rows: number; viewerId: string; label: string }) {
+          emit('terminal:size', size);
+        },
         emitTerminalCliReady(panelId: string) {
           emit('terminal:cliReady', { panelId });
         },
@@ -2867,9 +2727,6 @@ export async function installElectronApiMock(page: Page, options: ElectronApiMoc
         },
         getSessionsReadCount() {
           return sessionsGetCount;
-        },
-        getLoops() {
-          return clone(mockLoops);
         },
         getSessionDeleteCalls() {
           return clone(sessionDeleteCalls);

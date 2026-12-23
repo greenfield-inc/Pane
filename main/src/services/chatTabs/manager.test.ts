@@ -4,7 +4,8 @@ import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
-import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type ChatTabEvent, type ChatTabView } from '../../../../shared/types/chatTab';
+import { applyChatTabEvent, CHAT_FULL_ACCESS_CONTROL, type ChatPanelState, type ChatTabClient, type ChatTabEvent, type ChatTabView } from '../../../../shared/types/chatTab';
+import { decodeChatTabView } from '../../../../shared/types/chatTabDecoders';
 import { sessionMentionPrompt } from '../../../../shared/sessionMentions';
 import { PaneError } from '../../../../shared/paneError';
 import { newSessionFirstMessagePrompt } from '../../../../shared/types/paneChat';
@@ -13,6 +14,7 @@ import type { PanelAgentStatusEvent } from '../../../../shared/types/agentStatus
 import { ChatTabManager, type ChatTabLauncher, type ChatTabManagerOptions, type ChatTabStore } from './manager';
 import { ChatTabNotifyBridge } from './notifyBridge';
 import { ChatTabRuntime } from './runtime';
+import { ChatTabViewer } from '../../../../shared/chatTabViewer';
 import { runpaneWaits } from '../agentStatus/midTurn';
 import { SessionSnapshotService } from '../sessionSnapshots';
 import { hostSnapshotSources } from '../sessionSnapshotSources';
@@ -29,6 +31,7 @@ class MemoryStore implements ChatTabStore {
     this.panels.set(panelId, { id: panelId, sessionId: 'pane-1', type: 'chat', title: 'Claude', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } });
     this.commit(panelId, state);
   }
+  remove(panelId: string): void { this.panels.delete(panelId); this.saved.delete(panelId); }
   panel(panelId: string) { return this.panels.get(panelId); }
   state(panelId: string): ChatPanelState | undefined { const json = this.saved.get(panelId); return json ? JSON.parse(json) : undefined; }
   commit(panelId: string, state: ChatPanelState): void { this.saved.set(panelId, JSON.stringify(state)); }
@@ -65,6 +68,44 @@ const turnEnds = (view: ChatTabView) => view.transcript?.messages.flatMap(messag
 const newTab = (cwd: string): ChatPanelState => ({ agent: 'claude', launch: { kind: 'agent' }, cwd, status: 'starting' });
 
 describe('chat tab manager', () => {
+  it('offers a prediction only on idle views, never in the transcript or across /clear', async () => {
+    const { manager, store, directory, states } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'suggest' });
+    await expect.poll(() => states().at(-1)?.promptSuggestion).toBe('Run the tests.');
+    expect(states().some(view => view.status !== 'idle' && view.promptSuggestion)).toBe(false);
+    const remote = decodeChatTabView(JSON.parse(JSON.stringify(manager.view('p1'))));
+    expect(remote.promptSuggestion).toBe('Run the tests.');
+    expect(JSON.stringify(remote.transcript)).not.toContain('Run the tests.');
+    expect(store.saved.get('p1')).not.toContain('Run the tests.');
+    manager.send('p1', { operationId: 'b', text: 'suggest draft' });
+    expect(manager.view('p1').promptSuggestion).toBeUndefined();
+    await expect.poll(() => manager.view('p1').promptSuggestion).toBe('Check the build');
+    expect(JSON.stringify(manager.view('p1').transcript)).not.toContain('Check the build');
+    const cleared = manager.clear('p1');
+    expect(states().at(-1)?.promptSuggestion).toBeUndefined();
+    await cleared;
+    expect(manager.view('p1').promptSuggestion).toBeUndefined();
+  });
+
+  it('hides predictions live and turns off both adapter generators on the next launch', async () => {
+    const { manager, store, directory, states } = harness();
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    manager.send('p1', { operationId: 'a', text: 'suggest' });
+    await expect.poll(() => states().at(-1)?.promptSuggestion).toBe('Run the tests.');
+    manager.setPromptSuggestionsEnabled(false);
+    expect(states().at(-1)?.promptSuggestion).toBeUndefined();
+    expect(manager.view('p1').promptSuggestion).toBeUndefined();
+    manager.setPromptSuggestionsEnabled(true);
+    expect(states().at(-1)?.promptSuggestion).toBe('Run the tests.');
+    manager.setPromptSuggestionsEnabled(false);
+    await manager.restart('p1');
+    manager.send('p1', { operationId: 'b', text: 'env CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION CODEX_ACP_PROMPT_SUGGESTIONS' });
+    await expect.poll(() => replyText(manager.view('p1'))).toContain('{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false","CODEX_ACP_PROMPT_SUGGESTIONS":"false"}');
+  });
+
   it('counts a turn as mid-turn while it streams or runs a tool, and not once it stalls or ends', { timeout: 30_000 }, async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));
@@ -216,8 +257,9 @@ describe('chat tab manager', () => {
   });
 
   it('says, as the turn ends, whether it ended with text the person can read, whatever started it (T-117 D-1)', { timeout: 30_000 }, async () => {
-    const statuses: PanelAgentStatusEvent[] = [];
-    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
+    const statuses: Array<PanelAgentStatusEvent & { turnText?: string }> = [];
+    const send = vi.fn();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event), send });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
     const endOf = async (operationId: string, text: string) => {
@@ -231,11 +273,40 @@ describe('chat tab manager', () => {
     // A Pane line starts the turn; the agent answers in words.
     expect((await endOf('op-1', '[From Pane, Workers] T-12 reported ready'))?.turnEndedWithText).toBe(true);
     // A watcher wake answered with tool calls only.
-    expect((await endOf('op-2', 'quiet'))?.turnEndedWithText).toBe(false);
+    const quiet = await endOf('op-2', 'quiet');
+    expect(quiet?.turnEndedWithText).toBe(false);
+    expect(quiet?.turnText).toBeUndefined();
     // Progress text before a tool call is not how the turn ended.
     expect((await endOf('op-3', 'progress'))?.turnEndedWithText).toBe(false);
     // The next reply in words counts again, though the turn marker rows sit between them.
-    expect((await endOf('op-4', 'hello'))?.turnEndedWithText).toBe(true);
+    const worded = await endOf('op-4', 'hello');
+    expect(worded?.turnEndedWithText).toBe(true);
+    // The host gets the text; the status every client gets does not carry it.
+    expect(worded?.turnText).toBe('You said: hello');
+    const sent = send.mock.calls.filter(([channel]) => channel === 'panel:agentStatus').map(([, event]) => event);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const event of sent) expect(event).not.toHaveProperty('turnText');
+  });
+
+  it('marks a reply that Stop or a crash cut off, and not the next whole one', { timeout: 30_000 }, async () => {
+    const statuses: Array<PanelAgentStatusEvent & { turnText?: string; turnCutOff?: boolean }> = [];
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => statuses.push(event) });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    // Starting the agent reads as working, then idle.
+    statuses.length = 0;
+    const ended = () => statuses.filter(event => event.turnEndedWithText !== undefined);
+    manager.send('p1', { operationId: 'op-1', text: 'slow' });
+    await expect.poll(() => replyText(manager.view('p1'))).toContain('.');
+    await manager.cancel('p1');
+    await expect.poll(() => ended().length).toBe(1);
+    expect(ended()[0]).toMatchObject({ turnEndedWithText: true, turnCutOff: true });
+    manager.send('p1', { operationId: 'op-2', text: 'hello' });
+    await expect.poll(() => ended().length).toBe(2);
+    expect(ended()[1]).toMatchObject({ turnEndedWithText: true, turnCutOff: false, turnText: 'You said: hello' });
+    manager.send('p1', { operationId: 'op-3', text: 'crash' });
+    await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('failed');
+    expect(ended().slice(2).filter(event => event.turnEndedWithText && !event.turnCutOff)).toEqual([]);
   });
 
   it('passes a picked Session reference to the agent alongside the visible message', async () => {
@@ -430,6 +501,17 @@ describe('chat tab manager', () => {
     await expect.poll(() => manager.receipt('p1', 'initial:p1')?.state).toBe('completed');
   });
 
+  it('lists the model and effort each agent offers from its newest tab, and nothing for an agent with none', async () => {
+    const { manager, store, directory } = harness();
+    expect(manager.agentChoices()).toEqual({});
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    await manager.configure('p1', 'model', 'fast');
+    // The scripted agent offers Default and Fast, and no effort.
+    expect(manager.agentChoices()).toEqual({ claude: { model: expect.objectContaining({ id: 'model', options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast' }] }) } });
+    expect(manager.agentChoices()).not.toHaveProperty('codex');
+  });
+
   it('stops a tab created with a setting its agent does not offer, with the opening message unsent (#1828)', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', { ...newTab(directory), initialInput: 'hello', initialChoices: { model: 'opus-9' } });
@@ -511,10 +593,10 @@ describe('chat tab manager', () => {
   });
 
   // T-110 (D-3): a Session's lead offers Reload profile when Agent Farm refuses its snapshot; another tab can't reload.
-  it('offers Reload profile on a Session\'s own tab when its snapshot is refused, and Restart elsewhere', async () => {
+  it.each(['CHAT_PROFILE_SNAPSHOT_UNREADABLE', 'CHAT_PROFILE_SNAPSHOT_FAILED'])('offers Reload profile on a Session\'s own tab for %s, and points another tab to its lead', async code => {
     const directory = mkdtempSync(path.join(tmpdir(), 'pane-chat-manager-'));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
-    const refused = new PaneError('CHAT_PROFILE_SNAPSHOT_UNREADABLE', 'Agent Farm can\'t start greenfield/orchestrator from its snapshot: Snapshot /s/.agent-farm/snapshots/d1 is missing.', 'Press Reload profile to take a new snapshot.');
+    const refused = new PaneError(code, 'Agent Farm can\'t start greenfield/orchestrator from its snapshot: Snapshot /s/.agent-farm/snapshots/d1 is missing.', 'Press Reload profile to take a new snapshot.');
     const run = async (state: Partial<ChatPanelState>) => {
       const store = new MemoryStore();
       const manager = new ChatTabManager({ store, send: () => undefined, spoolDirectory: directory, launcher: { resolve: async () => { throw refused; } } });
@@ -522,7 +604,7 @@ describe('chat tab manager', () => {
       await expect(manager.ensure('p1')).rejects.toBeDefined();
       return manager.view('p1').problem;
     };
-    expect(await run({ orchestrationSessionId: 's1' })).toMatchObject({ code: 'failed', action: 'reload-profile', message: refused.message, next: expect.stringContaining('Press Reload profile') });
+    expect(await run({ orchestrationSessionId: 's1' })).toMatchObject({ code: 'failed', action: 'reload-profile', message: refused.message, next: expect.stringContaining('Reload profile and restart takes a new snapshot') });
     const worker = await run({});
     expect(worker).toMatchObject({ code: 'failed', message: refused.message, next: expect.stringContaining('from its lead') });
     expect(worker?.action).toBeUndefined();
@@ -642,7 +724,7 @@ describe('chat tab manager', () => {
     expect([...pids.keys()]).toEqual(['pane-1']);
     const [pid] = pids.get('pane-1')!;
     expect(() => process.kill(pid, 0)).not.toThrow();
-    await manager.close('p1');
+    await manager.close('p1', async () => { store.remove('p1'); });
     expect(manager.getSessionPids().size).toBe(0);
   });
 
@@ -653,7 +735,7 @@ describe('chat tab manager', () => {
     await expect.poll(() => manager.processId('p1')).toBeTruthy();
     const pid = manager.processId('p1')!;
     const started = Date.now();
-    await manager.close('p1');
+    await manager.close('p1', async () => { store.remove('p1'); });
     expect(Date.now() - started).toBeLessThan(5000);
     expect(manager.isRunning('p1')).toBe(false);
     await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }).toBe(false);
@@ -675,6 +757,148 @@ describe('chat tab manager', () => {
     expect(manager.isRunning('p1')).toBe(false);
   });
 
+  describe('while a tab closes', () => {
+    const CLOSING = { code: 'CHAT_TAB_CLOSING', message: expect.stringContaining('This chat tab is closing'), next: expect.any(String) };
+    /** Runs `during` at a fixed point of the close: its agent has ended, and its panel is still there. */
+    async function closeWith(kind: 'tab' | 'Pane', during: (tools: ReturnType<typeof harness>) => Promise<void>) {
+      const tools = harness();
+      tools.store.add('p1', newTab(tools.directory));
+      await tools.manager.ensure('p1');
+      const remove = () => during(tools);
+      const closing = kind === 'tab' ? tools.manager.close('p1', remove) : tools.manager.stopSession('pane-1', remove);
+      return { ...tools, closing };
+    }
+
+    it.each(['tab', 'Pane'] as const)('a closing %s refuses each send and each start, and says why', async kind => {
+      const refusals: unknown[] = [];
+      const { manager, store, closing } = await closeWith(kind, async ({ manager, store }) => {
+        const before = store.saved.get('p1');
+        expect(manager.agentState('p1')).toBe('unknown');
+        for (const act of [
+          async () => { manager.send('p1', { operationId: 'late', text: 'hello' }); },
+          () => manager.ensure('p1'), () => manager.restart('p1'), () => manager.clear('p1'),
+        ]) refusals.push(await act().then(() => 'accepted', error => error));
+        // A screen that still shows the tab reads it without starting it.
+        manager.view('p1');
+        expect(manager.isRunning('p1')).toBe(false);
+        expect(store.saved.get('p1')).toBe(before);
+        store.remove('p1');
+      });
+      // Refused from the first moment, while the agent is still ending.
+      expect(() => manager.send('p1', { operationId: 'early', text: 'hello' })).toThrow(expect.objectContaining(CLOSING));
+      await closing;
+      expect(refusals).toEqual([CLOSING, CLOSING, CLOSING, CLOSING].map(error => expect.objectContaining(error)));
+      expect(store.state('p1')).toBeUndefined();
+    });
+
+    it.each(['tab', 'Pane'] as const)('a %s whose removal fails takes messages again, and keeps what was queued', async kind => {
+      const idle: string[] = [];
+      const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onStatus: event => idle.push(event.state) });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      manager.send('p1', { operationId: 'op-1', text: 'hold 30' });
+      manager.send('p1', { operationId: 'op-2', text: 'queued' });
+      const fail = async () => { throw new Error('disk full'); };
+      await expect(kind === 'tab' ? manager.close('p1', fail) : manager.stopSession('pane-1', fail)).rejects.toThrow('disk full');
+      expect(manager.agentState('p1')).toBe('idle');
+      expect(idle.at(-1)).toBe('idle');
+      manager.send('p1', { operationId: 'op-3', text: 'again' });
+      await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('completed');
+      expect(manager.receipt('p1', 'op-2')?.state).toBe('completed');
+    });
+
+    it('a close that cuts off a start and then fails does not leave the tab starting', async () => {
+      const { manager, store, directory } = harness();
+      store.add('p1', newTab(directory));
+      const starting = manager.ensure('p1').catch(() => undefined);
+      await expect(manager.close('p1', async () => { throw new Error('disk full'); })).rejects.toThrow('disk full');
+      await starting;
+      expect(manager.agentState('p1')).toBe('idle');
+      manager.send('p1', { operationId: 'op-1', text: 'again' });
+      await expect.poll(() => manager.receipt('p1', 'op-1')?.state).toBe('completed');
+    });
+
+    it('an agent that fails to stop fails the close, and the tab takes messages again', async () => {
+      const { manager, store, directory } = harness();
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      // The process really ends, so it doesn't outlive the test (Windows can't delete its folder while it runs).
+      const end = ChatTabRuntime.prototype.stop;
+      const stop = vi.spyOn(ChatTabRuntime.prototype, 'stop').mockImplementationOnce(async function (this: ChatTabRuntime) { await end.call(this); throw new Error('will not stop'); });
+      const remove = vi.fn(async () => undefined);
+      await expect(manager.close('p1', remove)).rejects.toThrow('will not stop');
+      stop.mockRestore();
+      expect(remove).not.toHaveBeenCalled();
+      manager.send('p1', { operationId: 'op-1', text: 'again' });
+      await expect.poll(() => manager.receipt('p1', 'op-1')?.state).toBe('completed');
+    });
+
+    it('two closes at once: the tab stays closing until both are done', async () => {
+      const { manager, store, directory } = harness();
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      let finish: () => void = () => undefined;
+      const removed = new Promise<void>(resolve => { finish = resolve; });
+      const second = manager.close('p1', () => removed);
+      await expect(manager.close('p1', async () => { throw new Error('disk full'); })).rejects.toThrow('disk full');
+      expect(() => manager.send('p1', { operationId: 'op-1', text: 'hello' })).toThrow(expect.objectContaining(CLOSING));
+      store.remove('p1');
+      finish();
+      await second;
+    });
+
+    it.each(['restart', 'clear'] as const)('a %s is no close: a message sent while the old agent ends still arrives', async how => {
+      const { manager, store, directory } = harness(new MemoryStore(), { SCRIPTED_AGENT_SLOW_CLOSE_MS: '1000' });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      const restarted = manager[how]('p1');
+      await expect.poll(() => manager.isRunning('p1'), { interval: 5 }).toBe(false);
+      manager.send('p1', { operationId: 'op-1', text: 'meanwhile' });
+      await restarted;
+      await expect.poll(() => manager.receipt('p1', 'op-1')?.state).toBe('completed');
+    });
+
+    it('an archived Pane\'s tab refuses each send and each start but can be read, and takes messages again once restored', async () => {
+      let archived = false;
+      const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { paneArchived: paneId => archived && paneId === 'pane-1' });
+      store.add('p1', newTab(directory));
+      await manager.ensure('p1');
+      manager.send('p1', { operationId: 'op-1', text: 'hello' });
+      await expect.poll(() => manager.receipt('p1', 'op-1')?.state).toBe('completed');
+      const ARCHIVED = expect.objectContaining({ code: 'ERR_RUNPANE_PANE_ARCHIVED', next: expect.any(String) });
+      const tryAll = async () => {
+        const refusals: unknown[] = [];
+        for (const act of [
+          async () => { manager.send('p1', { operationId: 'op-2', text: 'again' }); },
+          () => manager.ensure('p1'), () => manager.restart('p1'), () => manager.clear('p1'),
+        ]) refusals.push(await act().then(() => 'accepted', error => error));
+        return refusals;
+      };
+      // Saved as archived while its agent still runs, then with its agent ended.
+      archived = true;
+      expect(await tryAll()).toEqual([ARCHIVED, ARCHIVED, ARCHIVED, ARCHIVED]);
+      expect(userTexts(manager.view('p1'))).toEqual(['hello']);
+      await manager.stopSession('pane-1', async () => undefined);
+      expect(await tryAll()).toEqual([ARCHIVED, ARCHIVED, ARCHIVED, ARCHIVED]);
+      // A screen that opens it still gets the tab, and starts nothing.
+      expect(manager.view('p1')).toMatchObject({ panelId: 'p1', status: 'idle' });
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(manager.isRunning('p1')).toBe(false);
+      archived = false;
+      manager.send('p1', { operationId: 'op-3', text: 'back' });
+      await expect.poll(() => manager.receipt('p1', 'op-3')?.state).toBe('completed');
+      expect(userTexts(manager.view('p1'))).toEqual(['hello', 'back']);
+    });
+
+    it('a restored Pane\'s tab takes messages again after its archive', async () => {
+      const { manager, closing } = await closeWith('Pane', async () => undefined);
+      await closing;
+      // Archiving keeps the tab's record, so Restore brings it back as it was.
+      manager.send('p1', { operationId: 'op-1', text: 'hello' });
+      await expect.poll(() => manager.receipt('p1', 'op-1')?.state).toBe('completed');
+    });
+  });
+
   it('closes a tab whose launch never resolves, after a capped wait', async () => {
     const store = new MemoryStore();
     const directory = mkdtempSync(path.join(tmpdir(), 'pane-chat-manager-'));
@@ -683,7 +907,7 @@ describe('chat tab manager', () => {
     store.add('p1', newTab(directory));
     void manager.ensure('p1');
     const started = Date.now();
-    await manager.close('p1');
+    await manager.close('p1', async () => { store.remove('p1'); });
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
@@ -699,7 +923,7 @@ describe('chat tab manager', () => {
     manager.send('p1', { operationId: 'op-1', text: 'permission' });
     await expect.poll(() => manager.view('p1').permissions.length).toBe(1);
     const [permission] = manager.view('p1').permissions;
-    await manager.close('p1');
+    await manager.close('p1', async () => { store.remove('p1'); });
     expect(settled).toEqual([[`chat:p1:${permission.id}`, 'The chat tab closed']]);
   });
 
@@ -720,7 +944,7 @@ describe('chat tab manager', () => {
     // A folder in the spool file's place cannot be removed as a file, as a file another process holds open on Windows cannot.
     mkdirSync(path.join(directory, 'spool', createHash('sha256').update('p1').digest('hex').slice(0, 32), 'transcript.jsonl'), { recursive: true });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    await expect(manager.close('p1')).resolves.toBeUndefined();
+    await expect(manager.close('p1', async () => { store.remove('p1'); })).resolves.toBeUndefined();
     warn.mockRestore();
     expect(manager.isRunning('p1')).toBe(false);
   });
@@ -764,7 +988,7 @@ describe('chat tab manager', () => {
     expect(userTexts(manager.view('p1'))).toEqual(texts);
     // Another tab that opens the same conversation shows it as typed too.
     const sessionId = store.state('p1')!.acpSessionId!;
-    await manager.close('p1');
+    await manager.close('p1', async () => { store.remove('p1'); });
     store.add('p2', { ...newTab(directory), acpSessionId: sessionId });
     await manager.ensure('p2');
     expect(userTexts(manager.view('p2'))).toEqual(texts);
@@ -923,11 +1147,18 @@ describe('chat tab manager', () => {
     expect(JSON.stringify(saved.updates)).not.toContain('opening');
   });
 
+  it('never starts the agent of an Autopilot chat tab left from before Autopilot was removed (D-770)', async () => {
+    const { manager, store, directory } = harness();
+    store.add('p1', { ...newTab(directory), autopilotRunId: 'run-1' });
+    await expect(manager.ensure('p1')).rejects.toMatchObject({ code: 'AUTOPILOT_REMOVED' });
+    expect(manager.isRunning('p1')).toBe(false);
+  });
+
   it('refuses to clear a stopped tab', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
-    await manager.stop('p1', { message: 'Autopilot is off.', next: 'Turn Autopilot on.' });
+    await manager.stop('p1', { message: 'Its owner stopped it.', next: 'Start it again.' });
     await expect(manager.clear('p1')).rejects.toMatchObject({ code: 'CHAT_STOPPED' });
     expect(manager.isRunning('p1')).toBe(false);
   });
@@ -991,6 +1222,8 @@ describe('chat tab manager', () => {
     await expect.poll(() => manager.receipt('p1', 'b')?.state).toBe('completed');
     expect(states().slice(sentBefore).filter(view => view.panelId === 'p1').every(view => view.controls.length > 0)).toBe(true);
     expect(store.state('p1')?.paused).toBeUndefined();
+    // When it woke: its Session reads as awake though the shells beside it stay paused.
+    expect(Date.parse(store.state('p1')?.resumedAt ?? '')).toBeGreaterThan(Date.parse('2026-11-13T00:00:00.000Z'));
     expect(store.state('p1')?.acpSessionId).toBe(sessionId);
     const resumed = manager.view('p1');
     expect(replyText(resumed)).toBe('You said: hello|You said: again');
@@ -1025,7 +1258,7 @@ describe('chat tab manager', () => {
     expect(third.manager.view('p1', 200, false).transcript).toBeUndefined();
 
     // Closing the tab removes it.
-    await second.manager.close('p1');
+    await second.manager.close('p1', async () => { store.remove('p1'); });
     expect(existsSync(recent)).toBe(false);
   });
 
@@ -1128,6 +1361,60 @@ describe('chat tab manager', () => {
   });
 
   const MARK = { at: '2026-11-13T00:00:00.000Z', by: 'auto' as const };
+
+  it('a chat paused for being idle keeps the earlier messages the person loaded when they send one', { timeout: 30_000 }, async () => {
+    const onEvents = new Set<(event: ChatTabEvent) => void>();
+    const onStates = new Set<(view: ChatTabView) => void>();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, {
+      send: (channel, payload) => {
+        if (channel === 'chat-tab:event') {
+          // SAFETY: the manager sends a ChatTabEvent on chat-tab:event.
+          const event = payload as ChatTabEvent;
+          onEvents.forEach(callback => callback(event));
+        } else if (channel === 'chat-tab:view') {
+          // SAFETY: the manager sends a ChatTabView on chat-tab:view.
+          const view = payload as ChatTabView;
+          onStates.forEach(callback => callback(view));
+        }
+      },
+    });
+    store.add('p1', newTab(directory));
+    await manager.ensure('p1');
+    for (const text of ['one', 'same', 'same', 'four']) {
+      manager.send('p1', { operationId: `${text}-${manager.view('p1').messageCount}`, text });
+      await expect.poll(() => manager.view('p1').status === 'idle' && turnEnds(manager.view('p1')).length > 0 && userTexts(manager.view('p1')).at(-1) === text, { timeout: 10_000 }).toBe(true);
+    }
+    // Clients ask over IPC or the network, so the host never answers inside the event that made them ask.
+    const asked = () => new Promise(resolve => setImmediate(resolve));
+    const unused = async (): Promise<never> => { throw new Error('Not used by the viewer'); };
+    const client: ChatTabClient = {
+      // A window of 4 messages stands in for the newest 200.
+      get: async panelId => { await asked(); return manager.view(panelId, 4); },
+      history: async (panelId, before, limit) => { await asked(); return manager.history(panelId, before, limit); },
+      onEvent: callback => { onEvents.add(callback); return () => onEvents.delete(callback); },
+      onState: callback => { onStates.add(callback); return () => onStates.delete(callback); },
+      send: unused, receipt: unused, unqueue: unused, sendNow: unused, editQueued: unused, clear: unused, stopTask: unused, configure: unused, cancel: unused, permission: unused, answer: unused, restart: unused, signIn: unused,
+      conversations: unused, resume: unused, dismissBanner: unused, agents: unused, files: unused,
+    };
+    const viewer = new ChatTabViewer(client, 'p1');
+    cleanup.push(viewer.subscribe(() => undefined));
+    await expect.poll(() => viewer.snapshot().transcript?.messages.length).toBe(4);
+    await viewer.loadEarlier();
+    const shown = () => ({ ...manager.view('p1'), transcript: viewer.snapshot().transcript });
+    expect(viewer.snapshot().transcript?.start).toBe(0);
+    expect(userTexts(shown())).toEqual(['one', 'same', 'same', 'four']);
+    const generation = viewer.snapshot().transcript!.generation;
+
+    expect((await manager.pause(['p1'], MARK)).paused).toEqual(['p1']);
+    manager.send('p1', { operationId: 'after', text: 'five' });
+    await expect.poll(() => manager.receipt('p1', 'after')?.state, { timeout: 10_000 }).toBe('completed');
+    await expect.poll(() => replyText(shown())).toContain('You said: five');
+
+    expect(viewer.snapshot().transcript!.generation).toBeGreaterThan(generation);
+    expect(viewer.snapshot().transcript?.start).toBe(0);
+    expect(userTexts(shown())).toEqual(['one', 'same', 'same', 'four', 'five']);
+    expect(viewer.snapshot().transcript?.messages).toEqual(manager.view('p1').transcript?.messages);
+  });
 
   it('says when a tab pauses and when it resumes, so its Session can read as paused (T-134 QA F-1)', async () => {
     const changes: Array<[string, boolean]> = [];
@@ -1261,12 +1548,15 @@ describe('chat tab manager', () => {
   });
 
   it('shows nothing of the old conversation while /clear starts a fresh one', async () => {
-    const { manager, store, directory } = harness();
+    const onConversationChanged = vi.fn();
+    const { manager, store, directory } = harness(new MemoryStore(), {}, undefined, { onConversationChanged });
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
     manager.send('p1', { operationId: 'a', text: 'hello' });
     await expect.poll(() => manager.receipt('p1', 'a')?.state).toBe('completed');
+    expect(onConversationChanged).not.toHaveBeenCalled();
     const clearing = manager.clear('p1');
+    await expect.poll(() => onConversationChanged.mock.calls).toEqual([['p1']]);
     await expect.poll(() => manager.view('p1', 0, false).status).toBe('starting');
     expect(manager.view('p1', 200, false).transcript).toBeUndefined();
     await clearing;
@@ -1306,12 +1596,12 @@ describe('chat tab manager', () => {
     expect((await manager.conversations('p1')).find(entry => entry.current)?.sessionId).toBe(sessionId);
   });
 
-  it('leaves a paused tab that Autopilot then stopped stopped when its controls are used', async () => {
+  it('leaves a paused tab its owner then stopped stopped when its controls are used', async () => {
     const { manager, store, directory } = harness();
     store.add('p1', newTab(directory));
     await manager.ensure('p1');
     await manager.pause(['p1'], MARK);
-    await manager.stop('p1', { message: 'Autopilot is off.', next: 'Turn Autopilot on.' });
+    await manager.stop('p1', { message: 'Its owner stopped it.', next: 'Start it again.' });
 
     await expect(manager.configure('p1', 'model', 'fast')).rejects.toThrow();
     await expect(manager.conversations('p1')).rejects.toThrow();
@@ -1336,10 +1626,11 @@ describe('past conversations: most recent, the picker and /resume (D-282)', () =
     await manager.ensure(panelId);
     manager.send(panelId, { operationId: `op-${panelId}`, text });
     await expect.poll(() => manager.receipt(panelId, `op-${panelId}`)?.state).toBe('completed');
-    await manager.close(panelId);
+    const conversation = store.state(panelId)!.acpSessionId!;
+    await manager.close(panelId, async () => { store.remove(panelId); });
     // Distinct modification times, newest last.
     await new Promise(resolve => setTimeout(resolve, 20));
-    return store.state(panelId)!.acpSessionId!;
+    return conversation;
   }
 
   function setup(env: NodeJS.ProcessEnv = {}) {

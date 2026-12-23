@@ -13,7 +13,7 @@ const KEPT_ATTRIBUTE = 'data-expand-kept';
 
 /**
  * Something in a tab that can expand to fill Pane's main content (T-161): a page or file shown in an
- * approval, a to-do's attachment, or the Autopilot stack. Expanded, this same element turns
+ * approval, or a to-do's attachment. Expanded, this same element turns
  * `position: fixed` over its view's main content (expandedArea: the sidebars stay), with a bar naming
  * it and a Collapse button; collapsed, it fills its place again. Its children are never moved or
  * remounted, so a <webview> inside keeps its page, sign-ins and scroll.

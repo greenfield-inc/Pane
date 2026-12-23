@@ -15,7 +15,6 @@ import {
   Link,
   Link2,
   Monitor,
-  Navigation,
   Settings,
   Shield,
   SlidersHorizontal,
@@ -65,10 +64,10 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'general',
     label: 'General',
-    description: 'Startup, application updates, feedback, power, port checks, pausing idle Panes, and opening files.',
+    description: 'Startup, quitting, application updates, feedback, power, port checks, pausing idle Panes, and opening files.',
     icon: Settings,
-    settingIds: ['automatic-updates', 'check-updates-now', 'send-feedback', 'start-on-login', 'keep-awake', 'background-activity', 'port-probes', 'resume-paused-on-open', 'auto-pause', 'html-file-open-mode'],
-    aliases: ['startup', 'updates', 'feedback', 'bug report', 'feature request', 'github issue', 'login', 'sleep', 'caffeinate', 'awake', 'power', 'battery', 'plugged in', 'lid', 'background', 'low power', 'battery saver', 'ports', 'probe', 'listener', 'socket', 'oauth', 'callback', 'exclude', 'usage', 'pause', 'paused', 'resume', 'idle', 'auto-pause', 'html', 'preview', 'open html', 'explorer', 'source'],
+    settingIds: ['automatic-updates', 'check-updates-now', 'send-feedback', 'start-on-login', 'when-i-quit', 'keep-awake', 'background-activity', 'port-probes', 'resume-paused-on-open', 'auto-pause', 'html-file-open-mode'],
+    aliases: ['startup', 'quit', 'exit', 'close window', 'keep running', 'menu bar', 'tray', 'stop agents', 'updates', 'feedback', 'bug report', 'feature request', 'github issue', 'login', 'sleep', 'caffeinate', 'awake', 'power', 'battery', 'plugged in', 'lid', 'background', 'low power', 'battery saver', 'ports', 'probe', 'listener', 'socket', 'oauth', 'callback', 'exclude', 'usage', 'pause', 'paused', 'resume', 'idle', 'auto-pause', 'html', 'preview', 'open html', 'explorer', 'source'],
   },
   {
     id: 'appearance',
@@ -98,8 +97,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'AI & Agents',
     description: 'Agent defaults, context, and CLI installations.',
     icon: Bot,
-    settingIds: ['chat-tabs', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'claude-executable'],
-    aliases: ['chat tabs', 'chat', 'pane chat', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry'],
+    settingIds: ['chat-tabs', 'chat-prompt-suggestions', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'snooze-morning', 'claude-executable'],
+    aliases: ['chat tabs', 'chat', 'pane chat', 'suggest next prompt', 'autocomplete', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry', 'snooze', 'morning'],
   },
   {
     id: 'agents',
@@ -114,16 +113,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Approvals',
     description: 'What agents are waiting on you for, answered from any app.',
     icon: Inbox,
-    settingIds: ['notify-enabled', 'notify-cards-on', 'notify-show-outside', 'notify-position', 'notify-shortcut', 'notify-updates-hide-after', 'notify-sound', 'notify-show-details'],
+    settingIds: ['notify-enabled', 'notify-cards-on', 'notify-shortcut', 'notify-updates-hide-after', 'notify-sound', 'notify-show-details'],
     aliases: ['notify', 'approvals', 'questions', 'approve', 'answer', 'ask', 'strip', 'answer all', 'shortcut', 'updates', 'sound', 'details', 'inbox', 'show cards on', 'machine', 'computer'],
-  },
-  {
-    id: 'autopilot',
-    label: 'Autopilot',
-    description: 'Your own instructions for Autopilot.',
-    icon: Navigation,
-    settingIds: ['autopilot-instructions'],
-    aliases: ['autopilot', 'instructions', 'prompt', 'custom prompt', 'tune', 'behavior'],
   },
   {
     id: 'usage',
@@ -146,8 +137,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Machine health',
     description: 'Disk warnings, finished Panes, leaks, and what Pane may clean up by itself.',
     icon: HardDrive,
-    settingIds: ['machine-health-notifications', 'machine-health-disk', 'machine-health-memory', 'machine-health-finished', 'machine-health-leak', 'machine-health-auto-archive', 'machine-health-auto-agent-temp', 'machine-health-auto-paused-scratch', 'machine-health-auto-archived-folders', 'machine-health-auto-pause', 'machine-health-hold-todo-agents', 'machine-health-run-now'],
-    aliases: ['notifications', 'alerts', 'quiet', 'mute', 'storage', 'disk', 'disk space', 'free space', 'memory', 'ram', 'pressure', 'swap', 'leak', 'leaking', 'cleanup', 'clean up', 'resources', 'temp', 'tmp', 'snapshot', 'backup', 'finished', 'archive', 'processes', 'load', 'busy', 'cpu', 'queue', 'hold'],
+    settingIds: ['machine-health-notifications', 'machine-health-disk', 'machine-health-memory', 'machine-health-finished', 'machine-health-leak', 'machine-health-auto-archive', 'machine-health-auto-agent-temp', 'machine-health-auto-paused-scratch', 'machine-health-auto-archived-folders', 'machine-health-auto-pause', 'machine-health-run-now'],
+    aliases: ['notifications', 'alerts', 'quiet', 'mute', 'storage', 'disk', 'disk space', 'free space', 'memory', 'ram', 'pressure', 'swap', 'leak', 'leaking', 'cleanup', 'clean up', 'resources', 'temp', 'tmp', 'snapshot', 'backup', 'finished', 'archive', 'processes'],
   },
   {
     id: 'notifications',
@@ -226,8 +217,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Advanced',
     description: 'Diagnostics, terminal backend, environment paths, and experimental features.',
     icon: SlidersHorizontal,
-    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'autopilot', 'notes', 'todos', 'profiles', 'attention-inbox'],
-    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'autopilot', 'agent above sessions', 'to-dos', 'todos', 'work list', 'profiles', 'agent farm', 'telemetry'],
+    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'notes', 'session-groups', 'remote-screen', 'auto-continue', 'profiles', 'attention-inbox'],
+    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'session groups', 'groups', 'auto-continue', 'auto continue sessions', 'wake orchestrator', 'profiles', 'agent farm', 'telemetry'],
   },
 ] as const;
 

@@ -2,11 +2,14 @@ import { spawn, type ChildProcess } from 'child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolPanel } from '../../../../shared/types/panels';
 import type { ChatPanelState } from '../../../../shared/types/chatTab';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../../core/runtime';
+import { withLock } from '../../utils/mutex';
 import { ConfigManager } from '../configManager';
+import { prepareSessionWorkspace } from '../sessionWorkspace';
+import { OrchestrationSessionStore } from '../orchestrationSessionStore';
 
 import { PaneMcpEndpoint, setPaneMcpEndpoint } from '../paneMcpEndpoint';
 import { TabListener } from '../tabListener';
@@ -20,8 +23,8 @@ beforeEach(() => setPaneRuntime({ eventSink: { send: () => undefined }, getConfi
 afterEach(() => resetPaneRuntimeForTests());
 
 for (const [name, version] of [['claude', '2.1.400 (Claude Code)'], ['cursor-agent', '2026.11.01-abc1234'], ['opencode', '1.18.20']]) {
-  // Any other launch records its arguments in ARGV_OUT (the chat adapter starting `claude`) and waits on stdin.
-  writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi\nif [ "$1" = "auth" ]; then echo '{}'; exit 0; fi\n[ -n "$ARGV_OUT" ] && printf '%s\\n' "$@" >> "$ARGV_OUT"\nexec cat >/dev/null\n`, { mode: 0o700 });
+  // Any other launch records its arguments in ARGV_OUT and its input in STDIN_OUT (the chat adapter starting `claude`).
+  writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi\nif [ "$1" = "auth" ]; then echo '{}'; exit 0; fi\n[ -n "$ARGV_OUT" ] && printf '%s\\n' "$@" >> "$ARGV_OUT"\nexec cat >>"\${STDIN_OUT:-/dev/null}"\n`, { mode: 0o700 });
 }
 
 const panel: ToolPanel = { id: 'p-1', sessionId: 's-1', type: 'chat', title: 'Chat', state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 } };
@@ -63,6 +66,7 @@ describe.skipIf(process.platform === 'win32')('how a chat tab starts each kind o
     endpoint.attach();
     setPaneMcpEndpoint(endpoint);
     const argvFile = path.join(bin, 'claude-argv.txt');
+    const stdinFile = path.join(bin, 'claude-stdin.txt');
     let adapter: ChildProcess | undefined;
     try {
       const claude = await resolve('claude', { kind: 'agent' });
@@ -73,20 +77,23 @@ describe.skipIf(process.platform === 'win32')('how a chat tab starts each kind o
       // The Claude plugin's own `pane` server is hidden, so the chat sees one Pane server.
       expect(claude.meta).toEqual({ claudeCode: { options: { settings: { deniedMcpServers: [{ serverName: 'plugin:pane:pane' }] } } } });
 
-      // Pane's bundled adapter hands MCP servers to `claude` as a command-line argument, which any local user can read.
-      adapter = spawn(claude.command.executable, claude.command.args, { cwd: bin, env: { ...claude.command.env, ARGV_OUT: argvFile }, stdio: ['pipe', 'ignore', 'ignore'] });
+      // Pane's bundled adapter hands MCP servers to `claude`; neither its command line (which any local user can read)
+      // nor what it sends over stdin holds the token itself.
+      adapter = spawn(claude.command.executable, claude.command.args, { cwd: bin, env: { ...claude.command.env, ARGV_OUT: argvFile, STDIN_OUT: stdinFile }, stdio: ['pipe', 'ignore', 'ignore'] });
       const send = (id: number, method: string, params: JsonObject) => adapter?.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
       send(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
       send(2, 'session/new', { cwd: bin, mcpServers: claude.mcpServers, _meta: claude.meta ?? {} });
       const deadline = Date.now() + 20_000;
-      while (!(existsSync(argvFile) && readFileSync(argvFile, 'utf8').includes('--mcp-config'))) {
+      while (!(existsSync(stdinFile) && readFileSync(stdinFile, 'utf8').includes('"mcpServers"'))) {
         if (Date.now() > deadline) throw new Error('the adapter never started claude');
         await new Promise(resolveWait => setTimeout(resolveWait, 100));
       }
       const argv = readFileSync(argvFile, 'utf8');
-      expect(argv).toContain('Bearer ${PANE_MCP_TOKEN}');
+      const stdin = readFileSync(stdinFile, 'utf8');
+      expect(stdin).toContain('Bearer ${PANE_MCP_TOKEN}');
+      expect(stdin).toContain('plugin:pane:pane');
       expect(argv).not.toContain(token);
-      expect(argv).toContain('plugin:pane:pane');
+      expect(stdin).not.toContain(token);
 
       expect((await resolve('cursor', { kind: 'agent' })).mcpServers).toBeUndefined();
     } finally {
@@ -137,6 +144,33 @@ describe.skipIf(process.platform === 'win32')("a Session's chat that starts with
     profilesOn: () => on, clearSessionProfile: folder => cleared.push(folder),
   });
   const sessionState = (agent: string, launch: ChatPanelState['launch']): ChatPanelState => ({ agent, launch, cwd: bin, status: 'starting', orchestrationSessionId: 'o-1', sessionFolder: bin });
+
+  it('reads the committed workflow when a chat launches during a Session update', async () => {
+    const root = path.join(bin, 'restart');
+    vi.stubEnv('PANE_DIR', root);
+    try {
+      const cwd = prepareSessionWorkspace('o-1', 'Old behavior');
+      const store = new OrchestrationSessionStore(path.join(root, 'orchestration-sessions.json'));
+      const launch = await withLock('orchestration-sessions', () => {
+        // An agent change starts its new chat before the Session manager commits the update.
+        const starting = sessionLauncher(false, []).resolve(panel, { ...sessionState('claude', { kind: 'agent' }), cwd, sessionFolder: cwd });
+        store.write({ version: 1, sessions: [{
+          id: 'o-1', name: 'Restart', agent: 'claude', internalSessionId: panel.sessionId,
+          panelIds: { claude: panel.id, codex: 'codex', cursor: 'cursor', opencode: 'opencode', pi: 'pi', agy: 'agy' },
+          instructionMode: 'custom', profile: 'Follow the release guide',
+          goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+          associations: [], activity: [], revision: 2, createdAt: '2026-10-01', updatedAt: '2026-10-02',
+        }] });
+        return { starting };
+      });
+      await launch.starting;
+      const text = readFileSync(path.join(cwd, 'AGENTS.md'), 'utf8');
+      expect(text).toContain('Follow the release guide');
+      expect(text).not.toContain('pane-orchestrator');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it("starts a named-profile Session's agent directly and takes its profile out of the folder once Profiles is off", async () => {
     const cleared: string[] = [];

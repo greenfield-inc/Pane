@@ -175,7 +175,7 @@ export function checkedChatLine(line: ChatAgentLine | undefined, records: ChatMe
   if (message?.kind !== 'message' || message.receiver.panelId !== records.panelId) return undefined;
   // A real reply line pasted under other words is the person's message, not M-n.
   if (sameText(line.sent ?? '') !== sameText(message.text)) return undefined;
-  // Autopilot's own Pane is named "Autopilot" (autopilotManager); a sender merely named like it isn't.
+  // Autopilot's own Pane was named "Autopilot" (before Autopilot was removed); a sender merely named like it isn't.
   const byAutopilot = senderOfName(message.sender.name).name === 'Autopilot';
   // Pane never gives the person's relayed words an id (AGENT_MESSAGES.md), so a relay that has one is its sender's own text.
   const claimedSender = line.type === 'message' ? line.sender : undefined;

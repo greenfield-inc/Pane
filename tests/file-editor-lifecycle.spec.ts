@@ -24,7 +24,7 @@ test('typing during a deferred same-file refresh stays dirty and saves the user 
   await page.getByRole('button', { name: 'Resolve read' }).click();
   await expect(page.getByRole('textbox')).toHaveValue('user edits during refresh');
   await page.clock.fastForward(1000);
-  await expect(page.getByLabel('Saved files')).toHaveText('[{"sessionId":"test-session","filePath":"a.txt","content":"user edits during refresh"}]');
+  await expect(page.getByLabel('Saved files')).toHaveText('[{"filePath":"a.txt","content":"user edits during refresh"}]');
 });
 
 test('A to B to A cancels the pending retarget and leaves A editable and refreshable', async ({ page }) => {
@@ -36,7 +36,7 @@ test('A to B to A cancels the pending retarget and leaves A editable and refresh
   await page.getByRole('button', { name: 'Resolve read' }).click();
   await page.getByRole('textbox').fill('user edits after cancelling B');
   await page.clock.fastForward(1000);
-  await expect(page.getByLabel('Saved files')).toHaveText('[{"sessionId":"test-session","filePath":"a.txt","content":"user edits after cancelling B"}]');
+  await expect(page.getByLabel('Saved files')).toHaveText('[{"filePath":"a.txt","content":"user edits after cancelling B"}]');
   await page.getByRole('button', { name: 'Reopen', exact: true }).click();
   await expect(page.getByLabel('Pending reads')).toHaveText('a.txt');
 });

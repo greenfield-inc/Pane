@@ -1,4 +1,5 @@
 import { validateCustomCommandResume, customResumeAgentType, isAgentFarmLaunchCommand, isStandardCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
+import path from 'path';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
@@ -6,7 +7,7 @@ import { CLI_AGENT_TYPES, resolveAgentTypeFromCommand, tokenizeShellCommand } fr
 import { shellCommandLine } from './agents/shellWord';
 import { clearPanelSessionIdLog } from './agents/chosenSessionLaunch';
 import { assertDirectOpenCodeLaunchCommand, openCodeSessionLaunchError } from './agents/opencodeLaunch';
-import { prepareSessionWorkspace, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
+import { prepareSessionWorkspace, sessionInstructionsNow, sessionWorkspacePath, discardSessionScaffold, isPristineSessionWorkspace, clearSessionProfile } from './sessionWorkspace';
 import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
@@ -15,8 +16,10 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
+import { computedTrigger, pausedTrigger, savedTrigger, type SessionWithTriggers } from './sessionTriggers';
+import { TRIGGER_SENT_KEPT, triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent, type SessionTriggerSetBy } from '../../../shared/types/sessionTrigger';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
-import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness } from './agentFarm/bundledAgentFarm';
+import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
 import { ReceiptHashes, snapshotLocation, snapshotPluginHashes, type SessionSnapshot } from './agentFarm/sessionSnapshot';
 import { retiredProfileError } from './agentFarm/retiredProfiles';
 import { installedPluginHash, profilePlugin } from './agentFarm/agentFarmProfiles';
@@ -32,6 +35,8 @@ export interface SessionChatTabs {
   ensure(panelId: string): Promise<void>;
   isRunning(panelId: string): boolean;
   agentState(panelId: string): AgentState;
+  /** Saves the Session's folder on its chat, which a chat that came from a terminal lacks. */
+  setSessionFolder(panelId: string, folder: string): void;
   /** Reload or Switch profile: restart on a new launch once the agent's reply ends (T-63). */
   relaunch(panelId: string, request: ChatTabRelaunch): void;
   /**
@@ -62,6 +67,8 @@ export interface SessionAgentFarm {
    * (T-171, D4-A): undefined when it would start, else what Agent Farm said.
    */
   explain(ref: string, snapshot: string | undefined, cwd: string): Promise<string | undefined>;
+  /** Why `agent-farm plugin validate` refuses an installed plugin as its files are now, or undefined when it passes. */
+  pluginProblem(plugin: string): Promise<string | undefined>;
 }
 
 /** What a Session needs from the host's terminals, for a terminal lead's Switch and Reload (T-171 PR B). */
@@ -100,6 +107,7 @@ import {
   type OrchestrationLink,
   type OrchestrationMemberMachine,
   type OrchestrationPaneOverview,
+  type OrchestrationPanePr,
   type OrchestrationPanelOverview,
   type OrchestrationPanelReport,
   type OrchestrationReport,
@@ -112,6 +120,7 @@ import {
   type OrchestrationSessionProfileSwitchRequest,
   type OrchestrationSessionProfileSwitchCommand,
   type OrchestrationSessionProfileReload,
+  type OrchestrationSessionProfileReloadRequest,
   type OrchestrationSessionRecord,
   type SessionReadState,
   type OrchestrationSessionSelector,
@@ -139,12 +148,15 @@ import { agentReportData, readPanelAgentReport } from './agentReport';
 import { paneChatFirstPrompt } from './paneChatMigrateOffer';
 import { readOnlyPaneCaller } from '../daemon/commandRegistry';
 import { PaneError, reasonOf } from '../../../shared/paneError';
+import { claudeCheckBacks } from './claudePrompts/claudeCheckBacks';
 import { transcriptPrompt } from './chatTabs/transcriptFile';
+import { readSessionStatusFile } from './sessionStatusFile';
 import type { SessionMoveMark } from '../../../shared/types/sessionMove';
 import { releaseMoveHolds } from './sessionMove/restore';
 import { moveWithinOwnPlaces } from '../../../shared/utils/sessionOrder';
 import type { MobileAlertSubject } from '../daemon/mobilePushSender';
-import { createReplyProbe, hostReplyProbeSources, type ReplyProbe } from './sessionReply';
+import { messagePreview } from './messagePreview';
+import { createReplyProbe, hostReplyProbeSources, type ReplyProbe, type TurnReply } from './sessionReply';
 import type { TranscriptCursor } from './agentTranscript';
 
 /** The desktop's saved machines, as the Session manager reads remote members through them. */
@@ -187,6 +199,12 @@ export class OrchestrationSessionManager extends EventEmitter {
     },
   });
   private remoteMachines: RemoteMachineAccess | undefined;
+  private pullRequestOf: ((paneId: string) => OrchestrationPanePr | undefined) | undefined;
+  /** When each Session was open before the visit it is on now, by its chat Pane's id. */
+  private readonly previousVisits = new Map<string, string>();
+  private readonly movingNow = new Set<string>();
+  /** The last tab status being recorded; the next one starts after it (`notifyLiveActivity`). */
+  private lastRecorded: Promise<void> = Promise.resolve();
   /** Whether a Session agent's finished turn ended with a message the person can read (sessionReply.ts). */
   private replyProbe: ReplyProbe = createReplyProbe(hostReplyProbeSources(
     paneId => this.sessionManager.getSession(paneId)?.worktreePath,
@@ -264,6 +282,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         throw new Error(`Session ${session.name} is archived; restore it before selecting it`);
       }
       // Opening a Session views its chat Pane, which is when the Session counts as last opened, and reads it.
+      this.noteVisit(session.internalSessionId, this.sessionManager.getSession(session.internalSessionId)?.lastViewedAt, Date.now());
       this.sessionManager.markSessionAsViewed(session.internalSessionId);
       const data = this.store.read();
       const viewed = viewedReadState(session.readState);
@@ -304,6 +323,200 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /**
+   * Session Groups: moves Sessions into `groupId` (out of any other group) or, with null, out of every
+   * group. Returns the Sessions that changed.
+   */
+  async assignGroup(sessionIds: readonly string[], groupId: string | null): Promise<string[]> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      let data = this.store.read();
+      const changed: OrchestrationSessionRecord[] = [];
+      for (const sessionId of sessionIds) {
+        const current = this.findSession(data, { sessionId });
+        if ((current.groupId ?? null) === groupId) continue;
+        const { groupId: _old, ...rest } = current;
+        const next: OrchestrationSessionRecord = { ...rest, ...(groupId && { groupId }), revision: current.revision + 1, updatedAt: new Date().toISOString() };
+        data = replaceSession(data, next);
+        changed.push(next);
+      }
+      if (changed.length === 0) return [];
+      this.store.write(data);
+      for (const record of changed) this.emitChanged(record, 'updated');
+      return changed.map(record => record.id);
+    });
+  }
+
+  /** A deleted group's Sessions stay, in no group. */
+  async clearGroup(groupId: string): Promise<string[]> {
+    const members = this.store.read().sessions.filter(session => session.groupId === groupId).map(session => session.id);
+    return this.assignGroup(members, null);
+  }
+
+  /** A Claude check-back was set or cleared in `panelId`: its Session's row shows or drops its clock. */
+  notifyCheckBack(panelId: string): void {
+    const record = this.store.read().sessions.find(session => Object.values(session.panelIds).includes(panelId));
+    if (record) this.emit('changed', { sessionId: record.id, kind: 'updated' });
+  }
+
+  /**
+   * Snooze (docs/SESSIONS.md, "Snooze a Session"): the Session waits under Snoozed until `until`, when
+   * the host wakes it and sends `message`, if any. A new snooze replaces the old one.
+   */
+  async snooze(selector: OrchestrationSessionSelector, request: { until: number; message?: string; source: OrchestrationActivity['source'] }): Promise<OrchestrationSessionRecord> {
+    const until = new Date(request.until).toISOString();
+    const message = request.message?.trim() || undefined;
+    return this.changeTimers(selector, current => {
+      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so it can't be snoozed.`, 'Restore it first.');
+      const next = { ...current, snooze: { until, at: new Date().toISOString(), ...(message && { message }) } };
+      return { next, message: `Snoozed until ${until}${message ? ', with a message for when it wakes' : ''}.`, source: request.source };
+    });
+  }
+
+  /**
+   * Ends a snooze now. `person`: Wake now (its message goes now); `time`: its time came; `question` or
+   * `report`: something from the Session needs the person, which ends the snooze for good (its message
+   * still goes). Returns undefined when the Session wasn't snoozed.
+   */
+  async wake(selector: OrchestrationSessionSelector, reason: 'person' | 'agent' | 'time' | 'question' | 'report'): Promise<OrchestrationSessionRecord | undefined> {
+    let woke = false;
+    const record = await this.changeTimers(selector, current => {
+      if (!current.snooze) return null;
+      woke = true;
+      const next = { ...current };
+      wakeInPlace(next);
+      const why = { person: 'Woken early.', agent: 'Woken early by an agent.', time: 'Woke on time.', question: 'Woke: it asked a question.', report: 'Woke: a worker reported.' }[reason];
+      return { next, message: why, source: reason === 'person' ? 'user' : reason === 'agent' ? 'agent' : 'system' };
+    });
+    return woke ? record : undefined;
+  }
+
+  /**
+   * A move holds a Session's timers from the moment it stops its tabs until it ends: its `move`
+   * mark comes only at the freeze, and a message sent meanwhile would restart the agent here.
+   */
+  holdTimersForMove(sessionId: string, held: boolean): void {
+    if (held) this.movingNow.add(sessionId);
+    // A move that failed, was cancelled or rolled back: the host's timer re-arms for what is due.
+    else if (this.movingNow.delete(sessionId)) this.emit('changed', { sessionId, kind: 'updated' });
+  }
+
+  /** True while a move has stopped, packed, frozen or received this Session. */
+  isMoving(sessionId: string): boolean {
+    return this.movingNow.has(sessionId) || !!this.store.read().sessions.find(session => session.id === sessionId)?.move;
+  }
+
+  /**
+   * Adds a trigger, or with `id` saves one: its settings, and whether it is on (docs/SESSIONS.md, "Triggers").
+   * One an agent adds (`source: 'agent'`) records the agent and why, and shows in blue until the person sees it.
+   */
+  async saveTrigger(selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string; why?: string }, source: OrchestrationActivity['source']): Promise<{ session: OrchestrationSessionRecord; trigger: SessionTrigger }> {
+    const id = input.id ?? randomUUID();
+    const session = await this.changeTimers(selector, current => {
+      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't be changed.`, 'Restore it first.');
+      const triggers = current.triggers ?? [];
+      const previous = triggers.find(trigger => trigger.id === input.id);
+      if (input.id && !previous) throw triggerGone(current.name);
+      const why = input.why?.replace(/\s+/g, ' ').trim();
+      const setBy: SessionTriggerSetBy = source === 'agent'
+        ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }) }
+        : { by: 'person', at: new Date().toISOString() };
+      const trigger = savedTrigger(id, input, previous, current, Date.now(), setBy);
+      const next = { ...current, triggers: previous ? triggers.map(item => item.id === id ? trigger : item) : [...triggers, trigger] };
+      const did = !previous ? 'Added' : previous.enabled === trigger.enabled ? 'Changed' : trigger.enabled ? 'Turned on' : 'Paused';
+      return { next, message: `${did} trigger ${trigger.name}.`, source };
+    });
+    const trigger = session.triggers?.find(item => item.id === id);
+    if (!trigger) throw triggerGone(session.name);
+    return { session, trigger };
+  }
+
+  async deleteTrigger(selector: OrchestrationSessionSelector, id: string, source: OrchestrationActivity['source']): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) throw triggerGone(current.name);
+      const { triggers = [], ...rest } = current;
+      const left = triggers.filter(item => item.id !== id);
+      return { next: left.length > 0 ? { ...rest, triggers: left } : rest, message: `Deleted trigger ${trigger.name}.`, source };
+    });
+  }
+
+  /** Run now: queues one run beside the schedule, even for a paused trigger. A run already waiting is that run. */
+  async runTrigger(selector: OrchestrationSessionSelector, id: string): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      if (current.archived === true) throw new PaneError('ERR_SESSION_ARCHIVED', `Session ${current.name} is archived, so its triggers can't run.`, 'Restore it first.');
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) throw triggerGone(current.name);
+      if (trigger.waiting) return null;
+      const waiting = { at: new Date().toISOString(), manual: true as const };
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? { ...item, waiting } : item) }, message: `Ran trigger ${trigger.name} now.`, source: 'user' };
+    });
+  }
+
+  /** The person pointed at an agent's trigger: its bolt turns gray. */
+  async seeTrigger(selector: OrchestrationSessionSelector, id: string): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger?.setBy || trigger.setBy.seen) return null;
+      const seen = { ...trigger, setBy: { ...trigger.setBy, seen: true as const } };
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? seen : item) }, message: '', source: 'user' };
+    });
+  }
+
+  /**
+   * The host's timer moves a trigger's run along; a change to null deletes it. `sent` is kept among the
+   * Session's last trigger messages, for its chat. A trigger or Session deleted meanwhile is left alone.
+   */
+  async advanceTrigger(sessionId: string, id: string, change: (trigger: SessionTrigger) => SessionTrigger | null, sent?: SessionTriggerSent): Promise<void> {
+    await this.changeTimers({ sessionId }, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) return null;
+      const changed = change(trigger);
+      const { triggers = [], triggerSent = [], ...rest } = current;
+      const left = changed ? triggers.map(item => item.id === id ? changed : item) : triggers.filter(item => item.id !== id);
+      const notes = sent ? [...triggerSent, sent].slice(-TRIGGER_SENT_KEPT) : triggerSent;
+      const next = { ...rest, ...(left.length > 0 && { triggers: left }), ...(notes.length > 0 && { triggerSent: notes }) };
+      return { next, message: changed ? '' : `Sent trigger ${trigger.name}.`, source: 'system' };
+    }).catch(error => {
+      if (!(error instanceof PaneError && error.code === 'ERR_SESSION_NOT_FOUND')) throw error;
+    });
+  }
+
+  /** Every live Session's triggers, for the host's timer; none for a Session being moved. */
+  triggers(): SessionWithTriggers[] {
+    return this.store.read().sessions
+      .filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && session.triggers?.length)
+      .map(session => ({ id: session.id, name: session.name, agent: session.agent, triggers: session.triggers ?? [] }));
+  }
+
+  /** Every live snoozed Session, for the host's timer; none for a Session being moved. */
+  timers(): Array<{ id: string; name: string; snoozeUntil: number }> {
+    return this.store.read().sessions.filter(session => session.archived !== true && !session.move && !this.movingNow.has(session.id) && session.snooze).map(session => ({
+      id: session.id,
+      name: session.name,
+      snoozeUntil: Date.parse(session.snooze!.until),
+    }));
+  }
+
+  private async changeTimers(
+    selector: OrchestrationSessionSelector,
+    change: (current: OrchestrationSessionRecord) => { next: OrchestrationSessionRecord; message: string; source: OrchestrationActivity['source'] } | null,
+  ): Promise<OrchestrationSessionRecord> {
+    return withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = this.findSession(data, selector);
+      const changed = change(current);
+      if (!changed) return this.withComputed(clone(current));
+      const next: OrchestrationSessionRecord = { ...changed.next, revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity] };
+      if (changed.message) next.activity.push(this.activity('updated', changed.message, changed.source));
+      this.trimActivity(next);
+      this.store.write(replaceSession(data, next));
+      this.emitChanged(next, 'updated');
+      return this.withComputed(clone(next));
+    });
+  }
+
+  /**
    * The target of a move: saves a Session record that arrives with its own ID, marked arriving, and
    * creates its hidden owner Pane. Nothing starts. An archived copy that moved away from here earlier
    * is replaced (moving a Session back); any other Session with this ID or name refuses.
@@ -323,56 +536,38 @@ export class OrchestrationSessionManager extends EventEmitter {
       const arriving: OrchestrationSessionRecord = clone(record);
       arriving.archived = false;
       delete arriving.archivedAt;
-      const sessions = existing ? data.sessions.map(session => session.id === record.id ? arriving : session) : [...data.sessions, arriving];
-      this.store.write({ ...data, sessions });
+      const claimed = this.claimName(data, record.name, record.id);
+      const sessions = existing ? claimed.data.sessions.map(session => session.id === record.id ? arriving : session) : [...claimed.data.sessions, arriving];
+      this.store.write({ ...claimed.data, sessions });
       if (existing) {
         // The old archived copy's owner Pane comes back with the arriving one.
         const owner = databaseService.getSession(arriving.internalSessionId);
         if (owner?.archived) databaseService.restoreSession(arriving.internalSessionId);
       }
       this.createInternalSession(arriving);
+      for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
       this.emitChanged(arriving, 'created');
       return clone(arriving);
     });
   }
 
   /**
-   * T-39: rewrites Pane's section of every open Session folder's AGENTS.md, so turning To-dos on or off
-   * reaches Sessions already open. Only the marked section changes; the person's own lines stay.
+   * Rewrites Pane's section of every open Session folder's AGENTS.md, so a changed setting reaches
+   * Sessions already open. Only the marked section changes; the person's own lines stay. `only` picks
+   * which folders by what their AGENTS.md says now.
    */
-  async refreshSessionInstructions(): Promise<void> {
+  async refreshSessionInstructions(only?: (instructions: string) => boolean): Promise<void> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       for (const record of this.store.read().sessions) {
         if (record.archived === true) continue;
         try {
+          if (only && !only(sessionInstructionsNow(record.id))) continue;
           prepareSessionWorkspace(record.id, record.profile, record);
         } catch (error) {
           console.warn(`[Sessions] Could not rewrite the instructions in Session ${record.id}'s folder:`, error);
         }
       }
-    });
-  }
-
-  /**
-   * To-dos (T-7): a to-do's Session made before Sessions carried `todoNumber` gets it here, at startup,
-   * so every Session list hides it from its first read instead of waiting for the to-dos snapshot.
-   */
-  async markTodoSessions(links: ReadonlyArray<{ sessionId: string; todoNumber: number }>): Promise<void> {
-    await withLock('orchestration-sessions', async () => {
-      await this.ensureInitializedUnlocked();
-      const data = this.store.read();
-      const numbers = new Map(links.map(link => [link.sessionId, link.todoNumber]));
-      const marked: string[] = [];
-      const sessions = data.sessions.map(session => {
-        const todoNumber = numbers.get(session.id);
-        if (todoNumber === undefined || session.todoNumber !== undefined) return session;
-        marked.push(session.id);
-        return { ...session, todoNumber };
-      });
-      if (!marked.length) return;
-      this.store.write({ ...data, sessions });
-      for (const sessionId of marked) this.emit('changed', { sessionId, kind: 'updated' });
     });
   }
 
@@ -423,7 +618,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       // A client opening its view: last used only, so other clients on this Session stay put.
       await panelManager.rememberActivePanel(internalSession.id, panel.id);
       return {
-        session: clone(record),
+        session: withoutTodoNumber(clone(record)),
         internalSession,
         panel,
         agent: record.agent,
@@ -451,7 +646,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       const panel = panelManager.getPanel(record.panelIds[record.agent]);
       if (!internalSession || !panel || panel.sessionId !== internalSession.id) return null;
       return {
-        session: clone(record),
+        session: withoutTodoNumber(clone(record)),
         internalSession,
         panel,
         agent: record.agent,
@@ -469,7 +664,7 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /** `terminal`: start the orchestrator in a terminal even with chat tabs on, for a client that can't show a chat (D-203). */
-  async create(input: OrchestrationSessionCreateInput, sourcePanelId?: string, { terminal = () => false }: { terminal?: (agent: PaneChatAgent) => boolean } = {}): Promise<OrchestrationSessionView<Session>> {
+  async create(input: OrchestrationSessionCreateInput, sourcePanelId?: string, { terminal = () => false, select = true }: { terminal?: (agent: PaneChatAgent) => boolean; /** false: leaves the selected Session as it is (Pane making Sessions by itself). */ select?: boolean } = {}): Promise<OrchestrationSessionView<Session>> {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       validateCreateInput(input);
@@ -482,9 +677,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       } else if (input.wslDistribution) throw new Error('A native Session cannot specify a WSL distribution');
       const data = this.store.read();
       const name = input.name.trim();
-      if (data.sessions.some(session => normalizeSessionName(session.name) === normalizeSessionName(name))) {
-        throw new Error(`A Session named ${name} already exists`);
-      }
+      const claimed = this.claimName(data, name);
       const sourcePanel = sourcePanelId ? panelManager.getPanel(sourcePanelId) : undefined;
       const sourcePane = sourcePanel ? this.sessionManager.getSession(sourcePanel.sessionId) : undefined;
       // SAFETY: Terminal panel launch metadata is persisted as TerminalPanelState.
@@ -552,12 +745,14 @@ export class OrchestrationSessionManager extends EventEmitter {
         archived: false,
         isPinned: input.isPinned ?? false,
         todoNumber: input.todoNumber,
+        groupId: input.groupId,
         agent: sessionAgent,
         launchCommand: sessionLaunchCommand,
         customResume: sessionResume,
         resume: input.resume,
         openingPrompt: input.openingPrompt?.trim() || undefined,
-        profile: input.profile ?? this.configManager.getConfig().defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
+        instructionMode: input.instructionMode ?? config.defaultSessionInstructionMode,
+        profile: input.profile ?? config.defaultSessionProfile ?? DEFAULT_SESSION_PROFILE,
         internalSessionId,
         panelIds: {
           // A promoted terminal keeps its own panel as its agent's orchestrator.
@@ -581,6 +776,22 @@ export class OrchestrationSessionManager extends EventEmitter {
       // How it starts is kept (D-510): a Session started through Agent Farm keeps its private CODEX_HOME.
       const started = this.chatLaunch(record);
       record.startedThrough = started && 'launch' in started && started.launch.kind === 'profile' && started.launch.fromSession ? 'agent-farm' : 'direct';
+      const choices = { ...(input.model && { model: input.model }), ...(input.effort && { effort: input.effort }) };
+      if (Object.keys(choices).length) {
+        const launch = !terminal(record.agent) && started && 'launch' in started && agentConfig(record.agent)?.chat ? started.launch : undefined;
+        if (!launch) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start ${configuredAgent(record.agent).title} in a terminal, where Pane can't set its model or effort. No Session was created.`,
+            'Turn on Chat tabs in Settings > AI & Agents, or create the Session without model and effort.');
+        }
+        // A profile can also come from the launch command, this computer's default one included; only Pane's plain profile takes a model.
+        const profile = record.agentProfile?.ref ?? (launch.kind === 'profile' ? launch.profile : undefined);
+        if (profile && !plainProfileAgent(profile)) {
+          throw new PaneError('ERR_SESSION_CHOICES', `This Session would start the profile ${profile}, which brings its own model and effort. No Session was created.`,
+            'Create the Session without model and effort, or change the launch command in Session options.');
+        }
+        // Kept until the Session's chat is made, so a create cut short and repaired later still starts on them.
+        record.openingChoices = { agent: record.agent, ...choices };
+      }
       // T-110 (D-4): every Profiles-on Session gets one snapshot, before its lead first starts.
       if (this.profilesOn()) {
         try { record.agentFarmSnapshot = (await this.agentFarm().snapshot(sessionWorkspacePath(record.id))).path; }
@@ -593,9 +804,9 @@ export class OrchestrationSessionManager extends EventEmitter {
         }
       }
       const next: OrchestrationSessionStoreData = {
-        ...data,
-        selectedSessionId: record.id,
-        sessions: [...data.sessions, record],
+        ...claimed.data,
+        selectedSessionId: select ? record.id : claimed.data.selectedSessionId,
+        sessions: [...claimed.data.sessions, record],
       };
       try {
         if (sourcePanel) {
@@ -619,6 +830,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         this.createInternalSession(record);
         const panel = await this.ensurePanelForAgent(record, terminal(record.agent));
         const view = await this.viewFromRecord(record, panel);
+        for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
         this.emitChanged(record, 'created');
         return view;
       } catch (error) {
@@ -632,6 +844,7 @@ export class OrchestrationSessionManager extends EventEmitter {
           this.store.write(data);
           throw error;
         }
+        for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
         this.emitChanged(record, 'created');
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(`Session “${record.name}” was saved but could not be opened: ${detail}. Reopen it from the Sessions list.`, { cause: error });
@@ -668,7 +881,10 @@ export class OrchestrationSessionManager extends EventEmitter {
         launchCommand,
         customResume,
         resume,
+        // The other agent's tab holds another conversation.
+        latestMessage: agent === current.agent ? current.latestMessage : undefined,
         profile: input.profile ?? current.profile,
+        instructionMode: input.instructionMode ?? current.instructionMode,
         goal: input.goal?.trim() ?? current.goal,
         context: input.context?.trim() ?? current.context,
         decisions: input.decisions ? [...input.decisions] : [...current.decisions],
@@ -702,9 +918,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (nextRecord.move && nextRecord.move.state !== 'moved' && input.archived !== undefined) {
         throw new PaneError('ERR_SESSION_MOVING', `Session ${current.name} is ${nextRecord.move.state === 'arriving' ? `arriving from ${nextRecord.move.machine}` : `moving to ${nextRecord.move.machine}`}, so it can't be archived or restored now.`, 'Wait for the move to finish.');
       }
-      if (input.name !== undefined && data.sessions.some(session => session.id !== current.id && normalizeSessionName(session.name) === normalizeSessionName(nextRecord.name))) {
-        throw new Error(`A Session named ${nextRecord.name} already exists`);
-      }
+      const unchanged: OrchestrationSessionRecord[] = [];
+      const claimed = input.name !== undefined ? this.claimName(data, nextRecord.name, current.id) : { data, renamed: unchanged };
       this.assertAgentSupported(nextRecord.agent, nextRecord.runtime);
       if (nextRecord.archived === true && nextRecord.agent !== current.agent) {
         throw new Error(`Session ${current.name} is archived; restore it before changing its agent`);
@@ -726,7 +941,9 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (nextRecord.archived !== true) await this.ensurePanelForAgent(nextRecord);
       if (current.archived !== true && nextRecord.archived === true) nextRecord.archivedAt = new Date().toISOString();
       if (nextRecord.archived !== true) delete nextRecord.archivedAt;
-      const replaced = replaceSession(data, nextRecord);
+      // Archiving pauses the Session's triggers, and restoring it leaves them paused.
+      if (current.archived !== true && nextRecord.archived === true && nextRecord.triggers) nextRecord.triggers = nextRecord.triggers.map(pausedTrigger);
+      const replaced = replaceSession(claimed.data, nextRecord);
       const isArchiving = current.archived !== true && nextRecord.archived === true;
       const selectedSessionId = isArchiving && data.selectedSessionId === current.id
         ? orderedSessions(replaced).find(session => session.id !== current.id && session.archived !== true)?.id
@@ -738,6 +955,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.store.write(nextData);
       // An archive or restore can come with a report, whose change kind does not re-read the members.
       if ((current.archived === true) !== (nextRecord.archived === true)) this.liveActivity.invalidateMembers();
+      for (const renamed of claimed.renamed) this.emitChanged(renamed, 'updated');
       this.emitChanged(nextRecord, input.report ? 'report' : 'updated', selectedSessionId !== data.selectedSessionId);
       // Every way of archiving (the app, a phone, the CLI, another machine) passes here.
       if (isArchiving) this.emit('archived', nextRecord.id);
@@ -796,7 +1014,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     const before = this.switchChecks(await this.get(selector), target, ref, request, outcome);
     const snapshot = before.effect === 'current' ? undefined : await this.newSnapshot(selector, outcome);
     // D4-A: a terminal lead's new launch must resolve before anything stops.
-    if (snapshot && before.fromPanel.type === 'terminal') await this.checkTerminalLaunch(await this.get(selector), ref, snapshot.path, outcome);
+    if (snapshot && before.fromPanel.type === 'terminal') {
+      await this.checkLaunch(await this.get(selector), ref, snapshot.path, outcome, `Check the profile with agent-farm run ${ref} --explain in a Pane terminal, or pick another profile.`);
+    }
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
@@ -816,14 +1036,13 @@ export class OrchestrationSessionManager extends EventEmitter {
         revision: current.revision + 1, updatedAt: new Date().toISOString(), activity: [...current.activity],
       };
       if (snapshot) next.agentFarmSnapshot = snapshot.path;
+      if (effect === 'new-conversation') next.latestMessage = undefined;
       if (agentChanging) { next.launchCommand = ''; next.customResume = undefined; next.resume = undefined; }
       // A launch command that runs its own Agent Farm profile gives way to the switched one, args and all (review F-2).
-      const own = this.chatLaunch(current);
+      const own = this.chatLaunch(current, true);
       if (own && 'launch' in own && own.launch.kind === 'profile' && own.launch.fromSession !== true) next.launchCommand = '';
-      const chat = this.chatLaunch(next);
-      if (!chat || !('launch' in chat)) {
-        throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, and ${current.name} can't run one now${chat && 'terminalReason' in chat ? `: ${chat.terminalReason}` : '.'} ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
-      }
+      const launch = this.profileChatLaunch(next, outcome);
+      for (const panel of new Set([fromPanel, toPanel])) if (panel) this.chatTabs().setSessionFolder(panel.id, sessionWorkspacePath(current.id));
       const reason = agentChanging
         ? `${configuredAgent(target.agent).title} can't continue a ${configuredAgent(current.agent).title} conversation, so Pane started a new one when this Session switched to ${name}.`
         : `${configuredAgent(target.agent).title} keeps each profile's conversations apart, so Pane started a new one when this Session switched to ${name}.`;
@@ -842,13 +1061,13 @@ export class OrchestrationSessionManager extends EventEmitter {
       this.store.write(replaceSession(data, next));
       // A new conversation was refused mid-reply above, so only a kept one waits for the reply to end.
       const applied = this.chatTabs().replying(fromPanel.id) ? 'after-turn' as const : 'now' as const;
-      const relaunch: ChatTabRelaunch = { launch: chat.launch, divider };
+      const relaunch: ChatTabRelaunch = { launch, divider };
       if (effect === 'new-conversation') relaunch.newConversation = transcript ? { transcript, reason } : { reason };
       if (!agentChanging) {
         this.chatTabs().relaunch(fromPanel.id, relaunch);
       } else {
         if (toPanel) this.chatTabs().relaunch(toPanel.id, relaunch);
-        else await this.ensurePanelForAgent(next, false, { divider: { leading: true, text: divider, at: new Date().toISOString(), ...dividerProfiles(launchProfileRef(next.agent, chat.launch), undefined) }, transcript, reason });
+        else await this.ensurePanelForAgent(next, false, { divider: { leading: true, text: divider, at: new Date().toISOString(), ...dividerProfiles(launchProfileRef(next.agent, launch), undefined) }, transcript, reason });
         void this.chatTabs().stop(fromPanel.id, { message: `${current.name} now runs ${name}, in its ${configuredAgent(target.agent).title} tab.`, next: `Switch the Session back to a ${configuredAgent(current.agent).title} profile to use this tab again.` })
           .catch(error => console.warn(`[Sessions] ${current.name}'s ${configuredAgent(current.agent).title} tab did not stop: ${reasonOf(error)}`));
       }
@@ -913,37 +1132,47 @@ export class OrchestrationSessionManager extends EventEmitter {
    * waits for the current reply, and continues the conversation. A Session whose lead runs in a
    * terminal (D-9) takes a new snapshot only: its lead keeps running, and tabs opened afterwards get it.
    */
-  async reloadProfile(selector: OrchestrationSessionSelector, source: 'user' | 'agent' = 'user'): Promise<OrchestrationSessionRecord> {
-    return (await this.reloadProfileByCommand(selector, source)).session;
+  async reloadProfile(selector: OrchestrationSessionSelector, source: 'user' | 'agent' = 'user', expect?: OrchestrationSessionProfileReloadRequest['expect']): Promise<OrchestrationSessionRecord> {
+    return (await this.reloadProfileByCommand(selector, source, expect)).session;
   }
 
-  /** Reload profile, saying when it applies (T-171, `runpane sessions reload-profile`). */
-  async reloadProfileByCommand(selector: OrchestrationSessionSelector, source: 'user' | 'agent'): Promise<OrchestrationSessionProfileReload> {
+  /** Reload profile, saying when it applies (T-171, `runpane sessions reload-profile`). `expect` is what the person saw. */
+  async reloadProfileByCommand(selector: OrchestrationSessionSelector, source: 'user' | 'agent', expect?: OrchestrationSessionProfileReloadRequest['expect']): Promise<OrchestrationSessionProfileReload> {
     const outcome = 'Nothing was reloaded.';
     this.refuseProfilesOff(outcome);
+    const refuseChanged = (record: OrchestrationSessionRecord) => {
+      if (!expect || (expect.agent === record.agent && expect.ref === record.agentProfile?.ref)) return;
+      throw new PaneError('SESSION_PROFILE_CHANGED', `${record.name} changed since you chose Reload profile. ${outcome}`, 'Open the Session\'s menu and choose Reload profile again.');
+    };
     // Review F-3: every refusal comes before the snapshot, which writes a folder.
     const before = await this.get(selector);
+    refuseChanged(before);
     const mode = this.reloadMode(before, outcome);
+    const launchRef = mode === 'terminal' ? this.effectiveProfile(before)?.ref : mode === 'lead' ? before.agentProfile?.ref : undefined;
+    if (mode === 'terminal' && !launchRef) throw new PaneError('SESSION_PROFILE_NONE', `${before.name} has no profile to reload. ${outcome}`, 'Use Switch profile to give it one.');
+    const fix = launchRef ? `Fix its files in ${path.join(agentFarmConfigRoot(getAppDirectory()), 'plugins', profilePlugin(launchRef))}, then reload the profile again.` : '';
     let checked: { ref: string; hash: string } | undefined;
-    if (mode !== 'snapshot' && before.agentProfile) {
-      await this.bringProfileCurrent(before.agentProfile.ref);
-      checked = await this.reloadableProfile(before, before.agentProfile.ref, outcome);
+    if (launchRef) {
+      if (before.agentProfile) await this.bringProfileCurrent(before.agentProfile.ref);
+      // Before reloadableProfile, so a broken file is named instead of its profile reading as gone.
+      const problem = await this.agentFarm().pluginProblem(profilePlugin(launchRef));
+      if (problem) throw this.unstartable(before, launchRef, problem, outcome, fix);
+      if (before.agentProfile) checked = await this.reloadableProfile(before, before.agentProfile.ref, outcome);
     }
     // T-110 (D-2): the lead, and tabs opened from now on, move to a new snapshot of what is installed.
     const snapshot = await this.newSnapshot(selector, outcome);
-    // D4-A: a terminal lead's profile must resolve from the new snapshot before the lead stops.
-    const terminalRef = mode === 'terminal' ? this.effectiveProfile(before)?.ref : undefined;
-    if (mode === 'terminal' && !terminalRef) throw new PaneError('SESSION_PROFILE_NONE', `${before.name} has no profile to reload. ${outcome}`, 'Use Switch profile to give it one.');
-    if (terminalRef && snapshot) await this.checkTerminalLaunch(before, terminalRef, snapshot.path, outcome);
+    // D4-A: the lead's profile must resolve from the new snapshot before the lead stops.
+    if (launchRef && snapshot) await this.checkLaunch(before, launchRef, snapshot.path, outcome, fix);
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const current = this.findSession(data, selector);
+      refuseChanged(current);
       if (this.reloadMode(current, outcome) !== mode) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed while it was reloading. ${outcome}`, 'Reload profile again.');
       if (mode === 'terminal') {
         const panel = panelManager.getPanel(current.panelIds[current.agent]);
         const ref = this.effectiveProfile(current)?.ref;
-        if (!panel || !ref || ref !== terminalRef || (checked && checked.ref !== current.agentProfile?.ref)) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed profile while it was reloading. ${outcome}`, 'Reload profile again.');
+        if (!panel || !ref || ref !== launchRef || (checked && checked.ref !== current.agentProfile?.ref)) throw new PaneError('SESSION_PROFILE_CHANGED', `${current.name} changed profile while it was reloading. ${outcome}`, 'Reload profile again.');
         const name = profileDisplayName(ref);
         return this.relaunchTerminalLead(data, current, panel, {
           ref, profile: checked ? { ref, hash: checked.hash } : undefined, snapshot, resumeFlag: 'reload', source,
@@ -965,14 +1194,14 @@ export class OrchestrationSessionManager extends EventEmitter {
       const panel = this.profileChatPanel(current, 'reloaded');
       const name = profileDisplayName(profile.ref);
       next.agentProfile = { ref: profile.ref, hash: checked.hash };
-      const chat = this.chatLaunch(next);
-      if (!chat || !('launch' in chat)) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer. ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+      const launch = this.profileChatLaunch(next, outcome);
       const divider = `Reloaded ${name} · conversation kept`;
       next.activity.push(this.activity('updated', `${divider}.`, source));
       this.trimActivity(next);
       this.store.write(replaceSession(data, next));
       const applied = this.chatTabs().replying(panel.id) ? 'after-turn' as const : 'now' as const;
-      this.chatTabs().relaunch(panel.id, { launch: chat.launch, divider });
+      this.chatTabs().setSessionFolder(panel.id, sessionWorkspacePath(current.id));
+      this.chatTabs().relaunch(panel.id, { launch, divider });
       this.pluginHashes.set(profilePlugin(profile.ref), checked.hash);
       if (snapshot) this.snapshotChanged.delete(next.id);
       this.emitChanged(next, 'updated');
@@ -1079,11 +1308,14 @@ export class OrchestrationSessionManager extends EventEmitter {
   }
 
   /** `agent-farm run <ref> --snapshot <folder> --explain` from the Session's folder; refused with what Agent Farm said (D4-A). */
-  private async checkTerminalLaunch(record: OrchestrationSessionRecord, ref: string, snapshot: string, outcome: string): Promise<void> {
+  private async checkLaunch(record: OrchestrationSessionRecord, ref: string, snapshot: string, outcome: string, next: string): Promise<void> {
     const folder = sessionWorkspacePath(record.id);
     const refused = await this.agentFarm().explain(ref, snapshotLocation(folder, snapshot), sessionRuntimePath(folder, record));
-    if (refused === undefined) return;
-    throw new PaneError('SESSION_PROFILE_UNSTARTABLE', `Agent Farm can't start ${ref} for ${record.name}: ${refused.replace(/^error:\s*/i, '').replace(/\.$/, '')}. ${outcome}`, `Check the profile with agent-farm run ${ref} --explain in a Pane terminal, or pick another profile.`);
+    if (refused !== undefined) throw this.unstartable(record, ref, refused, outcome, next);
+  }
+
+  private unstartable(record: OrchestrationSessionRecord, ref: string, reason: string, outcome: string, next: string): PaneError {
+    return new PaneError('SESSION_PROFILE_UNSTARTABLE', `Agent Farm can't start ${ref} for ${record.name}: ${reason.replace(/\.$/, '')}. ${outcome}`, next);
   }
 
   /**
@@ -1500,30 +1732,61 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
+  /** Reads a member Pane's pull request; set once the PR watch exists. */
+  setPullRequests(pullRequestOf: (paneId: string) => OrchestrationPanePr | undefined): void {
+    this.pullRequestOf = pullRequestOf;
+  }
+
+  /** A member Pane's pull request or its checks changed: the overviews that show the Pane read again. */
+  notifyPullRequest(paneId: string): void {
+    for (const session of this.store.memberships()) {
+      if (!session.archived && session.associations.some(association => association.paneId === paneId)) this.emit('overview-updated', { sessionId: session.id });
+    }
+  }
+
+  /** A view this long after the last one starts a new visit; sooner (a window refocused) is the same one. */
+  private noteVisit(paneId: string, lastViewedAt: string | undefined, now: number): void {
+    const last = lastViewedAt ? parseSessionTimestampMs(lastViewedAt) : Number.NaN;
+    if (!Number.isNaN(last) && now - last >= NEW_VISIT_MS) this.previousVisits.set(paneId, new Date(last).toISOString());
+  }
+
+  /** The overview with what only the live board shows: the previous visit and the agent's status file. */
+  async boardOverview(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionOverview> {
+    const overview = await this.overview(selector);
+    // Read before this visit is noted, the last view is the previous visit.
+    const previousOpenedAt = this.previousVisits.get(overview.session.internalSessionId) ?? this.withComputed(overview.session).openedAt;
+    if (previousOpenedAt) overview.previousOpenedAt = previousOpenedAt;
+    const statusFile = await readSessionStatusFile(sessionWorkspacePath(overview.session.id));
+    if (statusFile) overview.statusFile = statusFile;
+    return overview;
+  }
+
   async overview(selector: OrchestrationSessionSelector): Promise<OrchestrationSessionOverview> {
-    return withLock('orchestration-sessions', async () => {
+    // Only the record is read under the lock: member Panes (git, and Panes on other computers with
+    // their own timeouts) are read after it, so opening another Session never waits behind them.
+    const record = await withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
-      const record = this.findSession(this.store.read(), selector);
-      const panes = await Promise.all(record.associations.map(association => this.readPaneOverview(association)));
-      // Only terminals carry an agent state; a page or Files tab never makes the Session's status unknown.
-      const statuses = panes.flatMap(pane => pane.panels.filter(panel => panel.type === 'terminal').map(panel => panel.state));
-      const status = resolveOverallStatus(record.associations.length === 0, statuses, panes);
-      const report = record.report
-        ? { ...cloneReport(record.report), freshness: isReportCurrent(record) ? 'current' as const : 'stale' as const }
-        : undefined;
-      const result: OrchestrationSessionOverview = {
-        session: clone(record),
-        status,
-        panes,
-        // Stable sort keeps later-recorded activity first when timestamps tie.
-        activity: [...record.activity].reverse().sort((left, right) => right.at.localeCompare(left.at)),
-        report,
-        refreshedAt: new Date().toISOString(),
-      };
-      const terminalReason = this.terminalReason(record);
-      if (terminalReason) result.terminalReason = terminalReason;
-      return result;
+      return clone(this.findSession(this.store.read(), selector));
     });
+    const panes = await Promise.all(record.associations.map(association => this.readPaneOverview(association)));
+    // Only terminals carry an agent state; a page or Files tab never makes the Session's status unknown.
+    const statuses = panes.flatMap(pane => pane.panels.filter(panel => panel.type === 'terminal').map(panel => panel.state));
+    const status = resolveOverallStatus(record.associations.length === 0, statuses, panes);
+    const report = record.report
+      ? { ...cloneReport(record.report), freshness: isReportCurrent(record) ? 'current' as const : 'stale' as const }
+      : undefined;
+    const result: OrchestrationSessionOverview = {
+      session: withoutTodoNumber(clone(record)),
+      status,
+      panes,
+      // Stable sort keeps later-recorded activity first when timestamps tie.
+      activity: [...record.activity].reverse().sort((left, right) => right.at.localeCompare(left.at)),
+      report,
+      refreshedAt: new Date().toISOString(),
+    };
+    const terminalReason = this.terminalReason(record);
+    if (terminalReason) result.terminalReason = terminalReason;
+    return result;
   }
 
   /**
@@ -1590,18 +1853,12 @@ export class OrchestrationSessionManager extends EventEmitter {
     return member ? { sessionId: member.id, sessionName: member.name, orchestrator: false, ownPane: false, agent: member.agent } : undefined;
   }
 
-  approvalSessionsById(): Map<string, NotifySession> {
-    return new Map(this.store.memberships()
-      .filter(session => !session.archived)
-      .map(session => [session.id, { id: session.id, name: session.name, paneId: session.internalSessionId }]));
-  }
-
   /**
    * The Session's current members, for a Session-scoped `runpane watch`. The journal calls this on
    * every read, so it reads the in-memory store without taking the Session lock.
    */
   workspaceMembership(sessionId: string): WorkspaceSessionMembership | undefined {
-    const record = this.store.read().sessions.find(session => session.id === sessionId);
+    const record = this.store.membership(sessionId);
     if (!record) return undefined;
     return {
       panes: new Map(record.associations.filter(association => {
@@ -1610,7 +1867,7 @@ export class OrchestrationSessionManager extends EventEmitter {
         return pane !== undefined && !pane.archived;
       }).map(association => [association.paneId, association.panelIds])),
       ownPaneIds: new Set([record.internalSessionId]),
-      ownPanelIds: new Set(Object.values(record.panelIds)),
+      ownPanelIds: new Set(record.panelIds),
     };
   }
 
@@ -1624,6 +1881,15 @@ export class OrchestrationSessionManager extends EventEmitter {
       .filter(record => record.associations.some(association => association.paneId === paneId
         && (association.panelIds.length === 0 || association.panelIds.includes(panelId))))
       .map(record => record.id);
+  }
+
+  /** Auto-continue: every open Session, its orchestrator tab and its worker Panes, those on other machines included. */
+  autoContinueSessions(): Array<{ id: string; name: string; orchestratorPanelId: string | null; paneIds: string[] }> {
+    return this.store.memberships().filter(session => !session.archived).map(session => ({
+      id: session.id, name: session.name, orchestratorPanelId: session.agentPanelId,
+      paneIds: session.associations.filter(association => association.machine || this.sessionManager.getSession(association.paneId)?.archived === false)
+        .map(association => association.paneId),
+    }));
   }
 
   /** The Session's chat Pane and its Panes that are not archived: what Pause and Resume act on. */
@@ -1674,6 +1940,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     return withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const record = this.store.read().sessions.find(session => session.internalSessionId === paneId);
+      if (record) this.noteVisit(paneId, lastViewedAt, now);
       if (!record || viewedReadState(record.readState)) return true;
       const lastMs = lastViewedAt ? parseSessionTimestampMs(lastViewedAt) : Number.NaN;
       return Number.isNaN(lastMs) || now - lastMs >= VIEW_REFRESH_MS;
@@ -1687,7 +1954,7 @@ export class OrchestrationSessionManager extends EventEmitter {
    */
   private withComputed<Session extends OrchestrationSessionSummary>(stored: Session): Session {
     // The transcript cursors name host files and conversations: they stay in the host's store (review #1764 F-3).
-    const { replyCursors: _hostOnly, ...rest } = stored;
+    const { replyCursors: _hostOnly, ...rest } = withoutTodoNumber(stored);
     // SAFETY: Only the optional host-only field was removed.
     const record = rest as Session;
     const profile = record.agentProfile;
@@ -1708,7 +1975,9 @@ export class OrchestrationSessionManager extends EventEmitter {
     const lead = panelManager.getPanel(record.panelIds[record.agent]);
     const refused = lead?.type === 'terminal' ? this.terminalProfileRefusal(record, lead) : undefined;
     const terminalLead = lead?.type === 'terminal' ? (refused ? { refused: `Its lead runs in a terminal and ${refused}.` } : {}) : undefined;
-    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead };
+    const ownCheckBack = Object.values(record.panelIds).map(panelId => claudeCheckBacks.of(panelId)).filter(item => item !== undefined).sort((first, second) => first.at - second.at)[0];
+    const checkBack = ownCheckBack ? { at: new Date(ownCheckBack.at).toISOString(), ...(ownCheckBack.reason && { reason: ownCheckBack.reason }) } : undefined;
+    const computed = { openedAt, agentProfileChanged, agentProfileGone, effectiveProfile, launchCommandIgnored, terminalLead, checkBack, ...(record.triggers && { triggers: record.triggers.map(trigger => computedTrigger(trigger, Date.now())) }) };
     let latest: TerminalPausedMark | undefined;
     for (const paneId of this.pausablePaneIdsOf(record)) {
       const mark = paneId === record.internalSessionId ? this.ownPanePausedMark(record) : this.sessionManager.getSession(paneId)?.paused;
@@ -1742,13 +2011,15 @@ export class OrchestrationSessionManager extends EventEmitter {
    * chat runs (`sessions pause` leaves chats running). Its agent's chat tab counts too: auto-pause
    * and a move mark only the chat tab's state (T-134 QA F-1), so a chat-only Pane is paused when its
    * chat is; with terminal tabs beside it, those must be paused too, and the later mark is the Pane's.
+   * A chat woken (by a message or by opening it) after its terminal tabs paused makes the Session awake.
    */
   private ownPanePausedMark(record: OrchestrationSessionSummary): TerminalPausedMark | undefined {
     const paneMark = this.sessionManager.getSession(record.internalSessionId)?.paused;
     const agent = panelManager.getPanel(record.panelIds[record.agent]);
     if (agent?.type !== 'chat') return paneMark;
-    const chatMark = decodeChatPanelState(agent.state.customState)?.paused;
-    if (!chatMark) return paneMark;
+    const chat = decodeChatPanelState(agent.state.customState);
+    const chatMark = chat?.paused;
+    if (!chatMark) return paneMark && chat?.resumedAt && chat.resumedAt > paneMark.at ? undefined : paneMark;
     const hasTerminals = databaseService.getPanelTypesForSession(record.internalSessionId).some(panel => panel.type === 'terminal');
     if (!hasTerminals) return chatMark;
     if (!paneMark) return undefined;
@@ -1827,11 +2098,13 @@ export class OrchestrationSessionManager extends EventEmitter {
   /**
    * Persist meaningful live state transitions and notify visible overviews. When a Session's own
    * agent finishes a turn that ended with a message the person can read, stamps `agentRepliedAt`
-   * with the time the turn ended, so the sidebar bolds the Session until it is opened.
+   * with the time the turn ended, so the sidebar bolds the Session until it is opened, and keeps the
+   * message's preview as `latestMessage` unless the turn was cut off.
    */
-  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean } = {}): Promise<void> {
+  async notifyLiveActivity(panelId: string, state: AgentState, evidence: { turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean } = {}): Promise<void> {
     const endedTurns: Array<{ sessionId: string; turn: number; endedAt: string }> = [];
-    await withLock('orchestration-sessions', async () => {
+    // One after another, as they came: whoever waits for the lock may get it in any order.
+    const recorded = this.lastRecorded.then(() => withLock('orchestration-sessions', async () => {
       await this.ensureInitializedUnlocked();
       const data = this.store.read();
       const panel = panelManager.getPanel(panelId);
@@ -1865,6 +2138,7 @@ export class OrchestrationSessionManager extends EventEmitter {
           if (evidence.turnEndedWithText === true) {
             nextRecord.readState.replied = turn;
             nextRecord.agentRepliedAt = now;
+            nextRecord.latestMessage = latestMessageAfter(current, { text: evidence.turnText, cutOff: evidence.turnCutOff }, now);
           } else if (evidence.turnEndedWithText === undefined) {
             endedTurns.push({ sessionId: current.id, turn, endedAt: now });
           }
@@ -1879,11 +2153,14 @@ export class OrchestrationSessionManager extends EventEmitter {
         for (const item of changed) this.emitChanged(item, item.activity.at(-1)?.kind ?? state);
       }
       for (const item of refreshed) this.emit('overview-updated', item);
-    });
+    }));
+    this.lastRecorded = recorded.catch(() => undefined);
+    await recorded;
     // A terminal tab's transcript is read outside the lock.
     for (const ended of endedTurns) {
-      if (await this.replyProbe.turnEnded(panelId)) {
-        await this.stampAgentReply(ended.sessionId, ended.turn, ended.endedAt);
+      const reply = await this.replyProbe.turnEnded(panelId);
+      if (reply.replied) {
+        await this.stampAgentReply(ended.sessionId, ended.turn, ended.endedAt, reply);
       }
     }
   }
@@ -1907,15 +2184,33 @@ export class OrchestrationSessionManager extends EventEmitter {
     });
   }
 
-  /** Records turn `turn` as a reply, unless a view or a later reply came after it. */
-  private async stampAgentReply(sessionId: string, turn: number, at: string): Promise<void> {
+  /**
+   * Records turn `turn` as a reply, unless a later reply came after it. With a view after it the
+   * person has read it, so only the latest message changes.
+   */
+  private async stampAgentReply(sessionId: string, turn: number, at: string, reply: TurnReply): Promise<void> {
     await withLock('orchestration-sessions', async () => {
       const data = this.store.read();
       const current = data.sessions.find(session => session.id === sessionId);
       const state = current?.readState;
-      if (!current || !state || turn <= state.viewed || turn <= state.replied) return;
-      this.store.write(replaceSession(data, { ...current, readState: { ...state, replied: turn }, agentRepliedAt: at }));
+      if (!current || !state || turn <= state.replied) return;
+      const seen = turn <= state.viewed;
+      if (seen && reply.cutOff) return;
+      const latest = { ...current, latestMessage: latestMessageAfter(current, reply, at) };
+      this.store.write(replaceSession(data, seen ? latest : { ...latest, readState: { ...state, replied: turn }, agentRepliedAt: at }));
       this.emit('changed', { sessionId, kind: 'replied' });
+    });
+  }
+
+  /** Drops the latest message of the Session this tab leads: the tab's conversation no longer has it. */
+  async forgetLatestMessage(panelId: string): Promise<void> {
+    await withLock('orchestration-sessions', async () => {
+      await this.ensureInitializedUnlocked();
+      const data = this.store.read();
+      const current = data.sessions.find(session => session.panelIds[session.agent] === panelId);
+      if (!current?.latestMessage) return;
+      this.store.write(replaceSession(data, { ...current, latestMessage: undefined }));
+      this.emit('changed', { sessionId: current.id, kind: 'cleared' });
     });
   }
 
@@ -1941,6 +2236,8 @@ export class OrchestrationSessionManager extends EventEmitter {
           updatedAt: new Date().toISOString(),
           activity: [...current.activity, this.activity('report', agentReportMessage(report), 'agent', parentPaneId, panelId)],
         };
+        // A worker's report ends a snooze for good; its wake-up message still goes.
+        if (current.snooze) wakeInPlace(nextRecord);
         this.trimActivity(nextRecord);
         nextData = replaceSession(nextData, nextRecord);
         changed.push(nextRecord);
@@ -2211,12 +2508,15 @@ export class OrchestrationSessionManager extends EventEmitter {
       await this.refreshPanelLaunchState(existing, record);
       return panelManager.getPanel(panelId) ?? existing;
     }
-    const chat = terminal ? undefined : this.chatLaunch(record);
+    const chat = terminal ? undefined : this.chatLaunch(record, !!switched);
     if (chat && 'launch' in chat && agentConfig(record.agent)?.chat) {
       const workspace = sessionRuntimePath(sessionWorkspacePath(record.id), record);
       const state: ChatPanelState = { agent: record.agent, launch: chat.launch, cwd: workspace, status: 'starting', orchestrationSessionId: record.id, sessionFolder: workspace };
       const opening = switched ? switched.transcript && transcriptPrompt(switched.transcript, switched.reason) : this.firstPrompt(record);
       if (opening) state.initialInput = opening;
+      // The model and effort the Session was created with, for its first chat only.
+      const { agent: chosenFor, ...choices } = record.openingChoices ?? {};
+      if (!switched && chosenFor === record.agent && !Object.values(record.panelIds).some(id => panelManager.getPanel(id))) state.initialChoices = choices;
       if (switched) state.dividers = [switched.divider];
       const panel = await panelManager.createPanel({
         id: panelId, sessionId: record.internalSessionId, type: 'chat',
@@ -2240,11 +2540,12 @@ export class OrchestrationSessionManager extends EventEmitter {
    * D-16: with chat tabs on, a new Claude or Codex Session runs its orchestrator in a chat
    * tab. Sessions that resume or promote a terminal conversation, run in WSL, use a truly
    * custom resume, or launch a wrapper keep their terminal (`sessionChatLaunch` says why).
+   * `inChat`: the lead already runs in a chat tab, wherever its conversation began.
    */
-  private chatLaunch(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'promotedFrom' | 'customResume' | 'launchCommand' | 'agentProfile' | 'startedThrough'> & Partial<Pick<OrchestrationSessionRecord, 'id' | 'agentFarmSnapshot'>>) {
+  private chatLaunch(record: Pick<OrchestrationSessionRecord, 'agent' | 'runtime' | 'resume' | 'promotedFrom' | 'customResume' | 'launchCommand' | 'agentProfile' | 'startedThrough'> & Partial<Pick<OrchestrationSessionRecord, 'id' | 'agentFarmSnapshot'>>, inChat = false) {
     if (this.configManager.getConfig().chatTabsEnabled !== true) return undefined;
     const result = sessionChatLaunch({
-      agent: record.agent, runtime: record.runtime, resume: record.resume, promoted: !!record.promotedFrom, customResume: record.customResume,
+      agent: record.agent, runtime: record.runtime, resume: record.resume, promoted: !!record.promotedFrom, inChat, customResume: record.customResume,
       launchCommand: record.launchCommand?.trim() || agentTerminalCommand(record.agent),
     });
     // T-63: a Session with a profile runs it through Agent Farm; the agent on its own is pane/<agent>,
@@ -2262,6 +2563,14 @@ export class OrchestrationSessionManager extends EventEmitter {
     // T-110: the lead resolves from the Session's snapshot at every start, so a restart keeps its version.
     if (record.id && record.agentFarmSnapshot) launch.snapshot = snapshotLocation(sessionWorkspacePath(record.id), record.agentFarmSnapshot);
     return { launch };
+  }
+
+  /** The launch a chat lead restarts on for a Switch or Reload, or the refusal naming what stands in the way. */
+  private profileChatLaunch(record: OrchestrationSessionRecord, outcome: string): ChatTabLaunch {
+    const chat = this.chatLaunch(record, true);
+    if (!chat) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `Profiles run in chat tabs, which are off on this computer. ${outcome}`, 'Turn on Chat tabs in Settings > AI & Agents, then try again.');
+    if ('terminalReason' in chat) throw new PaneError('SESSION_PROFILE_UNSUPPORTED', `${record.name} can't restart on a profile: ${chat.terminalReason} ${outcome}`, 'Start a new Session with the profile.');
+    return chat.launch;
   }
 
   private agentFarmPort?: SessionAgentFarm;
@@ -2303,6 +2612,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       // One cache for the life of the host: a plugin is reread only when its files change on disk (review F-4).
       receiptHash: plugin => (this.receiptHashCache ??= new ReceiptHashes(agentFarmConfigRoot(getAppDirectory()))).hash(plugin),
       explain: (ref, snapshot, cwd) => explainPaneAgentFarmLaunch(getAppDirectory(), ref, snapshot, cwd),
+      pluginProblem: plugin => panePluginProblem(getAppDirectory(), plugin),
     };
   }
 
@@ -2564,7 +2874,7 @@ export class OrchestrationSessionManager extends EventEmitter {
     const internalSession = this.sessionManager.getSession(record.internalSessionId);
     if (!internalSession) throw new Error(`Session ${record.id} internal terminal session is missing`);
     return {
-      session: clone(record),
+      session: withoutTodoNumber(clone(record)),
       internalSession,
       panel,
       agent: record.agent,
@@ -2642,6 +2952,8 @@ export class OrchestrationSessionManager extends EventEmitter {
       } : undefined,
     };
     if (report) overview.report = report;
+    const pr = this.pullRequestOf?.(pane.id);
+    if (pr) overview.pr = pr;
     return overview;
   }
 
@@ -2710,6 +3022,29 @@ export class OrchestrationSessionManager extends EventEmitter {
 
   private trimActivity(record: OrchestrationSessionRecord): void {
     record.activity = record.activity.slice(-resolveSessionRetention(this.configManager.getConfig().retention).sessionActivity);
+  }
+
+  /**
+   * Names stay unique (D-764): a name an active Session (other than `ownerId`) holds refuses, and an
+   * archived Session holding it is renamed “<Name> (archived Dec 21)”, then “… 2”, so the name is free.
+   */
+  private claimName(data: OrchestrationSessionStoreData, name: string, ownerId?: string) {
+    const holders = data.sessions.filter(session => session.id !== ownerId && normalizeSessionName(session.name) === normalizeSessionName(name));
+    if (holders.some(session => session.archived !== true)) throw new Error(`A Session named ${name} already exists`);
+    const taken = new Set([name, ...data.sessions.map(session => session.name)].map(normalizeSessionName));
+    const renamed = holders.map(holder => {
+      const at = new Date(holder.archivedAt ?? holder.updatedAt);
+      const base = `${holder.name} (archived ${at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})`;
+      let next = base;
+      for (let count = 2; taken.has(normalizeSessionName(next)); count++) next = `${base} ${count}`;
+      taken.add(normalizeSessionName(next));
+      const now = new Date().toISOString();
+      const record = { ...holder, name: next, revision: holder.revision + 1, updatedAt: now, activity: [...holder.activity, this.activity('updated', `Renamed to “${next}” so a new Session could be named “${name}”.`, 'system')] };
+      delete record.nameIsDefault;
+      this.trimActivity(record);
+      return record;
+    });
+    return { data: renamed.reduce(replaceSession, data), renamed };
   }
 
   /** `paneIds` names the Panes an associate or detach added or removed; the workspace journal records them. */
@@ -2808,6 +3143,10 @@ function validateCreateInput(input: OrchestrationSessionCreateInput): void {
     if (!/^[A-Za-z0-9._:-]{1,200}$/.test(input.resume)) throw new Error('Session resume must be a native session id');
     if (input.customResume) throw new Error('A Session resumes either a native session id or a custom resume command, not both');
   }
+  if ((input.model !== undefined || input.effort !== undefined) && input.agentProfile) {
+    throw new PaneError('ERR_SESSION_CHOICES', `The profile ${input.agentProfile} brings its own model and effort, so a Session can't set them too. No Session was created.`,
+      'Leave out model and effort, or pick one of the profile\'s variants (plugin/profile:variant).');
+  }
   if (input.openingPrompt !== undefined) {
     if (input.resume !== undefined || input.customResume) {
       throw new PaneError('ERR_SESSION_OPENING_PROMPT', 'A resumed conversation cannot take an opening prompt; the Session was not created.', 'Create the Session without resume, or without the opening prompt.');
@@ -2896,11 +3235,19 @@ function orderedSessions(data: OrchestrationSessionStoreData): OrchestrationSess
 
 /** A Session's view time is rewritten at most this often when there is nothing to clear (a phone's Recent orders by it). */
 const VIEW_REFRESH_MS = 60_000;
+const NEW_VISIT_MS = 5 * 60_000;
 
 /** The read state after a view: the next clock value, when a turn ended since the last view; otherwise nothing changes. */
 function viewedReadState(state: SessionReadState | undefined): SessionReadState | undefined {
   if (!state || state.clock <= state.viewed) return undefined;
   return { ...state, clock: state.clock + 1, viewed: state.clock + 1 };
+}
+
+/** The record's latest message after a reply: unchanged by one cut off, absent when Pane could not read its text. */
+function latestMessageAfter(record: OrchestrationSessionRecord, { text, cutOff }: Pick<TurnReply, 'text' | 'cutOff'>, at: string): OrchestrationSessionRecord['latestMessage'] {
+  if (cutOff) return record.latestMessage;
+  const preview = text && messagePreview(text);
+  return preview ? { text: preview, at } : undefined;
 }
 
 function replaceSession(data: OrchestrationSessionStoreData, record: OrchestrationSessionRecord): OrchestrationSessionStoreData {
@@ -2914,6 +3261,17 @@ function summaryOf(record: OrchestrationSessionRecord): OrchestrationSessionSumm
   for (const field of ORCHESTRATION_SESSION_DETAIL_FIELDS) delete summary[field];
   // SAFETY: Every field but the detail fields came from a whole record, and those were just removed.
   return clone(summary as OrchestrationSessionSummary);
+}
+
+/**
+ * A Session as every reader gets it. To-dos is removed, and released apps and phones hide a Session
+ * that carries a to-do's number, so the number stays in the store: an older Pane opening the same
+ * data still finds it there.
+ */
+function withoutTodoNumber<Session extends OrchestrationSessionSummary>(record: Session): Session {
+  const { todoNumber: _stored, ...rest } = record;
+  // SAFETY: Only the optional field was removed.
+  return rest as Session;
 }
 
 function clone<Value>(value: Value): Value {
@@ -3035,3 +3393,25 @@ export interface TodoPanelSession {
   ownPane: boolean;
   agent: PaneChatAgent;
 }
+
+/** Ends a record's snooze where it is: its wake-up message becomes a trigger that goes now. */
+function wakeInPlace(record: OrchestrationSessionRecord): void {
+  const snooze = record.snooze;
+  if (!snooze) return;
+  delete record.snooze;
+  if (snooze.message) record.triggers = [...(record.triggers ?? []), onceTriggerNow(snooze.message, snooze.at)];
+}
+
+/** A message to send now, as a once trigger the person set at `setAt`. */
+function onceTriggerNow(message: string, setAt: string): SessionTrigger {
+  const now = Date.now();
+  return {
+    id: randomUUID(), name: triggerNameFrom(message), prompt: message, at: new Date(now).toISOString(), enabled: true,
+    countedTo: new Date(now - 1).toISOString(), runs: [], setBy: { by: 'person', at: setAt },
+  };
+}
+
+function triggerGone(name: string): PaneError {
+  return new PaneError('ERR_TRIGGER_GONE', `Session ${name} has no such trigger any more. Nothing was changed.`, 'Check its triggers with `runpane sessions get`, or in Pane.');
+}
+

@@ -1,11 +1,20 @@
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
-import { useEffect, useRef, useState } from 'react';
-import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X, Zap } from 'lucide-react';
+import { TriggerMark } from '../triggers/TriggerMark';
+import { sessionTimerCall, useTriggerSheet } from '../triggers/triggerView';
+import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
 import { ProfileAvatar } from '../profiles/ProfileAvatar';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
-import { ProfileChangedDot } from '../SessionProfileMenu';
+import { ProfileChangedDot, SessionProfileMenuItems } from '../SessionProfileMenu';
+import { useSessionProfileChange } from '../../hooks/useSessionProfileChange';
+import { machineProfileHost, profileChangeBlockedReason } from '../../utils/sessionProfileHost';
+import { readProfiles } from '../../utils/newOnMachine';
+import { showActionError, useErrorStore } from '../../stores/errorStore';
+import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
+import { LEGACY_ORCHESTRATION_SESSION_ID } from '../../../../shared/types/orchestrationSession';
 import { SessionName } from '../SessionName';
 import { Button } from '../ui/Button';
 import { PopoverButton, TerminalPopover } from '../terminal/TerminalPopover';
@@ -19,9 +28,7 @@ import { MachineMark, MachineRowMark, machineMarkTitle, type MarkOutage } from '
 import { machineBarStyle } from './machineBar';
 import { Tooltip } from '../ui/Tooltip';
 import { machineLetter } from '../../../../shared/utils/machineMarks';
-import { AutopilotNavRow } from '../autopilot/AutopilotNavRow';
 import {
-  LoopsNavRow,
   ApprovalsNavRow,
   SIDEBAR_SECTION_LABEL,
   SIDEBAR_SECTION_ROW,
@@ -43,6 +50,10 @@ import { followMachineMirror } from '../../stores/machineMirrorStore';
 import { confirmMachineArchive } from '../archiveConfirm';
 import { ReadOnlyPill } from './ReadOnlyPill';
 import { foldAwayRows, savedOrderAfterMove, type AllMachinesPane, type AllMachinesSession, type MachineRef, type OutagePhase } from '../../utils/allMachinesTree';
+import { EmptyGroupNote } from '../sessionGroups/EmptyGroupNote';
+import { useChosenGroupId, useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { startMachineSessionDrag, type MachineSessionRef } from '../../utils/sessionDrag';
+import { useRowSelection } from '../../hooks/useRowSelection';
 import { DropLine, useRowReorder, type ReorderList, type RowReorder } from '../../hooks/useRowReorder';
 import { cn } from '../../utils/cn';
 import { moveMarkLabel } from '../../utils/sessionMoveView';
@@ -126,7 +137,9 @@ interface RowMenu {
   target: { kind: 'pane'; row: AllMachinesPane } | { kind: 'session'; row: AllMachinesSession };
 }
 
-/** Pin, rename, permission, move and archive for a row, run on the row's own machine without switching. */
+const showProfileError = (error: string | null) => { if (error) useErrorStore.getState().showError({ title: 'Profile not changed', error }); };
+
+/** Pin, rename, permission, profile, move and archive for a row, run on the row's own machine without switching. */
 function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }: {
   menu: RowMenu | null;
   onClose: () => void;
@@ -153,9 +166,19 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
   // Where focus was when the menu opened, so Turn on chat tabs, which only closes it, can hand focus back.
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => { if (menu) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }, [menu]);
+  // Switch and Reload profile, as the Sessions sidebar offers them with Profiles on (T-63). The legacy Pane Chat has no profile.
+  const profiles = useConfigStore(state => isProfilesEnabled(state.config));
+  const { requestSwitch, reloadProfile, elements: profileElements } = useSessionProfileChange(showProfileError);
+  const machineName = machineId === LOCAL_MACHINE_ID ? 'This computer' : menu?.machine.name ?? 'another computer';
+  const profileHost = useMemo(() => machineProfileHost(machineId, machineName), [machineId, machineName]);
+  const readMachineProfiles = useCallback(() => readProfiles({ id: machineId, name: machineName }), [machineId, machineName]);
+  const profileAnswer = useAllMachinesStore(state => state.machines.find(machine => machine.id === machineId));
+  // The row as its machine lists it now, so a profile that changes while the menu is open shows.
+  const listedSession = useAllMachinesStore(state => session ? state.snapshots[machineId]?.sessions.find(candidate => candidate.id === session.session.id) : undefined);
+  const profileSession = profiles && session && session.session.id !== LEGACY_ORCHESTRATION_SESSION_ID ? listedSession ?? session.session : undefined;
   const moveBlockedReason = useMoveToHostBlockedReason(menu ? { id: machineId, name: menu.machine.name } : undefined);
   return (<>
-    <TerminalPopover visible={menu !== null} x={menu?.x ?? 0} y={menu?.y ?? 0} onClose={onClose}>
+    <TerminalPopover visible={menu !== null} x={menu?.x ?? 0} y={menu?.y ?? 0} onClose={onClose} className={cn(profileSession && 'w-60')}>
       <div role="menu" aria-label={`${noun} actions`}>
         {permission && (
           <>
@@ -174,9 +197,34 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <PopoverButton role="menuitem" onClick={() => act(() => runOnMachine(machineId, { type: paused ? 'resume' : 'pause', target: ref }, `Could not ${paused ? 'resume' : 'pause'} the ${noun}`))}>
           <span className="flex items-center gap-2">{paused ? <Play className="h-4 w-4 fill-current" /> : <Pause className="h-4 w-4" />}{paused ? 'Resume' : 'Pause'}{pane ? '' : ' Session'}</span>
         </PopoverButton>
+        {session && (session.session.snooze ? (
+          <PopoverButton role="menuitem" onClick={() => act(async () => { const failure = await sessionTimerCall({ machineId, sessionId: session.session.id }, { action: 'wake', request: {} }); if (failure) showActionError('Could not wake the Session', failure); })}>
+            <span className="flex items-center gap-2"><Sun className="h-4 w-4" />Wake now</span>
+          </PopoverButton>
+        ) : (
+          <PopoverButton role="menuitem" onClick={() => { useSnoozeBox.getState().open({ machineId, sessionId: session.session.id, sessionName: session.session.name || 'Session' }); onClose(); }}>
+            <span className="flex items-center gap-2"><Moon className="h-4 w-4" />Snooze…</span>
+          </PopoverButton>
+        ))}
+        {session && (
+          <PopoverButton role="menuitem" onClick={() => { useTriggerSheet.getState().open({ machineId, sessionId: session.session.id, triggerId: null, editing: true }); onClose(); }}>
+            <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
+          </PopoverButton>
+        )}
         <PopoverButton role="menuitem" onClick={() => { if (menu) onRename(menu); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename {noun}…</span>
         </PopoverButton>
+        {profileSession && (
+          <SessionProfileMenuItems
+            session={profileSession}
+            blocked={profileChangeBlockedReason(machineId, machineName, profileAnswer)}
+            computer={profileHost.computer}
+            readProfiles={readMachineProfiles}
+            onSwitch={(target, choice) => requestSwitch(profileHost, target, choice)}
+            onReload={target => reloadProfile(profileHost, target)}
+            onClose={onClose}
+          />
+        )}
         {session && (
           <SessionSwitchMenuItem menu={switchMenu} onOpen={preview => { setSwitching({ machineId, sessionName: session.session.name || 'Session', preview }); onClose(); }} onClose={() => { opener.current?.focus(); onClose(); }} />
         )}
@@ -185,15 +233,15 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
             role="menuitem"
             // Shown while unavailable, with its reason, as in the single-machine sidebar.
             aria-disabled={moveBlockedReason !== null}
-            title={moveBlockedReason ?? undefined}
-            className={cn(moveBlockedReason && 'cursor-not-allowed opacity-50')}
+            className={cn(moveBlockedReason && 'cursor-not-allowed')}
             onClick={() => {
               if (moveBlockedReason) return;
               onMove({ kind: 'machine', machineId, session: session.session });
               onClose();
             }}
           >
-            <span className="flex items-center gap-2"><ArrowRightLeft className="h-4 w-4" />Move to machine…</span>
+            <span className={cn('flex items-center gap-2', moveBlockedReason && 'opacity-50')}><ArrowRightLeft className="h-4 w-4" />Move to machine…</span>
+            {moveBlockedReason && <span className="mt-0.5 block whitespace-normal pl-6 text-[11px] leading-tight text-text-tertiary">{moveBlockedReason}</span>}
           </PopoverButton>
         )}
         <div className="pane-glass-divider my-1 border-t border-border-primary" />
@@ -207,11 +255,12 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         </PopoverButton>
       </div>
     </TerminalPopover>
+    {profileElements}
     {switching && <SessionSwitchToChatDialog where={{ kind: 'machine', machineId: switching.machineId }} sessionName={switching.sessionName} preview={switching.preview} onClose={() => setSwitching(null)} />}
   </>);
 }
 
-/** A pinned row keeps its pin visible at rest, as today's sidebar does. */
+/** A pinned Pane keeps its pin visible at rest. An unpinned row keeps no space for it; pinned Sessions have their own section instead (D-641). */
 function PinnedMark() {
   return (
     <span role="img" aria-label="Pinned" className="pane-row-trailing pointer-events-none flex h-[18px] w-3.5 flex-none items-center justify-center text-text-muted">
@@ -260,7 +309,7 @@ function RowActions({ machine, outage, label, onMenu }: { machine: MachineRef; o
  */
 function MachineLabel({ machine, outage }: { machine: MachineRef; outage: OutagePhase | null }) {
   return (
-    <span data-testid="all-machines-machine-label" className="pointer-events-none flex h-[18px] w-[18px] flex-none items-center justify-center">
+    <span data-testid="all-machines-machine-label" className="pointer-events-none flex h-[18px] min-w-[18px] flex-none items-center justify-center">
       <MachineRowMark
         machine={machine}
         outage={markOutage(outage)}
@@ -283,8 +332,8 @@ const barPresence = (outage: OutagePhase | null) => (outage === 'reconnecting' ?
  * on the row's leading edge, and no wash (D-122). Profiles on: the machine mark at the row's end
  * (`MachineLabel`), as in build 19 (T-63, D-526).
  */
-function rowLook(profiles: boolean, active: boolean, machine: MachineRef, outage: OutagePhase | null) {
-  const shade = active ? 'bg-surface-selected' : 'hover:bg-surface-hover';
+function rowLook(profiles: boolean, active: boolean, machine: MachineRef, outage: OutagePhase | null, selected = false) {
+  const shade = selected ? 'bg-surface-navigation-selected' : active ? 'bg-surface-selected' : 'hover:bg-surface-hover';
   return profiles
     ? { className: shade }
     : { style: machineBarStyle(machine.slot), 'data-machine-presence': barPresence(outage), className: cn('pane-machine-bar', shade) };
@@ -341,17 +390,29 @@ function PaneRow({ row, active, nested, onMenu, reorder }: { row: AllMachinesPan
           notifyWaiting={row.waiting}
         />
       </div>
-      {pane.isFavorite && <PinnedMark />}
+      {/* A read-only machine's pill sits left of the pin; a writable row's actions button overlays the row's end. */}
       <RowActions machine={machine} outage={row.outage} label={label} onMenu={openMenu} />
+      {pane.isFavorite && <PinnedMark />}
       {profiles && <MachineLabel machine={machine} outage={row.outage} />}
     </div>
   );
 }
 
-function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reorder }: {
+/** A listed Session row's part in Shift- and ⌘-click selection. */
+interface RowSelect {
+  selected: boolean;
+  /** Takes a click on the row; true when it only changed the selection. */
+  click: (event: React.MouseEvent) => boolean;
+  /** The Sessions a drag of this row carries: the selection it is part of, or just it. */
+  sessions: MachineSessionRef[];
+  dragEnded: (dataTransfer: DataTransfer) => void;
+}
+
+function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reorder, select }: {
   row: AllMachinesSession;
   /** Absent under an away machine's line, where rows keep the places they had. */
   reorder?: RowReorder;
+  select?: RowSelect;
   active: boolean;
   expanded: boolean;
   onToggle: () => void;
@@ -386,9 +447,20 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
       onClick: open,
     }
     : { className: 'pointer-events-none' };
-  const look = rowLook(profiles, active, machine, row.outage);
+  const look = rowLook(profiles, active, machine, row.outage, select?.selected);
   return (
-    <div className="relative" data-row-key={row.key} {...reorder?.drag} onKeyDown={reorder?.onKeyDown}>
+    <div
+      className="relative"
+      data-row-key={row.key}
+      {...reorder?.drag}
+      // Also carries the Sessions themselves, for a drop on a Session Group's tile.
+      onDragStart={reorder && (event => {
+        reorder.drag.onDragStart(event);
+        startMachineSessionDrag(event.dataTransfer, select?.sessions ?? [{ machineId: machine.id, sessionId: session.id, name: session.name }]);
+      })}
+      onDragEnd={reorder && (event => { reorder.drag.onDragEnd(event); select?.dragEnded(event.dataTransfer); })}
+      onKeyDown={reorder?.onKeyDown}
+    >
       <DropLine edge={reorder?.indicator ?? null} />
       <div
         data-testid="all-machines-session-row"
@@ -398,7 +470,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
         {...look}
         className={cn(
           look.className,
-          'group/row relative mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
+          'group/row relative mx-2 my-[var(--pane-sidebar-row-gap,0px)] flex min-h-[var(--pane-sidebar-row-height,1.75rem)] w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
           profiles ? 'pl-2' : 'pl-1',
         )}
       >
@@ -408,7 +480,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           data-sidebar-item
           data-sidebar-key={`machine-session-${row.key}`}
           {...sessionCursorAttributes(machine.id, instant ? session.id : undefined)}
-          onClick={open}
+          data-session-selected={select?.selected || undefined}
+          onClick={event => { if (!select?.click(event)) open(); }}
           aria-current={active ? 'page' : undefined}
           aria-disabled={arriving || undefined}
           title={arriving ? `${moveLabel}: it opens once it has arrived` : undefined}
@@ -456,13 +529,13 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           </>
         )}
         {dimmed
-          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[13px] text-text-muted">{session.name}</span>
+          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[length:var(--pane-sidebar-row-text,13px)] text-text-muted">{session.name}</span>
           : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
-        {profiles && session.isPinned && <PinnedMark />}
-        {/* Profiles on: the right side reads the changed-profile dot, spinner, then the approvals badge (or Pane count), then the machine mark,
+        {/* Profiles on: the right side reads the changed-profile dot, spinner, the approvals badge (or Pane count), then the machine mark,
             which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
         {profiles && !dimmed && <ProfileChangedDot session={session} />}
         {spinning && <SessionActivityIcon state="working" neutral {...workingIconProps} />}
+        {!moveLabel && <TriggerMark session={session} machineId={machine.id} className="relative z-10" />}
         {moveLabel ? (
           <span data-testid="session-move-label" className="pane-row-trailing pointer-events-none max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
         ) : (
@@ -476,7 +549,6 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
             />
           </span>
         )}
-        {!profiles && session.isPinned && <PinnedMark />}
         <RowActions machine={machine} outage={row.outage} label={session.name} onMenu={openMenu} />
         {profiles && <MachineLabel machine={machine} outage={row.outage} />}
       </div>
@@ -510,11 +582,14 @@ function ProjectMachineMarks({ entries }: { entries: ReadonlyArray<{ machine: Ma
   );
 }
 
+/** The Pinned section is open unless closed: layouts saved before it existed name only the sections they opened. */
+const PINNED_CLOSED = 'section:pinned:closed';
+
 function SectionHeader({ label, expanded, onToggle }: { label: string; expanded: boolean; onToggle: () => void }) {
   return (
-    <div className={SIDEBAR_SECTION_ROW}>
+    <div className={cn(SIDEBAR_SECTION_ROW, 'h-9')}>
       <button type="button" data-sidebar-item onClick={onToggle} aria-expanded={expanded} className={SIDEBAR_SECTION_TOGGLE}>
-        <span className={SIDEBAR_SECTION_LABEL}>{label}</span>
+        <span className={cn(SIDEBAR_SECTION_LABEL, 'text-[11px]')}>{label}</span>
         <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
           {expanded ? <ChevronDown className="h-3.5 w-3.5 text-current" /> : <ChevronRight className="h-3.5 w-3.5 text-current" />}
         </span>
@@ -568,11 +643,14 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   const isActiveSession = (row: AllMachinesSession) => engaging
     ? row.machine.id === engaging.machineId && row.session.id === engaging.sessionId
     : row.machine.id === activeMachineId && activeView === 'pane-chat' && row.session.id === selectedSessionId;
+  const chosenGroupId = useChosenGroupId();
+  const chosenGroupName = useSessionGroupsStore(state => state.groups.find(group => group.id === chosenGroupId)?.name);
+  const inGroup = chosenGroupId ? tree.sessions.filter(row => row.session.groupId === chosenGroupId) : tree.sessions;
   // A machine away for 15 minutes folds its Sessions into one line, but for the one on screen and any with a question waiting.
   // Its Panes fold the same way under each project (D-22).
-  const { listed, away } = foldAwayRows(tree.sessions, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
+  const { listed, away } = foldAwayRows(inGroup, views, (row) => isActiveSession(row) || row.panes.some(isActivePane));
   const folded = new Set(away.map((group) => group.machine.id));
-  const renderSession = (row: AllMachinesSession, reorder?: RowReorder) => (
+  const renderSession = (row: AllMachinesSession, reorder?: RowReorder, select?: RowSelect) => (
     <SessionRow
       key={row.key}
       row={row}
@@ -582,16 +660,33 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
       onMenu={setMenu}
       renderPane={renderPane}
       reorder={reorder}
+      select={select}
     />
   );
 
   // Pinned rows and the rest are separate lists; a move saves the whole list as shown.
-  const sessionGroups = splitPinned(listed, (row) => Boolean(row.session.isPinned));
+  const pinnedRows = listed.filter((row) => row.session.isPinned);
+  const restRows = listed.filter((row) => !row.session.isPinned);
+  const sessionGroups = { pinned: pinnedRows.map((row) => row.key), rest: restRows.map((row) => row.key) };
+  const pinnedOpen = !isOpen(PINNED_CLOSED);
   const sessionList = (pinned: boolean): ReorderList => ({
     id: pinned ? 'sessions:pinned' : 'sessions',
     keys: pinned ? sessionGroups.pinned : sessionGroups.rest,
     save: (order) => arrangeSessions(savedOrderAfterMove(layout.sessions, pinned ? [...order, ...sessionGroups.rest] : [...sessionGroups.pinned, ...order])),
   });
+  const selection = useRowSelection<string>('sessions');
+  /** A Pinned or Sessions row: it reorders within its list, and Shift- or ⌘-click selects several to drag together. */
+  const renderListedSession = (row: AllMachinesSession, pinned: boolean) => {
+    const list = sessionList(pinned);
+    const keys = selection.dragged(list.id, list.keys, row.key);
+    const moved = (pinned ? pinnedRows : restRows).filter((one) => keys.includes(one.key));
+    return renderSession(row, reorderRow(list, row.key, row.session.name, { keys, label: `${keys.length} Sessions` }), {
+      selected: selection.isSelected(list.id, row.key),
+      click: (event) => selection.click(event, list.id, list.keys, row.key),
+      sessions: moved.map((one) => ({ machineId: one.machine.id, sessionId: one.session.id, name: one.session.name })),
+      dragEnded: selection.dragEnded,
+    });
+  };
   const paneList = (projectKey: string, panes: AllMachinesPane[], pinned: boolean): ReorderList => {
     const groups = splitPinned(panes, (row) => Boolean(row.pane.isFavorite));
     return {
@@ -617,9 +712,7 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
   return (
     <div className="flex flex-col pb-2" data-testid="all-machines-sidebar">
       <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
-      {/* Same order as the single-machine sidebar: Loops, Autopilot, Approvals, To-dos (D-117, D-198, D-409). */}
-      <LoopsNavRow active={activeView === 'loops'} />
-      <AutopilotNavRow />
+      {/* Same order as the single-machine sidebar: Approvals, To-dos (D-198, D-409). */}
       <ApprovalsNavRow />
       <TodosNavRow />
       <ProfilesNavRow />
@@ -640,10 +733,18 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
         </div>
       ) : (
         <>
-          {listed.length > 0 && (
+          {chosenGroupName && inGroup.length === 0 && <EmptyGroupNote name={chosenGroupName} />}
+          {/* Pinned Sessions have their own section above Sessions, so their rows need no pin (D-641). */}
+          {pinnedRows.length > 0 && (
+            <>
+              <SectionHeader label="Pinned" expanded={pinnedOpen} onToggle={() => toggleOpen(PINNED_CLOSED)} />
+              {pinnedOpen && pinnedRows.map((row) => renderListedSession(row, true))}
+            </>
+          )}
+          {restRows.length > 0 && (
             <>
               <SectionHeader label="Sessions" expanded={isOpen('section:sessions')} onToggle={() => toggleOpen('section:sessions')} />
-              {isOpen('section:sessions') && listed.map((row) => renderSession(row, reorderRow(sessionList(Boolean(row.session.isPinned)), row.key, row.session.name)))}
+              {isOpen('section:sessions') && restRows.map((row) => renderListedSession(row, false))}
             </>
           )}
 
@@ -660,12 +761,12 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
                   onClick={() => toggleOpen(`project:${project.key}`)}
                   aria-expanded={expanded}
                   aria-label={`${expanded ? 'Collapse' : 'Expand'} project ${project.name}`}
-                  className="mx-2 flex min-h-7 w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
+                  className="mx-2 my-[var(--pane-sidebar-row-gap,0px)] flex min-h-[var(--pane-sidebar-row-height,1.75rem)] w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
                 >
                   <span className="flex h-4 w-3 flex-shrink-0 items-center text-text-tertiary">
                     {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">{project.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-[length:var(--pane-sidebar-row-text,13px)] font-semibold text-text-primary">{project.name}</span>
                   <ProjectMachineMarks entries={project.entries} />
                 </button>
                 {expanded && panes.listed.map((row) => (

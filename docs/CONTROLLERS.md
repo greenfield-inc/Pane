@@ -59,7 +59,8 @@ so and offers the button.
 
 The words go into the box you are in: the chat tab's message box, the search
 field, an answer box, or a terminal agent's input line, typed as a paste with
-no Enter. Press Y to send.
+no Enter. Press Y to send. In a chat tab, Y pressed before the words are in
+waits for them, then sends everything as one message.
 
 While you talk, a chat tab shows the words dimmed in its message box and a
 terminal shows them on its bottom line; a search field or an answer box shows

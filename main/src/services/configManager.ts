@@ -1,3 +1,4 @@
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
 import type { AppConfig } from '../types/config';
@@ -22,7 +23,7 @@ import { PaneError } from '../../../shared/paneError';
 import { CustomThemeManager } from './customThemeManager';
 import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
-import { restampCardsOn, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import { restampCardsOn, restampExperimentalSwitches, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
 import {
   boundary,
   decodeBoundary,
@@ -132,12 +133,30 @@ function mergeChangedOverrides(
 /**
  * The keymap notice (D-236) for a config.json without `keymapNotice`. Only a
  * config the Pane app saved before the VS Code keymap gets it: every save by
- * the app since v0.0.1 carries `sessionCreationPreferences`. A file someone
- * else made before Pane's first launch, such as the runpane CLI's
- * `{ analytics: { installId } }`, is a fresh install with no old keys.
+ * the app since v0.0.1 carries `sessionCreationPreferences`. A file made
+ * before Pane's first launch, such as the one remote host setup writes, has no
+ * old keys to be told about.
  */
 function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 'seen' {
   return loaded.sessionCreationPreferences === undefined ? 'seen' : 'pending';
+}
+
+/**
+ * Profiles goes on once for every install, whatever its config.json said (D-718). The marker is
+ * saved in the same write, so turning Profiles off afterwards sticks.
+ */
+const PROFILES_TURNED_ON = { sessionProfilesEnabled: true, profilesTurnedOnOnce: true } satisfies Partial<AppConfig>;
+
+const cliOnlyConfigSchema = boundary.object({ analytics: boundary.object({ installId: boundary.string }) });
+
+/**
+ * The install id from a config.json holding only what the runpane CLI writes before Pane's first
+ * start, `{ analytics: { installId } }`. Pane saves every setting, so such a file is a fresh install.
+ */
+function cliOnlyInstallId(text: string): string | undefined {
+  const saved: unknown = JSON.parse(text);
+  const installId = decodeOptionalBoundary(saved, cliOnlyConfigSchema)?.analytics.installId;
+  return installId && isDeepStrictEqual(saved, { analytics: { installId } }) ? installId : undefined;
 }
 
 export class ConfigManager extends EventEmitter {
@@ -186,9 +205,11 @@ export class ConfigManager extends EventEmitter {
       defaultOrchestratorAgent: DEFAULT_PANE_CHAT_AGENT,
       // A fresh install opens agents as chat tabs (D-329).
       chatTabsEnabled: true,
-      autopilotEnabled: false,
       notesEnabled: false,
+      sessionGroupsEnabled: false,
+      remoteScreenEnabled: false,
       todosEnabled: false,
+      // Startup turns it on (PROFILES_TURNED_ON); off here, so a config.json Pane can't read leaves it off.
       sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
@@ -284,8 +305,11 @@ export class ConfigManager extends EventEmitter {
     await fs.mkdir(this.configDir, { recursive: true });
     for (let attempt = 0; ; attempt++) {
       const disk = await this.readConfigFile();
-      if (disk.kind === 'missing') {
-        // Config file doesn't exist — create with defaults
+      const installId = persistMigration && disk.kind === 'ok' ? cliOnlyInstallId(disk.text) : undefined;
+      if (disk.kind === 'missing' || installId) {
+        // A fresh install — create with defaults, keeping the CLI's install id
+        if (persistMigration) this.config = { ...this.config, ...PROFILES_TURNED_ON };
+        if (installId) this.config.analytics = { ...this.config.analytics!, installId };
         if (await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
         return unchanged;
       }
@@ -296,7 +320,7 @@ export class ConfigManager extends EventEmitter {
         return unchanged;
       }
       if (this.hasReadConfigFile && disk.text === this.lastConfigJson) return unchanged;
-      const loaded = this.tryLoadConfigText(disk.text);
+      const loaded = this.tryLoadConfigText(disk.text, persistMigration);
       if (!loaded) {
         this.configUnreadSinceLaunch = true;
         return unchanged;
@@ -308,9 +332,9 @@ export class ConfigManager extends EventEmitter {
   }
 
   /** loadConfigText, logging instead of throwing when the file cannot be decoded. */
-  private tryLoadConfigText(data: string) {
+  private tryLoadConfigText(data: string, startup = false) {
     try {
-      return this.loadConfigText(data);
+      return this.loadConfigText(data, startup);
     } catch (error) {
       this.logInvalidConfig(error instanceof Error ? error.message : 'could not be decoded');
       return null;
@@ -318,7 +342,7 @@ export class ConfigManager extends EventEmitter {
   }
 
   /** Normalizes config.json's text onto the in-memory config. Throws when a field cannot be decoded. */
-  private loadConfigText(data: string) {
+  private loadConfigText(data: string, startup: boolean) {
     const lastRead = this.hasReadConfigFile ? this.config : null;
     // SAFETY: initialize immediately normalizes boundary-sensitive fields before assigning the parsed config.
     const loadedConfig = JSON.parse(data) as AppConfig;
@@ -376,6 +400,7 @@ export class ConfigManager extends EventEmitter {
         ...this.config.agentContext!,
         ...loadedConfig.agentContext
       },
+      defaultSessionInstructionMode: SESSION_INSTRUCTION_MODES.find(mode => mode === loadedConfig.defaultSessionInstructionMode),
       defaultOrchestratorAgent: normalizePaneChatAgent(
         loadedConfig.defaultOrchestratorAgent ?? this.config.defaultOrchestratorAgent,
       ),
@@ -392,6 +417,11 @@ export class ConfigManager extends EventEmitter {
     };
 
     let shouldPersistMigration = normalizedAppearance.migrated;
+    // While Pane runs, a file that lost the marker (an old copy put back) doesn't turn Profiles on again.
+    if ((startup ? loadedConfig : this.config).profilesTurnedOnOnce !== true) {
+      Object.assign(this.config, PROFILES_TURNED_ON);
+      shouldPersistMigration = true;
+    }
     if (loadedConfig.agentContext?.registerMcp === undefined) {
       this.config.agentContext = { ...this.config.agentContext, registerMcp: true };
       shouldPersistMigration = true;
@@ -701,6 +731,9 @@ export class ConfigManager extends EventEmitter {
       agentContext,
       notify,
       machineHealth,
+      defaultSessionInstructionMode: 'defaultSessionInstructionMode' in updates
+        ? SESSION_INSTRUCTION_MODES.find(mode => mode === updates.defaultSessionInstructionMode)
+        : current.defaultSessionInstructionMode,
       defaultOrchestratorAgent: 'defaultOrchestratorAgent' in updates
         ? normalizePaneChatAgent(updates.defaultOrchestratorAgent)
         : current.defaultOrchestratorAgent,
@@ -734,6 +767,9 @@ export class ConfigManager extends EventEmitter {
     }
     if (!('machineHealthNotificationsChangedAt' in rawUpdates)) {
       next.machineHealthNotificationsChangedAt = restampHealthNotifications(current, next) ?? next.machineHealthNotificationsChangedAt;
+    }
+    if (!('experimentalSwitchesChangedAt' in rawUpdates)) {
+      next.experimentalSwitchesChangedAt = restampExperimentalSwitches(current, next) ?? next.experimentalSwitchesChangedAt;
     }
     this.validateAppearanceUpdate(updates);
     if (!this.applyKeyboardShortcutOverrides(next.keyboardShortcutOverrides, next)) {
@@ -818,9 +854,7 @@ export class ConfigManager extends EventEmitter {
     return path.join(this.configDir, 'sessions.db');
   }
 
-  getAnthropicApiKey(): string | undefined {
-    return this.config.anthropicApiKey;
-  }
+
 
   getSystemPromptAppend(): string | undefined {
     return this.config.systemPromptAppend;
@@ -875,6 +909,10 @@ export class ConfigManager extends EventEmitter {
     await this.updateConfigWith(current => ({ analytics: { ...current.analytics!, distinctId } }));
   }
 
+  /**
+   * A lookup that found nothing keeps the stored GitHub name and email hash: `gh`
+   * fails while offline, and losing them would move the leaderboard entry to another name.
+   */
   async setAnalyticsIdentity(identity: AnalyticsIdentity): Promise<void> {
     await this.updateConfigWith(current => ({
       analytics: {
@@ -882,10 +920,10 @@ export class ConfigManager extends EventEmitter {
         distinctId: identity.distinctId,
         identitySource: identity.identitySource,
         installId: identity.installId ?? current.analytics?.installId,
-        githubUsername: identity.githubUsername,
+        githubUsername: identity.githubUsername || current.analytics?.githubUsername,
         githubEmail: identity.githubEmail,
         gitEmail: identity.gitEmail,
-        gitEmailHash: identity.gitEmailHash,
+        gitEmailHash: identity.gitEmailHash || current.analytics?.gitEmailHash,
         gitUserName: identity.gitUserName,
       },
     }));

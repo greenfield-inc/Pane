@@ -24,17 +24,16 @@ function paneNames(panes: ReadonlyArray<{ name: string }>): string {
 }
 
 /**
- * Confirms archiving a Session: says what it does to the loops that send to it, and asks whether its
- * Panes go too, naming the ones with work in progress.
+ * Confirms archiving a Session: whether its Panes go too, naming the ones with work in progress.
  */
 export function SessionArchiveConfirmDialog() {
   const confirm = useSessionArchiveConfirmStore(state => state.confirm);
   const focusRef = useRef<HTMLButtonElement>(null);
   if (!confirm) return null;
+  const title = `Archive ${confirm.sessionName}?`;
 
   const unsafe = confirm.panes.flatMap(pane => pane.blocked ? [{ ...pane, blocked: pane.blocked }] : []);
   const total = confirm.panes.length;
-  const title = `Archive ${confirm.sessionName}?`;
 
   const archiveAll = total === 1 ? 'Archive both' : 'Archive all';
 
@@ -45,8 +44,8 @@ export function SessionArchiveConfirmDialog() {
         onClose={() => confirm.choose(null)}
         onConfirm={() => confirm.choose('session')}
         title={title}
-        message={`${confirm.loopNote ? `${confirm.loopNote} ` : ''}It has no Panes. You can undo right after.`}
-        confirmText={confirm.loopNote ? 'Archive and pause' : 'Archive'}
+        message="It has no Panes. You can undo right after."
+        confirmText="Archive"
         variant="warning"
         icon={<Archive className="h-6 w-6 flex-shrink-0 text-status-warning" />}
       />
@@ -62,7 +61,6 @@ export function SessionArchiveConfirmDialog() {
             <h3 className="min-w-0 break-words text-lg font-medium text-text-primary">{title}</h3>
           </div>
           <p className="mb-6 select-text break-words leading-relaxed text-text-secondary">
-            {confirm.loopNote && `${confirm.loopNote} `}
             This Session has {total} {total === 1 ? 'Pane' : 'Panes'} inside it: {paneNames(confirm.panes)}.{' '}
             {total === 1 ? 'Archive the Pane too, or keep it under its project?' : 'Archive the Panes too, or keep them under their projects?'} You can undo right after.
           </p>
@@ -81,7 +79,6 @@ export function SessionArchiveConfirmDialog() {
     <Modal isOpen onClose={() => confirm.choose(null)} size="md" ariaLabel={title} initialFocusRef={focusRef}>
       <div className="p-6 pt-2">
         <h3 className="mb-3 text-lg font-medium text-text-primary">{title}</h3>
-        {confirm.loopNote && <p className="mb-3 text-text-secondary">{confirm.loopNote}</p>}
         <p className="mb-3 text-text-secondary">
           This Session has {total} {total === 1 ? 'Pane' : 'Panes'} inside it. Archive {total === 1 ? 'it' : 'them'} too, or only the Session?{' '}
           {unsafe.length === 1 ? 'This one has' : `These ${unsafe.length} have`} work in progress:

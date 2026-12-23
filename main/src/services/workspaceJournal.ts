@@ -133,20 +133,12 @@ const sessionMembershipEventSchema = boundary.object({
   sessionName: boundary.optional(boundary.string),
   paneIds: boundary.optional(boundary.array(boundary.string)),
 });
-/**
- * Kinds only a consumer that lists them in `kinds` receives; a Session scope alone does not.
- * Autopilot's kinds are here, so orchestrators' and older clients' watches never see them.
- */
+/** Kinds only a consumer that lists them in `kinds` receives; a Session scope alone does not. */
 const EXPLICIT_ONLY_KINDS: readonly RunpaneWorkspaceEntryKind[] = [
   'agent.report.missing',
-  'item.created',
-  'item.answered',
-  'session.created',
-  'session.archived',
-  'orchestrator.turn_ended',
 ];
 /** Kinds an older build wrote and this one no longer emits; a saved journal skips them instead of failing to load. */
-const RETIRED_KINDS: readonly string[] = ['panel.resumed'];
+const RETIRED_KINDS: readonly string[] = ['panel.resumed', 'item.created', 'item.answered', 'session.created', 'session.archived', 'orchestrator.turn_ended'];
 const savedEntryKindSchema = boundary.object({ kind: boundary.string });
 
 function isRetiredEntry(entry: JsonValue): boolean {

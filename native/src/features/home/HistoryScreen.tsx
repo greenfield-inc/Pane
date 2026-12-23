@@ -12,8 +12,10 @@ import { openWaitingRow, waitingRowText } from '@/features/allMachines/AllMachin
 import { notArchivedLine } from '@/features/approvals/archiveHold';
 import { ArchiveUndoBar, useArchiveHold } from '@/features/approvals/ArchiveUndo';
 import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { useSidebarInset } from '@/features/layout/BesideColumn';
 import { MachineMark } from '@/features/machines/MachineMark';
 import { Notice } from '@/features/panes/PaneKit';
+import { RowTouch } from '@/features/panes/RowTouch';
 import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from '@/features/panes/SwipeRow';
 import { scaleBox, useTheme } from '@/theme';
 import { GroupedRow, Icon, SkeletonSwap, Text } from '@/ui';
@@ -58,10 +60,11 @@ export function HistoryScreen() {
     ? todayBuckets(answered, row => row.item.resolvedAt ?? row.item.createdAt, now)
     : staleQuestions.length > 0 ? [{ label: '', rows: staleQuestions }] : [];
   const [initialScroll] = useState(() => takeScroll(scrollKey(tab)));
+  const sidebar = useSidebarInset();
   const machineOf = (key: string) => (all ? chipMachines.find(machine => machine.key === key) : undefined);
 
   return (
-    <View style={styles.fill}>
+    <View style={[styles.fill, sidebar]}>
     <LegendList
       testID="history-list"
       // Back at its row when a fold's restart reopened this screen; the top otherwise.
@@ -105,7 +108,7 @@ export function HistoryScreen() {
           <EmptyCard
             testID="history-empty"
             title={tab === 'done' ? 'Nothing done today yet' : 'Nothing stale'}
-            detail={tab === 'done' ? 'Approvals you or Autopilot answer today show here.' : 'Approvals that wait three days unanswered show here.'}
+            detail={tab === 'done' ? 'Approvals you answer today show here.' : 'Approvals that wait three days unanswered show here.'}
           />
         </SkeletonSwap>
       )}
@@ -193,7 +196,7 @@ function HistoryRow({ id, title, detail, time, spoken, done, dimmed, machine, on
       </View>
     </Pressable>
   );
-  return onArchive ? <SwipeRow testIDPrefix="history" id={id} onArchive={onArchive}>{row}</SwipeRow> : row;
+  return onArchive ? <SwipeRow testIDPrefix="history" id={id} onArchive={onArchive}>{row}</SwipeRow> : <RowTouch>{row}</RowTouch>;
 }
 
 const styles = StyleSheet.create({

@@ -57,6 +57,7 @@ const view: BoundarySchema<ChatTabView> = boundary.object({
   queue: boundary.array(queued),
   transcript: boundary.optional(transcript),
   messageCount: boundary.number,
+  promptSuggestion: boundary.optional(boundary.string),
   context: boundary.optional(boundary.object({ used: boundary.number, size: boundary.number })),
   tasks: boundary.optional(boundary.array(boundary.object({ id: boundary.string, kind: boundary.string, title: boundary.optional(boundary.string), startedAt: boundary.string, canStop: boundary.optional(boundary.literal(false)) }))),
   clearedAt: boundary.optional(boundary.string),

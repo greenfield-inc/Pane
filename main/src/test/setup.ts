@@ -7,6 +7,7 @@ import { afterAll, vi } from 'vitest';
 import type { ToolPanel } from '../../../shared/types/panels';
 import { guardFileState } from '../../../shared/testing/fileStateGuard';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { DEFAULT_WAIT_TIMEOUT_MS } from './waitTimeout';
 
 // Isolation is off (vitest.config.ts), so one worker runs many test files and
 // this file runs at the start of each. Do the module reset isolation would have
@@ -30,6 +31,14 @@ workerState?.moduleCache.forEach((mod, id) => {
   workerState.moduleCache.invalidateModule(mod);
 });
 
+// Vitest has no setting for vi.waitFor's default limit, so it is set here. `vi` outlives each file
+// and this one runs again for the next: only Vitest's own function is named waitFor, so it is wrapped once.
+const { waitFor } = vi;
+if (waitFor.name === 'waitFor') {
+  vi.waitFor = (callback, options) =>
+    waitFor(callback, options instanceof Object ? { timeout: DEFAULT_WAIT_TIMEOUT_MS, ...options } : options ?? DEFAULT_WAIT_TIMEOUT_MS);
+}
+
 // Every module that imports services/database opens `${PANE_DIR}/sessions.db`
 // and runs the startup migrations at import time. Point that at a scratch
 // directory so a test run can never touch the developer's live ~/.pane.
@@ -46,6 +55,8 @@ export const app = {
   getName: vi.fn(() => 'Pane'),
   getVersion: vi.fn(() => '0.1.0'),
   on: vi.fn(),
+  /** Tests have no running app, so what waits for it never runs. */
+  whenReady: () => new Promise<void>(() => undefined),
   focus: vi.fn(),
   setBadgeCount: vi.fn(),
 };
@@ -58,6 +69,7 @@ export const globalShortcut = {
 export const Notification = { isSupported: vi.fn(() => false) };
 
 export class Tray {
+  on = vi.fn();
   setImage = vi.fn();
   setToolTip = vi.fn();
   setContextMenu = vi.fn();
@@ -135,6 +147,7 @@ export const panelManager = {
   commitPaused: vi.fn(),
   updateCommand: vi.fn(),
   commitProgramResume: vi.fn(async () => {}),
+  onPanelDeleted: vi.fn((_listener: (panelId: string) => void) => () => {}),
 };
 
 // Set up global test environment

@@ -6,6 +6,7 @@ import type { CleanupEntry, CleanupRun, CleanupSource, MachineHealthSettings, Re
 import { archiveErrorCode, archiveFs } from '../archiveCleanupFilesystem';
 import { preserveAgentLogs } from '../archiveRetention';
 import { deleteTrashEntry, renameWhileBusy, sweepTrashRoot } from '../worktreeTrash';
+import { withTimeoutFallback } from '../../utils/withTimeout';
 import { isWslPath } from './reclaimRules';
 
 export interface CleanupRequest {
@@ -204,9 +205,7 @@ export class CleanupEngine {
     if (trashed.length === 0) return this.record(run);
     run.deleting = true;
     const deleted = this.deleteTrashed(run, trashed, [...volumes.values()]);
-    let grace: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([deleted, new Promise(resolve => { grace = setTimeout(resolve, this.deps.deleteGraceMs ?? DELETE_GRACE_MS); })]);
-    clearTimeout(grace);
+    await withTimeoutFallback(deleted, this.deps.deleteGraceMs ?? DELETE_GRACE_MS, undefined);
     // Empty trash folders go in turn with cleanups, so none is removed while a run moves something into it.
     const removeEmptyTrash = () => Promise.all([...new Set(trashed.map(trashPath => path.dirname(trashPath)))]
       .map(folder => archiveFs.rmdir(folder).catch(() => undefined)));

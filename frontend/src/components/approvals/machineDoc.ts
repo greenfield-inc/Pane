@@ -2,7 +2,7 @@ import type { NotifyItem } from '../../../../shared/types/notify';
 import { LOCAL_MACHINE_ID } from '../../../../shared/types/machineConnections';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { mediaFileWords } from '../../../../shared/utils/mediaFile';
-import { isPdfSentAsText, outdatedPdfLine } from '../autopilot/documentFiles';
+import { isPdfSentAsText, outdatedPdfLine } from '../documents/documentFiles';
 import { notifyApi, notifyReadsFilesHere, type NotifyMachineRead } from '../../stores/notifyStore';
 import { hostItemId } from './summaryPage';
 
@@ -30,7 +30,7 @@ const READ_TIMEOUT_MS = 10_000;
 
 /**
  * The read every machine already serves the phone: a file its waiting items link, as an
- * `AutopilotDocument`. Asked with `inline`, an html page comes as its text, since its file URL
+ * `LinkedDocument`. Asked with `inline`, an html page comes as its text, since its file URL
  * means nothing here.
  */
 const READ_DOC_CHANNEL = 'autopilot:read-doc';

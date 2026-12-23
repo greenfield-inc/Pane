@@ -33,7 +33,8 @@ remote PWA / mobile ──HTTP + SSE──▶ daemon ◀──socket── runpa
   renderer is sandboxed (`scripts/verify-sandboxed-preload.js` checks it). It
   sends each invoke either to the main process or to the daemon, decided by
   `isDaemonOwnedChannel` in `shared/types/daemon.ts`. Keep ownership lists in
-  that module, and run `pnpm build:main` to check the bundle still loads.
+  that module (a command only other devices send to the daemon goes in
+  `main/src/daemon/daemonChannels.ts`), and run `pnpm build:main` to check the bundle still loads.
 - **Renderer** (`frontend/src`) is React with Zustand stores
   (`frontend/src/stores`). `frontend/index.html` is the desktop app;
   `frontend/remote.html` is the Remote PWA. The
@@ -76,6 +77,23 @@ stores capped scrollback in the `panel_buffers` table. The renderer draws with
 xterm.js in `frontend/src/components/panels/TerminalPanel.tsx`. The comment
 above that component describes the activation lifecycle; read it before you
 change how panels show, hide or refresh.
+
+A terminal has one size, and several screens can show it: windows, the web app
+and phones. The screen the person last used sets it (`terminalSizeOwners.ts`,
+held in memory by the main process, so it works with no window open). Opening a
+terminal, returning to it, clicking or typing in it claims the size. Any other
+resize is only noted, and applies if that screen owns the size later. When the
+owner closes the terminal, disconnects, or misses two 20-second announcements
+(45 s of silence, found by a check every 5 s, so at most 50 s), the size goes
+to the most recently used screen still showing it, else back to this computer's
+own last size. A remote screen that leaves is forgotten, so coming back takes
+the size only once the person uses the terminal there again. Every change goes
+out as `terminal:size`, and the other screens redraw at that size. A client too
+old to send a viewer id with `terminal:resize` is known by its connection, and
+each of its resizes claims; it announces once a minute, so it holds the size
+for up to 155 s after it goes silent (150 s, plus the check). Read-only clients
+never change the size, and no screen can ask for more than 1,000 columns or 500
+rows.
 
 ## Terminal keys
 
@@ -152,6 +170,75 @@ displayed entries. No table data queries are executed.
 `file:read` samples at most 8 KiB before decoding UTF-8. Binary files show a
 read-only notice, and `file:write` refuses to overwrite binary content as text.
 Preview components never enter the editable auto-save path, even on errors.
+
+## Saving text files
+
+Agents and scripts write the files that are open in Pane, so `file:write` never
+overwrites without looking. The open editor
+(`frontend/src/services/openTextFile.ts`, used by the editor tab and the phone's
+text box) sends the text its edit started from. On the computer with the file,
+`main/src/services/textFiles/` compares that with the file, merges the two when
+they differ (`shared/utils/mergeText.ts`), and answers with the resulting text,
+which the editor takes in around whatever was typed meanwhile.
+
+- On macOS the new text is written beside the file (`.pane-save-*`) and renamed
+  over it, so the file is always whole, old or new. `/bin/cp -p` makes the new
+  file, which keeps the group, access list and attributes; Node's own copy drops
+  them.
+- Everywhere else the text is written into the file itself, because nothing copies
+  those for certain on every Linux or on Windows. So is, on macOS, a file with
+  several names, another owner, or a folder Pane can't write to or that gives new
+  files an access list. If Pane dies in the middle of such a write, the file holds
+  the start of the new text over the old one. The whole new text is in
+  `file_versions`, and the editor offers it when the file opens again, also when the
+  file was cut inside a character and no longer reads as text. Pane never writes over
+  a file that isn't text (New File and putting a file back included), so such text
+  is there to copy.
+- A file that isn't there is always created whole, by the same rename.
+- Links are followed, and where one leads is checked again at every read and
+  write: never outside the worktree. Permissions, line endings and the byte mark
+  stay.
+- If Pane dies between writing the new file and the rename, a `.pane-save-*` file
+  stays behind. Pane never deletes a file for its name alone, so it is yours to delete.
+- On macOS the replaced file is read again after the rename, and 250 ms later, for a
+  program that had it open and wrote late. A program that keeps the old file open
+  longer writes where nobody looks.
+- Where both changed the same words, the file gets the person's and the other
+  version is kept. The same goes for typed text that another program saves an
+  older copy over. A version is recorded before the file is replaced; when it can't
+  be, the save is refused and the file left alone. Kept text is in the `file_versions` table (by Pane and path,
+  up to 200 versions per file) and the editor offers it above the text.
+- The text of a save is stored in that table before the file is touched, and held
+  until it is in the file, so a failed save, or Pane quitting during one, loses
+  nothing. When it can't be stored, the save fails and the file is left alone. Two
+  writes are not stored first: an older Pane's save when nobody knows the text it
+  started from (this Pane restarted, or 50 other files were opened since), and
+  another program's late write that Pane merges in. A save that can't reach its
+  computer is held in the window's own storage, under that computer. Each open
+  editor holds its own text.
+- Opening or refreshing a file never writes it. An editor that opens a file shows the
+  newest text left for it that the file doesn't match exactly, under a "Not saved"
+  notice, and the file stays as it is
+  until the person saves, discards or types on. That save merges like any other. A
+  broken-off save can't be told from another program's change, so when the result
+  isn't exactly the text that was left, that text stays on offer ("Put mine back").
+  The earlier copy is cleared once the save is in the file. If the editor
+  discards that text instead, the copy of an editor this computer still remembers
+  (the last 20 of a file, for the last 50 files, until Pane restarts) stays, and can be offered again.
+  Text discarded while that computer can't be reached leaves a note in the browser,
+  so it is cleared there when the file next opens instead of coming back.
+- Like the plain write it replaced, a save does not wait for the disk to flush, so
+  a power cut can lose the last one.
+
+`session:files-changed` names the files that changed (`paths` is null when that
+isn't known), and open editors read theirs again. It comes from the watcher of the
+Pane this computer shows, and from the saver, which looks every 2 seconds at the
+last 50 files an editor opened, for phones and linked computers. What Pane wrote
+is remembered only while it runs, so an older copy saved while Pane is closed
+isn't noticed. A
+computer whose Pane predates this answers `file:read` without `savesSafely`; the
+editor then reads the file just before it writes, and refuses when it changed. An
+older Pane saving here names no base, so the last text any older Pane read is used.
 
 ## Data
 
@@ -294,15 +381,15 @@ Notes tab.
 | Panels | `panelManager.ts`, `shared/types/panels.ts` | [TOOL_PANEL_SYSTEM.md](TOOL_PANEL_SYSTEM.md) |
 | Chat tabs (ACP agents without a terminal) | `main/src/services/chatTabs/`, `main/src/ipc/chatTabs.ts`, `frontend/src/components/chatTab/` | [CHAT_TABS.md](CHAT_TABS.md) |
 | Machine health (disk, memory, cleanup, Resources) | `main/src/services/machineHealth/`, `main/src/ipc/resourceMonitor.ts`, `frontend/src/components/machineHealth/` | [MACHINE_HEALTH.md](MACHINE_HEALTH.md) |
-| Autopilot (experimental agent above every Session) | `main/src/services/autopilot/`, `main/src/ipc/autopilot.ts`, `frontend/src/components/autopilot/` | [AUTOPILOT.md](AUTOPILOT.md) |
+| Quitting, and running without the window | `main/src/services/quit/`, the quit handling in `main/src/index.ts` | [KEEP_RUNNING.md](KEEP_RUNNING.md) |
 | Game controllers | `shared/controller/` (profiles, interpreter, bindings, geometry), `frontend/src/controller/` (Gamepad API adapter, focus ring, overlays, dictation), `native/modules/pane-controller` and `native/src/features/controller/` (phone input, dispatcher, focus ring) | [CONTROLLERS.md](CONTROLLERS.md) |
 | Renderer updates | IPC events in `main/src/events.ts` | [STATE_MANAGEMENT.md](STATE_MANAGEMENT.md) |
 | Timestamps | `shared/utils/timestampUtils.ts` | [TIMESTAMP_HANDLING.md](TIMESTAMP_HANDLING.md) |
 | Pane Chat and orchestration sessions | `paneChatManager.ts`, `skillCacheManager.ts`, `paneChatBundle/` | [SESSIONS.md](SESSIONS.md) |
-| To-dos (the work list, its supervisor and load gate) | `main/src/services/todos/` (store, status, supervisor rules, load gate, the lines Pane types), `main/src/database/todosSchema.ts`, `main/src/ipc/todos.ts` (app channels and `runpane todos`), `shared/types/todos.ts`, `frontend/src/components/todos/` | [TODOS.md](TODOS.md) |
+| To-dos (removed: nothing starts or shows it; the code goes next) | `main/src/services/todos/` (store, status, supervisor rules, load gate, the lines Pane types), `main/src/database/todosSchema.ts`, `main/src/ipc/todos.ts` (app channels and `runpane todos`), `shared/types/todos.ts`, `frontend/src/components/todos/` | [TODOS.md](TODOS.md) |
 | Agent-to-agent messages (M-n ids, `runpane reply`, `--await-reply` as a read-only watch) | `main/src/services/agentMessages/` (store, service, host, the lines Pane adds), `main/src/database/agentMessagesSchema.ts`, `main/src/ipc/agentMessages.ts`, the hook in `runpane:panels:submit` (`main/src/ipc/runpane.ts`), `shared/types/agentMessages.ts` | [AGENT_MESSAGES.md](AGENT_MESSAGES.md) |
-| Loops (scheduled tasks) | `main/src/services/loops/`, `main/src/ipc/loops.ts`, `shared/types/loop.ts` | [LOOPS.md](LOOPS.md) |
-| Approvals / Pane Notify (agent questions) | One saved list per machine, the `approvals` table in `sessions.db` (each item filed under its Session, Session-inbox items included), floating strip and round windows, tray icon in `main/src/services/notify/`; the in-Pane Approvals screen in `frontend/src/components/approvals/`; `main/src/ipc/notify.ts`, `shared/types/notify.ts`; the floating windows load `frontend/notify.html`. Desktops (one slot per saved machine, fed by `main/src/services/machineConnections.ts`) and phones read each host's queue over `notify:remote-snapshot`, `notify:remote-command` and the `notify:shared-changed` event; phone alerts go through `main/src/daemon/mobilePushSender.ts` | [PANE_NOTIFY.md](PANE_NOTIFY.md) |
+| Loops' one-time move to Session triggers | `main/src/services/loops/loopMove.ts` | [LOOPS.md](LOOPS.md) |
+| Approvals / Pane Notify (agent questions) | One saved list per machine, the `approvals` table in `sessions.db` (each item filed under its Session, Session-inbox items included), the round window over other apps, tray icon in `main/src/services/notify/`; the in-Pane Approvals screen in `frontend/src/components/approvals/`; `main/src/ipc/notify.ts`, `shared/types/notify.ts`; the round loads `frontend/notify.html`. Desktops (one slot per saved machine, fed by `main/src/services/machineConnections.ts`) and phones read each host's queue over `notify:remote-snapshot`, `notify:remote-command` and the `notify:shared-changed` event; phone alerts go through `main/src/daemon/mobilePushSender.ts` | [PANE_NOTIFY.md](PANE_NOTIFY.md) |
 | Machine connections | `main/src/services/machineConnections.ts` holds the desktop's one connection to each saved machine; key and Pane secret sharing and the shared Approvals switch (`sharedCredentialSync.ts`) and the renderer use it; the sidebar's All machines view (`frontend/src/stores/allMachinesStore.ts`, `frontend/src/components/machines/AllMachinesSidebar.tsx`) reads every machine through it and re-reads one machine when its events arrive; its arrangement (row order and open rows) is a preference on the viewing computer (`sidebar_all_machines_layout`), never written to a machine it shows. Each host adds a `repository` identity (origin remote, normalised; `main/src/services/repositoryIdentity.ts`, read from git once per project path) to the projects in `sessions:get-all-with-projects`, and the view merges projects by it. A host's Pane order is the `sessions.display_order` column read highest first (`shared/utils/paneOrder.ts`), so Panes created before any arranging list newest first; `sessions:get-all-with-projects` serves Panes in that order. `main/src/ipc/machineConnections.ts` and `shared/types/machineConnections.ts` give the renderer `machines:list`, `machines:read` (list reads), `machines:run` (a short command list) and `machines:retry`, and push `machines:event` (events tagged with their machine, never terminal output) to windows that subscribe. This computer is the machine `local` | |
 | Host snapshots | `main/src/services/sessionSnapshots.ts` keeps a revision for each unarchived chat Session. It is one of the event sinks, so it hears changes to the Session's record, tabs, layout and chat, and it sends `session-snapshot:changed` at most once a second per Session. It answers `orchestration-sessions:snapshots` for the owner's other machines with the summary record and tabs cut to the Read only projection (`readableCopy` in `daemon/accessLevel.ts`), the layout and the newest 30 messages, built when read (`sessionSnapshotSources.ts`) without creating a tab or starting an agent (docs/SESSIONS.md). | |
 | Desktop mirror | `main/src/services/machineMirror.ts` keeps this computer's copy of each of the owner's other machines' snapshots, fed through `MachineConnections` (a read on connect and resync, and after notices batched for 250 ms). Each machine's copy is saved in `<PANE_DIR>/machine-mirror/<machine id>/`: an `index.json` and one file per Session (0600), capped at 25 MB. Main holds the indexes and the 30 Sessions read most recently; the rest load from their files. Only machines marked the person's own are copied: a Tailscale owner that is this computer's login, or **This is my computer** in Settings. The renderer reads it through `main/src/ipc/machineMirror.ts` (`machine-mirror:list`, `machine-mirror:session`, and `machine-mirror:changed` pushed to subscribed windows); `frontend/src/stores/machineMirrorStore.ts` and `frontend/src/stores/remoteSessionView.ts` show another machine's Session under the sidebar cursor, read-only, keyed by machine and Session, and `machine-chat:follow` passes on only the shown chat's events from `MachineConnections` (`followChat`), never on `machines:event` | [SESSIONS.md](SESSIONS.md) |

@@ -20,7 +20,7 @@ export interface ChatQueueProps {
   disabled: boolean;
   /** The tab's skills, marked in the edit box as in a sent message. */
   skills?: ReadonlySet<string>;
-  /** Shown instead of the text, such as Autopilot's own lines; such a line is not editable. */
+  /** Shown instead of the text, such as Pane's own lines; such a line is not editable. */
   label?: (text: string) => ReactNode | undefined;
   onRemove: (operationId: string) => void;
   onSendNow: (operationId: string) => void;

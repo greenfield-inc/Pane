@@ -34,6 +34,7 @@ export function Sheet({ title, children, footer, testID }: SheetProps) {
       testID={testID}
       contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 20) }]}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets
     >
       {title ? <Text variant="title">{title}</Text> : null}

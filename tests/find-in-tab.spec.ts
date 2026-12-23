@@ -275,6 +275,85 @@ test('Approvals screen: Cmd+F searches the list and the open approval, and follo
   await expect(page.getByTestId('approvals-queue')).toBeVisible();
 });
 
+test('Approvals screen: Cmd+F works right after opening it, with focus still on the sidebar or nowhere', async ({ page }) => {
+  await openApprovals(page);
+  // The click on Approvals left focus on its sidebar button; no Session tab is on screen.
+  await expect(page.getByTestId('approvals-nav')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeFocused();
+  await input.fill('keyboard');
+  await expect(findBar(page)).toContainText('1 of 3');
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+
+  // The window brought up from a notification: focus on nothing at all.
+  await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(input).toBeFocused();
+  await expect(findBar(page)).toContainText('1 of 3');
+});
+
+test('another computer\'s linked page: Cmd+F finds text inside it, also with focus inside it', async ({ page }) => {
+  const remote: NotifyItem = { ...approvals[0], id: 'mini:q-remote', machineId: 'mini', machine: 'Machine B', title: 'Q-13: Approve the plan draft?', links: [{ label: 'Plan draft', path: '/work/plan.html' }] };
+  const plan = { kind: 'html', path: '/work/plan.html', html: '<!doctype html><body><h1>Plan draft</h1><p>The lighthouse is red.</p><p>The other lighthouse is white.</p></body>' };
+  const terminal = panel('find-terminal', 'terminal', 'Terminal', 0, true, { isInitialized: true }, true);
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [terminal], activeProjectId: project.id,
+    notifySnapshot: notifySnapshot([remote]),
+    machineConnections: {
+      machines: [
+        { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+        { id: 'mini', label: 'Machine B', kind: 'remote', status: 'online', offlineSince: null },
+      ],
+      reads: { mini: { 'autopilot:read-doc': plan } },
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPane(page);
+  await page.getByTestId('approvals-nav').click();
+  await page.getByTestId('approval-tab').filter({ hasText: 'Plan draft' }).click();
+  const frame = page.frameLocator('[data-testid="approvals-machine-page"]');
+  await frame.getByText('The lighthouse is red.').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeFocused();
+  await input.fill('lighthouse');
+  await expect(findBar(page)).toContainText('1 of 2');
+  await page.keyboard.press('ControlOrMeta+g');
+  await expect(findBar(page)).toContainText('2 of 2');
+  // Still no scripts in another computer's page.
+  const sandbox = await page.getByTestId('approvals-machine-page').getAttribute('sandbox');
+  expect(sandbox?.split(/\s+/)).not.toContain('allow-scripts');
+  // Esc with focus back in the page closes the bar, not Approvals.
+  await frame.getByText('The lighthouse is red.').click();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(page.getByTestId('approvals-queue')).toBeVisible();
+});
+
+test('Explainer expanded to fill the window: Cmd+F shows its bar over the page, and Esc in the page closes it', async ({ page }) => {
+  await openApprovals(page);
+  await page.getByRole('tab', { name: /Explainer/ }).click();
+  const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
+  await expect(frame.getByRole('heading', { name: 'What is decided' })).toBeVisible();
+  await page.getByTestId('expand-tab').first().click();
+  await expect(page.locator('[data-testid="expandable-region"][data-expanded="true"]')).toBeVisible();
+  await frame.getByText('The sheet opens with one key.').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
+  await input.fill('key');
+  await expect(findBar(page)).toContainText('1 of 2');
+  if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/find-expanded-explainer.png` });
+  // Esc in the page closes the bar first; the page stays expanded.
+  await frame.getByText('The sheet opens with one key.').click();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(page.locator('[data-testid="expandable-region"][data-expanded="true"]')).toBeVisible();
+});
+
 test('Approvals screen: Cmd+F from the reply box searches the approval and keeps the draft', async ({ page }) => {
   await openApprovals(page);
   const reply = page.getByTestId('approval-reply-box');

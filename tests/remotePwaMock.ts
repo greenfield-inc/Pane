@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import type { OrchestrationSessionRecord } from '../shared/types/orchestrationSession';
 import { PANE_CHAT_AGENT_LABELS } from '../shared/types/paneChat';
 import { boundary, decodeBoundary, type JsonValue } from '../shared/validation/boundaryDecoder';
+import type { StoppedSignIn } from '../shared/types/browser';
 import type { ListeningPortsSnapshot } from '../shared/types/listeningPorts';
 
 // Test harness for the Remote Pane PWA — the browser-served surface at
@@ -29,12 +30,14 @@ export interface RemotePwaMockOptions {
   ports?: ListeningPortsSnapshot;
   /** Worktree files by relative path, served through `file:*`; adds the Explorer tab last. Binary files are `null`. */
   files?: Record<string, string | null>;
+  /** Answers the text file commands instead of `files`, as a host with a real folder does. */
+  fileCommands?: (channel: string, args: JsonValue[]) => Promise<JsonValue>;
   /** Agent statuses the host already reports when the PWA connects. */
   agentStatuses?: RemotePwaMockHost['agentStatuses'];
   /** Each Session's activity the host reports; null for a host too old to have it. */
   sessionActivity?: RemotePwaMockHost['sessionActivity'];
   /** The host streams its browser tabs (S2); without it the host is older and the PWA loads its own copy. */
-  browserStream?: { driver?: { by: 'agent'; agent: string } | { by: 'person' }; signIn?: { site: string; url: string } };
+  browserStream?: { driver?: { by: 'agent'; agent: string } | { by: 'person' }; signIn?: StoppedSignIn };
 }
 
 /**
@@ -47,6 +50,7 @@ export interface RemotePwaMockHost {
   sessions: OrchestrationSessionRecord[];
   /** The selected pane's worktree; `file:write` changes it. */
   files: Record<string, string | null>;
+  fileCommands?: RemotePwaMockOptions['fileCommands'];
   /** The host's last-used tab per Pane, as `panels:set-active` and host activations leave it. */
   activePanelIds: Record<string, string>;
   /** Extra panels in each Session's workspace Pane (keyed by Session id), after its agent chats. */
@@ -190,6 +194,7 @@ function buildFixtures(options: RemotePwaMockOptions) {
     archivedPanes: [],
     sessions: (options.orchestrationSessionNames ?? []).map(buildOrchestrationSession),
     files: { ...options.files },
+    fileCommands: options.fileCommands,
     activePanelIds: Object.fromEntries(sessions.map(pane => [pane.id, panelsByPane[pane.id][options.activePanelIndex ?? 0].id])),
     sessionTools: {},
     held: {},
@@ -454,7 +459,7 @@ export async function emitRemoteHostEvent(page: Page, channel: string, ...args: 
 }
 
 /** Sets the sign-in the host's tab stopped (browser:view signIn), or clears it as the page's next load does. */
-export function setRemoteBrowserSignIn(page: Page, signIn: { site: string; url: string } | undefined): void {
+export function setRemoteBrowserSignIn(page: Page, signIn: StoppedSignIn | undefined): void {
   const stream = pageHosts.get(page)?.browserStream;
   if (!stream) throw new Error('The mock host does not stream its browser tab.');
   stream.signIn = signIn;
@@ -616,7 +621,11 @@ async function installRemoteHostRoute(
         result = { success: true, files: listMockFolder(host.files, folder) };
         break;
       }
+      case 'file:close-kept':
+        result = host.fileCommands ? await host.fileCommands(body.channel, args) : { success: true };
+        break;
       case 'file:read': {
+        if (host.fileCommands) { result = await host.fileCommands(body.channel, args); break; }
         // SAFETY: the PWA sends a FileReadRequest first.
         const content = host.files[(args[0] as { filePath: string }).filePath];
         result = content === undefined ? { success: false, error: 'ENOENT' }
@@ -625,6 +634,7 @@ async function installRemoteHostRoute(
         break;
       }
       case 'file:write': {
+        if (host.fileCommands) { result = await host.fileCommands(body.channel, args); break; }
         // SAFETY: the PWA sends a FileWriteRequest first.
         const request = args[0] as { filePath: string; content: string };
         host.files[request.filePath] = request.content;

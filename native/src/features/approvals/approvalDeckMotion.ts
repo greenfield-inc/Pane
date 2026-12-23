@@ -52,12 +52,15 @@ export function enterPose(dir: 1 | -1, width: number, reduced: boolean): Pose {
   return { x: -DECK.travel * width, y: 0, s: 1, o: 0 };
 }
 
-/** Where the card leaving goes: off to the left (all the way when flicked), or tucked under. */
+/**
+ * Where the card leaving goes: on Next, off to the left (all the way when flicked); on Previous,
+ * tucked under, or off to the right with the finger when flicked.
+ */
 export function exitPose(dir: 1 | -1, width: number, flicked: boolean, reduced: boolean): Omit<Pose, 'o'> | null {
   'worklet';
   if (reduced) return null;
   if (dir === 1) return { x: flicked ? -width : -DECK.travel * width, y: 0, s: 1 };
-  return { x: 0, y: DECK.underDrop, s: DECK.underScale };
+  return flicked ? { x: width, y: 0, s: 1 } : { x: 0, y: DECK.underDrop, s: DECK.underScale };
 }
 
 /**
@@ -72,15 +75,17 @@ export function stackOrder(index: number, count: number): number {
 }
 
 /**
- * The deck while a finger drags it sideways by `dx`. Left: the top card follows the finger and
- * the next rises under it as it goes. Right: the earlier card slides in on top, following the
- * finger, while this one tucks. With nothing that way the card drags stiffly.
+ * The deck while a finger drags it sideways by `dx`. The top card follows the finger either way.
+ * Left: the next card rises under it as it goes. Right: the earlier card comes in on its left
+ * edge. With nothing that way the card drags stiffly. Under Reduce Motion the card still follows
+ * the finger, and its neighbours stay out of sight until the step's crossfade.
  */
 export interface DragPoses { front: Pose; next: Pose | null; previous: Pose | null }
 
-export function dragPoses(dx: number, width: number, hasNext: boolean, hasPrevious: boolean): DragPoses {
+export function dragPoses(dx: number, width: number, hasNext: boolean, hasPrevious: boolean, reduced = false): DragPoses {
   'worklet';
   const w = Math.max(1, width);
+  if (reduced) return { front: { x: (dx < 0 ? hasNext : hasPrevious) ? dx : dx / 4, y: 0, s: 1, o: 1 }, next: null, previous: null };
   const p = Math.min(1, Math.abs(dx) / w);
   if (dx < 0 && hasNext) {
     return {
@@ -90,11 +95,7 @@ export function dragPoses(dx: number, width: number, hasNext: boolean, hasPrevio
     };
   }
   if (dx > 0 && hasPrevious) {
-    return {
-      front: { x: 0, y: DECK.underDrop * p, s: 1 - (1 - DECK.underScale) * p, o: 1 - 0.6 * p },
-      next: null,
-      previous: { x: dx - w, y: 0, s: 1, o: 1 },
-    };
+    return { front: { x: dx, y: 0, s: 1, o: 1 }, next: null, previous: { x: dx - w, y: 0, s: 1, o: 1 } };
   }
   return { front: { x: dx / 4, y: 0, s: 1, o: 1 }, next: null, previous: null };
 }
@@ -192,4 +193,44 @@ export function assignSlots(slots: readonly (string | null)[], order: readonly s
     next[slot] = id;
   }
   return next.every((id, slot) => id === slots[slot]) ? slots : next;
+}
+
+/**
+ * Whether a sideways drag may flip the card. Not while the keyboard is up: the person is typing a
+ * reply, and a drag in the box moves its caret.
+ */
+export function flickAllowed({ keyboardVisible }: { keyboardVisible: boolean }): boolean {
+  return !keyboardVisible;
+}
+
+/**
+ * When a drag on the card is the deck's: once it has gone this far sideways before it went
+ * `failY` up or down, so at least twice as sideways as vertical (Android's ViewPager rule). A
+ * drag that goes up or down first is the card's scroll. The card starts following the finger
+ * from there, so it never jumps.
+ */
+export const DRAG_LOCK = { activeX: 24, failY: 12 } as const;
+
+/** A flick must be at least this far sideways to count, however fast. */
+const FLICK_MIN_DISTANCE = 24;
+/** Points a second: a drag released faster than this flips without reaching the distance. */
+const FLICK_VELOCITY = 600;
+
+/**
+ * What a sideways drag on the card does when the finger lifts. `dx` is how far the card travelled
+ * with the finger, `dy` how far the finger went up or down. Left flips to the next card and right
+ * to the one before, once the card travelled a quarter of its width (at most 96 points) or was
+ * flicked that way. Only a drag more sideways than vertical flips, and a flick only when it is
+ * thrown more sideways than vertically: a scroll that drifted sideways stays. `refused`: it would
+ * have flipped past the first or last card.
+ */
+export function flickOutcome({ dx, dy, vx, vy, width }: { dx: number; dy: number; vx: number; vy: number; width: number }, { previous, next }: { previous: boolean; next: boolean }): 'next' | 'previous' | 'refused' | 'stay' {
+  'worklet';
+  const distance = Math.abs(dx);
+  const sideways = distance > Math.abs(dy);
+  const far = sideways && distance >= Math.min(96, width / 4);
+  const fast = sideways && distance >= FLICK_MIN_DISTANCE && Math.abs(vx) >= FLICK_VELOCITY && Math.abs(vx) > Math.abs(vy) && Math.sign(vx) === Math.sign(dx);
+  if (!far && !fast) return 'stay';
+  if (dx < 0) return next ? 'next' : 'refused';
+  return previous ? 'previous' : 'refused';
 }

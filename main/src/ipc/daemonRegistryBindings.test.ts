@@ -17,8 +17,6 @@ import { registerPromptHandlers } from './prompt';
 import { registerScriptHandlers } from './script';
 import { registerSessionHandlers } from './session';
 import { registerVoiceHandlers } from './voice';
-import { registerLoopHandlers } from './loops';
-import type { LoopManager } from '../services/loops/loopManager';
 import { registerUsageHandlers } from './usage';
 import { registerMissionControlHandlers } from './missionControl';
 import type { AppServices } from './types';
@@ -27,16 +25,9 @@ import { PaneError, paneErrorText, toPaneDaemonError } from '../../../shared/pan
 
 const USAGE_CHANNELS = [
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
-] as const;
-const LOOP_CHANNELS = [
-  'loops:list',
-  'loops:save',
-  'loops:delete',
-  'loops:set-enabled',
-  'loops:run-now',
-  'loops:preview',
 ] as const;
 const MISSION_CONTROL_CHANNELS = [
   'mission-control:list-agents',
@@ -97,6 +88,13 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:peek',
   'orchestration-sessions:open',
   'orchestration-sessions:update',
+  'orchestration-sessions:snooze',
+  'orchestration-sessions:wake',
+  'orchestration-sessions:save-trigger',
+  'orchestration-sessions:preview-schedule',
+  'orchestration-sessions:delete-trigger',
+  'orchestration-sessions:run-trigger',
+  'orchestration-sessions:see-trigger',
   'orchestration-sessions:archive-preview',
   'orchestration-sessions:archive',
   'orchestration-sessions:reorder',
@@ -107,6 +105,7 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:detach',
   'orchestration-sessions:activity-list',
   'orchestration-sessions:overview',
+  'orchestration-sessions:files',
   'orchestration-sessions:snapshots',
 ] as const;
 
@@ -120,6 +119,7 @@ const FILE_CHANNELS = [
   'file:read-binary',
   'file:exists',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:getPath',
   'git:commit',
@@ -178,6 +178,7 @@ const PANEL_CHANNELS = [
   'terminal:upload-chunk',
   'terminal:upload-commit',
   'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const SCRIPT_CHANNELS = [
@@ -404,6 +405,8 @@ describe('daemon registry IPC bindings', () => {
       chatTabsEnabled: false,
       os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
       resumePausedOnOpen: false,
+      pinnedProfiles: [],
+      defaultSessionPinned: false,
     });
   });
 
@@ -430,17 +433,6 @@ describe('daemon registry IPC bindings', () => {
 
     expect(registry.listChannels()).toEqual([...USAGE_CHANNELS].sort());
     expect(ipcMain.boundChannels.sort()).toEqual([...USAGE_CHANNELS].sort());
-  });
-
-  it('binds daemon-owned loop channels through the shared registry', () => {
-    const registry = new PaneCommandRegistry();
-    const ipcMain = createIpcMainStub();
-
-    // SAFETY: Binding never calls the manager.
-    registerLoopHandlers(ipcMain, {} as LoopManager, registry);
-
-    expect(registry.listChannels()).toEqual([...LOOP_CHANNELS].sort());
-    expect(ipcMain.boundChannels.sort()).toEqual([...LOOP_CHANNELS].sort());
   });
 
   it('binds daemon-owned missionControl channels through the shared registry', () => {

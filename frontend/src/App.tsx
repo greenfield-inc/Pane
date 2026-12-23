@@ -1,3 +1,7 @@
+import { SessionGroupPage } from './components/sessionGroups/SessionGroupPage';
+import { SnoozeBox } from './components/sessionSnooze/SnoozeBox';
+import { TriggerSheet } from './components/triggers/TriggerSheet';
+import { chatTabCreated, chatTabDeleted } from './components/chatTab/useKeptDraft';
 import { HealthCardPopups } from './components/machineHealth/HealthCardPopups';
 import { BrowserLayer } from './components/panels/browser/BrowserLayer';
 import { askAgentAbout, isHealthCard } from './components/machineHealth/healthCardActions';
@@ -14,6 +18,7 @@ import { endEngageSettling, engageSettled, setEngageLinkUp, useRemoteEngage } fr
 import { TailnetHttpsBanner } from './components/TailnetHttpsBanner';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { followHostAccess } from './stores/readOnlyHostStore';
+import { installPageFocusGuard } from './services/pageFocusGuard';
 import { useIPCEvents } from './hooks/useIPCEvents';
 import { useNotifications } from './hooks/useNotifications';
 import { useResizable } from './hooks/useResizable';
@@ -53,10 +58,9 @@ import { subscribePanelStatus } from './services/panelStatusSync';
 import { subscribeSessionActivity } from './services/sessionActivitySync';
 import { subscribeAttentionInbox, useAttentionInboxStore } from './stores/attentionInboxStore';
 import { subscribeNotify, useNotifyStore } from './stores/notifyStore';
-import { subscribeAutopilot } from './stores/autopilotStore';
 import { acceleratorFromKeys } from './components/notify/notifyFormat';
 import { openApprovals, toggleApprovals } from './components/approvals/approvalsNavigation';
-import { useConfigStore } from './stores/configStore';
+import { isSessionGroupsEnabled, useConfigStore } from './stores/configStore';
 import { usePanelStore } from './stores/panelStore';
 import { forgetRevealedTerminal, forgetRevealedTerminalsInSession } from './utils/revealedTerminals';
 import { API } from './utils/api';
@@ -99,8 +103,6 @@ import {
 import type { VersionInfo, VersionUpdateInfo } from './types/session';
 import type { AnalyticsIdentity, TerminalShortcut } from '../../shared/types/config';
 import type { ResumableSession } from '../../shared/types/panels';
-import { useLoopsRefresh } from './stores/loopsStore';
-import { LoopDrawer } from './components/loops/LoopDrawer';
 import { useFindHotkeys } from './components/find/findRouter';
 import { useExpandHotkeys } from './components/expand/useExpandHotkeys';
 import { useApprovalHotkeys } from './hooks/useApprovalHotkeys';
@@ -220,7 +222,8 @@ function App() {
 
   useIPCEvents();
   useEffect(() => followHostAccess(), []);
-  useLoopsRefresh();
+  // An agent's click in a browser tab never takes the person's typing (pageFocusGuard).
+  useEffect(() => installPageFocusGuard(), []);
   const { showNotification } = useNotifications();
 
   // Subscribe to live statuses and reconcile the daemon baseline on attach/reconnect.
@@ -233,8 +236,6 @@ function App() {
 
   // Pane Notify: keep the queue's snapshot, and open the inbox or its settings when main asks.
   useEffect(() => subscribeNotify(), []);
-  // Autopilot (experimental): its snapshot drives the sidebar row and its view.
-  useEffect(() => subscribeAutopilot(), []);
   // Native Wayland may never deliver the answer-all shortcut to Pane, even while it is in front
   // (GNOME 46 has no global-shortcut portal), so the window answers it itself there.
   useEffect(() => {
@@ -303,14 +304,17 @@ function App() {
     const events = window.electronAPI?.events;
     const unsubscribePanel = events?.onPanelDeleted?.((data) => {
       usePanelStore.getState().forgetPanel(data.panelId);
+      chatTabDeleted(data.panelId);
       forgetRevealedTerminal(data.panelId);
     });
+    const unsubscribeCreated = events?.onPanelCreated?.((panel) => chatTabCreated(panel.id, panel.sessionId));
     const unsubscribeSession = events?.onSessionDeleted?.((session) => {
       usePanelStore.getState().forgetSession(session.id);
       forgetRevealedTerminalsInSession(session.id);
     });
     return () => {
       unsubscribePanel?.();
+      unsubscribeCreated?.();
       unsubscribeSession?.();
     };
   }, []);
@@ -1149,7 +1153,9 @@ function App() {
         <Welcome isOpen={isWelcomeOpen} onClose={() => setIsWelcomeOpen(false)} />
         <AboutDialog isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} onUpdate={handleUpdateRequest} />
         <FeedbackDialog isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} />
-        <LoopDrawer />
+        {isSessionGroupsEnabled(appConfig) && <SessionGroupPage />}
+        <SnoozeBox />
+        <TriggerSheet />
         <RestartToUpdateToast />
         <ApprovalSentToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />

@@ -266,6 +266,7 @@ test('opens Usage & Limits from Settings with the sidebar expanded and compact',
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.getByTestId('settings-page')).toHaveCount(0);
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
   await openUsageAndLimits(page);
   await expect(page.getByRole('navigation', { name: 'Settings categories' })
     .getByRole('button', { name: 'Usage & Limits', exact: true })).toHaveAttribute('aria-current', 'page');
