@@ -116,6 +116,7 @@ const setBySchema = boundary.object({
   agent: boundary.optional(boundary.nonEmptyString),
   why: boundary.optional(boundary.string),
   seen: boundary.optional(boundary.literal(true)),
+  stops: boundary.optional(boundary.literal(true)),
 });
 const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   id: boundary.nonEmptyString,
@@ -125,6 +126,12 @@ const triggerSchema: BoundarySchema<SessionTrigger> = boundary.object({
   at: boundary.optional(timestampSchema),
   compact: boundary.optional(boundary.literal(true)),
   compactMessage: boundary.optional(boundary.string),
+  limit: boundary.optional(boundary.number),
+  until: boundary.optional(boundary.nonEmptyString),
+  sentRuns: boundary.optional(boundary.number),
+  stopped: boundary.optional(boundary.object({
+    at: timestampSchema, by: boundary.enumeration('limit', 'agent', 'person'), agent: boundary.optional(boundary.nonEmptyString), said: boundary.optional(boundary.nonEmptyString),
+  })),
   enabled: boundary.boolean,
   countedTo: timestampSchema,
   waiting: boundary.optional(boundary.object({

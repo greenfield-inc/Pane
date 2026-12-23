@@ -3199,7 +3199,7 @@ const CONTRACT_SECTION_11 = [
     "name": "sessions add-trigger",
     "summary": "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
     "usage": [
-      "runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]"
+      "runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "toolsets": [
@@ -3215,6 +3215,21 @@ const CONTRACT_SECTION_11 = [
     "summary": "Delete a Session's trigger and its run history.",
     "usage": [
       "runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]"
+    ],
+    "mutates": true,
+    "toolsets": [
+      "sessions"
+    ],
+    "jsonSchemas": [
+      "sessionTimerResult"
+    ],
+    "localControl": true
+  },
+  {
+    "name": "sessions stop-trigger",
+    "summary": "Stop a Session's repeating trigger because its work is done.",
+    "usage": [
+      "runpane sessions stop-trigger [--session <id|name>] --trigger <id|name> [--why <text>] [--json] [--pane-dir <path>]"
     ],
     "mutates": true,
     "toolsets": [
@@ -4412,7 +4427,7 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--until",
       "value": "<time>",
-      "description": "todos snooze and sessions snooze: when to wake it. todos snooze reads it in this machine's zone (2026-11-18T09:00, 2026-11-18, 2h, tomorrow, monday 14:30); sessions snooze uses the snooze box's reader (4h, tomorrow, fri 2pm)."
+      "description": "todos snooze and sessions snooze: when to wake it. todos snooze reads it in this machine's zone (2026-11-18T09:00, 2026-11-18, 2h, tomorrow, monday 14:30); sessions snooze uses the snooze box's reader (4h, tomorrow, fri 2pm). sessions add-trigger: the words the agent waits for before it stops the trigger."
     },
     {
       "name": "--todo",
@@ -4482,12 +4497,17 @@ const CONTRACT_SECTION_12 = {
     {
       "name": "--trigger",
       "value": "<id|name>",
-      "description": "sessions remove-trigger only: the trigger to delete."
+      "description": "sessions remove-trigger and stop-trigger only: the trigger to delete or stop."
+    },
+    {
+      "name": "--times",
+      "value": "<n>",
+      "description": "sessions add-trigger only: stop after this many sent runs."
     },
     {
       "name": "--why",
       "value": "<text>",
-      "description": "sessions add-trigger and send-later only: why the agent set the trigger, shown on its card."
+      "description": "sessions add-trigger and send-later: why the agent set the trigger, shown on its card. sessions stop-trigger: what it found."
     }
   ],
   "localBoolean": [
@@ -4750,8 +4770,9 @@ const CONTRACT_SECTION_13 = {
       "  runpane sessions snooze [--session <id|name>] --until <time> [--message <text>] [--json] [--pane-dir <path>]",
       "  runpane sessions wake [--session <id|name>] [--json] [--pane-dir <path>]",
       "  runpane sessions send-later [--session <id|name>] --at <time> --message <text> [--why <text>] [--json] [--pane-dir <path>]",
-      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
       "  runpane sessions remove-trigger [--session <id|name>] --trigger <id|name> [--json] [--pane-dir <path>]",
+      "  runpane sessions stop-trigger [--session <id|name>] --trigger <id|name> [--why <text>] [--json] [--pane-dir <path>]",
       "  runpane groups list [--json] [--pane-dir <path>]",
       "  runpane groups show <group> [--instructions] [--json] [--pane-dir <path>]",
       "  runpane groups create --name <name> [--description <text>] [--icon <letter|emoji|name|path>] [--color <#rrggbb>] [--instructions-file <path>] [--json] [--pane-dir <path>]",
@@ -6233,7 +6254,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger|stop-trigger> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -7617,13 +7638,14 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions add-trigger": [
       "Usage:",
-      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "  runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
       "",
       "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
       "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
       "",
       "Rules:",
       "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+      "  - Give a repeating trigger an end whenever you can: --times, --until, or both. When its work is done, stop it with `runpane sessions stop-trigger`.",
       "  - Triggers reach only the Session's own agent.",
       "",
       "Options:",
@@ -7635,12 +7657,15 @@ const CONTRACT_SECTION_13 = {
       "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
+      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count.",
+      "  --until <words>                Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Examples:",
       "  runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
-      "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
+      "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json",
+      "  runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json"
     ],
     "sessions remove-trigger": [
       "Usage:",
@@ -7657,6 +7682,23 @@ const CONTRACT_SECTION_13 = {
       "",
       "Example:",
       "  runpane sessions remove-trigger --session \"Docs\" --trigger \"weekly-notes\" --json"
+    ],
+    "sessions stop-trigger": [
+      "Usage:",
+      "  runpane sessions stop-trigger [--session <id|name>] --trigger <id|name> [--why <text>] [--json] [--pane-dir <path>]",
+      "",
+      "Stop a Session's repeating trigger because its work is done.",
+      "It never runs again unless the person starts it again in Pane. It stays in the list, with --why. A one-time trigger has nothing to stop: delete it with `sessions remove-trigger`.",
+      "",
+      "Options:",
+      "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+      "  --trigger <id|name>            The trigger, as an id or name.",
+      "  --why <text>                   What you found, in a sentence: Pane shows it in the list as why the trigger stopped.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane sessions stop-trigger --trigger \"supplier-file\" --why \"The file arrived and has 212 prices\" --json"
     ],
     "groups list": [
       "Usage:",
@@ -9205,7 +9247,7 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions": [
       "Usage:",
-      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger> [options]",
+      "  runpane sessions <list|create|get|update|set-agent|switch-profile|reload-profile|associate|detach|overview|pause|resume|snooze|wake|send-later|add-trigger|remove-trigger|stop-trigger> [options]",
       "",
       "Use a named Session to keep context, activity, and evidence attached to one orchestration thread."
     ],
@@ -10359,13 +10401,14 @@ const CONTRACT_SECTION_13 = {
     ],
     "sessions add-trigger": [
       "Usage:",
-      "  python -m runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--json] [--pane-dir <path>]",
+      "  python -m runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>] [--json] [--pane-dir <path>]",
       "",
       "Add a trigger to a Session: a message Pane sends its agent once (--at) or on a schedule (--cron).",
       "The computer that runs the Session sends the message at the time, starting the agent first when it is down. If the agent is busy, it waits for it. A one-time trigger leaves the Session once it is sent, and its message in the chat says it came from a trigger. A repeating one runs each time; after sleep, only the latest time missed runs, if it is less than half an interval late. Run from a Session's tab, the trigger is the agent's: Pane shows it in blue with --why until the person sees it, and they can cancel it.",
       "",
       "Rules:",
       "  - Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+      "  - Give a repeating trigger an end whenever you can: --times, --until, or both. When its work is done, stop it with `runpane sessions stop-trigger`.",
       "  - Triggers reach only the Session's own agent.",
       "",
       "Options:",
@@ -10377,12 +10420,15 @@ const CONTRACT_SECTION_13 = {
       "  --why <text>                   Why you set it, in a sentence. Pane shows it on the trigger's card.",
       "  --compact                      Send /compact and wait for it before each message. Claude and Codex Sessions only.",
       "  --compact-message <text>       What the compaction should keep, with --compact. Claude Sessions only.",
+      "  --times <n>                    Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count.",
+      "  --until <words>                Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it.",
       "  --json                         Print machine-readable output.",
       "  --pane-dir <path>              Connect to a specific Pane data directory.",
       "",
       "Examples:",
       "  runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
-      "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
+      "  runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json",
+      "  runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json"
     ],
     "sessions remove-trigger": [
       "Usage:",
@@ -10399,6 +10445,23 @@ const CONTRACT_SECTION_13 = {
       "",
       "Example:",
       "  runpane sessions remove-trigger --session \"Docs\" --trigger \"weekly-notes\" --json"
+    ],
+    "sessions stop-trigger": [
+      "Usage:",
+      "  python -m runpane sessions stop-trigger [--session <id|name>] --trigger <id|name> [--why <text>] [--json] [--pane-dir <path>]",
+      "",
+      "Stop a Session's repeating trigger because its work is done.",
+      "It never runs again unless the person starts it again in Pane. It stays in the list, with --why. A one-time trigger has nothing to stop: delete it with `sessions remove-trigger`.",
+      "",
+      "Options:",
+      "  --session <id|name>            The Session, as an id or exact name. Inside a Session's tab it defaults to that Session.",
+      "  --trigger <id|name>            The trigger, as an id or name.",
+      "  --why <text>                   What you found, in a sentence: Pane shows it in the list as why the trigger stopped.",
+      "  --json                         Print machine-readable output.",
+      "  --pane-dir <path>              Connect to a specific Pane data directory.",
+      "",
+      "Example:",
+      "  runpane sessions stop-trigger --trigger \"supplier-file\" --why \"The file arrived and has 212 prices\" --json"
     ],
     "groups list": [
       "Usage:",
@@ -10772,7 +10835,7 @@ const CONTRACT_SECTION_14 = {
     "`runpane pr unwatch`: Remove a Pane’s explicit PR registration.",
     "`runpane pr list`: List PR registrations and stopped watches.",
     "`runpane sessions snooze [--session <id|name>] --until <time> [--message <text>]` snoozes a Session: it waits under Snoozed until the time, when the computer that runs it wakes it and sends the message; a question from it or a worker's report wakes it early. `sessions wake` ends a snooze now. `--until` and `--at` use the snooze box's reader, and the reply states the exact time chosen.",
-    "`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
+    "`runpane sessions add-trigger [--session <id|name>] (--at <time> | --name <name> --cron <expr>) --message <text> [--why <text>] [--compact] [--compact-message <text>] [--times <n>] [--until <words>]` sends a Session's agent a message once or on a schedule, after `/compact` when asked; `sessions send-later --at <time> --message <text>` is the same as `add-trigger --at`. Agents may set triggers by themselves, saying why with `--why`; Pane shows those in blue until the person sees them. With `--cron`, `--times <n>` stops it after that many sent runs and `--until <words>` when the agent says so, with `sessions stop-trigger --trigger <id|name> [--why <text>]`; each run tells the agent which run it is and that command. A Pane too old for this refuses both. `sessions remove-trigger --trigger <id|name>` deletes one, and `sessions get` lists them with their next run and last 10 runs. Editing, pausing and Run now are in Pane.",
     "`runpane groups list|show|create|edit|delete|move|add|remove` manages Session Groups, the tiles above the Sessions list: their names, icons (a letter, a named icon, an emoji or an image), order, instructions each Session's agent reads at start, and which Sessions are in them (one group per Session). Groups are the same on every computer. The commands work whether or not the experimental Session Groups switch shows them in Pane."
   ],
   "wrapperFlagNote": "The top-level `runpane --version` form prints the wrapper version. The install subcommand form `runpane install --version vX.Y.Z` selects a Pane release.",
@@ -33118,6 +33181,18 @@ const CONTRACT_SECTION_17 = {
           "description": "What the compaction should keep, with --compact. Claude Sessions only."
         },
         {
+          "name": "--times",
+          "value": "<n>",
+          "required": false,
+          "description": "Stops the trigger after this many runs were sent, with --cron. Skipped and failed runs and Run now do not count."
+        },
+        {
+          "name": "--until",
+          "value": "<words>",
+          "required": false,
+          "description": "Stops the trigger when the agent says this is so, with --cron: \"it's done\", or words such as \"the file is here\". Not a date. Each run tells the agent how to say it."
+        },
+        {
           "name": "--json",
           "required": false,
           "description": "Print machine-readable output."
@@ -33131,13 +33206,15 @@ const CONTRACT_SECTION_17 = {
       ],
       "examples": [
         "runpane sessions add-trigger --at \"1:15pm\" --message \"Check whether the price list arrived, then import it\" --why \"The supplier said it comes by 1 PM\" --json",
-        "runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json"
+        "runpane sessions add-trigger --session \"Docs\" --name \"weekly-notes\" --cron \"0 9 * * 1\" --message \"Write this week's release notes\" --json",
+        "runpane sessions add-trigger --name \"supplier-file\" --cron \"0 9 * * *\" --times 4 --until \"the file is here\" --message \"Look in @imports/ for the price file\" --json"
       ],
       "jsonSchemas": [
         "sessionTimerResult"
       ],
       "notes": [
         "Set a trigger by yourself whenever you need to come back to something later: to check on a build, a reply or a file that isn't there yet. Say why with --why, and tell the person in the chat.",
+        "Give a repeating trigger an end whenever you can: --times, --until, or both. When its work is done, stop it with `runpane sessions stop-trigger`.",
         "Triggers reach only the Session's own agent."
       ]
     },
@@ -33174,6 +33251,51 @@ const CONTRACT_SECTION_17 = {
       ],
       "examples": [
         "runpane sessions remove-trigger --session \"Docs\" --trigger \"weekly-notes\" --json"
+      ],
+      "jsonSchemas": [
+        "sessionTimerResult"
+      ],
+      "notes": []
+    },
+    "sessions stop-trigger": {
+      "name": "sessions stop-trigger",
+      "summary": "Stop a Session's repeating trigger because its work is done.",
+      "details": "It never runs again unless the person starts it again in Pane. It stays in the list, with --why. A one-time trigger has nothing to stop: delete it with `sessions remove-trigger`.",
+      "requiresPaneDaemon": true,
+      "mutates": true,
+      "arguments": [
+        {
+          "name": "--session",
+          "value": "<id|name>",
+          "required": false,
+          "description": "The Session, as an id or exact name. Inside a Session's tab it defaults to that Session."
+        },
+        {
+          "name": "--trigger",
+          "value": "<id|name>",
+          "required": true,
+          "description": "The trigger, as an id or name."
+        },
+        {
+          "name": "--why",
+          "value": "<text>",
+          "required": false,
+          "description": "What you found, in a sentence: Pane shows it in the list as why the trigger stopped."
+        },
+        {
+          "name": "--json",
+          "required": false,
+          "description": "Print machine-readable output."
+        },
+        {
+          "name": "--pane-dir",
+          "value": "<path>",
+          "required": false,
+          "description": "Connect to a specific Pane data directory."
+        }
+      ],
+      "examples": [
+        "runpane sessions stop-trigger --trigger \"supplier-file\" --why \"The file arrived and has 212 prices\" --json"
       ],
       "jsonSchemas": [
         "sessionTimerResult"

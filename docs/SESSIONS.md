@@ -1172,13 +1172,16 @@ yet, it opens straight on a new one.
 
 **The list** has a row per trigger: its name, when it runs in words, and a
 switch that pauses it. **Run now** shows when you point at a row or reach it
-with the keyboard. One that didn't run says why, with **Run again**. A trigger
+with the keyboard. One that didn't run says why, with **Run again**. One that
+stops by itself says how far it is (**2 of 4 done**). Those that have stopped fold
+into **2 stopped** at the end. A trigger
 the agent set says who, when and why, and Claude checking back by itself has a
 row too (when Claude's `ScheduleWakeup` says it will; Pane can't cancel that
 one). Click a row to change or delete its trigger, or choose **New trigger**.
 
-**A trigger** is a **Message** and **When**, typed in your own words. The line
-under the box says what Pane understood and the next runs:
+**A trigger** is a **Name**, a **Message** and **When**, typed in your own words.
+**Expand** (⌘⇧↩, or Ctrl+Shift+Enter) gives it the whole main area. The first
+line under **When** says what Pane understood and the next runs:
 
 | Type | It runs |
 | --- | --- |
@@ -1199,13 +1202,30 @@ app: a trigger set on the command line with a cron the words can't say shows as
 
 The message box is the chat's own: `@` for files and Sessions, `/` and `$` for
 skills and commands, so "Run /weekly-report for @docs/plan.md" every Monday
-works. It grows with the text, then scrolls. **Name and compacting** holds the
-name (taken from the message unless you type one) and **Compact the conversation
-first** (Claude and Codex), which sends `/compact`, waits for it, then the
-message. For Claude you can say what the compaction keeps. **Last runs** says how
+works. It grows with the text, then scrolls. The name is taken from
+the message unless you type one. **Compact the conversation first** (Claude and
+Codex) sends `/compact`, waits for it, then the message. For Claude, **What to
+keep** opens a screen to say what the compaction must not lose. **Last runs** says how
 each of the last 10 went. Triggers work in a chat tab or a terminal; each run
 uses the Session's own permissions, so anything the agent asks becomes a card as
 usual. Triggers reach only the Session's own agent.
+
+**A repeating trigger can stop by itself.** Type it after the time, or press a
+suggestion on the second line under **When**:
+
+| Type | It stops |
+| --- | --- |
+| `daily at 9, 4 times` | After 4 runs |
+| `daily at 9 until it's done` | When the agent says it is done |
+| `daily at 9, 4 times, until the file is here` | Whichever comes first |
+
+Only runs that were sent count: not skipped ones, failed ones or **Run now**. Each
+run tells the agent which run it is and the command that stops the trigger. Pane
+can't read a date to stop at ("until Friday") and says so. A stopped trigger never
+runs again and doesn't light the bolt. It stays in the list with why it stopped
+until you delete it; **Start again** counts from 0. A computer with an older Pane
+can't stop a trigger, so Pane asks you to update it instead of dropping the limit,
+also before a Session with such a trigger moves there.
 
 A one-time trigger leaves the list once it is sent, and its message in the chat
 has a line under it: "Trigger, scheduled by you on Wednesday". One that didn't
@@ -1248,6 +1268,8 @@ From the command line, `--at` sets one once and `--cron` repeats it:
 ```bash
 runpane sessions add-trigger --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"
 runpane sessions add-trigger --session "Docs sweep" --name "weekly-notes" --cron "0 9 * * 1" --message "Write this week's release notes" [--compact]
+runpane sessions add-trigger --session "Docs sweep" --name "supplier-file" --cron "0 9 * * *" --times 4 --until "the file is here" --message "Look for the price file"
+runpane sessions stop-trigger --session "Docs sweep" --trigger "supplier-file" --why "The file arrived"
 runpane sessions send-later --session "Docs sweep" --at "fri 2pm" --message "Post the weekly summary"   # the same as add-trigger --at
 runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
 ```

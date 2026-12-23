@@ -350,6 +350,7 @@ const commandHandlers = new Map<string, CommandHandler>(Object.entries({
   'sessions send-later': async (parsed) => runSessionTimer(parsed),
   'sessions add-trigger': async (parsed) => runSessionTimer(parsed),
   'sessions remove-trigger': async (parsed) => runSessionTimer(parsed),
+  'sessions stop-trigger': async (parsed) => runSessionTimer(parsed),
   'groups list': async (parsed) => runGroups(parsed),
   'groups show': async (parsed) => runGroups(parsed),
   'groups create': async (parsed) => runGroups(parsed),

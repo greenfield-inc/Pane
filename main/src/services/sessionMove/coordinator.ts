@@ -38,6 +38,7 @@ import { terminalPanelManager } from '../terminalPanelManager';
 import { databaseService } from '../database';
 import { locateConversation } from './conversations';
 import { createBundle, createSnapshot, ignoredPaths, putBackRef } from './gitSnapshot';
+import { TRIGGER_STOPS_FEATURE } from '../../../../shared/types/sessionTrigger';
 import { agentFarmProfiles, cliVersion, type TargetPreflight, type TargetStatus } from './importer';
 import { heldBackChecks, sessionApprovals, tabAgentFarmLaunch, type SessionApprovals } from './rules';
 import { profilesOn } from '../agentFarm/profilesFeature';
@@ -376,6 +377,11 @@ export class MoveCoordinator {
       const features = await featuresOf(peer);
       if (!features.includes(computerId ? LINKED_SESSION_MOVE_FEATURE : SESSION_MOVE_FEATURE)) {
         return { target, ready: false, checks: [{ id: 'version', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old to receive a whole Session. Update it there, then check again.` }], paneCount: 0, tabCount: 0, bytes: 0 };
+      }
+      const stops = (record.triggers ?? []).filter(trigger => trigger.limit !== undefined || trigger.until !== undefined);
+      if (stops.length && !features.includes(TRIGGER_STOPS_FEATURE)) {
+        const names = stops.map(trigger => `“${trigger.name}”`).join(', ');
+        checks.push({ id: 'trigger-stops', level: 'block', title: `Update Pane on ${target}`, detail: `Pane on ${target} is too old to stop a trigger by itself, so ${names} would lose ${stops.length === 1 ? 'its limit' : 'their limits'} there. Update it there, then check again.` });
       }
       const db = new FileVersions(() => databaseService.getDb());
       const kept = [record.internalSessionId, ...this.memberPaneIds(record)].reduce((count, paneId) => count + db.countOpen(paneId), 0);

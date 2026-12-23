@@ -7608,12 +7608,20 @@ async function checkSessionTriggerCommands() {
       'runpane:sessions:send-later', { sessionId: 'Docs sweep', ...caller, when: 'fri 2pm', message: 'Check the import.' }],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--name', 'weekly-notes', '--cron', '0 9 * * 1', '--message', 'Write the notes.'],
       'runpane:sessions:add-trigger', { sessionId: 'Docs sweep', ...caller, cron: '0 9 * * 1', name: 'weekly-notes', message: 'Write the notes.' }],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--name', 'supplier-file', '--cron', '0 9 * * *', '--message', 'Look for it.', '--times', '4', '--until', 'the file is here'],
+      'runpane:sessions:add-trigger', { sessionId: 'Docs sweep', ...caller, cron: '0 9 * * *', name: 'supplier-file', message: 'Look for it.', limit: 4, until: 'the file is here' }],
+    [['sessions', 'stop-trigger', '--session', 'Docs sweep', '--trigger', 'supplier-file', '--why', 'It has 212 prices.'],
+      'runpane:sessions:stop-trigger', { sessionId: 'Docs sweep', ...caller, trigger: 'supplier-file', why: 'It has 212 prices.' }],
   ];
+  const doctor = (features) => ({ app: { version: '2.4.1' }, daemon: { features } });
   const refusals = [
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--message', 'No time.'], /needs --at or --cron/],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--at', 'fri 2pm', '--name', 'n', '--cron', '0 9 * * 1', '--message', 'Both.'], /--at or --cron, not both/],
     [['sessions', 'add-trigger', '--session', 'Docs sweep', '--cron', '0 9 * * 1', '--message', 'No name.'], /--cron needs --name/],
     [['sessions', 'send-later', '--session', 'Docs sweep', '--at', 'fri 2pm'], /needs --message/],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--at', 'fri 2pm', '--message', 'Once.', '--times', '4'], /only with --cron/],
+    [['sessions', 'add-trigger', '--session', 'Docs sweep', '--name', 'n', '--cron', '0 9 * * 1', '--message', 'Few.', '--times', 'few'], /whole number/],
+    [['sessions', 'stop-trigger', '--session', 'Docs sweep'], /needs --trigger/],
   ];
   const env = { ...process.env, PANE_DIR: paneDir, PYTHONPATH: pythonSource, PYTHONDONTWRITEBYTECODE: '1', PANE_PANEL_ID: caller.callerPanelId, PANE_SESSION_ID: caller.callerPaneId };
   delete env.PANE_ORCHESTRATION_SESSION_ID;
@@ -7628,6 +7636,7 @@ async function checkSessionTriggerCommands() {
       for (const [args, channel, request] of cases) {
         const label = `${runtime} ${args.join(' ')}`;
         const output = await withFakeDaemon(paneDir, (frame) => {
+          if (frame.channel === 'runpane:doctor') return { result: doctor(['trigger-stops']) };
           assert.strictEqual(frame.channel, channel, label);
           const [{ zone, ...sent }] = frame.args;
           assert.deepStrictEqual(sent, request, label);
@@ -7643,6 +7652,14 @@ async function checkSessionTriggerCommands() {
         assert.notStrictEqual(output.code, 0, `${runtime} ${args.join(' ')} must refuse`);
         assert.match(output.stdout + output.stderr, pattern, `${runtime} ${args.join(' ')}`);
         assert.ok(!requests.some(channel => channel.startsWith('runpane:sessions:')), `${runtime} sent a trigger it should have refused`);
+      }
+      // An older Pane would drop the limit, so nothing is sent to it.
+      for (const [args] of cases.slice(-2)) {
+        const requests = [];
+        const output = await withFakeDaemon(paneDir, () => ({ result: doctor([]) }), () => run(runtime, args), (frame) => { if (frame.type === 'request') requests.push(frame.channel); });
+        assert.notStrictEqual(output.code, 0, `${runtime} ${args[1]} must refuse an older Pane`);
+        assert.match(output.stdout + output.stderr, /too old for triggers that stop by themselves/, `${runtime} ${args[1]}`);
+        assert.deepStrictEqual(requests.filter(channel => channel.startsWith('runpane:sessions:')), [], `${runtime} ${args[1]}`);
       }
     }
   } finally {

@@ -1,10 +1,11 @@
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
 import {
   TRIGGER_KEPT_RUNS, TRIGGER_NAME_MAX_LENGTH, agentCompacts, agentCompactsWithMessage, triggerNameFrom, triggerScheduleError,
-  type SessionTrigger, type SessionTriggerInput, type SessionTriggerRun, type SessionTriggerSent, type SessionTriggerSetBy,
+  type SessionTrigger, type SessionTriggerInput, type SessionTriggerRun, type SessionTriggerSent, type SessionTriggerSetBy, type SessionTriggerStopped,
 } from '../../../shared/types/sessionTrigger';
 import { SESSION_WHEN_MAX_MS } from '../../../shared/utils/sessionWhen';
 import { PaneError, reasonOf } from '../../../shared/paneError';
+import { TRIGGER_DONE, TRIGGER_LIMIT_MAX, isTriggerLimit, triggerUntil, untilIsDate, type TriggerStops } from '../../../shared/utils/triggerStops';
 import { describeSchedule, scheduleFromCron } from '../../../shared/utils/loopSchedule';
 import { nextLoopRun, previewLoopSchedule } from './loops/loopSchedule';
 
@@ -42,7 +43,8 @@ export interface TriggerHost {
 
 /**
  * The record a save makes. A new schedule or time, or turning it on, counts from now: nothing from before runs.
- * `setBy` is kept from the first save; a new trigger takes the one passed.
+ * `setBy` is kept from the first save; a new trigger takes the one passed. Turning a stopped one on starts it
+ * again, from no runs.
  */
 export function savedTrigger(
   id: string, input: SessionTriggerInput, previous: SessionTrigger | undefined,
@@ -76,24 +78,53 @@ export function savedTrigger(
   // `/compact` is one line: a newline would send it early.
   const compactMessage = input.compact && agentCompactsWithMessage(session.agent) ? input.compactMessage?.replace(/\s+/g, ' ').trim() : undefined;
   const atText = at === undefined ? undefined : new Date(at).toISOString();
+  const again = previous?.stopped !== undefined && input.enabled;
+  const sentRuns = again ? undefined : previous?.sentRuns;
+  const stopped = again ? undefined : previous?.stopped;
+  const stops = savedStops(input, previous, stopped ? 0 : sentRuns ?? 0);
   const restarts = !previous || previous.cron !== cron || previous.at !== atText || (input.enabled && !previous.enabled);
   // A time already past goes out now: what was due counts from just before it.
   const countedTo = !restarts ? previous.countedTo : new Date(at !== undefined ? Math.min(now, at - 1) : now).toISOString();
   const by = previous?.setBy ?? setBy;
+  const sameStops = !previous || (stops.limit === previous.limit && stops.until === previous.until);
   const saved: SessionTrigger = {
     id, name, prompt,
     ...(cron !== undefined && { cron }),
     ...(atText !== undefined && { at: atText }),
     ...(input.compact && { compact: true as const }),
     ...(compactMessage && { compactMessage }),
+    ...stops,
+    ...(cron !== undefined && sentRuns !== undefined && { sentRuns }),
+    ...(cron !== undefined && stopped && { stopped }),
     enabled: input.enabled,
     countedTo,
     // A one-time trigger given a new time no longer goes at the old one; Send now's run still does.
     ...(previous?.waiting && (previous.at === atText || previous.waiting.manual) && { waiting: previous.waiting }),
     runs: previous?.runs ?? [],
-    ...(by && { setBy: by }),
+    ...(by && { setBy: sameStops ? by : { ...by, stops: undefined } }),
   };
   return input.enabled ? saved : pausedTrigger(saved);
+}
+
+/** When the saved trigger stops: what was sent, else what it had. A date, or a limit it is already past, is refused. */
+function savedStops(input: SessionTriggerInput, previous: SessionTrigger | undefined, sentRuns: number): TriggerStops {
+  const repeats = input.cron !== undefined;
+  // Given a time instead of its schedule, a trigger runs once and has nothing to stop.
+  const limit = (input.limit === undefined && repeats ? previous?.limit : input.limit) ?? undefined;
+  const typed = (input.until === undefined && repeats ? previous?.until : input.until) ?? undefined;
+  const until = typed === undefined ? undefined : triggerUntil(typed);
+  if (!repeats && (limit !== undefined || until !== undefined)) throw new PaneError('ERR_TRIGGER_STOPS', 'A one-time trigger runs once, so it takes no limit. Nothing was saved.', 'Leave the limit out, or give it a schedule that repeats.');
+  if (until === '') throw new PaneError('ERR_TRIGGER_STOPS', 'Say until what. Nothing was saved.', `Pass words such as "${TRIGGER_DONE}" or "the file is here".`);
+  if (until !== undefined && untilIsDate(until)) throw new PaneError('ERR_TRIGGER_STOPS', `Pane can't read a date to stop at, such as "${until}". Nothing was saved.`, `Pass a number of runs, or something to wait for, such as "${TRIGGER_DONE}".`);
+  if (limit !== undefined && !isTriggerLimit(limit)) throw new PaneError('ERR_TRIGGER_STOPS', `A trigger's limit is 1 to ${TRIGGER_LIMIT_MAX} runs. Nothing was saved.`, 'Pass a whole number of runs, such as 4.');
+  if (limit !== undefined && limit <= sentRuns) throw new PaneError('ERR_TRIGGER_STOPS', `This trigger already ran ${sentRuns} ${sentRuns === 1 ? 'time' : 'times'}, so it can't stop after ${limit}. Nothing was saved.`, `Give it a limit above ${sentRuns}, or pause it.`);
+  return { ...(limit !== undefined && { limit }), ...(until !== undefined && { until }) };
+}
+
+/** Stopped by itself: off until it is started again. A scheduled run that was still waiting is skipped. */
+export function stoppedTrigger(trigger: SessionTrigger, stopped: SessionTriggerStopped): SessionTrigger {
+  const off = { ...trigger, enabled: false, stopped };
+  return trigger.waiting && !trigger.waiting.manual ? finished(off, 'skipped', 'Stopped before it was sent') : off;
 }
 
 /** Off, with a scheduled run that was still waiting recorded as skipped. Run now's goes on. */
@@ -164,7 +195,24 @@ function finished(trigger: SessionTrigger, status: SessionTriggerRun['status'], 
   return waiting ? withRun(rest, { at: waiting.at, status, detail }) : rest;
 }
 
+/** What the agent gets: the message, and for a trigger that can stop, which run this is and how to say it's done. */
+function runText(sessionId: string, { id, name, prompt, limit, until, sentRuns = 0, waiting }: SessionTrigger): string {
+  if (limit === undefined && until === undefined) return prompt;
+  const run = waiting?.manual ? "an extra run, which doesn't count" : `run ${sentRuns + 1}${limit === undefined ? '' : ` of ${limit}`}`;
+  const stops = until === undefined ? 'If there is nothing left to do, stop it' : `It stops when ${until}. Once that is so, stop it`;
+  return `${prompt}\n\n(Pane trigger "${name}", ${run}. ${stops}: runpane sessions stop-trigger --session ${sessionId} --trigger ${id} --why "<what you found>")`;
+}
+
+/** Ends the waiting run as sent. A scheduled one counts, and the last one allowed stops the trigger with it, in one save. */
 function sent(trigger: SessionTrigger, now: number, machine: string): SessionTrigger {
+  const done = sentRun(trigger, now, machine);
+  if (trigger.waiting?.manual) return done;
+  const sentRuns = (trigger.sentRuns ?? 0) + 1;
+  const counted = { ...done, sentRuns };
+  return trigger.limit !== undefined && sentRuns >= trigger.limit ? stoppedTrigger(counted, { at: new Date(now).toISOString(), by: 'limit' }) : counted;
+}
+
+function sentRun(trigger: SessionTrigger, now: number, machine: string): SessionTrigger {
   const how = trigger.waiting?.compactedAt ? 'Compacted, then sent' : 'Sent';
   const late = trigger.waiting?.late;
   if (!late) return finished(trigger, 'ok', how);
@@ -229,7 +277,7 @@ export class SessionTriggerRunner {
     const waiting = trigger.waiting!;
     const run = `${trigger.id}:${waiting.at}`;
     const compacting = trigger.compact === true && agentCompacts(session.agent) && !waiting.compactedAt;
-    const text = !compacting ? trigger.prompt
+    const text = !compacting ? runText(session.id, trigger)
       : trigger.compactMessage && agentCompactsWithMessage(session.agent) ? `/compact ${trigger.compactMessage}` : '/compact';
     let result: TriggerSend;
     try {
@@ -265,7 +313,7 @@ export class SessionTriggerRunner {
     // A once trigger that went out leaves the Session; its chat says where the message came from.
     const setBy = trigger.setBy ?? { by: 'person' as const, at: trigger.countedTo };
     const note: SessionTriggerSent = {
-      text: trigger.prompt, at: new Date(this.now()).toISOString(), setBy: setBy.by, setAt: setBy.at,
+      text, at: new Date(this.now()).toISOString(), setBy: setBy.by, setAt: setBy.at,
       ...(setBy.agent && { agent: setBy.agent }), ...(trigger.cron !== undefined && { name: trigger.name }),
     };
     await advance(current => current.at !== undefined ? null : sent(current, this.now(), this.host.machine), note);

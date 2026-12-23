@@ -262,7 +262,7 @@ export interface ParsedArgs {
   noAttachments?: string;
   /** todos done `--person-said <words>`. */
   personSaid?: string;
-  /** todos snooze and sessions snooze `--until <time>`, as typed. */
+  /** todos snooze and sessions snooze `--until <time>`, or sessions add-trigger `--until <words>`, as typed. */
   snoozeUntil?: string;
   /** `runpane groups <verb>`: the words after the verb (the group, then Sessions). */
   groupArgs?: string[];
@@ -278,6 +278,7 @@ export interface ParsedArgs {
     position?: string;
     compactMessage?: string;
     trigger?: string;
+    times?: string;
     compact?: boolean;
     instructions?: boolean;
   };
@@ -349,10 +350,10 @@ const MAX_LOCK_DURATION_MS = 86_400_000;
 const REMOTE_VALUE_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteValue.map((flag) => flag.name));
 const REMOTE_BOOLEAN_FLAGS = new Set<string>(RUNPANE_CONTRACT.flags.remoteBoolean.map((flag) => flag.name));
 /** sessions send-later's and groups' value options, and where each is kept. */
-const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger'>([
+const GROUP_VALUE_FLAGS = new Map<string, 'at' | 'why' | 'description' | 'icon' | 'color' | 'instructionsFile' | 'before' | 'position' | 'compactMessage' | 'trigger' | 'times'>([
   ['--at', 'at'], ['--why', 'why'], ['--description', 'description'], ['--icon', 'icon'], ['--color', 'color'],
   ['--instructions-file', 'instructionsFile'], ['--before', 'before'], ['--position', 'position'],
-  ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'],
+  ['--compact-message', 'compactMessage'], ['--trigger', 'trigger'], ['--times', 'times'],
 ]);
 /** Flags only some commands own; on any other they are refused rather than ignored. */
 const FLAG_OWNERS = new Map<string, readonly string[]>([
@@ -396,12 +397,13 @@ const FLAG_OWNERS = new Map<string, readonly string[]>([
   ['--await-reply', ['panels submit']],
   ['--no-attachments', ['todos review']],
   ['--person-said', ['todos done']],
-  ['--until', ['todos snooze', 'sessions snooze']],
+  ['--until', ['todos snooze', 'sessions snooze', 'sessions add-trigger']],
+  ['--times', ['sessions add-trigger']],
   ['--at', ['sessions send-later', 'sessions add-trigger']],
-  ['--why', ['sessions send-later', 'sessions add-trigger']],
+  ['--why', ['sessions send-later', 'sessions add-trigger', 'sessions stop-trigger']],
   ['--compact', ['sessions add-trigger']],
   ['--compact-message', ['sessions add-trigger']],
-  ['--trigger', ['sessions remove-trigger']],
+  ['--trigger', ['sessions remove-trigger', 'sessions stop-trigger']],
   ['--description', ['groups create', 'groups edit']],
   ['--icon', ['groups create', 'groups edit']],
   ['--color', ['groups create', 'groups edit']],

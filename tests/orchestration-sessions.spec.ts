@@ -3724,7 +3724,7 @@ async function recordTriggerCalls(page: Page) {
     Object.assign(window, { triggerCalls: calls });
     Object.assign(window.electronAPI.orchestrationSessions, {
       saveTrigger: record('save'), deleteTrigger: byId('delete'), runTrigger: byId('run'), seeTrigger: byId('see'),
-      previewSchedule: () => Promise.resolve({ success: true, data: { ok: true, scheduleText: '', nextRunAtMs: Date.now() + 3_600_000, nextRunsAtMs: [Date.now() + 3_600_000], zone: Intl.DateTimeFormat().resolvedOptions().timeZone } }),
+      previewSchedule: () => Promise.resolve({ success: true, data: { ok: true, scheduleText: '', nextRunAtMs: Date.now() + 3_600_000, nextRunsAtMs: [Date.now() + 3_600_000], stops: true, zone: Intl.DateTimeFormat().resolvedOptions().timeZone } }),
     });
   });
   // SAFETY: the init script above sets triggerCalls before the app loads.
@@ -3887,6 +3887,131 @@ test('a Session with no triggers opens on a new one, and When says what it under
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Triggers' })).toBeVisible();
   expect(await calls()).toEqual([['save', { name: 'Post the numbers', prompt: 'Post the numbers.', cron: '0 21 * * 1-5', enabled: true, compact: false }]]);
+});
+
+test('a trigger gets a name, when it stops and what to keep, and keeps them all over the main area and back', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z')]);
+  const calls = await recordTriggerCalls(page);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New trigger' });
+  expect((await layoutBox(dialog)).width).toBe(672);
+  await dialog.getByTestId('trigger-message').fill('Look for the price file.');
+  await dialog.getByLabel('Name').fill('Supplier file');
+  const when = dialog.getByLabel('When');
+  const stops = dialog.getByTestId('trigger-stops');
+  const schedule = dialog.getByRole('button', { name: 'Schedule', exact: true });
+  await when.fill('daily at 9am');
+  await expect(stops).toContainText('Never stops');
+  await stops.getByRole('button', { name: '4 times' }).click();
+  await expect(when).toHaveValue('daily at 9am, 4 times');
+  await expect(stops).toContainText('Stops after 4 runs');
+  await stops.getByRole('button', { name: 'or until it’s done' }).click();
+  await expect(stops).toContainText('Stops when Claude says it’s done, or after 4 runs');
+
+  // A date is refused, not guessed, and the way out keeps the time and the count.
+  await when.fill('daily at 9am, 4 times, until Friday');
+  await expect(dialog.getByTestId('trigger-when-reading')).toContainText('Pane can’t read a date to stop at.');
+  await expect(schedule).toBeDisabled();
+  await dialog.getByTestId('trigger-when-reading').getByRole('button', { name: 'until it’s done' }).click();
+  await expect(when).toHaveValue("daily at 9am, 4 times, until it's done");
+  await when.fill('tomorrow at 9am, 4 times');
+  await expect(dialog.getByTestId('trigger-when-reading')).toContainText('That runs once');
+  await when.fill('daily at 9am, 4 times, until the file is here');
+
+  // What to keep is offered only while the box is ticked, on a screen of its own.
+  await expect(dialog.getByRole('button', { name: 'What to keep' })).toHaveCount(0);
+  await dialog.getByLabel('Compact the conversation first').check({ force: true });
+  await dialog.getByRole('button', { name: 'What to keep' }).click();
+  const keep = page.getByRole('dialog', { name: 'What to keep' });
+  await expect(keep.getByRole('textbox', { name: 'What to keep' })).toBeFocused();
+  await page.keyboard.type('The supplier names.');
+  await keep.getByRole('button', { name: 'Back to the trigger' }).click();
+  // Esc goes back too, and drops nothing.
+  await dialog.getByRole('button', { name: 'What to keep' }).click();
+  await page.keyboard.press('Escape');
+  await expect(when).toHaveValue('daily at 9am, 4 times, until the file is here');
+  // Only Enter alone saves.
+  for (const field of [dialog.getByLabel('Name'), when, dialog.getByTestId('trigger-message')]) {
+    for (const key of ['Shift', 'Meta', 'Control', 'Alt']) await field.press(`${key}+Enter`);
+  }
+  expect(await calls()).toEqual([]);
+
+  // The shortcut Pane's other pages use, then its button.
+  await dialog.getByLabel('Name').press('ControlOrMeta+Shift+Enter');
+  const page2 = page.getByRole('region', { name: 'Trigger, expanded' });
+  await expect(page2).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByTestId('orchestration-session-bravo')).toBeVisible();
+  await expect(page2.getByLabel('Name')).toHaveValue('Supplier file');
+  await expect(page2.getByLabel('When')).toHaveValue('daily at 9am, 4 times, until the file is here');
+  await page2.getByTestId('trigger-message').fill('Look for the price file in imports.');
+  // In a small window the columns stack, and nothing sits on the message.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 1000, height: 600 });
+  const message = await layoutBox(page2.getByTestId('trigger-message'));
+  expect((await layoutBox(page2.getByLabel('When'))).y).toBeGreaterThan(message.y + message.height);
+  await page.setViewportSize(size);
+  await page2.getByRole('button', { name: 'What to keep' }).click();
+  await expect(page2.getByRole('textbox', { name: 'What to keep' })).toHaveValue('The supplier names.');
+  await page.keyboard.press('Escape');
+  for (const field of ['Name', 'When']) {
+    await page2.getByLabel(field).press('ControlOrMeta+Shift+Enter');
+    await expect(dialog).toBeVisible();
+    expect(await calls()).toEqual([]);
+    await dialog.getByRole('button', { name: /^Expand/ }).click();
+  }
+  await page2.getByRole('button', { name: /^Collapse/ }).click();
+  await expect(dialog.getByTestId('trigger-message')).toHaveValue('Look for the price file in imports.');
+  await schedule.click();
+  expect(await calls()).toEqual([['save', {
+    name: 'Supplier file', prompt: 'Look for the price file in imports.', cron: '0 9 * * *', limit: 4, until: 'the file is here',
+    compact: true, compactMessage: 'The supplier names.', enabled: true,
+  }]]);
+});
+
+test('a trigger that stopped folds away with why, leaves the bolt dark and starts again', async ({ page }) => {
+  const at = '2026-09-16T12:00:00.000Z';
+  const stopped = [
+    triggerFixture('t1', 'Supplier file', { enabled: false, nextRunAt: undefined, limit: 4, until: 'the file is here', sentRuns: 3, stopped: { at, by: 'agent', agent: 'Claude', said: 'it has 212 prices' } }),
+    triggerFixture('t2', 'Chart check', { enabled: false, nextRunAt: undefined, limit: 2, sentRuns: 2, stopped: { at, by: 'limit' } }),
+  ];
+  await installSessionsFixture(page, [
+    { ...sessionFixture('alpha', 'Alpha', '', '', at), triggers: [triggerFixture('t0', 'Morning check', { limit: 4, sentRuns: 2 }), ...stopped] },
+    { ...sessionFixture('bravo', 'Bravo', '', '', at), triggers: stopped },
+  ]);
+  const calls = await recordTriggerCalls(page);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = (id: string) => page.getByTestId(`orchestration-session-${id}`).locator('xpath=ancestor::*[@data-sidebar-row]');
+  await expect(row('alpha').getByTestId('session-trigger')).toHaveCount(1);
+  await expect(row('bravo').getByTestId('session-trigger')).toHaveCount(0);
+  await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const list = page.getByRole('dialog', { name: 'Triggers' });
+  await expect(list.getByTestId('trigger-row')).toHaveCount(1);
+  await expect(list.getByTestId('trigger-row')).toContainText('Every weekday at 9:00 AM · 2 of 4 done');
+  const rows = list.getByTestId('trigger-stopped-row');
+  await expect(rows).toHaveCount(0);
+  await list.getByRole('button', { name: '2 stopped' }).click();
+  await expect(rows.nth(0)).toContainText(/Stopped .+, after 3 runs\. Claude said it’s done: it has 212 prices\./);
+  await expect(rows.nth(1)).toContainText('after 2 of 2 runs.');
+  await list.getByRole('button', { name: 'Start again: Supplier file' }).click();
+  // The host keeps the limit: it isn't sent, only turned on.
+  const [, sent] = (await calls()).at(-1) ?? [];
+  expect(sent).toMatchObject({ id: 't1', enabled: true });
+  expect(Object.keys(sent ?? {})).not.toContain('limit');
+
+  // Opened, it says the same, and taking the limit off clears it.
+  await rows.nth(1).getByRole('button', { name: /^Chart check/ }).click();
+  const form = page.getByRole('dialog', { name: 'Edit trigger' });
+  await expect(form.getByTestId('trigger-stopped')).toContainText('after 2 of 2 runs.');
+  await expect(form.getByLabel('When')).toHaveValue(/, 2 times$/);
+  await form.getByLabel('When').fill('weekdays at 9am');
+  await form.getByRole('button', { name: 'Start again' }).click();
+  expect((await calls()).at(-1)).toEqual(['save', expect.objectContaining({ id: 't2', enabled: true, limit: null })]);
 });
 
 test('a new trigger keeps its unsent message after Esc and Back, until it is scheduled', async ({ page }) => {
