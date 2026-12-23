@@ -156,6 +156,12 @@ const tcpHandlerSchema = boundary.object({
   TCPForward: boundary.optional(boundary.string),
   TerminateTLS: boundary.optional(boundary.string),
 });
+const webSiteSchema = boundary.object({
+  Handlers: boundary.optional(boundary.nullable(boundary.jsonObject)),
+});
+const webProxySchema = boundary.object({
+  Proxy: boundary.optional(boundary.string),
+});
 
 /** The Serve handlers on the current tailnet profile, from `tailscale serve status --json`. */
 export interface TailscaleServeHandlers {
@@ -163,8 +169,11 @@ export interface TailscaleServeHandlers {
   hasTlsTerminatedForward(listenPort: number): boolean;
   /** Where `:443` sends traffic now (its `TCPForward`, or a description), or null when nothing serves it. */
   port443Target(): string | null;
-  /** Whether an HTTPS web handler exists for `<dnsName>:<port>`. */
-  hasHttpsHandler(dnsName: string, port: number): boolean;
+  /**
+   * The reverse-proxy URL for `<dnsName>:<port>`, or null when that site has no single proxy.
+   * The mount at `/` wins when several are set.
+   */
+  httpsProxyTarget(dnsName: string, port: number): string | null;
   /** Whether Funnel publishes `<dnsName>:<port>` to the internet. */
   funnelOn(dnsName: string, port: number): boolean;
 }
@@ -189,8 +198,16 @@ export function readTailscaleServeHandlers(serveStatusJson: string): TailscaleSe
       if (tcp['443'] === undefined) return null;
       return decodeOptionalBoundary(tcp['443'], tcpHandlerSchema)?.TCPForward || 'a different Serve handler';
     },
-    hasHttpsHandler(dnsName, port) {
-      return Object.prototype.hasOwnProperty.call(web, `${dnsName}:${port}`);
+    httpsProxyTarget(dnsName, port) {
+      const mounts = decodeOptionalBoundary(web[`${dnsName}:${port}`], webSiteSchema)?.Handlers;
+      if (!mounts) return null;
+      const root = decodeOptionalBoundary(mounts['/'], webProxySchema)?.Proxy;
+      if (root) return root;
+      const proxies = Object.values(mounts).flatMap((handler) => {
+        const proxy = decodeOptionalBoundary(handler, webProxySchema)?.Proxy;
+        return proxy ? [proxy] : [];
+      });
+      return proxies.length === 1 ? proxies[0] : null;
     },
     funnelOn(dnsName, port) {
       return parsed?.AllowFunnel?.[`${dnsName}:${port}`] === true;

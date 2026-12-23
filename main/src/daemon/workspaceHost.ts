@@ -330,9 +330,10 @@ export class PaneWorkspaceHostController {
       const handlers = readTailscaleServeHandlers((await this.runServe(tailscale, ['status', '--json'])).stdout);
       // Glasses tokens are refused while Funnel publishes this port to the internet.
       this.glasses.setFunnelOn(handlers.funnelOn(self.dnsName, WORKSPACE_HTTPS_PORT));
-      // Serve handlers belong to one tailnet profile, so a tailnet switch drops this one.
-      if (this.servedPort !== port || !handlers.hasHttpsHandler(self.dnsName, WORKSPACE_HTTPS_PORT)) {
-        const target = `http://127.0.0.1:${port}/${this.pathSecret}`;
+      // A tailnet switch drops the handler. One that is still listed can point at a listener
+      // from an earlier start, so the proxy has to name this port and this launch's secret.
+      const target = `http://127.0.0.1:${port}/${this.pathSecret}`;
+      if (this.servedPort !== port || handlers.httpsProxyTarget(self.dnsName, WORKSPACE_HTTPS_PORT) !== target) {
         const serve = await this.runServe(tailscale, ['--bg', `--https=${WORKSPACE_HTTPS_PORT}`, target]);
         if (!serve.ok) {
           const output = `${serve.stderr}\n${serve.stdout}`;
