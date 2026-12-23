@@ -1,10 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import type * as monaco from 'monaco-editor';
 import type { FilePreviewKind } from '../../../../../shared/utils/filePreview';
 import type { FilePreviewListing } from '../../../../../shared/types/filePreview';
 import { MarkdownPreview } from '../../MarkdownPreview';
 import { MonacoErrorBoundary } from '../../MonacoErrorBoundary';
 import { isLightTheme, useTheme } from '../../../contexts/ThemeContext';
 import { FilePreviewActions, FilePreviewNotice } from './MediaFilePreview';
+import { subscribeToFileChanges } from './editorFileIo';
+import { showInMonaco } from './monacoPosition';
 import { usePreviewUrl } from './usePreviewUrl';
 import { ipcErrorMessage } from '../../../utils/ipcErrorMessage';
 import { fileExtension, getLanguageFromPath } from './fileKinds';
@@ -105,14 +108,26 @@ function FontSpecimen({ url, sessionId, filePath }: { url: string; sessionId: st
   );
 }
 
+/** The file's text, read-only. A rewrite changes only what differs, so a selection and the scroll stay put. */
+function SourceView({ content, language }: { content: string; language: string }) {
+  const { theme } = useTheme();
+  const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
+  useEffect(() => showInMonaco(editor, content), [editor, content]);
+  return (
+    <MonacoErrorBoundary><Suspense fallback={<CodeSkeleton label="Loading source editor" />}><Editor theme={isLightTheme(theme) ? 'light' : 'vs-dark'} defaultValue={content} onMount={setEditor} language={language} options={{ readOnly: true, domReadOnly: true, folding: true, minimap: { enabled: false }, wordWrap: 'on', automaticLayout: true }} /></Suspense></MonacoErrorBoundary>
+  );
+}
+
 export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: PreviewProps) {
   const { url, error: urlError } = usePreviewUrl(sessionId, filePath);
-  const { theme } = useTheme();
   const [source, setSource] = useState(false);
   const [document, setDocument] = useState<{ text: string; truncated: boolean } | null>(null);
   const [listing, setListing] = useState<FilePreviewListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const isText = ['markdown', 'table', 'structured'].includes(kind);
+  // An agent may rewrite the file while it shows: each change reads it again, and the text before it stays up until then.
+  const [reads, setReads] = useState(0);
+  useEffect(() => isText ? subscribeToFileChanges(sessionId, filePath, () => setReads(count => count + 1)) : undefined, [isText, sessionId, filePath]);
   useEffect(() => {
     if (!url) return;
     const controller = new AbortController();
@@ -120,7 +135,7 @@ export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: Pre
       try {
         if (isText) {
           const result = await readPreviewText(url, controller.signal);
-          if (!controller.signal.aborted) setDocument(result);
+          if (!controller.signal.aborted) { setDocument(result); setError(null); }
         } else if (kind === 'archive' || kind === 'sqlite') {
           const result: FilePreviewListing = await window.electronAPI.invoke('file:preview-list', { sessionId, filePath });
           if (!controller.signal.aborted) setListing(result);
@@ -131,10 +146,11 @@ export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: Pre
     };
     void load();
     return () => controller.abort();
-  }, [url, isText, kind, sessionId, filePath]);
+  }, [url, isText, kind, sessionId, filePath, reads]);
 
   const notice = (message: string) => <FilePreviewNotice sessionId={sessionId} filePath={filePath} message={message} />;
-  if (urlError || error) return notice(urlError || error || 'Cannot preview this file.');
+  // A read that fails while the file is being replaced leaves the text that shows; the next change reads it again.
+  if (urlError || (error && !document)) return notice(urlError || error || 'Cannot preview this file.');
   const loading = !url || (isText && !document) || ((kind === 'archive' || kind === 'sqlite') && !listing);
   const skeleton = (
     <div className="h-full flex flex-col bg-surface-primary">
@@ -184,7 +200,7 @@ export function DocumentFilePreview({ sessionId, filePath, fileName, kind }: Pre
         : table ? <PreviewTable columns={table.rows[0] ?? []} rows={table.rows.slice(1)} />
         : !source && kind === 'markdown' ? <div className="h-full overflow-auto p-6"><MarkdownPreview content={content} /></div>
         : (
-          <MonacoErrorBoundary><Suspense fallback={<CodeSkeleton label="Loading source editor" />}><Editor theme={isLightTheme(theme) ? 'light' : 'vs-dark'} value={content} language={getLanguageFromPath(filePath)} options={{ readOnly: true, domReadOnly: true, folding: true, minimap: { enabled: false }, wordWrap: 'on', automaticLayout: true }} /></Suspense></MonacoErrorBoundary>
+          <SourceView content={content} language={getLanguageFromPath(filePath)} />
         )}
       </div>
     </div>

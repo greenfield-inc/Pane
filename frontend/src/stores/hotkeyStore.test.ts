@@ -440,6 +440,21 @@ describe('hotkeyStore keyboard shortcut preference', () => {
     expect(action).toHaveBeenCalledOnce();
   });
 
+  it('leaves Cmd/Ctrl+Up and Down to a text field that holds text, and switches Panes from an empty one', () => {
+    const action = vi.fn();
+    useConfigStore.setState({ config: {} });
+    useHotkeyStore.getState().register({ id: 'cycle-sidebar-session-prev', label: 'Previous Pane', category: 'navigation', action });
+    const preventDefault = vi.fn();
+    const upIn = (field: { tagName: string; type?: string; value: string }) => press(keyboardEvent({ key: 'ArrowUp', code: 'ArrowUp', ctrlKey: true }, { ...textarea, ...field }, preventDefault));
+    upIn({ tagName: 'TEXTAREA', value: 'A long message' });
+    expect(action).not.toHaveBeenCalled();
+    expect(preventDefault).not.toHaveBeenCalled();
+    upIn({ tagName: 'TEXTAREA', value: '' });
+    expect(action).toHaveBeenCalledOnce();
+    upIn({ tagName: 'INPUT', type: 'checkbox', value: 'on' });
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
   it('lets F6 reach Pane from a text field but keeps plain arrows in it', () => {
     const action = vi.fn();
     useConfigStore.setState({ config: {} });
