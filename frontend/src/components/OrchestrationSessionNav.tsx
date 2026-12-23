@@ -15,6 +15,8 @@ import { TriggerMark, TriggerMenuItem } from './triggers/TriggerMark';
 import { useTriggerSheet } from './triggers/triggerView';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
 import { SnoozedSection } from './sessionSnooze/SnoozedSection';
+import { SidebarSectionHeader } from './SidebarSectionHeader';
+import { SIDEBAR_ROW } from './sidebarRow';
 import { onOpenNewSessionRequest } from '../utils/openNewSession';
 import {
   useOrchestrationSessionStore,
@@ -533,18 +535,18 @@ export function OrchestrationSessionNav({
         onClick={event => { if (selectOnClick(event, session, placement) || arriving) return; openApprovalsFromCount(event.target, session.id); resumeChatOnOpen(session); void openSession(session.id); }}
         onContextMenu={event => handleSessionContextMenu(event, session)}
         onKeyDown={event => handleSessionKeyDown(event, session, placement)}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded pl-2 pr-1.5 py-1 text-left focus:outline-none"
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded pl-2 pr-1.5 py-1 text-left focus:outline-none"
       >
         {moveLabel ? (
           <>
             {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
-            <span className="min-w-0 flex-1 truncate text-[13px] text-text-muted">{label}</span>
+            <span className="min-w-0 flex-1 truncate text-text-muted">{label}</span>
             <span data-testid="session-move-label" className="max-w-[55%] flex-shrink-0 truncate text-[11px] text-text-tertiary">{moveLabel}</span>
           </>
         ) : session.paused ? (
           <>
             {leading(<PausedGlyph size="sm" className="flex-shrink-0" />)}
-            <span className="min-w-0 flex-1 truncate text-[13px] text-text-muted">{label}</span>
+            <span className="min-w-0 flex-1 truncate text-text-muted">{label}</span>
           </>
         ) : profiles ? (
           <>
@@ -566,7 +568,7 @@ export function OrchestrationSessionNav({
     );
 
     return (
-      <div key={`${placement}-${session.id}`} className="group/orchestration-session relative" {...drag.target}>
+      <div key={`${placement}-${session.id}`} className="group/orchestration-session relative flow-root" {...drag.target}>
         {drag.indicator && (
           <div
             data-testid="session-drop-indicator"
@@ -575,7 +577,8 @@ export function OrchestrationSessionNav({
           />
         )}
         <div data-sidebar-row data-sidebar-selected={isOpen || undefined} className={cn(
-          'group/orchestration-row relative mx-2 flex h-7 w-[calc(100%-1rem)] items-center rounded-md text-[13px] transition-colors',
+          SIDEBAR_ROW,
+          'group/orchestration-row relative transition-colors',
           isSelected ? 'bg-surface-navigation-selected text-text-primary' : isOpen ? 'bg-surface-selected text-text-primary' : 'text-text-secondary hover:bg-surface-hover',
         )}>
           {!profiles && (paneRows.length > 0 ? (
@@ -621,7 +624,7 @@ export function OrchestrationSessionNav({
           </span>
         </div>
         {paneRows.length > 0 && (
-          <div id={panesId} className={cn('ml-6', !expanded && 'hidden')}>{paneRows}</div>
+          <div id={panesId} className={cn('ml-4', !expanded && 'hidden')}>{paneRows}</div>
         )}
       </div>
     );
@@ -725,26 +728,14 @@ export function OrchestrationSessionNav({
   return (
     <>
       {hasPinnedContent && (
-        <div className="mt-3" role="group" aria-label="Pinned">
-          <div data-testid="orchestration-pinned-section-header" className="group/section flex items-center justify-between gap-2 pl-4 pr-3 py-1">
-            <button
-              type="button"
-              data-sidebar-item
-              aria-expanded={isPinnedSectionExpanded}
-              aria-controls="orchestration-pinned-list"
-              onClick={() => setPinnedSectionExpanded(!isPinnedSectionExpanded)}
-              className="min-w-0 flex-1 flex items-center justify-between gap-2 text-left text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary"
-            >
-              <span className="truncate">Pinned</span>
-              <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-                {isPinnedSectionExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 text-current" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 text-current" />
-                )}
-              </span>
-            </button>
-          </div>
+        <div role="group" aria-label="Pinned">
+          <SidebarSectionHeader
+            label="Pinned"
+            expanded={isPinnedSectionExpanded}
+            onToggle={() => setPinnedSectionExpanded(!isPinnedSectionExpanded)}
+            controls="orchestration-pinned-list"
+            testId="orchestration-pinned-section-header"
+          />
           {isPinnedSectionExpanded && (
             <div id="orchestration-pinned-list">
               {pinnedSessions.map(session => renderSessionRow(session, 'pinned'))}
@@ -754,42 +745,16 @@ export function OrchestrationSessionNav({
         </div>
       )}
       {sessionsVisible && <div className="contents" role="group" aria-label="Sessions">
-        <div data-testid="sessions-section-header" className="pane-sidebar-sessions-header group/section sticky top-0 bottom-8 z-30 mt-3 flex h-8 shrink-0 items-center justify-between gap-2 bg-surface-secondary pl-4 pr-3 py-1">
-          <button
-            type="button"
-            data-sidebar-item
-            aria-expanded={sectionExpanded}
-            aria-controls="orchestration-sessions-list"
-            onClick={() => setSectionExpanded(!sectionExpanded)}
-            className="min-w-0 flex-1 flex items-center justify-between gap-2 text-left text-[10px] font-semibold uppercase tracking-wider leading-4 text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary"
-          >
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate">Sessions</span>
-              {availability === 'loading' && <LoadingStatus label="Loading Sessions" />}
-            </span>
-            <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-              {sectionExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 text-current" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-current" />
-              )}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-testid="new-orchestration-session"
-            aria-label="New Session"
-            title="New Session"
-            onClick={event => {
-              event.stopPropagation();
-              if (profiles) requestOpenNewSession();
-              else setShowCreate(true);
-            }}
-            className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <SidebarSectionHeader
+          label="Sessions"
+          status={availability === 'loading' && <LoadingStatus label="Loading Sessions" />}
+          expanded={sectionExpanded}
+          onToggle={() => setSectionExpanded(!sectionExpanded)}
+          controls="orchestration-sessions-list"
+          add={{ label: 'New Session', testId: 'new-orchestration-session', onClick: () => { if (profiles) requestOpenNewSession(); else setShowCreate(true); } }}
+          className="pane-sidebar-sessions-header sticky top-0 bottom-9 z-30"
+          testId="sessions-section-header"
+        />
         <div id="orchestration-sessions-list" hidden={!sectionExpanded}>
         {sessionError && (
           <div className="mx-3 mb-1 rounded border border-status-error/40 bg-status-error/10 px-2 py-1.5 text-[11px] text-text-primary" role="alert">

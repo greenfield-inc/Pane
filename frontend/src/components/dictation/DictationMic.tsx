@@ -111,7 +111,7 @@ function DictationTimer({ startedAt, running = true, className }: { startedAt: n
  * The mic's options, opened by a right-click or a long press on `children`:
  * Live or Recorded, "Send when I stop", and the way to the voice keys.
  */
-function DictationOptions({ children, composer, sendsOnStop = true }: { children: ReactElement; composer?: boolean; sendsOnStop?: boolean }) {
+function DictationOptions({ children, composer, sendsOnStop = true, onHide }: { children: ReactElement; composer?: boolean; sendsOnStop?: boolean; /** With no voice key: takes the mic away until there is one. */ onHide?: () => void }) {
   const host = useDictationStore(state => state.host);
   const mode = useDictationStore(state => state.mode);
   const sendOnStop = useDictationStore(state => state.sendOnStop);
@@ -131,6 +131,7 @@ function DictationOptions({ children, composer, sendsOnStop = true }: { children
       separatorBefore: rows.length > 0,
       onClick: () => requestOpenSettings({ category: 'integrations' }),
     },
+    ...(onHide ? [{ id: 'hide', label: 'Hide on this device', description: 'Until you add a voice key', onClick: onHide }] : []),
   ];
   return <Dropdown contextMenu className={composer ? 'chat-anchor-dictation' : undefined} menuClassName={composer ? 'composer-menu' : undefined}
     position={composer ? 'top-left' : 'bottom-right'} width="lg" menuLabel="Dictation options" header="Dictation"
@@ -149,35 +150,30 @@ function keepFocus(event: { preventDefault(): void }) {
   event.preventDefault();
 }
 
+/** The mic, with an amber dot while there is no voice key. */
+function DictationGlyph({ setup }: { setup: boolean }) {
+  return <span className="chat-dictation-glyph"><Mic className="h-4 w-4" aria-hidden />{setup && <i className="chat-dictation-dot" aria-hidden />}</span>;
+}
+
 /**
- * The chat composer's mic, left of its Send. With no voice key it reads
- * "Set up dictation" and opens Settings › Integrations; its × hides it on this
- * device until there is a key. A narrow row has the plain mic with an amber dot,
- * and no ×.
- * `onSetupHidden`: it was hidden from the keyboard, so focus needs a new home.
+ * The chat composer's mic, left of its Send. With no voice key it has an amber
+ * dot and opens Settings › Integrations; Hide in its options takes it away on
+ * this device until there is a key.
+ * `onSetupHidden`: it was hidden, so focus needs a new home.
  */
 export function ChatDictationMic({ dictation, onSetupHidden }: { dictation: PanelDictation; onSetupHidden: () => void }) {
   const setupHidden = useDictationStore(state => state.setupHidden && !state.host?.availableModes.length);
   if (!dictation.ready || (setupHidden && dictation.phase === 'idle')) return null;
   const { mic } = dictation;
   if (mic.look === 'setup' && dictationTransport().opensSettings) {
-    return <span className="chat-dictation-setup">
-      <DictationOptions composer>
-        <ComposerTooltip content="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations.">
-          <button type="button" className="chat-dictation-setup-open" data-testid="chat-mic" aria-label={mic.label} disabled={mic.dimmed}
-            onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
-            <span className="chat-dictation-glyph"><Mic className="chat-chip-icon" aria-hidden /><i className="chat-dictation-dot" aria-hidden /></span>
-            <span className="chat-chip-label">{mic.label}</span>
-          </button>
-        </ComposerTooltip>
-      </DictationOptions>
-      <ComposerTooltip content="Hide on this device. The mic comes back once you add a voice key in Settings › Integrations.">
-        <button type="button" className="chat-dictation-setup-hide" aria-label="Hide Set up dictation"
-          onMouseDown={keepFocus} onClick={event => { hideDictationSetup(); if (event.detail === 0) onSetupHidden(); }}>
-          <X aria-hidden />
+    return <DictationOptions composer onHide={() => { hideDictationSetup(); onSetupHidden(); }}>
+      <ComposerTooltip content="Dictation needs a Deepgram or fal key. Add one in Settings › Integrations.">
+        <button type="button" className="chat-icon chat-dictation-mic" data-testid="chat-mic" data-look={mic.look} aria-label={mic.label} disabled={mic.dimmed}
+          onMouseDown={keepFocus} onClick={() => requestOpenSettings({ category: 'integrations' })}>
+          <DictationGlyph setup />
         </button>
       </ComposerTooltip>
-    </span>;
+    </DictationOptions>;
   }
   return <DictationControls dictation={dictation} />;
 }
@@ -211,7 +207,7 @@ export function DictationControls({ dictation, sendsOnStop = true }: { dictation
   const button = <ComposerTooltip content={withShortcut(mic.label, shortcut)}>
     <button type="button" className="chat-icon chat-dictation-mic" data-testid="dictation-mic" data-look={mic.look} aria-label={mic.label} disabled={mic.dimmed}
       onMouseDown={keepFocus} onClick={dictation.toggle}>
-      <span className="chat-dictation-glyph"><Mic className="h-4 w-4" aria-hidden />{mic.look === 'setup' && <i className="chat-dictation-dot" aria-hidden />}</span>
+      <DictationGlyph setup={mic.look === 'setup'} />
     </button>
   </ComposerTooltip>;
   // The options open a menu and Settings, which a pop-up card's small window has no room or way for.

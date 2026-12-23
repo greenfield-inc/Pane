@@ -470,10 +470,10 @@ composer marks it in amber like a mode that never asks.
   **✓** stand where the mic was. ✕ throws the words away. ✓, the Dictate key (⌥⌘V on macOS, Ctrl+K Ctrl+V on
   Windows and Linux) or Esc ends the recording, and the cleaned-up text joins the draft, unsent. Send, Queue or Enter pressed while it listens or cleans up the text
   ends the recording, and the message goes once its words are in the box; the button spins until then. When
-  no words come back, nothing is sent and the line above the box says why. With no voice key the mic reads **Set up dictation** and opens
-  Settings › Integrations; its **×** hides it on this device for good
+  no words come back, nothing is sent and the line above the box says why. With no voice key the mic has an amber dot and opens
+  Settings › Integrations; **Hide on this device** in its right-click menu takes it away
   (`pane-dictation-setup-hidden:v1` in local storage), and the mic comes back by itself once this
-  computer has a voice key. Where that label doesn't fit, it is the plain mic with an amber dot and no **×**. A message about the microphone or the voice service shows on a line above
+  computer has a voice key. A message about the microphone or the voice service shows on a line above
   the box, with the button that fixes it before **Dismiss**: **Open Settings** for a voice key, or the
   system's own settings for a microphone that did not open
   ([Microphone permission](CONTROLLERS.md#microphone-permission)). Right-click the mic for Live or Recorded and **Send when I stop** (off by default). Switching

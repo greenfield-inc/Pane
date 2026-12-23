@@ -196,27 +196,10 @@ dialog.chat-confirm { position:static; inset:auto; width:auto; max-width:none; m
 .chat-dictation-live { width:9px; height:9px; border-radius:999px; background:var(--chat-muted-foreground); }
 .chat-dictation-live[data-on] { background:var(--color-status-error); }
 .chat-dictation-time { font-size:14px; font-variant-numeric:tabular-nums; color:var(--chat-muted-foreground); }
-/* No voice key: "Set up dictation" in a pill with its ×; a narrow box has the plain mic with an amber dot. */
 .chat-anchor-dictation { display:flex; flex:0 0 auto; }
-.chat-dictation-setup { display:inline-flex; align-items:center; flex-shrink:0; gap:6px; height:28px; padding:0 4px 0 0; border:1px solid var(--chat-border); border-radius:999px; font-size:13px; color:var(--chat-muted-foreground); }
-.chat-dictation-setup-open { position:relative; display:inline-flex; align-items:center; gap:6px; height:26px; padding-left:10px; border-radius:999px 0 0 999px; }
-.chat-dictation-setup-hide { position:relative; display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:999px; background:var(--chat-muted); color:var(--chat-foreground); }
-.chat-dictation-setup-hide svg { width:11px; height:11px; }
-.chat-dictation-setup :is(.chat-dictation-setup-open,.chat-dictation-setup-hide):hover:not(:disabled) { color:var(--chat-foreground); }
-.chat-dictation-setup-hide:hover { background:color-mix(in oklab,var(--chat-foreground) 18%,var(--chat-background)); }
 .chat-dictation-glyph { position:relative; display:inline-flex; flex-shrink:0; }
-.chat-dictation-dot { display:none; position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:999px; background:var(--color-status-warning); }
-.chat-dictation-mic .chat-dictation-dot { display:block; }
-@container chat-composer (max-width:560px) {
-  .chat-dictation-setup { height:auto; padding:0; border:0; color:var(--chat-foreground); }
-  .chat-dictation-setup-open { justify-content:center; width:28px; height:28px; padding:0; border-radius:8px; }
-  .chat-dictation-setup-open:hover:not(:disabled) { background:var(--chat-muted); }
-  .chat-dictation-setup :is(.chat-chip-label,.chat-dictation-setup-hide) { display:none; }
-  .chat-dictation-setup .chat-chip-icon { width:16px; height:16px; }
-  .chat-dictation-dot { display:block; }
-}
+.chat-dictation-dot { position:absolute; top:-2px; right:-3px; width:7px; height:7px; border-radius:999px; background:var(--color-status-warning); }
 .chat-composer-actions[data-layout=phone] .chat-dictation-recording { height:44px; }
-.chat-composer-actions[data-layout=phone] .chat-dictation-setup-open { width:44px; height:44px; border-radius:999px; }
 /* While listening, the box shows the draft and the words heard so far; the text area keeps focus underneath, read-only. */
 .chat-input-box[data-dictating] > textarea { position:absolute; inset:0; height:100% !important; opacity:0; pointer-events:none; }
 .chat-dictation-preview { overflow-y:auto; white-space:pre-wrap; overflow-wrap:break-word; }
