@@ -852,9 +852,11 @@ same width, or an empty one ("Nothing open here", with **+** and ✕), so the
 chat never moves on a switch. Closing a split yourself closes it everywhere;
 tiled Sessions keep their own.
 The panel button at the top right (or **Toggle Right Panel**) opens the right
-sidebar, which starts closed. Its tabs are **Overview**, which it opens on,
-**Files** and **Changes**; drag its edge to resize it. A `pane://open?session=`
-link opens the Session with the sidebar on Overview. A layout saved when
+sidebar. Its tabs are **Overview**, which it first opens on, **Files** and
+**Changes**; drag its edge to resize it. The sidebar, its tab and the terminal
+at the bottom stay as you left them in every Session and after a restart, as in
+a Pane; a tiled Session keeps its own, and starts with both closed. A
+`pane://open?session=` link opens the Session with the sidebar on Overview. A layout saved when
 Overview was a tab in the split opens without it: a split that held nothing
 else closes, and every other tab stays where it was.
 

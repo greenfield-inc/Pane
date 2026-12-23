@@ -90,9 +90,10 @@ for (const theme of ['light', 'night-owl']) {
   }
 }
 
-/** Opens the Session's right sidebar, which shows the Overview first. */
+/** Opens the Session's right sidebar, unless another Session left it open. It shows the Overview first. */
 async function showOverview(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: 'Show details', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^(Show|Hide) details$/ })).toBeEnabled();
+  if (await page.getByRole('button', { name: 'Show details', exact: true }).isVisible()) await page.getByRole('button', { name: 'Show details', exact: true }).click();
   const overview = page.getByRole('complementary', { name: 'Session overview' });
   await expect(overview.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   return overview;
@@ -251,9 +252,9 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
   });
   expect(configUpdates).toContainEqual({ defaultOrchestratorAgent: 'codex' });
   await expect(page.getByText('Roadmap context stays here.', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Show details', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Show details', exact: true }).click();
+  // The sidebar is open here too, as it was left.
+  await expect(page.getByRole('button', { name: 'Hide details', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Rename Session' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Release checklist renamed');
   await page.getByRole('button', { name: 'Save name', exact: true }).click();
@@ -279,10 +280,38 @@ test('Sessions create, rename, switch, and keep chat surfaces focused', async ({
 
   await page.getByRole('button', { name: 'Open Session Release checklist renamed', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Release checklist renamed', exact: true })).toBeAttached();
-  await page.getByRole('button', { name: 'Show details', exact: true }).click();
   await expect(page.getByText('Checklist context stays here.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Onboarding context stays here.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
+});
+
+test('the sidebar and the terminal stay as they were left, in every Session and after a restart', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await installSessionsFixture(page, [
+    sessionFixture('roadmap', 'Roadmap', '', '', '2026-09-16T12:00:00.000Z'),
+    sessionFixture('onboarding', 'Onboarding', '', '', '2026-09-16T12:01:00.000Z'),
+  ]);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-roadmap').click();
+  await page.getByRole('button', { name: 'Show details', exact: true }).click();
+  await page.getByRole('button', { name: 'Expand terminal', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Collapse terminal', exact: true })).toBeVisible();
+
+  await page.getByTestId('orchestration-session-onboarding').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Onboarding', exact: true })).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Hide details', exact: true })).toBeVisible();
+  // Its own terminal was never opened: none starts by itself.
+  await expect(page.getByRole('button', { name: 'Expand terminal', exact: true })).toBeVisible();
+
+  await page.reload();
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-roadmap').click();
+  await expect(page.getByRole('button', { name: 'Hide details', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Hide details', exact: true }).click();
+  await page.getByTestId('orchestration-session-onboarding').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Onboarding', exact: true })).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Show details', exact: true })).toBeVisible();
 });
 
 test('Session creation agent picker supports native radio keyboard semantics', async ({ page }) => {
@@ -1803,8 +1832,8 @@ test('Sessions open persistent shell and Files panels in their own workspace', a
   await expect(page.getByRole('complementary', { name: 'Session files' })).toHaveCount(0);
   await page.getByTestId('orchestration-session-tools').click();
   await page.getByRole('button', { name: 'Expand terminal', exact: true }).click();
-  await page.getByRole('button', { name: 'Show details', exact: true }).click();
-  await page.getByRole('tab', { name: 'Files', exact: true }).click();
+  // The sidebar is open here still, on the Files it was left on.
+  await expect(page.getByRole('button', { name: 'Hide details', exact: true })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Session files' })).toBeVisible();
   await expect.poll(readPanels).toHaveLength(3);
   await closeFile.click();
