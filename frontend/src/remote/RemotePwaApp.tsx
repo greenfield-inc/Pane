@@ -916,6 +916,7 @@ export function RemotePwaApp() {
   /** Shows the new address at once, then saves it on the host for every client; a refused save goes back. */
   const navigateBrowser = useCallback((panel: ToolPanel, currentUrl: string) => {
     if (!adapter) return;
+    setActionError(null);
     const state = { ...panel.state, customState: { ...panel.state.customState, currentUrl } };
     const shown = { ...panel, state };
     upsertPanel(shown);
@@ -937,6 +938,7 @@ export function RemotePwaApp() {
 
   const requestPhoneAddress = useCallback((port: number) => {
     if (!adapter) return;
+    setActionError(null);
     adapter.requestPhoneAddress(port).catch((error: Error) => {
       if (adapter === activeRuntimeRef.current) setActionError(error instanceof Error ? error.message : 'Could not open this port.');
     });
@@ -1080,6 +1082,7 @@ export function RemotePwaApp() {
   const resumeOnOpen = affordances.resumePausedOnOpen === true;
   const resumeOpenedPanel = useCallback((panel: ToolPanel | undefined) => {
     if (!adapter || !resumeOnOpen || !panel || !pausedMarkOf(panel)) return;
+    setActionError(null);
     adapter.resumePanel(panel.id).catch((error: Error) => {
       if (adapter === activeRuntimeRef.current) setActionError(error.message || 'Could not resume the tab.');
     });
@@ -1092,6 +1095,7 @@ export function RemotePwaApp() {
 
   const selectPanel = useCallback((panelId: string) => {
     if (!adapter || !selectedSessionId) return;
+    setActionError(null);
     if (panelId !== selectedPanel?.id) resumeOpenedPanel(selectedPanels.find(panel => panel.id === panelId));
     setSelectedPanel(panelId);
     void adapter.setActivePanel(selectedSessionId, panelId).catch(error => {
@@ -1143,6 +1147,7 @@ export function RemotePwaApp() {
 
   const changePushControl = useCallback((key: 'needsInputEnabled' | 'completedEnabled', value: boolean) => {
     if (!adapter) return;
+    setActionError(null);
     const next = { ...pushControls, [key]: value };
     setPushControls(next);
     void updateNativePushControls(adapter, { [key]: value }).then(status => {
