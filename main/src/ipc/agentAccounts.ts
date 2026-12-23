@@ -3,8 +3,9 @@ import type { IpcMain } from 'electron';
 import { teammatePaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { AppServices } from './types';
 import { PaneError, paneErrorText, reasonOf } from '../../../shared/paneError';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import {
+  agentAccountVendor,
   ACCOUNT_VENDOR_INFO,
   accountIdSchema,
   accountNameProblem,
@@ -13,17 +14,21 @@ import {
   accountTitle,
   accountVendor,
   isOriginalAccount,
+  originalAccount,
   type AccountId,
   type AccountVendor,
 } from '../../../shared/types/agentAccounts';
 import { accountSignInOf, type TerminalPanelState } from '../../../shared/types/panels';
 import { getPaneEventSink } from '../core/runtime';
-import { accountName, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus } from '../services/agentAccounts';
+import { AccountSignIns } from '../services/accountSignIn';
+import { accountName, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, tabAccounts } from '../services/agentAccounts';
+import { resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { AppConfig } from '../types/config';
 
-const CHANNELS = ['accounts:list', 'accounts:status', 'accounts:add', 'accounts:rename', 'accounts:remove', 'accounts:set-default', 'accounts:sign-in'] as const;
+const CHANNELS = ['accounts:list', 'accounts:status', 'accounts:add', 'accounts:rename', 'accounts:remove', 'accounts:set-default', 'accounts:sign-in',
+  'accounts:sign-in-start', 'accounts:sign-in-read', 'accounts:sign-in-type', 'accounts:sign-in-stop', 'accounts:for-tab'] as const;
 
 /** "Work laptop" → `work-laptop`, with a number where another account already has the folder. */
 function newAccountId(vendor: AccountVendor, name: string, config: AppConfig): AccountId {
@@ -36,7 +41,7 @@ function newAccountId(vendor: AccountVendor, name: string, config: AppConfig): A
   }
 }
 
-/** Settings › Accounts, the Session menu's Account and the sign-in tab (docs/ACCOUNTS.md). The owner's only. */
+/** Settings › Accounts, the Session menu's Account, the sign-in dialog and the sign-in tab (docs/ACCOUNTS.md). The owner's only. */
 export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServices, commandRegistry: PaneCommandRegistry): void {
   const { configManager, sessionManager } = services;
   const changed = () => getPaneEventSink().send(ACCOUNTS_CHANGED_EVENT);
@@ -47,11 +52,11 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
     last = shown(config);
     changed();
   });
-  const register = (channel: typeof CHANNELS[number], handler: (input: PaneCommandValue) => object | Promise<object>) => {
-    commandRegistry.register(channel, async (input: PaneCommandValue) => {
+  const register = (channel: typeof CHANNELS[number], handler: (input: PaneCommandValue, data?: PaneCommandValue) => object | Promise<object>) => {
+    commandRegistry.register(channel, async (input: PaneCommandValue, data?: PaneCommandValue) => {
       try {
         if (teammatePaneCaller()) throw new PaneError('ERR_ACCOUNTS_OWNER_REQUIRED', 'Only this computer\'s owner can see or change its accounts, so nothing was read or changed.', 'Ask the owner.');
-        return { success: true, data: await handler(input) };
+        return { success: true, data: await handler(input, data) };
       } catch (error) {
         return { success: false, error: error instanceof PaneError ? paneErrorText(error) : reasonOf(error) };
       }
@@ -112,6 +117,31 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
     if (listAccounts(configManager.getConfig()).find(account => account.id === id)?.removed) throw new PaneError('ACCOUNT_REMOVED', 'That account was removed, so the default stays as it is.', 'Choose another account.');
     await configManager.updateConfigWith(config => ({ agentAccountDefaults: { ...config.agentAccountDefaults, [accountVendor(id)]: id } }));
     return { id };
+  });
+
+  /** The sign-in dialog. Only its caller hears about a run: an event would carry the link to every connected client. */
+  const signIns = new AccountSignIns(changed);
+  const runSchema = boundary.object({ run: boundary.nonEmptyString });
+  register('accounts:sign-in-start', input => signIns.start(idOf(input), decodeBoundary(input, boundary.object({ elsewhere: boundary.boolean })).elsewhere));
+  register('accounts:sign-in-read', input => signIns.read(decodeBoundary(input, runSchema).run, decodeBoundary(input, boundary.object({ from: boundary.number })).from));
+  // Shaped like `terminal:input`, so a linked computer gets the keys in order (shared/remoteInputQueue.ts).
+  register('accounts:sign-in-type', (run, data) => {
+    signIns.type(decodeBoundary(run, boundary.nonEmptyString), decodeBoundary(data, boundary.string));
+    return {};
+  });
+  register('accounts:sign-in-stop', input => {
+    signIns.stop(decodeBoundary(input, runSchema).run, decodeBoundary(input, boundary.object({ keep: boundary.optional(boundary.boolean) })).keep);
+    return {};
+  });
+  /** The account a tab's agent starts on; none for an agent that has no accounts in Pane. */
+  register('accounts:for-tab', input => {
+    const panel = panelManager.getPanel(decodeBoundary(input, boundary.object({ panelId: boundary.nonEmptyString })).panelId);
+    const state = decodeOptionalBoundary(panel?.state.customState, boundary.object({
+      agent: boundary.optional(boundary.string), agentType: boundary.optional(boundary.string), initialCommand: boundary.optional(boundary.string), orchestrationSessionId: boundary.optional(boundary.string),
+    }));
+    const vendor = agentAccountVendor(state?.agent ?? state?.agentType ?? resolveAgentTypeFromCommand(state?.initialCommand));
+    if (!panel || !vendor) return {};
+    return { id: tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: state?.orchestrationSessionId }).ids[vendor] ?? originalAccount(vendor) };
   });
 
   /** A tab running the vendor's own sign-in, in the Pane or Session the person is in, else the one they last used. */

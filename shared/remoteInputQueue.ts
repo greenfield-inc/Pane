@@ -46,7 +46,7 @@ export class RemoteInputQueue<Result> {
   ) {}
 
   invoke(channel: string, args: unknown[]): Promise<Result> {
-    if (channel !== 'terminal:input' && channel !== 'panels:send-terminal-input') {
+    if (channel !== 'terminal:input' && channel !== 'panels:send-terminal-input' && channel !== 'accounts:sign-in-type') {
       return this.send(channel, args);
     }
     const { panelId, data } = decodeBoundary({ panelId: args[0], data: args[1] }, inputSchema);

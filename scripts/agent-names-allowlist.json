@@ -73,7 +73,7 @@
   },
   "main/src/services/agentAccounts.ts": {
     "reason": "Accounts are per vendor: each has its own sign-in command, folder variable and status answer (docs/ACCOUNTS.md).",
-    "count": 9
+    "count": 11
   },
   "main/src/services/agentStatus/manifests.ts": {
     "reason": "Deferred terminal status detection manifests, one per agent.",

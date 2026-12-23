@@ -48,6 +48,8 @@ export interface ResolvedLaunch {
   ownCli?: boolean;
   /** The installed version this launch runs, for an agent Pane installed (ACP Registry). */
   agentVersion?: string;
+  /** The agent runs on an account the person added, which a terminal tab can't sign in to once it is signed out. */
+  addedAccount?: boolean;
 }
 
 /** Events a chat tab sends to every viewer. */
@@ -1292,7 +1294,7 @@ export class ChatTabManager {
       await runtime.stop().catch(() => undefined);
       const failure = chatFailure(error, { code: 'CHAT_START_FAILED', next: 'Press Restart. If it fails again, check the agent is installed and signed in on this machine.' });
       this.discardFallback(panelId);
-      this.stopWith(panelId, problemFrom(failure, this.required(panelId), this.name));
+      this.stopWith(panelId, problemFrom(failure, this.required(panelId), this.name, launch.addedAccount));
       throw failure;
     }
   }
@@ -1422,7 +1424,7 @@ export class ChatTabManager {
         receipts: current.receipts?.map(receipt => receipt.operationId === next.operationId ? { ...receipt, state: outcome, error: error?.message } : receipt),
       }));
       if (error && isAuthRequired(error)) {
-        void this.release(tab).then(() => this.stopWith(panelId, signedOut(this.required(panelId).agent, this.name)));
+        void this.release(tab).then(() => this.stopWith(panelId, signedOut(this.required(panelId).agent, this.name, tab.launch?.addedAccount)));
         return;
       }
       this.publish(panelId);
@@ -1857,15 +1859,21 @@ function fullAccessControl(state: ChatPanelState): AgentChatConfigOption[] {
   return [{ id: CHAT_FULL_ACCESS_CONTROL, name: 'Full access', currentValue: state.launch.fullAccess ? FULL_ACCESS_ON : 'off', options: [{ value: FULL_ACCESS_ON, name: 'On' }, { value: 'off', name: 'Off' }] }];
 }
 
-function signedOut(agent: ChatPanelState['agent'], name: (agent: string) => string): ChatTabProblem {
+const SIGN_IN_ON_COMPUTER = 'On that computer, sign in to the account in Pane\'s Settings > Accounts, then press Retry.';
+
+function signedOut(agent: ChatPanelState['agent'], name: (agent: string) => string, addedAccount = false): ChatTabProblem {
+  const message = `${name(agent)} is not signed in on this machine.`;
+  // No action: a tab for its sign-in would be refused, as its agent is. A desktop offers its sign-in dialog instead.
+  if (addedAccount) return { code: 'signed-out', message, next: SIGN_IN_ON_COMPUTER };
   const config = agentConfig(agent);
   const command = config?.chat ? ` (\`${[config.executables[0], ...config.signIn].join(' ')}\`)` : '';
-  return { code: 'signed-out', message: `${name(agent)} is not signed in on this machine.`, next: `Press Sign in to sign in${command} in a terminal tab, then press Retry.`, action: 'sign-in' };
+  return { code: 'signed-out', message, next: `Press Sign in to sign in${command} in a terminal tab, then press Retry.`, action: 'sign-in' };
 }
 
-function problemFrom(error: PaneError, state: Pick<ChatPanelState, 'agent' | 'orchestrationSessionId'>, name: (agent: string) => string): ChatTabProblem {
+function problemFrom(error: PaneError, state: Pick<ChatPanelState, 'agent' | 'orchestrationSessionId'>, name: (agent: string) => string, addedAccount = false): ChatTabProblem {
   const { agent } = state;
-  if (isAuthRequired(error)) return signedOut(agent, name);
+  if (isAuthRequired(error)) return signedOut(agent, name, addedAccount);
+  if (error.code === 'ACCOUNT_SIGNED_OUT') return { code: 'signed-out', message: error.message, next: SIGN_IN_ON_COMPUTER };
   // T-110 (D-3): only a Session's own tab can reload its profile, which takes a new snapshot.
   if (error.code === 'CHAT_PROFILE_SNAPSHOT_UNREADABLE' || error.code === 'CHAT_PROFILE_SNAPSHOT_FAILED') {
     return state.orchestrationSessionId
