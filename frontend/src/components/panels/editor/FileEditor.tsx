@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { ChevronRight, ChevronDown, File, Folder, RefreshCw, Plus, Trash2, FolderPlus, Search, X, Eye, Copy, FolderOpen, Pencil, Clipboard, ClipboardPaste, CopyPlus } from 'lucide-react';
+import { ChevronRight, ChevronDown, File, FileCode, Folder, RefreshCw, Plus, Trash2, FolderPlus, Search, X, Eye, Copy, FolderOpen, Pencil, Clipboard, ClipboardPaste, CopyPlus } from 'lucide-react';
 import { useTree } from '@headless-tree/react';
 import { asyncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, expandAllFeature } from '@headless-tree/core';
 import type { ItemInstance } from '@headless-tree/core';
@@ -8,10 +8,11 @@ import { ExplorerPanelState } from '../../../../../shared/types/panels';
 import { isMac, isWindows } from '../../../utils/platformUtils';
 import { formatKeyDisplay } from '../../../utils/hotkeyUtils';
 import { TerminalPopover, PopoverButton } from '../../terminal/TerminalPopover';
-import { areKeyboardShortcutsEnabled, useConfigStore } from '../../../stores/configStore';
+import { areKeyboardShortcutsEnabled, htmlFileOpenModeOf, useConfigStore } from '../../../stores/configStore';
 import { LiveRegion } from '../../ui/LiveRegion';
+import { Bone, Skeleton, SkeletonSwap } from '../../ui/Skeleton';
 import { boundary, decodeBoundary } from '../../../../../shared/validation/boundaryDecoder';
-import { isHtmlFile } from './htmlFile';
+import { explorerOpenAction, isHtmlFile } from './htmlFile';
 import { previewHtmlFileInBrowser } from './previewHtmlFile';
 import { editorPanelState, openFileInEditor } from '../../../services/openFileInEditor';
 import { usePanelStore } from '../../../stores/panelStore';
@@ -32,7 +33,8 @@ function containsEventTarget(container: Node, target: EventTarget | null): boole
 
 interface HeadlessFileTreeProps {
   sessionId: string;
-  onFileSelect: (file: FileItem | null) => void;
+  /** `click` is set for a person's click or Enter on a row, with the click event's `detail`. */
+  onFileSelect: (file: FileItem | null, click?: { clickCount: number }) => void;
   /** Double-click: open the file pinned (VS Code semantics). */
   onFileOpen?: (file: FileItem) => void;
   onFileCreateSelect?: (filePath: string) => void;
@@ -42,11 +44,14 @@ interface HeadlessFileTreeProps {
   initialShowSearch?: boolean;
   onTreeStateChange?: (state: { expandedDirs: string[]; searchQuery: string; showSearch: boolean }) => void;
   onHtmlPreview: (filePath: string) => void;
-  /** Window-level shortcuts (⌘F, rename, delete, clipboard) only while the tree is the visible panel. */
+  /** The context menu's "Open as file": the HTML file's editable source, whatever the setting. */
+  onHtmlOpenAsFile: (file: FileItem) => void;
+  /** Enable tree shortcuts while its panel is visible; focus stays scoped to the tree. */
   shortcutsActive?: boolean;
 }
 
-function HeadlessFileTree({
+/** @public Mounted directly by tests/fixtures/file-tree-selection.tsx. */
+export function HeadlessFileTree({
   sessionId,
   onFileSelect,
   onFileOpen,
@@ -57,10 +62,12 @@ function HeadlessFileTree({
   initialShowSearch,
   onTreeStateChange,
   onHtmlPreview,
+  onHtmlOpenAsFile,
   shortcutsActive = true,
 }: HeadlessFileTreeProps) {
   // Cache stores loaded directory contents. Key = dirPath, Value = FileItem[].
   const filesCacheRef = useRef(new Map<string, FileItem[]>());
+  const keyboardScopeRef = useRef<HTMLDivElement>(null);
 
   // Refs for values used in dataLoader (avoids stale closures)
   const sessionIdRef = useCommittedRef(sessionId);
@@ -159,7 +166,7 @@ function HeadlessFileTree({
     getItemName: (item: ItemInstance<FileItem>) => item.getItemData()?.name ?? '',
     isItemFolder: (item: ItemInstance<FileItem>) => item.getItemData()?.isDirectory ?? false,
     dataLoader,
-    createLoadingItemData: () => ({ name: 'Loading...', path: '', isDirectory: false }),
+    createLoadingItemData: () => ({ name: '', path: '', isDirectory: false }),
     features: [asyncDataLoaderFeature, selectionFeature, hotkeysCoreFeature, expandAllFeature],
     state: { expandedItems, selectedItems },
     setExpandedItems,
@@ -426,6 +433,7 @@ function HeadlessFileTree({
   const handlePaste = useCallback(async (targetFile: FileItem | null) => {
     if (!clipboard || clipboard.paths.length === 0) return;
     const targetDir = getContextTargetDir(targetFile);
+    const pasted: string[] = [];
 
     try {
       for (const sourcePath of clipboard.paths) {
@@ -442,14 +450,16 @@ function HeadlessFileTree({
           setError(`Failed to ${clipboard.mode === 'cut' ? 'move' : 'copy'}: ${result.error}`);
           return;
         }
+        pasted.push(sourcePath);
       }
 
-      refreshAfterPathsChanged([...clipboard.paths, targetDir]);
       if (clipboard.mode === 'cut') setClipboard(null);
     } catch (err) {
       console.error('Failed to paste:', err);
       setError(err instanceof Error ? err.message : 'Failed to paste item');
     } finally {
+      // Also when a later item failed: the ones already moved or copied show where they are now.
+      if (pasted.length > 0) refreshAfterPathsChanged([...pasted, targetDir]);
       setContextMenu(null);
     }
   }, [clipboard, getContextTargetDir, getParentPath, sessionId, refreshAfterPathsChanged]);
@@ -476,6 +486,9 @@ function HeadlessFileTree({
         sessionId,
         filePath,
         content: '',
+        // Nothing to start from: a file that is already there keeps its text.
+        base: '',
+        recreate: true,
       });
 
       if (result.success) {
@@ -701,11 +714,12 @@ function HeadlessFileTree({
         showSearch,
       });
     }
-  }, [expandedItems, searchQuery, showSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [expandedItems, searchQuery, showSearch]); // oxlint-disable-line react/exhaustive-deps -- reports tree state changes only; a new onTreeStateChange callback is not one
 
   // Keyboard shortcuts
   useEffect(() => {
-    if (!shortcutsActive) return;
+    const keyboardScope = keyboardScopeRef.current;
+    if (!shortcutsActive || !keyboardScope) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target instanceof HTMLElement ? e.target : null;
       const isEditingText = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || !!target?.isContentEditable;
@@ -755,16 +769,20 @@ function HeadlessFileTree({
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v' && clipboard) {
         e.preventDefault();
-        handlePaste(null);
+        // Into the selected folder, or beside the selected file, as Paste in the menu does.
+        handlePaste(selectedItems.length > 0 ? tree.getItemInstance(selectedItems[0])?.getItemData() ?? null : null);
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    keyboardScope.addEventListener('keydown', handleKeyDown);
+    return () => keyboardScope.removeEventListener('keydown', handleKeyDown);
   }, [shortcutsActive, searchQuery, showNewItemDialog, contextMenu, keyboardShortcutsEnabled, selectedItems, tree, startRename, handleDelete, clipboard, handlePaste]);
 
   return (
     <div
+      ref={keyboardScopeRef}
+      // Cmd/Ctrl+F here toggles the file-name filter, not Pane's find bar.
+      data-native-find=""
       className={`h-full flex flex-col ${isDragOver ? 'ring-2 ring-interactive ring-inset bg-interactive/10' : ''}`}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -863,12 +881,12 @@ function HeadlessFileTree({
         </div>
       )}
       {error && (
-        <div role="alert" className="px-3 py-2 bg-status-error/20 text-status-error text-sm border-b border-status-error/30">
+        <div role="alert" className="px-3 py-2 bg-status-error/20 text-text-primary text-sm border-b border-status-error/30">
           {error}
         </div>
       )}
       {uploadStatus && (
-        <div className="px-3 py-2 bg-interactive/20 text-interactive text-sm border-b border-interactive/30">
+        <div className="px-3 py-2 bg-interactive/20 text-text-primary text-sm border-b border-interactive/30">
           {uploadStatus}
         </div>
       )}
@@ -891,7 +909,7 @@ function HeadlessFileTree({
                 type="button"
                 disabled={file.isDirectory}
                 className="flex min-w-0 flex-1 items-center px-2 py-1 text-left disabled:cursor-default"
-                onClick={() => onFileSelect(file)}
+                onClick={(e) => onFileSelect(file, { clickCount: e.detail })}
                 onDoubleClick={() => onFileOpen?.(file)}
               >
                 {file.isDirectory ? (
@@ -909,7 +927,7 @@ function HeadlessFileTree({
               {!file.isDirectory && isHtmlFile(file.path) && (
                 <button
                   type="button"
-                  onClick={() => onHtmlPreview(file.path)}
+                  onClick={(e) => { if (e.detail <= 1) onHtmlPreview(file.path); }}
                   className="p-1 mr-1 hover:bg-surface-hover rounded text-text-tertiary hover:text-text-primary"
                   title={`Preview ${file.name}`}
                   aria-label={`Preview ${file.name}`}
@@ -946,6 +964,16 @@ function HeadlessFileTree({
         {tree.getItems().map((item: ItemInstance<FileItem>) => {
           const data = item.getItemData();
           if (!data || item.getId() === ROOT_ID) return null;
+          // A row whose data is still loading: the file row it becomes. Both
+          // returns are one SkeletonSwap under the item's key, so it holds and fades.
+          const rowSkeleton = (
+            <Skeleton className="flex h-7 items-center px-2 py-1" style={{ paddingLeft: `${item.getItemMeta().level * 16 + 8}px` }}>
+              <div className="w-4 h-4 mr-1" />
+              <Bone className="w-4 h-4 mr-2" />
+              <Bone className="h-3.5 w-28" />
+            </Skeleton>
+          );
+          if (item.isLoading() && !data.path) return <SkeletonSwap key={item.getId()} loading skeleton={rowSkeleton}>{null}</SkeletonSwap>;
 
           const isFolder = data.isDirectory;
           const level = item.getItemMeta().level;
@@ -955,16 +983,16 @@ function HeadlessFileTree({
           const treeItemProps = item.getProps();
 
           return (
+            <SkeletonSwap key={item.getId()} loading={false} skeleton={rowSkeleton}>
             <div
-              key={item.getId()}
               {...treeItemProps}
               role={treeItemProps.role}
               ref={(element) => {
                 if (element) itemElementRefs.current.set(data.path, element);
                 else itemElementRefs.current.delete(data.path);
               }}
-              className={`flex items-center px-2 py-1 hover:bg-surface-hover cursor-default group ${
-                isItemSelected ? 'bg-interactive' : ''
+              className={`flex items-center px-2 py-1 cursor-default group ${
+                isItemSelected ? 'bg-interactive' : 'hover:bg-surface-hover'
               } ${
                 isOpenFile && !isItemSelected ? 'bg-surface-hover/60' : ''
               } ${
@@ -994,18 +1022,15 @@ function HeadlessFileTree({
               }}
               onClick={(e) => {
                 e.stopPropagation();
-                if (e.metaKey || e.ctrlKey) {
-                  item.toggleSelect();
-                } else if (e.shiftKey) {
-                  item.selectUpTo(false);
-                } else {
-                  item.select();
-                }
-                if (isFolder) {
-                  if (isExpanded) item.collapse();
-                  else item.expand();
-                } else {
-                  onFileSelect(data);
+                // headless-tree writes the selection: plain click replaces it,
+                // cmd/ctrl toggles, shift ranges from the last plain click. It
+                // also expands or collapses a folder on a plain click.
+                treeItemProps.onClick?.(e);
+                // Opening a file moves the active editor path, whose effect above
+                // resets the selection, so only a plain click opens.
+                if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                if (!isFolder) {
+                  onFileSelect(data, { clickCount: e.detail });
                 }
               }}
               onKeyDown={(e) => {
@@ -1015,7 +1040,7 @@ function HeadlessFileTree({
                     if (isExpanded) item.collapse();
                     else item.expand();
                   } else {
-                    onFileSelect(data);
+                    onFileSelect(data, { clickCount: 0 });
                   }
                 }
               }}
@@ -1026,23 +1051,23 @@ function HeadlessFileTree({
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                if (!item.isSelected()) item.select();
+                if (!item.isSelected()) tree.setSelectedItems([item.getId()]);
                 setContextMenu({ x: e.clientX, y: e.clientY, file: data });
               }}
             >
               {isFolder ? (
                 <>
                   {isExpanded ? (
-                    <ChevronDown className="w-4 h-4 mr-1 text-text-tertiary" />
+                    <ChevronDown className={`w-4 h-4 mr-1 ${isItemSelected ? 'text-text-on-interactive' : 'text-text-tertiary'}`} />
                   ) : (
-                    <ChevronRight className="w-4 h-4 mr-1 text-text-tertiary" />
+                    <ChevronRight className={`w-4 h-4 mr-1 ${isItemSelected ? 'text-text-on-interactive' : 'text-text-tertiary'}`} />
                   )}
-                  <Folder className="w-4 h-4 mr-2 text-interactive" />
+                  <Folder className={`w-4 h-4 mr-2 ${isItemSelected ? 'text-text-on-interactive' : 'text-interactive'}`} />
                 </>
               ) : (
                 <>
                   <div className="w-4 h-4 mr-1" />
-                  <File className="w-4 h-4 mr-2 text-text-tertiary" />
+                  <File className={`w-4 h-4 mr-2 ${isItemSelected ? 'text-text-on-interactive' : 'text-text-tertiary'}`} />
                 </>
               )}
               {renamingPath === data.path ? (
@@ -1071,7 +1096,7 @@ function HeadlessFileTree({
                   className="flex-1 min-w-0 px-1 py-0.5 bg-surface-primary border border-interactive rounded text-sm text-text-primary focus:outline-none"
                 />
               ) : (
-                <span className="flex-1 text-sm truncate text-text-primary">{data.name}</span>
+                <span className={`flex-1 text-sm truncate ${isItemSelected ? 'text-text-on-interactive' : 'text-text-primary'}`}>{data.name}</span>
               )}
               {isFolder && (
                 <button
@@ -1091,7 +1116,7 @@ function HeadlessFileTree({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onHtmlPreview(data.path);
+                    if (e.detail <= 1) onHtmlPreview(data.path);
                   }}
                   className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1 hover:bg-surface-hover rounded text-text-tertiary hover:text-text-primary"
                   title={`Preview ${data.name}`}
@@ -1111,6 +1136,7 @@ function HeadlessFileTree({
                 <Trash2 className="w-3 h-3 text-status-error" />
               </button>
             </div>
+            </SkeletonSwap>
           );
         })}
       </div>
@@ -1120,6 +1146,23 @@ function HeadlessFileTree({
         y={contextMenu?.y ?? 0}
         onClose={() => setContextMenu(null)}
       >
+        {contextMenu?.file && !contextMenu.file.isDirectory && isHtmlFile(contextMenu.file.path) && (
+          <>
+            <PopoverButton onClick={() => { if (contextMenu.file) { onHtmlPreview(contextMenu.file.path); setContextMenu(null); } }}>
+              <span className="flex items-center gap-2">
+                <Eye className="w-4 h-4" />
+                Open preview in browser
+              </span>
+            </PopoverButton>
+            <PopoverButton onClick={() => { if (contextMenu.file) { onHtmlOpenAsFile(contextMenu.file); setContextMenu(null); } }}>
+              <span className="flex items-center gap-2">
+                <FileCode className="w-4 h-4" />
+                Open as file
+              </span>
+            </PopoverButton>
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
+          </>
+        )}
         <PopoverButton onClick={() => openCreateDialog('file', contextMenu?.file ?? null)}>
           <span className="flex items-center gap-2">
             <Plus className="w-4 h-4" />
@@ -1134,7 +1177,7 @@ function HeadlessFileTree({
         </PopoverButton>
         {contextMenu?.file && (
           <>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton onClick={() => { if (contextMenu.file) startRename(contextMenu.file); }}>
               <span className="flex items-center gap-2">
                 <Pencil className="w-4 h-4" />
@@ -1169,7 +1212,7 @@ function HeadlessFileTree({
         </PopoverButton>
         {contextMenu?.file && (
           <>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton onClick={handleCopyRelativePath}>
               <span className="flex items-center gap-2">
                 <Copy className="w-4 h-4" />
@@ -1193,7 +1236,7 @@ function HeadlessFileTree({
                 {isRemoteMode ? ' (local only)' : ''}
               </span>
             </PopoverButton>
-            <div className="my-1 border-t border-border-primary" />
+            <div className="pane-glass-divider my-1 border-t border-border-primary" />
             <PopoverButton variant="danger" onClick={() => { if (contextMenu.file) { handleDelete(contextMenu.file); setContextMenu(null); } }}>
               <span className="flex items-center gap-2">
                 <Trash2 className="w-4 h-4" />
@@ -1217,9 +1260,8 @@ interface FileEditorProps {
 
 /**
  * The Files inspector: a file tree whose clicks open center editor tabs.
- * Single-click previews, double-click pins (VS Code semantics); double-clicking
- * an HTML file opens it rendered in a browser tab. The row of the active
- * editor tab's file is highlighted.
+ * Single-click previews, double-click pins (VS Code semantics).
+ * The row of the active editor tab's file is highlighted.
  */
 export function FileEditor({ sessionId, initialState, onStateChange, shortcutsActive = true }: FileEditorProps) {
   const [error, setError] = useState<string | null>(null);
@@ -1247,22 +1289,6 @@ export function FileEditor({ sessionId, initialState, onStateChange, shortcutsAc
     }
   }, [sessionId]);
 
-  const handleFileSelect = useCallback((file: FileItem | null) => { void openFile(file, false); }, [openFile]);
-  // HTML opens rendered in its own browser tab, the same tab `runpane panels open --file` uses.
-  const openHtmlFile = useCallback(async (filePath: string) => {
-    setError(null);
-    try {
-      await window.electronAPI.invoke('runpane:panels:open', { paneId: sessionId, filePath, source: 'user' });
-    } catch (openError) {
-      setError(openError instanceof Error ? openError.message : 'Failed to open HTML file');
-    }
-  }, [sessionId]);
-
-  const handleFileOpen = useCallback((file: FileItem) => {
-    if (isHtmlFile(file.path)) void openHtmlFile(file.path);
-    else void openFile(file, true);
-  }, [openFile, openHtmlFile]);
-
   const previewHtmlFile = useCallback(async (filePath: string) => {
     setError(null);
     try {
@@ -1272,6 +1298,24 @@ export function FileEditor({ sessionId, initialState, onStateChange, shortcutsAc
     }
   }, [sessionId]);
 
+  // A person's clicks follow the "Open HTML files" setting; other selections
+  // (a new or renamed file) open the editor.
+  const htmlFileOpenMode = useConfigStore((state) => htmlFileOpenModeOf(state.config));
+  const openFromExplorer = useCallback((file: FileItem, gesture: { clickCount: number; doubleClick: boolean }) => {
+    const action = explorerOpenAction(file.path, htmlFileOpenMode, gesture);
+    if (action === 'preview') void previewHtmlFile(file.path);
+    else if (action === 'editor') void openFile(file, gesture.doubleClick);
+  }, [htmlFileOpenMode, openFile, previewHtmlFile]);
+
+  const handleFileSelect = useCallback((file: FileItem | null, click?: { clickCount: number }) => {
+    if (file && !file.isDirectory && click) openFromExplorer(file, { clickCount: click.clickCount, doubleClick: false });
+    else void openFile(file, false);
+  }, [openFile, openFromExplorer]);
+  const handleFileOpen = useCallback((file: FileItem) => {
+    openFromExplorer(file, { clickCount: 2, doubleClick: true });
+  }, [openFromExplorer]);
+  const openHtmlAsFile = useCallback((file: FileItem) => { void openFile(file, true); }, [openFile]);
+
   const handleTreeStateChange = useCallback((treeState: { expandedDirs: string[]; searchQuery: string; showSearch: boolean }) => {
     onStateChange?.(treeState);
   }, [onStateChange]);
@@ -1279,7 +1323,7 @@ export function FileEditor({ sessionId, initialState, onStateChange, shortcutsAc
   return (
     <div className="pane-explorer-tree h-full w-full min-w-0 flex flex-col overflow-hidden bg-surface-secondary">
       {error && (
-        <div role="alert" className="px-3 py-1.5 bg-status-error/20 text-status-error text-xs">
+        <div role="alert" className="px-3 py-1.5 bg-status-error/20 text-text-primary text-xs">
           {error}
         </div>
       )}
@@ -1297,6 +1341,7 @@ export function FileEditor({ sessionId, initialState, onStateChange, shortcutsAc
           initialShowSearch={initialState?.showSearch}
           onTreeStateChange={handleTreeStateChange}
           onHtmlPreview={previewHtmlFile}
+          onHtmlOpenAsFile={openHtmlAsFile}
           shortcutsActive={shortcutsActive}
         />
       </div>

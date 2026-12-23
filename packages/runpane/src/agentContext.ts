@@ -1,24 +1,44 @@
 import { RUNPANE_CONTRACT } from './generated/contract';
 import type { ParsedArgs } from './commands';
+import { readWorkspaceSummary, type WorkspaceSummary } from './workspace';
+import { paneIntro, renderPaneIntro, type PaneIntro } from './paneIntro';
+import { resolvePaneDirectory } from './daemonClient';
+import { isTodoCommand, todosDisabledError, todosOn, withoutTodoArguments, withoutTodoLines } from './todosFeature';
 
 type AgentContextCommand =
   typeof RUNPANE_CONTRACT.agentContext.commands[keyof typeof RUNPANE_CONTRACT.agentContext.commands];
+
+/** What agent-context prints of a command: the contract's entry, less its to-do parts while To-dos is off. */
+interface CommandView {
+  name: string;
+  summary: string;
+  details: string;
+  requiresPaneDaemon: boolean;
+  mutates: boolean;
+  arguments: readonly { name: string; value?: string; required?: boolean; description: string }[];
+  examples: readonly string[];
+  jsonSchemas?: readonly string[];
+  notes?: readonly string[];
+}
 
 interface AgentContextBriefResult {
   ok: true;
   mode: 'brief';
   source: 'runpane-contract';
+  intro: PaneIntro;
+  workspaceRules: readonly string[];
   summary: string;
   rules: readonly string[];
   tools: typeof RUNPANE_CONTRACT.agentContext.brief.tools;
   detailCommand: string;
+  workspaces: WorkspaceSummary;
 }
 
 interface AgentContextCommandResult {
   ok: true;
   mode: 'command';
   source: 'runpane-contract';
-  command: AgentContextCommand;
+  command: CommandView;
 }
 
 type AgentContextResult = AgentContextBriefResult | AgentContextCommandResult;
@@ -32,11 +52,14 @@ interface AgentContextUnknownCommandError {
 
 const MAX_COMMAND_CANDIDATES = 5;
 
-export function runAgentContext(parsed: Pick<ParsedArgs, 'contextCommand' | 'json'>): number {
-  if (parsed.contextCommand !== undefined && !findCommandDetail(parsed.contextCommand)) {
-    return printUnknownCommand(parsed.contextCommand, parsed.json);
+export async function runAgentContext(parsed: Pick<ParsedArgs, 'contextCommand' | 'json' | 'paneDir'>): Promise<number> {
+  const todos = todosOn();
+  const found = parsed.contextCommand === undefined ? undefined : findCommandDetail(parsed.contextCommand);
+  if (!todos && found && isTodoCommand(found.name)) throw todosDisabledError();
+  if (parsed.contextCommand !== undefined && !found) {
+    return printUnknownCommand(parsed.contextCommand, parsed.json, todos);
   }
-  const result = buildAgentContextResult(parsed.contextCommand);
+  const result = await buildAgentContextResult(parsed.contextCommand, parsed.paneDir, todos);
   if (parsed.json) {
     console.log(JSON.stringify(result, null, 2));
     return 0;
@@ -48,13 +71,14 @@ export function runAgentContext(parsed: Pick<ParsedArgs, 'contextCommand' | 'jso
   return 0;
 }
 
-function buildAgentContextResult(commandName?: string): AgentContextResult {
+async function buildAgentContextResult(commandName: string | undefined, paneDir: string | undefined, todos: boolean): Promise<AgentContextResult> {
   if (commandName) {
+    const command = getCommandDetail(commandName);
     return {
       ok: true,
       mode: 'command',
       source: 'runpane-contract',
-      command: getCommandDetail(commandName)
+      command: todos ? command : withoutTodoArguments(command)
     };
   }
 
@@ -63,10 +87,13 @@ function buildAgentContextResult(commandName?: string): AgentContextResult {
     ok: true,
     mode: 'brief',
     source: 'runpane-contract',
+    intro: paneIntro(resolvePaneDirectory(paneDir)),
+    workspaceRules: todos ? RUNPANE_CONTRACT.agentContext.workspaceRules : withoutTodoLines(RUNPANE_CONTRACT.agentContext.workspaceRules),
     summary: brief.summary,
-    rules: brief.rules,
+    rules: todos ? brief.rules : withoutTodoLines(brief.rules),
     tools: brief.tools,
-    detailCommand: brief.detailCommand
+    detailCommand: brief.detailCommand,
+    workspaces: await readWorkspaceSummary(paneDir)
   };
 }
 
@@ -85,12 +112,12 @@ function getCommandDetail(commandName: string): AgentContextCommand {
   throw new Error(`Unknown runpane command: ${commandName}. Expected one of: ${commandNames().join(', ')}`);
 }
 
-function printUnknownCommand(commandName: string, json: boolean): number {
+function printUnknownCommand(commandName: string, json: boolean, todos: boolean): number {
   const error: AgentContextUnknownCommandError = {
     ok: false,
     code: 'unknown_command',
     message: `Unknown runpane command: ${commandName}. Run \`runpane agent-context --json\` to list every command.`,
-    candidates: rankCommandCandidates(commandName),
+    candidates: rankCommandCandidates(commandName, commandNames().filter((name) => todos || !isTodoCommand(name))),
   };
   if (json) {
     console.log(JSON.stringify(error, null, 2));
@@ -163,7 +190,11 @@ function renderBrief(result: AgentContextBriefResult): string {
   const lines = [
     RUNPANE_CONTRACT.agentContext.brief.title,
     '',
+    renderPaneIntro(result.intro, result.workspaceRules),
+    '',
     result.summary,
+    '',
+    ...result.workspaces.lines,
     '',
     'Rules:',
     ...result.rules.map((rule) => `- ${rule}`),
@@ -177,7 +208,7 @@ function renderBrief(result: AgentContextBriefResult): string {
   return lines.join('\n');
 }
 
-function renderCommandDetail(command: AgentContextCommand): string {
+function renderCommandDetail(command: CommandView): string {
   const lines = [
     `runpane ${command.name}`,
     '',

@@ -15,10 +15,12 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional
 
 from .daemon_client import get_pane_daemon_endpoint, invoke_daemon, resolve_pane_directory
+from .workspaces import read_workspace_summary
+from .pane_intro import pane_intro, render_pane_intro
 from .generated_contract import RUNPANE_CONTRACT
 from .installers import resolve_existing_pane_path
 from .platforms import PanePlatform, detect_platform
-from .releases import resolve_release
+from .releases import github_token, resolve_release
 from .version import pane_version, wrapper_version
 
 DOCTOR_DAEMON_TIMEOUT_MS = 5_000
@@ -227,7 +229,7 @@ def build_doctor_report(parsed, source: str) -> Dict[str, Any]:
     platform_result = collect_platform()
     with ThreadPoolExecutor(max_workers=2) as executor:
         release_future = (
-            executor.submit(collect_release_check, parsed, source, platform_result["platform"])
+            executor.submit(collect_release_check, parsed, source, platform_result["platform"], release_cache_file(pane_dir))
             if platform_result["ok"]
             else None
         )
@@ -247,7 +249,10 @@ def build_doctor_report(parsed, source: str) -> Dict[str, Any]:
     add_remote_daemon_health_diagnostic(remote_setup, remote_daemon_service)
 
     return {
-        "ok": bool(release["ok"] and daemon["reachable"] and remote_setup["ready"]),
+        "intro": pane_intro(pane_dir),
+        "workspaceRules": RUNPANE_CONTRACT["agentContext"]["workspaceRules"],
+        # The release lookup never decides `ok`: a GitHub outage or rate limit is a warning on `release`.
+        "ok": bool(platform_result["ok"] and daemon["reachable"] and remote_setup["ready"]),
         "source": source,
         "wrapper": {
             "runtime": "python",
@@ -262,6 +267,7 @@ def build_doctor_report(parsed, source: str) -> Dict[str, Any]:
         "remoteDaemonService": remote_daemon_service,
         "remoteSetup": remote_setup,
         "watchDefaults": watch_defaults(),
+        "workspaces": read_workspace_summary(parsed.pane_dir),
         "nextCommands": [
             "runpane agent-context --json",
             "runpane agent-context --command \"<command>\" --json",
@@ -603,7 +609,19 @@ def collect_platform() -> Dict[str, Any]:
         return {"ok": False, "error": str(error)}
 
 
-def collect_release_check(parsed, source: str, platform: PanePlatform) -> Dict[str, Any]:
+def release_cache_file(pane_dir: str) -> str:
+    """Where doctor keeps its last good release lookup, so repeated runs don't spend GitHub's rate limit."""
+    return os.path.join(pane_dir, "runpane", "release-cache.json")
+
+
+def release_lookup_next(has_token: bool) -> str:
+    """The step after a failed release lookup; Pane itself is not affected by one."""
+    if has_token:
+        return "Check that GH_TOKEN or GITHUB_TOKEN holds a valid GitHub token, or rerun runpane doctor later. Pane itself is not affected."
+    return "Set GH_TOKEN or GITHUB_TOKEN to a GitHub token to raise GitHub's rate limit, or rerun runpane doctor later. Pane itself is not affected."
+
+
+def collect_release_check(parsed, source: str, platform: PanePlatform, cache_file: str) -> Dict[str, Any]:
     try:
         release = resolve_release(
             version=parsed.pane_version,
@@ -613,8 +631,9 @@ def collect_release_check(parsed, source: str, platform: PanePlatform) -> Dict[s
             format_name=parsed.format,
             target="client",
             fetch_timeout_seconds=DOCTOR_RELEASE_TIMEOUT_SECONDS,
+            cache_file=cache_file,
         )
-        return {
+        check = {
             "ok": True,
             "tagName": release.release["tag_name"],
             "artifactName": release.artifact["name"],
@@ -622,10 +641,26 @@ def collect_release_check(parsed, source: str, platform: PanePlatform) -> Dict[s
             "preferredDownloadUrl": release.preferred_download_url,
             "fallbackDownloadUrl": release.fallback_download_url,
         }
+        lookup = getattr(release, "lookup", None)
+        if lookup:
+            check["cached"] = lookup.cached
+            check["fetchedAt"] = lookup.fetched_at
+            if lookup.refresh_error is not None:
+                check["severity"] = "warning"
+                check["code"] = "RUNPANE_RELEASE_CHECK_CACHED"
+                check["error"] = (
+                    f"Could not refresh the release lookup ({lookup.refresh_error}), "
+                    f"so this is the one cached at {lookup.fetched_at}."
+                )
+                check["next"] = release_lookup_next(github_token() is not None)
+        return check
     except Exception as error:
         return {
             "ok": False,
-            "error": str(error),
+            "severity": "warning",
+            "code": "RUNPANE_RELEASE_CHECK_FAILED",
+            "error": f"Could not look up the latest Pane release, and no recent lookup is cached: {error}",
+            "next": release_lookup_next(github_token() is not None),
         }
 
 
@@ -662,41 +697,45 @@ def resolve_daemon_recovery_command(endpoint: Dict[str, str], message: str) -> s
         "ECONNREFUSED" in message or "connection refused" in message.lower() or os.path.exists(endpoint["path"])
     ):
         return "Quit Pane completely, reopen Pane, then rerun runpane doctor --json"
+    if endpoint["transport"] == "unix":
+        # Not running, or a /tmp cleanup deleted the socket of a running Pane, which re-creates it.
+        return "Open Pane. If it is already open, wait 5 s for it to re-create its socket, or quit and reopen Pane. Then rerun runpane doctor --json"
     return "Open Pane, then rerun runpane doctor --json"
 
 
-WATCH_DEFAULTS_NOT_REPORTED = {"format", "agentsOnly", "includeHeldInputPresence"}
-
-
 def watch_defaults() -> Dict[str, Any]:
-    defaults = RUNPANE_CONTRACT["defaults"]["watch"]
-    return {
-        **{key: value for key, value in defaults.items() if key not in WATCH_DEFAULTS_NOT_REPORTED},
-        "kinds": "all",
-    }
+    return RUNPANE_CONTRACT["defaults"]["watch"]
 
 
 def format_watch_defaults(defaults: Dict[str, Any]) -> str:
+    follow = defaults["follow"]
     return (
-        f"Watch defaults (--follow): heartbeat {defaults['heartbeatSeconds']}s, idle-after {defaults['idleAfterMs']}ms, "
-        f"settle {defaults['settleMs']}ms, blocked-settle {defaults['blockedSettleMs']}ms, "
-        f"min-interval {defaults['minIntervalMs']}ms, "
-        f"idle-backoff {'on' if defaults['idleBackoff'] else 'off'}, kinds {defaults['kinds']}"
+        f"Watch defaults (--follow): heartbeat {follow['heartbeat']}, idle-after {follow['idleAfter']}, "
+        f"ready-settle {follow['readySettle']}, blocked-settle {follow['blockedSettle']}, "
+        f"min-interval {follow['minInterval']}, expire-after {follow['expireAfter']}, "
+        f"idle-backoff {'on' if follow['idleBackoff'] else 'off'}, kinds {','.join(follow['kinds'])}"
     )
 
 
 def render_doctor_text(report: Dict[str, Any]) -> None:
+    print(render_pane_intro(report["intro"], report["workspaceRules"]))
+    print("")
     platform = report.get("platform")
     if platform:
         print(f"Platform: {platform['os']}/{platform['arch']}")
 
     release = report["release"]
     if release["ok"]:
-        print(f"Latest release: {release['tagName']}")
+        cached = f" (cached {release['fetchedAt']})" if release.get("cached") else ""
+        print(f"Latest release: {release['tagName']}{cached}")
         print(f"Selected artifact: {release['artifactName']}")
         print(f"Website URL: {release['preferredDownloadUrl']}")
         print(f"GitHub fallback: {release['fallbackDownloadUrl']}")
-    else:
+    if release.get("severity") == "warning":
+        print(f"Release check warning: {release.get('error') or 'unknown error'}")
+        if release.get("next"):
+            print(f"Next: {release['next']}")
+    elif not release["ok"]:
         print(f"Release check: failed - {release.get('error') or 'unknown error'}")
 
     installed = report["installedPane"]
@@ -732,6 +771,8 @@ def render_doctor_text(report: Dict[str, Any]) -> None:
             print(f"  Recovery: {diagnostic['recoveryCommand']}")
 
     print(format_watch_defaults(report["watchDefaults"]))
+    for line in report["workspaces"]["lines"]:
+        print(line)
     print('Agent discovery: run "runpane doctor --json" before Pane actions, then "runpane agent-context --json" for full CLI context.')
     print('Remote setup: run "runpane setup" for guided setup, or "runpane install daemon --label <name>" for scripting.')
 

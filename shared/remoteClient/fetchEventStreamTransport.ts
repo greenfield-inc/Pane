@@ -27,7 +27,7 @@ export function createFetchEventStreamTransport(streamingFetch: RemoteFetch): Re
     invokeRequest(context, channel, args) {
       return {
         headers: { ...authHeaders(context), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channel, args, runtimeId: context.runtimeId, clientLabel: context.clientLabel }),
+        body: JSON.stringify({ channel, args, runtimeId: context.runtimeId, clientLabel: context.clientLabel, requestId: context.requestId }),
       };
     },
 
@@ -55,7 +55,6 @@ export async function readEventStreamResponse(
 
   context.onOpen();
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
   const parser = new PaneSseParser();
   try {
     while (!context.signal.aborted) {
@@ -63,7 +62,7 @@ export async function readEventStreamResponse(
       if (done) {
         return;
       }
-      for (const event of parser.push(decoder.decode(value, { stream: true }))) {
+      for (const event of value ? parser.pushBytes(value) : []) {
         context.onEvent(event);
       }
     }
@@ -73,9 +72,12 @@ export async function readEventStreamResponse(
 }
 
 function authHeaders(context: RemoteRequestContext) {
-  return {
-    Authorization: `Bearer ${context.token}`,
+  const client = {
     'X-Pane-Remote-Runtime-Id': context.runtimeId,
     'X-Pane-Client-Label': context.clientLabel,
   };
+  // Percent-encoded: a phone's name ("Parsa’s iPhone") is not a valid raw header value.
+  const identity = context.deviceLabel ? { ...client, 'X-Pane-Client-Device-Label': encodeURIComponent(context.deviceLabel) } : client;
+  // A codeless host without a password trusts the Tailscale login alone; send no empty bearer.
+  return context.token ? { ...identity, Authorization: `Bearer ${context.token}` } : identity;
 }

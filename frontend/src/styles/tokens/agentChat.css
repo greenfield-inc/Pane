@@ -1,0 +1,36 @@
+/* Chat text size is shared by other reading surfaces, including the Profiles file viewer. */
+:root {
+  --chat-message-font-size: 16px;
+  --chat-message-line-height: 1.5;
+
+  /* Composer menus and tooltips can be portalled outside the card. */
+  --composer-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --composer-spring: cubic-bezier(0.22, 1.14, 0.36, 1);
+  --composer-press: var(--duration-press, 90ms);
+  --composer-tooltip: 110ms;
+  --composer-menu: 140ms;
+  --composer-focus: var(--duration-200, 200ms);
+  --composer-unfold: 220ms;
+}
+
+/* Dropdown portals live outside the thread. System colors keep standalone
+   renderers readable when Pane's theme sheet isn't present. */
+.agent-chat, .chat-popover {
+  --chat-background: var(--color-bg-primary, Canvas);
+  --chat-foreground: var(--color-text-primary, CanvasText);
+  --chat-primary: var(--color-interactive-primary, Highlight);
+  --chat-primary-foreground: var(--color-text-on-interactive, HighlightText);
+  --chat-muted: var(--color-bg-hover, color-mix(in srgb, CanvasText 8%, Canvas));
+  --chat-muted-foreground: var(--color-text-tertiary, GrayText);
+  --chat-border: var(--color-border-primary, color-mix(in srgb, CanvasText 16%, transparent));
+  --chat-destructive: var(--color-status-error, MarkText);
+  --chat-ring: var(--color-focus-ring, Highlight);
+  --chat-surface: var(--color-surface-primary, Canvas);
+  --chat-accent: var(--color-interactive-text, Highlight);
+  --chat-shadow: var(--shadow-xs, 0 1px 2px var(--chat-border)), 0 12px 32px -12px color-mix(in srgb, var(--color-modal-overlay, CanvasText) 16%, transparent);
+}
+
+/* Small text needs more contrast on an accent fill than the Send glyph does. */
+@supports (color: contrast-color(Canvas)) {
+  .chat-popover { --chat-primary-foreground: contrast-color(var(--chat-primary)); }
+}

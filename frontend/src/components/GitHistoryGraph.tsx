@@ -1,8 +1,17 @@
-import { useState, useEffect, useCallback, memo } from 'react';
+import { useState, useEffect, useCallback, useMemo, memo, type KeyboardEvent, type MouseEvent } from 'react';
 import { API } from '../utils/api';
-import { Loader2, GitCommitHorizontal, FileText, Plus, Minus, User, Clock, Hash, GitFork } from 'lucide-react';
+import { subscribeToSessionGitChanges } from '../utils/session-git-events';
+import { GitCommitHorizontal, FileText, Plus, Minus, User, Clock, Hash, GitFork } from 'lucide-react';
+import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from './ui/Skeleton';
 import { Tooltip } from './ui/Tooltip';
 import { CopyableField } from './ui/CopyableField';
+import {
+  isHistoryRowSelected,
+  recallHistorySelection,
+  rememberHistorySelection,
+  selectHistoryRow,
+  type HistorySelection,
+} from './gitHistorySelection';
 
 interface GitGraphCommitData {
   hash: string;
@@ -26,7 +35,11 @@ interface GitHistoryGraphProps {
   sessionId: string;
   baseBranch: string;
   layout?: 'compact' | 'wide';
-  onCommitClick?: (hash: string) => void;
+  /**
+   * A row was chosen. A plain click passes its hash; a shift-click passes the newer end of the range
+   * from the last plain click, with olderHash as its older end ('index' is the uncommitted row).
+   */
+  onCommitClick?: (hash: string, olderHash?: string) => void;
 }
 
 function CommitTooltipContent({ entry }: { entry: GitGraphCommitData }) {
@@ -37,7 +50,7 @@ function CommitTooltipContent({ entry }: { entry: GitGraphCommitData }) {
   });
 
   if (entry.hash === 'index') {
-    return <span className="text-[11px] text-status-warning/80 italic">Uncommitted changes</span>;
+    return <span className="text-[11px] text-status-warning italic">Uncommitted changes</span>;
   }
 
   const hasStats = entry.filesChanged != null && entry.filesChanged > 0;
@@ -91,24 +104,42 @@ const CommitRow = memo(function CommitRow({
   entry,
   isLast,
   layout = 'compact',
+  selected = false,
   onClick,
 }: {
   entry: GitGraphCommitData;
   isLast: boolean;
   layout?: 'compact' | 'wide';
-  onClick?: (hash: string) => void;
+  selected?: boolean;
+  /** extend is true for a shift-click or Shift+Enter/Space: a range from the anchor. */
+  onClick?: (hash: string, extend: boolean) => void;
 }) {
   const isIndex = entry.hash === 'index';
   const date = new Date(entry.committerDate);
   const dateStr = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const hasStats = entry.filesChanged != null && entry.filesChanged > 0;
   const Row = onClick ? 'button' : 'div';
+  const hover = 'hover:bg-surface-secondary cursor-default transition-colors';
+  const interaction = layout === 'wide' && !onClick ? '' : hover;
+  const handleClick = onClick
+    ? (event: MouseEvent<HTMLElement>) => onClick(entry.hash, event.shiftKey)
+    : undefined;
+  // A button's own Enter/Space activation does not reliably carry Shift, so the range keys are handled here.
+  const handleKeyDown = onClick
+    ? (event: KeyboardEvent<HTMLElement>) => {
+        if (!event.shiftKey || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault();
+        onClick(entry.hash, true);
+      }
+    : undefined;
 
   const row = (
       <Row
-        {...(onClick ? { type: 'button' as const } : {})}
-        className={`flex items-stretch gap-1.5 w-full text-left rounded-sm min-w-0 ${layout === 'wide' ? (onClick ? 'hover:bg-surface-secondary cursor-default transition-colors' : '') : `hover:bg-surface-secondary cursor-default transition-colors`}`}
-        onClick={onClick ? () => onClick(entry.hash) : undefined}
+        {...(onClick ? { type: 'button' as const, 'aria-pressed': selected } : {})}
+        data-selected={selected || undefined}
+        className={`flex items-stretch gap-1.5 w-full text-left rounded-sm min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus ${selected ? 'bg-surface-selected' : interaction}`}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
       >
         {/* Graph rail: vertical line with commit node */}
         <div className="flex flex-col items-center flex-shrink-0 w-3 ml-1">
@@ -124,7 +155,7 @@ const CommitRow = memo(function CommitRow({
         <div className="min-w-0 flex-1 py-0.5 pr-1">
           {isIndex ? (
             <>
-              <div className="text-[10px] text-status-warning/70 italic truncate leading-snug">
+              <div className="text-[10px] text-status-warning italic truncate leading-snug">
                 {entry.message}
               </div>
               {hasStats && (
@@ -197,6 +228,21 @@ export function GitHistoryGraph({ sessionId, baseBranch, layout = 'compact', onC
   const [currentBranch, setCurrentBranch] = useState(baseBranch);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selection, setSelection] = useState<HistorySelection | null>(() => recallHistorySelection(sessionId));
+  const [selectionSessionId, setSelectionSessionId] = useState(sessionId);
+  if (selectionSessionId !== sessionId) {
+    setSelectionSessionId(sessionId);
+    setSelection(recallHistorySelection(sessionId));
+  }
+  const hashes = useMemo(() => rawEntries.map(entry => entry.hash), [rawEntries]);
+
+  const handleRowClick = useCallback((hash: string, extend: boolean) => {
+    const next = selectHistoryRow(hashes, selection, hash, extend);
+    rememberHistorySelection(sessionId, next);
+    setSelection(next);
+    if (next.olderHash === next.newerHash) onCommitClick?.(hash);
+    else onCommitClick?.(next.newerHash, next.olderHash);
+  }, [hashes, onCommitClick, selection, sessionId]);
 
   const fetchGraph = useCallback(async () => {
     try {
@@ -222,47 +268,9 @@ export function GitHistoryGraph({ sessionId, baseBranch, layout = 'compact', onC
     fetchGraph();
   }, [fetchGraph]);
 
-  // Listen for git status updates to refresh the graph
-  useEffect(() => {
-    const handler = (event: Event) => {
-      // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      const customEvent = event as CustomEvent;
-      // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
-      const detail = customEvent.detail as { sessionId?: string } | undefined;
-      if (detail?.sessionId === sessionId) {
-        fetchGraph();
-      }
-    };
+  useEffect(() => subscribeToSessionGitChanges(sessionId, fetchGraph, ['git:operation_completed']), [sessionId, fetchGraph]);
 
-    window.addEventListener('git-status-updated', handler);
-    return () => window.removeEventListener('git-status-updated', handler);
-  }, [sessionId, fetchGraph]);
-
-  // Also listen for panel events (git operations)
-  useEffect(() => {
-    const handler = (event: Event) => {
-      // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
-      const customEvent = event as CustomEvent;
-      // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
-      const detail = customEvent.detail as { type?: string; sessionId?: string } | undefined;
-      if (detail?.type === 'git:operation_completed' && (!detail.sessionId || detail.sessionId === sessionId)) {
-        fetchGraph();
-      }
-    };
-
-    window.addEventListener('panel:event', handler);
-    return () => window.removeEventListener('panel:event', handler);
-  }, [sessionId, fetchGraph]);
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-4">
-        <Loader2 className="w-4 h-4 animate-spin text-text-tertiary" />
-      </div>
-    );
-  }
-
-  if (error) {
+  if (error && !loading) {
     return (
       <div className="text-xs text-text-tertiary px-1 py-2">
         Unable to load commit history
@@ -270,15 +278,35 @@ export function GitHistoryGraph({ sessionId, baseBranch, layout = 'compact', onC
     );
   }
 
-  if (rawEntries.length === 0) {
-    return (
+  // CommitRow's shape: the rail with its commit mark, a message line and a meta line.
+  const skeleton = (
+      <>
+        <LoadingStatus label="Loading commit history" />
+        <Skeleton className="flex flex-col">
+          {['w-3/4', 'w-1/2', 'w-2/3', 'w-3/5'].map((message, i, all) => (
+            <div key={message + i} className="flex items-stretch gap-1.5 w-full min-w-0">
+              <div className="flex flex-col items-center flex-shrink-0 w-3 ml-1">
+                <div className={`w-px flex-1 ${i === 0 ? 'bg-transparent' : 'bg-border-secondary'}`} />
+                <Bone className="w-3 h-3 flex-shrink-0 rounded-full" />
+                <div className={`w-px flex-1 ${i === all.length - 1 ? 'bg-transparent' : 'bg-border-secondary'}`} />
+              </div>
+              <div className="min-w-0 flex-1 py-0.5 pr-1">
+                <div className="flex h-[16.5px] items-center"><Bone className={`h-3 ${message}`} /></div>
+                <div className="flex h-[13.75px] items-center"><Bone className="h-2 w-2/5" /></div>
+              </div>
+            </div>
+          ))}
+        </Skeleton>
+      </>
+  );
+
+  return (
+    <SkeletonSwap loading={loading} skeleton={skeleton}>
+    {rawEntries.length === 0 ? (
       <div className="text-xs text-text-tertiary px-1 py-2">
         No commits yet
       </div>
-    );
-  }
-
-  return (
+    ) : (
     <div>
       <div className="flex flex-col">
         {rawEntries.map((entry, i) => (
@@ -287,7 +315,8 @@ export function GitHistoryGraph({ sessionId, baseBranch, layout = 'compact', onC
             entry={entry}
             isLast={i === rawEntries.length - 1}
             layout={layout}
-            onClick={onCommitClick}
+            selected={isHistoryRowSelected(hashes, selection, i)}
+            onClick={onCommitClick ? handleRowClick : undefined}
           />
         ))}
       </div>
@@ -297,5 +326,7 @@ export function GitHistoryGraph({ sessionId, baseBranch, layout = 'compact', onC
         </div>
       )}
     </div>
+    )}
+    </SkeletonSwap>
   );
 }

@@ -1,31 +1,18 @@
 import type { Project } from '../types/project';
 import type { Session } from '../types/session';
 import type { SidebarNavigationScope } from '../stores/navigationStore';
+import { comparePaneOrder } from '../../../shared/utils/paneOrder';
 
 export interface PinnedSession {
   session: Session;
+  /** Pane name. */
   label: string;
+  repositoryName: string;
 }
 
-const PINNED_REPOSITORY_NAME_LENGTH = 6;
-
-function getPinnedSessionLabel(projectName: string | undefined, sessionName: string | undefined): string {
-  const repositoryName = projectName?.split(/[\\/]/).filter(Boolean).pop();
-  const shortRepositoryName = repositoryName && repositoryName.length > PINNED_REPOSITORY_NAME_LENGTH
-    ? `${repositoryName.slice(0, PINNED_REPOSITORY_NAME_LENGTH)}...`
-    : repositoryName || 'Unknown';
-
-  return `${shortRepositoryName}/${sessionName || 'Untitled'}`;
-}
-
-function hasDisplayOrder(session: Session): boolean {
-  return Number.isFinite(session.displayOrder ?? Number.NaN);
-}
-
-function compareCreatedAt(a: Session, b: Session, ascending: boolean): number {
-  const da = new Date(a.createdAt).getTime();
-  const db = new Date(b.createdAt).getTime();
-  return ascending ? da - db : db - da;
+/** The last folder of a project's name, which is how pane rows name their repository. */
+export function getRepositoryName(projectName: string | undefined): string {
+  return projectName?.split(/[\\/]/).filter(Boolean).pop() || 'Unknown';
 }
 
 function pinnedAtTime(session: Session): number {
@@ -40,26 +27,15 @@ function pinnedAtTime(session: Session): number {
   return Number.isNaN(createdAt) ? 0 : createdAt;
 }
 
-function compareSessionsForSidebar(
-  a: Session,
-  b: Session,
-  createdAtAscending: boolean
-): number {
-  if (createdAtAscending && hasDisplayOrder(a) && hasDisplayOrder(b) && a.displayOrder !== b.displayOrder) {
-    return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
-  }
-
-  return compareCreatedAt(a, b, createdAtAscending);
-}
-
-export function groupSessionsByProject(
-  sessions: Session[],
-  createdAtAscending: boolean
-): Map<number, Session[]> {
+/**
+ * Each project's listed Panes, in the order their host saved (newest first until arranged).
+ * The open repository Pane is in `sessions` only so its view can read it; no host lists it.
+ */
+export function groupSessionsByProject(sessions: Session[]): Map<number, Session[]> {
   const map = new Map<number, Session[]>();
 
   sessions
-    .filter(session => !session.archived && !session.isHidden)
+    .filter(session => !session.archived && !session.isHidden && !session.isMainRepo)
     .forEach(session => {
       if (session.projectId == null) return;
       const list = map.get(session.projectId) || [];
@@ -68,7 +44,7 @@ export function groupSessionsByProject(
     });
 
   map.forEach((list, key) => {
-    map.set(key, list.slice().sort((a, b) => compareSessionsForSidebar(a, b, createdAtAscending)));
+    map.set(key, list.slice().sort(comparePaneOrder));
   });
 
   return map;
@@ -101,20 +77,22 @@ export function getPinnedSessions(
   getProjectName?: (session: Session) => string | undefined
 ): PinnedSession[] {
   return sessions
-    .filter(session => !session.archived && !session.isHidden && session.isFavorite)
+    .filter(session => !session.archived && !session.isHidden && !session.isMainRepo && session.isFavorite)
     .map(session => {
       const projectName = getProjectName
         ? getProjectName(session)
         : session.projectId != null ? projectById.get(session.projectId)?.name : undefined;
       return {
         session,
-        label: getPinnedSessionLabel(projectName, session.name),
+        label: session.name || 'Untitled',
+        repositoryName: getRepositoryName(projectName),
       };
     })
     .sort((a, b) => {
       const pinnedDiff = pinnedAtTime(b.session) - pinnedAtTime(a.session);
       if (pinnedDiff !== 0) return pinnedDiff;
-      return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+      return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
+        || a.repositoryName.localeCompare(b.repositoryName, undefined, { sensitivity: 'base' });
     });
 }
 

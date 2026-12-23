@@ -15,7 +15,11 @@ on:
         description: 'Branch, tag, or SHA to build'
         type: string
         required: true
-        default: nightly
+        default: main
+      dry_run:
+        description: 'Build only; create no tag or prerelease'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -73,14 +77,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # One job per macOS arch, as in build.yml.
           - os: macos-latest
-            command: build:mac:ci
-            artifact_name: pane-macos
+            command: build:mac:arm64
+            artifact_name: pane-macos-arm64
+            artifact_path: |
+              dist-electron/*.dmg
+          - os: macos-latest
+            command: build:mac:x64
+            artifact_name: pane-macos-x64
             artifact_path: |
               dist-electron/*.dmg
           - os: ubuntu-latest
-            command: build:linux:ci
-            artifact_name: pane-linux
+            command: build:linux:x64
+            artifact_name: pane-linux-x64
+            artifact_path: |
+              dist-electron/*.deb
+              dist-electron/*.AppImage
+          - os: ubuntu-24.04-arm
+            command: build:linux:arm64
+            artifact_name: pane-linux-arm64
             artifact_path: |
               dist-electron/*.deb
               dist-electron/*.AppImage
@@ -96,12 +112,14 @@ jobs:
 
       - uses: pnpm/action-setup@v6
 
+      # macOS skips both caches, as in build.yml: nothing on main saves them.
       - uses: actions/setup-node@v6
         with:
-          node-version: '22.18.0'
-          cache: 'pnpm'
+          node-version: '22.23.4'
+          cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
 
       - uses: actions/cache@v5
+        if: runner.os != 'macOS'
         with:
           path: |
             ~/.cache/electron
@@ -109,7 +127,20 @@ jobs:
           key: ${{ runner.os }}-electron-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: ${{ runner.os }}-electron-
 
-      - run: pnpm install --frozen-lockfile
+      # Ubuntu 26.04's GCC defaults to -march=x86-64-v3 (AVX2, BMI2), so native
+      # modules built from source crash with SIGILL on older x86-64 CPUs (#1226).
+      - name: Target the generic x86-64 baseline for native modules
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          echo 'CFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+          echo 'CXXFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+
+      # electron-builder rebuilds the native modules per arch on macOS.
+      # afterPack builds the pane-direct helper (direct/) for each packaged arch.
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - run: pnpm install --frozen-lockfile ${{ runner.os == 'macOS' && '--ignore-scripts' || '' }}
 
       - name: Stamp prerelease version
         env:
@@ -135,7 +166,7 @@ jobs:
           name: ${{ matrix.artifact_name }}-${{ needs.metadata.outputs.channel }}-${{ needs.metadata.outputs.tag }}
           path: ${{ matrix.artifact_path }}
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 30 }}
 
   build-windows:
     needs: metadata
@@ -146,6 +177,11 @@ jobs:
           - x64
           - arm64
     runs-on: windows-2022
+    # windows-2022 runners with a ReFS D: drive resolve a hard-linked package
+    # file to its pnpm store entry, and tsc then fails with TS6231. Copies have
+    # one name (see .github/actions/setup-pnpm/action.yml).
+    env:
+      npm_config_package_import_method: copy
     steps:
       - uses: actions/checkout@v7
         with:
@@ -155,7 +191,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '22.18.0'
+          node-version: '22.23.4'
           cache: 'pnpm'
 
       - uses: actions/cache@v5
@@ -165,6 +201,16 @@ jobs:
             ~/AppData/Local/electron-builder/Cache
           key: windows-${{ matrix.arch }}-electron-${{ hashFiles('**/pnpm-lock.yaml') }}
           restore-keys: windows-${{ matrix.arch }}-electron-
+
+      # afterPack builds the pane-direct helper (direct/) for each packaged arch.
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: Show the install method and the drive's file system
+        shell: bash
+        run: |
+          echo "package-import-method: $(pnpm config get package-import-method)"
+          fsutil fsinfo volumeinfo "${GITHUB_WORKSPACE:0:2}" | grep -i "File System Name" || true
 
       - run: pnpm install --frozen-lockfile
 
@@ -191,9 +237,10 @@ jobs:
           path: |
             dist-electron/*-Windows-${{ matrix.arch }}.exe
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ inputs.dry_run && 1 || 30 }}
 
   publish:
+    if: ${{ !inputs.dry_run }}
     needs:
       - metadata
       - build

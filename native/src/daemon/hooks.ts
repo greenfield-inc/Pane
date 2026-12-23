@@ -5,6 +5,8 @@ import type { RemoteDaemonEventEnvelope } from '@shared/types/remoteDaemon';
 
 import { useDaemon } from './DaemonProvider';
 import { invokeChannel } from './invoke';
+import { readUnlessRefused } from './readOnlyReads';
+import { useScreenReads } from './screenFocus';
 
 /**
  * @public
@@ -20,24 +22,28 @@ export function useInvokeQuery<T>(
   args: unknown[] = [],
   options?: Omit<UseQueryOptions<T>, 'queryKey' | 'queryFn'>,
 ) {
-  const { client } = useDaemon();
+  const { client, profile } = useDaemon();
   const queryKey = useDaemonQueryKey(channel, args);
-  return useQuery<T>({ ...options, queryKey, queryFn: () => invokeChannel<T>(client, channel, args) });
+  const screen = useScreenReads(queryKey);
+  return useQuery<T>({ ...screen, ...options, queryKey, queryFn: () => readUnlessRefused<T>(profile, channel, () => invokeChannel<T>(client, channel, args)) });
 }
 
 /**
  * @public
  * Calls a mutating daemon channel. Mutations are never retried: the host may
  * have applied one whose response was lost (RemoteUnconfirmedResultError).
+ * The mutation stays pending until its `invalidates` queries refetch;
+ * `onAccepted` runs as soon as the host accepts it, before that refetch.
  */
 export function useInvokeMutation<TArgs extends unknown[], TResult = unknown>(
   channel: string,
-  options?: { invalidates?: string[] },
+  options?: { invalidates?: string[]; onAccepted?: (args: TArgs) => void },
 ) {
   const { client, profile } = useDaemon();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (args: TArgs) => invokeChannel<TResult>(client, channel, args),
+    onSuccess: (_result, args) => options?.onAccepted?.(args),
     onSettled: () => Promise.all((options?.invalidates ?? []).map(invalidated =>
       queryClient.invalidateQueries({ queryKey: [profile.id, invalidated] }))),
   });

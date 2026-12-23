@@ -4,8 +4,10 @@ import { useSession } from '../../contexts/SessionContext';
 import { panelApi } from '../../services/panelApi';
 import { API } from '../../utils/api';
 import { devLog } from '../../utils/console';
+import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import type { SetupTasksPanelState } from '../../../../shared/types/panels';
 import { CreateSessionDialog } from '../CreateSessionDialog';
+import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../ui/Skeleton';
 
 interface SetupTask {
   id: string;
@@ -97,7 +99,7 @@ const SetupTasksPanel: React.FC<SetupTasksPanelProps> = ({ panelId, isActive }) 
       setShowSessionDialog(true);
     } catch (error) {
       console.error('Error updating project settings:', error);
-      alert(`Error updating project settings: ${error}`);
+      alert(`Could not update project settings: ${ipcErrorMessage(error, 'Pane did not say why.')}`);
     }
   }, [projectId]);
 
@@ -234,7 +236,7 @@ const SetupTasksPanel: React.FC<SetupTasksPanelProps> = ({ panelId, isActive }) 
       }
     } catch (error) {
       console.error('[SetupTasksPanel] Error updating .gitignore:', error);
-      alert(`Error updating .gitignore: ${error}`);
+      alert(`Could not update .gitignore: ${ipcErrorMessage(error, 'Pane did not say why.')}`);
     }
   }, [projectId]);
 
@@ -320,7 +322,9 @@ const SetupTasksPanel: React.FC<SetupTasksPanelProps> = ({ panelId, isActive }) 
     // For now, we'll rely on manual refresh
   }, [isActive, checkAllTasks]);
 
-  const allTasksComplete = Object.values(tasksStatus).every(status => status);
+  // Until the first check answers, no status is known: a bone stands in for each status icon.
+  const statusKnown = Object.keys(tasksStatus).length > 0;
+  const allTasksComplete = statusKnown && Object.values(tasksStatus).every(status => status);
   const completedCount = Object.values(tasksStatus).filter(status => status).length;
 
   if (!projectId) {
@@ -360,6 +364,7 @@ const SetupTasksPanel: React.FC<SetupTasksPanelProps> = ({ panelId, isActive }) 
         </div>
 
         {/* Task list */}
+        {!statusKnown && <LoadingStatus label="Checking setup tasks" />}
         <div className="space-y-3">
           {setupTasks.map(task => {
             const isComplete = tasksStatus[task.id] || false;
@@ -386,13 +391,9 @@ const SetupTasksPanel: React.FC<SetupTasksPanelProps> = ({ panelId, isActive }) 
                 >
                   {/* Status icon */}
                   <div className={`${isComplete ? 'text-status-success' : 'text-text-tertiary'}`}>
-                    {isChecking ? (
-                      <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                    ) : isComplete ? (
-                      <CheckCircle2 className="w-5 h-5" />
-                    ) : (
-                      <Circle className="w-5 h-5" />
-                    )}
+                    <SkeletonSwap loading={!statusKnown} skeleton={<Skeleton><Bone className="w-5 h-5 rounded-full" /></Skeleton>}>
+                      {isComplete ? <CheckCircle2 className="w-5 h-5" /> : <Circle className="w-5 h-5" />}
+                    </SkeletonSwap>
                   </div>
 
                   {/* Task icon */}

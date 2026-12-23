@@ -1,14 +1,14 @@
 import { useMemo } from 'react';
-import { Globe, Plus, Terminal, TerminalSquare } from 'lucide-react';
+import { FileText, Globe, Plus, Terminal, TerminalSquare } from 'lucide-react';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
-import { useConfigStore } from '../stores/configStore';
+import { isNotesEnabled, useConfigStore } from '../stores/configStore';
 import { visibleAgentPresets } from '../utils/agentPresets';
 import { Dropdown, type DropdownItem } from './ui/Dropdown';
 import { getCliBrandIcon } from './ui/brandIconRegistry';
 
 /** A tool the Session "+" menu can open as a tab. */
 export interface SessionToolSpec {
-  type: 'terminal' | 'browser';
+  type: 'terminal' | 'browser' | 'notes';
   title: string;
   initialCommand?: string;
   customResume?: CustomCommandResume | null;
@@ -24,11 +24,13 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
   disabled?: boolean;
 }) {
   const customCommands = useConfigStore(state => state.config?.customCommands);
+  const notesEnabled = useConfigStore(state => isNotesEnabled(state.config));
   const items = useMemo<DropdownItem[]>(() => {
     const labelled = (icon: React.ReactNode, text: string) => (
       <span className="flex min-w-0 items-center gap-2">{icon}<span className="truncate">{text}</span></span>
     );
     return [
+      ...(notesEnabled ? [{ id: 'notes', label: labelled(<FileText className="h-3.5 w-3.5" />, 'Notes'), onClick: () => onAdd({ type: 'notes', title: 'Notes' }) }] : []),
       { id: 'terminal', label: labelled(<Terminal className="h-3.5 w-3.5 flex-shrink-0" />, 'Terminal'), onClick: () => onAdd({ type: 'terminal', title: 'Terminal' }) },
       { id: 'browser', label: labelled(<Globe className="h-3.5 w-3.5 flex-shrink-0" />, 'Browser'), onClick: () => onAdd({ type: 'browser', title: 'Browser' }) },
       ...visibleAgentPresets().map(preset => ({
@@ -45,7 +47,7 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
         onClick: () => onAdd({ type: 'terminal', title: command.name, initialCommand: command.command, customResume: command.resume }),
       })),
     ];
-  }, [customCommands, onAdd]);
+  }, [customCommands, notesEnabled, onAdd]);
 
   return (
     <Dropdown
@@ -54,7 +56,7 @@ export function SessionAddToolMenu({ onAdd, disabled = false }: {
           type="button"
           aria-label="Add tool"
           disabled={disabled}
-          className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+          className="needs-full-access inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
         </button>

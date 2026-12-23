@@ -1,5 +1,6 @@
 import type { IpcMain } from 'electron';
 import type { LeaderboardService } from '../services/leaderboardService';
+import type { LeaderboardWindow } from '../../../shared/types/leaderboard';
 
 export function registerLeaderboardHandlers(
   ipcMain: IpcMain,
@@ -52,9 +53,9 @@ export function registerLeaderboardHandlers(
     }
   });
 
-  ipcMain.handle('leaderboard:fetch', async () => {
+  ipcMain.handle('leaderboard:fetch', async (_event, window?: LeaderboardWindow) => {
     try {
-      const data = await leaderboardService.fetchLeaderboard();
+      const data = await leaderboardService.fetchLeaderboard(window);
       return { success: true, data };
     } catch (error) {
       return {

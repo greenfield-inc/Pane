@@ -41,6 +41,34 @@ export const GeminiIcon: React.FC<BrandIconProps> = ({ className = 'w-4 h-4' }) 
 );
 
 /**
+ * OpenCode brand icon
+ */
+export const OpenCodeIcon: React.FC<BrandIconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 240 300" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M180 60H60v180h120V60ZM240 300H0V0h240v300Z" />
+    <path d="M180 240H60V120h120v120Z" opacity="0.45" />
+  </svg>
+);
+
+/**
+ * Pi brand icon: pi's own 4x4 pixel logo (`PI_LOGO_PIXELS` in pi 1.5.0), in one color.
+ */
+export const PiIcon: React.FC<BrandIconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 4 4" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M0 0h3v1H0zM0 1h1v3H0zM2 1h1v1H2zM1 2h1v1H1zM3 2h1v2H3z" />
+  </svg>
+);
+
+/**
+ * Google Antigravity brand icon
+ */
+export const AntigravityIcon: React.FC<BrandIconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M19.94 20.59c1.09.82 2.73.27 1.23-1.23C16.67 15 17.62 3 12.03 3S7.39 15 2.89 19.36c-1.64 1.64.14 2.05 1.23 1.23c4.23-2.86 3.95-7.91 7.91-7.91s3.68 5.05 7.91 7.91" />
+  </svg>
+);
+
+/**
  * Aider brand icon — stylized "A" mark (no official simple-icons entry)
  */
 export const AiderIcon: React.FC<BrandIconProps> = ({ className = 'w-4 h-4' }) => (

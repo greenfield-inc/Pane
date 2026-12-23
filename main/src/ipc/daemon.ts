@@ -1,5 +1,6 @@
 import { isDaemonOwnedChannel } from '../daemon/daemonChannels';
-import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
+import { runsOnThisComputer } from '../../../shared/types/daemon';
+import { rejectWithPaneErrorText, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
@@ -19,6 +20,7 @@ interface PaneDaemonBridgeRouter {
 export function createDaemonBridgeRouter(commandRegistry: PaneCommandRegistry): PaneDaemonBridgeRouter {
   return {
     async invoke(channel: string, args: PaneCommandValue[]): Promise<PaneCommandValue> {
+      if (runsOnThisComputer(channel)) return commandRegistry.invoke(channel, args);
       return remotePaneClientController.invoke(channel, args, () => commandRegistry.invoke(channel, args));
     },
   };
@@ -40,6 +42,6 @@ export function registerDaemonBridgeHandlers(
       throw new Error(`Channel "${decodedChannel}" is not daemon-owned`);
     }
 
-    return bridgeRouter.invoke(decodedChannel, args);
+    return rejectWithPaneErrorText(bridgeRouter.invoke(decodedChannel, args));
   });
 }

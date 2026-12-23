@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   worktree_name TEXT NOT NULL,
   worktree_path TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
+  status_message TEXT,
+  last_viewed_at DATETIME,
+  run_started_at DATETIME,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   last_output TEXT,
@@ -63,7 +66,8 @@ CREATE TABLE IF NOT EXISTS session_git_status_cache (
 -- Incremental scan cursor for agent CLI transcript files. Pane reads these
 -- read-only. offset_bytes lets a re-scan resume instead of re-reading the file.
 -- parse_context carries the Codex model, session and cwd that the top of the
--- transcript stated, since a resumed scan starts past those lines.
+-- transcript stated, and the last running total, since a resumed scan starts
+-- past those lines.
 -- NOTE this file is split on the statement separator at startup, so a comment
 -- must never contain one.
 CREATE TABLE IF NOT EXISTS usage_files (
@@ -79,6 +83,8 @@ CREATE TABLE IF NOT EXISTS usage_files (
 
 -- One row per assistant message with token accounting, normalised across
 -- providers. id is the provider message id when available, else path:offset.
+-- cache_creation_1h_tokens is the part of cache_creation_tokens with a 1-hour
+-- lifetime, not an addition to it.
 CREATE TABLE IF NOT EXISTS usage_events (
   id TEXT PRIMARY KEY,
   provider TEXT NOT NULL,
@@ -88,6 +94,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
   output_tokens INTEGER NOT NULL DEFAULT 0,
   cache_read_tokens INTEGER NOT NULL DEFAULT 0,
   cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_creation_1h_tokens INTEGER NOT NULL DEFAULT 0,
   agent_session_id TEXT,
   cwd TEXT,
   source_path TEXT NOT NULL
@@ -112,6 +119,44 @@ CREATE TABLE IF NOT EXISTS usage_rate_limits (
   limit_name TEXT,
   PRIMARY KEY (provider, limit_id, scope)
 );
+
+-- Loops (scheduled tasks, now Session triggers): kept only so each one moves to a
+-- Session trigger once (main/src/services/loops/loopMove.ts adds moved_to_session).
+-- NOTE this file is split on the statement separator at startup, so a comment
+-- must never contain one.
+-- schedule_from_ms: only slots after this count. Set on create, resume and a
+-- cron change, so none of them replays slots from before.
+CREATE TABLE IF NOT EXISTS loops (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  -- The target: a project (each run is a new Pane) or a Session (each run messages its agent).
+  project_id INTEGER,
+  orchestration_session_id TEXT,
+  cron TEXT NOT NULL,
+  agent TEXT,
+  tool_command TEXT,
+  initial_input TEXT,
+  worktree_template TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  schedule_from_ms INTEGER NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  CHECK ((project_id IS NULL) <> (orchestration_session_id IS NULL)),
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+);
+
+-- One row per run: its Pane, a failure to create it, or a skipped slot.
+CREATE TABLE IF NOT EXISTS loop_runs (
+  id TEXT PRIMARY KEY,
+  loop_id TEXT NOT NULL,
+  slot_at_ms INTEGER NOT NULL,
+  trigger TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT,
+  session_id TEXT,
+  FOREIGN KEY (loop_id) REFERENCES loops(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_loop_runs_loop ON loop_runs(loop_id, slot_at_ms);
 
 -- Index for faster lookups
 CREATE INDEX IF NOT EXISTS idx_usage_events_ts ON usage_events(timestamp_ms);

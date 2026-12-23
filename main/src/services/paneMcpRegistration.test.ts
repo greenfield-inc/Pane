@@ -101,6 +101,8 @@ describe('syncMcpRegistration', () => {
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Codex', action: 'updated' }]);
     const text = await fs.readFile(configPath, 'utf8');
     expect(text).not.toContain('/Volumes/Old');
+    // notify waits for a person for hours and needs the calling panel's variables.
+    expect(text).toContain('env_vars = ["PANE_SESSION_ID", "PANE_PANEL_ID"]\ntool_timeout_sec = 86400\n');
     expect(text.match(/^\[mcp_servers\.pane\]$/gm)).toHaveLength(1);
     expect(text).toContain('\n\n# Docs server for the team\n[mcp_servers.docs]\nurl = "https://example.test/mcp"\n');
 
@@ -164,6 +166,13 @@ describe('syncMcpRegistration', () => {
     expect(await fs.readFile(realPath, 'utf8')).toContain('[mcp_servers.pane]');
   });
 
+  // Cursor passes the agent's environment only through ${env:NAME} references in the entry.
+  const cursorEntry = (entry: typeof server) => ({
+    type: 'stdio',
+    ...entry,
+    env: { ...entry.env, PANE_SESSION_ID: '${env:PANE_SESSION_ID}', PANE_PANEL_ID: '${env:PANE_PANEL_ID}' },
+  });
+
   it('adds Cursor with stdio, preserves other settings, updates toolsets, and removes only Pane', async () => {
     const configPath = path.join(await tempDir(), 'mcp.json');
     const original = { inputs: [{ id: 'token' }], mcpServers: { docs: { url: 'https://example.test/mcp' } } };
@@ -172,14 +181,14 @@ describe('syncMcpRegistration', () => {
     const readConfig = async () => JSON.parse(await fs.readFile(configPath, 'utf8'));
 
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Cursor', action: 'added' }]);
-    expect(await readConfig()).toEqual({ ...original, mcpServers: { ...original.mcpServers, pane: { type: 'stdio', ...server } } });
+    expect(await readConfig()).toEqual({ ...original, mcpServers: { ...original.mcpServers, pane: cursorEntry(server) } });
     const firstWrite = await fs.readFile(configPath, 'utf8');
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Cursor', action: 'unchanged' }]);
     expect(await fs.readFile(configPath, 'utf8')).toBe(firstWrite);
 
     const updatedServer = { ...server, args: [...server.args, '--toolsets', 'all'], env: { ...server.env, PANE_DIR: '/tmp/pane' } };
     expect(await syncMcpRegistration({ ...target, server: updatedServer }, true)).toEqual([{ client: 'Cursor', action: 'updated' }]);
-    expect((await readConfig()).mcpServers.pane).toEqual({ type: 'stdio', ...updatedServer });
+    expect((await readConfig()).mcpServers.pane).toEqual(cursorEntry(updatedServer));
     expect(await syncMcpRegistration({ ...target, server: updatedServer }, false)).toEqual([{ client: 'Cursor', action: 'removed' }]);
     expect(await readConfig()).toEqual(original);
   });
@@ -189,12 +198,12 @@ describe('syncMcpRegistration', () => {
     const emptyPath = path.join(dir, 'empty.json');
     await fs.writeFile(emptyPath, '  \n');
     expect(await syncMcpRegistration({ label: 'test', server, cursor: { configPath: emptyPath } }, true)).toEqual([{ client: 'Cursor', action: 'added' }]);
-    expect(JSON.parse(await fs.readFile(emptyPath, 'utf8')).mcpServers.pane).toEqual({ type: 'stdio', ...server });
+    expect(JSON.parse(await fs.readFile(emptyPath, 'utf8')).mcpServers.pane).toEqual(cursorEntry(server));
 
     const configPath = path.join(dir, '.cursor', 'mcp.json');
     const target: McpRegistrationTarget = { label: 'test', server, cursor: { configPath } };
     expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Cursor', action: 'added' }]);
-    expect(JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers.pane).toEqual({ type: 'stdio', ...server });
+    expect(JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers.pane).toEqual(cursorEntry(server));
 
     const realPath = path.join(dir, 'dotfiles-mcp.json');
     await fs.rename(configPath, realPath);
@@ -239,6 +248,28 @@ describe('syncMcpRegistration', () => {
 
     expect(await syncMcpRegistration(moved, false)).toEqual([{ client: 'Claude Code', action: 'removed' }]);
     expect(await readConfig()).toEqual({ numStartups: 3, mcpServers: { docs: other } });
+  });
+
+  it('steps aside for the pane Claude plugin while it is on, and registers again once it is off', async () => {
+    const dir = await tempDir();
+    const configPath = path.join(dir, '.claude.json');
+    const settingsPath = path.join(dir, 'settings.json');
+    const claude = fakeClaudeCli(configPath);
+    const target: McpRegistrationTarget = { label: 'test', server, claude: { configPath, settingsPath, run: claude.run } };
+    const registered = async () => Object.keys(JSON.parse(await fs.readFile(configPath, 'utf8')).mcpServers);
+    const plugins = (enabledPlugins: Record<string, boolean>) => fs.writeFile(settingsPath, JSON.stringify({ model: 'opus', enabledPlugins }));
+
+    expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Claude Code', action: 'added' }]);
+    for (const id of ['pane@claude-plugins-official', 'pane@synced']) {
+      await plugins({ [id]: true, 'grain@grain-plugins': true });
+      expect((await syncMcpRegistration(target, true))[0]).toMatchObject({ client: 'Claude Code', action: 'removed' });
+      expect(await registered()).toEqual([]);
+      await plugins({ [id]: false });
+      expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Claude Code', action: 'added' }]);
+    }
+    await plugins({ 'panes@other': true });
+    expect(await syncMcpRegistration(target, true)).toEqual([{ client: 'Claude Code', action: 'unchanged' }]);
+    expect(await registered()).toEqual(['pane']);
   });
 
   it('leaves a pane server the user added to Claude Code by hand alone', async () => {

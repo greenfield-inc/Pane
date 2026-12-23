@@ -1,0 +1,242 @@
+# "Try a demo" from a fresh install: answer a question, use a terminal, visit
+# every screen, then exit. Needs no host: the demo runs inside the app.
+appId: com.dcouple.pane.mobile
+name: Try the demo
+---
+- runFlow: subflows/demo.yaml
+- assertVisible:
+    id: demo-badge
+- assertNotVisible: "Allow.*Notifications.*"
+
+# Home lists the sample Session; its machine menu leads to everything that isn't one.
+- assertVisible: "Spring sale launch, .*"
+- tapOn:
+    id: home-machines
+- extendedWaitUntil:
+    visible:
+      id: open-panes
+    timeout: 10000
+- assertVisible:
+    id: open-history
+- scrollUntilVisible:
+    element:
+      id: open-settings
+    timeout: 10000
+- assertVisible:
+    id: open-add-computer
+- waitForAnimationToEnd
+- tapOn:
+    id: open-history
+- extendedWaitUntil:
+    visible:
+      id: history-list
+    timeout: 10000
+- runFlow: subflows/go-back.yaml
+
+# A waiting question: open its Cover sheet from Files, then pick a choice; the page then shows what
+# was sent, and the question leaves Waiting.
+- tapOn:
+    id: home-approvals
+# By Session lists the sample Session's questions first.
+- scrollUntilVisible:
+    element: ".*Which colors.*"
+    timeout: 10000
+- tapOn: "Which colors.*"
+- extendedWaitUntil:
+    visible:
+      id: approval-card
+    timeout: 10000
+# Its place depends on the sort sheet (By Session by default).
+- assertVisible: "[0-9] of 5"
+- tapOn:
+    id: approval-part-files
+- tapOn:
+    id: approval-link-0
+- extendedWaitUntil:
+    visible:
+      id: viewer-title
+    timeout: 10000
+- tapOn:
+    id: viewer-back
+- tapOn:
+    id: approval-part-questions
+- tapOn:
+    id: notify-choice-0
+- tapOn:
+    id: notify-reply-send
+- assertVisible:
+    id: notify-sent
+- assertVisible: "Next approval.*4 left"
+- tapOn:
+    id: approval-back
+- extendedWaitUntil:
+    notVisible: "add-dark-mode.*Which colors.*"
+    timeout: 15000
+
+# A live terminal: the agent streams, and what you send shows up.
+- runFlow: subflows/go-back.yaml
+- runFlow:
+    file: subflows/panes-search.yaml
+    env:
+      QUERY: fix-checkout
+- tapOn:
+    id: "pane-row-demo-fix-checkout-race"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: terminal-screen
+      text: "(?s).*lock the cart row.*"
+    timeout: 20000
+- extendedWaitUntil:
+    visible:
+      id: terminal-screen
+      text: "(?s).*18 passed.*"
+    timeout: 15000
+# The shell tab's screen is short enough to read back in full (long screens
+# are cut in the accessibility tree).
+- tapOn:
+    id: panel-tab-demo-fix-checkout-race-shell
+- tapOn:
+    id: terminal-input
+- inputText: "pnpm build"
+- tapOn:
+    id: terminal-send
+- tapOn:
+    id: terminal-screen
+- extendedWaitUntil:
+    visible:
+      id: terminal-screen
+      text: "(?s).*pnpm build.*sample shell, nothing runs.*"
+    timeout: 15000
+- tapOn:
+    id: terminal-shortcuts
+- tapOn:
+    id: shortcut-demo-s1
+- extendedWaitUntil:
+    notVisible:
+      id: shortcuts-sheet
+    timeout: 5000
+- tapOn:
+    id: terminal-back
+- waitForAnimationToEnd
+- runFlow: subflows/go-back.yaml
+
+# Every other screen renders with sample data.
+- runFlow:
+    file: subflows/home-search.yaml
+    env:
+      QUERY: Spring sale
+- tapOn:
+    id: "session-row-.*"
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: terminal-screen
+      text: "(?s).*Two decisions are yours.*"
+    timeout: 20000
+- waitForAnimationToEnd
+- tapOn:
+    id: terminal-back
+- waitForAnimationToEnd
+- tapOn:
+    id: home-new
+- tapOn:
+    id: new-kind-pane
+- extendedWaitUntil:
+    visible:
+      id: new-pane-sheet
+    timeout: 10000
+- tapOn:
+    id: new-pane-create
+- extendedWaitUntil:
+    visible:
+      id: terminal-screen
+      text: "(?s).*Starting claude.*"
+    timeout: 20000
+- waitForAnimationToEnd
+- tapOn:
+    id: terminal-back
+- waitForAnimationToEnd
+- runFlow:
+    file: subflows/panes-search.yaml
+    env:
+      QUERY: acme
+- scrollUntilVisible:
+    element:
+      id: "pane-row-demo-new-.*"
+    timeout: 10000
+- runFlow: subflows/go-back.yaml
+- runFlow: subflows/open-settings.yaml
+# The current machine on top, and another sample machine under Switch to.
+- assertVisible:
+    id: settings-current-host
+- assertVisible:
+    id: settings-machine-build-box
+- scrollUntilVisible:
+    element:
+      id: settings-privacy
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: settings-add-machine
+    direction: UP
+    timeout: 10000
+# The row can count as visible while the header still covers it, so go on to the top.
+- swipe:
+    direction: DOWN
+# A tap while the list still glides only stops it.
+- waitForAnimationToEnd
+- tapOn:
+    id: settings-add-machine
+- assertVisible:
+    id: add-computer-scan
+- tapOn:
+    id: add-computer-tailscale
+- extendedWaitUntil:
+    visible: "travel-laptop.*"
+    timeout: 10000
+- assertVisible: "build-box.*"
+- assertVisible:
+    id: computers-add-code
+# Back to Add a computer, then to Settings.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          start: 5%, 50%
+          end: 90%, 50%
+          duration: 400
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          start: 5%, 50%
+          end: 90%, 50%
+          duration: 400
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- scrollUntilVisible:
+    element:
+      id: settings-current-host
+    direction: UP
+    timeout: 10000
+
+# Exit lives in the current machine's details and returns to the connect screen.
+- tapOn:
+    id: settings-current-host
+- tapOn:
+    id: settings-exit-demo
+- extendedWaitUntil:
+    visible:
+      id: connect-try-demo
+    timeout: 10000

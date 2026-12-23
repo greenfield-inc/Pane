@@ -1,23 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowLeft, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft } from 'lucide-react';
 import { Button } from './ui/Button';
+import { Bone, Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SettingsLayout } from './settings/SettingsLayout';
 import { GeneralSettings } from './settings/categories/GeneralSettings';
 import { AppearanceSettings } from './settings/categories/AppearanceSettings';
 import { TerminalSettings } from './settings/categories/TerminalSettings';
+import { LinksSettings } from './settings/categories/LinksSettings';
 import { AIAgentsSettings } from './settings/categories/AIAgentsSettings';
+import { AgentsSettings } from './settings/categories/AgentsSettings';
 import { WorktreesGitSettings } from './settings/categories/WorktreesGitSettings';
+import { MachineHealthSettings } from './settings/categories/MachineHealthSettings';
 import { NotificationSettings } from './NotificationSettings';
+import { NotifySettings } from './settings/categories/NotifySettings';
 import { RemoteAccessSettings } from './settings/categories/RemoteAccessSettings';
 import { IntegrationsSettings } from './settings/categories/IntegrationsSettings';
+import { DevicesSettings } from './settings/categories/DevicesSettings';
+import { BrowserSettings } from './settings/categories/BrowserSettings';
+import { SecretsSettings } from './settings/categories/SecretsSettings';
 import { ShortcutsSettings } from './settings/categories/ShortcutsSettings';
 import { PrivacySettings } from './settings/categories/PrivacySettings';
+import { ImportExportSettings } from './settings/categories/ImportExportSettings';
 import { AdvancedSettings } from './settings/categories/AdvancedSettings';
-import { UsageView } from './usage/UsageView';
+import { UsageView, type UsageTab } from './usage/UsageView';
 import { RemoteAccessWorkflows } from './settings/RemoteAccessWorkflows';
+import { MachineDetails } from './settings/MachineDetails';
 import { useSettingsPersistence } from './settings/useSettingsPersistence';
 import { useDirtySettingsForms } from './settings/useDirtySettingsForms';
+import { registerSettingsExit } from '../utils/settingsExit';
 import { useRemoteAccessSettings } from './settings/useRemoteAccessSettings';
 import { SETTINGS_CATEGORIES, settingDomId } from './settings/catalog';
 import type {
@@ -54,6 +65,28 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
   const [platform, setPlatform] = useState('darwin');
   const [systemMonoFonts, setSystemMonoFonts] = useState<string[]>([]);
   const [remoteSubview, setRemoteSubview] = useState<RemoteAccessSubviewId | undefined>();
+  /** A setting on Remote Access a link asked for; Remote Access opens the tab that holds it. */
+  const [remoteSettingRequest, setRemoteSettingRequest] = useState<{ setting: SettingsSettingId; nonce: number }>();
+  /** Usage & Limits opens on this tab; a request for its leaderboard sets it. */
+  const [usageTab, setUsageTab] = useState<UsageTab>('usage');
+  // Remote Access › Machine details: the machine shown, while open.
+  const [remoteMachineId, setRemoteMachineId] = useState<string>();
+  const [passwordRequest, setPasswordRequest] = useState<{ machine: string; nonce: number }>();
+  const passwordNonce = useRef(0);
+  // A request opens its field once; leaving the page drops it so coming back starts closed.
+  const clearRemoteRequests = useCallback(() => {
+    setRemoteSettingRequest(undefined);
+    setPasswordRequest(undefined);
+  }, []);
+  const openMachineDetails = useCallback((machineId: string) => {
+    clearRemoteRequests();
+    setRemoteMachineId(machineId);
+  }, [clearRemoteRequests]);
+  const askMachinePassword = useCallback((machine: string) => {
+    passwordNonce.current += 1;
+    setPasswordRequest({ machine, nonce: passwordNonce.current });
+    setRemoteMachineId(undefined);
+  }, []);
   const handledRequestRef = useRef<number | null>(null);
   const fontsLoadedRef = useRef(false);
   const remote = useRemoteAccessSettings(isOpen, onClose);
@@ -87,25 +120,45 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
     requestTransition(() => {
       onCategoryChange(openRequest.target.category);
       setRemoteSubview(openRequest.target.subview);
-      focusSetting(openRequest.target.setting);
+      setRemoteMachineId(undefined);
+      const { category: requestedCategory, setting } = openRequest.target;
+      setRemoteSettingRequest(requestedCategory === 'remote-access' && setting ? { setting, nonce: openRequest.nonce } : undefined);
+      setUsageTab(openRequest.target.setting === 'usage-leaderboard' ? 'leaderboard' : 'usage');
+      if (openRequest.target.machine) askMachinePassword(openRequest.target.machine);
+      // A machine's password field takes focus itself once its row is listed.
+      if (!openRequest.target.machine) focusSetting(openRequest.target.setting);
     });
     onOpenRequestHandled();
-  }, [focusSetting, isOpen, onCategoryChange, onOpenRequestHandled, openRequest, requestTransition]);
+  }, [askMachinePassword, focusSetting, isOpen, onCategoryChange, onOpenRequestHandled, openRequest, requestTransition]);
 
   const changeCategory = useCallback((nextCategory: SettingsCategoryId) => {
-    if (nextCategory === category && !remoteSubview) return;
+    if (nextCategory === category && !remoteSubview && !remoteMachineId) return;
     requestTransition(() => {
       setRemoteSubview(undefined);
+      setRemoteMachineId(undefined);
+      clearRemoteRequests();
+      setUsageTab('usage');
       onCategoryChange(nextCategory);
     });
-  }, [category, onCategoryChange, remoteSubview, requestTransition]);
+  }, [category, clearRemoteRequests, onCategoryChange, remoteMachineId, remoteSubview, requestTransition]);
 
   const requestClose = useCallback(() => {
     requestTransition(() => {
       setRemoteSubview(undefined);
+      setRemoteMachineId(undefined);
+      clearRemoteRequests();
       onClose();
     });
-  }, [onClose, requestTransition]);
+  }, [clearRemoteRequests, onClose, requestTransition]);
+
+  // Search leaves Settings before it opens a Pane, Session or project, through the unsaved-edits guard.
+  useEffect(() => registerSettingsExit(then => requestTransition(() => {
+    setRemoteSubview(undefined);
+    setRemoteMachineId(undefined);
+    clearRemoteRequests();
+    onClose();
+    then();
+  })), [clearRemoteRequests, onClose, requestTransition]);
 
   const showKeyboardShortcuts = useCallback(() => {
     requestTransition(onShowKeyboardShortcuts);
@@ -114,14 +167,19 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
   const showUpdate = useCallback((versionInfo: VersionInfo) => {
     requestTransition(() => {
       setRemoteSubview(undefined);
+      setRemoteMachineId(undefined);
+      clearRemoteRequests();
       onClose();
       onUpdate(versionInfo);
     });
-  }, [onClose, onUpdate, requestTransition]);
+  }, [clearRemoteRequests, onClose, onUpdate, requestTransition]);
 
   const openRemoteSubview = useCallback((subview: RemoteAccessSubviewId) => {
-    requestTransition(() => setRemoteSubview(subview));
-  }, [requestTransition]);
+    requestTransition(() => {
+      clearRemoteRequests();
+      setRemoteSubview(subview);
+    });
+  }, [clearRemoteRequests, requestTransition]);
 
   const content = () => {
     if (!persistence.config) return null;
@@ -136,24 +194,52 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
         return <AppearanceSettings persistence={persistence} />;
       case 'terminal':
         return <TerminalSettings persistence={persistence} systemMonoFonts={systemMonoFonts} />;
+      case 'links':
+        return <LinksSettings persistence={persistence} {...sharedDirtyProps} />;
       case 'ai-agents':
         return <AIAgentsSettings persistence={persistence} {...sharedDirtyProps} />;
+      case 'agents':
+        return <AgentsSettings />;
       case 'usage':
-        return <UsageView />;
+        return <UsageView key={usageTab} initialTab={usageTab} />;
       case 'worktrees-git':
         return <WorktreesGitSettings persistence={persistence} {...sharedDirtyProps} />;
+      case 'machine-health':
+        return <MachineHealthSettings persistence={persistence} />;
+      case 'notify':
+        return <NotifySettings persistence={persistence} />;
       case 'notifications':
         return <NotificationSettings persistence={persistence} />;
       case 'remote-access':
-        return remoteSubview
-          ? <RemoteAccessWorkflows subview={remoteSubview} controller={remote} onBack={() => requestTransition(() => setRemoteSubview(undefined))} {...sharedDirtyProps} />
-          : <RemoteAccessSettings controller={remote} onOpenSubview={openRemoteSubview} />;
+        if (remoteSubview) {
+          return <RemoteAccessWorkflows subview={remoteSubview} controller={remote} onBack={() => requestTransition(() => setRemoteSubview(undefined))} {...sharedDirtyProps} />;
+        }
+        if (remoteMachineId) {
+          return <MachineDetails machineId={remoteMachineId} controller={remote} onBack={() => setRemoteMachineId(undefined)} onNeedsPassword={askMachinePassword} />;
+        }
+        return (
+          <RemoteAccessSettings
+            controller={remote}
+            onOpenSubview={openRemoteSubview}
+            onOpenMachine={openMachineDetails}
+            settingRequest={remoteSettingRequest}
+            passwordRequest={passwordRequest}
+          />
+        );
       case 'integrations':
         return <IntegrationsSettings persistence={persistence} {...sharedDirtyProps} />;
+      case 'secrets':
+        return <SecretsSettings />;
+      case 'devices':
+        return <DevicesSettings />;
+      case 'browser':
+        return <BrowserSettings persistence={persistence} />;
       case 'shortcuts':
-        return <ShortcutsSettings persistence={persistence} onShowKeyboardShortcuts={showKeyboardShortcuts} {...sharedDirtyProps} />;
+        return <ShortcutsSettings persistence={persistence} platform={platform} onShowKeyboardShortcuts={showKeyboardShortcuts} {...sharedDirtyProps} />;
       case 'privacy':
         return <PrivacySettings persistence={persistence} />;
+      case 'import-export':
+        return <ImportExportSettings persistence={persistence} platform={platform} />;
       case 'advanced':
         return <AdvancedSettings persistence={persistence} platform={platform} {...sharedDirtyProps} />;
     }
@@ -163,28 +249,24 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
 
   return (
     <>
-      <div data-testid="settings-page" className="flex h-full min-h-0 w-full flex-col bg-bg-primary">
-        <div className="pane-drag-area h-[38px] flex-shrink-0 bg-surface-secondary" />
-        {!persistence.config && (persistence.isLoading || persistence.configError) ? (
+      <div data-testid="settings-page" data-pane-part="settings" className="flex h-full min-h-0 w-full flex-col bg-bg-primary">
+        <div className="pane-settings-drag pane-drag-area h-[38px] flex-shrink-0" />
+        {!persistence.config && persistence.configError && !persistence.isLoading ? (
           <div className="relative flex min-h-0 flex-1 items-center justify-center">
             <button type="button" onClick={requestClose} className="absolute left-3 top-3 inline-flex h-7 items-center gap-1.5 rounded px-2 text-[12px] text-text-secondary hover:bg-surface-hover hover:text-text-primary">
               <ArrowLeft className="h-3.5 w-3.5" /> Back
             </button>
-            {persistence.isLoading ? (
-              <div className="flex items-center text-sm text-text-tertiary" aria-live="polite">
-                <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Loading settings
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-3 p-6 text-center">
-                <AlertCircle className="h-6 w-6 text-status-error" />
-                <p className="max-w-md text-sm text-status-error" role="alert">{persistence.configError}</p>
-                <Button type="button" variant="secondary" size="sm" onClick={() => void persistence.fetchConfig()}>Retry</Button>
-              </div>
-            )}
+            <div className="flex flex-col items-center gap-3 p-6 text-center">
+              <AlertCircle className="h-6 w-6 text-status-error" />
+              <p className="max-w-md text-sm text-status-error" role="alert">{persistence.configError}</p>
+              <Button type="button" variant="secondary" size="sm" onClick={() => void persistence.fetchConfig()}>Retry</Button>
+            </div>
           </div>
         ) : (
           <SettingsLayout category={category} categories={SETTINGS_CATEGORIES} onCategoryChange={changeCategory} onBack={requestClose} fullBleed={category === 'usage'}>
-            {content()}
+            <SkeletonSwap loading={!persistence.config} skeleton={<SettingsPageSkeleton title={SETTINGS_CATEGORIES.find((item) => item.id === category)?.label ?? 'Settings'} />}>
+              {persistence.config && content()}
+            </SkeletonSwap>
           </SettingsLayout>
         )}
       </div>
@@ -199,5 +281,37 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
         variant="warning"
       />
     </>
+  );
+}
+
+/** A settings page while its config loads: the SettingsPage header, then one section of SettingRows. */
+function SettingsPageSkeleton({ title }: { title: string }) {
+  return (
+    <section className="mx-auto w-full max-w-3xl pb-8">
+      <LoadingStatus label="Loading settings" />
+      <Skeleton>
+        <header className="mb-7">
+          <h2 className="text-xl font-semibold leading-7"><TextBone text={title} /></h2>
+          <div className="mt-1.5 flex h-5 items-center"><Bone className="h-3.5 w-[min(28rem,80%)]" /></div>
+        </header>
+        <div className="space-y-1">
+          <div className="border-b border-border-secondary pb-2">
+            <div className="flex h-5 items-center"><Bone className="h-3.5 w-28" /></div>
+            <div className="mt-1 flex h-4 items-center"><Bone className="h-3 w-72 max-w-full" /></div>
+          </div>
+          <div className="space-y-4 divide-y divide-border-secondary">
+            {[[40, 78], [32, 64], [46, 70]].map(([label, description]) => (
+              <div key={label} className="grid gap-4 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(180px,auto)] sm:items-center">
+                <div className="min-w-0">
+                  <div className="flex h-5 items-center"><Bone className="h-3.5" style={{ width: `${label}%` }} /></div>
+                  <div className="mt-1 flex h-[19.5px] items-center"><Bone className="h-3" style={{ width: `${description}%` }} /></div>
+                </div>
+                <div className="flex justify-end"><Bone className="h-6 w-11 rounded-full" /></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Skeleton>
+    </section>
   );
 }

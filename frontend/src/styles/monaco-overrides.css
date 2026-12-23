@@ -8,6 +8,14 @@
   --vscode-editorWidget-foreground: #f3f4f6 !important;
 }
 
+/* Graphite theme overrides — neutral gray editor */
+:root.graphite {
+  --vscode-editor-background: #191919 !important;
+  --vscode-editor-foreground: #f0f0f0 !important;
+  --vscode-editorWidget-background: #191919 !important;
+  --vscode-editorWidget-foreground: #f0f0f0 !important;
+}
+
 /* Forge theme overrides — IntelliJ editor colors */
 :root.forge {
   --vscode-editor-background: #1E1F22 !important;
