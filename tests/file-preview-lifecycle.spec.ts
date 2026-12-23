@@ -32,3 +32,23 @@ test('keeps a remounted preview independent from its predecessors pending grant'
   await page.getByRole('button', { name: 'Unmount preview' }).click();
   await expect(page.getByLabel('Released grants')).toHaveText('["https://preview.test/grant-1","https://preview.test/grant-2"]');
 });
+
+test('an open preview follows its file as it is rewritten, and keeps the last text while a read fails', async ({ page }) => {
+  let answer = { status: 200, body: 'item,price\nmug,12' };
+  let reads = 0;
+  await page.route('https://preview.test/**', route => { reads += 1; return route.fulfill({ ...answer, contentType: 'text/csv', headers: { 'Access-Control-Allow-Origin': '*' } }); });
+  await page.setContent('<div id="root"></div>');
+  await page.addScriptTag({ content: await bundleFixture('document-preview') });
+  const cells = page.getByRole('cell');
+  await expect(cells).toHaveText(['mug', '12']);
+  const rewrite = () => page.evaluate(() => window.dispatchEvent(new Event('file-changed')));
+
+  answer = { status: 404, body: '' };
+  await rewrite();
+  await expect.poll(() => reads).toBe(2);
+  await expect(cells).toHaveText(['mug', '12']);
+
+  answer = { status: 200, body: 'item,price\nmug,14' };
+  await rewrite();
+  await expect(cells).toHaveText(['mug', '14']);
+});

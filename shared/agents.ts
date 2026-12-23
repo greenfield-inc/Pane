@@ -49,7 +49,18 @@ export interface AgentSessionConfig {
   selectors?: readonly string[];
 }
 
+/** One headless turn that names a new worktree (schema.json). */
+export interface AgentNamingConfig {
+  model: string;
+  args: readonly string[];
+  output: 'result-json' | 'last-message-file';
+  settings?: { flag: string; value: object };
+  mcpList?: readonly string[];
+}
+
 interface AgentConfigBase {
+  naming?: AgentNamingConfig;
+  models?: { flag: string };
   title: string;
   label: string;
   icon: string;

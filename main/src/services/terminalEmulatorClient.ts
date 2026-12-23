@@ -1,4 +1,5 @@
 import {
+  sameState,
   startTerminalEmulatorHost,
   type EmulatorHost,
   type EmulatorQuery,
@@ -7,6 +8,13 @@ import {
   type RestoreSnapshot,
   type ScreenState,
 } from './terminalEmulatorHost';
+
+interface EmulatorRecovery {
+  /** The connection to use once this one's host died. */
+  reconnect: () => TerminalEmulatorHostConnection;
+  /** The terminal's kept output, read only when its host is replaced. */
+  replay: () => string;
+}
 
 type Reply = ScreenState | RestoreSnapshot | string | null;
 
@@ -28,6 +36,7 @@ export class TerminalEmulatorHostConnection {
   private readonly queryListeners = new Map<number, () => void>();
   private readonly consoleQueryListeners = new Map<number, (answer: string) => void>();
   private readonly resumeListeners = new Map<number, (body: string) => void>();
+  private readonly closeListeners = new Set<() => void>();
 
   constructor(
     private readonly host: EmulatorHost,
@@ -46,8 +55,13 @@ export class TerminalEmulatorHostConnection {
     return this.closed;
   }
 
-  createEmulator(cols: number, rows: number): RemoteTerminalEmulator {
-    return new RemoteTerminalEmulator(this, cols, rows);
+  createEmulator(cols: number, rows: number, recovery?: EmulatorRecovery): RemoteTerminalEmulator {
+    return new RemoteTerminalEmulator(this, cols, rows, recovery);
+  }
+
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return () => { this.closeListeners.delete(listener); };
   }
 
   register(
@@ -148,6 +162,15 @@ export class TerminalEmulatorHostConnection {
     this.queryListeners.clear();
     this.consoleQueryListeners.clear();
     this.resumeListeners.clear();
+    const listeners = [...this.closeListeners];
+    this.closeListeners.clear();
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.error('[TerminalEmulatorHost] a terminal could not move to a new thread:', error);
+      }
+    }
   }
 }
 
@@ -166,10 +189,14 @@ export function sharedEmulatorThread(): TerminalEmulatorHostConnection {
  * host. Writes are fire-and-forget; `state` is the last screen the host
  * reported (at most ~50 ms old), and `refresh()` / `restoreSnapshot()` wait
  * for every write sent so far to be parsed. If the host dies, reads settle to
- * the cached state and restore snapshots to null.
+ * the cached state and restore snapshots to null; a handle with a recovery then
+ * moves to a new host and replays the terminal's kept output there.
  */
 export class RemoteTerminalEmulator {
-  private readonly id: number;
+  private id: number;
+  /** Output replayed on a new host is being parsed: what it asks was answered when it first arrived. */
+  private replaying = false;
+  private stopWatchingHost: (() => void) | undefined;
   private cached: ScreenState = EMPTY_STATE;
   private final: Promise<RestoreSnapshot | null> | null = null;
   /** Answers a program's `OSC 7501 ; ? ST` feature-detection query. */
@@ -182,10 +209,33 @@ export class RemoteTerminalEmulator {
   /** Receives the body of each OSC 7577 resume report the terminal printed. */
   onProgramResumeReport: ((body: string) => void) | undefined;
 
-  constructor(private readonly host: TerminalEmulatorHostConnection, cols: number, rows: number) {
-    this.id = host.register(cols, rows, (state) => {
+  constructor(private host: TerminalEmulatorHostConnection, private cols: number, private rows: number, private readonly recovery?: EmulatorRecovery) {
+    this.id = this.register();
+  }
+
+  private register(): number {
+    this.stopWatchingHost = this.host.onClose(() => this.recover());
+    return this.host.register(this.cols, this.rows, (state) => {
       this.cached = state;
-    }, () => this.onProgramStatusQuery?.(), (body) => this.onProgramResumeReport?.(body), (answer) => this.onConsoleQuery?.(answer));
+    }, () => {
+      if (!this.replaying) this.onProgramStatusQuery?.();
+    }, (body) => {
+      if (!this.replaying) this.onProgramResumeReport?.(body);
+    }, (answer) => {
+      if (!this.replaying) this.onConsoleQuery?.(answer);
+    });
+  }
+
+  private recover(): void {
+    // A host that died before it finished a replay may have died of it, so it is not tried again.
+    if (!this.recovery || this.final || this.replaying) return;
+    this.host = this.recovery.reconnect();
+    this.id = this.register();
+    this.replaying = true;
+    this.write(this.recovery.replay());
+    void this.host.readState(this.id).then((state) => {
+      if (state) this.replaying = false;
+    });
   }
 
   get state(): ScreenState {
@@ -193,11 +243,11 @@ export class RemoteTerminalEmulator {
   }
 
   /**
-   * False once the model is gone: disposed, or its host died. Nothing then
-   * reaches `onProgramStatusQuery`, `onConsoleQuery` or `onProgramResumeReport`.
+   * False while there is no model to ask: disposed, its host died, or a new
+   * host is still reading the replay. Nothing then reaches `onProgramStatusQuery`, `onConsoleQuery` or `onProgramResumeReport`.
    */
   get isLive(): boolean {
-    return !this.final && !this.host.isClosed;
+    return !this.final && !this.host.isClosed && !this.replaying;
   }
 
   write(data: string): void {
@@ -205,7 +255,10 @@ export class RemoteTerminalEmulator {
   }
 
   resize(cols: number, rows: number): void {
-    if (!this.final) this.host.post({ op: 'resize', id: this.id, cols, rows });
+    if (this.final) return;
+    this.cols = cols;
+    this.rows = rows;
+    this.host.post({ op: 'resize', id: this.id, cols, rows });
   }
 
   clearScrollback(): void {
@@ -226,7 +279,9 @@ export class RemoteTerminalEmulator {
 
   async refresh(): Promise<ScreenState> {
     const state = await (this.final ?? this.host.readState(this.id));
-    if (state) this.cached = state;
+    // The status poll uses screen identity to date the last change. Reading the composer on
+    // every delivery retry must not keep an unchanged screen active.
+    if (state && !sameState(this.cached, state)) this.cached = state;
     return this.cached;
   }
 
@@ -243,6 +298,7 @@ export class RemoteTerminalEmulator {
 
   /** Stop the model; later reads return its final capture, scrollback included. */
   dispose(): void {
+    this.stopWatchingHost?.();
     this.final ??= this.host.release(this.id);
   }
 }

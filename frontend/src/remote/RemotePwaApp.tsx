@@ -114,13 +114,16 @@ interface ConnectionState {
   adapter: RemoteRuntimeAdapter | null;
   activeProfile: RemotePaneConnectionProfile | null;
   connectionStatus: RemotePaneConnectionStatus;
-  lastError: string | null;
+  /** What the connection last reported; each status update replaces it. */
+  connectionError: string | null;
+  /** What the person's last action failed with; it stays until they act again. */
+  actionError: string | null;
   connectionErrorKind: RemoteConnectionErrorKind | null;
   updateIntent?: import('../../../shared/remoteClient/updateIntent').RemoteUpdateIntent | null;
   lastSeenAt: string | null;
 }
 const INITIAL_CONNECTION: ConnectionState = {
-  adapter: null, activeProfile: null, connectionStatus: 'local', lastError: null,
+  adapter: null, activeProfile: null, connectionStatus: 'local', connectionError: null, actionError: null,
   connectionErrorKind: null, lastSeenAt: null,
 };
 function connectionReducer(state: ConnectionState, update: Partial<ConnectionState>): ConnectionState {
@@ -157,8 +160,10 @@ export function RemotePwaApp() {
   const [pendingPushRoute, setPendingPushRoute] = useState<NativePushRoute | null>(null);
   const [pushStatus, setPushStatus] = useState<{ registration: 'registered' | 'not-registered' | 'revoked'; provider: string; message: string; needsInputEnabled?: boolean; completedEnabled?: boolean } | null>(null);
   const [pushControls, setPushControls] = useState(DEFAULT_PUSH_CONTROLS);
-  const [{ adapter, activeProfile, connectionStatus, lastError, connectionErrorKind, lastSeenAt, updateIntent }, updateConnection] = useReducer(connectionReducer, INITIAL_CONNECTION);
-  const setLastError = useCallback((error: string | null) => updateConnection({ lastError: error }), []);
+  const [{ adapter, activeProfile, connectionStatus, connectionError, actionError, connectionErrorKind, lastSeenAt, updateIntent }, updateConnection] = useReducer(connectionReducer, INITIAL_CONNECTION);
+  const setLoadError = useCallback((error: string | null) => updateConnection({ connectionError: error }), []);
+  const setActionError = useCallback((error: string | null) => updateConnection({ actionError: error }), []);
+  const lastError = connectionStatus === 'connected' ? actionError ?? connectionError : connectionError ?? actionError;
   const [loading, setLoading] = useState(false);
   const [creatingTerminal, setCreatingTerminal] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -211,9 +216,9 @@ export function RemotePwaApp() {
   useEffect(() => {
     void loadRemoteProfiles()
       .then(profiles => { profilesLoadedRef.current = true; setSavedProfiles(profiles); })
-      .catch(error => setLastError(error instanceof Error ? error.message : 'Could not load saved remote connections.'))
+      .catch(error => setActionError(error instanceof Error ? error.message : 'Could not load saved remote connections.'))
       .finally(() => setProfilesLoading(false));
-  }, [setLastError]);
+  }, [setActionError]);
   useEffect(() => {
     let mounted = true;
     void installNativePushRouting()
@@ -226,18 +231,18 @@ export function RemotePwaApp() {
       })
       .catch(error => {
         if (!mounted) return;
-        setLastError(error instanceof Error ? error.message : 'Native notification setup failed.');
+        setActionError(error instanceof Error ? error.message : 'Native notification setup failed.');
         setPushRouteChecked(true);
       });
     return () => { mounted = false; };
-  }, [setLastError]);
+  }, [setActionError]);
   useEffect(() => {
     if (!profilesLoading && profilesLoadedRef.current) {
       void saveRemoteProfiles(savedProfiles).catch(error => {
-        setLastError(error instanceof Error ? error.message : 'Could not save remote connections.');
+        setActionError(error instanceof Error ? error.message : 'Could not save remote connections.');
       });
     }
-  }, [profilesLoading, savedProfiles, setLastError]);
+  }, [profilesLoading, savedProfiles, setActionError]);
 
   const openSidebar = useCallback(() => {
     sidebarOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -312,11 +317,11 @@ export function RemotePwaApp() {
     const route = () => {
       void consumeNativePushRoute().then(detail => {
         if (detail) setPendingPushRoute(detail);
-      }).catch(() => setLastError('Could not open the notification.'));
+      }).catch(() => setActionError('Could not open the notification.'));
     };
     window.addEventListener('pane-native-push-route', route);
     return () => window.removeEventListener('pane-native-push-route', route);
-  }, [setLastError]);
+  }, [setActionError]);
 
   useEffect(() => {
     if (!adapter || !isNativeMobile()) return;
@@ -329,9 +334,9 @@ export function RemotePwaApp() {
     }).then(result => {
       if (!active) void result?.remove();
       else listener = result;
-    }).catch(() => setLastError('Could not monitor app activity.'));
+    }).catch(() => setActionError('Could not monitor app activity.'));
     return () => { active = false; void listener?.remove(); };
-  }, [adapter, setLastError]);
+  }, [adapter, setActionError]);
 
   const selectedSession = useMemo(() => {
     if (!selectedSessionId) return null;
@@ -387,15 +392,15 @@ export function RemotePwaApp() {
       if (!hasSelectedSession) {
         selectSession(findFirstSessionId(nextProjects));
       }
-      setLastError(null);
+      setLoadError(null);
       return nextProjects;
     } catch (error) {
-      if (runtime === activeRuntimeRef.current) setLastError(error instanceof Error ? error.message : 'Failed to load remote panes');
+      if (runtime === activeRuntimeRef.current) setLoadError(error instanceof Error ? error.message : 'Failed to load remote panes');
       return null;
     } finally {
       if (runtime === activeRuntimeRef.current) setLoading(false);
     }
-  }, [adapter, selectSession, setProjects, setLastError]);
+  }, [adapter, selectSession, setProjects, setLoadError]);
 
   const loadPanels = useCallback(async (sessionId: string, runtime: RemoteRuntimeAdapter | null = adapter) => {
     if (!runtime) return;
@@ -423,14 +428,14 @@ export function RemotePwaApp() {
         { restore: !routeMatches },
       );
       if (routedPanel?.sessionId === sessionId && !routeMatches) {
-        setLastError('The notified panel is no longer available on this Pane host.');
+        setActionError('The notified panel is no longer available on this Pane host.');
       } else {
-        setLastError(null);
+        setLoadError(null);
       }
     } catch (error) {
-      if (runtime === activeRuntimeRef.current && request === panelLoadRequestRef.current) setLastError(error instanceof Error ? error.message : 'Failed to load remote panels');
+      if (runtime === activeRuntimeRef.current && request === panelLoadRequestRef.current) setLoadError(error instanceof Error ? error.message : 'Failed to load remote panels');
     }
-  }, [adapter, setPanels, setSelectedPanel, setLastError]);
+  }, [adapter, setPanels, setSelectedPanel, setActionError, setLoadError]);
 
   const loadAffordances = useCallback(async (runtime: RemoteRuntimeAdapter | null = adapter) => {
     if (!runtime) return;
@@ -457,13 +462,13 @@ export function RemotePwaApp() {
     } catch (error) {
       if (runtime !== activeRuntimeRef.current || request !== archivedLoadRequestRef.current) return;
       setArchivedProjects([]);
-      setLastError(error instanceof Error ? error.message : 'Failed to load archived panes');
+      setLoadError(error instanceof Error ? error.message : 'Failed to load archived panes');
     } finally {
       if (archivedLoadingForRuntimeRef.current === runtime && request === archivedLoadRequestRef.current) {
         archivedLoadingForRuntimeRef.current = null;
       }
     }
-  }, [adapter, setArchivedProjects, setLastError]);
+  }, [adapter, setArchivedProjects, setLoadError]);
 
   /** Resolves false when the Session failed to open. */
   const openRemoteOrchestrationSession = useCallback(async (sessionId: string, runtime: RemoteRuntimeAdapter | null = adapter): Promise<boolean> => {
@@ -473,14 +478,14 @@ export function RemotePwaApp() {
       const view = await runtime.openOrchestrationSession(sessionId);
       if (runtime !== activeRuntimeRef.current || request !== navigationRequestRef.current) return true;
       openSession(view);
-      setLastError(null);
+      setActionError(null);
       return true;
     } catch (error) {
       if (runtime !== activeRuntimeRef.current) return true;
-      setLastError(error instanceof Error ? error.message : 'Failed to open Session');
+      setActionError(error instanceof Error ? error.message : 'Failed to open Session');
       return false;
     }
-  }, [adapter, openSession, setLastError]);
+  }, [adapter, openSession, setActionError]);
 
   const workspaceView: RemoteHistoryView = openOrchestrationSession
     ? `session:${openOrchestrationSession.session.id}`
@@ -670,7 +675,7 @@ export function RemotePwaApp() {
       if (paneId && !signal.aborted && runtime === activeRuntimeRef.current) {
         await loadPanels(paneId, runtime);
       }
-      setLastError(null);
+      setLoadError(null);
     });
 
     try {
@@ -694,12 +699,12 @@ export function RemotePwaApp() {
     } catch {
       if (activeRuntimeRef.current !== runtime) return null;
       const state = runtime.getStatus();
-      updateConnection({ connectionStatus: state.status, lastError: state.lastError });
+      updateConnection({ connectionStatus: state.status, connectionError: state.lastError });
       // The client owns bounded recovery. Keep its workspace and subscriptions
       // alive through an initial network failure; auth errors stop immediately.
       return runtime;
     }
-  }, [loadAffordances, loadArchivedIfShown, loadPanels, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, resetHostState, selectSession, setLastError, setProjects]);
+  }, [loadAffordances, loadArchivedIfShown, loadPanels, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, resetHostState, selectSession, setLoadError, setProjects]);
 
   useEffect(() => {
     if (!pendingPushRoute || profilesLoading) return;
@@ -708,7 +713,7 @@ export function RemotePwaApp() {
     setPendingPushRoute(null);
     const profile = savedProfiles.find(candidate => candidate.id === route.hostProfileId);
     if (!profile) {
-      setLastError('The notification belongs to a connection that is no longer saved.');
+      setActionError('The notification belongs to a connection that is no longer saved.');
       return;
     }
     const applyRoute = (runtime: RemoteRuntimeAdapter | null) => {
@@ -716,7 +721,7 @@ export function RemotePwaApp() {
       if (route.paneId) {
         const state = useRemoteSessionStore.getState();
         if (!state.projects.some(project => project.sessions?.some(session => session.id === route.paneId))) {
-          setLastError('The notified pane is no longer available on this Pane host.');
+          setActionError('The notified pane is no longer available on this Pane host.');
           return;
         }
         pushRoutePanelRef.current = route.panelId ? { sessionId: route.paneId, panelId: route.panelId } : null;
@@ -732,10 +737,10 @@ export function RemotePwaApp() {
       return;
     }
     void connectProfile(profile).then(applyRoute).catch(() => {});
-  }, [activeProfile?.id, adapter, closeTodos, connectProfile, loadPanels, pendingPushRoute, profilesLoading, requestView, savedProfiles, selectSession, setLastError]);
+  }, [activeProfile?.id, adapter, closeTodos, connectProfile, loadPanels, pendingPushRoute, profilesLoading, requestView, savedProfiles, selectSession, setActionError]);
 
   const pairFromLink = useCallback(async (secret: string, watching = false) => {
-    setLastError(null);
+    updateConnection({ connectionError: null, actionError: null });
     try {
       const [computer, ...linked] = await pairThisBrowser(window, secret, {
         fetch: (url, init) => fetch(url, init),
@@ -752,9 +757,9 @@ export function RemotePwaApp() {
       const saved = tokenAccess(computer.token) === 'read' ? savedProfiles.find(profile => profile.id === computer.id && tokenAccess(profile.token) !== 'read') : undefined;
       await connectProfile(saved ?? computer);
     } catch (error) {
-      setLastError(error instanceof Error ? pairingErrorText(error) : 'Pairing failed.');
+      setActionError(error instanceof Error ? pairingErrorText(error) : 'Pairing failed.');
     }
-  }, [connectProfile, savedProfiles, setLastError]);
+  }, [connectProfile, savedProfiles, setActionError]);
 
   // Reconnects to the last used host once on open; a notification tap picks its own host instead.
   useEffect(() => {
@@ -778,20 +783,19 @@ export function RemotePwaApp() {
   }, [connectProfile, pairFromLink, pendingPushRoute, profilesLoading, pushRouteChecked, savedProfiles]);
 
   const connectCode = useCallback(async (code: string) => {
-    setLastError(null);
-    updateConnection({ connectionErrorKind: null });
+    updateConnection({ connectionError: null, actionError: null, connectionErrorKind: null });
     let profile: RemotePaneConnectionProfile;
     try {
       profile = decodeRemoteConnectionCode(code);
     } catch (error) {
-      setLastError(error instanceof Error ? error.message : 'Invalid remote Pane connection code');
+      setActionError(error instanceof Error ? error.message : 'Invalid remote Pane connection code');
       updateConnection({ connectionErrorKind: 'connection-code' });
       throw error;
     }
 
     forgetProfilesForBaseUrl(profile.baseUrl, setSavedProfiles);
     await connectProfile(profile);
-  }, [connectProfile, setLastError]);
+  }, [connectProfile, setActionError]);
 
   const disconnect = useCallback(() => {
     activeRuntimeRef.current?.disconnect();
@@ -832,6 +836,7 @@ export function RemotePwaApp() {
   const createTerminal = useCallback(async (options?: RemoteTerminalCreateOptions) => {
     if (!adapter || !selectedSessionId) return;
     setCreatingTerminal(true);
+    setActionError(null);
     const runtime = adapter;
     const sessionId = selectedSessionId;
     const requestedFrom = useRemoteSessionStore.getState().selectedPanelId;
@@ -847,11 +852,11 @@ export function RemotePwaApp() {
       setSelectedPanel(panel.id);
       await runtime.setActivePanel(sessionId, panel.id);
     } catch (error) {
-      if (runtime === activeRuntimeRef.current) setLastError(error instanceof Error ? error.message : 'Failed to create terminal');
+      if (runtime === activeRuntimeRef.current) setActionError(error instanceof Error ? error.message : 'Failed to create terminal');
     } finally {
       setCreatingTerminal(false);
     }
-  }, [adapter, selectedSessionId, setSelectedPanel, upsertPanel, setLastError]);
+  }, [adapter, selectedSessionId, setSelectedPanel, upsertPanel, setActionError]);
 
   // The host's chat agents for the + menu, read again for each host and whenever it turns chat tabs on.
   useEffect(() => {
@@ -862,6 +867,7 @@ export function RemotePwaApp() {
   const createChat = useCallback(async (request: Pick<ChatTabCreate, 'agent' | 'launch'>) => {
     if (!adapter || !selectedSessionId) return;
     setCreatingTerminal(true);
+    setActionError(null);
     const runtime = adapter;
     const sessionId = selectedSessionId;
     const requestedFrom = useRemoteSessionStore.getState().selectedPanelId;
@@ -878,15 +884,16 @@ export function RemotePwaApp() {
     } catch (error) {
       // The profile dialog shows the reason itself and stays open.
       if (request.launch?.kind === 'profile') throw error;
-      if (runtime === activeRuntimeRef.current) setLastError(error instanceof Error ? error.message : 'Failed to open a chat tab');
+      if (runtime === activeRuntimeRef.current) setActionError(error instanceof Error ? error.message : 'Failed to open a chat tab');
     } finally {
       setCreatingTerminal(false);
     }
-  }, [adapter, selectedSessionId, setSelectedPanel, upsertPanel, setLastError]);
+  }, [adapter, selectedSessionId, setSelectedPanel, upsertPanel, setActionError]);
 
   const createBrowser = useCallback(async () => {
     if (!adapter || !selectedSessionId) return;
     setCreatingTerminal(true);
+    setActionError(null);
     const runtime = adapter;
     const sessionId = selectedSessionId;
     const requestedFrom = useRemoteSessionStore.getState().selectedPanelId;
@@ -900,26 +907,27 @@ export function RemotePwaApp() {
       setSelectedPanel(panel.id);
       await runtime.setActivePanel(sessionId, panel.id);
     } catch (error) {
-      if (runtime === activeRuntimeRef.current) setLastError(error instanceof Error ? error.message : 'Failed to create browser tab');
+      if (runtime === activeRuntimeRef.current) setActionError(error instanceof Error ? error.message : 'Failed to create browser tab');
     } finally {
       setCreatingTerminal(false);
     }
-  }, [adapter, selectedSessionId, setSelectedPanel, upsertPanel, setLastError]);
+  }, [adapter, selectedSessionId, setSelectedPanel, upsertPanel, setActionError]);
 
   /** Shows the new address at once, then saves it on the host for every client; a refused save goes back. */
   const navigateBrowser = useCallback((panel: ToolPanel, currentUrl: string) => {
     if (!adapter) return;
+    setActionError(null);
     const state = { ...panel.state, customState: { ...panel.state.customState, currentUrl } };
     const shown = { ...panel, state };
     upsertPanel(shown);
     adapter.updatePanelState(panel.id, state).catch((error: Error) => {
       if (adapter !== activeRuntimeRef.current) return;
-      setLastError(error instanceof Error ? error.message : 'Could not open this address.');
+      setActionError(error instanceof Error ? error.message : 'Could not open this address.');
       // Only undo this save: a newer address or a host update since then stays.
       const current = useRemoteSessionStore.getState().panelsBySessionId[panel.sessionId]?.find(candidate => candidate.id === panel.id);
       if (current === shown) upsertPanel(panel);
     });
-  }, [adapter, upsertPanel, setLastError]);
+  }, [adapter, upsertPanel, setActionError]);
 
   const isRelayComputer = activeProfile?.relay !== undefined;
   const relayAddress = useCallback(async (ask: RelayPreview['ask']): Promise<string> => {
@@ -930,10 +938,11 @@ export function RemotePwaApp() {
 
   const requestPhoneAddress = useCallback((port: number) => {
     if (!adapter) return;
+    setActionError(null);
     adapter.requestPhoneAddress(port).catch((error: Error) => {
-      if (adapter === activeRuntimeRef.current) setLastError(error instanceof Error ? error.message : 'Could not open this port.');
+      if (adapter === activeRuntimeRef.current) setActionError(error instanceof Error ? error.message : 'Could not open this port.');
     });
-  }, [adapter, setLastError]);
+  }, [adapter, setActionError]);
 
   // The Pane the person just picked in the sidebar, until its shown tab has loaded. Selections the
   // app makes itself (the first Pane after loading, back and forward, a notification) never set it.
@@ -959,13 +968,13 @@ export function RemotePwaApp() {
     setSidebarActionId(id);
     try {
       await action(adapter);
-      if (adapter === activeRuntimeRef.current) setLastError(null);
+      if (adapter === activeRuntimeRef.current) setActionError(null);
     } catch (error) {
-      if (adapter === activeRuntimeRef.current) setLastError(error instanceof Error ? error.message : failure);
+      if (adapter === activeRuntimeRef.current) setActionError(error instanceof Error ? error.message : failure);
     } finally {
       setSidebarActionId(null);
     }
-  }, [adapter, sidebarActionId, setLastError]);
+  }, [adapter, sidebarActionId, setActionError]);
 
   const handleOrchestrationSessionCreated = useCallback((view: OrchestrationSessionView<Session>) => {
     // The create request can finish after a switch to another host.
@@ -1029,8 +1038,8 @@ export function RemotePwaApp() {
     }),
     reloadSessions: () => void refreshOrchestrationSessions(adapter),
     loadArchived: () => void loadArchived(adapter),
-    refresh: () => void resyncHost(adapter),
-  }), [adapter, cancelRequest, closeTodos, loadArchived, loadArchivedIfShown, openCreateOrchestrationSession, openCreateSession, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, requestView, resyncHost, runSidebarAction, selectRemoteSession]);
+    refresh: () => { setActionError(null); void resyncHost(adapter); },
+  }), [adapter, cancelRequest, closeTodos, loadArchived, loadArchivedIfShown, openCreateOrchestrationSession, openCreateSession, openRemoteOrchestrationSession, refreshOrchestrationSessions, refreshProjects, requestView, resyncHost, runSidebarAction, selectRemoteSession, setActionError]);
 
   // Links in a chat: Open in Pane opens a tab on the host, as the desktop does; the browser and clipboard are this device's.
   const linkActions = useMemo<LinkActions | null>(() => adapter && ({
@@ -1073,10 +1082,11 @@ export function RemotePwaApp() {
   const resumeOnOpen = affordances.resumePausedOnOpen === true;
   const resumeOpenedPanel = useCallback((panel: ToolPanel | undefined) => {
     if (!adapter || !resumeOnOpen || !panel || !pausedMarkOf(panel)) return;
+    setActionError(null);
     adapter.resumePanel(panel.id).catch((error: Error) => {
-      if (adapter === activeRuntimeRef.current) setLastError(error.message || 'Could not resume the tab.');
+      if (adapter === activeRuntimeRef.current) setActionError(error.message || 'Could not resume the tab.');
     });
-  }, [adapter, resumeOnOpen, setLastError]);
+  }, [adapter, resumeOnOpen, setActionError]);
   useEffect(() => {
     if (!selectedSessionId || !selectedPanel || personOpenedPaneRef.current !== selectedSessionId) return;
     personOpenedPaneRef.current = null;
@@ -1085,18 +1095,19 @@ export function RemotePwaApp() {
 
   const selectPanel = useCallback((panelId: string) => {
     if (!adapter || !selectedSessionId) return;
+    setActionError(null);
     if (panelId !== selectedPanel?.id) resumeOpenedPanel(selectedPanels.find(panel => panel.id === panelId));
     setSelectedPanel(panelId);
     void adapter.setActivePanel(selectedSessionId, panelId).catch(error => {
-      setLastError(error instanceof Error ? error.message : 'Failed to set active panel');
+      setActionError(error instanceof Error ? error.message : 'Failed to set active panel');
     });
-  }, [adapter, resumeOpenedPanel, selectedPanel?.id, selectedPanels, selectedSessionId, setSelectedPanel, setLastError]);
+  }, [adapter, resumeOpenedPanel, selectedPanel?.id, selectedPanels, selectedSessionId, setSelectedPanel, setActionError]);
 
   useEffect(() => {
     if (!adapter) return;
     const unsubscribeStatus = adapter.onStatus(state => {
       if (state.status !== 'connected') dropsRef.current += 1;
-      updateConnection({ connectionStatus: state.status, lastError: state.lastError, lastSeenAt: state.lastSeenAt, updateIntent: state.updateIntent });
+      updateConnection({ connectionStatus: state.status, connectionError: state.lastError, lastSeenAt: state.lastSeenAt, updateIntent: state.updateIntent });
     });
     return unsubscribeStatus;
   }, [adapter, updateConnection]);
@@ -1127,15 +1138,16 @@ export function RemotePwaApp() {
       if (cancelled) return;
       setPushStatus(status);
       setPushControls({ needsInputEnabled: status?.needsInputEnabled ?? true, completedEnabled: status?.completedEnabled ?? true });
-      if (pushError) setLastError(pushError);
+      if (pushError) setActionError(pushError);
     })().catch(error => {
-      if (!cancelled) setLastError(error instanceof Error ? error.message : 'Could not set up notifications.');
+      if (!cancelled) setActionError(error instanceof Error ? error.message : 'Could not set up notifications.');
     });
     return () => { cancelled = true; };
-  }, [adapter, activeProfile, readOnly, setLastError]);
+  }, [adapter, activeProfile, readOnly, setActionError]);
 
   const changePushControl = useCallback((key: 'needsInputEnabled' | 'completedEnabled', value: boolean) => {
     if (!adapter) return;
+    setActionError(null);
     const next = { ...pushControls, [key]: value };
     setPushControls(next);
     void updateNativePushControls(adapter, { [key]: value }).then(status => {
@@ -1147,9 +1159,9 @@ export function RemotePwaApp() {
     }).catch(error => {
       if (adapter !== activeRuntimeRef.current) return;
       setPushControls(pushControls);
-      setLastError(error instanceof Error ? error.message : 'Could not update notification settings.');
+      setActionError(error instanceof Error ? error.message : 'Could not update notification settings.');
     });
-  }, [adapter, pushControls, setLastError]);
+  }, [adapter, pushControls, setActionError]);
 
   useEffect(() => {
     if (!adapter) return;
@@ -1464,11 +1476,11 @@ export function RemotePwaApp() {
               {selectedPanel.type === 'browser' && adapter && (
                 // The page's own copy, or the host's stream while an agent acts on it.
                 <RemoteStreamedBrowser key={selectedPanel.id} adapter={adapter} panel={selectedPanel} hostName={activeProfile?.label ?? listeningPorts?.host ?? 'the computer'} ownCopy={onViewLive => (
-                  <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={refreshListeningPorts} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setLastError} onRelayAddress={isRelayComputer ? relayAddress : undefined} onViewLive={onViewLive} />
+                  <RemoteBrowserPanel panel={selectedPanel} ports={listeningPorts} onRefreshPorts={refreshListeningPorts} onNavigate={url => navigateBrowser(selectedPanel, url)} onRequestAddress={requestPhoneAddress} onError={setActionError} onRelayAddress={isRelayComputer ? relayAddress : undefined} onViewLive={onViewLive} />
                 )} />
               )}
               {selectedPanel.type === 'explorer' && adapter && (
-                <RemoteExplorerPanel key={selectedPanel.id} adapter={adapter} panelId={selectedPanel.id} sessionId={selectedPanel.sessionId} ports={listeningPorts} onError={setLastError} />
+                <RemoteExplorerPanel key={selectedPanel.id} adapter={adapter} panelId={selectedPanel.id} sessionId={selectedPanel.sessionId} ports={listeningPorts} onError={setActionError} />
               )}
               {selectedPanel.type === 'chat' && adapter && (
                 <Suspense fallback={null}>

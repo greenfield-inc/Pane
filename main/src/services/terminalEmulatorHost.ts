@@ -89,7 +89,7 @@ function readState(emulator: TerminalStateEmulator): ScreenState {
   };
 }
 
-function sameState(a: ScreenState | undefined, b: ScreenState): boolean {
+export function sameState(a: ScreenState | undefined, b: ScreenState): boolean {
   return a !== undefined
     && a.screenText === b.screenText
     && a.inputScreenText === b.inputScreenText

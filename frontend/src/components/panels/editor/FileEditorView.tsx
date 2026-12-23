@@ -13,7 +13,7 @@ import { useCaretResting } from '../../../services/caretRest';
 import { NotebookPreview } from './NotebookPreview';
 import type { EditorPanelState } from '../../../../../shared/types/panels';
 import { fileExtension, getLanguageFromPath } from './fileKinds';
-import { fetchGitFileStatus, readEditorFile, type FileItem } from './editorFileIo';
+import { fetchGitFileStatus, readEditorFile, subscribeToFileChanges, type FileItem } from './editorFileIo';
 import { fileEditorReducer, initialFileEditorState } from './fileEditorState';
 import { restoreEditorPosition, showInMonaco, trackEditorPosition, type PositionTracker } from './monacoPosition';
 import { FileEditorHeader } from './FileEditorHeader';
@@ -146,17 +146,10 @@ export function FileEditorView({
   useEffect(() => {
     if (!text) return;
     const path = selectedFilePathRef.current;
-    const refresh = () => { void text.refresh(); };
-    const stopFiles = window.electronAPI.events?.onSessionFilesChanged?.(change => {
-      if (change.sessionId === sessionId && (!change.paths || (path && change.paths.includes(path.replace(/\\/gu, '/'))))) refresh();
-    });
-    const stopGit = subscribeToSessionGitChanges(sessionId, refresh);
-    window.addEventListener('focus', refresh);
+    const stopFile = subscribeToFileChanges(sessionId, path, () => { void text.refresh(); });
     const stopText = text.subscribe(() => showInMonaco(editorRef.current, text.get().content));
     return () => {
-      stopFiles?.();
-      stopGit();
-      window.removeEventListener('focus', refresh);
+      stopFile();
       stopText();
       // Saves what is typed before another file, or nothing, takes this editor.
       void text.close().then(() => { if (path) onClosedRef.current?.(path, text.get().unsaved); });

@@ -67,7 +67,10 @@ export class Logger {
   private isProcessingQueue = false;
   private isInErrorHandler = false; // Prevent recursion in error handling
 
-  constructor(private configManager: ConfigManager) {
+  constructor(
+    private configManager: ConfigManager,
+    private readonly createWriteStream: typeof fs.createWriteStream = fs.createWriteStream,
+  ) {
     // Use the centralized Pane directory
     this.logDir = getAppSubdirectory('logs');
     
@@ -94,8 +97,7 @@ export class Logger {
         this.currentLogSize = stats.size;
       }
 
-      // Open write stream in append mode
-      this.logStream = fs.createWriteStream(this.currentLogFile, { flags: 'a' });
+      this.logStream = this.openLogStream();
       
       // Clean up old log files
       this.cleanupOldLogs();
@@ -107,6 +109,15 @@ export class Logger {
     } finally {
       this.isReinitializing = false;
     }
+  }
+
+  /** A write failure is an `error` event. With no listener, Node throws and the main process exits. */
+  private openLogStream(): fs.WriteStream {
+    const stream = this.createWriteStream(this.currentLogFile, { flags: 'a' });
+    stream.on('error', (error: NodeJS.ErrnoException) => {
+      this.handleWriteError(error);
+    });
+    return stream;
   }
 
   private getCurrentLogFileName(): string {
@@ -131,7 +142,7 @@ export class Logger {
 
         // Reset and create new log file
         this.currentLogSize = 0;
-        this.logStream = fs.createWriteStream(this.currentLogFile, { flags: 'a' });
+        this.logStream = this.openLogStream();
         
         // Clean up old logs
         this.cleanupOldLogs();

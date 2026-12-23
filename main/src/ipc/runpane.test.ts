@@ -3783,6 +3783,25 @@ describe('runpane IPC handlers', () => {
     }
   });
 
+  it('records a message between agents that Pane could not type as undelivered, with the reason', async () => {
+    vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(' Allow deploy?\n\n → Yes\n   No', 'idle', 'pi'));
+    const db = new Database(':memory:');
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: panelId => ({ panelId, paneId: session.id, sessionId: null, name: panelId, orchestrator: false, agent: true }),
+      orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const registry = createRegistry(createServices({ agentMessageService: messages }));
+      const sent = await registry.invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Is the API frozen?', expectReport: false }], new AbortController().signal, { panelId: 'agent-tab' });
+      expect(sent).toMatchObject({ ok: false, messageId: 'M-1' });
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(messages.show(1).message).toMatchObject({ state: 'undelivered', undeliveredReason: expect.stringMatching(/\S/u) });
+    } finally {
+      db.close();
+    }
+  });
+
   it("puts a file-pointer message's id and reply line on the typed line, and records that line as its text (T-104)", async () => {
     vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pane-message-pointer-'));
@@ -10574,6 +10593,48 @@ describe('runpane IPC handlers', () => {
         expect(result).toMatchObject({ archived: 0, items: [{ paneId: 'pane-racing', outcome: 'skipped', skipped: { code: 'uncommitted-changes' }, safetyCheck: { hasUntrackedFiles: true } }] });
       }, 15000);
 
+      it('revalidates safety inside the repository lock and skips a Pane that became unsafe after Phase 1', async () => {
+        const { pane } = createRemoteRepo();
+        const first = pane('pane-first');
+        const second = pane('pane-second');
+        const lateDraft = path.join(second.worktreePath, 'late-draft.txt');
+        const { services } = createBulkServices([first, second], [first.id, second.id]);
+        const registry = createRegistry(services);
+        const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+        const sessionsDelete = registerSessionsDeleteStub(registry, services, {
+          onArchive: (paneId) => {
+            // While pane-first is being deleted inside the repo lock, unsaved work lands in pane-second
+            // (which already passed Phase 1 as clean).
+            if (paneId === first.id) {
+              fs.writeFileSync(lateDraft, 'written after phase 1 pre-check');
+            }
+          },
+        });
+
+        const result = await registry.invoke('runpane:panes:archive', [{ sessionId: 'refactor', merged: true }]);
+
+        expect(sessionsDelete).toHaveBeenCalledTimes(1);
+        expect(sessionsDelete).toHaveBeenCalledWith(first.id);
+        expect(fs.existsSync(lateDraft)).toBe(true);
+        expect(result).toMatchObject({
+          ok: true,
+          archived: 1,
+          skipped: 1,
+          items: [
+            { paneId: first.id, outcome: 'archived' },
+            {
+              paneId: second.id,
+              outcome: 'skipped',
+              skipped: { code: 'uncommitted-changes' },
+              safetyCheck: { hasUntrackedFiles: true },
+            },
+          ],
+        });
+        // Revalidation inside Phase 2 must reuse fetchedRemotes instead of fetching again.
+        const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+        expect(fetchCalls).toHaveLength(1);
+      }, 15000);
+
       it('keeps a detached worktree whose HEAD is the stored start commit but on no remote or base branch', async () => {
         const { repoPath, git, pane } = createRemoteRepo();
         const detached = pane('pane-detached', worktreePath => {
@@ -10753,6 +10814,17 @@ describe('runpane IPC handlers', () => {
           expect(sessionsDelete).not.toHaveBeenCalled();
           expect(panes).toBeUndefined();
         });
+
+        it('deduplicates git fetch per (repo, remote) across panes in previewOrchestrationSessionArchive', async () => {
+          const { services } = createSessionPanes();
+          const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+
+          const preview = await previewOrchestrationSessionArchive(services, { sessionId: 'refactor' });
+
+          expect(preview.panes).toHaveLength(3);
+          const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+          expect(fetchCalls).toHaveLength(1);
+        }, gitSteps(40));
       });
 
       it('stops the Session\'s own agent tabs before the archive returns, so Undo right after finds them stopped', async () => {

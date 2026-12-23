@@ -42,7 +42,6 @@
         "@agentclientprotocol/claude-agent-acp",
         "@agentclientprotocol/codex-acp",
         "@agentclientprotocol/sdk",
-        "@anthropic-ai/sdk",
         "@greenfieldco/agent-farm",
         "@lydell/node-pty",
         "@modelcontextprotocol/sdk",
