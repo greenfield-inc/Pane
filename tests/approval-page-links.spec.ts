@@ -117,6 +117,21 @@ async function journey(app: ElectronApplication, page: Page, name: string, reque
   }
   await expect.poll(() => heading(app, page), { timeout: 10_000 }).toBe('pane-page: Checkout plan');
 
+  // An open find searches the page on screen, not one kept behind it.
+  await forward.click();
+  await expect.poll(() => heading(app, page), { timeout: 10_000 }).toBe('pane-page: Payment steps');
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.keyboard.type('refund');
+  const found = page.getByRole('search', { name: 'Find in tab' }).locator('[aria-live="polite"]');
+  await expect(found).toHaveText(/of [1-9]/, { timeout: 10_000 });
+  await back.click();
+  await expect(found).toHaveText(/no results|0 of 0/i, { timeout: 10_000 });
+  await forward.click();
+  await expect(found).toHaveText(/of [1-9]/, { timeout: 10_000 });
+  await page.getByRole('search', { name: 'Find in tab' }).getByRole('textbox').press('Escape');
+  await back.click();
+  await expect.poll(() => heading(app, page), { timeout: 10_000 }).toBe('pane-page: Checkout plan');
+
   // Links Pane won't open say so; a file outside reads the same whether or not it is there.
   const refused = page.locator('[data-testid="approval-page-layer"]:not([inert]) [data-testid="approval-page-refused"]');
   for (const [link, words] of [['#outside', "Pane won't open salaries.html: it's outside"], ['#gone', "Pane won't open none.html: it's outside"], ['#chat', 'not slack: links']] as const) {

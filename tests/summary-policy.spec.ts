@@ -238,7 +238,7 @@ test('the web app\'s Explainer: # links stay in the page and a picture opens Pan
   await page.getByTestId('approval-page-back').click();
   await expect(page.getByTestId('approval-page-refused')).toBeHidden();
   await expect(page.getByTestId('approval-page-back')).toBeDisabled();
-  await page.getByTestId('approval-page-forward').click();
+  await page.getByTestId('approval-page-forward').press('Enter');
   await expect(page.getByTestId('approval-page-refused')).toBeVisible();
   await page.getByTestId('approval-page-back').click();
   // The approval stays where it was: its Explainer, its page intact.
