@@ -1451,9 +1451,34 @@ export class WorktreeManager {
     }
   }
 
+  /**
+   * Position of the newest stash made on this worktree's branch, or -1. Git keeps one stash list for every
+   * worktree of a repository and starts each entry with the branch it was made on.
+   */
+  private async findOwnStash(worktreePath: string, commandRunner: CommandRunner): Promise<number> {
+    const { stdout: branchOutput } = await commandRunner.execFile('git', ['branch', '--show-current'], worktreePath);
+    const branch = branchOutput.trim();
+    if (!branch) return -1;
+    const { stdout: stashes } = await commandRunner.execFile('git', ['stash', 'list', '--format=%gs'], worktreePath);
+    const newestOn = (name: string) => stashes.split('\n').findIndex(stash => stash.startsWith(`On ${name}: `) || stash.startsWith(`WIP on ${name}: `));
+    const index = newestOn(branch);
+    if (index >= 0) return index;
+
+    // Git before 2.36 writes only the last part of a branch name. That part means this branch when no other branch ends the same way.
+    const lastPart = branch.slice(branch.lastIndexOf('/') + 1);
+    const shortIndex = newestOn(lastPart);
+    if (shortIndex < 0) return -1;
+    const { stdout: branches } = await commandRunner.execFile('git', ['for-each-ref', '--format=%(refname)', 'refs/heads'], worktreePath);
+    return branches.trim().split('\n').filter(ref => ref.endsWith(`/${lastPart}`)).length === 1 ? shortIndex : -1;
+  }
+
   async gitStashPop(worktreePath: string, commandRunner: CommandRunner): Promise<{ output: string }> {
     try {
-      const { stdout, stderr } = await commandRunner.execAsync('git stash pop', worktreePath);
+      const index = await this.findOwnStash(worktreePath, commandRunner);
+      if (index < 0) {
+        throw new Error('No stash was made on this branch. Nothing was changed. To take a stash from another branch, find it with "git stash list" in a terminal and pop it by name.');
+      }
+      const { stdout, stderr } = await commandRunner.execFile('git', ['stash', 'pop', `stash@{${index}}`], worktreePath);
       const output = stdout || stderr || 'Stash applied successfully';
 
       return { output };
@@ -1468,8 +1493,7 @@ export class WorktreeManager {
 
   async hasStash(worktreePath: string, commandRunner: CommandRunner): Promise<boolean> {
     try {
-      const { stdout } = await commandRunner.execAsync('git stash list', worktreePath);
-      return stdout.trim().length > 0;
+      return await this.findOwnStash(worktreePath, commandRunner) >= 0;
     } catch {
       return false;
     }
