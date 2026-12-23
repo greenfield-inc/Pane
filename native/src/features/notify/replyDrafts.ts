@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
-import { boxText, isEmptyDraft, notedAnswer, parseStoredDraft, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, carriedDraft, isEmptyDraft, notedAnswer, parseStoredDraft, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { submitCommand } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
@@ -135,11 +136,14 @@ export interface ApprovalReply {
   clear: (sent: ApprovalDraft) => void;
 }
 
+/** The draft as it stands on this version of the card: where a comment's answer can change it, picks stay unless their own option changed. */
+export const carried = (item: NotifyItem, draft: ApprovalDraft) => (item.takesComments ? carriedDraft(item, draft) : draft);
+
 /** The person's unsent reply to a card, the same on every screen that shows it. */
 export function useApprovalReply(item: NotifyItem, override = false): ApprovalReply {
   const { profile } = useDaemon();
   const card = `${cardOf(profile.id, item.id)}${override ? OVERRIDE : ''}`;
-  const draft = useReplyDraft(card);
+  const draft = carried(item, useReplyDraft(card));
   const picks = standingPicks(item, draft);
   const answerOf = (from: ApprovalDraft, going: string[]) => (override ? notedAnswer(item, going, from.text) : draftAnswer(item, going, from));
   return {
@@ -147,16 +151,16 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     picks,
     text: draft.text,
     draft,
-    pick: (at, label) => setDraft(card, withPick(item, draftOf(card), at, label)),
+    pick: (at, label) => setDraft(card, withPick(item, carried(item, draftOf(card)), at, label)),
     suggest: label => {
       if (label) tapped.set(card, {});
       else tapped.delete(card);
       setDraft(card, withSuggestion(item, draftOf(card), label));
     },
-    canSend: answerOf(draft, picks) !== null,
+    canSend: (override ? answerOf(draft, picks) : submitCommand(item, picks, draft.text)) !== null,
     read: () => {
       const sent = draftOf(card);
-      return { answer: answerOf(sent, standingPicks(item, sent)), sent };
+      return { answer: answerOf(sent, standingPicks(item, carried(item, sent))), sent };
     },
     // Words or picks changed while the send was on its way stay.
     clear: sent => {

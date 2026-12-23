@@ -1,4 +1,5 @@
 import { boxText, withBoxText, pickedAnswer, questionsOf, sendingWords, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { answersFirst, openWords } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyChoice, NotifyItem } from '@shared/types/notify';
 
 /**
@@ -73,8 +74,8 @@ export function placedQuestions(item: NotifyItem, picks: readonly string[], draf
       answered: Boolean(draft.text.trim()),
     }];
   }
-  // Picks are optional (D-643): the reply answers every question left open.
-  const replied = takesReply(item) && Boolean(draft.text.trim());
+  // Picks are optional (D-643): the reply answers every question left open. A comment answers none.
+  const replied = !item.takesComments && takesReply(item) && Boolean(draft.text.trim());
   return questionsOf(item).map((question, at): PlacedQuestion => {
     const pick = picks[at] ?? '';
     const why = question.why?.trim();
@@ -104,18 +105,27 @@ export function answersInPlace(item: NotifyItem): boolean {
   return item.ui === 'options' || item.ui === 'ask' || (item.ui === 'approve' && !item.lease);
 }
 
+/** Whether a card that takes comments has some to submit: typed, or sent and still open. */
+export function hasWords(item: NotifyItem, text: string): boolean {
+  return item.takesComments === true && (Boolean(text.trim()) || openWords(item).length > 0);
+}
+
 /** What Send would send, for the line under it, or what it waits for: `copying`, the files still on their way, or a first answer. */
 export function sendState(item: NotifyItem, picks: readonly string[], text: string, copying: readonly string[] = []): { line: string; ready: boolean } {
   if (copying.length) return { line: `Waiting for ${copying.length === 1 ? copying[0] : `${copying.length} files`}`, ready: false };
-  const words = sendingWords(item, picks, text);
-  if (words) return { line: `Sends ${words}`, ready: true };
-  return { line: asksSeveral(item) ? `0 of ${item.questions?.length} answered` : '', ready: false };
+  const first = answersFirst(item, picks, text);
+  if (first) return { line: first, ready: true };
+  const said = hasWords(item, text);
+  const words = sendingWords(item, picks, said ? 'said' : text) ?? (said ? 'your comment' : null);
+  if (words) return { line: `${item.takesComments ? 'Submits' : 'Sends'} ${words}`, ready: true };
+  if (asksSeveral(item)) return { line: `0 of ${item.questions?.length} answered`, ready: false };
+  return { line: item.takesComments && item.ui !== 'ask' ? 'Pick one first' : '', ready: false };
 }
 
-/** The first question still open, and what a tap on Send with nothing to send reads out. Null once any question is answered. */
-export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuestion[]): { at: number; message: string } | null {
+/** The first question still open, and what a tap on Send with nothing to send reads out. Null once any question is answered, or there are comments to submit. */
+export function stillToAnswer(item: NotifyItem, questions: readonly PlacedQuestion[], text = ''): { at: number; message: string } | null {
   const left = questions.find(question => !question.answered);
-  if (!left || questions.some(question => question.answered)) return null;
+  if (!left || hasWords(item, text) || questions.some(question => question.answered)) return null;
   const name = asksSeveral(item) ? questionsOf(item)[left.at].title : item.title;
   return { at: left.at, message: `${LEFT_LINE}: ${name}` };
 }

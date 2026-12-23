@@ -1,6 +1,7 @@
-import { canSendReply, carriedDraft, notedAnswer, partialSendLabel, pickedAnswer, standingPicks, withPick, type ApprovalDraft, type ReplyBoxName } from '../../../../shared/approvalReply';
-import type { NotifyAnswer, NotifyItem } from '../../../../shared/types/notify';
-import { approvalDraft, clearSentDraft, setApprovalDraft, useApprovalDrafts } from '../../stores/approvalDrafts';
+import { canSendReply, carriedDraft, notedAnswer, partialSendLabel, standingPicks, withPick, type ApprovalDraft, type ReplyBoxName } from '../../../../shared/approvalReply';
+import { submitCommand } from '../../../../shared/approvalTalk';
+import { notifyAnswerCommand, type NotifyAnswerCommand, type NotifyCommentCommand, type NotifyItem } from '../../../../shared/types/notify';
+import { approvalDraft, clearSentDraft, setApprovalDraft, setBoxText, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { useDictationStore } from '../../stores/dictationStore';
 
 const NOTHING: ApprovalDraft = { picks: [], text: '' };
@@ -24,8 +25,10 @@ export interface ApprovalReply {
    * pressed again once the words are in. False when none is, so the caller sends now.
    */
   finishDictation: () => boolean;
-  /** The answer as it stands now, and how to clear what was sent once it is accepted. */
-  read: () => { answer: NotifyAnswer | null; sent: ApprovalDraft };
+  /** What Send sends now, and how to clear what was sent once it is accepted. */
+  read: () => { command: NotifyAnswerCommand | NotifyCommentCommand | null; sent: ApprovalDraft };
+  /** Clears what `read` gave to send. A card that comes back with an answer to words keeps its picks. */
+  clearAfter: (command: NotifyAnswerCommand | NotifyCommentCommand, sent: ApprovalDraft) => void;
   /** Whether the draft was still what was sent, and so is gone. */
   clear: (sent: ApprovalDraft) => boolean;
 }
@@ -36,7 +39,6 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
   const draft = carriedDraft(item, useApprovalDrafts((state) => state.drafts[card]) ?? NOTHING);
   const picks = standingPicks(item, draft);
   const dictating = useDictationStore((state) => dictatingBox(card, state) !== null);
-  const answerOf = override ? notedAnswer : pickedAnswer;
   return {
     card,
     picks,
@@ -55,7 +57,13 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     read: () => {
       const sent = approvalDraft(card);
       const going = standingPicks(item, carriedDraft(item, sent));
-      return { answer: answerOf(item, going, sent.text), sent };
+      if (!override) return { command: submitCommand(item, going, sent.text), sent };
+      const answer = notedAnswer(item, going, sent.text);
+      return { command: answer && notifyAnswerCommand(item, answer), sent };
+    },
+    clearAfter: (command, sent) => {
+      if (command.type === 'answer') clearSentDraft(card, sent);
+      else if (approvalDraft(card).text === sent.text) setBoxText(card, 'reply', '');
     },
     clear: (sent) => clearSentDraft(card, sent),
   };

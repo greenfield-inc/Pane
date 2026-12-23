@@ -76,6 +76,22 @@ export function approvalTimeline(item: NotifyItem): Array<{ at: number; round: A
   return timeline;
 }
 
+/** A longer talk folds the messages before these. */
+const SHOWN_MESSAGES = 6;
+
+/** Where a long talk starts showing, and how many messages are folded before that. */
+export function foldedTalk(timeline: ReturnType<typeof approvalTimeline>): { from: number; earlier: number } {
+  const messages = (entries: typeof timeline) => entries.reduce((total, entry) => total + ('round' in entry && entry.round.said ? 2 : 1), 0);
+  const from = Math.max(0, timeline.findIndex((_, at) => at === timeline.length - 1 || messages(timeline.slice(at)) <= SHOWN_MESSAGES));
+  return { from, earlier: messages(timeline.slice(0, from)) };
+}
+
+/** Beside a submission's words: what went with them. */
+export function submittedNote(said: NotifyTalkEntry): string | undefined {
+  const picks = said.picks?.filter(Boolean) ?? [];
+  return said.submitted && (picks.length > 0 ? `Submitted with ${picks.map(pick => `“${pick}”`).join(' and ')}` : 'Submitted');
+}
+
 function currentVersion(item: NotifyItem): NotifyVersion {
   const { title, context, choices, questions, links, revision } = item;
   return { version: item.version ?? 1, title, context, choices, questions, links, revision, at: revision?.at ?? item.createdAt };

@@ -23,7 +23,12 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   const saved = new Map<string, string>();
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
+vi.mock('./commentsGoing', () => ({ useCommentGoing: () => undefined }));
 vi.mock('./OptionPicture', () => ({ OptionPicture: 'OptionPicture' }));
+vi.mock('react-native-svg', () => ({ default: 'Svg', Path: 'Path' }));
+vi.mock('@/features/home/HomeNotes', () => ({ useClock: () => 1 }));
+vi.mock('@/features/home/SessionRows', () => ({ WorkingRing: 'WorkingRing' }));
+vi.mock('@/features/newSession/ProfileAvatar', () => ({ LOGO_PATHS: {} }));
 vi.mock('@/features/home/homeSessions', () => ({ rowTime: () => 'now' }));
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: phone.live, target: phone.target, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ receipts: [], copying: phone.copying }) }));
@@ -185,4 +190,16 @@ it('shows an update under the options: the person’s own words, the answer and 
 it('shows an option’s picture beside it, asked for by its approval', () => {
   item = { ...item, questions: [{ title: 'Which look?', choices: [{ label: 'Bar', image: '/made-up/bar.png' }, { label: 'Column' }] }] };
   expect(card().filter(element => element.type === 'OptionPicture').map(element => element.props)).toMatchObject([{ path: '/made-up/bar.png', approval: item.id }]);
+});
+
+it('shows the talk on one line, with older comments folded and where the last one stands', () => {
+  const said = Array.from({ length: 8 }, (_, at) => ({ id: `t${at}`, text: `Comment ${at}`, at, ...(at % 2 ? { by: 'lead' } : { state: 'delivered' as const, ended: 'answered' as const }) }));
+  item = { ...item, takesComments: true, talk: [...said, { id: 'last', text: 'And on a small phone?', at: 9, state: 'delivered' }], talkStatus: { kind: 'working' } };
+  const texts = (testID: string) => card().filter(element => element.props.testID === testID).map(element => textOf(element));
+  expect(texts('approval-conversation-earlier')).toEqual(['Show 3 earlier comments']);
+  expect(texts('approval-said')).toEqual(['Comment 4', 'Comment 6', 'And on a small phone?']);
+  expect(texts('approval-answered')).toEqual(['Comment 3', 'Comment 5', 'Comment 7']);
+  expect(words('approval-talk-status')).toBe('Claude is working on it');
+  expect(card().some(element => element.type === 'WorkingRing')).toBe(true);
+  expect(find(`answer-send-${item.id}`)?.props.accessibilityLabel).toMatch(/^Submit/);
 });

@@ -666,7 +666,8 @@ first is still being typed into its reader's tab is typed after it, and is the
 answer. A reply still waiting for a busy tab is replaced by a newer one, and
 only the newer line is typed. The same rule holds on every
 surface: the round sends anything typed as a reply too,
-except on a permission prompt, whose note stays a note.
+except on a permission prompt, whose note stays a note. On a card that takes
+comments, words are never the answer by themselves: see below.
 
 **Comment, or submit and move on.** On a card its agent can answer in words, the
 column has **Add a comment** under the last options, which opens a box with
@@ -696,9 +697,14 @@ column has **Add a comment** under the last options, which opens a box with
 - Words no agent has read when the card's Session or tab goes are kept on it as
   an answer that wasn't delivered.
 
+The phone has the same **Add a comment** and **Submit**. The pop-up card and the
+round keep one Send, which submits. What it sends is one rule for all of them
+(`submitCommand` in `shared/approvalTalk.ts`). A phone alert's own buttons
+answer with their pick, whatever was said before.
+
 The words live in the card's saved `talk`. Claude's own questions, permission
-prompts, secrets, the round and the phone keep their one Send, which means what
-it always has.
+prompts and secrets keep their one Send, which means what it always has, and so
+does every card of a computer too old to take comments (`takesComments`).
 
 **Who reads a reply**, in order:
 
@@ -770,7 +776,7 @@ before versions were sent.
 | Waiting, no reply | Waiting |
 | Reply waiting for a busy reader | "<reader> is reading your reply…", naming the reader for every kind ("okta-sso-account", "The Doozy orchestrator") |
 | Reply delivered | "Taken as your answer" |
-| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When there are no words of yours to read above an answer, the asker's `--asked` shows as the asker's, never as a quote. On the computer one line runs from the options through each comment and change to "Add a comment", and a talk longer than six messages folds the older ones behind "Show N earlier comments" (the phone's Activity). Only the list row says "Updated · ready again". A new version clears what was picked and keeps what was typed (D-653) |
+| Updated | A short conversation under the options (`shared/approvalConversation.ts`): what you typed, the asker's What changed lines, and "Changed 2 options and 1 file · See what changed", which lists the differences. When there are no words of yours to read above an answer, the asker's `--asked` shows as the asker's, never as a quote. One line runs from the options through each comment and change to "Add a comment", and a talk longer than six messages folds the older ones behind "Show N earlier comments". Only the list row says "Updated · ready again". A new version clears what was picked and keeps what was typed (D-653); on a card that takes comments a pick stays unless its own option changed |
 | No reader | "No agent can read replies right now. You can still pick an option." |
 | A chat tab's built-in question | "Sent to <agent>": the typed reply is its answer |
 | A chat tab's built-in question that takes only its choices | "Sent to <agent>": words that name no choice skip the question and go to the chat as your message; beside a pick, the pick answers and the words follow as a message |

@@ -25,11 +25,12 @@ import { ActivityPart } from './ActivityPart';
 import { QuestionActions } from './ApprovalActions';
 import { OnwardFooter } from './ApprovalFooter';
 import { openApprovalLink } from './approvalLinks';
-import { activityLines, approvalFrom, approvalParts, asksQuestions, type ApprovalPart } from './approvalRules';
+import { activityLines, approvalFrom, approvalParts, asksQuestions, submittedAsItStands, type ApprovalPart } from './approvalRules';
 import { connectedLink, isWithAgent, summaryItemId } from './approvals';
 import { AnswerComposer } from './AnswerComposer';
 import { CornerClose } from './ApprovalNav';
 import { CLOSE_BOX } from './answerInPlace';
+import { useCommentGoing } from './commentsGoing';
 import { CloseWithMessage, useClosing } from './CloseWithMessage';
 import { useAnswering, useAnsweringState, useRetitled } from './Answering';
 import type { ApprovalStop, ApprovalWalk } from './approvalWalk';
@@ -100,7 +101,10 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   const [openedAt] = useState(Date.now);
   useControllerActions('tab', { 'controller-activate': () => Date.now() - openedAt < ACTIVATE_GUARD_MS });
   const command = useNotifyCommand(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
-  const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView();
+  // The end of the talk is what a comment is about, and where it shows once it is sent.
+  const writes = item.takesComments === true && typing?.target.box === 'reply';
+  const going = useCommentGoing(item) !== undefined;
+  const { onLayout: revealBox, ...boxInView } = useFocusedBoxInView(writes || going);
 
   const settled = useTapGuard(approvalMark(item));
 
@@ -174,7 +178,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   } else body = <ElsewhereLines item={item} beside={beside} />;
 
   // An agent reading the last reply leaves nothing to do here, unless the person answers it after all.
-  const reading = steps && isWithAgent(item) && !names.some(question => question.answered);
+  const reading = steps && isWithAgent(item) && (submittedAsItStands(item, reply.picks, reply.text) || !names.some(question => question.answered));
   // The Duo's is a thumb button.
   const close = rail ? null : <CornerClose />;
   let footer: ReactNode = null;
@@ -196,7 +200,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
         testID="approval-card"
         onLayout={event => { const { layout } = event.nativeEvent; revealBox(event); perfMark('approval', `card=${Math.round(layout.y)}+${Math.round(layout.height)}`, { changes: true }); }}
         style={styles.fill}
-        contentContainerStyle={[styles.content, floats && styles.clearsClose]}
+        contentContainerStyle={[styles.content, floats && styles.clearsClose, writes && answering && styles.toBox]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.textMuted} colors={[colors.accent]} progressBackgroundColor={colors.surfaceRaised} />}
@@ -257,6 +261,8 @@ const styles = StyleSheet.create({
   shrink: { flexShrink: 1 },
   content: { paddingBottom: 24 },
   clearsClose: { paddingBottom: 76 },
+  // The talk's line runs on to the box under it.
+  toBox: { paddingBottom: 0 },
   head: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 12 },
   origin: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },

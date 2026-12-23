@@ -49,6 +49,21 @@ test.describe('the strip card', () => {
   });
 });
 
+for (const surface of ['strip&details', 'round']) {
+  test(`a merge picked with a question is submitted for an answer first, not sent as a yes (${surface})`, async ({ page }) => {
+    await page.goto(`/renderer-tests/notify-keys.html?comments&surface=${surface}`);
+    await page.getByTestId(surface === 'round' ? 'notify-round' : 'notify-card').hover();
+    await page.keyboard.press('1');
+    if (surface === 'round') await page.getByRole('button', { name: /Note/ }).click();
+    const note = page.getByRole('textbox');
+    await note.click();
+    await page.keyboard.type('Is CI green?');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => page.evaluate(() => window.notifyKeysTest.commands())).toEqual([{ type: 'comment', id: 'q21', text: 'Is CI green?', picks: ['Merge'], submit: true, version: 1 }]);
+    await expect(note).toHaveValue('');
+  });
+}
+
 test.describe('Answer all', () => {
   test('opens with nothing picked and no highlight; ↓ or a digit picks, ⌘↩ sends', async ({ page }) => {
     await page.goto('/renderer-tests/notify-keys.html?surface=round');

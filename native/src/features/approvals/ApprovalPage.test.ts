@@ -32,6 +32,7 @@ vi.mock('./ApprovalNav', () => ({ CornerClose: () => null }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./AnswerComposer', () => ({}));
 vi.mock('./Answering', () => ({ useAnswering: () => null, useAnsweringState: () => ({ setTarget: () => undefined }), useRetitled: () => undefined }));
+vi.mock('./commentsGoing', () => ({ useCommentGoing: () => undefined }));
 vi.mock('./FilesPart', () => ({}));
 vi.mock('./QuestionsPart', () => ({ dictatesReply: () => false, pageQuestions: () => ({ names: ['Ship it?'], placed: [] }) }));
 vi.mock('./ReplyUploads', () => ({ useReplyUploads: () => ({ copying: [] }) }));
