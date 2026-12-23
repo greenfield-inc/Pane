@@ -531,7 +531,9 @@ composer marks it in amber like a mode that never asks.
   or dialog keeps its own meaning.
 - **Queue and Send now** (D-211): a message sent while the agent works (Enter)
   waits in the queue, listed in the order it will be sent. Each queued message
-  can be edited (its images are kept), removed, or sent now. **Send now**, or
+  can be edited, removed, or sent now. Edit takes it off the queue and puts its
+  words in the message box; one with images has no Edit, since the box can't get
+  those back. **Send now**, or
   Cmd/Ctrl+Enter in the composer, puts the message first and gives it to the
   agent at once. Claude and Codex take it inside the running turn (ACP's
   `_session/steering`), where it shows as part of that turn; the turn, its
@@ -541,8 +543,9 @@ composer marks it in amber like a mode that never asks.
   steer the agent refuses leaves the message queued with a notice. An agent
   without steering, and a turn Claude started on its own, are stopped first and
   the message is sent next. The view's `sendNowSteers` says which applies, and
-  Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`,
-  `chat-tab:edit-queued`). Only Stop stops a steered turn.
+  Send now's tooltip says it (`chat-tab:send` with `now`, `chat-tab:send-now`).
+  `chat-tab:edit-queued` stays for apps from before Edit used the message box.
+  Only Stop stops a steered turn.
 - **/clear** (or **Clear** above the thread) ends the agent and starts a fresh
   conversation in the same tab, with the same agent, launch and settings
   (`chat-tab:clear`). It asks first while a turn runs; a turn cut off this way is

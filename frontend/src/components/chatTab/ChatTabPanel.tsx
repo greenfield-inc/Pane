@@ -31,6 +31,7 @@ import { CLEAR_COMMAND, isClearCommand, isResumeCommand, menuCommands } from './
 import { bulletKey, typeBulletEdit } from './composerBullets';
 import { useComposerMenu } from './useComposerMenu';
 import { COMPOSER_MENU_TEXT, composerPlaceholder, skillNames } from '../../../../shared/composerMentions';
+import { takeOffQueue } from '../../../../shared/chatTabQueue';
 import { ChatQueue } from './ChatQueue';
 import { ChatSwitchBanner } from './ChatSwitchBanner';
 import { ConversationPicker } from './ConversationPicker';
@@ -772,10 +773,15 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
     if (working) setConfirmClear(true);
     else clearConversation();
   };
-  const editQueued = async (operationId: string, text: string): Promise<boolean> => {
-    try { await client.editQueued(panelId, operationId, text); viewer.setError(undefined); return true; }
-    catch (error) { viewer.setError(ipcErrorMessage(error, 'Pane did not say why.')); return false; }
-  };
+  const editQueued = (operationId: string, text: string) => void act(async () => {
+    await takeOffQueue(client, panelId, operationId);
+    const { draft } = viewer.snapshot();
+    const next = draft.trim() ? `${draft}\n${text}` : text;
+    viewer.setDraft(next);
+    // The box on screen now: the person may have left the chat and come back while the computer answered.
+    (shownComposers.get(viewer) ?? runtime.thread.composer).setText(next);
+    document.querySelector<HTMLTextAreaElement>(`textarea[data-chat-composer="${CSS.escape(panelId)}"]`)?.focus();
+  });
   function openPicker() {
     composerMenu.clearPicks();
     viewer.setDraft('');
@@ -927,7 +933,7 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
           <button type="button" className="chat-button chat-button-outline" onClick={() => setConfirmClear(false)}>Cancel</button>
           <button type="button" className="chat-button chat-button-primary" disabled={disabled} onClick={clearConversation}>Clear</button>
         </dialog>}
-        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} skills={skills} label={rendering.queued}
+        <ChatQueue queue={view?.queue ?? []} working={working} steers={view?.sendNowSteers} disabled={disabled} label={rendering.queued}
           onRemove={operationId => void act(() => client.unqueue(panelId, operationId))}
           onSendNow={operationId => void act(() => client.sendNow(panelId, operationId))}
           onEdit={editQueued} />

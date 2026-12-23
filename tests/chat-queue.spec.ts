@@ -41,12 +41,12 @@ test('queued messages show in order and can be sent now, edited and removed', as
   await expect(rows.nth(1)).toContainText('Queued');
   await rows.nth(1).getByRole('button', { name: 'Send now' }).click();
   await rows.nth(0).getByRole('button', { name: 'Edit queued message' }).click();
-  const editor = page.getByRole('textbox', { name: 'Edit queued message' });
-  await editor.fill('Run the linter and the tests');
-  if (shots) await page.screenshot({ path: `${shots}/queue-editing-${test.info().project.name}.png` });
-  await editor.press('Enter');
+  // It leaves the queue, and its words are in the message box to change.
+  const box = page.locator('textarea[data-chat-composer]');
+  await expect(box).toHaveValue('Also run the linter before you push');
+  await expect(box).toBeFocused();
   await rows.nth(1).getByRole('button', { name: 'Remove from queue' }).click();
-  await expect.poll(() => calls(page)).toEqual(['sendNow:q2', 'edit:q1:Run the linter and the tests', 'unqueue:q2']);
+  await expect.poll(() => calls(page)).toEqual(['sendNow:q2', 'unqueue:q1', 'unqueue:q2']);
 });
 
 test('/clear asks first while a turn runs, and never reaches the agent', async ({ page }) => {
