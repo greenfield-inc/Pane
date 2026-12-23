@@ -74,6 +74,7 @@ const BROWSER_SPECS = [
   'orchestration-sessions.spec.ts',
   'pair-phone.spec.ts',
   'pane-order.spec.ts',
+  'panel-detail-parity.spec.ts',
   'pause.spec.ts',
   'pdf-document.spec.ts',
   'profiles.spec.ts',
