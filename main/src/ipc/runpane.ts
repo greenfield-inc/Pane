@@ -302,6 +302,7 @@ import { agentConfig, agentLabel, agentTerminalCommand, configuredAgent, configu
 import { paneScratchUsage } from '../services/paneScratch';
 import { archiveRetentionDays } from '../services/archiveExpiry';
 import { activeTodoService } from '../services/todos/todosFeature';
+import { CUSTOM_COMMAND_CHANNELS } from './customCommands';
 
 /** What `runpane loops` called before Loops became Session triggers; each now says where they went. */
 const LOOP_CHANNELS = ['runpane:loops:list', 'runpane:loops:save', 'runpane:loops:delete', 'runpane:loops:set-enabled', 'runpane:loops:run-now', 'runpane:loops:preview'] as const;
@@ -313,6 +314,7 @@ const RUNPANE_CHANNELS = [
   'runpane:repos:get',
   'runpane:repos:update',
   'runpane:repos:rename',
+  ...CUSTOM_COMMAND_CHANNELS,
   'runpane:sessions:list',
   'runpane:sessions:create',
   'runpane:sessions:get',

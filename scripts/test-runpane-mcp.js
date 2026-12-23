@@ -220,6 +220,15 @@ test('a new contract command becomes a tool with inputs from its usage and agent
   assert.throws(() => buildToolArgv(tool, { widget: 'w1', color: 'red' }), /Unknown argument\(s\) for widgets_frob: color/);
 });
 
+test('custom_commands_update keeps the entry to change apart from its new name', () => {
+  const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
+  const update = buildMcpTools().find((tool) => tool.name === 'custom_commands_update');
+  assert.deepEqual(
+    buildToolArgv(update, { currentName: 'Build all', name: 'Build', yes: true }),
+    ['custom-commands', 'update', 'Build all', '--name=Build', '--yes', '--json'],
+  );
+});
+
 test('todos tools need no yes, take the to-do and text as inputs, and pass lists the CLI reads back', () => {
   const { buildMcpTools, buildToolArgv } = require(dist('mcpTools.js'));
   const { parseRunpaneArgs } = require(dist('commands.js'));
