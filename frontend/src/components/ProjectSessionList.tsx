@@ -32,7 +32,7 @@ import { useAttentionInboxStore } from '../stores/attentionInboxStore';
 import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
 import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
-import { confirmPaneArchive } from './archiveConfirm';
+import { DELETE_PROJECT_EFFECT, confirmPaneArchive, deleteProject } from './archiveConfirm';
 import { useSshHostsStore } from '../stores/sshHostsStore';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
@@ -281,11 +281,7 @@ export function ProjectSessionList({
   // Project operations
   const handleDeleteProject = async (projectId: number) => {
     try {
-      const response = await API.projects.delete(String(projectId));
-      if (!response.success) {
-        showActionError('Could not delete the project', response.error);
-        return;
-      }
+      await deleteProject(projectId);
       onProjectsRefresh();
       window.dispatchEvent(new Event('project-changed'));
     } catch (e) {
@@ -609,7 +605,7 @@ export function ProjectSessionList({
               icon: Trash2,
               variant: 'danger' as const,
               onClick: () => {
-                if (confirm(`Delete project "${project.name}"? Panes will be archived.`)) {
+                if (confirm(`Delete project "${project.name}"?\n\n${DELETE_PROJECT_EFFECT}`)) {
                   handleDeleteProject(project.id);
                 }
               },
