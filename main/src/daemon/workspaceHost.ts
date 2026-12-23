@@ -341,7 +341,8 @@ export class PaneWorkspaceHostController {
         const serve = await this.runServe(tailscale, ['--bg', `--https=${WORKSPACE_HTTPS_PORT}`, target]);
         if (!serve.ok) {
           const safeOutput = `${serve.stderr}\n${serve.stdout}`.replaceAll(this.pathSecret, '<path-secret>');
-          const command = `${tailscale.displayCommand} serve --bg --https=${WORKSPACE_HTTPS_PORT} http://127.0.0.1:${port}/<path-secret>`;
+          // Without the secret the command shows the same Tailscale error; Pane's next retry replaces what it serves.
+          const command = `${tailscale.displayCommand} serve --bg --https=${WORKSPACE_HTTPS_PORT} http://127.0.0.1:${port}`;
           this.setOff(`tailscale serve couldn't publish this Pane on port ${WORKSPACE_HTTPS_PORT}: ${firstLine(safeOutput)}`, serveFix(safeOutput, command));
           return;
         }
