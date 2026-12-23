@@ -1288,6 +1288,48 @@ test('a create under way keeps the page, and one you left never closes New opene
   await expect(page.getByTestId('orchestration-session-s1')).toHaveAttribute('aria-current', 'page');
 });
 
+test('leaving New keeps the message and its image for next time, and sending it clears them', async ({ page }) => {
+  await openApp(page, { sessions: [sessionFixture('s1', 'Onboarding checklist', '', '', '2026-11-30T12:00:00.000Z')] });
+  // From the reload below, a new Session opens a chat, which takes the image.
+  await page.addInitScript(() => {
+    const api = window.electronAPI.orchestrationSessions;
+    const create = api.create;
+    api.create = async input => {
+      const result = await create(input);
+      if (result.success && result.data) result.data.panel.type = 'chat';
+      return result;
+    };
+    window.electronAPI.chatTab.send = async (_panelId, request) => ({ operationId: request.operationId, generation: 1, fingerprint: 'x', state: 'accepted' });
+  });
+  const newButton = page.getByTestId('sidebar').getByRole('button', { name: 'New', exact: true });
+  const message = dialog(page).getByRole('textbox', { name: 'Message', exact: true });
+  const image = dialog(page).getByRole('listitem').filter({ hasText: 'chart.png' });
+  await newButton.click();
+  await message.fill('Why did checkout get slower?');
+  await dialog(page).locator('input[type="file"]').setInputFiles([{ name: 'chart.png', mimeType: 'image/png', buffer: PNG }]);
+  await expect(image).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+  await newButton.click();
+  await expect(message).toHaveValue('Why did checkout get slower?');
+  await expect(image).toBeVisible();
+  await page.getByTestId('orchestration-session-s1').click();
+  await expect(dialog(page)).toHaveCount(0);
+
+  // The words outlast the window.
+  await page.reload();
+  await dismissStartupDialogs(page);
+  await newButton.click();
+  await expect(message).toHaveValue('Why did checkout get slower?');
+  await dialog(page).locator('input[type="file"]').setInputFiles([{ name: 'chart.png', mimeType: 'image/png', buffer: PNG }]);
+  await expect(image).toBeVisible();
+  await dialog(page).getByTestId('create-new-submit').click();
+  await expect(dialog(page)).toHaveCount(0);
+  await newButton.click();
+  await expect(message).toHaveValue('');
+  await expect(image).toHaveCount(0);
+});
+
 test('Home, and the compact rail\'s Home, leave the page even when Home is already shown (#1809 F-4)', async ({ page }) => {
   await openApp(page);
   const sidebar = page.getByTestId('sidebar');

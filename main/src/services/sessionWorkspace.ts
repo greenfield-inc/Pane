@@ -9,6 +9,7 @@ import type { OrchestrationSessionRecord } from '../../../shared/types/orchestra
 import { keepSessionTidySection, todosSection } from './sessionTidyRules';
 import { APPROVALS_RULES } from './approvalsRules';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
+import { sessionWatchCursorName } from '../../../packages/runpane/src/watchCursor';
 import { LeftAlone, readOwnedBlock, writeOwnedBlock, type BlockMarkers } from './instructionsBlock';
 import { withTodosText } from '../../../shared/todosText';
 import { todosOn } from './todos/todosFeature';
@@ -449,7 +450,7 @@ function sessionInstructions(
       `Only you ask the person. Workers use runpane report --state blocked --question. Resolve settled questions yourself. Otherwise post one approval with runpane notify in the background, never AskUserQuestion. If approvals are unavailable, ask in this tab. For an existing worker card use runpane notify --relays <item> from runpane inbox, once. Pane delivers the answer. Forward only if undelivered. Record the decision with runpane inbox ack <item> --decision <D-n>. If a typed reply asks a question, update the same card with runpane notify --update <id> --asked "<question>" --what-changed "<answer>". For card details use runpane notify --help. Use runpane secrets request for secrets.`,
       autoContinuesTab(record.panelIds[record.agent], record.agent)
         ? autoContinueSection(sessionId)
-        : `While workers run, keep one background wait armed. Handle each event once and re-arm the same named cursor. Never poll.\nrunpane watch --session ${sessionId} --as orchestrator --until-event --json --kinds agent.report,agent.report.missing,agent.blocked,agent.ready,panel.exited,panel.stopped,panel.paused,pane.gone`,
+        : `While workers run, keep one background wait armed. Handle each event once and re-arm the same named cursor. Never poll.\nrunpane watch --session ${sessionId} --as ${sessionWatchCursorName(sessionId)} --until-event --json --kinds agent.report,agent.report.missing,agent.blocked,agent.ready,panel.exited,panel.stopped,panel.paused,pane.gone`,
       AGENT_REPLY_RULE,
       `To change your own profile (its instructions or skills), follow "Change your own profile" in the pane skill.`,
       `For saved intent and decisions use runpane sessions get --session ${sessionId} --json. Before delegating or resuming, reconcile runpane sessions overview --session ${sessionId} --json and runpane inbox with live work. Avoid duplicate dispatch.`,

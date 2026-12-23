@@ -3769,6 +3769,32 @@ test('a Session with no triggers opens on a new one, and When says what it under
   expect(await calls()).toEqual([['save', { name: 'Post the numbers', prompt: 'Post the numbers.', cron: '0 21 * * 1-5', enabled: true, compact: false }]]);
 });
 
+test('a new trigger keeps its unsent message after Esc and Back, until it is scheduled', async ({ page }) => {
+  await installSessionsFixture(page, [{ ...sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z'), triggers: [triggerFixture('t1', 'weekly-notes')] }]);
+  await recordTriggerCalls(page);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const message = page.getByTestId('trigger-message');
+  const openNew = async () => {
+    await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+    await page.getByRole('button', { name: 'New trigger' }).click();
+  };
+  await openNew();
+  await message.fill('Import the price list');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await openNew();
+  await expect(message).toHaveValue('Import the price list');
+  await page.getByRole('button', { name: 'Back to Triggers' }).click();
+  await page.getByRole('button', { name: 'New trigger' }).click();
+  await expect(message).toHaveValue('Import the price list');
+  await page.getByLabel('When').fill('weekdays at 9');
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await page.getByRole('button', { name: 'New trigger' }).click();
+  await expect(message).toHaveValue('');
+});
+
 test('on a computer shown read-only, Enter in When sends nothing', async ({ page }) => {
   await installSessionsFixture(page, [{ ...sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z'), triggers: [triggerFixture('t1', 'weekly-notes')] }]);
   const calls = await recordTriggerCalls(page);
@@ -3786,6 +3812,40 @@ test('on a computer shown read-only, Enter in When sends nothing', async ({ page
   await expect(page.getByRole('dialog').getByRole('button', { name: 'Save' })).toBeHidden();
   await when.press('Enter');
   expect((await calls()).filter(([name]) => name === 'save')).toEqual([]);
+});
+
+test('archiving a Session says which triggers it pauses, and Undo resumes only those', async ({ page }) => {
+  const at = '2026-09-16T12:00:00.000Z';
+  const trigger = { prompt: 'Draft the notes.', cron: '0 9 * * 1', countedTo: at, runs: [], scheduleText: 'Mondays at 9:00 AM' };
+  await installSessionsFixture(page, [{ ...sessionFixture('alpha', 'Alpha', 'Goal.', 'Context.', at), triggers: [
+    { ...trigger, id: 't1', name: 'weekly notes', enabled: true, nextRunAt: '2099-01-05T09:00:00.000Z' },
+    { ...trigger, id: 't2', name: 'daily check', enabled: true, nextRunAt: '2099-01-05T09:00:00.000Z' },
+    { ...trigger, id: 't3', name: 'old report', enabled: false },
+  ] }]);
+  // The host resumes one trigger and refuses the other.
+  await page.addInitScript(() => {
+    const saved: Array<[string | undefined, boolean | undefined]> = [];
+    Object.assign(window, { __savedTriggers: saved });
+    window.electronAPI.orchestrationSessions.saveTrigger = async (_selector, input) => {
+      saved.push([input.id, input.enabled]);
+      return input.id === 't1' ? { success: true } : { success: false, error: 'The host is busy.' };
+    };
+  });
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  const row = page.getByTestId('orchestration-session-alpha');
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Archive Session', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Archive Alpha?' });
+  await expect(dialog).toContainText('Its triggers “weekly notes” and “daily check” will be paused, and stay paused if you restore the Session later.');
+  await dialog.getByRole('button', { name: 'Archive', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('status').filter({ hasText: 'Archived Alpha' }).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(row).toBeVisible();
+  // SAFETY: the init script above defines this list before the app loads.
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __savedTriggers: Array<[string, boolean]> }).__savedTriggers)).toEqual([['t1', true], ['t2', true]]);
+  // A trigger that could not be resumed is named, with where to resume it.
+  await expect(page.getByText('Pane could not resume daily check (The host is busy.)')).toBeVisible();
 });
 
 test('Move to machine… lists only machines that can take the Session, and Hand off with a note asks its agent', async ({ page }) => {

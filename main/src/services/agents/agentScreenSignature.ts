@@ -231,6 +231,8 @@ export function screenShowsQueuedMessage(text: string, agentType: CliAgentType |
 // tokens`); it takes a new turn when one finishes. Codex 0.160+ prints `1 background terminal
 // running · /ps to view · /stop to close` just above its prompt. Each line goes when the work ends.
 const CLAUDE_BACKGROUND_SHELLS = /(?:^|·)\s*(\d+ shells?)\s*(?:·|$)/u;
+const CLAUDE_TURN_END = /^✻ .+ · done .+ · (\d+ shells?) still running$/u;
+const CLAUDE_PROMPT_HINT = /^(?:[◐◑◒◓] \S+ · \/effort|ctrl\+y to paste deleted text)$/u;
 const CLAUDE_BACKGROUND_AGENT = /^◯\s+(\S+)\s.*\b\d+[smh]\b/u;
 const CODEX_BACKGROUND_TERMINALS = /^(\d+ background terminals? running)\b/u;
 /** Codex draws its background-terminal line within this many rows above the prompt. */
@@ -239,14 +241,25 @@ const CODEX_BACKGROUND_ROWS = 6;
 /**
  * What a known agent still runs in the background while its turn has ended ("1 shell",
  * "background agent general-purpose", "1 background terminal running"), or undefined when its
- * screen shows nothing running.
+ * screen shows nothing running. Pass `atPrompt` when deciding whether to type. A fresh screen
+ * needs a visible turn end because the footer alone can also appear during a turn.
  */
-export function detectAgentBackgroundWork(text: string, agentType: CliAgentType | undefined): string | undefined {
+export function detectAgentBackgroundWork(text: string, agentType: CliAgentType | undefined, atPrompt?: 'fresh' | 'still'): string | undefined {
   const lines = screenLines(text);
   if (agentType === 'claude') {
     const box = findClaudeComposerBox(lines);
     if (!box?.closed) return undefined;
-    for (const line of lines.slice(box.rows.end + 1)) {
+    const footer = lines.slice(box.rows.end + 1);
+    if (atPrompt && footer.some(line => /esc to interrupt/iu.test(line))) return undefined;
+    // The shell count stays in the footer during the next turn. On a changing screen, require
+    // Claude's completion line immediately above the composer, with the same count.
+    if (atPrompt === 'fresh') {
+      const above = lines.slice(0, box.rows.start - 1).filter(Boolean);
+      if (CLAUDE_PROMPT_HINT.test(above.at(-1) ?? '')) above.pop();
+      const count = above.at(-1)?.match(CLAUDE_TURN_END)?.[1];
+      return count && footer.some(line => line.match(CLAUDE_BACKGROUND_SHELLS)?.[1] === count) ? count : undefined;
+    }
+    for (const line of footer) {
       const shells = line.match(CLAUDE_BACKGROUND_SHELLS);
       if (shells) return shells[1];
       const agent = line.match(CLAUDE_BACKGROUND_AGENT);
@@ -254,7 +267,7 @@ export function detectAgentBackgroundWork(text: string, agentType: CliAgentType 
     }
     return undefined;
   }
-  if (agentType === 'codex') {
+  if (agentType === 'codex' && atPrompt !== 'fresh') {
     const prompt = findCodexPrompt(lines);
     if (!prompt) return undefined;
     for (const line of lines.slice(Math.max(0, prompt.row - CODEX_BACKGROUND_ROWS), prompt.row)) {

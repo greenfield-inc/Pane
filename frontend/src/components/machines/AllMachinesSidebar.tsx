@@ -247,7 +247,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
         <PopoverButton role="menuitem" variant="danger" onClick={() => {
           if (!menu) return;
           const archive = () => runOnMachine(machineId, { type: 'archive', target: ref }, `Could not archive the ${noun}`);
-          confirmMachineArchive(pane ? { kind: 'pane', pane: pane.pane } : { kind: 'session', name: session?.session.name ?? '' }, menu.machine.name, archive, opener.current);
+          confirmMachineArchive(pane ? { kind: 'pane', pane: pane.pane } : { kind: 'session', session: session?.session ?? { name: '' } }, menu.machine.name, archive, opener.current);
           onClose();
         }}>
           <span className="flex items-center gap-2"><Archive className="h-4 w-4" />Archive</span>

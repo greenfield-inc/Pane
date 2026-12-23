@@ -19,7 +19,7 @@ import { Checkbox, Input } from '../ui/Input';
 import { ModalBody } from '../ui/Modal';
 import { Textarea } from '../ui/Textarea';
 import { SetByAgent, TriggerHeader } from './TriggerParts';
-import { RUN_CLASS, deleteTrigger, didNotRunText, formatRunTime, runTrigger, saveTrigger, triggerWhenText, useNow, usePlaceReadOnly, useSchedulePreview, zoneNote, type TriggerPlace } from './triggerView';
+import { RUN_CLASS, deleteTrigger, didNotRunText, forgetNewTriggerDraft, formatRunTime, newTriggerDraft, runTrigger, saveTrigger, triggerWhenText, useNow, usePlaceReadOnly, useSchedulePreview, zoneNote, type TriggerPlace } from './triggerView';
 
 /** The message box grows with the text up to this, then scrolls. */
 const MESSAGE_MAX_HEIGHT = 240;
@@ -54,7 +54,10 @@ function useSessionChat(session: OrchestrationSessionSummary, place: TriggerPlac
 export function TriggerForm({ session, place, trigger, zone, onBack, onDone, onClose }: {
   session: OrchestrationSessionSummary; place: TriggerPlace; trigger: SessionTrigger | undefined; zone: string | null | undefined; onBack?: () => void; onDone: () => void; onClose: () => void;
 }) {
-  const [prompt, setPrompt] = useState(trigger?.prompt ?? '');
+  // A new trigger's message stays when the dialog closes or goes back to the list, until it is scheduled.
+  const [draft] = useState(() => trigger ? undefined : newTriggerDraft(place));
+  const [prompt, setShownPrompt] = useState(trigger?.prompt ?? draft?.prompt ?? '');
+  const setPrompt = (text: string) => { if (draft) draft.prompt = text; setShownPrompt(text); };
   const [name, setName] = useState(trigger?.cron !== undefined || trigger?.name !== triggerNameFrom(trigger?.prompt ?? '') ? trigger?.name ?? '' : '');
   const [compact, setCompact] = useState(trigger?.compact === true);
   const [compactMessage, setCompactMessage] = useState(trigger?.compactMessage ?? '');
@@ -73,7 +76,7 @@ export function TriggerForm({ session, place, trigger, zone, onBack, onDone, onC
   const messageRef = useRef<HTMLTextAreaElement>(null);
   const chat = useSessionChat(session, place);
   const commands = useMemo(() => menuCommands(chat.view?.commands ?? [], false).filter(command => command.source !== 'pane'), [chat.view?.commands]);
-  const composer = useComposerMenu({ ...chat, draft: prompt, commands, input: messageRef, setText: setPrompt, sessions: true, hostId: place.machineId });
+  const composer = useComposerMenu({ ...chat, draft: prompt, commands, input: messageRef, setText: setPrompt, sessions: true, hostId: place.machineId, draftOwner: draft });
   // Grows with the text, then scrolls.
   useLayoutEffect(() => {
     const box = messageRef.current;
@@ -101,7 +104,10 @@ export function TriggerForm({ session, place, trigger, zone, onBack, onDone, onC
     });
     setBusy(false);
     setError(failure);
-    if (!failure) onDone();
+    if (!failure) {
+      if (draft) forgetNewTriggerDraft(place);
+      onDone();
+    }
     // Two triggers can't share a name: show the box that changes it.
     else if (/\bname/i.test(failure)) setOptions(true);
   };

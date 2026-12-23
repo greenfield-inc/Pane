@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { todoKey } from '../../../../shared/todoKey';
 import { canSendReply } from '../../../../shared/approvalReply';
-import { bridgedFrom, cardChip, cardTabs, dockApprovals, dockKey, firstToOpen, headerTabs, latestReplied, readyCount, replyLine, sessionApprovals, sessionColumnNext } from './approvalCard';
+import { bridgedFrom, cardChip, cardTabs, dockApprovals, dockKey, firstToOpen, headerTabs, latestReplied, readyCount, replyLine, sessionApprovals, sessionColumnNext, statusKey } from './approvalCard';
 
 const q20: NotifyItem = {
   id: 'q20',
@@ -82,12 +82,30 @@ describe('the approval card', () => {
   it('P7: the status line follows the reply sent last in the Session, until it is dismissed', () => {
     const reading = { ...q20, id: 'b', reply: { id: 'r1', text: 'x', at: 10, state: 'reading' as const } };
     const taken = { ...q20, id: 'c', state: 'answered' as const, reply: { id: 'r2', text: 'y', at: 20, state: 'answer' as const } };
-    expect(latestReplied([reading, taken], 's1', new Set())?.id).toBe('c');
-    expect(latestReplied([reading, taken], 's1', new Set(['r2']))?.id).toBe('b');
-    expect(latestReplied([reading, taken], 'other', new Set())).toBeUndefined();
+    expect(latestReplied([reading, taken], 's1')?.id).toBe('c');
+    expect(latestReplied([reading, taken], 'other')).toBeUndefined();
     // --update clears the reply it answered: the line still says it came back ready again.
     const ready = { ...q20, id: 'd', readyAgain: 30 };
-    expect(latestReplied([reading, taken, ready], 's1', new Set())?.id).toBe('d');
+    expect(latestReplied([reading, taken, ready], 's1')?.id).toBe('d');
+  });
+
+  it('#1944: dismissing the newest status line hides it without promoting an older reply, until a newer one comes', () => {
+    const reading = { ...q20, id: 'b', reply: { id: 'r1', text: 'x', at: 10, state: 'reading' as const } };
+    const taken = { ...q20, id: 'c', state: 'answered' as const, reply: { id: 'r2', text: 'y', at: 20, state: 'answer' as const } };
+    const dismissed = { c: statusKey(taken) };
+    expect(latestReplied([reading, taken], 's1', dismissed)).toBeUndefined();
+    // Dismissing an older line leaves the newest one showing.
+    expect(latestReplied([reading, taken], 's1', { b: statusKey(reading) })?.id).toBe('c');
+    // A newer reply on the dismissed approval shows again.
+    const replied = { ...taken, state: 'waiting' as const, reply: { id: 'r3', text: 'z', at: 30, state: 'reading' as const } };
+    expect(latestReplied([reading, replied], 's1', dismissed)?.id).toBe('c');
+    // So does a newer reply on another approval.
+    const newer = { ...reading, reply: { id: 'r4', text: 'w', at: 40, state: 'reading' as const } };
+    expect(latestReplied([newer, taken], 's1', dismissed)?.id).toBe('b');
+    // A ready-again line is keyed by its version: a later ready-again brings it back.
+    const ready = { ...q20, id: 'd', readyAgain: 50 };
+    expect(latestReplied([taken, ready], 's1', { d: statusKey(ready) })).toBeUndefined();
+    expect(latestReplied([taken, { ...ready, readyAgain: 60 }], 's1', { d: statusKey(ready) })?.id).toBe('d');
   });
 
   it('words typed with no pick go on their own, except on a prompt or an options-only question, even while a reply is read (F-1, D-653)', () => {

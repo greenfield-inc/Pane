@@ -22,6 +22,7 @@ import { installPageFocusGuard } from './services/pageFocusGuard';
 import { useIPCEvents } from './hooks/useIPCEvents';
 import { useNotifications } from './hooks/useNotifications';
 import { useResizable } from './hooks/useResizable';
+import { SidebarResizeHandle } from './components/SidebarResizeHandle';
 import { useHotkey } from './hooks/useHotkey';
 import { useTerminalShortcuts } from './hooks/useTerminalShortcuts';
 import { useShortcutHintsOverlay } from './hooks/useShortcutHintsOverlay';
@@ -1114,7 +1115,6 @@ function App() {
             onMachinePasswordRequest={(machine) => openSettings({ category: 'remote-access', setting: 'remote-machines', machine })}
             width={sidebarWidth}
             maximized={sidebarMaximized}
-            onResize={startResize}
             collapsed={sidebarDock.shownCollapsed}
             onToggleCollapse={handleToggleSidebar}
             titleBarControlsSlot={titleBarControlsSlot}
@@ -1129,6 +1129,7 @@ function App() {
             onUpdateAvailableClick={() => void openAvailableUpdate()}
           />
         </div>
+        {!sidebarDock.shownCollapsed && !sidebarMaximized && <SidebarResizeHandle onResize={startResize} />}
         {/* The checklist carries its own fix buttons, so it never dims. */}
         <RemoteWorkspace dimmed={connectionPresence !== 'connected' && !shownConnectionCheck && !engaging} covered={sidebarMaximized} dockOverhang={sidebarDock.contentOverhang}>
           {shownConnectionCheck

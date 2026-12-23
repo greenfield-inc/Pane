@@ -1,6 +1,7 @@
 import { app } from 'electron';
-import { execFileSync } from 'child_process';
+import { execFile } from 'child_process';
 import * as os from 'os';
+import { promisify } from 'util';
 import { usageManager } from './usage/usageManager';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { ShellDetector } from '../utils/shellDetector';
@@ -74,18 +75,17 @@ function readUsageResponse<Value>(result: UsageResponse, schema: BoundarySchema<
   return decodeBoundary(result.data, schema);
 }
 
-function resolveDoNotTrack(): boolean {
+const execFileAsync = promisify(execFile);
+
+async function resolveDoNotTrack(): Promise<boolean> {
   let value = process.env.DO_NOT_TRACK;
 
   if (value === undefined || value === '') {
     try {
       const shell = ShellDetector.getDefaultShell().path;
-      const output = execFileSync(shell, ['-l', '-c', 'echo $DO_NOT_TRACK'], {
-        encoding: 'utf8',
-        timeout: 5000,
-        cwd: os.homedir(),
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
+      const probe = execFileAsync(shell, ['-l', '-c', 'echo $DO_NOT_TRACK'], { timeout: 5000, cwd: os.homedir() });
+      probe.child.stdin?.end();
+      const output = (await probe).stdout.trim();
       if (output) value = output;
     } catch {
       // Shell probe failed — treat as unset
@@ -153,7 +153,7 @@ function request(path: string, init?: { method: 'POST' | 'DELETE'; body: object 
 }
 
 export class LeaderboardService {
-  private doNotTrack: boolean;
+  private doNotTrack: Promise<boolean> | null = null;
   /** Joining, leaving and submitting run one at a time, so a submission in flight cannot undo a leave. */
   private queue: Promise<unknown> = Promise.resolve();
   /** When this app last changed the board; its reads after that skip the copy the CDN holds. */
@@ -164,8 +164,12 @@ export class LeaderboardService {
   constructor(private configManager: ConfigManager, private readonly dependencies: {
     usage?: Pick<typeof usageManager, 'getLeaderboardSnapshot' | 'getStatus'>;
     runtime?: Pick<typeof remotePaneClientController, 'invoke'>;
-  } = {}) {
-    this.doNotTrack = resolveDoNotTrack();
+  } = {}) {}
+
+  /** Reads the login shell once, on first use, so it never delays opening the window. */
+  private isDoNotTrack(): Promise<boolean> {
+    this.doNotTrack ??= resolveDoNotTrack();
+    return this.doNotTrack;
   }
 
   private enqueue<Result>(operation: () => Promise<Result>): Promise<Result> {
@@ -200,14 +204,15 @@ export class LeaderboardService {
     }));
   }
 
-  getStatus(): LeaderboardStatus {
+  async getStatus(): Promise<LeaderboardStatus> {
+    const doNotTrack = await this.isDoNotTrack();
     const config = this.configManager.getConfig().leaderboard;
     return {
       optIn: config?.optIn ?? false,
       lastRank: config?.lastRank ?? null,
       lastDisplayName: config?.lastDisplayName ?? null,
       lastSubmittedAtMs: config?.lastSubmittedAtMs ?? null,
-      doNotTrack: this.doNotTrack,
+      doNotTrack,
     };
   }
 
@@ -232,8 +237,8 @@ export class LeaderboardService {
     return this.enqueue(async () => {
       await this.sendPendingLeave();
       const config = this.configManager.getConfig().leaderboard;
-      if (this.doNotTrack || !config?.optIn) return;
-      if (!leaderboardAutoSubmitDue(config.lastSubmittedAtMs, Date.now())) return;
+      if (!config?.optIn || !leaderboardAutoSubmitDue(config.lastSubmittedAtMs, Date.now())) return;
+      if (await this.isDoNotTrack()) return;
       try {
         await this.submitInternal();
         console.log('[Leaderboard] Submitted after a usage scan');
@@ -277,7 +282,7 @@ export class LeaderboardService {
   }
 
   private async submitInternal({ allowUnopted = false } = {}): Promise<LeaderboardSubmitResult> {
-    if (this.doNotTrack) {
+    if (await this.isDoNotTrack()) {
       throw new Error('DO_NOT_TRACK is set — leaderboard submissions are blocked');
     }
     if (!allowUnopted && !this.configManager.getConfig().leaderboard?.optIn) {

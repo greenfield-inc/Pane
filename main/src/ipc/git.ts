@@ -851,7 +851,7 @@ export function registerGitHandlers(
       });
 
       await withTimeout(
-        worktreeManager.squashAndMergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, commitMessage, ctx.commandRunner),
+        worktreeManager.squashAndMergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, session.baseBranch, commitMessage, ctx.commandRunner),
         180_000,
         'squashAndMergeWorktreeToMain timeout',
       );
@@ -941,7 +941,7 @@ export function registerGitHandlers(
         comparisonBranch: localBaseBranch
       });
 
-      await worktreeManager.mergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, ctx.commandRunner);
+      await worktreeManager.mergeWorktreeToMain(project.path, session.worktreePath, localBaseBranch, session.baseBranch, ctx.commandRunner);
 
       // Emit git operation completed event to all sessions in project
       const successMessage = `✓ Successfully merged worktree to ${localBaseBranch}`;

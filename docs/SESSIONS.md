@@ -1229,8 +1229,9 @@ window closed, and they move with the Session:
 - **The agent is stopped or the Session is paused:** Pane starts it, sends the
   message, and pauses a paused Session again afterwards.
 - **The Session is snoozed:** the run goes out and the Session stays snoozed.
-- **The Session is archived:** its triggers are paused, and stay paused if you
-  restore it.
+- **The Session is archived:** its triggers are paused. Undo on the desktop,
+  right after the archive, resumes them; a repeating run that was waiting for
+  its agent is skipped. A Session restored any other way keeps them paused.
 - **The computer was asleep or Pane was closed:** a one-time trigger goes out
   when it is back. For a repeating one, the latest run missed goes out if it is
   less than half an interval late; older ones are skipped.

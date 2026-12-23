@@ -625,11 +625,12 @@ export default function ChatTabPanel({ panelId, client, connected = true, machin
   useControllerTarget(findRootRef, {
     panelId,
     kind: 'chat',
+    // Also once this tab has left the screen: the words then wait in its draft, as anything typed there does.
     insertText: text => {
-      const current = runtime.thread.composer.getState().text.trimEnd();
+      const current = viewer.snapshot().draft.trimEnd();
       const next = current ? `${current} ${text}` : text;
       viewer.setDraft(next);
-      runtime.thread.composer.setText(next);
+      shownComposers.get(viewer)?.setText(next);
     },
     send: () => {
       if (sendDisabled || !runtime.thread.composer.getState().text.trim()) return;

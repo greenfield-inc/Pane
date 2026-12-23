@@ -4,6 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigManager } from './configManager';
 import { LeaderboardService } from './leaderboardService';
+import { ShellDetector } from '../utils/shellDetector';
 import type { LeaderboardSnapshot } from '../../../shared/types/leaderboard';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 
@@ -160,7 +161,7 @@ describe('LeaderboardService', () => {
     it('stays out when the first submission fails', async () => {
       fetchMock.mockResolvedValue(new Response('no', { status: 500 }));
       await expect(service.join()).rejects.toThrow('500');
-      expect(service.getStatus()).toMatchObject({ optIn: false, lastRank: null });
+      expect(await service.getStatus()).toMatchObject({ optIn: false, lastRank: null });
     });
 
     it('explains a refused secret', async () => {
@@ -179,7 +180,7 @@ describe('LeaderboardService', () => {
       expect(sent(1)).toMatchObject({
         method: 'DELETE', body: { installId: INSTALL_ID, machineId: 'a'.repeat(64), submitSecret },
       });
-      expect(service.getStatus()).toMatchObject({ optIn: false, lastRank: null, lastDisplayName: null, lastSubmittedAtMs: null });
+      expect(await service.getStatus()).toMatchObject({ optIn: false, lastRank: null, lastDisplayName: null, lastSubmittedAtMs: null });
       expect(leaderboard()?.pendingLeave).toBeUndefined();
     });
 
@@ -284,6 +285,31 @@ describe('LeaderboardService', () => {
     await service.submitAfterScan();
     expect(mocks.invoke).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === 'win32')('starts no shell when built, and joins only after the login shell answered DO_NOT_TRACK', async () => {
+    const shell = path.join(paneDir, 'sh');
+    const started = path.join(paneDir, 'started');
+    const release = path.join(paneDir, 'release');
+    await fs.writeFile(shell, `#!/bin/sh\ntouch '${started}'\nwhile ! test -e '${release}'; do sleep 0.01; done\necho 1\n`, { mode: 0o755 });
+    vi.stubEnv('DO_NOT_TRACK', '');
+    vi.stubEnv('SHELL', shell);
+    ShellDetector.getDefaultShell(undefined, true);
+    try {
+      service = new LeaderboardService(configManager, { usage: mocks, runtime: mocks });
+      await expect(fs.access(started)).rejects.toThrow();
+
+      const joining = service.join().catch((error: Error) => error.message);
+      await vi.waitFor(() => fs.access(started));
+      expect(mocks.invoke).not.toHaveBeenCalled();
+      await fs.writeFile(release, '');
+      expect(await joining).toContain('DO_NOT_TRACK');
+      expect(await service.getStatus()).toMatchObject({ doNotTrack: true });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      ShellDetector.getDefaultShell(undefined, true);
+    }
   });
 
   it('reads the board for the asked window, past the CDN copy once this app changed it', async () => {
