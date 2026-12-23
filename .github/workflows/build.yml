@@ -537,6 +537,11 @@ jobs:
     runs-on: windows-2022
     permissions:
       contents: read
+    # windows-2022 runners with a ReFS D: drive resolve a hard-linked package
+    # file to its pnpm store entry, and tsc then fails with TS6231. Copies have
+    # one name (see .github/actions/setup-pnpm/action.yml).
+    env:
+      npm_config_package_import_method: copy
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
@@ -554,6 +559,12 @@ jobs:
     # afterPack builds the pane-direct helper (direct/) for each packaged arch.
     - name: Set up Rust
       run: rustup toolchain install stable --profile minimal && rustup default stable
+
+    - name: Show the install method and the drive's file system
+      shell: bash
+      run: |
+        echo "package-import-method: $(pnpm config get package-import-method)"
+        fsutil fsinfo volumeinfo "${GITHUB_WORKSPACE:0:2}" | grep -i "File System Name" || true
 
     - run: pnpm install
 
@@ -632,7 +643,9 @@ jobs:
         TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       run: |
         if [ -z "$TAP_TOKEN" ]; then
-          echo "::notice::Skipping the Homebrew tap update: HOMEBREW_TAP_TOKEN is not set."
+          # Not a failure: the release's other channels publish independently.
+          echo "::warning title=Homebrew cask not published::HOMEBREW_TAP_TOKEN is not set, so greenfield-inc/homebrew-tap did not get $RELEASE_TAG. See Package-manager distribution in RUNBOOK.md."
+          echo "**Homebrew cask not published:** \`HOMEBREW_TAP_TOKEN\` is not set, so \`greenfield-inc/homebrew-tap\` did not get $RELEASE_TAG. See Package-manager distribution in RUNBOOK.md." >> "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
         git clone "https://x-access-token:$TAP_TOKEN@github.com/greenfield-inc/homebrew-tap.git" tap

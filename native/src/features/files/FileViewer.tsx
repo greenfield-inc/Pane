@@ -1,21 +1,22 @@
 import { LegendList } from '@legendapp/list/react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useState, type ReactNode } from 'react';
-import { ActionSheetIOS, ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { filePreviewKind } from '@shared/utils/filePreview';
 
 import { useDaemon } from '@/daemon';
 import { monoFontFamily, useTheme } from '@/theme';
-import { Button, ErrorState, Icon, Text } from '@/ui';
+import { ActionMenu, Button, ErrorState, Icon, Skeleton, SkeletonSwap, Text } from '@/ui';
 
+import { useLinkRenderer } from '../links/LinkMenu';
+import { shareText } from '../share/share';
 import { StateScreen } from '../tabs/StateScreen';
 import { TabFooter } from '../tabs/TabFooter';
 import { fileViewer, formatSize, highlightLines, languageOf, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, parentOf, posixPath, type Token } from './files';
 import { useFileBinary, useFileText, useFolder } from './useFiles';
+import { ZoomableImage } from './ZoomableImage';
 
 export interface FileViewerProps {
   /** The Pane whose worktree holds the file. */
@@ -49,15 +50,20 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   const language = languageOf(path);
 
   const copyPath = () => void Clipboard.setStringAsync(path);
-  const openMenu = () => {
-    if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions({ title: path, options: ['Copy path', 'Cancel'], cancelButtonIndex: 1 }, index => { if (index === 0) copyPath(); });
-    } else {
-      Alert.alert(name, path, [{ text: 'Cancel', style: 'cancel' }, { text: 'Copy path', onPress: copyPath }]);
-    }
+  // A file the phone read as text can leave it as text: to Notes, Mail, a chat.
+  const contents = text.data?.kind === 'text' ? text.data.content : undefined;
+  const menu = {
+    title: name,
+    message: path,
+    actions: [
+      { label: 'Copy path', icon: { ios: 'doc.on.doc', android: 'content_copy' } as const, onPress: copyPath },
+      ...(contents ? [{ label: 'Share file', icon: { ios: 'square.and.arrow.up', android: 'share' } as const, onPress: () => shareText({ title: name, text: contents }) }] : []),
+    ],
   };
 
-  const markdown = viewer === 'markdown' && text.data?.kind === 'text';
+  const loading = lookingUp || (viewer === 'image' ? image.isPending : (viewer === 'code' || viewer === 'markdown') && text.isPending);
+  // Preview and Source show while a Markdown file loads too, so the header stays put when it lands.
+  const markdown = viewer === 'markdown' && (text.isPending || text.data?.kind === 'text');
   const views = markdown ? (
     <View style={[styles.segments, { borderRadius: theme.radius.md, backgroundColor: colors.surfaceRaised }]} accessibilityRole="tablist">
       {(['Preview', 'Source'] as const).map(label => {
@@ -87,9 +93,11 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
       <Text variant="headline" numberOfLines={1} style={styles.title} accessibilityRole="header">{name}</Text>
       <View style={styles.trailing}>
         {views ?? (
-          <Pressable testID="file-menu" accessibilityRole="button" accessibilityLabel="More" hitSlop={6} onPress={openMenu} style={styles.more}>
-            <Icon ios="ellipsis" android="more_horiz" size={18} color={colors.textSecondary} />
-          </Pressable>
+          <ActionMenu menu={menu} testID="file-menu" label="More" hitSlop={6} style={styles.more}>
+            <View style={styles.more}>
+              <Icon ios="ellipsis" android="more_horiz" size={18} color={colors.textSecondary} />
+            </View>
+          </ActionMenu>
         )}
       </View>
     </View>
@@ -99,10 +107,10 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
     </View>
   ) : null;
 
-  let body: ReactNode;
+  let body: ReactNode = null;
   let footer: string | null = null;
-  if (lookingUp || (viewer === 'image' ? image.isPending : (viewer === 'code' || viewer === 'markdown') && text.isPending)) {
-    body = <View style={styles.center}><ActivityIndicator color={colors.textMuted} /></View>;
+  if (loading) {
+    // Drawn by the skeleton below.
   } else if (viewer === 'unsized' && folder.isError) {
     body = <ErrorState title={`Couldn’t open ${name}`} error={folder.error} onRetry={() => void folder.refetch()} testID="file-size-error" />;
   } else if (viewer === 'unsized') {
@@ -135,7 +143,7 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   } else if (viewer === 'image') {
     body = image.data
       ? (
-        <ZoomableImage uri={`data:${imageType(path)};base64,${image.data}`} label={name} />
+        <ZoomableImage testID="file-image" uri={`data:${imageType(path)};base64,${image.data}`} label={name} />
       )
       : <ErrorState title={`Couldn’t open ${name}`} error={image.error} onRetry={() => void image.refetch()} />;
     footer = size !== undefined ? `Image · ${formatSize(size)}` : 'Image';
@@ -150,59 +158,45 @@ export function FileViewer({ sessionId, path: givenPath, size: knownSize, back }
   return (
     <View testID="file-viewer" style={[styles.fill, { backgroundColor: colors.background }]}>
       {header}
-      <View style={styles.fill}>{body}</View>
+      <View style={styles.fill}>
+        <SkeletonSwap loading={loading} skeleton={<FileSkeleton viewer={viewer} />} style={styles.fill}>{body}</SkeletonSwap>
+      </View>
       {footer ? <TabFooter left={footer} right="Read-only" /> : null}
     </View>
   );
 }
 
-const MAX_ZOOM = 6;
-
-/** An image to pinch: two fingers zoom and move it, and a double tap fits it again. */
-function ZoomableImage({ uri, label }: { uri: string; label: string }) {
-  const { colors } = useTheme();
-  const scale = useSharedValue(1);
-  const startScale = useSharedValue(1);
-  const x = useSharedValue(0);
-  const y = useSharedValue(0);
-  const startX = useSharedValue(0);
-  const startY = useSharedValue(0);
-  const pinch = Gesture.Pinch()
-    .onStart(() => { startScale.value = scale.value; })
-    .onUpdate(event => { scale.value = Math.min(MAX_ZOOM, Math.max(1, startScale.value * event.scale)); })
-    .onEnd(() => {
-      if (scale.value > 1) return;
-      x.value = withTiming(0);
-      y.value = withTiming(0);
-    });
-  // Two fingers, so a one-finger swipe still moves between tabs.
-  const pan = Gesture.Pan()
-    .minPointers(2)
-    .onStart(() => {
-      startX.value = x.value;
-      startY.value = y.value;
-    })
-    .onUpdate(event => {
-      if (scale.value <= 1) return;
-      x.value = startX.value + event.translationX;
-      y.value = startY.value + event.translationY;
-    });
-  const fit = Gesture.Tap()
-    .numberOfTaps(2)
-    .onEnd(() => {
-      scale.value = withTiming(1);
-      x.value = withTiming(0);
-      y.value = withTiming(0);
-    });
-  const zoomed = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }] }));
-  return (
-    <GestureDetector gesture={Gesture.Race(fit, Gesture.Simultaneous(pinch, pan))}>
-      <View testID="file-image" collapsable={false} style={[styles.imageContent, { backgroundColor: colors.surfaceRaised }]}>
-        <Animated.View style={[styles.imageFrame, zoomed]}>
-          <Image source={{ uri }} resizeMode="contain" style={styles.image} accessibilityLabel={label} />
-        </Animated.View>
+/** A file's footprint while it loads: the image's frame, Markdown's paragraphs, or numbered code lines. */
+function FileSkeleton({ viewer }: { viewer: ReturnType<typeof fileViewer> }) {
+  if (viewer === 'image') {
+    // The image's frame fills the tab; `flex` sizes the bone over its height.
+    return (
+      <View testID="file-skeleton" accessible accessibilityLabel="Loading the image" style={styles.fill}>
+        <Skeleton height={0} radius={0} style={styles.fill} />
       </View>
-    </GestureDetector>
+    );
+  }
+  if (viewer === 'markdown') {
+    return (
+      <View testID="file-skeleton" accessible accessibilityLabel="Loading the file" style={[styles.markdown, styles.markdownBones]}>
+        <Skeleton width="55%" height={22} />
+        {[[1, 0.9, 0.6], [0.95, 1, 0.8, 0.4]].map(lines => (
+          <View key={lines.join()}>
+            {lines.map((width, index) => <View key={index} style={styles.markdownLine}><Skeleton width={`${width * 100}%`} height={14} /></View>)}
+          </View>
+        ))}
+      </View>
+    );
+  }
+  return (
+    <View testID="file-skeleton" accessible accessibilityLabel="Loading the file" style={styles.code}>
+      {[0.45, 0.7, 0.6, 0.85, 0.3, 0.75, 0.55, 0.8, 0.4, 0.65, 0.5, 0.7].map((width, index) => (
+        <View key={index} style={[styles.line, styles.codeBone]}>
+          <View style={styles.codeNumber}><Skeleton width={12} height={10} /></View>
+          <Skeleton width={`${width * 80}%`} height={12} />
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -220,7 +214,7 @@ function CodeView({ content, language }: { content: string; language: Parameters
       contentContainerStyle={styles.code}
       renderItem={({ item, index }) => (
         <View style={styles.line}>
-          <Text style={[styles.mono, styles.number, { width: gutter * 8.5 + 4, color: theme.colors.textMuted }]}>{index + 1}</Text>
+          <Text style={[styles.mono, styles.number, { width: (gutter * 8.5 + 4) * theme.uiScale, color: theme.colors.textMuted }]}>{index + 1}</Text>
           <Text selectable style={[styles.mono, styles.shrink, { color: theme.colors.text }]}>
             {item.map((token: Token, at: number) => (
               <Text key={at} style={token.scope && theme.syntax[token.scope] ? { color: theme.syntax[token.scope] } : undefined}>{token.text}</Text>
@@ -232,15 +226,18 @@ function CodeView({ content, language }: { content: string; language: Parameters
   );
 }
 
-function MarkdownView({ content }: { content: string }) {
+/** A Markdown file, rendered. `linked`: one an agent linked, which loads nothing from the network and opens only web links. */
+export function MarkdownView({ content, linked = false }: { content: string; linked?: boolean }) {
   const theme = useTheme();
   const { colors } = theme;
-  const rendered = useMarkdown(content, { colorScheme: theme.scheme, styles: {
-    text: { color: colors.text, fontSize: 16, lineHeight: 26 },
+  // Not selectable in part: on iOS each selectable block watches every tap, too many for a long file (D-2).
+  const renderer = useLinkRenderer(undefined, { linked, selectable: false });
+  const rendered = useMarkdown(content, { colorScheme: theme.scheme, renderer, styles: {
+    text: { color: colors.text, fontSize: 16 * theme.uiScale, lineHeight: 26 * theme.uiScale },
     link: { color: colors.accentText },
     codespan: { color: colors.text, backgroundColor: colors.surfaceRaised, fontFamily: monoFontFamily, fontStyle: 'normal' },
     code: { backgroundColor: colors.surfaceRaised, borderRadius: 8, padding: 10 },
-    codeText: { color: colors.text, fontSize: 13, fontFamily: monoFontFamily },
+    codeText: { color: colors.text, fontSize: 13 * theme.uiScale, fontFamily: monoFontFamily },
     paragraph: { marginTop: 0, marginBottom: 12 },
     h1: { color: colors.text },
     h2: { color: colors.text },
@@ -262,7 +259,6 @@ function imageType(path: string): string {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   shrink: { flexShrink: 1 },
   header: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderBottomWidth: 1 },
   back: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -276,7 +272,9 @@ const styles = StyleSheet.create({
   mono: { fontFamily: monoFontFamily, fontSize: 13, lineHeight: 20 },
   number: { textAlign: 'right' },
   markdown: { padding: 16 },
-  imageContent: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  imageFrame: { width: '100%', alignItems: 'center' },
-  image: { width: '100%', aspectRatio: 1 },
+  // Bones keep the lines' heights: code 20 pt, Markdown text 26 with 12 between paragraphs.
+  codeBone: { height: 20, alignItems: 'center' },
+  codeNumber: { width: 21, alignItems: 'flex-end' },
+  markdownBones: { gap: 12 },
+  markdownLine: { height: 26, justifyContent: 'center' },
 });

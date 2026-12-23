@@ -1,3 +1,4 @@
+import type { ReadOnlyMark } from './accessLevel';
 import type { ComputerRoutesReport } from './remoteComputers';
 
 /** Phone access through a relay (QR pairing), as Remote Access shows it. */
@@ -15,8 +16,15 @@ export interface RelayStatus {
   region: string | null;
   /** Same-network addresses phones try first. */
   localAddresses: string[];
-  certificate: { notBefore: string; notAfter: string; renewAt: string } | null;
+  /** `issuer`: the issuing CA's organization, such as Let's Encrypt or Google Trust Services. */
+  certificate: { notBefore: string; notAfter: string; renewAt: string; issuer: string } | null;
   lastError: string | null;
+  /**
+   * Set while this computer has no certificate because every CA is turning away new computers
+   * (Let's Encrypt's weekly limit, then Google Trust Services): `until` is when Pane asks again. New phones and computers
+   * can't pair through the relay until then; Tailscale is unaffected.
+   */
+  certificateLimit: { until: string } | null;
 }
 
 /** How long a one-time link lasts, chosen when it is made. A QR code shown on screen lasts 10 minutes. */
@@ -60,11 +68,11 @@ export interface RelayComputerGrant {
   token: string;
 }
 
-/** A computer redeeming a link: who it is, its routes, and a token it made for the link's maker to call it. */
+/** A computer redeeming a link: who it is, its routes, and a token it made for the link's maker to call it. A read-only link takes only who it is. */
 export interface RelayComputerOffer {
   computer: RelayComputer;
   routes?: ComputerRoutesReport;
-  token: string;
+  token?: string;
 }
 
 /** `POST /pair/exchange` body. `phoneId` is the app's stable install id, so "Remove from all your computers" finds the phone everywhere. */
@@ -100,19 +108,25 @@ export interface LinkPreview {
   /** This computer doesn't reach the maker yet, so the person confirms before it can run agents here. */
   needsConfirm: boolean;
   expiresAt: string;
+  /** "read" when the link shares its computers read-only: this computer watches them, and they can't reach it. */
+  access?: ReadOnlyMark;
 }
 
 /** `relay:redeem-link` result: the computers this one is now linked with. */
 export interface LinkRedeemResult {
   linked: string[];
+  /** "read" when the link was read-only. */
+  access?: ReadOnlyMark;
 }
 
 /** `relay:paired`: a phone or computer used this computer's link or QR code. */
 export interface RelayPairedEvent {
   kind: 'phone' | 'computer';
   label: string;
-  /** Computers only: its id in `client.computers`, for "Not you? Unlink". */
+  /** Computers linked both ways only: its id in `client.computers`, for "Not you? Unlink". */
   computerId?: string;
+  /** "read" when it paired Read only. */
+  access?: ReadOnlyMark;
 }
 
 /** `relay:link-opened`: a `pane://pair#…` link reached desktop Pane. */
@@ -144,6 +158,8 @@ export interface RelayDevice {
   linkedBy?: string;
   /** Computers only: its relay id. */
   computerId?: string;
+  /** "read" for a device paired Read only; remove it with `removePhoneEverywhere`, phone or computer. */
+  access?: ReadOnlyMark;
   connected: boolean;
   createdAt: string;
 }
@@ -154,8 +170,13 @@ export const RELAY_DEVICE_COMMANDS = {
   list: 'relay:devices',
   /** `{clientId}` → `{removed: string[], notReached: string[]}` (computer names). */
   removePhoneEverywhere: 'relay:remove-phone-everywhere',
-  /** `{computerId}` → `{removed: string[], notReached: string[]}` */
+  /**
+   * `{computerId, also?}` → `{removed: string[], notReached: string[]}`. `also`: relay ids of computers that
+   * came in through it (`through` on their records here), unlinked with it.
+   */
   unlinkComputerEverywhere: 'relay:unlink-computer-everywhere',
+  /** → `{notUpdated: Array<{id, name}>}`: linked computers on a Pane that doesn't ask for its own tokens yet. */
+  linkStatus: 'relay:link-status',
   /** "Not you? Unlink" on the computer that made the link. `{computerId}` → `{removed, notReached}` (computer names). */
   undoJoin: 'relay:undo-join',
 } as const;

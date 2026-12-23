@@ -1,4 +1,4 @@
-import { SESSION_MOVE_CHANNELS, type SessionMoveFix, type SessionMovePreflight, type SessionMoveProgress } from '../../../shared/types/sessionMove';
+import { SESSION_MOVE_CHANNELS, type SessionMoveFix, type SessionMovePreflight, type LinkedMoveComputer, type SessionMoveProgress } from '../../../shared/types/sessionMove';
 import type { MachineCommand, MachineResult } from '../../../shared/types/machineConnections';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import { ipcErrorMessage } from './ipcErrorMessage';
@@ -10,13 +10,16 @@ import { ipcErrorMessage } from './ipcErrorMessage';
  */
 export type SessionMoveWhere = { kind: 'here' } | { kind: 'machine'; machineId: string };
 
+/** Where a Session goes: a Tailscale machine by name, or a linked computer by its id on the Session's host. */
+export interface SessionMoveTo { name: string; computerId?: string }
+
 type SessionMoveChannel = typeof SESSION_MOVE_CHANNELS[keyof typeof SESSION_MOVE_CHANNELS];
 
 /** The one object argument each move channel takes (see SESSION_MOVE_CHANNELS). */
 type SessionMoveRequest =
   | Record<string, never>
   | { sessionId: string; recheck?: true }
-  | { sessionId: string; target: string; fix?: SessionMoveFix };
+  | { sessionId: string; target: string; computerId?: string; fix?: SessionMoveFix };
 
 /** The `machines:run` command that carries a move call to the Session's machine. */
 type MoveSessionCommand = { type: 'move-session'; channel: SessionMoveChannel; request: SessionMoveRequest };
@@ -70,14 +73,26 @@ const progressSchema: BoundarySchema<SessionMoveProgress> = boundary.object({
     approvals: boundary.number,
     leftBehind: boundary.array(boundary.string),
     missingEnv: boundary.array(boundary.string),
+    previewsNotCarried: boundary.optional(boundary.array(boundary.string)),
+    approvalsStayed: boundary.optional(boundary.array(boundary.string)),
     stayedHere: boundary.optional(boundary.array(boundary.string)),
   })),
   error: boundary.optional(boundary.object({ message: boundary.string, next: boundary.string })),
   frozen: boundary.boolean,
+  waitReason: boundary.optional(boundary.enumeration('unreachable', 'undecided', 'startFailed')),
   updatedAt: boundary.string,
 });
 
-const peersSchema = boundary.object({ peers: boundary.array(boundary.nonEmptyString) });
+const peersSchema = boundary.object({
+  peers: boundary.array(boundary.nonEmptyString),
+  // A host on an older Pane lists none.
+  computers: boundary.optional(boundary.array(boundary.object({
+    id: boundary.nonEmptyString,
+    name: boundary.nonEmptyString,
+    tailnetMachine: boundary.optional(boundary.nonEmptyString),
+    readOnly: boundary.optional(boundary.literal(true)),
+  }))),
+});
 
 /** A machine command's answer; a host that refused says `{ success: false }`. */
 const refusedSchema = boundary.object({ success: boundary.literal(false), error: boundary.optional(boundary.string) });
@@ -100,18 +115,22 @@ async function call<Value>(where: SessionMoveWhere, channel: SessionMoveChannel,
   return decodeBoundary(answer, schema);
 }
 
-/** Runs every check on `target`; stops nothing. */
-export function checkSessionMove(where: SessionMoveWhere, sessionId: string, target: string): Promise<SessionMovePreflight> {
-  return call(where, SESSION_MOVE_CHANNELS.check, { sessionId, target }, preflightSchema);
+function moveRequest(sessionId: string, to: SessionMoveTo): { sessionId: string; target: string; computerId?: string } {
+  return to.computerId ? { sessionId, target: to.name, computerId: to.computerId } : { sessionId, target: to.name };
 }
 
-/** Runs one fix on `target`, then every check again. */
-export function fixSessionMove(where: SessionMoveWhere, sessionId: string, target: string, fix: SessionMoveFix): Promise<SessionMovePreflight> {
-  return call(where, SESSION_MOVE_CHANNELS.fix, { sessionId, target, fix }, preflightSchema);
+/** Runs every check on `to`; stops nothing. */
+export function checkSessionMove(where: SessionMoveWhere, sessionId: string, to: SessionMoveTo): Promise<SessionMovePreflight> {
+  return call(where, SESSION_MOVE_CHANNELS.check, moveRequest(sessionId, to), preflightSchema);
 }
 
-export function startSessionMove(where: SessionMoveWhere, sessionId: string, target: string): Promise<SessionMoveProgress> {
-  return call(where, SESSION_MOVE_CHANNELS.start, { sessionId, target }, progressSchema);
+/** Runs one fix on `to`, then every check again. */
+export function fixSessionMove(where: SessionMoveWhere, sessionId: string, to: SessionMoveTo, fix: SessionMoveFix): Promise<SessionMovePreflight> {
+  return call(where, SESSION_MOVE_CHANNELS.fix, { ...moveRequest(sessionId, to), fix }, preflightSchema);
+}
+
+export function startSessionMove(where: SessionMoveWhere, sessionId: string, to: SessionMoveTo): Promise<SessionMoveProgress> {
+  return call(where, SESSION_MOVE_CHANNELS.start, moveRequest(sessionId, to), progressSchema);
 }
 
 /** The move's progress, or null when the Session has no move. `recheck` asks a silent target again. */
@@ -127,11 +146,14 @@ export function cancelSessionMove(where: SessionMoveWhere, sessionId: string): P
   return call(where, SESSION_MOVE_CHANNELS.cancel, { sessionId }, progressSchema);
 }
 
-/** Loopback test machines the host offers as targets; none when the host has no such list. */
-export async function sessionMovePeers(where: SessionMoveWhere): Promise<string[]> {
-  try {
-    return (await call(where, SESSION_MOVE_CHANNELS.peers, {}, peersSchema)).peers;
-  } catch {
-    return [];
-  }
+export interface SessionMovePeers {
+  /** Loopback test machines. */
+  peers: string[];
+  computers: LinkedMoveComputer[];
+}
+
+/** What the Session's host can reach besides Tailscale machines; throws when the host has no such list (an older Pane). */
+export async function sessionMovePeers(where: SessionMoveWhere): Promise<SessionMovePeers> {
+  const { peers, computers = [] } = await call(where, SESSION_MOVE_CHANNELS.peers, {}, peersSchema);
+  return { peers, computers };
 }

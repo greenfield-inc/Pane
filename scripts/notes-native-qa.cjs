@@ -19,12 +19,12 @@ const repo = path.join(root, 'project');
 for (const directory of [home, data, repo]) fs.mkdirSync(directory, { recursive: true });
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/TOKEN|SECRET|API_KEY|PASSWORD|ELECTRON_RUN_AS_NODE/i.test(key)));
 Object.assign(env, {
-  AGENT_FARM_ARTIFACT_BUNDLE: bundle, NODE_ENV: 'production', PANE_DIR: data,
+  AGENT_FARM_ARTIFACT_BUNDLE: bundle, NODE_ENV: 'production', PANE_DIR: data, PANE_TEST_NO_ACTIVATE: '1',
   HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, '.codex'),
   CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CURSOR_CONFIG_DIR: path.join(home, '.cursor'),
   APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
   XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'),
-  GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_CONFIG_NOSYSTEM: '1', PANE_DISABLE_LAUNCH_INTRO: '1',
 });
 const authored = { 'AGENTS.md': '# Authored instructions\nKeep this file unchanged.\n', 'CLAUDE.md': '# Authored Claude instructions\nNative QA fixture.\n' };
 function git(args, cwd = repo) { return execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim(); }

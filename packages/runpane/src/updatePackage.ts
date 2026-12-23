@@ -53,9 +53,9 @@ export function stageCliPackage(runtime: string, npm: string, requested: string,
   const result = decodeBoundary(JSON.parse(runNpm(runtime, npm, ['pack', `runpane@${requested.replace(/^v/, '')}`, '--ignore-scripts', '--json', '--pack-destination', directory], directory)), boundary.array(boundary.object({ filename: boundary.nonEmptyString, version: boundary.nonEmptyString, integrity: boundary.nonEmptyString })));
   if (result.length !== 1 || path.basename(result[0].filename) !== result[0].filename) throw new Error('npm returned an invalid package archive.');
   const archive = path.join(directory, result[0].filename);
-  const entries = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8', timeout: 30_000 }).split(/\r?\n/).filter(Boolean);
+  const entries = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8', timeout: 30_000, windowsHide: true }).split(/\r?\n/).filter(Boolean);
   if (entries.some(entry => !entry.startsWith('package/') || entry.split('/').includes('..') || entry.includes('\\'))) throw new Error('The CLI archive contains unsafe paths.');
-  execFileSync('tar', ['-xzf', archive, '-C', directory], { timeout: 30_000 });
+  execFileSync('tar', ['-xzf', archive, '-C', directory], { timeout: 30_000, windowsHide: true });
   const packageRoot = path.join(directory, 'package');
   const metadata = decodeBoundary(JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')), boundary.object({ name: boundary.string, version: boundary.string }));
   if (metadata.name !== 'runpane' || metadata.version !== result[0].version) throw new Error('The staged CLI identity does not match npm metadata.');

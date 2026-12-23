@@ -1,8 +1,10 @@
-import type { NotifyConnected, NotifyItem, NotifySession } from '../../../../shared/types/notify';
+import type { NotifyConnected, NotifyItem, NotifySession, NotifySource } from '../../../../shared/types/notify';
 import type { OrchestrationSessionRecord } from '../../../../shared/types/orchestrationSession';
 import { decisionLine, originLine, receiptLine } from '../../../../shared/approvalReceipts';
 import { countsAsWaiting } from '../../stores/notifyStore';
 import { approvalHolder, type ApprovalHolder } from '../../../../shared/approvalStatus';
+import { todoPlace } from './approvalCard';
+import { approvalListedAt, newestFirst } from '../../../../shared/approvalOrder';
 
 export type ApprovalsTab = 'waiting' | 'answered';
 
@@ -54,7 +56,7 @@ export interface ApprovalGroup {
   /** The machine the group's items come from, when the screen shows more than one. */
   machineId?: string;
   machine?: string;
-  /** Autopilot's own items (D-60): shown violet, "written by Autopilot". */
+  /** Items Autopilot asked before it was removed (D-60, D-770): shown violet, "written by Autopilot". */
   autopilot?: boolean;
   /** A group of the By project sort. */
   project?: boolean;
@@ -76,7 +78,7 @@ export interface ApprovalQueue {
   list: NotifyItem[];
   /** The list's groups; none under Most recent, which has no headers. */
   groups: ApprovalGroup[];
-  /** Waiting only: items 3 days unanswered, oldest first, for the collapsed Stale group at the bottom. */
+  /** Waiting only: items 3 days unanswered, newest first, for the collapsed Stale group at the bottom. */
   stale: NotifyItem[];
   /** Waiting only: one row per machine that can't be reached, in place of its items. */
   offline: OfflineRow[];
@@ -96,7 +98,6 @@ const isStale = (item: NotifyItem) => item.state === 'waiting' && !item.unreacha
 /** Answered also keeps today's updates: with no strip inside Pane, they'd otherwise show nowhere there. */
 const isAnswered = (item: NotifyItem) => item.state === 'answered' || item.state === 'expired' || item.state === 'info';
 const resolved = (item: NotifyItem) => item.resolvedAt ?? item.createdAt;
-const oldestFirst = (a: NotifyItem, b: NotifyItem) => a.createdAt - b.createdAt;
 
 /** The open items that can't be reached, as one row per machine. */
 export function offlineRows(items: readonly NotifyItem[]): OfflineRow[] {
@@ -122,20 +123,22 @@ interface WaitingSplit {
   offline: OfflineRow[];
 }
 
-export function splitWaiting(items: readonly NotifyItem[]): WaitingSplit {
+function splitWaiting(items: readonly NotifyItem[]): WaitingSplit {
   return {
-    live: items.filter((item) => isWaiting(item) && !isOffline(item) && !isStale(item)).sort(oldestFirst),
-    stale: items.filter(isStale).sort(oldestFirst),
+    live: items.filter((item) => isWaiting(item) && !isOffline(item) && !isStale(item)).sort(newestFirst),
+    stale: items.filter(isStale).sort(newestFirst),
     offline: offlineRows(items),
   };
 }
 
-/** A new group for `item`'s Session on its machine, Autopilot's, or the one for items in no Session. */
+/** A new group for `item`'s Session (or to-do) on its machine, Autopilot's, or the one for items in no Session. */
 function sessionGroup(item: NotifyItem): ApprovalGroup {
   const { autopilot, session } = item.source;
   const { machineId, machine } = item;
   if (autopilot) return { key: `${machineId ?? 'local'}:autopilot`, label: AUTOPILOT, autopilot: true, machineId, machine, items: [] };
   if (!session) return { key: 'none', label: NOT_IN_A_SESSION, items: [] };
+  const place = todoPlace(item);
+  if (place && item.todo) return { key: `${machineId ?? 'local'}:${session.id}:todo:${item.todo.number}`, label: place, session, machineId, machine, items: [] };
   return { key: `${machineId ?? 'local'}:${session.id}`, label: session.name, session, machineId, machine, items: [] };
 }
 
@@ -182,8 +185,8 @@ function inSidebarOrder(groups: ApprovalGroup[], sidebarOrder: readonly string[]
 }
 
 /**
- * The Approvals queue for one tab: newest first, by when it was asked on Waiting and when it was
- * answered on Answered. Most recent lists them flat; By Session and By project group them, with each
+ * The Approvals queue for one tab: newest first, by when it was asked (or last updated or reopened,
+ * `approvalListedAt`) on Waiting and when it was answered on Answered. Most recent lists them flat; By Session and By project group them, with each
  * group placed by its newest item; Sidebar order groups by Session in `sidebarOrder` (the keys of
  * the Sessions the sidebar shows, top first; see `inSidebarOrder`). Stale and offline machines stay
  * apart from the sort.
@@ -191,7 +194,7 @@ function inSidebarOrder(groups: ApprovalGroup[], sidebarOrder: readonly string[]
 export function groupApprovals(items: NotifyItem[], tab: ApprovalsTab, sort: ApprovalsSort, sidebarOrder: readonly string[] = []): ApprovalQueue {
   const answeredItems = items.filter(isAnswered);
   const { live, stale, offline } = splitWaiting(items);
-  const listedAt = tab === 'waiting' ? (item: NotifyItem) => item.createdAt : resolved;
+  const listedAt = tab === 'waiting' ? approvalListedAt : resolved;
   // By id on a tie, so items of the same millisecond don't swap as snapshots arrive.
   const newestFirst = [...(tab === 'waiting' ? live : answeredItems)].sort((a, b) => listedAt(b) - listedAt(a) || a.id.localeCompare(b.id));
   const groups = sort === 'recent' ? (tab === 'waiting' ? byHolder(newestFirst) : [])
@@ -226,8 +229,8 @@ function byHolder(items: NotifyItem[]): ApprovalGroup[] {
 
 /**
  * The ids of the items a queue lists, top to bottom: the order the pager steps through, grouped as
- * the list shows them under every sort. `withStale` adds the Stale group's items after them, in
- * their own oldest-first order, for a pager that also steps into it.
+ * the list shows them under every sort. `withStale` adds the Stale group's items after them, newest
+ * first, for a pager that also steps into it.
  */
 export function approvalIdsInListOrder(queue: Pick<ApprovalQueue, 'list' | 'stale'>, { withStale = false }: { withStale?: boolean } = {}): string[] {
   const ids = queue.list.map((item) => item.id);
@@ -256,12 +259,11 @@ export type Beside =
   | { kind: 'session'; sessionId: string; paneId: string; name: string }
   | { kind: 'pane'; paneId: string; panelId?: string; name: string }
   | { kind: 'machine'; machineId: string; machine: string; connected: NotifyConnected }
-  | { kind: 'autopilot' }
   | { kind: 'none'; name?: string };
 
 /**
  * An orchestrator's item (and an older machine's mirror of a worker's question) shows its Session,
- * as does Autopilot's item about one; a worker's question or a standalone Pane's shows the asking
+ * as does an old Autopilot item about one; a worker's question or a standalone Pane's shows the asking
  * Pane. An item from any machine other than the one the app is on (`activeMachineId`, `local` for
  * this computer) shows that machine's context instead, in both directions, and never mounts a
  * terminal here.
@@ -270,14 +272,12 @@ export function besideOf(item: NotifyItem, activeMachineId: string): Beside {
   const machineId = item.machineId ?? 'local';
   const connected = connectedOf(item);
   if (machineId !== activeMachineId) return { kind: 'machine', machineId, machine: item.machine ?? 'this computer', connected };
-  // Autopilot's own item (D-60): it lives in Autopilot, not in a Pane the person opens.
-  if (connected.kind === 'autopilot') return { kind: 'autopilot' };
-  // Pane closed it because its asker is gone: there may be no Session or Pane left to mount.
-  if (item.closed?.by === 'pane') return { kind: 'none', name: connected.name };
+  // Pane closed it because its asker is gone, or Autopilot (now removed) asked it: there is no Session or Pane to mount.
+  if (item.closed?.by === 'pane' || connected.kind === 'autopilot') return { kind: 'none', name: connected.name };
   const { source } = item;
   const orchestrator = source.session?.orchestrator || item.originKind === 'orchestrator';
   if (source.paneId && !source.autopilot && !orchestrator && !item.relay) return { kind: 'pane', paneId: source.paneId, panelId: source.panelId, name: source.name };
-  if (connected.kind === 'session') return { kind: 'session', sessionId: connected.id, paneId: connected.paneId, name: connected.name };
+  if (connected.kind === 'session') return { kind: 'session', sessionId: connected.id, paneId: connected.paneId, name: todoPlace(item) ?? connected.name };
   if (connected.kind === 'pane') return { kind: 'pane', paneId: connected.id, name: connected.name };
   return { kind: 'none', name: connected.name };
 }
@@ -287,9 +287,18 @@ export function relayReadOnlyLine(item: NotifyItem): string {
   return `Read-only: ${item.machine ?? 'its machine'} runs an older Pane. Answer there.`;
 }
 
+/** The item as its origin line names it: a to-do's approval reads as asked in the to-do, not its hidden Session. */
+function placedByTodo(item: NotifyItem): NotifyItem {
+  const place = todoPlace(item);
+  const connected = connectedOf(item);
+  if (!place || connected.kind !== 'session') return item;
+  const source: NotifySource = item.source.session ? { ...item.source, session: { ...item.source.session, name: place } } : item.source;
+  return { ...item, source, connected: { ...connected, name: place } };
+}
+
 /** A row's text: `acted` is what happened to it (absent while nothing has), `origin` where it came from. */
 export function approvalRowLines(item: NotifyItem): { acted?: string; origin: string } {
-  const origin = originLine(item);
+  const origin = originLine(placedByTodo(item));
   const receipt = receiptLine(item);
   const decision = decisionLine(item);
   const answered = [item.answerSummary && `→ ${item.answerSummary}`, receipt, decision].filter(Boolean).join(' · ');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatMidTurn, isRunpaneWait, RunpaneWaits, terminalMidTurn, SCREEN_FRESH_MS, CHAT_STALL_MS } from './midTurn';
+import { chatMidTurn, isRunpaneWait, RunpaneWaits, terminalMidTurn, terminalRestsWithBackgroundWork, SCREEN_FRESH_MS, CHAT_STALL_MS } from './midTurn';
 import type { AgentDetectionResult } from '../../../../shared/types/agentStatus';
 
 const detection = (partial: Partial<AgentDetectionResult>): AgentDetectionResult => ({
@@ -45,6 +45,28 @@ describe('terminalMidTurn', () => {
 
   it('does not count a screen it has never seen change', () => {
     expect(terminalMidTurn({ agentKnown: true, detection: working, screenChangedAt: undefined, waiting: false }, 5_000)).toBe(false);
+  });
+});
+
+describe('terminalRestsWithBackgroundWork', () => {
+  const rule = '─'.repeat(40);
+  const screen = (footer: string) => `✻ Churned for 5s · done 7:23 PM\n\n${rule}\n❯ \n${rule}\n  ${footer}`;
+  // Claude 2.1.335 reports `state=working:msg=1 shell still running` (OSC 7501) at its prompt.
+  const input = {
+    screenText: screen('⏵⏵ bypass permissions on · 1 shell · ↓ to manage'),
+    agentType: 'claude' as const,
+    detection: detection({ state: 'working', visibleWorking: true, matchedRuleId: 'program_status:working', reported: true }),
+    screenChangedAt: 0,
+  };
+
+  it('is at rest once its screen has been still for 15 s', () => {
+    expect(terminalRestsWithBackgroundWork(input, 14_999)).toBe(false);
+    expect(terminalRestsWithBackgroundWork(input, 15_000)).toBe(true);
+  });
+
+  it('is not at rest with nothing in the background, or while it asks something', () => {
+    expect(terminalRestsWithBackgroundWork({ ...input, screenText: screen('⏵⏵ bypass permissions on') }, 60_000)).toBe(false);
+    expect(terminalRestsWithBackgroundWork({ ...input, detection: detection({ state: 'blocked', visibleBlocker: true }) }, 60_000)).toBe(false);
   });
 });
 

@@ -1,0 +1,13 @@
+# From Home, opens Settings through the machine menu.
+appId: com.dcouple.pane.mobile
+---
+- tapOn:
+    id: home-machines
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element:
+      id: open-settings
+    timeout: 10000
+- tapOn:
+    id: open-settings
+- waitForAnimationToEnd

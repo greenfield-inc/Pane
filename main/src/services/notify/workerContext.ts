@@ -1,10 +1,12 @@
 import fs from 'fs';
 import path from 'path';
-import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
-import { NOTIFY_QUESTIONS_MAX, type NotifyChoice, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
+import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { NOTIFY_LINK_LABEL_MAX, NOTIFY_QUESTIONS_MAX, tabLink, type NotifyChoice, type NotifyCompact, type NotifyLink, type NotifySubQuestion } from '../../../../shared/types/notify';
 import { PaneError } from '../../../../shared/paneError';
 import { admitCard, type AdmittedCard } from './cardAdmit';
 import { fitLinks } from './cardCheck';
+import { checkedFileTabLinks, keptFileTabLinks } from './tabLinks';
+import { assertCompact, compactWarnings } from './compactCheck';
 
 /** The longest context a card carries; cards clamp it to a few lines with Show more. */
 const MAX_CONTEXT = 2_000;
@@ -16,13 +18,40 @@ const TRUNCATION_MARKER = '[summary truncated]';
 const MAX_STATUS_FILE = 256 * 1024;
 const RECOMMENDED = /\s*\((recommended)\)\s*$/iu;
 
+/** An option written as an object, which can carry its button word, whether it needs the person's words, and its picture. */
+const optionObjectSchema = boundary.object({
+  label: boundary.string,
+  short: boundary.optional(boundary.string),
+  detail: boundary.optional(boundary.string),
+  recommended: boundary.optional(boundary.boolean),
+  needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
+});
+/** One needs_you option, as Pane reads it. */
+interface NeedsYouOption {
+  label: string;
+  short?: string;
+  detail?: string;
+  recommended?: boolean;
+  needsText?: boolean;
+  image?: string;
+}
+/** An option: its label (with "(recommended)" on the one to pick), read as `{ label }`, or the object form. */
+const optionSchema: BoundarySchema<NeedsYouOption> = {
+  decode: (current) => {
+    const label = decodeOptionalBoundary(current.value, boundary.string);
+    return label !== undefined ? { label } : optionObjectSchema.decode(current);
+  },
+};
 const questionSchema = boundary.object({
   q: boundary.optional(boundary.string),
   why: boundary.optional(boundary.string),
-  options: boundary.optional(boundary.array(boundary.string)),
+  options: boundary.optional(boundary.array(optionSchema)),
 });
 const needsYouSchema = boundary.object({
   title: boundary.optional(boundary.string),
+  /** The card's small text (D-28): headline and subhead, as notify takes them. */
+  compact: boundary.optional(boundary.object({ headline: boundary.optional(boundary.string), subhead: boundary.optional(boundary.string) })),
   why: boundary.optional(boundary.string),
   questions: boundary.optional(boundary.array(questionSchema)),
   files: boundary.optional(boundary.array(boundary.string)),
@@ -40,8 +69,10 @@ export interface StatusCard {
   /** The context with those questions written out, for a card that can't show their buttons. */
   questionsContext?: string;
   links?: NotifyLink[];
-  /** The asker's own Summary page (`summary` in needs_you), as written: maybe relative. */
+  /** The asker's own Explainer page (`summary` in needs_you), as written: maybe relative. */
   summaryPage?: string;
+  /** needs_you.compact: the card's headline and subhead. */
+  compact?: NotifyCompact;
 }
 
 function cut(text: string): string {
@@ -118,13 +149,24 @@ function sameText(a: string, b: string): boolean {
   return norm(b).includes(norm(a));
 }
 
-function choicesOf(options: string[]): NotifyChoice[] | undefined {
+/** An option's label as written, "(recommended)" included. */
+function optionText(option: NeedsYouOption): string {
+  return option.label;
+}
+
+function choicesOf(options: NeedsYouOption[]): NotifyChoice[] | undefined {
   const choices: NotifyChoice[] = [];
   for (const option of options) {
-    const recommended = RECOMMENDED.test(option);
-    const label = option.replace(RECOMMENDED, '').trim();
+    const text = optionText(option);
+    const recommended = RECOMMENDED.test(text) || option.recommended === true;
+    const label = text.replace(RECOMMENDED, '').trim();
     if (!label || choices.some(choice => choice.label === label)) continue;
-    choices.push(recommended ? { label, recommended: true } : { label });
+    const choice: NotifyChoice = recommended ? { label, recommended: true } : { label };
+    if (option.detail?.trim()) choice.detail = option.detail.trim();
+    if (option.short !== undefined) choice.short = option.short;
+    if (option.needsText) choice.needsText = true;
+    if (option.image !== undefined) choice.image = option.image;
+    choices.push(choice);
   }
   return choices.length > 0 && choices.length <= MAX_CHOICES ? choices : undefined;
 }
@@ -132,6 +174,12 @@ function choicesOf(options: string[]): NotifyChoice[] | undefined {
 function linkOf(file: string): NotifyLink | undefined {
   const target = file.trim();
   if (!target) return undefined;
+  // A tab, written as the pane:// link `runpane links create --pane <id> --panel <id>` prints (#1975).
+  // Unchecked here, and never a file: tabLinks.ts checks it as --links are, and refuses one with no panel.
+  if (/^pane:/iu.test(target)) {
+    const query = new URLSearchParams(target.includes('?') ? target.slice(target.indexOf('?') + 1) : '');
+    return { label: '', panel: query.get('panel') ?? '', pane: query.get('pane') ?? '', url: target };
+  }
   if (/^https?:\/\/\S+$/iu.test(target)) {
     const label = target.replace(/^https?:\/\//iu, '').replace(/\/$/u, '');
     return { label: label.slice(0, 80), url: target };
@@ -141,7 +189,7 @@ function linkOf(file: string): NotifyLink | undefined {
 }
 
 function listed(questions: NonNullable<NeedsYou['questions']>): string {
-  const list = questions.map((question, index) => `${index + 1}. ${question.q?.trim() ?? ''}${question.options?.length ? ` (${question.options.join(' / ')})` : ''}`.trimEnd());
+  const list = questions.map((question, index) => `${index + 1}. ${question.q?.trim() ?? ''}${question.options?.length ? ` (${question.options.map(optionText).join(' / ')})` : ''}`.trimEnd());
   const whys = questions.map(question => question.why?.trim()).filter((why): why is string => Boolean(why));
   return [...list, ...whys].join('\n');
 }
@@ -182,6 +230,8 @@ function cardOf(needsYou: NeedsYou, title: string): StatusCard {
   const links = (needsYou.files ?? []).map(linkOf).filter((link): link is NotifyLink => link !== undefined);
   if (links.length) card.links = links;
   if (needsYou.summary?.trim() && /\.html?(#.*)?$/iu.test(needsYou.summary.trim())) card.summaryPage = needsYou.summary.trim();
+  const compact = needsYou.compact;
+  if (compact && (compact.headline !== undefined || compact.subhead !== undefined)) card.compact = compact;
   return card;
 }
 
@@ -203,7 +253,7 @@ export function statusCard(text: string, title: string): StatusCard | undefined 
   const needsYou = needsYouOf(json, body);
   if (needsYou) {
     const card = cardOf(needsYou, title);
-    if (card.context || card.choices || card.questions || card.links || card.summaryPage) return card;
+    if (card.context || card.choices || card.questions || card.links || card.summaryPage || card.compact) return card;
   }
   const line = plainLine(json, body);
   return line ? { context: cut(line) } : {};
@@ -246,6 +296,8 @@ function statusFileText(summaryPath: string): { text: string; overLimit: boolean
 /**
  * A question whose text ends with its options in brackets, "(A / B)" or "(A (recommended) / B)".
  * Each option may hold one bracketed note; a slash needs a space either side, so "(iOS/Android)" is prose.
+ * A unit such as "(requests / second)" matches too: telling it from "(Yes / No)" would take a parser
+ * for meaning, so the refusal names the rewording instead of guessing.
  */
 const PACKED_OPTIONS = /\((?:[^()]|\([^()]*\))*?\s\/\s(?:[^()]|\([^()]*\))*\)\s*[.?!]?\s*$/u;
 
@@ -256,7 +308,8 @@ function packedOptionsError(question: string): PaneError {
     `The question ends with its options in brackets, ${list}, but the report gives no buttons for them, so the person would get a card with nothing to press. Nothing was shown to the person.`,
     'Give the options as buttons: runpane report --state blocked --question \'Q-3: Use the invoice id?\' '
       + '--choices \'[{"label":"Invoice id","recommended":true},{"label":"Invoice number"}]\' (or --questions for several), '
-      + 'or pass your status file as --summary-file with the options in needs_you.questions[].options. Drop the bracketed list from --question.',
+      + 'or pass your status file as --summary-file with the options in needs_you.questions[].options. Drop the bracketed list from --question. '
+      + 'If the question asks for a value rather than a choice, word the unit as prose ("in requests per second") or drop the spaces around the slash ("(requests/second)").',
   );
 }
 
@@ -273,6 +326,16 @@ export interface WorkerCardOptions {
   /** The report's own buttons, from --choices or --questions. */
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
+  /** The report's own --headline and --subhead: each part given comes before needs_you.compact's. */
+  compact?: NotifyCompact;
+  /** The report's --act-in: the tab the person must act in, as the card's main action and first link. */
+  actIn?: { pane: string; panel: string; label: string };
+}
+
+/** The main action's words for a tab titled `title`: "Open App Store Connect". */
+export function actInLabel(title: string): string {
+  const label = `Open ${title.trim()}`;
+  return [...label].length > NOTIFY_LINK_LABEL_MAX ? `${[...label].slice(0, NOTIFY_LINK_LABEL_MAX - 1).join('')}…` : label;
 }
 
 /**
@@ -285,7 +348,7 @@ export interface WorkerCardOptions {
  */
 export function workerCard(summary: string | undefined, question: string, options: WorkerCardOptions = {}): StatusCard & { title: string; asSent?: AdmittedCard['asSent']; warnings: string[] } {
   const { summaryPath } = options;
-  // An .html passed as --summary-file is the card's Summary page, never its subtitle.
+  // An .html passed as --summary-file is the card's Explainer page, never its subtitle.
   const html = summaryPath !== undefined && /\.html?$/iu.test(summaryPath);
   const file = !html && summaryPath && options.readStatusFile ? statusFileText(summaryPath) : undefined;
   const card = html ? {} : workerReportCard(file?.text ?? summary, question);
@@ -300,13 +363,18 @@ export function workerCard(summary: string | undefined, question: string, option
     throw packedOptionsError(question);
   }
   const statusLink = summaryPath && options.statusLabel ? [{ label: options.statusLabel, path: summaryPath }] : [];
-  const fitted = fitLinks([...statusLink, ...(card.links ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
-  const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined };
+  const actIn = options.actIn ? [tabLink(actInLabel(options.actIn.label), options.actIn.pane, options.actIn.panel, true)] : [];
+  const fileLinks = options.quietly ? keptFileTabLinks(card.links) : checkedFileTabLinks(card.links, 'needs_you.files');
+  const fitted = fitLinks([...actIn, ...statusLink, ...(fileLinks ?? []).filter(link => !('path' in link) || link.path !== summaryPath)], card.context);
+  const compact = options.compact || card.compact ? { ...card.compact, ...options.compact } : undefined;
+  const summaryPage = html ? summaryPath : card.summaryPage;
+  const fields = { title: question, context: fitted.context, choices: card.choices, questions: card.questions, links: fitted.links.length ? fitted.links : undefined, compact, summaryPage };
   const fileWarnings = file?.overLimit && !card.choices && !card.questions
     ? [`The status file is over ${MAX_STATUS_FILE / 1024} KB and Pane found no whole needs_you in its first ${MAX_STATUS_FILE / 1024} KB, so the card has no buttons or file links. Put needs_you near the top of the file, or shorten the file, and report again.`]
     : [];
   let admitted: AdmittedCard;
   try {
+    assertCompact(fields);
     admitted = admitCard(fields);
   } catch (error) {
     if (!options.quietly) throw error;
@@ -314,6 +382,8 @@ export function workerCard(summary: string | undefined, question: string, option
   }
   const { title, context, choices, questions, links } = admitted.card;
   // A status file's options are plain labels, with no field for a consequence: that warning is no use to a worker.
-  const warnings = [...fileWarnings, ...admitted.warnings.filter(warning => !warning.startsWith('Some options have no consequence'))];
-  return { title, context, choices, questions, links, summaryPage: card.summaryPage, asSent: admitted.asSent, warnings };
+  const warnings = [...fileWarnings, ...admitted.warnings.filter(warning => !warning.startsWith('Some options have no consequence')), ...compactWarnings({ ...admitted.card, compact })];
+  const worker: StatusCard & { title: string; asSent?: AdmittedCard['asSent']; warnings: string[] } = { title, context, choices, questions, links, summaryPage: card.summaryPage, asSent: admitted.asSent, warnings };
+  if (compact) worker.compact = compact;
+  return worker;
 }

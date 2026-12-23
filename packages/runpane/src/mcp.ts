@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { setFlagsFromString } from 'node:v8';
 import { boundary, decodeBoundary, type JsonObject, type JsonValue } from './boundaryDecoder';
 import { loadDocs } from './docs';
+import { splitWorkspacePassThrough } from './commands';
 import { RUNPANE_CONTRACT } from './generated/contract';
-import { buildMcpTools, buildToolArgv, CONFIRM_FLAG, type McpTool } from './mcpTools';
+import { buildMcpTools, buildToolArgv, CONFIRM_FLAG, mcpContractWithoutTodos, type McpTool } from './mcpTools';
+import { isTodoCommand, todosDisabledError } from './todosFeature';
 import { ProtocolError, ProtocolErrorCode, Server, serveStdio, StdioServerTransport, type AuthInfo, type JSONRPCMessage, type McpRequestContext } from './mcpSdk';
 import { getWrapperVersion } from './version';
 import type { RunpaneFailure } from './errors';
@@ -23,6 +25,8 @@ const DEFAULT_TOOLSETS = ['core'];
 const SERVER_V8_FLAGS = '--optimize-for-size';
 const DOCS_URI_PREFIX = 'runpane-docs:';
 
+/** D-127: inside Pane, browser work goes through browser_*; stated once, in the agent context Pane writes into repos. */
+const BROWSER_RULE = RUNPANE_CONTRACT.agentContext.managedBlock.find((line) => line.startsWith('Browser work in Pane:')) ?? '';
 // Every request an agent makes carries these, so they hold only what it needs before it picks a
 // tool; each tool's description, read when the agent loads it, says the rest.
 const TOOL_GUIDE = [
@@ -33,6 +37,8 @@ const TOOL_GUIDE = [
   '- Pass `yes: true` to a tool that changes state only when the user asked for that change or your Pane instructions authorize it; without it the call is refused and nothing happens.',
   '- `panels_open` shows the user a page, report, file or local dev server as a tab beside the agent.',
   '- `device_open` boots an iOS simulator or Android emulator for this Pane and shows it in a tab beside you (iOS runs on a linked Mac when this machine has no Xcode); then `device_screenshot`, `device_act` (agent-device commands: `open <app id>`, `snapshot -i`, `press @eN`), `device_run` to build and run your app, and `device_close`.',
+  '- `browser_open` opens a page in a browser tab beside you; read it with `browser_snapshot`, act by ref with `browser_click`, `browser_type` and the other `browser_*` tools, and see it with `browser_screenshot`.',
+  `- ${BROWSER_RULE}`,
   '- `docs_search` and `docs_read` answer how Pane works.',
 ];
 const INSTRUCTIONS = [
@@ -50,7 +56,7 @@ const INSTRUCTIONS_BESIDE_CLAUDE_MD = TOOL_GUIDE.join('\n');
 // client named after Claude Code or Codex holds a call open.
 const CLAUDE_CODE = /^(claude-code|claude)$/i;
 
-// The lists only change with a new runpane version, which restarts this server.
+// The lists change only with a new runpane version, which restarts this server.
 const LIST_CACHE = { ttlMs: 3_600_000, cacheScope: 'public' } as const;
 
 // A call that waits on the person reports progress this often, which keeps Claude Code's
@@ -90,11 +96,15 @@ interface McpServerOptions {
   readOnly?: boolean;
 }
 
+/** Toolsets older Panes served. A saved `--toolsets` that names one still starts, and serves nothing for it. */
+const RETIRED_TOOLSETS = ['profiles', 'autopilot'];
+
 /** The tools a `--toolsets` / `--read-only` selection serves. `all` and `read` are built in. */
-function selectTools(tools: readonly McpTool[], options: McpServerOptions): McpTool[] {
+function selectTools(tools: readonly McpTool[], options: McpServerOptions, every: readonly McpTool[] = tools): McpTool[] {
   const wanted = new Set(options.toolsets && options.toolsets.length > 0 ? options.toolsets : DEFAULT_TOOLSETS);
-  const known = new Set(['all', 'read', ...tools.flatMap((tool) => tool.toolsets)]);
-  const unknown = [...wanted].filter((name) => !known.has(name));
+  // Toolset names come from every tool, so `--toolsets todos` still starts while To-dos is off (and serves none).
+  const known = new Set(['all', 'read', ...every.flatMap((tool) => tool.toolsets)]);
+  const unknown = [...wanted].filter((name) => !known.has(name) && !RETIRED_TOOLSETS.includes(name));
   if (unknown.length > 0) {
     throw new Error(`Unknown toolset(s): ${unknown.join(', ')}. Choose from: ${[...known].sort().join(', ')}.`);
   }
@@ -156,23 +166,15 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<numb
  * agents it starts (mcpHttp.ts). Throws when a toolset name is unknown.
  */
 export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: McpRequestContext) => Server {
+  // To-dos is removed, so its tools aren't served; `allTools` still names them, so an old prompt's call gets a refusal.
+  // A toolset name that is unknown throws here.
   const allTools = buildMcpTools();
-  const tools = selectTools(allTools, options);
-  const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+  const { toolsByName, rewrite, allTools: servedTools, listResult } = toolView(buildMcpTools(mcpContractWithoutTodos()), options, allTools);
+  // The tools that took a `todo` input before To-dos was removed: an agent that read the old list may still send it.
+  const tookTodo = new Set(allTools.filter((tool) => !isTodoCommand(tool.command) && tool.parameters.some((parameter) => parameter.flag === '--todo')).map((tool) => tool.name));
   // The docs ship with this build, so one read serves every request (Pane's endpoint serves many agents).
   let docs: ReturnType<typeof loadDocs> | undefined;
-  const bundledDocs = () => docs ??= loadDocs(undefined);
-  const rewrite = (text: string) => rewriteCliHints(text, allTools, toolsByName);
-  const listResult = {
-    tools: tools.map((tool) => ({
-      name: tool.name,
-      title: tool.title,
-      description: rewrite(tool.description),
-      inputSchema: tool.inputSchema,
-      outputSchema: tool.outputSchema,
-      annotations: tool.annotations,
-    })),
-  };
+  const bundledDocs = () => (docs ??= loadDocs(undefined));
 
   return (context) => {
     const client = options.clientFor?.(context?.authInfo);
@@ -187,8 +189,12 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
     server.setRequestHandler('tools/list', () => listResult);
     server.setRequestHandler('tools/call', (request, ctx) => {
       const tool = toolsByName.get(request.params.name);
+      if (!tool && allTools.some((candidate) => candidate.name === request.params.name && isTodoCommand(candidate.command))) {
+        const refusal = todosDisabledError();
+        return errorResult(`${refusal.message}\nNext: ${refusal.next ?? ''}\nCode: ${refusal.code}`);
+      }
       if (!tool) {
-        const other = allTools.find((candidate) => candidate.name === request.params.name);
+        const other = servedTools.find((candidate) => candidate.name === request.params.name);
         const set = other?.toolsets[0] ?? 'all';
         const hint = other
           ? ` It is in the "${set}" toolset: add it with \`runpane mcp --toolsets ${set}\` (or all), or in Pane under Settings > AI & Agents.`
@@ -201,6 +207,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
       } catch (error) {
         return errorResult(`Invalid arguments for ${tool.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
+      if (tookTodo.has(tool.name)) delete input.todo;
       const named = decodeBoundary(ctx.mcpReq.envelope, clientInfoEnvelope)?.['io.modelcontextprotocol/clientInfo']?.name
         ?? server.getClientVersion()?.name;
       const client = named ? { name: named, waitsLong: LONG_WAIT_CLIENTS.test(named) } : options.clientFor?.(context?.authInfo) ?? { name: '', waitsLong: false };
@@ -217,7 +224,7 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
         uri: docUri(doc.path),
         name: doc.path,
         title: doc.title,
-        mimeType: 'text/markdown',
+        mimeType: docMimeType(doc.path),
       })),
     }));
     server.setRequestHandler('resources/read', (request) => {
@@ -225,10 +232,28 @@ export function paneMcpServerFactory(options: PaneMcpServerOptions): (context?: 
       if (!doc) {
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `No Pane doc at ${request.params.uri}. List them with resources/list, or search with docs_search.`);
       }
-      return { contents: [{ uri: request.params.uri, mimeType: 'text/markdown', text: doc.text }] };
+      return { contents: [{ uri: request.params.uri, mimeType: docMimeType(doc.path), text: doc.text }] };
     });
     return server;
   };
+}
+
+/** The tools one To-dos setting serves, the list result, and the hint rewriter over them. */
+function toolView(allTools: McpTool[], options: McpServerOptions, every: readonly McpTool[]) {
+  const tools = selectTools(allTools, options, every);
+  const toolsByName = new Map(tools.map((tool) => [tool.name, tool]));
+  const rewrite = (text: string) => rewriteCliHints(text, allTools, toolsByName);
+  const listResult = {
+    tools: tools.map((tool) => ({
+      name: tool.name,
+      title: tool.title,
+      description: rewrite(tool.description),
+      inputSchema: tool.inputSchema,
+      outputSchema: tool.outputSchema,
+      annotations: tool.annotations,
+    })),
+  };
+  return { allTools, toolsByName, rewrite, listResult };
 }
 
 /** What `runpane notify` needs to know about the client: its friendly name, and whether its calls time out. */
@@ -238,6 +263,11 @@ function notifyEnv(client: { name: string; waitsLong: boolean }): NodeJS.Process
   if (agent) env.RUNPANE_NOTIFY_AGENT = agent;
   if (!client.waitsLong) env.RUNPANE_NOTIFY_RETURN_AFTER_MS = String(NOTIFY_RETURN_AFTER_MS);
   return env;
+}
+
+/** Docs are Markdown, except the few that are a page to copy. */
+function docMimeType(docPath: string): string {
+  return docPath.endsWith('.html') ? 'text/html' : 'text/markdown';
 }
 
 function docUri(docPath: string): string {
@@ -252,12 +282,16 @@ function rewriteCliHints(text: string, allTools: readonly McpTool[], served: Rea
   const byLongestCommand = [...allTools].sort((a, b) => b.command.length - a.command.length);
   return text.replace(/`runpane ([^`]+)`/g, (whole, written: string) => {
     // `notify --took <id> answer` puts its second value after the id; the tool takes it as tookAs.
-    const spoken = written.replace(/--took (\S+) (answer|question)\b/, '--took $1 --took-as $2');
+    const took = written.replace(/--took (\S+) (answer|question)\b/, '--took $1 --took-as $2');
+    const routed = splitWorkspacePassThrough(took.split(' '));
+    const spoken = routed ? routed.command.join(' ') : took;
     const tool = byLongestCommand.find((candidate) => spoken === candidate.command || spoken.startsWith(`${candidate.command} `));
-    if (!tool) return whole;
+    // A tool that takes no machine can't run there; the CLI command can.
+    if (!tool || (routed && !tool.otherMachines)) return whole;
     const inputs = [...spoken.slice(tool.command.length).matchAll(/--([a-z][a-z0-9-]*)(?:[ =]("[^"]*"|<[^>]+>|[^\s-]\S*))?/g)]
       .filter(([, flag]) => flag !== 'json')
       .map(([, flag, value]) => `${flag.replace(/-([a-z0-9])/g, (_c, letter: string) => letter.toUpperCase())}: ${value ?? 'true'}`);
+    if (routed) inputs.unshift(`machine: ${routed.machine}`);
     const where = served.has(tool.name) ? '' : ` (in the "${tool.toolsets[0] ?? 'all'}" toolset)`;
     return `\`${tool.name}\`${inputs.length > 0 ? ` with ${inputs.join(', ')}` : ''}${where}`;
   });
@@ -282,11 +316,13 @@ async function callTool(
     return errorResult(`Invalid arguments for ${tool.name}: ${error instanceof Error ? error.message : String(error)}`);
   }
   const { code, stdout, stderr } = await runCli(argv, signal, env);
-  // Docs come back as written; everything else speaks in tool names. Workspace results carry file
-  // contents and command output, which come back verbatim; only their errors are translated.
+  // Docs come back as written; everything else speaks in tool names. Workspace and
+  // panels_run results carry file contents and command output, which come back verbatim; only
+  // their errors are translated.
   const asWritten = (text: string) => text;
   const translate = tool.toolsets.includes('docs') ? asWritten : rewrite;
-  const translateOutput = tool.toolsets.includes('workspace') ? asWritten : (text: string) => translateJsonStrings(text, translate);
+  const isCommandResult = tool.toolsets.includes('workspace') || tool.name === 'panels_run';
+  const translateOutput = isCommandResult ? asWritten : (text: string) => translateJsonStrings(text, translate);
   const failure = code !== 0 ? decodeFailure(stdout) : undefined;
   const text = failure
     ? translate([failure.message, ...(failure.next ? [`Next: ${failure.next}`] : []), `Code: ${failure.code}`].join('\n'))
@@ -382,7 +418,7 @@ export function runCliProcess(
 
 const imageResultSchema = boundary.object({ mimeType: boundary.literal('image/png'), path: boundary.string });
 
-/** A result that names a PNG on this machine (device_screenshot) also carries the image, so the model sees it. */
+/** A result that names a PNG on this machine (device_screenshot, browser_screenshot) also carries the image, so the model sees it. */
 function imageContent(result: JsonObject): { type: 'image'; data: string; mimeType: string } | undefined {
   try {
     const image = decodeBoundary(result, imageResultSchema);

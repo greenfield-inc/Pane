@@ -1,9 +1,11 @@
+import { createHash } from 'crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
-import { prepareSessionWorkspace, sessionWorkspacePath, isPristineSessionWorkspace, sessionGitCeiling, discardSessionScaffold } from './sessionWorkspace';
+import { sessionGroupStore } from './sessionGroups';
+import { prepareSessionWorkspace, sessionWorkspacePath, isPristineSessionWorkspace, sessionGitCeiling, discardSessionScaffold, statusPageRenderer, writeSessionProfile, clearSessionProfile } from './sessionWorkspace';
 
 describe('Session workspace instructions', () => {
   const previousPaneDir = process.env.PANE_DIR;
@@ -44,6 +46,23 @@ describe('Session workspace instructions', () => {
       fs.readFile(path.join(prepareSessionWorkspace(record.id, undefined, record), 'AGENTS.md'), 'utf8');
     expect(await agentsFor({ ...base, nameIsDefault: true })).toContain('runpane sessions update --session unnamed');
     expect(await agentsFor({ ...base, id: 'named', name: 'Billing exports' })).not.toContain('runpane sessions update');
+  });
+
+  it("gives a grouped Session's agent its group's instructions, and takes them away when it leaves the group", async () => {
+    const group = sessionGroupStore(root).create({ name: 'Storefront', description: 'Our online shop', instructions: 'Never edit a price by hand.' });
+    const record: OrchestrationSessionRecord = {
+      id: 'grouped', name: 'Price sync', agent: 'claude', internalSessionId: 'owner', groupId: group.id,
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-12-16', updatedAt: '2026-12-16',
+    };
+    const agents = () => fs.readFile(path.join(sessionWorkspacePath(record.id), 'AGENTS.md'), 'utf8');
+    prepareSessionWorkspace(record.id, undefined, record);
+    expect(await agents()).toContain('## Session Group: Storefront');
+    expect(await agents()).toContain('Never edit a price by hand.');
+    const { groupId: _left, ...ungrouped } = record;
+    prepareSessionWorkspace(record.id, undefined, ungrouped);
+    expect(await agents()).not.toContain('Session Group');
   });
 
   it.each(['runtime-context.md', '.pane-runtime/runpane', '.pane-runtime/notes.txt', 'notes.txt'])('retains failed WSL scaffolds with user content in %s', async fileName => {
@@ -145,13 +164,55 @@ describe('Session workspace instructions', () => {
     expect(agents).not.toContain('progress.html');
   });
 
+  it("names Pane's own status-page renderer by path and puts Pane's asking and waiting rules over a profile's", async () => {
+    const cwd = prepareSessionWorkspace('renderer');
+    const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
+    const renderer = statusPageRenderer();
+    expect(renderer.script).toBe(path.join(root, 'skills', 'pane-chat', 'skills', 'orchestrate-sessions', 'assets', 'status-page', 'render.mjs'));
+    expect(agents).toContain(`${renderer.command} <status.json> session/index.html`);
+    expect(agents).toContain(`the file ${renderer.guide} lists`);
+    expect(agents).not.toContain("the orchestrate-sessions skill's renderer");
+    expect(agents).toContain('never AskUserQuestion');
+    expect(agents).toContain('win over any profile or skill that says otherwise');
+    expect(agents).toContain('send an answer: or recorded: line of your own');
+  });
+
+  it('gives the renderer as one absolute shell word for a relative, spaced or WSL data root', async () => {
+    const wsl = { runtime: 'wsl' as const, wslDistribution: 'Ubuntu' };
+    const tail = 'skills/pane-chat/skills/orchestrate-sessions/assets/status-page/render.mjs';
+    vi.stubEnv('PANE_DIR', 'relative pane');
+    try {
+      const relative = statusPageRenderer();
+      expect(relative.script).toBe(path.resolve('relative pane', ...tail.split('/')));
+      expect(path.isAbsolute(relative.guide)).toBe(true);
+      if (process.platform !== 'win32') expect(relative.command).toBe(`node '${relative.script}'`);
+      vi.stubEnv('PANE_DIR', "C:\\Users\\Ada O'Neil\\Pane Data");
+      expect(statusPageRenderer(wsl)).toMatchObject({
+        script: `/mnt/c/Users/Ada O'Neil/Pane Data/${tail}`,
+        command: `node '/mnt/c/Users/Ada O'\\''Neil/Pane Data/${tail}'`,
+        guide: "/mnt/c/Users/Ada O'Neil/Pane Data/skills/pane-chat/skills/orchestrate-sessions/references/status-board.md",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    // A WSL Session's generated instructions carry the WSL form.
+    const record: OrchestrationSessionRecord = {
+      id: 'wsl-renderer', name: 'WSL', agent: 'codex', internalSessionId: 'owner', ...wsl,
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-11-24', updatedAt: '2026-11-24',
+    };
+    const agents = (await fs.readFile(path.join(prepareSessionWorkspace(record.id, undefined, record), 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
+    expect(agents).toContain(`${statusPageRenderer(record).command} <status.json> session/index.html`);
+  });
+
   it('gives the orchestrator its own Keep the Session tidy section', async () => {
     const cwd = prepareSessionWorkspace('tidy');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
     expect(agents).toContain('## Keep the Session tidy');
     expect(agents).toContain('Clean up as you go, without asking. In your next message, say in one line what you closed or archived.');
     expect(agents).toContain('Keep one status document for this Session at `session/index.html` in the Session folder, and update it in place.');
-    expect(agents).toContain("Pane shows it in the Session's Overview tab, so never open it as a tab.");
+    expect(agents).toContain("Pane shows it in the Session's Overview, in the right sidebar, so never open it as a tab.");
     expect(agents).toContain('Open a page beside the person only when they need to look at it now');
     expect(agents).toContain('runpane panels close --panel <id> --yes --json');
     expect(agents).toContain('A tab\'s age is a signal to close it; having been viewed recently is not a reason to keep it.');
@@ -189,16 +250,97 @@ describe('Session workspace instructions', () => {
     expect(discardSessionScaffold(record)).toBe(false);
   });
 
-  it('removes a pristine scaffold including its /wrap-up skill', async () => {
-    const record: OrchestrationSessionRecord = {
-      id: 'discard', name: 'Discard', agent: 'codex', internalSessionId: 'owner',
-      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor' },
+  function skillSession(instructionMode: OrchestrationSessionRecord['instructionMode']): OrchestrationSessionRecord {
+    return {
+      id: 'skills-' + instructionMode, name: 'Skills', agent: 'codex', internalSessionId: 'owner', instructionMode,
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
       goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
       associations: [], activity: [], revision: 1, createdAt: '2026-11-04', updatedAt: '2026-11-04',
     };
+  }
+
+  it.each(['standard', 'minimal', 'custom'] as const)('keeps the %s skill selection local to a pristine, removable scaffold', async mode => {
+    const record = skillSession(mode);
     const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const codex = path.join(cwd, '.agents', 'skills');
+    const keep = mode === 'minimal' ? ['handoff', 'pane-work', 'wrap-up'] : ['wrap-up'];
+    expect((await fs.readdir(codex)).sort()).toEqual(keep);
+    for (const name of keep.filter(name => name !== 'wrap-up')) {
+      const directory = path.join(codex, name);
+      const entry = await fs.readFile(path.join(directory, 'SKILL.md'), 'utf8');
+      const link = /\]\(([^)]+)\)/.exec(entry)?.[1];
+      expect(path.resolve(directory, link ?? '')).toBe(path.join(root, 'skills', 'pane-chat', 'skills', name, 'SKILL.md'));
+    }
+    if (mode === 'standard') {
+      await expect(fs.access(settings)).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      const bundled = await fs.readdir(path.join(__dirname, 'paneChatBundle', 'skills'));
+      const manual = [...bundled, 'pane-orchestrator'].filter(name => !keep.includes(name));
+      expect(JSON.parse(await fs.readFile(settings, 'utf8'))).toEqual({
+        skillOverrides: Object.fromEntries(manual.map(name => [name, 'user-invocable-only'])),
+        paneSessionSkills: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+    }
+    expect(isPristineSessionWorkspace(record)).toBe(true);
     expect(discardSessionScaffold(record)).toBe(true);
     await expect(fs.access(cwd)).rejects.toThrow();
+  });
+
+  it('retires only unmodified Minimal guides when switching Codex back to Standard', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const skills = path.join(cwd, '.agents', 'skills');
+    const handoff = path.join(skills, 'handoff', 'SKILL.md');
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    expect(await fs.readFile(handoff, 'utf8')).toContain('runpane handoff');
+    await fs.appendFile(handoff, 'Personal notes.');
+    prepareSessionWorkspace(record.id, undefined, record);
+    prepareSessionWorkspace(record.id);
+    expect((await fs.readdir(skills)).sort()).toEqual(['handoff', 'wrap-up']);
+    expect(await fs.readFile(handoff, 'utf8')).toContain('Personal notes.');
+    await expect(fs.access(settings)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(discardSessionScaffold({ ...record, instructionMode: 'standard' })).toBe(false);
+  });
+
+  it('refreshes its settings after a bundle change and leaves other Sessions alone', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const original = await fs.readFile(settings, 'utf8');
+    // What an older Pane wrote: its overrides, then its mark (the SHA-256 of the text before it).
+    const body = '{\n  "skillOverrides": {\n    "retired-skill": "user-invocable-only"\n  }';
+    await fs.writeFile(settings, `${body},\n  "paneSessionSkills": "${createHash('sha256').update(body).digest('hex')}"\n}\n`);
+    prepareSessionWorkspace(record.id, undefined, record);
+    const other = skillSession('custom');
+    prepareSessionWorkspace(other.id, undefined, other);
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(original);
+    expect(isPristineSessionWorkspace(record)).toBe(true);
+  });
+
+  it('leaves a linked Claude settings file and its target alone', async () => {
+    const record = skillSession('custom');
+    const cwd = prepareSessionWorkspace(record.id);
+    const target = path.join(root, 'outside.json');
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    await fs.symlink(target, settings);
+    prepareSessionWorkspace(record.id, undefined, record);
+    await expect(fs.readlink(settings)).resolves.toBe(target);
+    await expect(fs.access(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(discardSessionScaffold(record)).toBe(false);
+  });
+
+  it('preserves personal Claude settings and refuses to discard an edited scaffold', async () => {
+    const record = skillSession('minimal');
+    const cwd = prepareSessionWorkspace(record.id, undefined, record);
+    const settings = path.join(cwd, '.claude', 'settings.json');
+    const personal = '{"skillOverrides":{"runpane":"off","mine":"on"}}';
+    await fs.writeFile(settings, personal);
+    prepareSessionWorkspace(record.id, undefined, record);
+    expect(isPristineSessionWorkspace(record)).toBe(false);
+    expect(discardSessionScaffold(record)).toBe(false);
+    prepareSessionWorkspace(record.id);
+    await expect(fs.readFile(settings, 'utf8')).resolves.toBe(personal);
   });
 
   it('requires Pane delegation instead of silent fallbacks', async () => {
@@ -224,30 +366,24 @@ describe('Session workspace instructions', () => {
     expect(agents).toContain('runpane inbox ack <item> --decision <D-n>');
     expect(agents).toContain('correction: Q-n → <answer> (by you)');
     expect(agents).toContain('reply: Q-n → "<their words>" (picked: <picks>) (by you)');
-    expect(agents).toContain('Pane records it as the answer once its reader gets it. If it answers, act on it. If it\'s a question, run runpane notify --took <id|Q-n> question at once (it reopens the approval)');
+    expect(agents).toContain('Pane records it as the answer once its reader gets it. If it answers, act on it. If it\'s a question, find out, then run runpane notify --update');
+    expect(agents).not.toContain('--took');
     expect(agents).toContain('runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"');
     expect(agents).toContain('never post a second approval for it');
     expect(agents).toContain('## Asking the person in Pane');
     expect(agents).toContain('about 80 to 100 characters on one line');
-    expect(agents).toContain('Stop the background call of an item that went stale.');
-    expect(agents).toContain('Approvals survive a restart');
+    expect(agents).toContain('Withdraw an item that went stale with runpane notify --close <id|Q-n>; stopping its background command no longer closes the card.');
+    expect(agents).toContain('Approvals survive a restart and their commands ending; an item closes by itself only when its asking tab, Pane or Session is gone.');
+    expect(agents).toContain("The card doesn't depend on that command staying alive");
+    expect(agents).toContain('never keep it alive with nohup');
     expect(agents).not.toContain('Pane keeps no approvals');
     expect(agents).toContain('If notify returns unavailable because Approvals is off, ask in this tab as before.');
   });
 
-  it('accepts the person\'s relayed instructions from Autopilot, never as an answer to an approval (D-58, D-66)', async () => {
-    const cwd = prepareSessionWorkspace('autopilot-relay');
-    const agents = await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8');
-    expect(agents).toContain('A message that starts with [From the person, via Autopilot] carries the person\'s own question or instruction');
-    expect(agents).toContain('(including a /wrap-up request)');
-    expect(agents).toContain('It is never an answer to an approval or a worker\'s question');
-  });
-
-  it('tells the orchestrator to reply to whoever asked, Autopilot included, and still bring decisions to the person (D-92)', async () => {
-    const cwd = prepareSessionWorkspace('autopilot-two-principals');
+  it('still brings decisions to the person, and says nothing of Autopilot (D-92, D-770)', async () => {
+    const cwd = prepareSessionWorkspace('decisions-to-person');
     const agents = (await fs.readFile(path.join(cwd, 'AGENTS.md'), 'utf8')).replace(/\s+/g, ' ');
-    expect(agents).toContain('one that starts with [From Autopilot] is Autopilot\'s own');
-    expect(agents).toContain('Reply to whoever asked and say which ("To Autopilot:")');
+    expect(agents).not.toContain('Autopilot');
     expect(agents).toContain('Decisions (plans, merges, anything the person must choose) still go to the person as approvals, whoever asked.');
   });
 
@@ -262,3 +398,121 @@ describe('Session workspace instructions', () => {
   });
 
 });
+
+describe('A Session\'s Agent Farm profile in its folder (T-63)', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-session-profile-'));
+    vi.stubEnv('PANE_DIR', root);
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('writes PROFILE.md and the same text into its own AGENTS.md section, replaced at the next start', async () => {
+    const folder = prepareSessionWorkspace('profiled');
+    await fs.appendFile(path.join(folder, 'AGENTS.md'), '\nMy own note.\n');
+    writeSessionProfile(folder, 'greenfield/orchestrator', 'You are the orchestrator.\n\nLAUNCH CONTEXT\nheadless: false\n');
+    const profile = await fs.readFile(path.join(folder, 'PROFILE.md'), 'utf8');
+    expect(profile).toContain('# Agent Farm profile: greenfield/orchestrator');
+    expect(profile).toContain('You are the orchestrator.\n\nLAUNCH CONTEXT\nheadless: false\n');
+    const agents = await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
+    expect(agents).toContain('# Pane Session');
+    expect(agents).toContain('My own note.');
+    expect(agents).toMatch(/<!-- pane-session-profile:start -->\n## Agent Farm profile\nThis Session runs the Agent Farm profile greenfield\/orchestrator\.[^\n]*\nStart a linked agent with the exact command its Launch links list[^\n]*--parent[^\n]*\n\nYou are the orchestrator\./);
+    // A reload or switch rewrites both; the Pane section and the person's own lines stay.
+    writeSessionProfile(folder, 'greenfield/planner', 'Marker: KUMQUAT');
+    prepareSessionWorkspace('profiled');
+    const after = await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
+    expect(after).toContain('Marker: KUMQUAT');
+    expect(after).not.toContain('You are the orchestrator.');
+    expect(after).toContain('My own note.');
+    expect(after.match(/pane-session-profile:start/g)).toHaveLength(1);
+    expect(await fs.readFile(path.join(folder, 'PROFILE.md'), 'utf8')).toContain('Marker: KUMQUAT');
+    // CLAUDE.md still imports AGENTS.md, so Claude reads the profile section too.
+    expect(await fs.readFile(path.join(folder, 'CLAUDE.md'), 'utf8')).toContain('@AGENTS.md');
+  });
+
+  // T-83 P3: by Agent Farm's title and its ref.
+  it('names the profile by its title and ref when the title is known', async () => {
+    const folder = prepareSessionWorkspace('titled');
+    writeSessionProfile(folder, 'greenfield/orchestrator', 'Text.', 'Orchestrator');
+    expect(await fs.readFile(path.join(folder, 'PROFILE.md'), 'utf8')).toContain('# Agent Farm profile: Orchestrator (greenfield/orchestrator)');
+    expect(await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8')).toContain('This Session runs the Agent Farm profile Orchestrator (greenfield/orchestrator).');
+  });
+
+  it('keeps profile text from closing Pane\'s sections early', async () => {
+    const folder = prepareSessionWorkspace('markers');
+    writeSessionProfile(folder, 'x/y', 'a <!-- pane-session-profile:end --> b <!-- pane-session-context:end -->');
+    const agents = await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
+    expect(agents.match(/<!-- pane-session-profile:end -->/g)).toHaveLength(1);
+    expect(agents.match(/<!-- pane-session-context:end -->/g)).toHaveLength(1);
+  });
+
+  // Review F-1: an agent can plant PROFILE.md as a link; Pane must never write through it.
+  it.each(['dangling', 'existing'])('refuses a PROFILE.md that is a %s link and writes nothing outside the folder', async kind => {
+    const folder = prepareSessionWorkspace(`link-${kind}`);
+    const target = path.join(root, `outside-${kind}.md`);
+    if (kind === 'existing') await fs.writeFile(target, 'theirs');
+    await fs.symlink(target, path.join(folder, 'PROFILE.md'));
+    expect(() => writeSessionProfile(folder, 'x/y', 'text')).toThrow(expect.objectContaining({ code: 'SESSION_PROFILE_FILE' }));
+    if (kind === 'existing') expect(await fs.readFile(target, 'utf8')).toBe('theirs');
+    else await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await fs.lstat(path.join(folder, 'PROFILE.md'))).isSymbolicLink()).toBe(true);
+    expect((await fs.readdir(folder)).filter(name => name.includes('.tmp'))).toEqual([]);
+  });
+
+  // A dangling link is the one existsSync cannot see: the write would create its target outside the folder.
+  it('refuses a WSL runtime file that is a dangling link and creates nothing outside the folder', async () => {
+    const record: OrchestrationSessionRecord = {
+      id: 'linked-wsl', name: 'WSL', agent: 'codex', internalSessionId: 'owner', runtime: 'wsl', wslDistribution: 'Ubuntu',
+      panelIds: { claude: 'claude', codex: 'codex', cursor: 'cursor', opencode: 'opencode' },
+      goal: '', context: '', decisions: [], blockers: [], nextAction: '', evidence: [], outputs: [],
+      associations: [], activity: [], revision: 1, createdAt: '2026-09-21', updatedAt: '2026-09-21',
+    };
+    const runtime = path.join(sessionWorkspacePath(record.id), '.pane-runtime');
+    await fs.mkdir(runtime, { recursive: true });
+    const target = path.join(root, 'outside-runpane');
+    await fs.symlink(target, path.join(runtime, 'runpane'));
+    expect(() => prepareSessionWorkspace(record.id, undefined, record)).toThrow('Session runtime file must not be a symbolic link');
+    await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  // Review F-1: a PROFILE.md a person or agent wrote is theirs; Pane replaces and removes only its own.
+  it('keeps a PROFILE.md Pane did not write, and still puts the profile in AGENTS.md', async () => {
+    const folder = prepareSessionWorkspace('theirs');
+    const file = path.join(folder, 'PROFILE.md');
+    await fs.writeFile(file, '# My profile notes\n');
+    writeSessionProfile(folder, 'greenfield/orchestrator', 'Marker: QUINCE');
+    expect(await fs.readFile(file, 'utf8')).toBe('# My profile notes\n');
+    const agents = await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8');
+    expect(agents).toContain('Marker: QUINCE');
+    expect(agents).toContain('PROFILE.md here is not Pane\'s');
+    clearSessionProfile(folder);
+    expect(await fs.readFile(file, 'utf8')).toBe('# My profile notes\n');
+    expect(await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8')).not.toContain('Marker: QUINCE');
+  });
+
+  it('removes only the PROFILE.md Pane wrote, including one from before its marker', async () => {
+    const folder = prepareSessionWorkspace('ours');
+    const file = path.join(folder, 'PROFILE.md');
+    writeSessionProfile(folder, 'x/y', 'Marker: FIG');
+    clearSessionProfile(folder);
+    await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fs.readFile(path.join(folder, 'AGENTS.md'), 'utf8')).not.toContain('Marker: FIG');
+    await fs.writeFile(file, "# Agent Farm profile: x/y\n\nPane writes this file from the profile at every start of this Session's agent; edit the profile instead.\n\nold\n");
+    clearSessionProfile(folder);
+    await expect(fs.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('writes only into a Session folder under Pane\'s sessions folder', async () => {
+    const outside = await fs.mkdtemp(path.join(root, 'elsewhere-'));
+    expect(() => writeSessionProfile(outside, 'x/y', 'text')).toThrow(expect.objectContaining({ code: 'SESSION_PROFILE_FOLDER' }));
+    await expect(fs.access(path.join(outside, 'PROFILE.md'))).rejects.toThrow();
+    const folder = prepareSessionWorkspace('linked');
+    await fs.mkdir(path.join(folder, 'PROFILE.md'));
+    expect(() => writeSessionProfile(folder, 'x/y', 'text')).toThrow(expect.objectContaining({ code: 'SESSION_PROFILE_FILE' }));
+  });
+});
+

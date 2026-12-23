@@ -1,5 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto';
+import { readOnlyToken, tokenAccess, type ReadOnlyMark } from '../../../shared/types/accessLevel';
 import type { RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
+import type { WorkspaceSecretVerifier } from './workspacePassword';
 
 interface RemoteDaemonAuthSuccess {
   ok: true;
@@ -25,6 +27,23 @@ export function hashRemoteDaemonToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+/**
+ * The hash a device's record keeps. A read-only device's is half of a SHA-512, as long as a SHA-256.
+ * A Pane from before access levels ignores `access` and compares a SHA-256 of what it is sent, and
+ * nothing anyone can send has that SHA-256, so it refuses the device.
+ */
+export function hashDeviceToken(token: string, access?: ReadOnlyMark): string {
+  return access === 'read'
+    ? createHash('sha512').update(token).digest().subarray(0, 32).toString('hex')
+    : hashRemoteDaemonToken(token);
+}
+
+/** A new token for a device paired at this level. */
+export function newDeviceToken(access?: ReadOnlyMark): string {
+  const random = randomBytes(32).toString('base64url');
+  return access === 'read' ? readOnlyToken(random) : random;
+}
+
 export function authenticateRemoteDaemonBearerToken(
   authorizationHeader: string | string[] | undefined,
   clients: readonly RemoteDaemonClientRecord[],
@@ -41,8 +60,10 @@ export function authenticateRemoteDaemonBearerToken(
     };
   }
 
-  const tokenHash = hashRemoteDaemonToken(token);
-  const client = clients.find((candidate) => safeTokenHashEquals(candidate.tokenHash, tokenHash));
+  // The token and its record must agree on the level; a record whose level went missing matches no token.
+  const access = tokenAccess(token);
+  const tokenHash = hashDeviceToken(token, access);
+  const client = clients.find((candidate) => candidate.access === access && safeTokenHashEquals(candidate.tokenHash, tokenHash));
   if (!client) {
     return {
       ok: false,
@@ -104,8 +125,40 @@ export interface WorkspaceAccessPolicy {
   visibility: 'owner' | 'tailnet';
   /** Lowercased logins of the people with untagged devices in the current tailnet. */
   tailnetLogins: ReadonlySet<string>;
-  /** Checks a presented password for a login; null when password protection is off. */
-  verifySecret: ((secret: string, login: string) => 'valid' | 'invalid' | 'throttled') | null;
+  /** Checks presented passwords; null when password protection is off. */
+  verifySecret: WorkspaceSecretVerifier | null;
+}
+
+// Serve sends exactly one login; a repeated header is not Serve's.
+function workspaceLogin(loginHeader: string | string[] | undefined): string {
+  return Array.isArray(loginHeader) ? '' : (loginHeader ?? '').trim().toLowerCase();
+}
+
+/** The visibility check; the policy comes back when the login is let in. */
+function admitWorkspaceLogin(
+  login: string,
+  policy: WorkspaceAccessPolicy | null,
+): { ok: true; policy: WorkspaceAccessPolicy } | RemoteDaemonAuthFailure {
+  if (!login) {
+    return workspaceAuthFailure(
+      403,
+      'ERR_WORKSPACE_IDENTITY_REQUIRED',
+      'This machine accepts only requests that Tailscale Serve signs with a user login; tagged devices are refused.',
+    );
+  }
+  if (policy === null || !(
+    login === policy.ownerLogin.toLowerCase()
+    || (policy.visibility === 'tailnet' && policy.tailnetLogins.has(login))
+  )) {
+    return workspaceAuthFailure(
+      403,
+      'ERR_WORKSPACE_IDENTITY_REFUSED',
+      policy?.visibility === 'tailnet'
+        ? `This machine accepts people on its tailnet; ${login} is not one of them.`
+        : `This machine accepts only its owner's Tailscale login; ${login} is refused.`,
+    );
+  }
+  return { ok: true, policy };
 }
 
 /**
@@ -115,40 +168,24 @@ export interface WorkspaceAccessPolicy {
  *
  * Tailscale Serve (proxy mode) sets `Tailscale-User-Login` for user-owned devices, including
  * users a device was shared with, and strips any copy the caller sent; tagged devices get none.
+ *
+ * Async because a password not yet proved or refuted is hashed off the main thread.
  */
-export function authenticateWorkspaceRequest(
+export async function authenticateWorkspaceRequest(
   loginHeader: string | string[] | undefined,
   authorizationHeader: string | string[] | undefined,
   policy: WorkspaceAccessPolicy | null,
-): WorkspaceAuthResult {
-  // Serve sends exactly one login; a repeated header is not Serve's.
-  const login = Array.isArray(loginHeader) ? '' : (loginHeader ?? '').trim().toLowerCase();
-  if (!login) {
-    return workspaceAuthFailure(
-      403,
-      'ERR_WORKSPACE_IDENTITY_REQUIRED',
-      'This machine accepts only requests that Tailscale Serve signs with a user login; tagged devices are refused.',
-    );
-  }
-  const allowed = policy !== null && (
-    login === policy.ownerLogin.toLowerCase()
-    || (policy.visibility === 'tailnet' && policy.tailnetLogins.has(login))
-  );
-  if (!allowed) {
-    return workspaceAuthFailure(
-      403,
-      'ERR_WORKSPACE_IDENTITY_REFUSED',
-      policy?.visibility === 'tailnet'
-        ? `This machine accepts people on its tailnet; ${login} is not one of them.`
-        : `This machine accepts only its owner's Tailscale login; ${login} is refused.`,
-    );
-  }
-  if (policy.verifySecret) {
+): Promise<WorkspaceAuthResult> {
+  const login = workspaceLogin(loginHeader);
+  const admitted = admitWorkspaceLogin(login, policy);
+  if (!admitted.ok) return admitted;
+  const { verifySecret } = admitted.policy;
+  if (verifySecret) {
     const secret = extractBearerToken(authorizationHeader);
     if (!secret) {
       return workspaceAuthFailure(401, 'ERR_WORKSPACE_PASSWORD_REQUIRED', 'This machine is password protected; enter its password to connect.');
     }
-    const check = policy.verifySecret(secret, login);
+    const check = await verifySecret.check(secret, login);
     if (check === 'throttled') {
       return workspaceAuthFailure(429, 'ERR_WORKSPACE_PASSWORD_THROTTLED', 'Too many wrong passwords for this machine; try again in a minute.');
     }
@@ -157,6 +194,23 @@ export function authenticateWorkspaceRequest(
     }
   }
   return { ok: true, client: null };
+}
+
+/**
+ * Whether credentials that already got in are still let in, answered without hashing: the
+ * same visibility check, and a password only counts once a check proved it.
+ */
+export function isWorkspaceRequestAdmitted(
+  loginHeader: string | string[] | undefined,
+  authorizationHeader: string | string[] | undefined,
+  policy: WorkspaceAccessPolicy | null,
+): boolean {
+  const admitted = admitWorkspaceLogin(workspaceLogin(loginHeader), policy);
+  if (!admitted.ok) return false;
+  const { verifySecret } = admitted.policy;
+  if (!verifySecret) return true;
+  const secret = extractBearerToken(authorizationHeader);
+  return secret !== null && verifySecret.isProved(secret);
 }
 
 function workspaceAuthFailure(statusCode: number, code: string, message: string): RemoteDaemonAuthFailure {

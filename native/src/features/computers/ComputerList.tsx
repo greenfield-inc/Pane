@@ -7,9 +7,10 @@ import type { TailnetMachine } from '@shared/types/workspaceAccess';
 
 import { passwordProblem } from '@/auth/computers';
 import { useActiveHost } from '@/auth/hostsStore';
+import { useSidebarInset } from '@/features/layout/BesideColumn';
 import { TAILNET_STATE_TEXT } from '@/features/machines/machines';
 import { useTheme } from '@/theme';
-import { Button, Text, TextField } from '@/ui';
+import { Button, Skeleton, SkeletonSwap, Text, TextField } from '@/ui';
 
 import { OsLogo } from './OsLogo';
 import { useComputers, useConnectComputer } from './useComputers';
@@ -28,6 +29,7 @@ interface ComputerListProps {
 /** Your computers on Tailscale, as desktop Pane lists them: tap Connect, no code. */
 export function ComputerList({ directory, header, onConnected, connected: isConnected, onDirectoryChange }: ComputerListProps) {
   const theme = useTheme();
+  const sidebar = useSidebarInset();
   // At the largest text sizes the button goes under the name instead of squeezing it.
   const stacked = useWindowDimensions().fontScale >= 1.6;
   const computers = useComputers(directory);
@@ -128,6 +130,7 @@ export function ComputerList({ directory, header, onConnected, connected: isConn
   };
 
   return (
+    <View style={[styles.page, { backgroundColor: theme.colors.grouped }, sidebar]}>
     <LegendList
       testID="computers-list"
       data={machines}
@@ -137,14 +140,13 @@ export function ComputerList({ directory, header, onConnected, connected: isConn
       keyboardDismissMode="on-drag"
       refreshing={computers.isRefetching}
       onRefresh={() => void computers.refetch()}
-      style={{ backgroundColor: theme.colors.grouped }}
+      style={styles.page}
       contentContainerStyle={styles.content}
       renderItem={renderItem}
       ListHeaderComponent={(
         <View style={styles.header}>
           {header}
           {list?.ok ? <Text variant="sectionLabel" tone="muted" style={styles.label}>On {list.tailnet}</Text> : null}
-          {computers.isLoading ? <Text variant="subhead" tone="secondary">Looking for your computers…</Text> : null}
           {list && !list.ok ? <Text variant="subhead" tone="danger">{list.reason}. {list.fix}</Text> : null}
           {directoryProblem && directory ? (
             <View style={styles.password}>
@@ -169,17 +171,52 @@ export function ComputerList({ directory, header, onConnected, connected: isConn
           ) : computers.error ? <Text variant="subhead" tone="danger">{computers.error.message}</Text> : null}
         </View>
       )}
-      ListEmptyComponent={list?.ok ? (
-        <Text variant="subhead" tone="secondary">Open Pane on another computer on your Tailscale login to see it here.</Text>
-      ) : null}
+      ListEmptyComponent={(
+        <SkeletonSwap loading={computers.isLoading} skeleton={<ComputersSkeleton />}>
+          {list?.ok ? <Text variant="subhead" tone="secondary">Open Pane on another computer on your Tailscale login to see it here.</Text> : null}
+        </SkeletonSwap>
+      )}
     />
+    </View>
+  );
+}
+
+/** The "On <tailnet>" label over a card of computer rows, while the list loads. */
+function ComputersSkeleton() {
+  const theme = useTheme();
+  return (
+    <View testID="computers-skeleton" accessible accessibilityLabel="Loading computers">
+      <View style={[styles.label, styles.skeletonLabel]}><Skeleton width={120} height={13} /></View>
+      <View style={[styles.skeletonCard, { borderRadius: theme.radius.card, backgroundColor: theme.colors.card, borderColor: theme.colors.cardBorder }]}>
+        {[0.4, 0.55].map((width, index) => (
+          <View key={width} style={styles.skeletonRow}>
+            {index > 0 ? <View style={[styles.separator, { backgroundColor: theme.colors.border }]} /> : null}
+            <View style={styles.summary}>
+              <View style={styles.logo}><Skeleton width={20} height={20} radius={theme.radius.sm} /></View>
+              <View style={styles.text}>
+                <Skeleton width={`${width * 100}%`} height={16} style={styles.bone} />
+                <Skeleton width="30%" height={12} style={styles.bone} />
+              </View>
+              <Skeleton width={92} height={44} radius={theme.radius.md} />
+            </View>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  page: { flex: 1 },
   content: { paddingHorizontal: 16, paddingVertical: 16 },
   header: { gap: 12, marginBottom: 8 },
   label: { paddingHorizontal: 4 },
+  // Where the label sits once loaded: the header's 12 pt gap under it, less its 8 pt margin, then 8 pt above the rows.
+  skeletonLabel: { justifyContent: 'center', height: 18, marginTop: 4, marginBottom: 8 },
+  skeletonCard: { overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
+  // A computer row's footprint, inside the card's own border.
+  skeletonRow: { minHeight: 58, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 9 },
+  bone: { marginVertical: 3 },
   row: { minHeight: 58, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 9, gap: 8, borderLeftWidth: StyleSheet.hairlineWidth, borderRightWidth: StyleSheet.hairlineWidth },
   // Inset past the logo, as ListSection does below a row with a leading icon.
   separator: { position: 'absolute', top: 0, left: 54, right: 0, height: StyleSheet.hairlineWidth },

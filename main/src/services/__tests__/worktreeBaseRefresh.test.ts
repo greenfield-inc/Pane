@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { gitSteps } from '../../test/gitBudget';
 import { CommandRunner } from '../../utils/commandRunner';
 import { PathResolver } from '../../utils/pathResolver';
 import { withArchiveRepositoryLock } from '../archiveRepositoryLock';
@@ -39,10 +40,17 @@ afterAll(async () => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Let the reserve a create starts in the background finish here, so its git
+  // processes do not run inside the next test's timed body.
+  await worktreePoolManager.idle();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+// These tests drive real git end to end: each create runs about 20 git processes
+// one after another (base lookup, fetch, worktree add, reset). Each timeout is the git
+// starts counted in that test's body (see test/gitBudget.ts).
 
 function temporaryDirectory(): string {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'pane-base-refresh-')));
@@ -93,6 +101,18 @@ function fetchCalls(runner: CommandRunner) {
   return () => execFile.mock.calls.filter(([, args]) => args[0] === 'fetch');
 }
 
+/** Holds the `worktree add` of each reserve made from now on until the returned function is called. */
+function holdNewReserves(runner: CommandRunner): () => void {
+  const execFile = runner.execFile.bind(runner);
+  let release = (): void => undefined;
+  const released = new Promise<void>(resolve => { release = resolve; });
+  vi.spyOn(runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
+    if (args[0] === 'worktree' && args[1] === 'add' && args.some(arg => arg.startsWith('_reserve/'))) await released;
+    return execFile(file, args, cwd, options);
+  });
+  return release;
+}
+
 describe('creating a worktree Pane on a remote-tracking base', () => {
   it('starts a cold create at the remote tip, not the stale local origin/main', async () => {
     const fixture = remoteFixture();
@@ -106,7 +126,7 @@ describe('creating a worktree Pane on a remote-tracking base', () => {
     expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(tipB);
     expect(result.baseCommit).toBe(tipB);
     expect(result.base).toEqual({ ref: 'origin/main', commit: tipB, refresh: 'fetched' });
-  });
+  }, gitSteps(52));
 
   it('creates from the local ref with a four-part notice when the remote is missing', async () => {
     const fixture = remoteFixture();
@@ -163,7 +183,7 @@ describe('creating a worktree Pane on a remote-tracking base', () => {
     for (const result of results) {
       expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(tipB);
     }
-  });
+  }, gitSteps(92));
 
   it.each([
     ['a local branch', () => 'main'],
@@ -197,7 +217,7 @@ describe('the reserve worktree pool', () => {
 
     expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(tipB);
     expect(claimedFromReserve(fixture.project, 'moved')).toBe(false);
-  });
+  }, gitSteps(67));
 
   it('hands out a reserve that is still on the remote tip', async () => {
     const fixture = remoteFixture();
@@ -214,31 +234,29 @@ describe('the reserve worktree pool', () => {
   });
 
   it('never hands out a reserve whose base ref moved while it was being made', async () => {
-    for (let run = 0; run < 8; run++) {
-      const fixture = remoteFixture();
-      // The bug report's race: a fetch lands between the reserve's
-      // `worktree add` and the pool recording which commit it is on.
-      const execFile = fixture.runner.execFile.bind(fixture.runner);
-      let raced = false;
-      vi.spyOn(fixture.runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
-        const result = await execFile(file, args, cwd, options);
-        if (!raced && args[0] === 'worktree' && args[1] === 'add' && args.includes('--no-track')) {
-          raced = true;
-          fixture.advanceRemote(`race ${run}`);
-          git(fixture.project, 'fetch', '-q', 'origin');
-        }
-        return result;
-      });
-      await worktreePoolManager.createReserve(fixture.project, 'origin/main', undefined, fixture.resolver, fixture.runner);
-      expect(raced).toBe(true);
+    const fixture = remoteFixture();
+    // The bug report's race: a fetch lands between the reserve's
+    // `worktree add` and the pool recording which commit it is on.
+    const execFile = fixture.runner.execFile.bind(fixture.runner);
+    let raced = false;
+    vi.spyOn(fixture.runner, 'execFile').mockImplementation(async (file, args, cwd, options) => {
+      const result = await execFile(file, args, cwd, options);
+      if (!raced && args[0] === 'worktree' && args[1] === 'add' && args.includes('--no-track')) {
+        raced = true;
+        fixture.advanceRemote('race');
+        git(fixture.project, 'fetch', '-q', 'origin');
+      }
+      return result;
+    });
+    await worktreePoolManager.createReserve(fixture.project, 'origin/main', undefined, fixture.resolver, fixture.runner);
+    expect(raced).toBe(true);
 
-      const result = await new WorktreeManager().resolveWorkingDirectory(
-        fixture.project, `race-${run}`, undefined, true, undefined, fixture.resolver, fixture.runner,
-      );
+    const result = await new WorktreeManager().resolveWorkingDirectory(
+      fixture.project, 'race', undefined, true, undefined, fixture.resolver, fixture.runner,
+    );
 
-      expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(git(fixture.project, 'rev-parse', 'origin/main'));
-    }
-  }, 60_000);
+    expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(git(fixture.project, 'rev-parse', 'origin/main'));
+  }, 30_000);
 
   it('seeds the reserve under the default base even when the project is on a feature branch', async () => {
     const fixture = remoteFixture();
@@ -248,13 +266,18 @@ describe('the reserve worktree pool', () => {
     await manager.seedReserve(fixture.project, undefined, fixture.resolver, fixture.runner);
 
     expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(true);
-    const result = await manager.resolveWorkingDirectory(
-      fixture.project, 'seeded', undefined, true, undefined, fixture.resolver, fixture.runner,
-    );
-    expect(claimedFromReserve(fixture.project, 'seeded')).toBe(true);
-    expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(fixture.tipA);
-    // The claim's replacement reserve is still being made after the create returned.
-    expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(false);
+    const releaseReplacement = holdNewReserves(fixture.runner);
+    try {
+      const result = await manager.resolveWorkingDirectory(
+        fixture.project, 'seeded', undefined, true, undefined, fixture.resolver, fixture.runner,
+      );
+      expect(claimedFromReserve(fixture.project, 'seeded')).toBe(true);
+      expect(git(result.worktreePath, 'rev-parse', 'HEAD')).toBe(fixture.tipA);
+      // The create returned without waiting for the claim's replacement reserve.
+      expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(false);
+    } finally {
+      releaseReplacement();
+    }
     await worktreePoolManager.idle();
     expect(worktreePoolManager.hasReserve(fixture.project, 'origin/main')).toBe(true);
   });

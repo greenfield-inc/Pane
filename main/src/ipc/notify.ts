@@ -1,8 +1,13 @@
 import { ChatTabNotifyBridge } from '../services/chatTabs/notifyBridge';
+import { PAGE_IMAGE_CHANNEL, type PageImageRead } from '../../../shared/types/approvalPage';
+import { readOriginalImage } from '../services/pageAssets/originalImage';
 import { getChatTabManager, setChatTabNotify } from '../services/chatTabs';
 import { app, BrowserWindow, powerMonitor, type IpcMain } from 'electron';
+import { randomUUID } from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { isDesktopAlertHandedOff, showDesktopAlert } from './desktopAlerts';
 import type { AppServices } from './types';
 import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { paneCommandSignal, teammatePaneCaller } from '../daemon/commandRegistry';
@@ -10,6 +15,7 @@ import { remotePaneClientController } from '../daemon/client/remotePaneClient';
 import { getPaneEventSink } from '../core/runtime';
 import { hasHeadlessDaemonLaunchArg } from '../utils/runtimeMode';
 import { getMobilePushSender } from '../daemon/mobilePushSender';
+import { databaseService } from '../services/database';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import { submitOnlyToAgent } from './runpane';
@@ -25,20 +31,29 @@ import { normalizeAppearance } from '../../../shared/types/appearance';
 import { PaneError, paneErrorText } from '../../../shared/paneError';
 import { statusCard } from '../services/notify/workerContext';
 import { admitCard } from '../services/notify/cardAdmit';
-import { checkCard, fitLinks } from '../services/notify/cardCheck';
+import { assertCompact, compactWarnings, staleHeadlineWarning } from '../services/notify/compactCheck';
+import { compactText, keepShorts, type CompactText } from '../../../shared/approvalCompact';
+import { checkCard, fitLinks, type CardFields } from '../services/notify/cardCheck';
 import { summaryPage } from '../services/notify/summaryPage';
+import { approvalScopes, type ScopeLookup } from '../services/pageAssets/scopes';
+import { cardPageWarnings } from '../services/pageAssets/warnings';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import type { MachineHealthCard } from '../../../shared/types/machineHealth';
-import { NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyQuestion, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage } from '../../../shared/types/notify';
+import { isTabLink, NOTIFY_LINK_LABEL_MAX, NOTIFY_LINKS_MAX, NOTIFY_QUESTIONS_MAX, type NotifyCheckResult, type NotifyCommand, type NotifyItem, type NotifyLink, type NotifyRemoteCommand, type NotifyRequest, type NotifyResult, type NotifySession, type NotifySharedState, type NotifySummaryPage, type NotifyTodoLink } from '../../../shared/types/notify';
+import { checkedFileTabLinks, checkedTabLink, TAB_LINK_FORM } from '../services/notify/tabLinks';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import { thisMachineName, type ApprovalStore } from '../services/approvals/approvalStore';
-import type { LoopManager } from '../services/loops/loopManager';
 import type { JsonStoreImportOutcome } from '../database/jsonStoreImport';
 import type { AgentState } from '../../../shared/types/agentStatus';
-import { paneSecretNameProblem, paneSecretProjectProblem, teammateSecretRefusal } from '../../../shared/types/paneSecrets';
-import { paneSecretStore } from '../services/paneSecrets';
+import { leaseReferenceText, paneSecretNameProblem, paneSecretProjectProblem, teammateSecretRefusal } from '../../../shared/types/paneSecrets';
+import { paneSecretStore, secretLeaseStore } from '../services/paneSecrets';
+import { secretLeaseService } from '../services/secretLeaseRuntime';
+import type { SecretLeaseStart } from '../services/secretLeaseService';
 import { agentLabel } from '../../../shared/agents';
+import { openExternalUrl } from '../utils/openExternalUrl';
+import { DEFAULT_BROWSER_SETTINGS } from '../../../shared/types/browser';
+import { activeTodoService } from '../services/todos/todosFeature';
 
 const MAX_CHOICES = 9;
 const MAX_TEXT = 4_000;
@@ -46,23 +61,39 @@ const MAX_DETAIL = 20_000;
 const MAX_DETAIL_LABEL = 40;
 
 /** A related link as an agent sends it: checked further in parseLinks. */
+/** Which of an approval's pages an image is in (PAGE_IMAGE_CHANNEL). */
+const pageImageSourceSchema = boundary.union(
+  boundary.object({ kind: boundary.literal('summary') }),
+  boundary.object({ kind: boundary.literal('link'), path: boundary.nonEmptyString }),
+);
+
 const linkInputSchema = boundary.object({
   label: boundary.string,
   path: boundary.optional(boundary.string),
   url: boundary.optional(boundary.string),
   approval: boundary.optional(boundary.string),
+  panel: boundary.optional(boundary.string),
+  pane: boundary.optional(boundary.string),
 });
+const linkAddedFields = { addedBy: boundary.optional(boundary.string), addedAt: boundary.optional(boundary.number) };
 const linkSchema = boundary.union(
-  boundary.object({ label: boundary.nonEmptyString, path: boundary.nonEmptyString }),
-  boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString }),
+  // First: a tab link carries a url too, which is all an older Pane reads of it.
+  boundary.object({ label: boundary.nonEmptyString, panel: boundary.nonEmptyString, pane: boundary.nonEmptyString, url: boundary.nonEmptyString, main: boundary.optional(boundary.boolean) }),
+  boundary.object({ label: boundary.nonEmptyString, path: boundary.nonEmptyString, machine: boundary.optional(boundary.string), ...linkAddedFields }),
+  boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString, ...linkAddedFields }),
   boundary.object({ label: boundary.nonEmptyString, approval: boundary.nonEmptyString }),
 );
 const choiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
   was: boundary.optional(boundary.string),
 });
+/** The agent's small text (D-28); its limits are checked in compactCheck.ts, with the reason. */
+const compactSchema = boundary.object({ headline: boundary.optional(boundary.string), subhead: boundary.optional(boundary.string) });
 const subQuestionSchema = boundary.object({ title: boundary.string, choices: boundary.array(choiceSchema), why: boundary.optional(boundary.string) });
 const sessionSchema = boundary.object({
   id: boundary.nonEmptyString,
@@ -82,16 +113,18 @@ const notifyRequestSchema = boundary.object({
   suggestions: boundary.optional(boundary.array(boundary.string)),
   action: boundary.optional(boundary.object({ label: boundary.nonEmptyString, url: boundary.nonEmptyString })),
   secret: boundary.optional(boundary.object({ project: boundary.string, name: boundary.string })),
+  lease: boundary.optional(boundary.object({ project: boundary.string, names: boundary.array(boundary.string) })),
   links: boundary.optional(boundary.array(linkInputSchema)),
+  compact: boundary.optional(compactSchema),
   resume: boundary.optional(boundary.nonEmptyString),
   took: boundary.optional(boundary.string),
   tookAs: boundary.optional(boundary.enumeration('answer', 'question')),
+  close: boundary.optional(boundary.string),
   status: boundary.optional(boundary.string),
   update: boundary.optional(boundary.string),
   asked: boundary.optional(boundary.string),
   whatChanged: boundary.optional(boundary.string),
   relays: boundary.optional(boundary.nonEmptyString),
-  aboutSession: boundary.optional(boundary.nonEmptyString),
   returnAfterMs: boundary.optional(boundary.number),
   caller: boundary.object({
     paneId: boundary.optional(boundary.string),
@@ -101,21 +134,39 @@ const notifyRequestSchema = boundary.object({
   }),
 });
 
+const MAX_LEASE_NAMES = 20;
+
 const answerSchema = boundary.union(
   boundary.object({ picks: boundary.array(boundary.string), text: boundary.optional(boundary.string) }),
   boundary.object({ choice: boundary.nonEmptyString, note: boundary.optional(boundary.string) }),
-  boundary.object({ approved: boundary.boolean, note: boundary.optional(boundary.string) }),
+  boundary.object({
+    approved: boundary.boolean,
+    note: boundary.optional(boundary.string),
+    // Set only by the desktop that started the lease a lease card asks for.
+    lease: boundary.optional(boundary.object({
+      id: boundary.nonEmptyString,
+      expiresAt: boundary.string,
+      machines: boundary.array(boundary.string),
+      refused: boundary.optional(boundary.array(boundary.string)),
+    })),
+  }),
   boundary.object({ text: boundary.string }),
 );
+/** A pick or typed words for each question: only as an answer, which names the version they were typed on. */
+const questionAnswersSchema = boundary.object({ answers: boundary.array(boundary.object({ pick: boundary.optional(boundary.string), words: boundary.optional(boundary.string) })) });
+/** `version`: the item's version on the screen that answered; absent from a sender that predates it. */
+const answerCommandSchema = boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: boundary.union(answerSchema, questionAnswersSchema), version: boundary.optional(boundary.number) });
 const idCommand = <const T extends string>(type: T) => boundary.object({ type: boundary.literal(type), id: boundary.nonEmptyString });
 const notifyCommandSchema = boundary.union(
-  boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema }),
+  answerCommandSchema,
   idCommand('undo'),
   idCommand('dismiss'),
   idCommand('skip'),
   idCommand('open-in-pane'),
   idCommand('ask-agent'),
+  idCommand('open-resources'),
   boundary.object({ type: boundary.literal('open-link'), id: boundary.nonEmptyString, index: boundary.number, paneId: boundary.optional(boundary.nonEmptyString) }),
+  boundary.object({ type: boundary.literal('open-url'), id: boundary.nonEmptyString, url: boundary.nonEmptyString }),
   boundary.object({ type: boundary.literal('remind'), id: boundary.nonEmptyString, after: boundary.enumeration('3m', '5m', '15m', '10m', '1h', 'pane') }),
   boundary.object({ type: boundary.literal('hover-info'), id: boundary.nonEmptyString, hovering: boundary.boolean }),
   boundary.object({ type: boundary.literal('pause'), minutes: boundary.number }),
@@ -129,20 +180,8 @@ const notifyCommandSchema = boundary.union(
   boundary.object({ type: boundary.literal('override'), id: boundary.nonEmptyString, answer: answerSchema }),
   boundary.object({ type: boundary.literal('fix-reply'), id: boundary.nonEmptyString, as: boundary.enumeration('answer', 'question') }),
 );
-/** The question of Autopilot's rewrite: checked further in parseNotifyRequest. */
-const rewriteQuestionSchema = boundary.object({
-  ui: boundary.enumeration('options', 'approve', 'ask', 'info'),
-  title: boundary.string,
-  context: boundary.optional(boundary.string),
-  choices: boundary.optional(boundary.array(choiceSchema)),
-  questions: boundary.optional(boundary.array(subQuestionSchema)),
-  detail: boundary.optional(boundary.string),
-  detailLabel: boundary.optional(boundary.string),
-  suggestions: boundary.optional(boundary.array(boundary.string)),
-  links: boundary.optional(boundary.array(linkSchema)),
-});
 const notifyRemoteCommandSchema = boundary.union(
-  boundary.object({ type: boundary.literal('answer'), id: boundary.nonEmptyString, answer: answerSchema }),
+  answerCommandSchema,
   boundary.object({ type: boundary.literal('open-link'), id: boundary.nonEmptyString, index: boundary.number, paneId: boundary.optional(boundary.nonEmptyString) }),
   idCommand('undo'),
   idCommand('dismiss'),
@@ -152,9 +191,6 @@ const notifyRemoteCommandSchema = boundary.union(
   idCommand('reopen'),
   boundary.object({ type: boundary.literal('override'), id: boundary.nonEmptyString, answer: answerSchema }),
   boundary.object({ type: boundary.literal('fix-reply'), id: boundary.nonEmptyString, as: boundary.enumeration('answer', 'question') }),
-  boundary.object({ type: boundary.literal('agent-answer'), id: boundary.nonEmptyString, answer: answerSchema, because: boundary.nonEmptyString, machine: boundary.optional(boundary.string) }),
-  boundary.object({ type: boundary.literal('agent-close'), id: boundary.nonEmptyString, reason: boundary.nonEmptyString, machine: boundary.optional(boundary.string) }),
-  boundary.object({ type: boundary.literal('agent-rewrite'), id: boundary.nonEmptyString, question: rewriteQuestionSchema, reason: boundary.optional(boundary.string), machine: boundary.optional(boundary.string), newId: boundary.optional(boundary.nonEmptyString) }),
 );
 /** The server's name for the sender (httpApiServer fills it in), never the caller's own claim. */
 const remoteSenderSchema = boundary.object({ device: boundary.nonEmptyString });
@@ -197,6 +233,20 @@ const machineHealthCardSchema = boundary.object({
  * kind, a changed field) is dropped, and the item shows as a plain card whose choices still answer it.
  */
 const machineHealthField: BoundarySchema<MachineHealthCard | undefined> = { decode: current => decodeOptionalBoundary(current.value, machineHealthCardSchema) };
+const todoLinkSchema = boundary.object({
+  number: boundary.number,
+  title: boundary.string,
+  kind: boundary.optional(boundary.enumeration('review', 'stuck', 'question', 'reminder')),
+  installId: boundary.optional(boundary.string),
+  moreAttachments: boundary.optional(boundary.number),
+});
+/**
+ * A card's to-do link, read on its own (T-51): one this Pane can't read (a newer machine's kind, say) leaves the
+ * card unlinked, rather than refusing the card and with it every card that machine shares.
+ */
+const tolerantTodoLinkSchema: BoundarySchema<NotifyTodoLink | undefined> = {
+  decode: (cursor) => decodeOptionalBoundary(cursor.value, todoLinkSchema),
+};
 const notifyItemSchema = boundary.object({
   id: boundary.nonEmptyString,
   ui: boundary.enumeration('options', 'approve', 'ask', 'secret', 'info'),
@@ -209,6 +259,7 @@ const notifyItemSchema = boundary.object({
   summaryPage: boundary.optional(boundary.string),
   machineHealth: machineHealthField,
   statusFile: boundary.optional(boundary.string),
+  summarySections: boundary.optional(boundary.array(boundary.object({ heading: boundary.string, text: boundary.string }))),
   optionsOnly: boundary.optional(boundary.boolean),
   detail: boundary.optional(boundary.string),
   detailLabel: boundary.optional(boundary.string),
@@ -217,7 +268,19 @@ const notifyItemSchema = boundary.object({
   agentPrompt: boundary.optional(boundary.object({ yes: boundary.string, no: boundary.string, inTerminal: boundary.optional(boundary.boolean) })),
   secret: boundary.optional(boundary.object({ project: boundary.string, name: boundary.string, replaces: boundary.optional(boundary.boolean) })),
   secretError: boundary.optional(boundary.string),
+  lease: boundary.optional(boundary.object({
+    project: boundary.string,
+    names: boundary.array(boundary.string),
+    references: boundary.optional(boundary.record(boundary.string)),
+    lengthMs: boundary.optional(boundary.number),
+    machine: boundary.optional(boundary.string),
+    memoryOnly: boundary.optional(boundary.boolean),
+    renews: boundary.optional(boundary.string),
+  })),
+  leaseError: boundary.optional(boundary.string),
+  leaseAttempt: boundary.optional(boundary.number),
   links: boundary.optional(boundary.array(linkSchema)),
+  compact: boundary.optional(compactSchema),
   source: boundary.object({
     paneId: boundary.optional(boundary.string),
     panelId: boundary.optional(boundary.string),
@@ -270,6 +333,9 @@ const notifyItemSchema = boundary.object({
   }))),
   readyAgain: boundary.optional(boundary.number),
   relayedBy: boundary.optional(boundary.object({ panelId: boundary.string, name: boundary.string })),
+  // The to-do it is linked to, by its number on the asking machine (T-51): the renderer reads it with the card's
+  // machineId, so another machine's T-28 names that machine and never matches this one's. Absent from older machines.
+  todo: tolerantTodoLinkSchema,
 });
 const notifySharedStateSchema = boundary.object({
   machine: boundary.string,
@@ -284,7 +350,7 @@ const windowSizeSchema = boundary.object({ width: boundary.number, height: bound
 const panelAgentSchema = boundary.object({ agentType: boundary.optional(boundary.string) });
 
 /** What Notify reads from the app's services: the config, Panes by id, and the main window. */
-type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow'> & {
+type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'workspaceWatchLeases'> & Partial<Pick<AppServices, 'todoService'>> & {
   sessionManager: Pick<AppServices['sessionManager'], 'getSession'> & Partial<Pick<AppServices['sessionManager'], 'on' | 'off'>>;
   databaseService?: Pick<AppServices['databaseService'], 'getAllProjects'> & Partial<Pick<AppServices['databaseService'], 'getSession' | 'getPanel'>>;
   /** Files each Approvals item under its Session. */
@@ -292,8 +358,8 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow'> & {
     /** A Session member on another saved machine; its Pane and tabs are not in this computer's database. */
     remoteMember?(paneId: string): { machine: { id: string; label: string } } | undefined;
     approvalSession(paneId: string, panelId?: string): NotifySession | undefined;
-    approvalSessionsById(): Map<string, NotifySession>;
     approvalSessionRecord(sessionId: string): { name: string; paneId: string; archived: boolean } | undefined;
+    triggers?(): Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }>;
     on(event: 'changed', listener: () => void): void;
     off(event: 'changed', listener: () => void): void;
   };
@@ -301,8 +367,6 @@ type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow'> & {
   sessionInbox?: { all(): RunpaneInboxItem[]; subscribe(listener: () => void): () => void; subscribeEnded(listener: (ended: SessionInboxEnded) => void): () => void; ack?(ids: readonly string[]): void };
   approvalStore?: ApprovalStore;
   approvalImport?: JsonStoreImportOutcome;
-  /** Names the loop a caller runs for, to warn a loop off info cards. */
-  loopManager?: Pick<LoopManager, 'loopFor'>;
 };
 
 /** Seconds since this computer was used (D-144); QA's profiles on one Mac read theirs from a file (J33). */
@@ -338,37 +402,67 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
     if (pane.archived) return 'Pane archived';
   }
   if (panelId && database?.getPanel && !database.getPanel(panelId)) return ASKING_TAB_CLOSED;
+  // Autopilot asked it, and its old tab will never read a reply again (D-770).
+  if (panelId && getChatTabManager().isRemovedAutopilotTab(panelId)) return 'Autopilot was removed';
   return undefined;
+}
+
+/** How long a chat agent that can't take a message has to say so. */
+const CHAT_START_MS = 1_500;
+const CHAT_POLL_MS = 100;
+
+/**
+ * Types text into this computer's tab, only at a live agent's prompt: an owed answer, or a to-do's
+ * message (D-408). `busy` means try again later. `withBackgroundWork` also counts an agent at its prompt
+ * that reports itself working because a command it left in the background still runs. `wanted` is asked
+ * again right before the send and before each Enter (submitOnlyToAgent); with it, a chat send the agent
+ * refuses at once is `busy` too.
+ */
+export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { withBackgroundWork = false, wanted }: { withBackgroundWork?: boolean; wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
+  const panel = panelManager.getPanel(panelId);
+  // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
+  if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
+  if (panel.type === 'chat') {
+    if (getChatTabManager().isRemovedAutopilotTab(panelId)) return 'gone';
+    if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
+  } else {
+    // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
+    const status = withBackgroundWork && terminalPanelManager.restsWithBackgroundWork(panelId) ? 'idle' : terminalPanelManager.getAgentStatus(panelId);
+    if (status !== 'idle') return 'busy';
+    const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
+    // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
+    if (agentInForeground === undefined) return 'unsupported';
+    if (!tabTakesText(status, agentInForeground)) return 'busy';
+  }
+  try {
+    const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
+    if (wanted?.() === false) return 'busy';
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
+      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
+    if (result?.ok === false) return 'busy';
+    return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
+  } catch (error) {
+    // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
+    console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
+    return 'busy';
+  }
+}
+
+/** Whether the chat's agent failed or exited right after it was given this message. */
+export async function chatRefused(panelId: string, operationId: string): Promise<boolean> {
+  for (let waited = 0; waited < CHAT_START_MS; waited += CHAT_POLL_MS) {
+    const state = getChatTabManager().receipt(panelId, operationId)?.state;
+    if (state !== 'accepted') return state === 'failed';
+    await new Promise(resolve => setTimeout(resolve, CHAT_POLL_MS));
+  }
+  return false;
 }
 
 export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyServices, commandRegistry: PaneCommandRegistry): NotifyService {
   /** Every machine's state, once the machine connections start; "Show cards on" reads it from the first snapshot. */
   let machineList: (() => MachineState[]) | null = null;
   /** Types an owed answer into this computer's tab, only at a live agent's prompt. */
-  const typeHere = async (panelId: string, text: string): Promise<TabTypeOutcome> => {
-      const panel = panelManager.getPanel(panelId);
-      if (!panel) return 'gone';
-      if (panel.type === 'chat') {
-        if (getChatTabManager().agentState(panelId) !== 'idle') return 'busy';
-      } else {
-        // The status is free to read; the process group costs a `ps`, so only an idle tab pays for it.
-        const status = terminalPanelManager.getAgentStatus(panelId);
-        if (status !== 'idle') return 'busy';
-        const agentInForeground = await terminalPanelManager.readForegroundAgent(panelId);
-        // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
-        if (agentInForeground === undefined) return 'unsupported';
-        if (!tabTakesText(status, agentInForeground)) return 'busy';
-      }
-      try {
-        const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false }]);
-        const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit)), boundary.object({ ok: boundary.optional(boundary.boolean) }));
-        return result?.ok === false ? 'busy' : 'delivered';
-      } catch (error) {
-        // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.
-        console.warn(`[Notify] Couldn't type into tab ${panelId} yet:`, error);
-        return 'busy';
-      }
-    };
+  const typeHere = (panelId: string, text: string): Promise<TabTypeOutcome> => typeIntoLocalTab(commandRegistry, panelId, text);
 
   // Another computer whose Session holds one of this computer's Panes types its answers through here.
   commandRegistry.register(NOTIFY_TYPE_INTO_TAB, (request: PaneCommandValue) => {
@@ -390,17 +484,70 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     openLink: async (paneId, link) => {
       // Another approval opens in place on the card, never as a tab.
       if ('approval' in link) throw new PaneError('ERR_APPROVALS_LINK_OPEN', `${link.label} is another approval, which opens on the card itself. Nothing was opened.`, 'Open it from its tab on the approval.');
+      // A tab opens where it is: its own Pane comes forward on it, as a pane:// link to the tab does.
+      if (isTabLink(link)) {
+        await commandRegistry.invoke('runpane:panes:focus', [{ paneId: link.pane, panelId: link.panel, source: 'user' }]);
+        return;
+      }
       // A file page is titled by its label, as the card shows it.
       const target = 'path' in link ? { filePath: link.path } : link.url.startsWith('file:') ? { url: link.url, title: link.label } : { url: link.url };
       await commandRegistry.invoke('runpane:panels:open', [{ paneId, ...target, placement: 'tab', source: 'user' }]);
     },
+    linksOpenIn: () => services.configManager.getConfig().browser?.openLinksIn ?? DEFAULT_BROWSER_SETTINGS.openLinksIn,
+    openExternal: (url) => openExternalUrl(url),
     rendererArguments: () => buildWindowAppearanceOptions(normalizeAppearance(services.configManager.getConfig()).appearance, false, {}).additionalArguments,
     headless: hasHeadlessDaemonLaunchArg(),
     machine: thisMachineName(),
     secrets: {
       exists: (project, name) => paneSecretStore().has(project, name),
-      save: async (project, name, value) => { await paneSecretStore().set(project, name, value); },
+      save: async (project, name, value) => { await paneSecretStore().replaceValue(project, name, value); },
     },
+    leases: {
+      describe: (project, names) => {
+        const store = paneSecretStore();
+        const references: Record<string, string> = {};
+        for (const name of names) {
+          const reference = store.referenceOf(project, name);
+          if (!reference) continue;
+          references[name] = leaseReferenceText(reference, store.sitesOf(project, name));
+        }
+        // Only a desktop knows the length it will grant; a headless host's card shows none until a desktop shows it.
+        const lengthMs = secretLeaseService()?.lengthFor(project) ?? null;
+        return { references, lengthMs, memoryOnly: secretLeaseStore().memoryOnly() };
+      },
+    },
+    startLease: async (item, machineId) => {
+      const service = secretLeaseService();
+      const lease = item.lease;
+      if (!service || !lease) throw new PaneError('SECRET_LEASE_NEEDS_DESKTOP', 'This Pane can\'t start leases. Nothing was leased.', 'Press Start lease in Pane on your Mac or PC.');
+      const request: SecretLeaseStart = {
+        project: lease.project,
+        names: lease.names,
+        approved: lease.references ?? {},
+        machines: machineId ? [machineId] : [],
+        requestedBy: `${item.source.agent} in "${item.source.name}"`,
+      };
+      // The length the person approved: this desktop wrote it on the card it showed.
+      if (lease.lengthMs) request.lengthMs = lease.lengthMs;
+      if (lease.renews) {
+        request.renews = lease.renews;
+        request.fromReminder = true;
+      }
+      const started = await service.start(request);
+      const refused = started.refused.map(entry => `${entry.machine}: ${entry.reason}`);
+      // The machine that asked must hold it, or its agent can't use it.
+      if (machineId && refused.length > 0 && !lease.renews) {
+        await service.end(started.leaseId);
+        throw new PaneError('SECRET_LEASE_REFUSED', `The lease could not reach the machine that asked (${refused.join('; ')}). It was ended everywhere.`, 'Fix that machine, then press Start lease again.');
+      }
+      return { id: started.leaseId, expiresAt: started.expiresAt, machines: started.machines, refused };
+    },
+    // The queue already held it until this computer is where alerts go. Approvals' own Sound setting
+    // chimes. Dictate shows blocked tabs, so a tab's prompt is left to it (dictateShowsTabs); it shows
+    // no other approval, so those still notify while it runs.
+    dictateShowsTabs: () => isDesktopAlertHandedOff(services.workspaceWatchLeases),
+    isChatTab: (panelId) => panelManager.getPanel(panelId)?.type === 'chat',
+    alert: (title, body, onClick) => { showDesktopAlert(services, true, title, body, { onClick, silent: true, keepFromDictate: true }); },
     publish: (state) => getPaneEventSink().send('notify:shared-changed', state),
     sendToMachine: async (machineId, command) => {
       if (!saved) throw new PaneError('ERR_MACHINE_UNKNOWN', 'Pane is still starting its machine connections. Nothing was sent.', 'Answer again in a moment.');
@@ -426,18 +573,13 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     wslDistros: () => (services.databaseService?.getAllProjects() ?? [])
       .flatMap(project => project.wsl_enabled && project.wsl_distribution ? [project.wsl_distribution] : []),
     sessionOf: (paneId, panelId) => services.orchestrationSessionManager?.approvalSession(paneId, panelId),
-    sameLoop: (callerPaneId, askerPaneId) => {
-      const loopOf = (paneId: string) => services.loopManager?.loopFor({ paneId, sessionId: services.orchestrationSessionManager?.approvalSession(paneId)?.id })?.id;
-      const loop = loopOf(callerPaneId);
-      return loop !== undefined && loop === loopOf(askerPaneId);
-    },
     projectOf: (paneId) => {
       const projectId = services.databaseService?.getSession?.(paneId)?.project_id;
       return projectId === undefined || projectId === null ? undefined : services.databaseService?.getAllProjects().find(project => project.id === projectId)?.name;
     },
-    sessionsById: () => services.orchestrationSessionManager?.approvalSessionsById() ?? new Map(),
     sessionRecord: services.orchestrationSessionManager ? (sessionId) => services.orchestrationSessionManager?.approvalSessionRecord(sessionId) : undefined,
     memberMachine: (paneId) => services.orchestrationSessionManager?.remoteMember?.(paneId)?.machine.label,
+    todoOf: (panelId, explicit) => activeTodoService(services)?.todoLinkFor(panelId, explicit),
     onSessionsChanged: (listener) => {
       const sessions = services.orchestrationSessionManager;
       sessions?.on('changed', listener);
@@ -449,6 +591,11 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     askerPaneGone: (item) => (item.source.paneId && services.orchestrationSessionManager?.remoteMember?.(item.source.paneId)
       ? undefined
       : askerPaneGone(services.databaseService, item)),
+    askerClosing: ({ source }) => {
+      const panel = source.panelId ? panelManager.getPanel(source.panelId) : undefined;
+      if (!panel) return false;
+      return (panel.type === 'chat' && getChatTabManager().isClosing(panel.id)) || !!databaseService.getSession(panel.sessionId)?.archived;
+    },
     onAskersChanged: (listener) => {
       const stopPanels = panelManager.onPanelDeleted?.(listener);
       const manager = services.sessionManager;
@@ -487,44 +634,77 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
   remotePaneClientController.on('state-changed', showActiveMachine);
   showActiveMachine();
 
-  /** An info card disappears, and a loop runs while the person is away, so they rarely see one (#1446). */
-  const loopInfoWarning = (request: NotifyRequest): string[] => {
-    const { paneId } = request.caller;
-    if (request.ui !== 'info' || request.update !== undefined || !paneId) return [];
-    const loop = services.loopManager?.loopFor({ paneId, sessionId: services.orchestrationSessionManager?.approvalSession(paneId)?.id });
-    return loop
-      ? [`The loop "${loop.name}" runs while the person is away, and an info card disappears, so they will likely never see this one. Post findings on a card that waits: --ui options (such as "Got it" / "Not interested") or --ui approve.`]
-      : [];
+  // The folders an approval's pages may load files from (D-1): its Pane's worktree and its Session's folder.
+  const scopeLookup: ScopeLookup = { paneWorktree: (paneId) => services.sessionManager.getSession(paneId)?.worktreePath };
+  // C (T-181): a card's .html links and Explainer page, checked for references that won't show on another machine.
+  const pageWarningsFor = async (request: NotifyRequest, stored: CardFields | undefined): Promise<string[]> => {
+    if (request.resume || request.took !== undefined || request.close !== undefined) return [];
+    if (!request.links?.length && !request.summaryPage) return [];
+    // The scope of the item that will be served: the card an --update or --relays changes, else the new card as it is filed.
+    const scopes = approvalScopes(notify.servedFrom(request), scopeLookup);
+    // A check that fails says nothing: it is advice, never a reason to refuse the card.
+    return cardPageWarnings({ links: request.links }, { known: stored, summaryPage: request.summaryPage, scopes }).catch(() => []);
   };
 
   commandRegistry.register('runpane:notify', async (request: PaneCommandValue): Promise<NotifyResult> => {
     const parsed = parseNotifyRequest(request);
+    const todoRef = decodeOptionalBoundary(request, boundary.object({ todo: boundary.optional(boundary.string) }))?.todo?.trim();
+    if (todoRef) parsed.todoRef = todoRef;
     const teammate = teammatePaneCaller();
     // A secret card writes the owner's secret store, so a teammate cannot post one.
     if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
-    const warnings = [...admitNotifyCard(parsed), ...loopInfoWarning(parsed)];
+    if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
+    const stored = notify.storedCard(parsed);
+    const warnings = [...admitNotifyCard(parsed, stored)];
+    // The CLIs print these from runpane:notify:check before the card waits; here they ride with the
+    // result, so the card posts at once (in the order cards were sent) while its pages are read.
+    const pages = pageWarningsFor(parsed, stored);
     const result = await notify.ask(parsed, paneCommandSignal());
+    warnings.push(...await pages);
     // A card that wasn't shown (a worker's, sent back to its orchestrator) has nothing to warn about.
-    return warnings.length && !('unavailable' in result) ? { ...result, warnings } : result;
+    // The queue's own warnings (an --update that quoted an unread reply, say) stay with them.
+    return warnings.length && !('unavailable' in result) ? { ...result, warnings: [...result.warnings ?? [], ...warnings] } : result;
+  });
+
+  // The same checks as a card that is posted, and nothing posted: the CLIs run it before a card waits.
+  commandRegistry.register('runpane:notify:check', async (request: PaneCommandValue): Promise<NotifyCheckResult> => {
+    const parsed = parseNotifyRequest(request);
+    const teammate = teammatePaneCaller();
+    if (teammate && parsed.ui === 'secret') throw teammateSecretRefusal(teammate, 'ask for a secret');
+    if (teammate && parsed.lease) throw teammateSecretRefusal(teammate, 'ask for a lease');
+    const stored = notify.storedCard(parsed);
+    const warnings = [...admitNotifyCard(parsed, stored), ...await pageWarningsFor(parsed, stored)];
+    const { caller: _caller, returnAfterMs: _after, ...card } = parsed;
+    const small = smallTextOf(parsed, stored);
+    return small ? { check: true, card, warnings, small } : { check: true, card, warnings };
   });
 
   commandRegistry.register('notify:remote-snapshot', async () => notify.sharedState());
-  // An approval's Summary (P4): the asker's page or Pane's template, served with no scripts or network.
+  // An approval's Explainer (P4): the asker's page or Pane's template, served with no scripts or network.
   commandRegistry.register('notify:summary-page', async (id: PaneCommandValue, options?: PaneCommandValue): Promise<NotifySummaryPage> => {
     const wanted = decodeBoundary(id, boundary.nonEmptyString);
     const theme = decodeOptionalBoundary(options ?? {}, boundary.object({ theme: boundary.optional(boundary.enumeration('light', 'dark')) }))?.theme ?? 'light';
     const item = notify.queue.snapshot().items.find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
-    if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Summary to show. Nothing was changed.`, 'Open the approval again from Approvals.');
-    return summaryPage(item, theme);
+    if (!item) throw new PaneError('ERR_NOTIFY_GONE', `There's no approval ${wanted} on this machine any more, so it has no Explainer to show. Nothing was changed.`, 'Open the approval again from Approvals.');
+    return summaryPage(item, theme, approvalScopes(item, scopeLookup));
+  });
+  // The original of an image an approval's page shows shrunk to send (D-680): only from that approval's own pages.
+  commandRegistry.register(PAGE_IMAGE_CHANNEL, async (id: PaneCommandValue, source: PaneCommandValue, ref: PaneCommandValue): Promise<PageImageRead> => {
+    const wanted = decodeBoundary(id, boundary.nonEmptyString);
+    const from = decodeBoundary(source, pageImageSourceSchema);
+    const item = notify.queue.keptItems().find(candidate => candidate.id === wanted && (candidate.machineId ?? 'local') === 'local');
+    if (!item) return { kind: 'missing', message: `There's no approval ${wanted} on this machine any more.` };
+    const page = from.kind === 'summary'
+      ? item.summaryPage
+      : item.links?.find(link => 'path' in link && link.path === from.path && !link.machine) && from.path;
+    if (!page) return { kind: 'missing', message: 'That page is not one of this approval\'s.' };
+    return readOriginalImage(page, decodeBoundary(ref, boundary.nonEmptyString), approvalScopes(item, scopeLookup));
   });
   commandRegistry.register('notify:remote-command', async (command: PaneCommandValue, sender: PaneCommandValue) => {
     // A Mac names itself "studio.local" on its event stream; cards call it "studio".
     const device = decodeBoundary(sender, remoteSenderSchema).device.replace(/\.(local|lan|home|internal)$/i, '');
     const decoded: NotifyRemoteCommand = decodeBoundary(command, notifyRemoteCommandSchema);
-    // A forwarded rewrite takes the same checks here, on the machine that holds the item (F-8).
-    const rawQuestion = decodeBoundary(command, boundary.object({ question: boundary.optional(boundary.jsonObject) })).question;
-    const checked = decoded.type === 'agent-rewrite' && rawQuestion ? { ...decoded, question: parseRewriteQuestion(rawQuestion) } : decoded;
-    await notify.runRemote(checked, device, teammatePaneCaller());
+    await notify.runRemote(decoded, device, teammatePaneCaller());
     return null;
   });
 
@@ -538,7 +718,6 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     }
   });
   ipcMain.on('notify:window-size', (event, size: PaneCommandValue) => notify.resizeWindow(event.sender, decodeBoundary(size, windowSizeSchema)));
-  ipcMain.handle('notify:window-focus', (event) => notify.focusWindow(event.sender));
 
   app.on('browser-window-focus', (_event, window: BrowserWindow) => {
     if (window === services.getMainWindow()) notify.setMainWindowFocused(true);
@@ -556,7 +735,18 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
     if (change.state === 'idle') notify.queue.flushTabMessages();
   });
   terminalPanelManager.on('pause-changed', (change: { panelIds: string[]; paused: boolean }) => {
-    if (change.paused) notify.queue.withdrawForPanels(change.panelIds);
+    if (!change.paused) return;
+    // A Session put away with a repeating trigger on keeps its cards: its next run reads the answers.
+    const repeating = new Set(services.orchestrationSessionManager?.triggers?.()
+      .filter(session => session.triggers.some(trigger => trigger.enabled && trigger.cron !== undefined)).map(session => session.id));
+    const triggersOn = (panelId: string) => {
+      const paneId = panelManager.getPanel(panelId)?.sessionId;
+      const sessionId = paneId && services.orchestrationSessionManager?.approvalSession(paneId)?.id;
+      return !!sessionId && repeating.has(sessionId);
+    };
+    const kept = new Set(change.panelIds.filter(triggersOn));
+    notify.queue.letGoForPanels([...kept]);
+    notify.queue.withdrawForPanels(change.panelIds.filter(panelId => !kept.has(panelId)));
   });
   app.on('browser-window-created', (_event, window: BrowserWindow) => {
     window.on('closed', () => notify.closeFloatingWindowsIfAlone());
@@ -583,6 +773,7 @@ function startChatTabPrompts(notify: NotifyService, services: NotifyServices): v
     enabled: () => configManager.getConfig().answerPromptsFromPane !== false,
     answerPermission: (panelId, requestId, optionId) => getChatTabManager().answerPermission(panelId, requestId, optionId),
     answerQuestion: (panelId, questionId, answer) => getChatTabManager().answerQuestion(panelId, questionId, answer),
+    sendMessage: (panelId, text) => { getChatTabManager().send(panelId, { operationId: randomUUID(), text }); },
   });
   setChatTabNotify(bridge);
   app.on('will-quit', () => setChatTabNotify(undefined));
@@ -688,6 +879,16 @@ export function followSavedMachines(machines: NotifyMachines): void {
   followMachines?.(machines);
 }
 
+/**
+ * T-51: a card's to-do link is that machine's own to-do. A link naming another machine's install id than the
+ * one this machine connected to is shown unlinked rather than as the wrong to-do; a link or machine with no
+ * install id (an older Pane) is kept, since on screen a link is read with the card's machine.
+ */
+function withOwnTodoLinks(state: NotifySharedState, installId: string | undefined): NotifySharedState {
+  if (!installId || !state.items.some(item => item.todo?.installId && item.todo.installId !== installId)) return state;
+  return { ...state, items: state.items.map(item => (item.todo?.installId && item.todo.installId !== installId ? { ...item, todo: undefined } : item)) };
+}
+
 /** One Notify slot per saved machine: read on first sight, on reconnect and resync; kept, unanswerable, while offline. */
 function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): SavedMachinesLink {
   const queue = notify.queue;
@@ -701,10 +902,16 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
       return;
     }
     // A read finishing after the machine went offline must not mark its cards answerable again.
-    queue.setRemote(machineId, { machine: machine.label, online: machine.status !== 'offline', state });
+    queue.setRemote(machineId, { machine: machine.label, online: machine.status !== 'offline', state: withOwnTodoLinks(state, machine.installId) });
   };
   const read = async (machineId: string) => {
-    if (!known.has(machineId)) return;
+    const machine = known.get(machineId);
+    if (!machine) return;
+    // A machine this computer only watches shares no questions with it.
+    if (machine.access === 'read') {
+      queue.setRemote(machineId, null);
+      return;
+    }
     try {
       show(machineId, decodeOptionalBoundary((await machines.read(machineId, 'notify:remote-snapshot')).data, notifySharedStateSchema));
     } catch (error) {
@@ -719,7 +926,8 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
       listed.add(machine.id);
       const before = known.get(machine.id);
       known.set(machine.id, { ...machine });
-      if (machine.status === 'offline') queue.setRemote(machine.id, { machine: machine.label, online: false });
+      if (machine.access === 'read') queue.setRemote(machine.id, null);
+      else if (machine.status === 'offline') queue.setRemote(machine.id, { machine: machine.label, online: false });
       // A stream can recover without a resync here yet: read the machine again.
       else if (!before || (machine.status === 'online' && before.status !== 'online')) void read(machine.id);
       else if (before.label !== machine.label) queue.setRemote(machine.id, { machine: machine.label, online: true });
@@ -766,22 +974,44 @@ function linkSavedMachines(notify: NotifyService, machines: NotifyMachines): Sav
 /**
  * The card check every way of asking reaches (P3): a new card, a relayed one and an update are
  * tidied when they are old paragraph cards, refused for the two clear mistakes and warned on the
- * rest. Leaves the request as Pane posts it and returns the warnings. Info and secret cards, and
- * calls that ask nothing (resume, --took), aren't cards to check.
+ * rest. Leaves the request as Pane posts it and returns the warnings. Info, secret and lease cards
+ * (Pane words a lease), and calls that ask nothing (resume, --took, --close), aren't cards to check. `stored` is the card an
+ * --update or --relays call changes: the new version is checked as it will stand (its fields over
+ * the stored ones, its links or else the stored links, its Explainer page or else the stored one),
+ * and only paths it adds are checked.
  */
-function admitNotifyCard(request: NotifyRequest): string[] {
-  if (request.resume || request.took !== undefined) return [];
+function admitNotifyCard(request: NotifyRequest, stored?: CardFields): string[] {
+  if (request.resume || request.took !== undefined || request.close !== undefined) return [];
   if (request.update !== undefined) {
-    if (request.title === undefined && !request.choices && !request.questions) return [];
-    // An update changes only what it passes; the rest is the approval's, checked when it was asked.
-    const { refusal } = checkCard({ title: request.title ?? '', choices: request.choices, questions: request.questions });
-    if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
-    return [];
+    if (!stored) {
+      // No card to change (the update itself says why): only the update's own fields can be checked.
+      if (request.title === undefined && !request.choices && !request.questions && !request.compact) return [];
+      const own = { title: request.title ?? '', choices: request.choices, questions: request.questions, compact: request.compact };
+      const { refusal } = checkCard(own);
+      if (refusal) throw new PaneError(refusal.code, refusal.message, refusal.next);
+      assertCompact(own);
+      return [];
+    }
+    // A reworded choice keeps its button word unless the update gives a new one (S-9).
+    if (request.choices) request.choices = keepShorts(stored.choices, request.choices);
+    const revised = revisionOf(stored, request);
+    assertCompact(revised);
+    const admitted = admitCard(revised, { tidy: false, known: stored });
+    // Files it names join the card's links; without --links the update keeps the card's own.
+    if (admitted.attached.length) request.links = admitted.card.links;
+    // Only what the update gives is warned on again; a title changed under a kept headline always is.
+    const given = request.compact !== undefined || request.choices !== undefined || request.questions !== undefined;
+    return [...admitted.fileWarnings, ...(given ? compactWarnings(revised, { asks: false }) : []), ...staleHeadlineWarning(stored, revised, request.compact?.headline !== undefined)];
   }
-  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.title === undefined) return [];
+  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.lease || request.title === undefined) return [];
   // Only a card asked in words (or with options it hasn't got) is tidied into buttons.
   const tidy = request.ui === 'ask' || request.ui === 'options';
-  const admitted = admitCard({ title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links }, { tidy });
+  const fields: CardFields = stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, links: request.links, summaryPage: request.summaryPage };
+  if (!stored && request.compact) fields.compact = request.compact;
+  assertCompact(fields);
+  const admitted = admitCard(fields, { tidy, known: stored });
+  // Files the card's text names are attached as links; a relay without --links keeps the worker's.
+  if (admitted.attached.length) request.links = admitted.card.links;
   if (admitted.asSent) {
     const { card } = admitted;
     request.ui = 'options';
@@ -796,7 +1026,42 @@ function admitNotifyCard(request: NotifyRequest): string[] {
     if (card.links) request.links = card.links;
     request.asSent = admitted.asSent;
   }
-  return admitted.warnings;
+  // A lease card's words are Pane's own, not the agent's: it isn't asked for a headline.
+  const small = request.lease ? [] : compactWarnings({ ...admitted.card, compact: fields.compact });
+  return [...admitted.warnings, ...small];
+}
+
+/** `--check`: the small text of the card as Pane would post it (after admitNotifyCard), or undefined for a call that asks nothing. */
+function smallTextOf(request: NotifyRequest, stored: CardFields | undefined): CompactText | undefined {
+  if (request.resume || request.took !== undefined || request.close !== undefined) return undefined;
+  if (request.update !== undefined) return stored ? compactText(revisionOf(stored, request)) : undefined;
+  if (!request.ui || request.ui === 'info' || request.ui === 'secret' || request.title === undefined) return undefined;
+  return compactText(stored ? revisionOf(stored, request) : { title: request.title, context: request.context, choices: request.choices, questions: request.questions, compact: request.compact });
+}
+
+/**
+ * The card an --update or --relays call leaves: the fields it passes over the stored card's, as
+ * the queue applies them (questions replace choices and the other way round), and its links or
+ * else the card's own.
+ */
+function revisionOf(stored: CardFields, request: NotifyRequest): CardFields {
+  const card: CardFields = { title: request.title?.trim() ? request.title : stored.title };
+  const context = request.context ?? stored.context;
+  if (context !== undefined) card.context = context;
+  if (request.questions) card.questions = request.questions;
+  else if (request.choices) card.choices = request.choices;
+  else {
+    if (stored.choices) card.choices = stored.choices;
+    if (stored.questions) card.questions = stored.questions;
+  }
+  const links = request.links ?? stored.links;
+  if (links) card.links = links;
+  // Each part given replaces that part; the other is kept.
+  const compact = request.compact || stored.compact ? { ...stored.compact, ...request.compact } : undefined;
+  if (compact) card.compact = compact;
+  const summaryPage = request.summaryPage ?? stored.summaryPage;
+  if (summaryPage) card.summaryPage = summaryPage;
+  return card;
 }
 
 /** Checks a notify call the way the tool's schema promises, naming the field that's wrong. */
@@ -810,6 +1075,12 @@ function parseNotifyRequest(value: PaneCommandValue): NotifyRequest {
   const { links, ...rest } = decoded;
   const request: NotifyRequest = rest;
   if (request.resume) return request;
+  if (request.close !== undefined) {
+    if (!request.close.trim()) throw invalid('close needs the approval\'s id or Q-n.');
+    const { caller: _caller, close: _close, ...others } = request;
+    if (Object.values(others).some(value => value !== undefined)) throw invalid('close goes on its own: pass only the approval\'s id or Q-n.');
+    return request;
+  }
   if (request.took !== undefined) {
     if (!request.took.trim()) throw invalid('took needs the approval\'s id or Q-n.');
     if (!request.tookAs) throw invalid('took needs answer or question: --took <id|Q-n> question.');
@@ -841,6 +1112,13 @@ function parseNotifyRequest(value: PaneCommandValue): NotifyRequest {
   } else if (request.secret) {
     throw invalid(`secret only goes with ui: secret, not ${ui}.`);
   }
+  if (request.lease) {
+    // Created only by `runpane secrets lease`; the host words the title and fills in the rest.
+    if (ui !== 'approve') throw invalid(`lease only goes with ui: approve, not ${ui}.`);
+    if (request.lease.names.length === 0 || request.lease.names.length > MAX_LEASE_NAMES) throw invalid(`a lease names 1 to ${MAX_LEASE_NAMES} secrets.`);
+    const problem = paneSecretProjectProblem(request.lease.project) ?? request.lease.names.map(paneSecretNameProblem).find(Boolean) ?? null;
+    if (problem) throw invalid(problem);
+  }
   if (!request.title?.trim()) throw invalid('title is required.');
   if (request.title.length > MAX_TEXT) throw invalid(`title takes up to ${MAX_TEXT} characters.`);
   if ((request.detail?.length ?? 0) > MAX_DETAIL) throw invalid(`detail takes up to ${MAX_DETAIL} characters.`);
@@ -853,6 +1131,7 @@ function parseNotifyRequest(value: PaneCommandValue): NotifyRequest {
     throw invalid(`${request.choices ? 'choices' : 'questions'} only goes with ui: options, not ${ui}.`);
   }
   if (request.choices?.some(choice => choice.was !== undefined)) throw invalid('was only goes with update: it names a reworded choice\'s old label.');
+  if (request.compact && (ui === 'info' || ui === 'secret')) throw invalid(`compact (--headline, --subhead) only goes with ui options, approve or ask, not ${ui}.`);
   if (request.detail !== undefined && ui !== 'approve') throw invalid(`detail only goes with ui: approve, not ${ui}.`);
   if (request.detailLabel !== undefined && request.detail === undefined) throw invalid('detailLabel needs detail: it labels the button that shows it.');
   // Code points, as the CLIs count them.
@@ -900,7 +1179,7 @@ function readStatusContext(request: NotifyRequest, newCard: boolean): void {
   }
   if (card.summaryPage) request.summaryPage = request.caller.cwd && !path.isAbsolute(card.summaryPage) ? path.resolve(request.caller.cwd, card.summaryPage) : card.summaryPage;
   if (card.links) {
-    const files = card.links.map(link => ('path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
+    const files = (checkedFileTabLinks(card.links, 'needs_you.files') ?? []).map(link => (!isTabLink(link) && 'path' in link && request.caller.cwd && !path.isAbsolute(link.path) ? { ...link, path: path.resolve(request.caller.cwd, link.path) } : link));
     const fitted = fitLinks([...request.links ?? [], ...files], request.context);
     request.links = fitted.links;
     if (fitted.context !== undefined) request.context = fitted.context;
@@ -934,18 +1213,27 @@ function checkQuestions(questions: NonNullable<NotifyRequest['questions']>): voi
   });
 }
 
-/** Autopilot's rewrite takes the same checks as any notify call. */
-export function parseRewriteQuestion(value: PaneCommandValue, cwd?: string): NotifyQuestion {
-  const { caller: _caller, resume: _resume, relays: _relays, aboutSession: _about, returnAfterMs: _after, took: _took, tookAs: _tookAs, status: _status, update: _update, asked: _asked, whatChanged: _changed, ...question } = parseNotifyRequest({ ...decodeBoundary(value, boundary.jsonObject), caller: { cwd } });
-  if (!question.ui || !question.title) throw invalid('ui and title are required.');
-  return { ...question, ui: question.ui, title: question.title };
+/** The card fields another command takes exactly as notify does (T-147: `todos ask`, `todos comment --escalate`). */
+export const askedCardFields = {
+  title: boundary.optional(boundary.string),
+  context: boundary.optional(boundary.string),
+  choices: boundary.optional(boundary.array(choiceSchema)),
+  questions: boundary.optional(boundary.array(subQuestionSchema)),
+};
+
+/** Notify's own checks on those fields; card rules (title length, one recommended) are admitCard's. */
+export function checkCardFields(fields: { title?: string; context?: string; choices?: NotifyRequest['choices']; questions?: NotifyRequest['questions'] }): void {
+  if ((fields.title?.length ?? 0) > MAX_TEXT || (fields.context?.length ?? 0) > MAX_TEXT) throw invalid(`title and context take up to ${MAX_TEXT} characters.`);
+  if (fields.choices && fields.questions) throw invalid('pass choices or questions, not both.');
+  if (fields.choices) checkChoices(fields.choices, 'choices');
+  if (fields.questions) checkQuestions(fields.questions);
 }
 
 /**
  * Related links: up to 6, each a label and exactly one of a file path (relative to the asking
- * folder) or an http(s) URL.
+ * folder), an http(s) URL, another approval, or a Pane tab (`panel`, with an optional `pane`).
  */
-function parseLinks(links: Array<{ label: string; path?: string; url?: string; approval?: string }>, cwd: string | undefined): NotifyLink[] {
+function parseLinks(links: Array<{ label: string; path?: string; url?: string; approval?: string; panel?: string; pane?: string }>, cwd: string | undefined): NotifyLink[] {
   if (links.length > NOTIFY_LINKS_MAX) throw invalid(`links takes up to ${NOTIFY_LINKS_MAX} entries; it has ${links.length}.`);
   return links.map((link, index): NotifyLink => {
     const label = link.label.trim();
@@ -955,14 +1243,50 @@ function parseLinks(links: Array<{ label: string; path?: string; url?: string; a
     const filePath = link.path?.trim();
     const url = link.url?.trim();
     const approval = link.approval?.trim();
-    if ([filePath, url, approval].filter(Boolean).length !== 1) throw invalid(`${where} needs exactly one of path, url or approval.`);
+    const panel = link.panel?.trim();
+    if ([filePath, url, approval, panel].filter(Boolean).length !== 1) throw invalid(`${where} needs exactly one of path, url, approval or panel.`);
+    if (link.pane?.trim() && !panel) throw invalid(`${where}.pane only goes with panel: a tab is linked as ${TAB_LINK_FORM}.`);
+    if (panel) return checkedTabLink({ label, panel, pane: link.pane?.trim() || undefined }, where);
     if (approval) return { label, approval };
     if (url) {
-      if (!/^https?:\/\/\S+$/i.test(url)) throw invalid(`${where}.url must be an http(s) URL.`);
+      if (/^pane:/iu.test(url)) throw invalid(`${where}.url is a pane:// link, and url is only for http(s) pages; link a Pane tab as ${TAB_LINK_FORM}, with the panel id from the link's panel=.`);
+      const local = localFileUrl(url);
+      if (local === null) throw invalid(`${where}.url is a file:// URL that names no file on this computer (it needs file:///abs/path or file://localhost/abs/path); for a local file use {"label":…,"path":"/abs/path"}.`);
+      if (local !== undefined) return { label, path: local };
+      if (!/^https?:\/\/\S+$/i.test(url)) throw invalid(`${where}.url must be an http(s) URL; for a local file use {"label":…,"path":"/abs/path"}; url is only for http(s) pages.`);
       return { label, url };
     }
-    return { label, path: cwd && !path.isAbsolute(filePath ?? '') ? path.resolve(cwd, filePath ?? '') : filePath ?? '' };
+    const given = filePath?.startsWith('~/') ? path.join(os.homedir(), filePath.slice(2)) : filePath ?? '';
+    return { label, path: cwd && !path.isAbsolute(given) ? path.resolve(cwd, given) : given };
   });
+}
+
+/** file:///abs/path or file://localhost/abs/path: the only file URLs that name a file on this computer. */
+const LOCAL_FILE_URL = /^file:\/\/(?:localhost)?(\/[^?#]*)(?:[?#].*)?$/iu;
+
+/**
+ * A link url that names a local file (file://, an absolute path, ~/ or a Windows drive path) as
+ * that file's path, so a card asked with url still opens the file. Undefined for any other url;
+ * null for a file: URL that names no file here: another host (never a network share), a relative
+ * one, a bad escape, or on Windows no drive. runpane (npm and pip) reads them the same way.
+ */
+function localFileUrl(url: string): string | null | undefined {
+  if (/^file:/iu.test(url)) {
+    const match = LOCAL_FILE_URL.exec(url);
+    if (!match || /%(?:2f|5c)/iu.test(match[1])) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(match[1]);
+    } catch {
+      return null;
+    }
+    if (process.platform !== 'win32') return decoded;
+    return /^\/[A-Za-z]:\//u.test(decoded) ? decoded.slice(1).replace(/\//gu, '\\') : null;
+  }
+  if (url.startsWith('~/')) return path.join(os.homedir(), url.slice(2));
+  if (/^[A-Za-z]:[\\/]/u.test(url)) return url;
+  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  return undefined;
 }
 
 function invalid(reason: string): PaneError {

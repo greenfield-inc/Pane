@@ -1,9 +1,10 @@
+import { resolvePaneDir } from './env';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { boundary, decodeBoundary } from './boundaryDecoder';
 import type { ParsedArgs } from './commands';
 import { RUNPANE_CONTRACT } from './generated/contract';
+import { isTodoCommand, todosDisabledError, todosOn, withoutTodoArguments, withoutTodoLines } from './todosFeature';
 
 type DocKind = 'doc' | 'skill' | 'help' | 'command';
 
@@ -19,34 +20,38 @@ const DEFAULT_LIMIT = 5;
 const EXCERPT_CHARS = 240;
 
 /**
- * Everything `docs search` covers: docs/*.md (indexed at build time next to this file),
+ * Everything `docs search` covers: the docs folder's Markdown and HTML (indexed at build time next to this file),
  * runpane help topics and per-command context from the contract, and the Pane Chat
  * skills the Pane app installed in its data directory.
  */
-export function loadDocs(paneDir: string | undefined): DocEntry[] {
+export function loadDocs(paneDir: string | undefined, todos = todosOn()): DocEntry[] {
   const entries: DocEntry[] = [];
   const indexFile = path.join(__dirname, 'docs-index.json');
   const bundledIndex = process.env.RUNPANE_BUNDLED_DOCS_INDEX;
   const indexJson = bundledIndex ?? (fs.existsSync(indexFile) ? fs.readFileSync(indexFile, 'utf8') : undefined);
   if (indexJson) {
     for (const doc of decodeBoundary(JSON.parse(indexJson), indexedDocSchema)) {
-      entries.push({ ...doc, kind: 'doc' });
+      if (!todos && isTodoDoc(doc.path)) continue;
+      entries.push({ ...doc, kind: 'doc', text: todos ? doc.text : withoutTodoLines(doc.text.split('\n')).join('\n') });
     }
   }
   for (const [topic, lines] of Object.entries(RUNPANE_CONTRACT.help.npm)) {
-    entries.push({ path: `help/${topic}`, title: `runpane help ${topic}`, kind: 'help', text: lines.join('\n') });
+    if (!todos && isTodoCommand(topic)) continue;
+    entries.push({ path: `help/${topic}`, title: `runpane help ${topic}`, kind: 'help', text: (todos ? lines : withoutTodoLines(lines)).join('\n') });
   }
-  for (const command of Object.values(RUNPANE_CONTRACT.agentContext.commands)) {
+  for (const contractCommand of Object.values(RUNPANE_CONTRACT.agentContext.commands)) {
+    if (!todos && isTodoCommand(contractCommand.name)) continue;
+    const command = todos ? contractCommand : withoutTodoArguments(contractCommand);
     const text = [
       command.summary,
       command.details,
       ...command.arguments.map((arg) => `${arg.name}${'value' in arg ? ` ${arg.value}` : ''}: ${arg.description}`),
-      ...('notes' in command ? command.notes : []),
+      ...(command.notes ?? []),
       ...command.examples,
     ].join('\n');
     entries.push({ path: `command/${command.name}`, title: `runpane ${command.name}`, kind: 'command', text });
   }
-  const skillsDir = path.join(paneDir ?? process.env.PANE_DIR ?? path.join(os.homedir(), '.pane'), 'skills', 'pane-chat');
+  const skillsDir = path.join(resolvePaneDir(paneDir), 'skills', 'pane-chat');
   for (const [dir, prefix] of [[path.join(skillsDir, 'skills'), 'skills'], [skillsDir, 'skills']] as const) {
     if (!fs.existsSync(dir)) continue;
     for (const name of fs.readdirSync(dir).sort()) {
@@ -68,7 +73,8 @@ export function runDocsSearch(parsed: ParsedArgs): number {
   const results = loadDocs(parsed.paneDir)
     .map((doc) => ({ doc, score: score(doc, terms) }))
     .filter((hit) => hit.score > 0)
-    .sort((a, b) => b.score - a.score || a.doc.path.localeCompare(b.doc.path))
+    // On a tie, a guide comes before a command's reference: it says how the commands fit together.
+    .sort((a, b) => b.score - a.score || Number(a.doc.kind === 'command') - Number(b.doc.kind === 'command') || a.doc.path.localeCompare(b.doc.path))
     .slice(0, limit)
     .map(({ doc }) => ({ path: doc.path, title: doc.title, kind: doc.kind, excerpt: excerpt(doc.text, terms) }));
   if (parsed.json) {
@@ -84,7 +90,9 @@ export function runDocsSearch(parsed: ParsedArgs): number {
 export function runDocsRead(parsed: ParsedArgs): number {
   const wanted = parsed.doc?.trim().replace(/^\/+/, '');
   if (!wanted) throw new Error('runpane docs read requires --doc.');
-  const doc = loadDocs(parsed.paneDir).find((entry) => entry.path === wanted);
+  const todos = todosOn();
+  if (!todos && (isTodoDoc(wanted) || /^(help|command)\/todos\b/.test(wanted))) throw todosDisabledError();
+  const doc = loadDocs(parsed.paneDir, todos).find((entry) => entry.path === wanted);
   if (!doc) {
     throw new Error(`No Pane doc at "${wanted}". Run \`runpane docs search --query <words>\` and use a path it returns.`);
   }
@@ -119,4 +127,9 @@ function excerpt(text: string, terms: string[]): string {
   const start = Math.max(0, at - EXCERPT_CHARS / 3);
   const slice = text.slice(start, start + EXCERPT_CHARS).replace(/\s+/g, ' ').trim();
   return `${start > 0 ? '…' : ''}${slice}${start + EXCERPT_CHARS < text.length ? '…' : ''}`;
+}
+
+/** docs/TODOS.md, the note that To-dos was removed: not an agent's guide, so it isn't served. */
+function isTodoDoc(docPath: string): boolean {
+  return /(^|\/)TODOS\.md$/i.test(docPath);
 }

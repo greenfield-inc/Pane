@@ -3,7 +3,7 @@ import { GitBranch, Keyboard, Minimize2, Radio, TerminalSquare, Trash2, X } from
 import { AgentStatusDot } from '../ui/AgentStatusDot';
 import { useMissionControlTerminal } from '../../hooks/useMissionControlTerminal';
 import { useConfigStore } from '../../stores/configStore';
-import { toAgentDisplayStatus } from '../../utils/agentStatus';
+import { toAgentDisplayStatus } from '../../../../shared/utils/agentStatus';
 import { buildTerminalFontFamily, DEFAULT_TERMINAL_FONT_FAMILY } from '../../utils/terminalTheme';
 import {
   charWidthRatio, fittedWidth, fitFontSize, MIN_TILE_FONT_SIZE, rowHeight, widestLine,
@@ -11,7 +11,7 @@ import {
 import { agentTypeLabel, describeMissionControlTile, STATE_LABEL } from '../../utils/missionControlGrouping';
 import type { AgentDisplayStatus } from '../../../../shared/types/agentStatus';
 import type { MissionControlTileModel } from '../../../../shared/types/missionControl';
-import { formatTimeAgo } from '../../utils/timestampUtils';
+import { formatTimeAgo } from '../../../../shared/utils/timestampUtils';
 
 /**
  * Row heights the tile budgets its body against.
@@ -177,6 +177,8 @@ function SnapshotSurface({ text, height, fontFamily, ptyCols, isLive }: {
 
 function LiveTerminalSurface({
   panelId,
+  sessionId,
+  isCliPanel,
   cols,
   rows,
   height,
@@ -186,6 +188,9 @@ function LiveTerminalSurface({
   onEscapeExit,
 }: {
   panelId: string;
+  sessionId: string;
+  /** The tile shows a managed agent CLI, which changes what Shift+Enter and a multi-line paste do. */
+  isCliPanel: boolean;
   cols: number | null;
   rows: number | null;
   height: number;
@@ -199,6 +204,8 @@ function LiveTerminalSurface({
     wrapperRef, containerRef, error, focusTerminal, bottomOverflow, clippedRight, heightShortfall,
   } = useMissionControlTerminal({
     panelId,
+    sessionId,
+    isCliPanel,
     cols,
     rows,
     interactive,
@@ -232,6 +239,7 @@ function LiveTerminalSurface({
       */}
       <div
         ref={containerRef}
+        data-terminal-panel-id={panelId}
         className={fitWholeGrid
           ? 'absolute left-1/2 -translate-x-1/2'
           : 'absolute inset-x-0'}
@@ -448,7 +456,7 @@ export const MissionControlTile = memo(function MissionControlTile({
             onClick={() => onClose(tile)}
             aria-label={`Close ${tile.sessionName}`}
             title="Close this pane"
-            className="flex-shrink-0 rounded p-0.5 text-text-muted opacity-0 transition-opacity hover:bg-status-error/15 hover:text-status-error focus-visible:opacity-100 group-hover:opacity-100"
+            className="needs-full-access flex-shrink-0 rounded p-0.5 text-text-muted opacity-0 transition-opacity hover:bg-status-error/15 hover:text-status-error focus-visible:opacity-100 group-hover:opacity-100"
           >
             <Trash2 className="h-2.5 w-2.5" aria-hidden="true" />
           </button>
@@ -458,6 +466,10 @@ export const MissionControlTile = memo(function MissionControlTile({
       {showLive ? (
         <LiveTerminalSurface
           panelId={tile.panelId}
+          sessionId={tile.sessionId}
+          // Mission Control lists agent panels only (main/src/ipc/missionControl.ts), whichever
+          // agent they run, so a tile follows the same agent rules as its tab.
+          isCliPanel
           cols={ptyDims.cols}
           rows={ptyDims.rows}
           height={bodyHeight}
@@ -488,7 +500,7 @@ export const MissionControlTile = memo(function MissionControlTile({
           onClick={() => onFocusAgent(tile)}
           aria-label={`Interact with ${tile.sessionName}`}
           title="Click to answer or type"
-          className="absolute inset-x-0 bottom-5 top-6 z-10 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-interactive"
+          className="needs-full-access absolute inset-x-0 bottom-5 top-6 z-10 cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-interactive"
         >
           <span className="sr-only">Interact with {tile.sessionName}</span>
           <span

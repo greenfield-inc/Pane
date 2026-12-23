@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink, File, Folder, Loader2, RotateCw } from 'lucide-react';
 import type { ListeningPortsSnapshot } from '../../../../shared/types/listeningPorts';
 import { filePreviewKind, type FilePreviewKind } from '../../../../shared/utils/filePreview';
@@ -6,6 +6,10 @@ import { cn } from '../../utils/cn';
 import type { RemoteFileEntry, RemoteRuntimeAdapter } from '../runtime/remoteRuntimeAdapter';
 import { isNativeMobile, openNativeExternalUrl } from '../runtime/nativeMobile';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
+import { TextFileNotices } from '../../components/panels/editor/TextFileNotices';
+import { OpenTextFile } from '../../services/openTextFile';
+import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
+import { textEdits } from '../../../../shared/utils/mergeText';
 import { phoneMediaUrl } from '../../../../shared/utils/phonePage';
 
 interface RemoteExplorerPanelProps {
@@ -21,34 +25,16 @@ const TOOL_BUTTON = 'flex h-8 w-8 flex-shrink-0 items-center justify-center roun
 const MEDIA_KINDS: ReadonlySet<FilePreviewKind> = new Set(['image', 'pdf', 'video', 'audio']);
 /** Larger text files stay on the desktop: a phone text area slows to a crawl well before this. */
 const MAX_EDIT_BYTES = 1024 * 1024;
+const filesChangedSchema = boundary.object({ sessionId: boundary.string, paths: boundary.nullable(boundary.array(boundary.string)) });
+const noText = () => null;
+const neverChanges = () => () => undefined;
 
-// Switching tabs or panes unmounts the Explorer. These keep its open file, by panel, and its
-// unsaved drafts and in-flight saves, by pane and path, until the app closes.
+// Switching tabs or panes unmounts the Explorer. These keep its open file, by panel, and the text
+// files with unsaved or still saving text, by computer, pane and path, until the app closes.
 const openFiles = new Map<string, RemoteFileEntry>();
-const unsavedDrafts = new Map<string, TextState>();
-/** Resolves to null once `content` is on the host, or to the reason it is not. */
-const pendingSaves = new Map<string, { content: string; done: Promise<string | null> }>();
-
-/**
- * Writes `content` and, when it lands, marks it saved in the cached draft, so a save that
- * outlives its editor still updates what the next editor shows.
- */
-function startSave(key: string, content: string, write: () => Promise<void>) {
-  const done = write().then(
-    () => {
-      const cached = unsavedDrafts.get(key);
-      if (cached?.kind === 'text') {
-        if (cached.draft === content) unsavedDrafts.delete(key);
-        else unsavedDrafts.set(key, { ...cached, saved: content });
-      }
-      return null;
-    },
-    (error: Error) => error.message || 'Could not save the file.',
-  ).finally(() => pendingSaves.delete(key));
-  const pending = { content, done };
-  pendingSaves.set(key, pending);
-  return pending;
-}
+/** Shows `file` in an Explorer tab the next time it opens. */
+export function showInExplorer(panelId: string, file: RemoteFileEntry): void { openFiles.set(panelId, file); }
+const unsavedTexts = new Map<string, OpenTextFile>();
 
 /**
  * The phone's Explorer tab: the pane's worktree as a tree, a text editor that saves to the host,
@@ -105,7 +91,7 @@ export function RemoteExplorerPanel({ adapter, panelId, sessionId, ports, onErro
     const close = () => setOpenFile(null);
     return kind && MEDIA_KINDS.has(kind)
       ? <MediaFileView file={openFile} kind={kind} media={phoneMediaUrl(openFile.path, ports, sessionId)} onBack={close} onError={onError} />
-      : <TextFileView adapter={adapter} sessionId={sessionId} file={openFile} onBack={close} onError={onError} />;
+      : <TextFileView adapter={adapter} sessionId={sessionId} file={openFile} host={ports?.host ?? null} onBack={close} />;
   }
 
   const renderFolder = (path: string, depth: number) => {
@@ -168,83 +154,80 @@ function rowIndent(depth: number): string {
   return `${0.5 + depth * 0.875}rem`;
 }
 
-type TextState =
-  | { kind: 'loading' }
-  /** A text area holds `\n` line endings only; `lineEnding` is the file's own, restored on save. */
-  | { kind: 'text'; saved: string; draft: string; lineEnding: '\n' | '\r\n' }
-  | { kind: 'notice'; message: string };
+/** Puts `text` in the box by changing only what differs, so the cursor stays at the same words. */
+function showInTextArea(box: HTMLTextAreaElement | null, text: string): void {
+  if (!box || box.value === text) return;
+  for (const { start, end, text: added } of textEdits(box.value, text).reverse()) box.setRangeText(added, start, end, 'preserve');
+  // React reads what the box last had from this setter, and would miss an edit that brings the old text back.
+  const { selectionStart, selectionEnd } = box;
+  box.value = text;
+  box.setSelectionRange(selectionStart, selectionEnd);
+}
 
-/** A worktree text file in a text area; Save writes it to the host. */
-function TextFileView({ adapter, sessionId, file, onBack, onError }: {
+/** A worktree text file in a text area; Save writes it to the host, which merges what another program wrote there. */
+function TextFileView({ adapter, sessionId, file, host, onBack }: {
   adapter: RemoteRuntimeAdapter;
   sessionId: string;
   file: RemoteFileEntry;
+  /** The computer with the file. */
+  host: string | null;
   onBack(): void;
-  onError(message: string): void;
 }) {
-  const draftKey = `${sessionId}\0${file.path}`;
-  const [text, setText] = useState<TextState>(() => unsavedDrafts.get(draftKey) ?? { kind: 'loading' });
-  const [saving, setSaving] = useState(() => pendingSaves.has(draftKey));
+  const draftKey = `${adapter.profile.baseUrl}:${sessionId}:${file.path}`;
+  const [text, setText] = useState<OpenTextFile | null>(() => unsavedTexts.get(draftKey) ?? null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const state = useSyncExternalStore(text?.subscribe ?? neverChanges, text?.get ?? noText);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const dirty = text.kind === 'text' && text.draft !== text.saved;
-
-  /** Waits for a save, this editor's or one an earlier visit started, and shows how it ended. */
-  const follow = useCallback((pending: { content: string; done: Promise<string | null> }) => {
-    let active = true;
-    setSaving(true);
-    void pending.done.then(error => {
-      if (!active) return;
-      setSaving(false);
-      if (error) {
-        onError(error);
-        return;
-      }
-      setText(current => (current.kind === 'text' ? { ...current, saved: pending.content } : current));
-      setConfirmingDiscard(false);
-    });
-    return () => { active = false; };
-  }, [onError]);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const dirty = state?.unsaved ?? false;
+  const saving = state?.saving ?? false;
 
   useEffect(() => {
-    const pending = pendingSaves.get(draftKey);
-    return pending ? follow(pending) : undefined;
-  }, [draftKey, follow]);
-
-  useEffect(() => {
-    if (dirty) unsavedDrafts.set(draftKey, text);
-    else unsavedDrafts.delete(draftKey);
-  }, [draftKey, dirty, text]);
-
-  useEffect(() => {
-    // An unsaved draft from an earlier visit wins over the host's copy.
-    if (unsavedDrafts.has(draftKey)) return;
+    // Unsaved text from an earlier visit stays, with what changed on the host since. The connection may be a new one.
+    if (text) {
+      void text.reconnected(adapter.textFile(sessionId, file.path));
+      return;
+    }
     if ((file.size ?? 0) > MAX_EDIT_BYTES) {
-      setText({ kind: 'notice', message: `${file.name} is larger than 1 MB. Open it on a desktop.` });
+      setNotice(`${file.name} is larger than 1 MB. Open it on a desktop.`);
       return;
     }
     let cancelled = false;
-    adapter.readTextFile(sessionId, file.path).then(
-      content => {
+    OpenTextFile.open({
+      host: adapter.textFile(sessionId, file.path), draftKey, autosaveMs: null,
+      machine: () => host,
+    }).then(
+      opened => {
         if (cancelled) return;
-        if (content === null) {
-          setText({ kind: 'notice', message: `${file.name} is a binary file with no phone preview.` });
-          return;
-        }
-        const normalized = content.replace(/\r\n/gu, '\n');
-        setText({ kind: 'text', saved: normalized, draft: normalized, lineEnding: normalized === content ? '\n' : '\r\n' });
+        if (opened instanceof OpenTextFile) setText(opened);
+        else setNotice(opened.binary ? `${file.name} is a binary file with no phone preview.` : opened.error ?? 'Could not read the file');
       },
-      (error: Error) => { if (!cancelled) setText({ kind: 'notice', message: error.message }); },
+      (error: Error) => { if (!cancelled) setNotice(error.message); },
     );
     return () => { cancelled = true; };
-  }, [adapter, sessionId, file, draftKey]);
+    // oxlint-disable-next-line react/exhaustive-deps -- opens once per file; the host's name is only said in a message
+  }, [adapter, sessionId, file, draftKey, text]);
 
-  const save = () => {
-    // One write per file at a time, so an older save can never land after a newer one.
-    if (text.kind !== 'text' || pendingSaves.has(draftKey)) return;
-    const content = text.draft;
-    const onDisk = text.lineEnding === '\n' ? content : content.replace(/\n/gu, '\r\n');
-    follow(startSave(draftKey, content, () => adapter.writeTextFile(sessionId, file.path, onDisk)));
-  };
+  useEffect(() => {
+    if (!text) return;
+    unsavedTexts.set(draftKey, text);
+    const refresh = () => { if (document.visibilityState === 'visible') void text.refresh(); };
+    document.addEventListener('visibilitychange', refresh);
+    const stopText = text.subscribe(() => showInTextArea(boxRef.current, text.get().content));
+    const stopEvents = adapter.onEvent(event => {
+      if (event.channel !== 'session:files-changed') return;
+      const change = decodeOptionalBoundary(event.args[0], filesChangedSchema);
+      if (change?.sessionId === sessionId && (!change.paths || change.paths.includes(file.path.replace(/\\/gu, '/')))) refresh();
+    });
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      stopEvents();
+      stopText();
+      if (!text.settled) return;
+      unsavedTexts.delete(draftKey);
+      void text.close();
+    };
+  }, [adapter, sessionId, file.path, draftKey, text]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-bg-primary">
@@ -252,35 +235,34 @@ function TextFileView({ adapter, sessionId, file, onBack, onError }: {
         <button
           type="button"
           disabled={!dirty || saving}
-          onClick={save}
+          onClick={() => { setConfirmingDiscard(false); void text?.save({ recreate: state?.problem?.missing }); }}
           className="flex h-8 w-16 flex-shrink-0 items-center justify-center rounded-md bg-interactive text-sm font-medium text-text-on-interactive hover:bg-interactive-hover disabled:bg-surface-secondary disabled:text-text-tertiary"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Saving" /> : 'Save'}
         </button>
       </FileHeader>
 
-      {confirmingDiscard && (
+      {confirmingDiscard && dirty && (
         <div role="alert" className="flex flex-shrink-0 items-center gap-2 border-b border-border-primary bg-surface-secondary px-3 py-2 text-sm">
           <span className="min-w-0 flex-1 text-text-secondary">Unsaved changes</span>
-          <button type="button" className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-hover hover:text-text-primary" onClick={() => { unsavedDrafts.delete(draftKey); onBack(); }}>Discard</button>
+          <button type="button" className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-hover hover:text-text-primary" onClick={() => { void text?.discard(); onBack(); }}>Discard</button>
           <button type="button" className="rounded-md px-2 py-1 font-medium text-interactive hover:bg-surface-hover" onClick={() => setConfirmingDiscard(false)}>Keep editing</button>
         </div>
       )}
+      {text && state && <TextFileNotices text={text} state={state} />}
 
-      {text.kind === 'notice' && <Notice message={text.message} />}
-      {text.kind !== 'notice' && <SkeletonSwap loading={text.kind === 'loading'} skeleton={<>
+      {!text && notice && <Notice message={notice} />}
+      {(text || !notice) && <SkeletonSwap loading={!text} skeleton={<>
         <LoadingStatus label={`Opening ${file.path}`} />
         <Skeleton className="flex flex-1 flex-col gap-2 bg-bg-primary p-3">
           {[70, 85, 40, 60, 90, 55].map((width, row) => <Bone key={row} className="h-3.5" style={{ width: `${width}%` }} />)}
         </Skeleton>
-      </>}>{text.kind === 'text' && (
+      </>}>{text && state && (
         <textarea
+          ref={boxRef}
           aria-label={file.path}
-          value={text.draft}
-          onChange={event => {
-            const draft = event.target.value;
-            setText(current => (current.kind === 'text' ? { ...current, draft } : current));
-          }}
+          value={state.content}
+          onChange={event => text.edit(event.target.value)}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"

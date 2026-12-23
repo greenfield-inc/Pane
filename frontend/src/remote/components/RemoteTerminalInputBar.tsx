@@ -1,4 +1,4 @@
-import { ClipboardPaste, Command, Loader2, Mic, Send, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardPaste, Command, Loader2, Mic, Plus, Square, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type {
   RemotePwaTerminalShortcut,
@@ -11,8 +11,12 @@ import type {
   VoiceTranscriptionRequest,
   VoiceTranscriptionResult,
 } from '../../../../shared/types/voiceTranscription';
+import { Dropdown } from '../../components/ui/Dropdown';
+import { ComposerTooltip } from '../../components/agentChat/ComposerTooltip';
+import { isImeComposing } from '../../utils/ime';
+import '../../components/agentChat/agentChat.css';
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
-import { useRemoteVoiceDictation } from '../hooks/useRemoteVoiceDictation';
+import { useVoiceDictation } from '../../hooks/useVoiceDictation';
 
 interface RemoteTerminalInputBarProps {
   shortcuts: RemotePwaTerminalShortcut[];
@@ -29,12 +33,12 @@ interface RemoteTerminalInputBarProps {
 }
 
 const CONTROL_KEYS = [
-  { label: 'Stop', title: 'Send Ctrl-C to stop the running command', data: '\x03' },
+  { label: 'Stop', title: 'Stop the command (Ctrl+C)', data: '\x03' },
   { label: 'Esc', title: 'Send Escape', data: '\x1b' },
   { label: 'Tab', title: 'Send Tab', data: '\t' },
   { label: 'Enter', title: 'Send Enter', data: '\r' },
-  { label: 'Up', title: 'Send Up Arrow', data: '\x1b[A' },
-  { label: 'Down', title: 'Send Down Arrow', data: '\x1b[B' },
+  { label: 'Up', icon: ArrowUp, title: 'Send Up Arrow', data: '\x1b[A' },
+  { label: 'Down', icon: ArrowDown, title: 'Send Down Arrow', data: '\x1b[B' },
 ] as const;
 
 function appendTranscriptDraft(current: string, transcript: string): string {
@@ -66,7 +70,6 @@ export function RemoteTerminalInputBar({
   const [draft, setDraft] = useState('');
   const sending = useRef(false);
   const [pending, setPending] = useState(false);
-  const [showShortcuts, setShowShortcuts] = useState(false);
   const [clipboardError, setClipboardError] = useState<string | null>(null);
 
   const enabledShortcuts = useMemo(
@@ -83,7 +86,7 @@ export function RemoteTerminalInputBar({
     setDraft(current => appendTranscriptDraft(current, text));
   };
 
-  const voice = useRemoteVoiceDictation({
+  const voice = useVoiceDictation({
     mode: selectedVoiceMode,
     onTranscript: appendTranscript,
     onTranscribeAudio,
@@ -111,7 +114,9 @@ export function RemoteTerminalInputBar({
     sending.current = true; setPending(true);
     const submitted = draft;
     try {
-      await onSendInput(`${submitted}\r`);
+      // An agent reads text and Enter arriving together as a paste and keeps the Enter as a newline,
+      // so the Enter is a write of its own: the client sends a bare Enter alone, after the text.
+      await Promise.all([onSendInput(submitted), onSendInput('\r')]);
       setDraft(current => current === submitted ? '' : current);
     } catch (error) {
       setClipboardError(error instanceof Error ? error.message : 'Delivery unknown. Check the original panel before resubmitting.');
@@ -138,179 +143,115 @@ export function RemoteTerminalInputBar({
     }
   };
 
-  return (
-    <div className="relative shrink-0 border-t border-border-primary bg-surface-primary p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:hidden">
-      {showShortcuts && (
-        <div className="animate-dropdown-enter-up absolute bottom-full left-2 right-2 z-40 mb-2 max-h-64 origin-bottom overflow-y-auto rounded-lg border border-border-primary bg-surface-primary shadow-dropdown">
-          <div className="flex items-center justify-between border-b border-border-primary px-3 py-2">
-            <span className="text-sm font-semibold text-text-primary">Terminal Shortcuts</span>
-            <button
-              type="button"
-              onClick={() => setShowShortcuts(false)}
-              className="rounded-md p-1 text-text-tertiary hover:bg-surface-hover hover:text-text-primary"
-              aria-label="Close shortcuts"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <SkeletonSwap loading={shortcutsLoading} skeleton={<>
-            <LoadingStatus label="Loading host shortcuts" />
-            <Skeleton className="p-1.5">
-              {[40, 55, 35].map(width => (
-                <div key={width} className="flex items-start gap-3 px-2.5 py-2">
-                  <Bone className="mt-0.5 h-5 w-6" />
-                  <span className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5"><Bone className="h-3.5" style={{ width: `${width}%` }} /><Bone className="h-3 w-2/3" /></span>
-                </div>
-              ))}
-            </Skeleton>
-          </>}>
-          {enabledShortcuts.length > 0 ? (
-            <div className="p-1.5">
-              {enabledShortcuts.map(shortcut => (
-                <button
-                  key={shortcut.id}
-                  type="button"
-                  onClick={() => {
-                    insertText(shortcut.text);
-                    setShowShortcuts(false);
-                  }}
-                  className="flex w-full items-start gap-3 rounded-md px-2.5 py-2 text-left hover:bg-surface-hover"
-                >
-                  <span className="mt-0.5 rounded border border-border-secondary px-1.5 py-0.5 text-[11px] font-semibold uppercase text-text-tertiary">
-                    {shortcut.key}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-text-primary">
-                      {shortcut.label || `Shortcut ${shortcut.key.toUpperCase()}`}
-                    </span>
-                    <span className="line-clamp-2 text-xs text-text-tertiary">{shortcut.text}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="px-3 py-4 text-sm text-text-tertiary">No enabled terminal shortcuts on this host.</p>
-          )}
-          </SkeletonSwap>
+  const shortcutsMenu = (
+    <Dropdown width="auto" position="bottom-left" items={[]} formLabel="Terminal Shortcuts"
+      className="chat-anchor" menuClassName="composer-menu chat-popover terminal-shortcuts"
+      onOpenChange={open => { if (open) onOpenShortcuts?.(); }}
+      trigger={<ComposerTooltip content="Insert a terminal shortcut">
+        <button type="button" disabled={disabled} className="chat-chip chat-plus">
+          <Plus size={18} aria-hidden /><span>Shortcuts</span>
+        </button>
+      </ComposerTooltip>}
+      footer={({ close }) => <>
+        <div className="flex items-center gap-2 border-b border-border-primary pl-3">
+          <Command size={15} className="text-text-tertiary" aria-hidden />
+          <span className="flex-1 text-sm font-medium">Terminal Shortcuts</span>
+          <button type="button" onClick={close} className="flex h-11 w-11 items-center justify-center rounded-lg text-text-secondary hover:bg-surface-hover" aria-label="Close shortcuts">
+            <X size={16} aria-hidden />
+          </button>
         </div>
-      )}
+        <SkeletonSwap loading={shortcutsLoading} skeleton={<>
+          <LoadingStatus label="Loading host shortcuts" />
+          <Skeleton className="p-1.5">
+            {[40, 55, 35].map(width => (
+              <div key={width} className="flex items-start gap-3 px-2.5 py-2">
+                <Bone className="mt-0.5 h-5 w-6" />
+                <span className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5"><Bone className="h-3.5" style={{ width: `${width}%` }} /><Bone className="h-3 w-2/3" /></span>
+              </div>
+            ))}
+          </Skeleton>
+        </>}>
+          {enabledShortcuts.length > 0 ? enabledShortcuts.map(shortcut => (
+            <button key={shortcut.id} type="button" disabled={disabled}
+              onClick={() => { insertText(shortcut.text); close(); }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-surface-hover focus-visible:bg-surface-hover">
+              <kbd className="min-w-6 rounded border border-border-primary px-1.5 py-0.5 text-center text-xs uppercase text-text-secondary">
+                {shortcut.key}
+              </kbd>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium">{shortcut.label || `Shortcut ${shortcut.key.toUpperCase()}`}</span>
+                <span className="line-clamp-2 break-words font-mono text-xs text-text-tertiary">{shortcut.text}</span>
+              </span>
+            </button>
+          )) : <p className="px-3 py-4 text-sm text-text-tertiary">No enabled terminal shortcuts on this host.</p>}
+        </SkeletonSwap>
+      </>} />
+  );
 
-      <div className="flex items-end gap-2">
-        <div className="relative min-w-0 flex-1">
+  const voiceLabel = voice.isRecording ? 'Stop voice recording' : voice.isTranscribing ? 'Transcribing…' : 'Start voice recording';
+  const keyStyle = 'flex h-11 touch-manipulation items-center justify-center rounded-lg text-xs font-medium text-text-secondary hover:bg-surface-hover active:bg-bg-active';
+  return (
+    <div className="agent-chat shrink-0 border-t border-border-primary px-3 pt-3 pb-[env(safe-area-inset-bottom)] md:hidden">
+      <div className="chat-composer">
+        <div className="flex">
           <textarea
             value={displayedDraft}
-            onChange={event => {
-              if (!isVoicePreviewActive) {
-                setDraft(event.target.value);
-              }
-            }}
+            onChange={event => { if (!isVoicePreviewActive) setDraft(event.target.value); }}
             onKeyDown={event => {
-              if (event.key === 'Enter' && !event.shiftKey) {
+              if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
                 event.preventDefault();
-                sendDraft();
+                if (!event.repeat) void sendDraft();
               }
             }}
-            rows={6}
+            rows={2}
             disabled={disabled}
             readOnly={isVoicePreviewActive}
+            aria-label="Command or prompt"
             placeholder="Type command or prompt..."
-            className={`max-h-56 min-h-32 w-full resize-none rounded-lg border border-border-secondary bg-bg-primary px-3 py-2.5 pr-14 text-xs leading-4 placeholder:text-text-muted focus:border-border-focus focus:outline-none focus:ring-1 focus:ring-interactive disabled:cursor-not-allowed disabled:opacity-50 ${
-              isVoicePreviewActive
-                ? 'text-text-tertiary'
-                : 'text-text-primary'
-            }`}
+            className="chat-input terminal-draft"
           />
-          <button
-            type="button"
-            onClick={() => { void voice.toggle(); }}
-            disabled={(!voice.isRecording && (disabled || voice.isTranscribing || !canUseSelectedVoiceMode))}
-            className={`pane-press pane-press-touch absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-md border bg-bg-primary disabled:cursor-not-allowed disabled:opacity-50 ${
-              voice.isRecording
-                ? 'border-status-error/50 text-status-error hover:bg-status-error/10 hover:text-text-primary'
-                : 'border-border-secondary text-text-secondary hover:bg-surface-hover hover:text-text-primary'
-            }`}
-            aria-label={voice.isRecording ? 'Stop voice recording' : 'Start voice recording'}
-            title={voice.isRecording ? 'Stop recording' : 'Voice input'}
-          >
-            {voice.isTranscribing ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : voice.isRecording ? (
-              <Square className="h-4 w-4" />
-            ) : (
-              <Mic className="h-4 w-4" />
-            )}
-          </button>
         </div>
-        <button
-          type="button"
-          onClick={sendDraft}
-          disabled={disabled || pending || isVoiceBusy || !draft.trim()}
-          className="pane-press pane-press-touch flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-interactive text-text-on-interactive hover:bg-interactive-hover disabled:cursor-not-allowed disabled:opacity-50"
-          aria-label="Send input"
-          title="Send"
-        >
-          <Send className="h-4 w-4" />
-        </button>
+        <div className="chat-composer-actions" data-layout="phone">
+          {shortcutsMenu}
+          <ComposerTooltip showOnTap content="Paste from clipboard">
+            <button type="button" className="chat-icon" aria-label="Paste clipboard into input" disabled={disabled} onClick={() => void pasteClipboard()}>
+              <ClipboardPaste size={17} aria-hidden />
+            </button>
+          </ComposerTooltip>
+          <div className="chat-composer-end">
+            <ComposerTooltip showOnTap={!canUseSelectedVoiceMode} content={!canUseSelectedVoiceMode && !isVoiceBusy ? 'Voice input is unavailable on this host' : voiceLabel}>
+              <button type="button" className={voice.isRecording ? 'chat-send chat-stop' : 'chat-icon'}
+                aria-label={voiceLabel} aria-busy={voice.isTranscribing || undefined}
+                onClick={() => void voice.toggle()} disabled={!voice.isRecording && (disabled || voice.isTranscribing || !canUseSelectedVoiceMode)}>
+                {voice.isTranscribing ? <Loader2 size={17} className="chat-spin" aria-hidden />
+                  : voice.isRecording ? <Square size={14} fill="currentColor" aria-hidden /> : <Mic size={18} aria-hidden />}
+              </button>
+            </ComposerTooltip>
+            <ComposerTooltip content="Send input · Enter">
+              <button type="button" className="chat-send" aria-label="Send input" aria-busy={pending || undefined}
+                onClick={sendDraft} disabled={disabled || pending || isVoiceBusy || !draft.trim()}>
+                <ArrowUp size={17} strokeWidth={2.25} aria-hidden />
+              </button>
+            </ComposerTooltip>
+          </div>
+        </div>
       </div>
-
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          onClick={() => { void pasteClipboard(); }}
-          disabled={disabled}
-          className="pane-press pane-press-touch flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
-          aria-label="Paste clipboard into input"
-          title="Paste"
-        >
-          <ClipboardPaste className="h-3.5 w-3.5" />
-          Paste
-        </button>
+      <div role="group" aria-label="Terminal keys" className="chat-terminal-keys -mx-2 mt-1 grid grid-cols-7">
         {CONTROL_KEYS.map(control => (
-          <button
-            key={control.label}
-            type="button"
-            onClick={() => sendInput(control.data)}
-            disabled={disabled}
-            title={control.title}
-            className="pane-press pane-press-touch h-8 shrink-0 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {control.label}
-          </button>
+          <ComposerTooltip key={control.label} showOnTap content={control.title}>
+            <button type="button" aria-label={control.label} className={keyStyle} disabled={disabled} onClick={() => sendInput(control.data)}>
+              {'icon' in control ? <control.icon size={16} aria-hidden /> : control.label}
+            </button>
+          </ComposerTooltip>
         ))}
-        <button
-          type="button"
-          onClick={onResetTerminal}
-          disabled={disabled}
-          title="Clear terminal scrollback"
-          className="pane-press pane-press-touch h-8 shrink-0 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Reset
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const next = !showShortcuts;
-            if (next) {
-              onOpenShortcuts?.();
-            }
-            setShowShortcuts(next);
-          }}
-          disabled={disabled}
-          className="pane-press pane-press-touch flex h-8 shrink-0 items-center gap-1 rounded-md border border-border-secondary px-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Command className="h-3.5 w-3.5" />
-          Shortcuts
-        </button>
+        <ComposerTooltip showOnTap content="Clear terminal scrollback">
+          <button type="button" className={keyStyle} disabled={disabled} onClick={onResetTerminal}>Reset</button>
+        </ComposerTooltip>
       </div>
-
       {(clipboardError || voice.error) && (
-        <div className="mt-1 space-y-1">
-          {clipboardError && (
-            <p className="text-xs text-status-error">{clipboardError}</p>
-          )}
-          {voice.error && (
-            <p className="text-xs text-status-error">{voice.error}</p>
-          )}
+        <div role="alert" className="space-y-1 break-words pb-2 text-xs text-status-error">
+          {clipboardError && <p>{clipboardError}</p>}
+          {voice.error && <p>{voice.error}</p>}
         </div>
       )}
     </div>

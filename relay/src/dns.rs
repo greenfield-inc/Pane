@@ -53,14 +53,17 @@ fn name(s: &str) -> Name {
     Name::from_ascii(format!("{s}.")).unwrap_or_else(|_| Name::root())
 }
 
-/// The CAA issuer: `--caa-issuer` as a domain without the trailing dot (RFC 8659), or None
-/// when it is empty and no CAA records are served.
-fn caa_issuer(state: &State) -> Option<Name> {
-    let issuer = state.cfg.caa_issuer.trim().trim_end_matches('.');
-    if issuer.is_empty() {
-        return None;
-    }
-    Name::from_ascii(issuer).ok()
+/// The CAA issuers: `--caa-issuer`'s domains without the trailing dot (RFC 8659); none when
+/// it is empty and no CAA records are served.
+fn caa_issuers(state: &State) -> Vec<Name> {
+    state
+        .cfg
+        .caa_issuer
+        .split(',')
+        .map(|issuer| issuer.trim().trim_end_matches('.'))
+        .filter(|issuer| !issuer.is_empty())
+        .filter_map(|issuer| Name::from_ascii(issuer).ok())
+        .collect()
 }
 
 fn soa(state: &State) -> SOA {
@@ -123,15 +126,20 @@ fn lookup(state: &State, qname: &str, qtype: RecordType) -> Lookup {
                     .map(|n| RData::NS(NS(name(n))))
                     .collect(),
                 RecordType::SOA => vec![RData::SOA(soa(state))],
-                // One CA, and no `*.<D>`: that one certificate would cover every computer's name.
-                RecordType::CAA => caa_issuer(state)
-                    .map(|issuer| {
-                        vec![
-                            RData::CAA(CAA::new_issue(false, Some(issuer), Vec::new())),
-                            RData::CAA(CAA::new_issuewild(false, None, Vec::new())),
-                        ]
-                    })
-                    .unwrap_or_default(),
+                // The named CAs, and no `*.<D>`: that one certificate would cover every computer's name.
+                RecordType::CAA => {
+                    let issuers = caa_issuers(state);
+                    let mut records: Vec<RData> = issuers
+                        .iter()
+                        .map(|issuer| {
+                            RData::CAA(CAA::new_issue(false, Some(issuer.clone()), Vec::new()))
+                        })
+                        .collect();
+                    if !issuers.is_empty() {
+                        records.push(RData::CAA(CAA::new_issuewild(false, None, Vec::new())));
+                    }
+                    records
+                }
                 _ => Vec::new(),
             };
             return Lookup::Found(records);
@@ -153,16 +161,18 @@ fn lookup(state: &State, qname: &str, qtype: RecordType) -> Lookup {
             let entry = state.registry.get(id);
             let region = entry.as_ref().map_or(&state.cfg.region, |e| &e.region);
             let records = match labels.as_slice() {
-                // A computer's own names, `*.<id>.<D>` included, only through DNS-01 at Let's Encrypt.
+                // A computer's own names, `*.<id>.<D>` included, only through DNS-01 at the named CAs.
                 [_] if qtype == RecordType::CAA => {
                     let dns01 = || vec![KeyValue::new("validationmethods", "dns-01")];
-                    match caa_issuer(state) {
-                        Some(issuer) => vec![
-                            RData::CAA(CAA::new_issue(false, Some(issuer.clone()), dns01())),
-                            RData::CAA(CAA::new_issuewild(false, Some(issuer), dns01())),
-                        ],
-                        None => Vec::new(),
-                    }
+                    caa_issuers(state)
+                        .into_iter()
+                        .flat_map(|issuer| {
+                            [
+                                RData::CAA(CAA::new_issue(false, Some(issuer.clone()), dns01())),
+                                RData::CAA(CAA::new_issuewild(false, Some(issuer), dns01())),
+                            ]
+                        })
+                        .collect()
                 }
                 [_] => by_type(qtype, a(state.cfg.region_addr(region)), None),
                 ["_acme-challenge", _] => {
@@ -332,6 +342,10 @@ impl Rate {
     }
 }
 
+const DNS_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+const MAX_TCP_CONNS: usize = 256;
+const MAX_TCP_MSG: usize = 4096;
+
 pub async fn serve_udp(state: Arc<State>, socket: UdpSocket) {
     let mut buf = vec![0u8; 4096];
     let mut rate = Rate::default();
@@ -340,7 +354,12 @@ pub async fn serve_udp(state: Arc<State>, socket: UdpSocket) {
             _ = state.shutdown.cancelled() => return,
             r = socket.recv_from(&mut buf) => match r {
                 Ok(r) => r,
-                Err(_) => continue,
+                Err(_) => {
+                    tokio::select! {
+                        _ = state.shutdown.cancelled() => return,
+                        _ = tokio::time::sleep(DNS_ERROR_BACKOFF) => continue,
+                    }
+                }
             },
         };
         let max = Message::from_vec(&buf[..n])
@@ -361,17 +380,29 @@ pub async fn serve_udp(state: Arc<State>, socket: UdpSocket) {
 }
 
 pub async fn serve_tcp(state: Arc<State>, listener: TcpListener) {
+    let permits = Arc::new(tokio::sync::Semaphore::new(MAX_TCP_CONNS));
     loop {
         let stream = tokio::select! {
             _ = state.shutdown.cancelled() => return,
             r = listener.accept() => match r {
                 Ok((s, _)) => s,
-                Err(_) => continue,
+                Err(_) => {
+                    tokio::select! {
+                        _ = state.shutdown.cancelled() => return,
+                        _ = tokio::time::sleep(DNS_ERROR_BACKOFF) => continue,
+                    }
+                }
             },
         };
-        let state = state.clone();
-        tokio::spawn(async move {
-            let _ = tokio::time::timeout(Duration::from_secs(30), tcp_conn(&state, stream)).await;
+        let Ok(permit) = permits.clone().try_acquire_owned() else {
+            drop(stream);
+            continue;
+        };
+        let state_ref = state.clone();
+        state.tracker.spawn(async move {
+            let _permit = permit;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(30), tcp_conn(&state_ref, stream)).await;
         });
     }
 }
@@ -379,6 +410,9 @@ pub async fn serve_tcp(state: Arc<State>, listener: TcpListener) {
 async fn tcp_conn(state: &State, mut s: TcpStream) -> std::io::Result<()> {
     loop {
         let len = s.read_u16().await? as usize;
+        if len == 0 || len > MAX_TCP_MSG {
+            return Ok(());
+        }
         let mut msg = vec![0u8; len];
         s.read_exact(&mut msg).await?;
         let Some(resp) = answer(state, &msg, u16::MAX as usize) else {
@@ -420,5 +454,23 @@ mod tests {
         assert!(rate.admit(client(7), 20, start));
         // A second later the old entries are dropped and new clients are answered again.
         assert!(rate.admit(client(1_000_000), 20, start + Duration::from_secs(1)));
+    }
+
+    #[tokio::test]
+    async fn tcp_conn_rejects_oversized_dns_frame() {
+        let state = State::for_tests();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            tcp_conn(&state, sock).await
+        });
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        client.write_u16((MAX_TCP_MSG + 1) as u16).await.unwrap();
+        let res = tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("tcp_conn should reject oversized frame promptly")
+            .unwrap();
+        assert!(res.is_ok());
     }
 }

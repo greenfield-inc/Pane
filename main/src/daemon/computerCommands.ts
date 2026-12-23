@@ -1,10 +1,10 @@
-import os from 'os';
+import { computerName } from '../utils/computerName';
 import type { PaneCommandRegistry, PaneCommandValue } from './commandRegistry';
 import { isRemotePaneCommand } from './commandRegistry';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
-import { normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
-import type { ComputerOs, ComputerRoutesReport, RemoteComputer } from '../../../shared/types/remoteComputers';
+import { normalizeRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
+import { isWatchedComputer, linkToMark, usableRoutes, type ComputerOs, type ComputerRoutesReport, type RemoteComputer } from '../../../shared/types/remoteComputers';
 import type { RelayComputer } from '../../../shared/types/relay';
 import type { AppConfig } from '../types/config';
 import { stopSshRoute } from './sshRoute';
@@ -26,6 +26,7 @@ const COMPUTER_COMMANDS = {
   removeRoute: 'computers:remove-route',
   routesReport: 'computers:routes-report',
   setPublicUrl: 'computers:set-public-url',
+  setMine: 'computers:set-mine',
 } as const;
 
 let currentSources: { config: ComputerCommandsConfig; sources: RoutesReportSources } | null = null;
@@ -37,9 +38,9 @@ function thisOs(): ComputerOs | undefined {
   return undefined;
 }
 
-/** This computer's name as the relay gives it: the host name without `.local`. */
+/** This computer's name as the relay gives it. */
 function thisName(): string {
-  return os.hostname().replace(/\.local$/u, '') || 'This computer';
+  return computerName() || 'This computer';
 }
 
 /** What this computer says about itself on every `ready` event and in a link's answer. Undefined before it has an install id. */
@@ -86,10 +87,10 @@ function checkPublicUrl(value: string): string {
 export function registerComputerCommands(registry: PaneCommandRegistry, config: ComputerCommandsConfig, sources: RoutesReportSources): void {
   currentSources = { config, sources };
   const computers = () => normalizeRemoteDaemonConfig(config.getConfig().remoteDaemon).client.computers;
-  const updateComputers = async (change: (list: RemoteComputer[]) => RemoteComputer[]): Promise<void> => {
+  const updateComputers = async (change: (list: RemoteComputer[], clients: readonly RemoteDaemonClientRecord[]) => RemoteComputer[]): Promise<void> => {
     await config.updateConfigWith((current) => {
       const remote = normalizeRemoteDaemonConfig(current.remoteDaemon);
-      const next = change(remote.client.computers);
+      const next = change(remote.client.computers, remote.host.clients);
       const forgetsActive = remote.client.activeProfileId !== null && !next.some((computer) => computer.id === remote.client.activeProfileId);
       return {
         remoteDaemon: {
@@ -112,7 +113,8 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
 
   registry.register(COMPUTER_COMMANDS.list, () => {
     onThisComputerOnly();
-    return computers();
+    // runpane calls computers on these, so a route that only keeps a turned-off computer listed is left out.
+    return computers().map((computer) => ({ ...computer, routes: usableRoutes(computer) }));
   });
 
   registry.register(COMPUTER_COMMANDS.reorderRoutes, async (request: PaneCommandValue) => {
@@ -140,6 +142,25 @@ export function registerComputerCommands(registry: PaneCommandRegistry, config: 
       ? list.map((candidate) => (candidate.id === computerId ? updated : candidate))
       : list.filter((candidate) => candidate.id !== computerId)));
     return updated;
+  });
+
+  // "This is my computer" (D-500): true or false wins over the Tailscale check; null goes back to it.
+  registry.register(COMPUTER_COMMANDS.setMine, async (request: PaneCommandValue) => {
+    onThisComputerOnly();
+    const { computerId, mine } = decodeBoundary(request, boundary.object({ computerId: boundary.nonEmptyString, mine: boundary.nullable(boundary.boolean) }));
+    const computer = find(computerId);
+    if (isWatchedComputer(computer)) {
+      throw new PaneError('ERR_COMPUTER_READ_ONLY', `This computer only watches ${computer.label}, so it can't be marked as yours and nothing changed.`, `Ask ${computer.label}'s owner for full access first.`);
+    }
+    await updateComputers((list, clients) => list.map((candidate) => {
+      if (candidate.id !== computerId) return candidate;
+      const { mineLink: _mineLink, mineOverride: _mineOverride, ...updated }: RemoteComputer = candidate;
+      if (mine === null) return updated;
+      // On covers only the link the computer has now.
+      const mineLink = mine ? linkToMark(candidate, clients) : undefined;
+      return mineLink ? { ...updated, mineOverride: mine, mineLink } : { ...updated, mineOverride: mine };
+    }));
+    return find(computerId);
   });
 
   registry.register(COMPUTER_COMMANDS.routesReport, () => buildRoutesReport() ?? null);

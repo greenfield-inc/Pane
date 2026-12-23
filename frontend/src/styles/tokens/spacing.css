@@ -78,6 +78,7 @@
 }
 
 /* Dusk Theme — Compact density (Emdash-inspired) */
+:root.graphite,
 :root.dusk {
   --header-height: 2.5rem;           /* 40px (was 56px) */
   --button-padding-x: var(--space-3);     /* 12px (was 16px) */

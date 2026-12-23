@@ -1,8 +1,8 @@
 import { createHash } from 'crypto';
-import os from 'os';
 import type { AppConfig } from '../types/config';
 import type { NotifySettings } from '../../../shared/types/notify';
 import type { ConfigManager } from './configManager';
+import { localHostLabel } from '../utils/computerName';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import {
   mergeNotifySwitch,
@@ -15,11 +15,13 @@ import {
   type SharedCredentials,
   type SharedNotifySwitch,
 } from '../../../shared/types/sharedCredentials';
-
-/** The name other hosts show as a key's source. */
-function localHostLabel(): string {
-  return os.hostname().replace(/\.local$/i, '');
-}
+import {
+  mergeExperimentalSwitches,
+  SYNCED_EXPERIMENTAL_SWITCHES,
+  type ExperimentalSwitches,
+  type ExperimentalSwitchState,
+  type SyncedExperimentalSwitch,
+} from '../../../shared/types/experimentalSwitches';
 
 const apnsSchema = boundary.object({
   teamId: boundary.nonEmptyString,
@@ -44,6 +46,9 @@ export const sharedCredentialsSchema: BoundarySchema<SharedCredentials> = bounda
   openRouterApiKey: boundary.optional(credentialSchema),
   apns: boundary.optional(credentialSchema),
   paneSecrets: boundary.optional(boundary.record(credentialSchema)),
+  paneSecretReferences: boundary.optional(boundary.record(credentialSchema)),
+  paneLogins: boundary.optional(boundary.record(credentialSchema)),
+  paneSecretSites: boundary.optional(boundary.record(credentialSchema)),
 });
 
 function configValue(config: AppConfig, id: SharedCredentialId): string | undefined {
@@ -121,21 +126,26 @@ function isApplicable(id: SharedCredentialId, credential: SharedCredential | und
 
 const cardsOnSchema = boundary.object({ id: boundary.nonEmptyString, name: boundary.nonEmptyString });
 
-/** A host from before "Show cards on" sends neither of its fields; an older host drops them. */
+/** A host from before "Show cards on" or the machine health switch sends none of that part's fields; an older host drops them. */
 export const sharedNotifySwitchSchema: BoundarySchema<SharedNotifySwitch> = boundary.object({
   enabled: boundary.boolean,
   changedAt: boundary.number,
   cardsOn: boundary.optional(boundary.nullable(cardsOnSchema)),
   cardsOnChangedAt: boundary.optional(boundary.number),
+  healthNotifications: boundary.optional(boundary.boolean),
+  healthNotificationsChangedAt: boundary.optional(boundary.number),
 });
 
-/** This host's Approvals switch and "Show cards on". A missing switch means on; an off saved before sharing existed has time 0. */
+/** This host's Approvals switch, "Show cards on" and machine health Notifications. A missing Approvals switch means on; an off saved before sharing existed has time 0. */
 export function readNotifySwitch(config: AppConfig): SharedNotifySwitch {
   return {
     enabled: config.notify?.enabled ?? true,
     changedAt: config.notifyEnabledChangedAt ?? 0,
     cardsOn: config.notify?.cardsOn ?? null,
     cardsOnChangedAt: config.notifyCardsOnChangedAt ?? 0,
+    // Left out until somebody chooses, so a default never overwrites another host's choice.
+    ...(config.machineHealth?.notifications !== undefined && { healthNotifications: config.machineHealth.notifications }),
+    healthNotificationsChangedAt: config.machineHealthNotificationsChangedAt ?? 0,
   };
 }
 
@@ -158,6 +168,14 @@ export function restampCardsOn(previous: AppConfig, next: AppConfig): number | n
   return restampAfter(after.cardsOnChangedAt ?? 0);
 }
 
+/** The new time for a machine health Notifications switch the person changed between `previous` and `next`, or null when it wasn't. */
+export function restampHealthNotifications(previous: AppConfig, next: AppConfig): number | null {
+  const before = readNotifySwitch(previous);
+  const after = readNotifySwitch(next);
+  if (before.healthNotifications === after.healthNotifications || before.healthNotificationsChangedAt !== after.healthNotificationsChangedAt) return null;
+  return restampAfter(after.healthNotificationsChangedAt ?? 0);
+}
+
 /** Saves each part of `incoming` that beats this host's, keeping its time. The other Approvals settings stay per-machine. */
 export async function applyNotifySwitch(configManager: ConfigManager, incoming: SharedNotifySwitch): Promise<{ notifySwitch: SharedNotifySwitch; changed: boolean }> {
   let changed = false;
@@ -165,7 +183,7 @@ export async function applyNotifySwitch(configManager: ConfigManager, incoming: 
     const current = readNotifySwitch(config);
     const merged = mergeNotifySwitch(current, incoming).notifySwitch;
     const notify: Partial<NotifySettings> = {};
-    const patch: Partial<AppConfig> = { notify };
+    const patch: Partial<AppConfig> = {};
     if (merged.changedAt !== current.changedAt || merged.enabled !== current.enabled) {
       notify.enabled = merged.enabled;
       patch.notifyEnabledChangedAt = merged.changedAt;
@@ -175,8 +193,53 @@ export async function applyNotifySwitch(configManager: ConfigManager, incoming: 
       notify.cardsOn = merged.cardsOn ?? null;
       patch.notifyCardsOnChangedAt = merged.cardsOnChangedAt;
     }
-    changed = Object.keys(notify).length > 0;
-    return changed ? patch : {};
+    if (merged.healthNotificationsChangedAt !== current.healthNotificationsChangedAt || merged.healthNotifications !== current.healthNotifications) {
+      patch.machineHealth = { notifications: merged.healthNotifications ?? false };
+      patch.machineHealthNotificationsChangedAt = merged.healthNotificationsChangedAt;
+    }
+    if (Object.keys(notify).length > 0) patch.notify = notify;
+    changed = Object.keys(patch).length > 0;
+    return patch;
   });
   return { notifySwitch: readNotifySwitch(configManager.getConfig()), changed };
+}
+
+/** A newer Pane may send switches this one doesn't know; they are ignored. */
+export const experimentalSwitchesSchema: BoundarySchema<ExperimentalSwitches> = boundary.record(boundary.object({ on: boundary.boolean, changedAt: boundary.number }));
+
+/** This host's synced Experimental switches; one saved before sharing has time 0. */
+export function readExperimentalSwitches(config: AppConfig): Record<SyncedExperimentalSwitch, ExperimentalSwitchState> {
+  const entries = SYNCED_EXPERIMENTAL_SWITCHES.map(id => [id, { on: config[id] === true, changedAt: config.experimentalSwitchesChangedAt?.[id] ?? 0 }]);
+  // SAFETY: built from every id of SYNCED_EXPERIMENTAL_SWITCHES.
+  return Object.fromEntries(entries) as Record<SyncedExperimentalSwitch, ExperimentalSwitchState>;
+}
+
+/** New times for the switches the person changed between `previous` and `next`, or null when none changed. */
+export function restampExperimentalSwitches(previous: AppConfig, next: AppConfig): AppConfig['experimentalSwitchesChangedAt'] | null {
+  const before = readExperimentalSwitches(previous);
+  const after = readExperimentalSwitches(next);
+  const changed = SYNCED_EXPERIMENTAL_SWITCHES.filter(id => before[id].on !== after[id].on && before[id].changedAt === after[id].changedAt);
+  if (changed.length === 0) return null;
+  return { ...next.experimentalSwitchesChangedAt, ...Object.fromEntries(changed.map(id => [id, restampAfter(after[id].changedAt)])) };
+}
+
+/** Saves each switch of `incoming` that beats this host's, keeping its time. */
+export async function applyExperimentalSwitches(configManager: ConfigManager, incoming: ExperimentalSwitches): Promise<{ switches: ExperimentalSwitches; changed: boolean }> {
+  let changed = false;
+  await configManager.updateConfigWith((config) => {
+    const current = readExperimentalSwitches(config);
+    const merged = mergeExperimentalSwitches(current, incoming);
+    const patch: Partial<AppConfig> = {};
+    const times = { ...config.experimentalSwitchesChangedAt };
+    for (const id of SYNCED_EXPERIMENTAL_SWITCHES) {
+      const state = merged[id];
+      if (!state || (state.on === current[id].on && state.changedAt === current[id].changedAt)) continue;
+      patch[id] = state.on;
+      times[id] = state.changedAt;
+    }
+    changed = Object.keys(patch).length > 0;
+    if (changed) patch.experimentalSwitchesChangedAt = times;
+    return patch;
+  });
+  return { switches: readExperimentalSwitches(configManager.getConfig()), changed };
 }

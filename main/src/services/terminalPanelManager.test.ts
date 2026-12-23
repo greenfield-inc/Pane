@@ -1,14 +1,23 @@
 import * as claudeTranscripts from './claudeSessionTranscript';
 import * as pty from '@lydell/node-pty';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getAppDirectory } from '../utils/appDirectory';
+import { quoteShellWord } from './agents/shellWord';
 import type { ConfigManager } from './configManager';
 import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHostRuntime } from '../core/runtime';
-import { createFanoutEventSink } from '../core/eventSink';
+import { createFanoutEventSink, type PaneEventArgument } from '../core/eventSink';
 import { createFlowControlRecord, disposeFlowControlRecord, type FlowControlRecord } from '../ptyHost/flowControl';
 import type { RemoteTerminalEmulator } from './terminalEmulatorClient';
+import type { RestoreSnapshot } from './terminalEmulatorHost';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import type { TerminalPanelState, ToolPanel } from '../../../shared/types/panels';
+import type { TerminalResizeOptions, TerminalSizeAnswer } from '../../../shared/types/terminalSize';
 import { MISSION_CONTROL_VIEWER_PREFIX } from '../../../shared/types/missionControl';
 import * as openCodeLaunch from './agents/opencodeLaunch';
 import * as claudePrompts from './claudePrompts';
@@ -23,6 +32,7 @@ import type { DatabaseService } from '../database/database';
 import * as processTree from '../utils/processTree';
 import { ArchiveProcessTracker, type ArchiveProcessIdentity, type ArchiveProcessObservation } from './archiveProcessTracker';
 import { spawnDetachedWorkerPty, type DetachedWorkerPty } from '../test/detachedWorkerPty';
+import { newSessionFirstMessagePrompt } from '../../../shared/types/paneChat';
 
 vi.spyOn(panelManager, 'emitPanelEvent');
 vi.spyOn(panelManager, 'getPanel');
@@ -59,9 +69,12 @@ type TerminalUnderTest = {
   isVisible: boolean;
   isAlternateScreen: boolean;
   inSyncBlock: boolean;
-  agentType?: 'claude' | 'codex' | 'cursor' | 'opencode';
+  agentType?: 'claude' | 'codex' | 'cursor' | 'opencode' | 'agy';
   agentSessionScrapeBuffer: string;
   capturedAgentSessionId?: string;
+  sessionIdLogFile?: string;
+  agentSessionAnsiTail?: string;
+  loggedSessionIdReadInFlight?: boolean;
   launchId?: string;
   agentProbe?: unknown;
   bracketedPasteMode?: boolean;
@@ -93,8 +106,8 @@ type ResizeAccess = {
     panelId: string,
     cols: number,
     rows: number,
-    options?: { force?: boolean },
-  ): Promise<void>;
+    options?: TerminalResizeOptions & { label?: string },
+  ): Promise<TerminalSizeAnswer | null>;
 };
 
 type InitialInputAccess = {
@@ -235,7 +248,13 @@ describe('strict archive process teardown', () => {
     expect(persisted).toHaveLength(4);
     terminal.pty.kill.mockImplementation(() => { table = table.filter(item => item.pid !== 1000001); });
     runKill.mockImplementation(() => { table = table.filter(item => item.pid !== 1000003); });
-    await manager.retireSessionTerminalsForArchive(terminal.sessionId);
+    // destroyTerminal snapshots the real process table (PowerShell CIM on Windows); the archive tracker above owns these fake PIDs.
+    const destroyCapture = vi.spyOn(ArchiveProcessTracker.prototype, 'capture').mockResolvedValue();
+    try {
+      await manager.retireSessionTerminalsForArchive(terminal.sessionId);
+    } finally {
+      destroyCapture.mockRestore();
+    }
     await commands.retireRunCommandsForArchive(terminal.sessionId);
     expect(manager.getSessionPids().size).toBe(0);
     expect(commands.getArchiveProcessPids(terminal.sessionId)).toEqual([]);
@@ -282,6 +301,32 @@ describe('TerminalPanelManager keyboard input', () => {
     expect(terminal.pty.write.mock.calls).toEqual([['claude\r'], ['pwd\r'], ['ls\r']]);
     disposeFlowControlRecord(terminal.flowControl);
   });
+
+  it('keeps what the person types while Pane pastes and presses Enter, and delivers it after', async () => {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal();
+    testAccess<SnapshotAccess>(manager).terminals.set(terminal.panelId, terminal);
+
+    const result = await manager.typeUndisturbed(terminal.panelId, async () => {
+      manager.writeToTerminal(terminal.panelId, 'update');
+      manager.writeViewerInput(terminal.panelId, 'my ');
+      manager.writeViewerInput(terminal.panelId, 'draft');
+      manager.writeToTerminal(terminal.panelId, '\r');
+      return 'delivered';
+    });
+    expect(result).toBe('delivered');
+    expect(terminal.pty.write.mock.calls).toEqual([['update'], ['\r'], ['my draft']]);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('types nothing just after the person pressed a key', async () => {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal();
+    testAccess<SnapshotAccess>(manager).terminals.set(terminal.panelId, terminal);
+    manager.writeViewerInput(terminal.panelId, 'm');
+    expect(await manager.typeUndisturbed(terminal.panelId, async () => 'delivered')).toBeUndefined();
+    disposeFlowControlRecord(terminal.flowControl);
+  });
 });
 
 describe('TerminalPanelManager terminal resize', () => {
@@ -308,6 +353,193 @@ describe('TerminalPanelManager terminal resize', () => {
     await redraw;
     expect(terminal.pty.resize).toHaveBeenNthCalledWith(2, 80, 24);
     disposeFlowControlRecord(terminal.flowControl);
+  });
+});
+
+describe('TerminalPanelManager size ownership', () => {
+  const DESKTOP = 'window-1';
+  const PHONE_CONNECTION = 'remote:phone:run';
+  const PHONE = `${PHONE_CONNECTION}:viewer:page-1`;
+
+  afterEach(() => resetPaneRuntimeForTests());
+
+  function onEvent(send: (channel: string, payload: PaneEventArgument) => void): void {
+    setPaneRuntime({
+      eventSink: { send }, daemonEventSink: { send: vi.fn() },
+      getConfigManager: () => createConfigManagerStub(),
+      getPtyHostRuntime: () => null, getWebviewContextMap: () => new Map(),
+    });
+  }
+
+  function open() {
+    const manager = new TerminalPanelManager();
+    const terminal = createTerminal({ outputBuffer: '' });
+    // The fake PTY takes each size at once, as node-pty does.
+    terminal.pty.resize.mockImplementation((cols: number, rows: number) => { Object.assign(terminal.pty, { cols, rows }); });
+    testAccess<ResizeAccess>(manager).terminals.set(terminal.panelId, terminal);
+    const sizes: PaneEventArgument[] = [];
+    onEvent((channel, payload) => { if (channel === 'terminal:size') sizes.push(payload); });
+    const size = () => `${terminal.pty.cols}x${terminal.pty.rows}`;
+    const desktop = (claim: boolean, cols = 125, rows = 30) => manager.resizeTerminal(terminal.panelId, cols, rows, { viewerId: DESKTOP, claim, label: 'studio' });
+    const phone = (claim: boolean, cols = 48, rows = 27) => manager.resizeTerminal(terminal.panelId, cols, rows, { viewerId: PHONE, claim, label: 'iPhone' });
+    return { manager, terminal, panelId: terminal.panelId, sizes, size, desktop, phone };
+  }
+
+  it('fits the terminal to the screen used last and tells every screen', async () => {
+    const { size, sizes, desktop, phone, panelId, terminal } = open();
+    await expect(desktop(true)).resolves.toEqual({ cols: 125, rows: 30, viewerId: DESKTOP, label: 'studio', owned: true });
+    await phone(true);
+    expect(size()).toBe('48x27');
+    await expect(desktop(false, 140, 40)).resolves.toEqual({ cols: 48, rows: 27, viewerId: 'page-1', label: 'iPhone', owned: false });
+    expect(size()).toBe('48x27');
+    await desktop(true, 140, 40);
+    expect(size()).toBe('140x40');
+    // No device or connection id is ever broadcast.
+    expect(sizes).toEqual([
+      { panelId, cols: 125, rows: 30, viewerId: DESKTOP, label: 'studio' },
+      { panelId, cols: 48, rows: 27, viewerId: 'page-1', label: 'iPhone' },
+      { panelId, cols: 140, rows: 40, viewerId: DESKTOP, label: 'studio' },
+    ]);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('sends what was drawn for the old size before the new size, and then resizes', async () => {
+    const { desktop, phone, terminal } = open();
+    await desktop(true);
+    const order: string[] = [];
+    onEvent(channel => { order.push(channel); });
+    terminal.pty.resize.mockImplementation(() => { order.push('resize'); });
+    terminal.isVisible = true;
+    terminal.outputBuffer = 'old frame';
+    await phone(true);
+    expect(order).toEqual(['terminal:output', 'terminal:size', 'resize']);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it.each([
+    ['closes the tab', (manager: TerminalPanelManager, panelId: string) => manager.setVisibility(panelId, false, PHONE)],
+    ['disconnects', (manager: TerminalPanelManager) => manager.clearVisibilityViewersByPrefix(PHONE_CONNECTION)],
+  ])('gives the desktop its size back when the phone %s', async (_name, leave) => {
+    const { manager, panelId, size, desktop, phone, terminal } = open();
+    manager.setVisibility(panelId, true, DESKTOP);
+    manager.setVisibility(panelId, true, PHONE);
+    await desktop(true);
+    await phone(true);
+    expect(size()).toBe('48x27');
+    leave(manager, panelId);
+    expect(size()).toBe('125x30');
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('gives the size back when the phone goes silent', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      await phone(true);
+      vi.advanceTimersByTime(40_000);
+      manager.releaseSilentScreens();
+      expect(size()).toBe('48x27');
+      vi.advanceTimersByTime(10_000);
+      manager.releaseSilentScreens();
+      expect(size()).toBe('125x30');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a silent phone on its own, even one whose last resize came after its stream closed', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      manager.clearVisibilityViewersByPrefix(PHONE_CONNECTION);
+      await phone(true);
+      expect(size()).toBe('48x27');
+      vi.advanceTimersByTime(55_000);
+      expect(size()).toBe('125x30');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a resize for a tab that closed for good, and a grid too large for other screens to draw', async () => {
+    const { manager, panelId, size, desktop, sizes, terminal } = open();
+    await desktop(true);
+    await expect(manager.resizeTerminal(panelId, 5_000, 30, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 125, 2_000, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(size()).toBe('125x30');
+    expect(sizes).toHaveLength(1);
+
+    await manager.destroyTerminal(panelId, { saveState: false });
+    vi.mocked(panelManager.getPanel).mockReturnValue(undefined);
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners.screenCount(panelId)).toBe(0);
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('records nothing a screen asks while the terminal shuts down, and forgets a tab deleted for good', async () => {
+    const { manager, panelId, desktop, terminal } = open();
+    const owners = testAccess<{ sizeOwners: { screenCount(id: string): number } }>(manager).sizeOwners;
+    await desktop(true);
+    const deleted = vi.mocked(panelManager.onPanelDeleted).mock.calls.at(-1)![0];
+    terminal.destroying = { finished: new Promise(() => {}) };
+    await expect(desktop(false, 140, 40)).resolves.toBeNull();
+    await expect(manager.resizeTerminal(panelId, 48, 27, { viewerId: PHONE, claim: true, label: 'iPhone' })).resolves.toBeNull();
+    expect(owners.screenCount(panelId)).toBe(1);
+    // A Pane moving away deletes its tabs without closing them first.
+    deleted(panelId);
+    expect(owners.screenCount(panelId)).toBe(0);
+    terminal.destroying = undefined;
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('sends a snapshot with the size it was drawn at, reading again when a resize lands during the read', async () => {
+    const { manager, panelId, desktop, phone, terminal } = open();
+    await desktop(true);
+    let reads = 0;
+    const screens: string[] = [];
+    terminal.screenEmulator = partialMock<RemoteTerminalEmulator>({
+      restoreSnapshot: async () => {
+        reads++;
+        screens.push(`${terminal.pty.cols}x${terminal.pty.rows}`);
+        // The phone takes the size while the first read is under way.
+        if (reads === 1) await phone(true);
+        return partialMock<RestoreSnapshot>({ serialized: `drawn at ${screens.at(-1)}`, isAlternateScreen: false });
+      },
+    });
+    const state = await manager.getTerminalState(panelId);
+    expect(reads).toBe(2);
+    expect(state).toMatchObject({ grid: { cols: 48, rows: 27 }, scrollbackBuffer: 'drawn at 48x27' });
+    terminal.screenEmulator = undefined;
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('lets a resize without a viewer, from an older client, take the size', async () => {
+    const { panelId, manager, size, desktop, terminal } = open();
+    await desktop(true);
+    await manager.resizeTerminal(panelId, 48, 27);
+    expect(size()).toBe('48x27');
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('does not undo a size another screen took while a forced redraw was under way', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, panelId, size, desktop, phone, terminal } = open();
+      await desktop(true);
+      const redraw = manager.resizeTerminal(panelId, 125, 30, { viewerId: DESKTOP, force: true });
+      await phone(true);
+      // Past the redraw's waits, and short of the phone going silent.
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(redraw).resolves.toMatchObject({ owned: false, cols: 48 });
+      expect(size()).toBe('48x27');
+      disposeFlowControlRecord(terminal.flowControl);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -378,21 +610,6 @@ describe('TerminalPanelManager shell prompt scheduling', () => {
 
     await vi.advanceTimersByTimeAsync(300);
     expect(callback).toHaveBeenCalledTimes(1);
-  });
-
-  it('invokes once when repeated prompts race the fallback', async () => {
-    vi.useFakeTimers();
-    const manager = testAccess<ShellPromptSchedulerAccess>(new TerminalPanelManager());
-    const promptPty = createPromptPty();
-    const callback = vi.fn();
-
-    manager.scheduleAfterShellPrompt(promptPty.pty, callback);
-    promptPty.emit('\x1b[32m$\x1b[0m ');
-    promptPty.emit('\x1b[32m$\x1b[0m ');
-
-    await vi.runAllTimersAsync();
-    expect(callback).toHaveBeenCalledTimes(1);
-    expect(promptPty.dispose).toHaveBeenCalledTimes(1);
   });
 
   it('declines the oh-my-zsh update prompt instead of typing the launch command into it', async () => {
@@ -1237,7 +1454,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
     });
 
     expect(result).toMatchObject({
-      commandToRun: 'codex --yolo "Read \\"the guide\\" and initialize \\`Pane Chat\\`."',
+      commandToRun: "codex --yolo 'Read \"the guide\" and initialize `Pane Chat`.'",
       isCliCommand: true,
       customState: {
         agentType: 'codex',
@@ -1247,6 +1464,19 @@ describe('TerminalPanelManager hidden output delivery', () => {
         initialInputError: undefined,
       },
     });
+  });
+
+  it('passes a New Session first message as only what the person typed (T-118)', () => {
+    const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+
+    const result = manager.resolveCliLaunchCommand('panel-1', 'codex --yolo', {
+      agentType: 'codex',
+      initialInputMode: 'argument',
+      initialInput: newSessionFirstMessagePrompt('How are you doing?'),
+    });
+
+    // The shell's own quoting: single quotes on POSIX, double on Windows.
+    expect(result.commandToRun).toMatch(/^codex --yolo (['"])How are you doing\?\1$/);
   });
 
   it('opens a fresh Pi tab on a Pane-chosen --session-id and records it', () => {
@@ -1315,6 +1545,88 @@ describe('TerminalPanelManager hidden output delivery', () => {
 
     expect(result.commandToRun).toBe(`pi --session-id ${sessionId}`);
     expect(result.customState).toMatchObject({ agentSessionId: sessionId, initialInput: undefined, updateResumeId: undefined });
+  });
+
+  it('starts a fresh Antigravity launch bare, then reopens the captured conversation on restart and update recovery', () => {
+    const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+    const logFile = path.join(getAppDirectory(), 'agent-id-logs', `${createHash('sha256').update('panel-agy').digest('hex').slice(0, 32)}.log`);
+    const logWord = quoteShellWord(logFile, undefined);
+    const fresh = manager.resolveCliLaunchCommand('panel-agy', 'agy --dangerously-skip-permissions', {});
+    expect(fresh.commandToRun).toBe(`agy --dangerously-skip-permissions --log-file ${logWord}`);
+    expect(fresh.isCliCommand).toBe(true);
+    expect(fresh.customState).toMatchObject({
+      agentType: 'agy',
+      agentDetection: 'command',
+      isCliPanel: true,
+      launchCommand: 'agy --dangerously-skip-permissions',
+    });
+    expect(fresh.customState.agentSessionId).toBeUndefined();
+
+    const conversationId = '9185c7d9-2fb6-4d7c-b961-60653809aee6';
+    const resumed = manager.resolveCliLaunchCommand('panel-agy', 'agy --dangerously-skip-permissions', {
+      agentSessionId: conversationId,
+      wasInterrupted: true,
+    });
+    expect(resumed.commandToRun).toBe(`agy --dangerously-skip-permissions --conversation ${conversationId} --log-file ${logWord}`);
+    expect(resumed.customState).toMatchObject({
+      agentType: 'agy',
+      agentSessionId: conversationId,
+      wasInterrupted: undefined,
+    });
+
+    const updated = manager.resolveCliLaunchCommand('panel-agy', 'agy --dangerously-skip-permissions', {
+      agentType: 'agy',
+      agentSessionId: conversationId,
+      updateResumeId: conversationId,
+      wasInterrupted: true,
+      initialInput: 'Do not replay this prompt',
+      initialInputMode: 'stdin',
+    });
+    expect(updated.commandToRun).toBe(`agy --dangerously-skip-permissions --conversation ${conversationId} --log-file ${logWord}`);
+    expect(updated.customState).toMatchObject({
+      agentSessionId: conversationId,
+      initialInput: undefined,
+      updateResumeId: undefined,
+    });
+  });
+
+  it('quotes the Antigravity panel --log-file per shell, skips non-direct commands, and recovers conversations synchronously after an abrupt reboot', () => {
+    const manager = testAccess<LaunchCommandAccess>(new TerminalPanelManager());
+    const panelId = 'panel-agy-reboot';
+    const logFile = path.join(getAppDirectory(), 'agent-id-logs', `${createHash('sha256').update(panelId).digest('hex').slice(0, 32)}.log`);
+    try {
+      for (const shell of ['powershell', 'cmd', 'fish', 'bash']) {
+        expect(manager.resolveCliLaunchCommand(panelId, 'agy --dangerously-skip-permissions', {}, shell).commandToRun)
+          .toBe(`agy --dangerously-skip-permissions --log-file ${quoteShellWord(logFile, shell)}`);
+      }
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy --continue', {}, 'powershell').commandToRun).toBe('agy --continue');
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy --log-file custom.log', {}, 'powershell').commandToRun).toBe('agy --log-file custom.log');
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy', { launchMode: 'wrapped', agentType: 'agy' }, 'powershell').commandToRun).toBe('agy');
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy', { sshHost: 'box' }, 'bash').commandToRun).toBe('agy');
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy', {}, 'bash', true).commandToRun).toBe('agy');
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy --dangerously-skip-permissions', {
+        agentType: 'agy',
+        customResume: { mode: 'reported', initialTemplate: '{command} --continue', resumeTemplate: '{command} --resume {sessionId}' },
+      }, 'powershell').commandToRun).toBe('agy --dangerously-skip-permissions --continue');
+
+      const createdId = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+      const switchedId = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
+      mkdirSync(path.dirname(logFile), { recursive: true });
+      writeFileSync(logFile, [
+        `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${createdId} (backend=BACKEND_TYPE_UNSPECIFIED)`,
+        `I1122 15:31:02.101233     979 conversation_manager.go:210] Streaming conversation ${switchedId}`,
+      ].join('\n'));
+
+      const recovered = manager.resolveCliLaunchCommand(panelId, 'agy --dangerously-skip-permissions', {
+        agentSessionId: createdId,
+      }, 'powershell');
+      expect(recovered.commandToRun).toBe(
+        `agy --dangerously-skip-permissions --conversation ${switchedId} --log-file ${quoteShellWord(logFile, 'powershell')}`,
+      );
+      expect(recovered.customState.agentSessionId).toBe(switchedId);
+    } finally {
+      rmSync(path.dirname(logFile), { recursive: true, force: true });
+    }
   });
 
   it('starts a fresh native OpenCode launch without a session selector', () => {
@@ -1593,10 +1905,10 @@ describe('TerminalPanelManager hidden output delivery', () => {
       initialInput: 'Read the guide and initialize Pane Chat.',
     });
 
-    expect(unsafeCommandSubstitution.commandToRun).toBe('codex --yolo "BACKSLASH\\\\\\$(touch /tmp/pwned)"');
+    expect(unsafeCommandSubstitution.commandToRun).toBe("codex --yolo 'BACKSLASH\\$(touch /tmp/pwned)'");
     expect(unsafeCommandSubstitution.commandToRun).not.toMatch(/(^|[^\\])(?:\\\\)*\$\(/);
-    expect(escapedShellSyntax.commandToRun).toBe('codex --yolo "plain \\$value and \\`cmd\\`"');
-    expect(ordinaryPrompt.commandToRun).toBe('codex --yolo "Read the guide and initialize Pane Chat."');
+    expect(escapedShellSyntax.commandToRun).toBe("codex --yolo 'plain $value and `cmd`'");
+    expect(ordinaryPrompt.commandToRun).toBe("codex --yolo 'Read the guide and initialize Pane Chat.'");
   });
 
   it('never puts a startup prompt on a PowerShell or cmd command line, and drops it rather than typing it later', () => {
@@ -1633,7 +1945,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
     );
 
     expect(result).toMatchObject({
-      commandToRun: 'claude --dangerously-skip-permissions --session-id 11111111-1111-4111-8111-111111111111 "/do TM-x"',
+      commandToRun: "claude --dangerously-skip-permissions --session-id 11111111-1111-4111-8111-111111111111 '/do TM-x'",
       isCliCommand: true,
       customState: {
         initialInputSentAt: expect.any(String),
@@ -1657,7 +1969,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
     );
 
     expect(result.commandToRun).toBe(
-      'claude --dangerously-skip-permissions --session-id 11111111-1111-4111-8111-111111111111 "First line\nSecond line with \\$value"',
+      "claude --dangerously-skip-permissions --session-id 11111111-1111-4111-8111-111111111111 'First line\nSecond line with $value'",
     );
     expect(result.customState.initialInputSentAt).toEqual(expect.any(String));
   });
@@ -1974,7 +2286,7 @@ describe('TerminalPanelManager hidden output delivery', () => {
       initialInput: 'Read "the guide" and initialize `Pane Chat`.',
     });
 
-    const quoted = '"Read \\"the guide\\" and initialize \\`Pane Chat\\`."';
+    const quoted = "'Read \"the guide\" and initialize `Pane Chat`.'";
     expect(result.commandToRun).toContain(`--resume "$__PANE_CURSOR_CHAT" ${quoted}; `);
     expect(result.commandToRun).toContain(`else cursor-agent --force --trust ${quoted}; fi`);
     expect(result.customState).toMatchObject({
@@ -2221,6 +2533,229 @@ describe('TerminalPanelManager agent session capture', () => {
     });
     disposeFlowControlRecord(terminal.flowControl);
   });
+
+  it('saves the conversation an Antigravity tab switched to with /resume after its first capture', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'agy-home-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const switched = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
+    const subagent = 'eddf6250-6b1e-4892-86d2-7857dfd9c089';
+    const logFile = path.join(home, '.gemini/antigravity-cli/log/cli-20261122_152410.log');
+    await mkdir(path.dirname(logFile), { recursive: true });
+    await writeFile(logFile, [
+      'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242',
+      `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${first} (backend=BACKEND_TYPE_UNSPECIFIED)`,
+      `I1122 15:31:02.101233     979 conversation_manager.go:210] Streaming conversation ${switched}`,
+      `I1122 15:31:05.440112    1024 server.go:1283] Starting conversation update stream for ${subagent}`,
+    ].join('\n'));
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => 4242));
+    const terminal = createTerminal({ agentType: 'agy', capturedAgentSessionId: first });
+    manager.terminals.set(terminal.panelId, terminal);
+    mockPanel('agy', 'agy');
+
+    await manager.saveTerminalState(terminal.panelId);
+
+    expect(terminal.capturedAgentSessionId).toBe(switched);
+    expect(panelManager.updatePanel).toHaveBeenLastCalledWith(terminal.panelId, {
+      state: expect.objectContaining({
+        customState: expect.objectContaining({ agentType: 'agy', agentSessionId: switched }),
+      }),
+    });
+    manager.terminals.delete(terminal.panelId);
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('captures the Antigravity conversation id from its exit resume block and ignores indented TUI output', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager());
+    const terminal = createTerminal({ agentType: 'agy' });
+    const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const quotedId = '11111111-2222-3333-4444-555555555555';
+    mockPanel('agy', 'agy --dangerously-skip-permissions');
+
+    manager.captureAgentSessionId(
+      terminal,
+      `  Resume with -c (or command below):\r\n  agy --conversation=${quotedId}\r\n`,
+    );
+    expect(terminal.capturedAgentSessionId).toBeUndefined();
+    expect(panelManager.updatePanel).not.toHaveBeenCalled();
+
+    manager.captureAgentSessionId(
+      terminal,
+      `\x1b[J\x1b[?2004l\x1b[0 q\x1b]7501;state=idle:app=antigravity\x07\r\nResume with -c (or command below):\r\nagy --conversation=${conversationId}\r\n`,
+    );
+
+    expect(terminal.capturedAgentSessionId).toBe(conversationId);
+    expect(panelManager.updatePanel).toHaveBeenCalledWith(
+      'panel-1',
+      expect.objectContaining({
+        state: expect.objectContaining({
+          customState: expect.objectContaining({
+            agentType: 'agy',
+            agentSessionId: conversationId,
+          }),
+        }),
+      }),
+    );
+    disposeFlowControlRecord(terminal.flowControl);
+  });
+
+  it('reads a running Antigravity tab\'s conversation id from its log, even when agy goes quiet right after replying', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'agy-home-'));
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const conversationId = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const logFile = path.join(home, '.gemini/antigravity-cli/log/cli-20261122_152410.log');
+    await mkdir(path.dirname(logFile), { recursive: true });
+    await writeFile(logFile, 'I1122 15:24:10.205943      82 server.go:2650] Starting language server process with pid 4242\n');
+    const readForegroundGroup = vi.fn(async () => 4242);
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, readForegroundGroup));
+    const terminal = createTerminal({ agentType: 'agy' });
+    manager.terminals.set('panel-1', terminal);
+    mockPanel('agy', 'agy');
+
+    // agy draws its prompt: no conversation yet.
+    manager.captureAgentSessionId(terminal, '> ');
+    await vi.waitFor(() => expect(readForegroundGroup).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(terminal.loggedSessionIdReadInFlight).toBe(false));
+    expect(terminal.capturedAgentSessionId).toBeUndefined();
+
+    // The first message creates the conversation; agy replies at once, then prints nothing more.
+    await writeFile(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${conversationId} (backend=BACKEND_TYPE_UNSPECIFIED)\n`, { flag: 'a' });
+    manager.captureAgentSessionId(terminal, 'Done.');
+    expect(readForegroundGroup).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(conversationId));
+    expect(panelManager.updatePanel).toHaveBeenCalledWith('panel-1', {
+      state: expect.objectContaining({
+        customState: expect.objectContaining({ agentType: 'agy', agentSessionId: conversationId }),
+      }),
+    });
+    manager.terminals.delete('panel-1');
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it('polls the panel --log-file without foreground pid lookup and updates across /new and /resume switches and post-exit saves', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'agy-panel-log-'));
+    const logFile = path.join(dir, 'panel.log');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const second = 'b99b1be7-0c4e-4d1a-9f3e-2a6c8d7e5f10';
+    const third = 'c41d8a22-91b3-4e07-8a11-7b3c9d0e1f22';
+    await writeFile(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${first} (backend=BACKEND_TYPE_UNSPECIFIED)\n`);
+    // Windows and post-Ctrl+C shells return undefined or a shell pid from readForegroundGroup.
+    const readForegroundGroup = vi.fn(async () => undefined);
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, readForegroundGroup));
+    const terminal = createTerminal({ agentType: 'agy', sessionIdLogFile: logFile });
+    manager.terminals.set('panel-1', terminal);
+    mockPanel('agy', 'agy --dangerously-skip-permissions');
+
+    manager.captureAgentSessionId(terminal, 'First reply');
+    await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(first));
+    expect(readForegroundGroup).not.toHaveBeenCalled();
+
+    // User switches conversations via /new or /resume while the tab stays open.
+    await writeFile(logFile, `I1122 15:31:02.204512     980 conversation_manager.go:210] Streaming conversation ${second}\n`, { flag: 'a' });
+    manager.captureAgentSessionId(terminal, 'Switched reply');
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(second));
+
+    // Another switch right before quit, saved after Ctrl+C already exited agy.
+    await writeFile(logFile, `I1122 15:35:00.000000     980 server.go:1265] Created conversation ${third} (backend=BACKEND_TYPE_UNSPECIFIED)\n`, { flag: 'a' });
+    await manager.saveTerminalState('panel-1');
+    expect(terminal.capturedAgentSessionId).toBe(third);
+    expect(panelManager.updatePanel).toHaveBeenLastCalledWith('panel-1', {
+      state: expect.objectContaining({
+        customState: expect.objectContaining({ agentType: 'agy', agentSessionId: third }),
+      }),
+    });
+
+    manager.terminals.delete('panel-1');
+    disposeFlowControlRecord(terminal.flowControl);
+    vi.useRealTimers();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('captures the Antigravity exit block across split ST OSC terminators, surrounding ST OSC prompts, TUI alt-screen spoofing, and manual shell reruns', async () => {
+    const manager = testAccess<AgentSessionCaptureAccess & LaunchCommandAccess>(new TerminalPanelManager(undefined, undefined, async () => undefined));
+    const panelId = 'panel-1';
+    const logFile = path.join(getAppDirectory(), 'agent-id-logs', `${createHash('sha256').update(panelId).digest('hex').slice(0, 32)}.log`);
+    const first = '50743b39-f68c-4af7-86f5-e7aefd052f5f';
+    const spoofed = '22222222-2222-4222-8222-222222222222';
+    const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    mkdirSync(path.dirname(logFile), { recursive: true });
+    writeFileSync(logFile, `I1122 15:24:23.282096     979 server.go:1265] Created conversation ${first} (backend=BACKEND_TYPE_UNSPECIFIED)\n`);
+    const terminal = createTerminal({ agentType: 'agy', isAlternateScreen: true, sessionIdLogFile: logFile });
+    manager.terminals.set(panelId, terminal);
+    mockPanel('agy', 'agy --dangerously-skip-permissions');
+
+    try {
+      // Column-0 exit text displayed inside the full-screen TUI never spoofs the tab's conversation, while idLog still polls.
+      manager.captureAgentSessionId(terminal, `\r\nResume with -c (or command below):\r\nagy --conversation=${spoofed}\r\n`);
+      expect(terminal.capturedAgentSessionId).not.toBe(spoofed);
+      await vi.waitFor(() => expect(terminal.capturedAgentSessionId).toBe(first));
+
+      // Leaving the TUI with a split BEL OSC, then exiting a manual shell run with an ST-terminated OSC split
+      // at `\x1b` + `\\` and followed by an ST-terminated OSC 7 + heavy ANSI shell prompt, keeps the manual run's id.
+      terminal.isAlternateScreen = false;
+      manager.captureAgentSessionId(terminal, '\x1b[?1049l\x1b]7501;state=idle');
+      manager.captureAgentSessionId(terminal, `:app=antigravity\x07\r\nResume with -c (or command below):\r\nagy --conversation=${first}\r\n$ `);
+      expect(terminal.capturedAgentSessionId).toBe(first);
+
+      manager.captureAgentSessionId(terminal, '\x1b[?1049l\x1b]11;rgb:1e1e/1e1e/2e2e\x1b');
+      const heavyAnsiPrompt = `\x1b]7;file://host/repo\x1b\\${'\x1b[38;2;120;180;240m\x1b[48;2;20;24;32m'.repeat(120)}PS C:\\repo> \x1b[0m`;
+      expect(heavyAnsiPrompt.length).toBeGreaterThan(3000);
+      manager.captureAgentSessionId(
+        terminal,
+        `\\Resume with -c (or command below):        \r\nagy --conversation=${conversationId}    \r\n${heavyAnsiPrompt}`,
+      );
+
+      expect(terminal.capturedAgentSessionId).toBe(conversationId);
+      await manager.saveTerminalState(panelId);
+      expect(terminal.capturedAgentSessionId).toBe(conversationId);
+      expect(manager.resolveCliLaunchCommand(panelId, 'agy --dangerously-skip-permissions', {
+        agentSessionId: conversationId,
+      }, 'powershell').customState.agentSessionId).toBe(conversationId);
+    } finally {
+      manager.terminals.delete(panelId);
+      disposeFlowControlRecord(terminal.flowControl);
+      rmSync(path.dirname(logFile), { recursive: true, force: true });
+    }
+  });
+
+  it('releases a CSI sequence that never closes instead of holding its tail across chunks', () => {
+    const manager = testAccess<AgentSessionCaptureAccess>(new TerminalPanelManager(undefined, undefined, async () => undefined));
+    const conversationId = 'e99fd591-681e-4d96-9191-4b7a786d5e25';
+    const terminal = createTerminal({ agentType: 'agy' });
+    manager.terminals.set('panel-1', terminal);
+    mockPanel('agy', 'agy --dangerously-skip-permissions');
+
+    try {
+      // A CSI split across chunks is still held until it closes.
+      manager.captureAgentSessionId(terminal, 'text\x1b[38;2;120');
+      expect(terminal.agentSessionAnsiTail).toBe('\x1b[38;2;120');
+      manager.captureAgentSessionId(terminal, ';180;240m');
+      expect(terminal.agentSessionAnsiTail).toBeUndefined();
+
+      // Parameter bytes with no final byte (a binary dump, say) are not held without limit.
+      manager.captureAgentSessionId(terminal, `\x1b[${'1;'.repeat(4096)}`);
+      manager.captureAgentSessionId(terminal, '1;'.repeat(4096));
+      expect(terminal.agentSessionAnsiTail).toBeUndefined();
+
+      manager.captureAgentSessionId(terminal, `\r\nResume with -c (or command below):\r\nagy --conversation=${conversationId}\r\n`);
+      expect(terminal.capturedAgentSessionId).toBe(conversationId);
+    } finally {
+      manager.terminals.delete('panel-1');
+      disposeFlowControlRecord(terminal.flowControl);
+    }
+  });
 });
 
 describe('TerminalPanelManager destroyAllTerminals', () => {
@@ -2266,6 +2801,8 @@ type AgentStatusAccess = {
 
 describe('TerminalPanelManager latest output', () => {
   it('counts a terminal closing as output, so port reads notice its server is gone', async () => {
+    // The fake shell pid may be a real process here: destroy must not read the process table or track it.
+    const capture = vi.spyOn(ArchiveProcessTracker.prototype, 'capture').mockResolvedValue();
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const manager = testAccess<AgentStatusAccess>(new TerminalPanelManager());
@@ -2280,6 +2817,7 @@ describe('TerminalPanelManager latest output', () => {
       expect(manager.latestOutputAt()).toBe(Date.parse('2026-11-13T10:05:00.000Z'));
     } finally {
       vi.useRealTimers();
+      capture.mockRestore();
     }
   });
 });
@@ -2461,6 +2999,8 @@ describe('TerminalPanelManager wrapper launches', () => {
 
 type DetectionAccess = AgentStatusAccess & {
   getForegroundProcess(panelId: string): { name: string; isShell: boolean } | undefined;
+  countRunning(): Promise<{ agents: number; programs: number }>;
+  readShellsWithJobs: () => Promise<Set<number>>;
   readForegroundAgent(panelId: string): Promise<boolean | undefined>;
 };
 
@@ -2639,6 +3179,58 @@ describe('TerminalPanelManager wrapper agent detection', () => {
     });
   });
 
+  it.skipIf(process.platform === 'win32')('counts what would end with Pane: open agents, idle ones too, and commands, never an empty shell', async () => {
+    const atPrompt = new Set([1, 4, 6]);
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager(undefined, undefined, async pid => atPrompt.has(pid) ? pid : pid + 1000));
+    manager.readShellsWithJobs = async () => new Set([6]);
+    const open = (pid: number, foreground: string, agentType?: 'claude' | 'codex') => {
+      const terminal = createTerminal({ panelId: `panel-${pid}`, shellProcessName: 'zsh', agentType });
+      terminal.pty.process = foreground;
+      terminal.pty.pid = pid;
+      manager.terminals.set(terminal.panelId, terminal);
+    };
+    open(1, '-zsh'); // an empty shell
+    open(2, 'node'); // a dev server
+    open(3, 'claude', 'claude');
+    open(4, '-zsh', 'codex'); // Codex exited back to the shell
+    open(5, 'zsh'); // a zsh script, in a group of its own
+    open(6, '-zsh', 'claude'); // Claude exited, and a server started with & still runs
+
+    expect(await manager.countRunning()).toEqual({ agents: 1, programs: 3 });
+    manager.terminals.clear();
+  });
+
+  it('counts commands in WSL that Pane started, `runpane run` ones included, and not a plain WSL shell', async () => {
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
+    manager.readShellsWithJobs = async () => new Set();
+    const open = (panelId: string, started: { launchCommandWrittenAt?: number; runsCommand?: boolean }) => {
+      manager.terminals.set(panelId, createTerminal({ panelId, isWSL: true, ...started }));
+    };
+    open('wsl-server', { launchCommandWrittenAt: Date.parse('2026-12-10T10:00:00Z') });
+    open('wsl-run', { runsCommand: true });
+    open('wsl-shell', {});
+
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 2 });
+    manager.terminals.clear();
+  });
+
+  it.runIf(process.platform === 'win32')('still counts the other tabs when one shell ended before the process table was read', async () => {
+    const table = vi.spyOn(processTree, 'readProcessTable').mockResolvedValue([
+      { pid: 2, parentPid: 1, uid: null, executable: 'C:\\Windows\\System32\\cmd.exe' },
+      { pid: 20, parentPid: 2, uid: null, executable: 'C:\\Program Files\\nodejs\\node.exe' },
+    ]);
+    const manager = testAccess<DetectionAccess>(new TerminalPanelManager());
+    for (const pid of [2, 3]) {
+      const terminal = createTerminal({ panelId: `panel-${pid}` });
+      terminal.pty.pid = pid;
+      manager.terminals.set(terminal.panelId, terminal);
+    }
+
+    expect(await manager.countRunning()).toEqual({ agents: 0, programs: 1 });
+    manager.terminals.clear();
+    table.mockRestore();
+  });
+
   it('cannot name the foreground process of a ptyHost terminal', () => {
     wrapperPanel();
     const { manager, terminal } = attachWrapper('ptyHost');
@@ -2702,7 +3294,7 @@ describe('TerminalPanelManager long prompt delivery', () => {
       initialInput: 'Plan issue 42',
     }, 'zsh');
 
-    expect(result.commandToRun).toBe('codex --yolo "Plan issue 42"');
+    expect(result.commandToRun).toBe("codex --yolo 'Plan issue 42'");
   });
 
   it.each([

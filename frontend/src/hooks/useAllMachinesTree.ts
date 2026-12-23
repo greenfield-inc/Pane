@@ -7,13 +7,13 @@ export function useAllMachinesTree() {
   const machines = useAllMachinesStore((state) => state.machines);
   const snapshots = useAllMachinesStore((state) => state.snapshots);
   const entries = useAllMachinesStore((state) => state.entries);
-  // Re-derives dimming when a machine's offline grace ends.
+  // Re-derives which rows are offline when a machine's offline grace ends.
   const clock = useAllMachinesStore((state) => state.clock);
   const sessionOrder = useAllMachinesStore((state) => state.layout.sessions);
   const paneOrder = useAllMachinesStore((state) => state.layout.panes);
   return useMemo(() => {
     const views = machineViews({ machines, snapshots, entries });
     return { views, tree: buildAllMachinesTree(views, { sessions: sessionOrder, panes: paneOrder }), activeMachineId: entries.find((entry) => entry.active)?.id ?? null };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- clock only marks time passing
+    // oxlint-disable-next-line react/exhaustive-deps -- clock only marks time passing
   }, [machines, snapshots, entries, clock, sessionOrder, paneOrder]);
 }

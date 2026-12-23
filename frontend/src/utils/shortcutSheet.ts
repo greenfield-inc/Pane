@@ -65,6 +65,7 @@ const PLACEMENTS = {
     { command: 'cycle-tab-next-d' }, { command: 'cycle-tab-prev-a' }, { run: 'panel-tab-', label: 'Switch to tab 1–9' },
     { command: 'close-active-tab' }, { command: 'open-add-tool' }, { command: 'split-right' }, { command: 'split-down' },
     { command: 'zoom-toggle' }, { command: 'minimize-region' },
+    { command: 'toggle-expand-tab', label: 'Expand a browser tab or page to fill the main content, or collapse it' },
   ],
   find: [
     { command: 'find-in-tab', label: 'Find in the focused tab, chat or approval' }, { command: 'find-next' }, { command: 'find-previous' },
@@ -102,7 +103,12 @@ const PLACEMENTS = {
     { command: 'git-rebase-from-main' }, { command: 'git-merge-to-main' }, { command: 'git-soft-reset' },
   ],
   tools: [{ command: 'add-tool-terminal' }, { command: 'add-tool-explorer' }],
-  terminal: [],
+  terminal: [
+    { command: 'terminal-copy' },
+    { commands: ['terminal-paste', 'terminal-paste-alternate'], label: 'Paste' },
+    { command: 'terminal-clear', label: 'Clear (a second key held with it runs a two-step key)' },
+    { command: 'terminal-newline' },
+  ],
   sidebar: [],
   help: [
     { command: 'show-keyboard-shortcuts', label: 'Show keyboard shortcuts (this sheet)' },
@@ -125,6 +131,8 @@ const CATEGORY_GROUP = {
   shortcuts: 'help',
   debug: 'help',
   approvals: 'approvals',
+  controller: 'navigation',
+  terminal: 'terminal',
 } satisfies Record<ShortcutMapRow['category'], SheetGroupId>;
 
 const ACCELERATOR_MODIFIERS = new Map([
@@ -199,8 +207,7 @@ export function buildShortcutSheet({ rows, answerAll, mac }: ShortcutSheetInput)
 
   const referenceRow = (reference: ReferenceRow): SheetRow => {
     placedReferences.add(reference.id);
-    let label = reference.label;
-    if (!mac) label = label.replace('⌘K', formatKeyDisplay('mod+k', false));
+    const label = reference.label;
     if (reference.answerAll) {
       return { id: reference.id, label, keys: keyCaps(chordFromAccelerator(answerAll), mac), changed: false, commandIds: [], link: 'answer-all' };
     }

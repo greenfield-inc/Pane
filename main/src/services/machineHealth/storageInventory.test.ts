@@ -6,7 +6,8 @@ import { measureSizesHere } from './sizeWalker';
 import { recheckItem, scanStorage, type InventoryDeps, type InventoryPane } from './storageInventory';
 
 const DAY = 86_400_000;
-const NOW = Date.parse('2026-11-15T12:00:00Z');
+// Real time: the scan compares this with the birth time of folders the test creates now.
+const NOW = Date.now();
 
 let root: string;
 const file = (rel: string, bytes: number, ageDays = 0) => {
@@ -36,6 +37,7 @@ function deps(panes: InventoryPane[], overrides: Partial<InventoryDeps> = {}): I
     cleanOpenAt: () => null,
     archiveJobsInFlight: () => new Set(),
     readUpdates: async () => [],
+    appVersion: () => '2.5.0',
     listGitWorktrees: async () => [],
     ignoredDirs: async () => [],
     processCwds: async () => [],
@@ -47,7 +49,7 @@ function deps(panes: InventoryPane[], overrides: Partial<InventoryDeps> = {}): I
 }
 
 const pane = (id: string, name: string, extra: Partial<InventoryPane> = {}): InventoryPane & { worktreePath: string } => ({
-  id, name, worktreePath: path.join(root, 'repo', 'worktrees', name), projectPath: path.join(root, 'repo'), branch: name,
+  id, name, projectPath: path.join(root, 'repo'), branch: name,
   archived: false, paused: false, updatedAt: NOW - 30 * DAY, isMainRepo: false, ownedByPane: true, ...extra, worktreePath: path.join(root, 'repo', 'worktrees', name),
 });
 
@@ -124,8 +126,8 @@ describe('scanStorage', () => {
     file('pane/sessions.db', 500);
     const inventory = await scanStorage(deps([], {
       readUpdates: async () => [
-        { id: 'u-old', phase: 'needs-attention', updatedAt: NOW - 15 * DAY },
-        { id: 'u-new', phase: 'complete', updatedAt: NOW - 1 * DAY },
+        { id: 'u-old', phase: 'needs-attention', updatedAt: NOW - 15 * DAY, version: '2.5.0', fromVersion: '2.4.0', installed: true },
+        { id: 'u-new', phase: 'complete', updatedAt: NOW - 1 * DAY, version: '2.5.0', fromVersion: '2.5.0', installed: true },
       ],
       cleanOpenAt: () => NOW - DAY,
     }));
@@ -133,6 +135,21 @@ describe('scanStorage', () => {
       ['update-snapshot', 1, 'u-old', 9000],
       ['migration-backup', 1, 'sessions.db.pre-panel-buffers-1.bak', 1800],
       ['foreign-pane-data', 3, 'sessions.db.before-repair', 1300],
+    ]);
+  });
+
+  it('removes a failed update\'s copies once the running Pane is newer, with no completed update after it', async () => {
+    file('pane/updates/u-failed/snapshot/data/sessions.db', 7000);
+    file('Applications/Pane.app.before-u-failed/Contents/Info.plist', 300);
+    file('Applications/Pane.app/Contents/Info.plist', 300);
+    const inventory = await scanStorage(deps([], {
+      readUpdates: async () => [{ id: 'u-failed', phase: 'needs-attention', updatedAt: NOW - 15 * DAY, version: '2.4.0', fromVersion: '2.3.0', installed: true }],
+      installPath: () => path.join(root, 'Applications', 'Pane.app'),
+      appVersion: () => '2.5.0',
+    }));
+    expect(inventory.items.map(item => [item.kind, item.tier, path.basename(item.path), item.sizeBytes])).toEqual([
+      ['update-snapshot', 1, 'u-failed', 7000],
+      ['update-snapshot', 1, 'Pane.app.before-u-failed', 300],
     ]);
   });
 
@@ -231,5 +248,78 @@ describe('scanStorage', () => {
       .toBe('Git no longer shows it as that archived Pane\'s worktree.');
     expect(await recheckItem(leftover, { ...recheck, listGitWorktrees: async () => { throw new Error('git failed'); } }))
       .toBe('Pane could not check it with git.');
+  });
+
+  describe('a folder a failed worktree removal left behind', () => {
+    /** What archive left on Windows: the Pane's folder, holding only a file something had open. */
+    const plant = (name: string, ageDays: number, extra: Partial<InventoryPane> = {}) => {
+      file(`repo/worktrees/${name}/node_modules/electron/default_app.asar`, 900, ageDays);
+      settle(name, ageDays);
+      // Birth times are real, so the archive time is set from the real clock.
+      return pane(`id-${name}`, name, { archived: true, updatedAt: Date.now() + DAY, ...extra });
+    };
+    const settle = (name: string, ageDays: number) => {
+      for (const rel of ['node_modules/electron', 'node_modules', '']) dirAge(path.join('repo', 'worktrees', name, rel), ageDays);
+    };
+    const mainCheckout = () => ({ path: path.join(root, 'repo'), branch: 'main' });
+
+    it('is offered once git no longer lists it, it holds no checkout, and nothing in it changed for a day', async () => {
+      const orphan = plant('orphan', 3);
+      const fresh = plant('fresh', 0);
+      const checkout = plant('checkout', 3);
+      file('repo/worktrees/checkout/.git', 40, 3);
+      settle('checkout', 3);
+      const registered = plant('registered', 3);
+      const adopted = plant('adopted', 3, { ownedByPane: false });
+      const inventory = await scanStorage(deps([orphan, fresh, checkout, registered, adopted], {
+        listGitWorktrees: async () => [mainCheckout(), { path: registered.worktreePath, branch: 'someone-else' }],
+      }));
+      expect(inventory.items.map(item => [item.kind, item.tier, path.basename(item.path)]).sort()).toEqual([
+        ['foreign-worktree', 3, 'adopted'],
+        ['foreign-worktree', 3, 'checkout'],
+        ['foreign-worktree', 3, 'fresh'],
+        ['foreign-worktree', 3, 'registered'],
+        ['orphaned-worktree-folder', 2, 'orphan'],
+      ]);
+      expect(inventory.items.find(item => item.kind === 'orphaned-worktree-folder')).toMatchObject({ sessionId: 'id-orphan', sizeBytes: 900 });
+      // The hint names a step that can work: git's own command only for a folder git still lists.
+      const hint = (name: string) => inventory.items.find(item => path.basename(item.path) === name)?.howToFree;
+      expect(hint('registered')).toBe(`git worktree remove "${registered.worktreePath}"`);
+      expect(hint('checkout')).toBe(`Git does not list it as a worktree. Delete ${checkout.worktreePath} once you no longer need it.`);
+    });
+
+    it('is never offered when git could not be asked, or while a process works in it', async () => {
+      const orphan = plant('orphan', 3);
+      const kinds = async (overrides: Partial<InventoryDeps>) => (await scanStorage(deps([orphan], overrides))).items.map(item => item.kind);
+      expect(await kinds({ listGitWorktrees: async () => { throw new Error('git failed'); } })).toEqual(['foreign-worktree']);
+      // An empty answer is no answer: git always lists the main checkout.
+      expect(await kinds({ listGitWorktrees: async () => [] })).toEqual(['foreign-worktree']);
+      expect(await kinds({ listGitWorktrees: async () => [mainCheckout()], processCwds: async () => [path.join(orphan.worktreePath, 'node_modules')] })).toEqual(['foreign-worktree']);
+      expect(await kinds({ listGitWorktrees: async () => [mainCheckout()], processCwds: async () => null })).toEqual(['foreign-worktree']);
+      expect(await kinds({ listGitWorktrees: async () => [mainCheckout()] })).toEqual(['orphaned-worktree-folder']);
+    });
+
+    it('matches git\'s spelling of a Windows path, so a listed worktree is never taken for an orphan', async () => {
+      const orphan = plant('orphan', 3);
+      const listed = process.platform === 'win32' ? orphan.worktreePath.toUpperCase().replaceAll('\\', '/') : orphan.worktreePath;
+      const inventory = await scanStorage(deps([orphan], { listGitWorktrees: async () => [mainCheckout(), { path: listed, branch: 'other' }] }));
+      expect(inventory.items.map(item => item.kind)).toEqual(['foreign-worktree']);
+    });
+
+    it('is checked again before it is removed', async () => {
+      const orphan = plant('orphan', 3);
+      const item = { id: 'o', kind: 'orphaned-worktree-folder' as const, tier: 2 as const, path: orphan.worktreePath, sizeBytes: 900, modifiedAt: 0, sessionId: orphan.id, reason: '' };
+      const recheck = { now: () => NOW, panes: () => [orphan], listGitWorktrees: async () => [mainCheckout()], measure: async (requests: readonly { path: string }[]) => measureSizesHere(requests) };
+      expect(await recheckItem(item, recheck)).toBeNull();
+      expect(await recheckItem(item, { ...recheck, panes: () => [{ ...orphan, archived: false }] })).toBe('Its Pane is no longer archived.');
+      expect(await recheckItem(item, { ...recheck, panes: () => [orphan, pane('p9', 'orphan')] })).toBe('A Pane that is open now uses it.');
+      expect(await recheckItem(item, { ...recheck, listGitWorktrees: async () => [mainCheckout(), { path: orphan.worktreePath, branch: 'orphan' }] })).toBe('Git shows it as a worktree now.');
+      expect(await recheckItem(item, { ...recheck, listGitWorktrees: async () => [] })).toBe('Pane could not check it with git.');
+      expect(await recheckItem(item, { ...recheck, listGitWorktrees: async () => { throw new Error('git failed'); } })).toBe('Pane could not check it with git.');
+      file('repo/worktrees/orphan/new-work.txt', 10, 0);
+      expect(await recheckItem(item, recheck)).toBe('Something in it changed in the last day.');
+      file('repo/worktrees/orphan/.git', 40, 3);
+      expect(await recheckItem(item, recheck)).toBe('It holds a git checkout now.');
+    });
   });
 });

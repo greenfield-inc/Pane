@@ -11,7 +11,8 @@ import type { ControllerLayout } from './controllerLayout';
 import { KEYS } from './keys';
 import { ScrollJoystick } from './ScrollJoystick';
 
-const REST_OPACITY = 0.18;
+// At rest the joystick stays visible against a busy screen (18% read as missing).
+const REST_OPACITY = 0.34;
 const AWAKE_MS = 3000;
 const FADE_MS = 600;
 const WAKE_MS = 120;

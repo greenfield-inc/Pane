@@ -1,7 +1,7 @@
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 import type { JsonObject, JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { TerminalAgentReport, TerminalAgentReportState, ToolPanel } from '../../../shared/types/panels';
-import type { NotifyChoice, NotifySubQuestion } from '../../../shared/types/notify';
+import type { NotifyChoice, NotifyCompact, NotifySubQuestion } from '../../../shared/types/notify';
 import { agentReportOptionFields } from './workspaceJournalSchema';
 
 /**
@@ -31,6 +31,12 @@ export interface AgentReportInput {
   question?: string;
   choices?: NotifyChoice[];
   questions?: NotifySubQuestion[];
+  /** The question card's small text: --headline, --subhead. */
+  compact?: NotifyCompact;
+  /** --act-in, resolved: the tab the person must act in and its title. */
+  actIn?: { panel: string; label: string };
+  /** To-dos (D-408): the to-do this report is about, "T-14". */
+  todo?: string;
 }
 
 const agentReportSchema = boundary.object({
@@ -42,10 +48,15 @@ const agentReportSchema = boundary.object({
   summaryPath: boundary.optional(boundary.string),
   question: boundary.optional(boundary.string),
   ...agentReportOptionFields,
+  todo: boundary.optional(boundary.string),
+  installId: boundary.optional(boundary.string),
   reportedAt: boundary.nonEmptyString,
 });
 
 /** Validates a report request and bounds its text; throws a message the CLI prints as is. */
+/** Why a report that isn't blocked can't name a tab to act in. */
+export const ACT_IN_NOT_BLOCKED = 'act-in goes only with state blocked: it is the tab the person must act in to answer its question';
+
 export function normalizeAgentReport(input: AgentReportInput, reportedAt: string): TerminalAgentReport {
   if (!AGENT_REPORT_STATES.includes(input.state)) {
     throw new Error(`state must be one of: ${AGENT_REPORT_STATES.join(', ')}`);
@@ -63,6 +74,12 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   }
   if (input.state !== 'blocked' && (input.choices !== undefined || input.questions !== undefined)) {
     throw new Error('choices and questions go only with state blocked: they are the buttons on its question card');
+  }
+  if (input.state !== 'blocked' && input.compact !== undefined) {
+    throw new Error('headline and subhead go only with state blocked: they are the small text of its question card');
+  }
+  if (input.state !== 'blocked' && input.actIn !== undefined) {
+    throw new Error(ACT_IN_NOT_BLOCKED);
   }
   const summaryPath = input.summaryPath?.trim();
   if (summaryPath !== undefined && summaryPath.length > MAX_SUMMARY_PATH_LENGTH) {
@@ -82,6 +99,10 @@ export function normalizeAgentReport(input: AgentReportInput, reportedAt: string
   if (question) report.question = question.length > MAX_QUESTION_LENGTH ? `${question.slice(0, MAX_QUESTION_LENGTH - 1)}…` : question;
   if (input.questions?.length) report.questions = input.questions;
   else if (input.choices?.length) report.choices = input.choices;
+  if (input.compact && (input.compact.headline !== undefined || input.compact.subhead !== undefined)) report.compact = input.compact;
+  if (input.actIn) report.actIn = input.actIn;
+  const todo = input.todo?.trim();
+  if (todo) report.todo = todo;
   return report;
 }
 

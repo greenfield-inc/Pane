@@ -6,7 +6,9 @@ import {
   createPaneOn,
   createSessionOn,
   newMachines,
+  readProfiles,
   readRepositories,
+  readSessionNames,
   rememberNewMachine,
   startingNewMachineId,
 } from './newOnMachine';
@@ -83,6 +85,32 @@ describe('reading and creating on the picked machine', () => {
   it("reads the picked machine's repositories", async () => {
     expect(await readRepositories({ id: 'build-box', name: 'build-box' })).toEqual([{ id: 4, name: 'infra' }]);
     expect(await readRepositories({ id: 'office-pc', name: 'office-pc' })).toEqual([{ id: 1, name: 'acme-web' }, { id: 2, name: 'blog' }]);
+  });
+
+  it("reads the picked machine's Session names from its summary list (T-127)", async () => {
+    const read = vi.fn(async (machineId: string, _channel: string, _args: unknown[]) => ({ machineId, data: { success: true, data: { sessions: [{ id: 's1', name: 'Session 3' }] } } }));
+    vi.stubGlobal('window', { ...window, electronAPI: { machines: { ...window.electronAPI.machines, read } } });
+
+    expect(await readSessionNames({ id: 'build-box', name: 'build-box' })).toEqual([{ name: 'Session 3' }]);
+    expect(read).toHaveBeenCalledWith('build-box', 'orchestration-sessions:list', [{ summary: true }]);
+  });
+
+  // Build 13: chat-tab:profiles answers with the list itself, not { success, data }, so reading it as a
+  // reply failed with "input.success: expected boolean" and To said "Profiles unavailable: …".
+  it("reads the picked machine's profiles, which chat-tab:profiles answers as the list itself", async () => {
+    const list = { profiles: [{ ref: 'greenfield/orchestrator', plugin: 'greenfield', version: '0.1.0', harness: 'claude', hidden: false }] };
+    const read = vi.fn(async (machineId: string, _channel: string, _args: unknown[]) => ({ machineId, data: list }));
+    vi.stubGlobal('window', { ...window, electronAPI: { machines: { ...window.electronAPI.machines, read } } });
+
+    expect(await readProfiles({ id: 'build-box', name: 'build-box' })).toEqual(list);
+    expect(read).toHaveBeenCalledWith('build-box', 'chat-tab:profiles', []);
+  });
+
+  it("explains a machine whose profiles can't be read", async () => {
+    const read = vi.fn(async (machineId: string) => ({ machineId, data: { profile: 'not a list' } }));
+    vi.stubGlobal('window', { ...window, electronAPI: { machines: { ...window.electronAPI.machines, read } } });
+
+    await expect(readProfiles({ id: 'build-box', name: 'build-box' })).rejects.toThrow(/^build-box's profiles weren't readable: .*profiles/);
   });
 
   it("explains a machine that can't list its repositories", async () => {

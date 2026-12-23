@@ -1,3 +1,4 @@
+import { readOnlyMarkSchema, type ReadOnlyMark } from './accessLevel';
 import type { PaneChatAgent } from './paneChat';
 import type { ComputerRouteLabel } from './remoteComputers';
 import type { VoiceTranscriptionMode } from './voiceTranscription';
@@ -83,19 +84,33 @@ export interface RemoteDaemonClientRecord {
   lastUsedAt?: string;
   /**
    * "glasses": a Pane glasses app token, admitted only on the workspace listener with its narrow scope.
-   * "computer": a linked computer (QR pairing), with full access. Absent: a paired phone or client with full access.
+   * "computer": a linked computer (QR pairing). Absent: a paired phone or client.
    */
   kind?: 'glasses' | 'computer';
+  /** "read" for a device paired Read only; absent for full access. */
+  access?: ReadOnlyMark;
   /** The install id of the phone: for glasses, the phone that paired them; for a QR-paired phone, the phone itself. */
   phoneId?: string;
   /** Linked computers only: the computer's relay id. */
   computerId?: string;
   /** Shown as "Linked by <name>": the phone whose scan linked this computer, or the computer that handed this phone its token. */
   linkedBy?: string;
-  /** A phone token handed out by a linked computer: that computer's relay id, so unlinking it revokes the token. */
+  /** A phone token handed out by a linked computer, and glasses paired with that token: that computer's relay id, so unlinking it revokes them. */
   grantedBy?: string;
-  /** Linked computers only: the client id of the phone whose scan minted this link, so removing that phone revokes it. */
+  /**
+   * The client id of the device that made this record, so removing that device revokes it: for a linked computer, the
+   * phone or computer that linked it; for glasses, the one whose code paired them, or `GLASSES_PAIRED_BY_OWNER`.
+   * Absent on glasses: added by another of your computers, or paired before Pane saved it.
+   */
   mintedBy?: string;
+  /** Linked computers only. "key": the computer asked for this token itself, signed with its key. Absent: the token may have passed through another device. */
+  proof?: 'key';
+  /**
+   * The computers this access came through, nearest first: for a phone, the computers that handed it its token
+   * here, each on the next one's word; for a computer, the device that brought it in and that device's own. A phone
+   * goes when any of them is unlinked, and Unlink offers to unlink the computers that came through it.
+   */
+  through?: string[];
 }
 
 export interface RemotePaneConnectionProfile {
@@ -123,6 +138,8 @@ export interface RemoteRelayProfile {
   fingerprint: string;
   /** Shown as "Linked by <name>" when a phone's scan linked it. */
   linkedBy?: string;
+  /** A read-only token handed out through another computer: that computer's relay id, whatever it is called now. */
+  sharedBy?: string;
 }
 
 export interface RemoteDaemonHostAccess {
@@ -250,6 +267,8 @@ export interface RemoteMobilePushRegistration {
   completedEnabled: boolean;
   /** The app build draws Notify's answer buttons from a data-only Android message (Pane app 1.1+). */
   notifyButtons?: boolean;
+  /** The phone has a Pane widget placed, or Pane on its Apple Watch, so it is told, silently, when this computer's agents change state. */
+  widgets?: boolean;
   /** The APNs endpoint that accepted this token after the key's own environment refused it. */
   apnsEnvironment?: 'sandbox' | 'production';
   /** The relay's grant for this computer and token, which the phone received as a push and handed back (relay/PROTOCOL.md, Alerts). */
@@ -374,6 +393,12 @@ export interface RemotePwaAffordances {
   os?: 'macOS' | 'Windows' | 'Linux';
   /** Opening a paused Pane or tab resumes it (Settings). Older hosts omit this: opening starts nothing. */
   resumePausedOnOpen?: boolean;
+  /** Profiles pinned in the Profiles tab (`plugin/profile`), first in New Session. Older hosts omit this, as does a host answering glasses or a read-only device. */
+  pinnedProfiles?: string[];
+  /** New Sessions start pinned unless the person says otherwise (Settings). Omitted as `pinnedProfiles` is. */
+  defaultSessionPinned?: boolean;
+  /** Present, and true, only when a phone may show this Mac's screen (Settings › Advanced, off by default). */
+  remoteScreen?: true;
 }
 
 export interface RemotePaneConnectionState {
@@ -385,20 +410,39 @@ export interface RemotePaneConnectionState {
   activeBaseUrl: string | null;
   /** The route the active computer is on (`ComputerRoute.id`): the dot on its pill. */
   activeRouteId?: string | null;
+  /** "read" while the active computer gives this one read-only access; absent for full access. */
+  access?: ReadOnlyMark;
   lastError: string | null;
   lastSeenAt: string | null;
-  /** The latest connection checklist, while a connect the user started runs, failed or warns. */
+  /** The latest connection checklist, while a connect the user started runs or failed. */
   check?: RemoteConnectionCheck | null;
+  /** Set while the active host runs another Pane version than this app. */
+  versionNotice?: RemoteVersionNotice | null;
+}
+
+/** One part of a window's restoration after a connect, and how long it took; main logs them so a slow switch can be traced. */
+export interface RestorePhase {
+  phase: string;
+  ms: number;
+}
+
+/** The active host and this app run different Pane versions. Shown as a quiet note on the machine's row; it never stops a connect. */
+export interface RemoteVersionNotice {
+  /** Which side runs the older Pane. */
+  older: 'host' | 'app';
+  /** The host's Pane version; null from a host too old to report one. */
+  hostVersion: string | null;
+  appVersion: string;
 }
 
 /** The stages of connecting to a remote Pane, in checklist order. `tailscale` runs only for codeless hosts. */
 export type RemoteConnectionCheckStage = 'tailscale' | 'reachable' | 'running' | 'signed-in' | 'version' | 'workspace';
 
-export type RemoteConnectionCheckRowStatus = 'waiting' | 'running' | 'passed' | 'failed' | 'warning';
+export type RemoteConnectionCheckRowStatus = 'waiting' | 'running' | 'passed' | 'failed';
 
 /**
  * What a row's button does. `run-on-host` asks main to run the row's fixed command on the host over
- * the user's SSH config (Start it, Update it); `copy-command` copies `command` to run there by hand.
+ * the user's SSH config (Start it); `copy-command` copies `command` to run there by hand.
  */
 export type RemoteConnectionCheckFixKind =
   | 'run-on-host'
@@ -406,8 +450,7 @@ export type RemoteConnectionCheckFixKind =
   | 'open-tailscale'
   | 'download-tailscale'
   | 'paste-code'
-  | 'enter-password'
-  | 'update-pane';
+  | 'enter-password';
 
 export interface RemoteConnectionCheckFix {
   kind: RemoteConnectionCheckFixKind;
@@ -419,11 +462,11 @@ export interface RemoteConnectionCheckFix {
 export interface RemoteConnectionCheckRow {
   stage: RemoteConnectionCheckStage;
   status: RemoteConnectionCheckRowStatus;
-  /** The row's text: the stage name once it passes or while it waits, the problem when it fails or warns. */
+  /** The row's text: the stage name once it passes or while it waits, the problem when it fails. */
   label: string;
   /** A short value on the right of a passed row, such as "38 ms" or a version. */
   metric?: string;
-  /** One more line under a failed or warning row. */
+  /** One more line under a failed row. */
   detail?: string;
   fix?: RemoteConnectionCheckFix;
 }
@@ -436,8 +479,8 @@ export interface RemoteConnectionCheck {
   /** How this computer reaches the host, for the card's subtitle: the route's name when the computer has several. */
   route: 'Tailscale' | 'SSH tunnel' | 'URL' | ComputerRouteLabel;
   address: string;
-  /** `warning`: connected, but a row warns, so the card waits for "Continue to workspace". */
-  outcome: 'running' | 'failed' | 'warning' | 'passed';
+  /** `passed` closes the card on its own; only `failed` keeps it open. */
+  outcome: 'running' | 'failed' | 'passed';
   rows: RemoteConnectionCheckRow[];
   /** When this app last heard from the host since it launched; not saved. */
   lastConnectedAt: string | null;
@@ -469,7 +512,7 @@ export interface RemoteInvokeRequest {
   requestId?: string;
   /**
    * The Pane and tab whose agent sent it, as runpane reads them from its environment. Used only
-   * to refuse (Autopilot answering, D-66), never to grant; Pane's own clients leave it out.
+   * to refuse (closing another tab's approval), never to grant; Pane's own clients leave it out.
    */
   caller?: { paneId?: string; panelId?: string };
 }
@@ -605,11 +648,14 @@ const remoteClientRecordSchema: BoundarySchema<RemoteDaemonClientRecord> = bound
   tokenHash: boundary.nonEmptyString,
   lastUsedAt: boundary.optional(boundary.nonEmptyString),
   kind: boundary.optional(boundary.enumeration('glasses', 'computer')),
+  access: boundary.optional(readOnlyMarkSchema),
   phoneId: boundary.optional(boundary.nonEmptyString),
   computerId: boundary.optional(boundary.nonEmptyString),
   linkedBy: boundary.optional(boundary.nonEmptyString),
   grantedBy: boundary.optional(boundary.nonEmptyString),
   mintedBy: boundary.optional(boundary.nonEmptyString),
+  proof: boundary.optional(boundary.literal('key')),
+  through: boundary.optional(boundary.array(boundary.nonEmptyString)),
 });
 const remoteTunnelSchema: BoundarySchema<NonNullable<PaneRemoteConnectionImportPayload['tunnel']>> = boundary.object({
   kind: boundary.enumeration('ssh', 'tailscale', 'manual'),
@@ -631,6 +677,7 @@ const remoteProfileFieldsSchema: BoundarySchema<RemotePaneConnectionProfile> = b
     computerId: boundary.nonEmptyString,
     fingerprint: boundary.nonEmptyString,
     linkedBy: boundary.optional(boundary.nonEmptyString),
+    sharedBy: boundary.optional(boundary.nonEmptyString),
   })),
 });
 /** Only a codeless profile may have no token; Tailscale identity stands in for it. */
@@ -734,8 +781,20 @@ export function normalizePaneRemoteConnectionImportPayload(
  * Names the host whose runtime is active: a saved remote profile id, or null for
  * this computer. Per-host state keys off this on both sides of the IPC boundary.
  */
+const activeRemoteHostHintSchema = boundary.object({
+  client: boundary.optional(boundary.object({
+    mode: boundary.optional(boundary.string),
+    activeProfileId: boundary.optional(boundary.nonEmptyString),
+  })),
+});
+
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary normalizes external data with its named schema before use.
 export function getActiveRemoteHostId(value: unknown): string | null {
+  // Fast path: local mode or missing activeProfileId always resolves to null without decoding host/push records.
+  const hint = decodeOptionalBoundary(value, activeRemoteHostHintSchema);
+  if (!hint?.client || hint.client.mode !== 'remote' || !hint.client.activeProfileId) {
+    return null;
+  }
   const { client } = normalizeRemoteDaemonConfig(value);
   return client.mode === 'remote' ? client.activeProfileId : null;
 }
@@ -852,6 +911,7 @@ function normalizeRemoteMobilePushSettings(value: JsonValue | undefined): Remote
     const revokedAt = readOptionalString(raw.revokedAt);
     if (revokedAt) normalized.revokedAt = revokedAt;
     if (raw.notifyButtons === true) normalized.notifyButtons = true;
+    if (raw.widgets === true) normalized.widgets = true;
     if (raw.apnsEnvironment === 'sandbox' || raw.apnsEnvironment === 'production') normalized.apnsEnvironment = raw.apnsEnvironment;
     const relayGrant = readOptionalString(raw.relayGrant);
     if (relayGrant) normalized.relayGrant = relayGrant;
@@ -994,11 +1054,7 @@ function readRequiredString(value: JsonValue | undefined, fieldName: string): st
 }
 
 function readBoolean(value: JsonValue | undefined, fallback: boolean): boolean {
-  try {
-    return decodeBoundary(value, boundary.boolean);
-  } catch {
-    return fallback;
-  }
+  return decodeOptionalBoundary(value, boundary.boolean) ?? fallback;
 }
 
 function readString(value: JsonValue | undefined, fallback: string): string {
@@ -1006,37 +1062,23 @@ function readString(value: JsonValue | undefined, fallback: string): string {
 }
 
 function readPort(value: JsonValue | undefined, fallback: number): number {
-  try {
-    const decoded = decodeBoundary(value, boundary.number);
-    return Number.isInteger(decoded) && decoded > 0 && decoded <= 65535 ? decoded : fallback;
-  } catch {
-    return fallback;
-  }
+  const decoded = decodeOptionalBoundary(value, boundary.number);
+  return decoded !== undefined && Number.isInteger(decoded) && decoded > 0 && decoded <= 65535
+    ? decoded
+    : fallback;
 }
 
 function readOptionalString(value: JsonValue | undefined): string | undefined {
-  try {
-    return decodeBoundary(value, boundary.nonEmptyString);
-  } catch {
-    return undefined;
-  }
+  return decodeOptionalBoundary(value, boundary.nonEmptyString);
 }
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- This boundary validates external data with its named schema before use.
 function readJsonObject(value: unknown): JsonObject | undefined {
-  try {
-    return decodeBoundary(value, boundary.jsonObject);
-  } catch {
-    return undefined;
-  }
+  return decodeOptionalBoundary(value, boundary.jsonObject);
 }
 
 function readJsonArray(value: JsonValue | undefined): JsonValue[] {
-  try {
-    return decodeBoundary(value, boundary.array(boundary.json));
-  } catch {
-    return [];
-  }
+  return decodeOptionalBoundary(value, boundary.array(boundary.json)) ?? [];
 }
 
 function matchesSchema<Output>(
@@ -1044,12 +1086,7 @@ function matchesSchema<Output>(
   value: unknown,
   schema: BoundarySchema<Output>,
 ): boolean {
-  try {
-    decodeBoundary(value, schema);
-    return true;
-  } catch {
-    return false;
-  }
+  return decodeOptionalBoundary(value, schema) !== undefined;
 }
 
 export function base64UrlEncode(input: string): string {

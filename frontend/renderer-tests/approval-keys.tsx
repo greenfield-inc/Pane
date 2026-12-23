@@ -11,7 +11,10 @@ import { useConfigStore } from '../src/stores/configStore';
 import { useNotifyStore } from '../src/stores/notifyStore';
 import { useNavigationStore } from '../src/stores/navigationStore';
 import { useHotkeyStore } from '../src/stores/hotkeyStore';
-import type { AppConfig } from '../src/types/config';
+import { openSessionApproval, useApprovalColumnStore } from '../src/stores/approvalColumnStore';
+import { KeySequenceHint } from '../src/components/KeySequenceHint';
+import { sessionApprovals } from '../src/components/approvals/approvalCard';
+import type { AppConfig } from '../../shared/types/config';
 import '../src/index.css';
 
 // Approvals keys (D-381): the real column, Approvals screen and catalog commands. Only the
@@ -29,7 +32,14 @@ const api = {
 // resolves a benign empty reply.
 Object.defineProperty(window, 'electronAPI', { configurable: true, value: new Proxy(api, { get: (target, key) => (key in target ? target[key as keyof typeof target] : defaultMethod) }) });
 
-const source = { name: 'plan-keyboard-approvals', agent: 'Claude' };
+const surface = new URLSearchParams(location.search).get('surface');
+// The Session chat surface (?surface=session): its approvals belong to Session `plans`;
+// with &waiting=none, nothing in it waits.
+const SESSION_ID = 'plans';
+const nothingWaiting = new URLSearchParams(location.search).get('waiting') === 'none';
+const source = surface === 'session' && !nothingWaiting
+  ? { name: 'plan-keyboard-approvals', agent: 'Claude', session: { id: SESSION_ID, name: 'Pane UI/UX improvements', paneId: 'plans-pane' } }
+  : { name: 'plan-keyboard-approvals', agent: 'Claude' };
 const twoQuestions: NotifyItem = {
   id: 'q12', ui: 'options', title: 'Q-12: Which key opens the keyboard shortcut sheet?', context: '⌘/ follows VS Code-style apps.',
   questions: [
@@ -65,6 +75,12 @@ Object.assign(window, { approvalKeysTest: {
   // A palette command, as the palette runs it.
   run: (id: string) => useHotkeyStore.getState().hotkeys.get(id)?.action(),
   view: () => useNavigationStore.getState().activeView,
+  // The asker sends v2 of Q-12 with its first question reworded, as `runpane notify --update` does.
+  update: () => {
+    const now = useNotifyStore.getState().snapshot!;
+    const v2: NotifyItem = { ...twoQuestions, version: 2, questions: [{ ...twoQuestions.questions![0], title: 'Which key opens the sheet, on every platform?' }, twoQuestions.questions![1]] };
+    useNotifyStore.setState({ snapshot: { ...now, items: now.items.map((item) => (item.id === 'q12' ? v2 : item)) } });
+  },
 } });
 
 function Hotkeys() {
@@ -73,6 +89,7 @@ function Hotkeys() {
 }
 
 function Column() {
+  const shown = useNotifyStore((state) => state.snapshot?.items ?? items);
   const order = ['q12', 'q11'];
   const [itemId, setItemId] = useState('q12');
   return (
@@ -82,17 +99,37 @@ function Column() {
         <textarea aria-label="Chat composer" className="h-20 rounded border border-border-primary bg-surface-primary p-2 text-text-primary" />
       </div>
       <div className="flex min-w-0 flex-1 border-l border-border-primary" data-focus-region="approvals">
-        <ApprovalColumn surface="approvals" itemId={itemId} order={order} onSelect={setItemId} groupLabel="Pane UI/UX improvements approvals" items={items} />
+        <ApprovalColumn surface="approvals" itemId={itemId} order={order} onSelect={setItemId} groupLabel="Pane UI/UX improvements approvals" items={shown} />
       </div>
     </div>
   );
 }
 
-const surface = new URLSearchParams(location.search).get('surface');
+/** A Session's chat with its approval column beside it, as SessionWorkspacePanels lays them out. */
+function SessionChat() {
+  const open = useApprovalColumnStore((state) => state.open[`session:${SESSION_ID}`]);
+  return (
+    <div className="flex h-screen" data-session-content-id={SESSION_ID}>
+      <div className="flex min-w-0 flex-1" data-focus-region="main">
+        <div className="flex min-w-0 flex-1 flex-col justify-end p-4" data-panel-group-id="chat-group" data-group-focused="true">
+          <textarea aria-label="Chat composer" className="h-20 rounded border border-border-primary bg-surface-primary p-2 text-text-primary" />
+        </div>
+      </div>
+      {open && (
+        <div className="flex w-1/2 min-w-0 border-l border-border-primary" data-focus-region="approvals">
+          <ApprovalColumn surface={`session:${SESSION_ID}`} itemId={open.itemId} order={sessionApprovals(items, SESSION_ID).map((item) => item.id)} onSelect={(id) => openSessionApproval(SESSION_ID, id)} groupLabel="Pane UI/UX improvements approvals" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 if (surface === 'screen') useNavigationStore.setState({ activeView: 'notify' });
+if (surface === 'session') useNavigationStore.setState({ activeView: 'pane-chat' });
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <Hotkeys />
-    {surface === 'screen' ? <div className="flex h-screen"><ApprovalsView paneView={null} /></div> : <Column />}
+    {surface === 'screen' ? <div className="flex h-screen"><ApprovalsView paneView={null} /></div> : surface === 'session' ? <SessionChat /> : <Column />}
+    <KeySequenceHint />
   </ThemeProvider>,
 );

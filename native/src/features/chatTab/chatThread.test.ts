@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { queuedLabel } from './chatComposer';
-import { attachmentPreview, chatImageAdapter, chatImageAttachment, chatSendFromComposer, chatThreadMessage, composedText, restorableAttachments } from './chatThread';
+import { attachmentPreview, chatImageAdapter, chatImageAttachment, chatSendFromComposer, composedText, restorableAttachments } from './chatThread';
 
 const picked = { key: 'asset-1', uri: 'file:///photos/IMG_1.jpg', mimeType: 'image/jpeg', data: 'AAAA' };
 
@@ -12,25 +12,6 @@ function composed(text: string, images: typeof picked[] = []) {
     attachments: images.map(image => ({ ...chatImageAttachment(image), id: image.key, type: 'image', status: { type: 'complete' as const }, content: chatImageAttachment(image).content })),
   };
 }
-
-describe('chatThreadMessage', () => {
-  it('mirrors a host message part for part, under its host id', () => {
-    const message = chatThreadMessage({ id: 'm1', role: 'assistant', parts: [
-      { type: 'thought', text: 'Looking' },
-      { type: 'text', text: 'Done.' },
-      { type: 'tool', id: 't1', title: 'Run tests', status: 'in_progress' },
-      { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'BBBB' } },
-    ] });
-    expect(message.id).toBe('m1');
-    expect(message.role).toBe('assistant');
-    expect(message.content).toEqual([
-      { type: 'reasoning', text: 'Looking' },
-      { type: 'text', text: 'Done.' },
-      expect.objectContaining({ type: 'tool-call', toolCallId: 't1', toolName: 'Run tests', isPreliminary: true }),
-      { type: 'image', image: 'data:image/png;base64,BBBB' },
-    ]);
-  });
-});
 
 describe('chatImageAttachment', () => {
   it('is a ready image attachment that carries the bytes as a data URL', () => {

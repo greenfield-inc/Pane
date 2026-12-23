@@ -8,31 +8,25 @@ import type { SerializeAddon } from '@xterm/addon-serialize';
 import { useSession } from '../../contexts/SessionContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { TerminalPanelProps } from '../../types/panelComponents';
-import {
-  armKeySequence,
-  chordForEvent,
-  isHotkeyEnabledForEvent,
-  isKeySequencePending,
-  isTuiReleasableChordForEvent,
-  startsKeySequence,
-} from '../../stores/hotkeyStore';
 import { renderLog, devLog } from '../../utils/console';
 import { getTerminalTheme, buildTerminalFontFamily, getMinimumContrastRatio, DEFAULT_TERMINAL_FONT_FAMILY } from '../../utils/terminalTheme';
+import { isAltGrAtSign } from '../../../../shared/terminal/terminalKeyPolicy';
+import { applyPaneTerminalKeyboard, createPaneTerminal } from '../../utils/paneTerminal';
+import { desktopTerminalHost, useDesktopTerminalKeyboard } from '../../utils/paneTerminalDesktop';
 import {
-  isFineSurfaceScrollKey,
-  isPageSurfaceScrollKey,
-  isTerminalClearKey,
-  resolveTerminalKeyHandling,
-  terminalClaimsFineSurfaceScroll,
-} from '../../utils/terminalKeyHandling';
-import { isMac } from '../../utils/platformUtils';
-import { copyTerminalText, decodeOsc52Write, isTerminalCopyShortcut } from '../../utils/terminalClipboard';
+  appPasteRequest, clipboardContentFromEvent, pasteFromApp, pasteIntoTerminal, pasteTextIntoTerminal, type TerminalPasteTarget,
+} from '../../utils/terminalPaste';
+import { copyTerminalText, decodeOsc52Write } from '../../utils/terminalClipboard';
 import { sendTerminalInput } from '../../utils/terminalInput';
+import { noteSendConfirmed, terminalKeyBytes, useControllerTarget } from '../../controller/controllerTargets';
+import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
+import { adoptOwnerGrid, OWNER_GRID_CHECK_MS, ownerGridChanged, proposeOwnGrid, scrollOverOwnerGrid, typesInto } from '../../utils/ownerTerminalGrid';
+import { readSettledSnapshot } from '../../../../shared/remoteClient/terminalSnapshot';
 import { registerRemoteTerminalRestore } from '../../utils/remoteRestoration';
 import { terminalTiming } from '../../utils/terminalTiming';
 import { acknowledgeTerminalOutput } from '../../utils/terminalAck';
 import { FileEdit, FolderOpen } from 'lucide-react';
-import { useTerminalLinks } from '../terminal/hooks/useTerminalLinks';
+import { hoverTerminalLink, openTerminalLink, useTerminalLinks } from '../terminal/hooks/useTerminalLinks';
 import { openPaneLink } from '../terminal/openPaneLink';
 import { PANE_LINK_REGEX } from '../terminal/paneLink';
 import { TerminalLinkTooltip } from '../terminal/TerminalLinkTooltip';
@@ -46,26 +40,31 @@ import { usePanelFind } from '../find/usePanelFind';
 import { createTerminalFindAdapter, HIGHLIGHT_LIMIT } from '../terminal/terminalFindAdapter';
 import { boundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../../shared/types/appearance';
+import { loadTerminalCapabilities, type LoadedTerminalCapabilities } from '../../utils/terminalCapabilities';
 import {
-  loadTerminalCapabilities, terminalCapabilityOptions, type LoadedTerminalCapabilities,
-} from '../../utils/terminalCapabilities';
-import { createTerminalOutputAcknowledger, selectTerminalRestoreContent } from '../../utils/terminalRestore';
+  createTerminalOutputAcknowledger, selectTerminalBracketedPasteMode, selectTerminalRestoreContent,
+} from '../../utils/terminalRestore';
 import { TerminalInterceptor } from '../../services/terminalInterceptor/TerminalInterceptor';
 import { createAtTerminalHandler } from '../../services/terminalInterceptor/handlers/atTerminalHandler';
 import { InterceptorDropdown } from '../terminal/InterceptorDropdown';
 import { InterceptorToast } from '../terminal/InterceptorToast';
 import { HostUploadList } from '../terminal/HostUploadList';
+import { TerminalDictationLine, TerminalDictationMic, usePanelDictation } from '../dictation/DictationMic';
 import { attachTerminalPaste, uploadToTerminal, useHostUploads } from '../../hooks/useHostUploads';
 import { usePanelStore } from '../../stores/panelStore';
-import { areKeyboardShortcutsEnabled, useConfigStore } from '../../stores/configStore';
+import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../../stores/configStore';
+import { keepsFocusOnActivation } from './terminalActivationFocus';
 import type { InterceptorState, TerminalSuggestion } from '../../services/terminalInterceptor/types';
 import { markPaneTerminalShown, markPanelOutput, startSendPrompt } from '../../utils/journeyTimings';
+import { isDrawableGrid, SCREEN_ANNOUNCE_MS, terminalSizeAnswerSchema, type TerminalResizeOptions, type TerminalSizeEvent } from '../../../../shared/types/terminalSize';
+import { TerminalSizeOwnerLine } from '../terminal/TerminalSizeOwnerLine';
 import { onTerminalReflow } from '../../utils/terminalReflow';
 import { createMaskOwnership } from '../../utils/maskOwnership';
 import { markTerminalRevealed, wasTerminalRevealed } from '../../utils/revealedTerminals';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { noteTerminalCell } from '../../utils/terminalCellSize';
 import { REVEAL_MS, useSkeletonHold } from '../ui/Skeleton';
+import { leaveLink } from '../links/linkPopoverState';
 import { flushSync } from 'react-dom';
 import '@xterm/xterm/css/xterm.css';
 
@@ -91,6 +90,12 @@ interface TerminalRestoreState {
   serializedBuffer?: string;
   cursorX?: number;
   cursorY?: number;
+}
+
+/** The theme's colours; while watching, the cursor takes the background's, since xterm can't turn a focused one off. */
+function shownTerminalTheme(): ReturnType<typeof getTerminalTheme> {
+  const theme = getTerminalTheme();
+  return isReadOnlyHost() ? { ...theme, cursor: theme.background, cursorAccent: theme.foreground } : theme;
 }
 
 const WEBGL_APP_BLUR_DETACH_DELAY_MS = 10_000;
@@ -146,10 +151,6 @@ function getTerminalVisibilityViewerId(): string {
   } catch {
     return `viewer-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
-}
-
-function isClipboardImagePlaceholderText(text: string): boolean {
-  return text.trim() === '[Image]';
 }
 
 function waitForNextPaint(): Promise<void> {
@@ -211,6 +212,15 @@ function waitForNextPaint(): Promise<void> {
  * Context loss keeps its existing DOM-renderer fallback. Never call
  * `clearTextureAtlas()` here: the atlas is shared across terminals.
  *
+ * SIZE: several screens can show one terminal, and main keeps which one sets its
+ * size: the one the person last used (`terminalSizeOwners.ts`). `resizePtyToFit`
+ * always reports this window's fitted size; only a claim takes the terminal, and
+ * the person makes one by activating the tab, clicking or typing here. While
+ * another screen owns it, this grid is drawn at that screen's size, a line at the
+ * bottom says so, and every change of size is a masked full refresh. Never claim
+ * from an observer, a timer or a reconnect: the terminal would jump back from the
+ * phone in the person's hand.
+ *
  * PERSISTENCE: main owns the raw scrollback log plus a headless emulator that
  * renders every PTY byte; the renderer serializes a formatting-preserving
  * snapshot on hide (throttled to SNAPSHOT_MIN_INTERVAL_MS) and on unmount,
@@ -259,6 +269,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const capabilitiesRef = useRef<LoadedTerminalCapabilities | null>(null);
   const isActiveRef = useRef(isActive);
   const pasteFilesRef = useRef<((files: File[]) => void) | null>(null);
+  /** Pastes text into this terminal as a paste event's text is (terminalPaste.ts). */
+  const pasteTextRef = useRef<((text: string) => void) | null>(null);
   const hostUploads = useHostUploads(panel.id);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const isNearBottomRef = useRef(true); // Track if user is scrolled near the bottom
@@ -288,10 +300,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const terminalPowerMode = useConfigStore((state) => state.config?.terminalPowerMode ?? 'performance');
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
   const keyboardShortcutsEnabledRef = useRef(keyboardShortcutsEnabled);
-  // Opt-in per application: a program has to ask for it with CSI > flags u, so
-  // this only changes what reaches programs that requested enhanced reporting.
-  const kittyKeyboardEnabled = useConfigStore((state) => state.config?.kittyKeyboardEnabled !== false);
-  const kittyKeyboardEnabledRef = useRef(kittyKeyboardEnabled);
+  const terminalKeyboard = useDesktopTerminalKeyboard();
+  const terminalKeyboardRef = useRef(terminalKeyboard);
   const useBatterySaverTerminalVisibility = terminalPowerMode === 'batterySaver';
   const panelVisible = isActive;
   const effectiveVisible = useBatterySaverTerminalVisibility ? panelVisible && windowFocused : true;
@@ -299,6 +309,11 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // refocus in both power modes (effectiveVisible is hard-coded true in
   // performance mode, so it cannot serve this role).
   const activationVisible = panelVisible && windowFocused;
+  // What had focus when the terminal was last shown: its activation can end after the person moved on.
+  const focusWhenShownRef = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (activationVisible) focusWhenShownRef.current = document.activeElement;
+  }, [activationVisible]);
   // True when the next activation needs the full reset+replay path: initial
   // mount/remount, an ineligible panel hide/show, or battery saver gating PTY
   // output while inactive. Performance-mode app blur never arms this flag:
@@ -329,7 +344,39 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   const isCliPanel = !!terminalState?.isCliPanel;
   const [isCliReady, setIsCliReady] = useState(!!terminalState?.isCliReady);
   const isRemoteMode = useConfigStore((state) => state.config?.remoteDaemon?.client.mode === 'remote');
+  const readOnly = useReadOnlyHost();
+  /** The screen that sets this terminal's size while it isn't this window; null when it is. */
+  const [sizeOwner, setSizeOwner] = useState<Pick<TerminalSizeEvent, 'cols' | 'rows' | 'label'> | null>(null);
+  const sizeOwnerRef = useRef(sizeOwner);
+  /** The person just used this terminal here, so the next resize takes its size. */
+  const claimSizeRef = useRef(false);
+  /** The host announces every size, so a watched terminal needn't ask for it. */
+  const sizesAnnouncedRef = useRef(false);
+  /** A watched tab that isn't running shows one line saying so. */
+  const notRunningRef = useRef(false);
   const isCliPanelRef = useRef(isCliPanel);
+  // The toolbar's mic; its words show on the bottom line, then are pasted at the prompt (the controller target below).
+  const dictation = usePanelDictation(panel.id, false);
+  // Dictation, Send (Y), a game controller's key pad and jump to bottom (frontend/src/controller).
+  useControllerTarget(terminalRef, {
+    panelId: panel.id,
+    kind: 'terminal',
+    insertText: text => {
+      claimTerminalSize();
+      pasteTextRef.current?.(text);
+    },
+    send: () => {
+      claimTerminalSize();
+      sendTerminalInput(panel.id, '\r');
+      noteSendConfirmed(panel.id);
+    },
+    sendsOnStop: () => isCliPanel,
+    jumpToBottom: () => xtermRef.current?.scrollToBottom(),
+    pressKey: key => {
+      claimTerminalSize();
+      sendTerminalInput(panel.id, terminalKeyBytes(key, xtermRef.current?.modes.applicationCursorKeysMode ?? false));
+    },
+  });
 
   // ptyId for the current PTY behind this panel, delivered via
   // `terminal:ptyReady` when spawned through the ptyHost UtilityProcess.
@@ -348,14 +395,23 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     keyboardShortcutsEnabledRef.current = keyboardShortcutsEnabled;
   }, [keyboardShortcutsEnabled]);
 
-  // vtExtensions is not a constructor-only option and useKitty reads it per key
-  // event, so the toggle takes effect on the live terminal with no restart.
+  // xterm reads its keyboard options per key event, so a changed setting
+  // takes effect on the live terminal with no restart.
   useEffect(() => {
-    kittyKeyboardEnabledRef.current = kittyKeyboardEnabled;
+    terminalKeyboardRef.current = terminalKeyboard;
     const terminal = xtermRef.current;
     if (!terminal) return;
-    terminal.options.vtExtensions = { ...terminal.options.vtExtensions, kittyKeyboard: kittyKeyboardEnabled };
-  }, [kittyKeyboardEnabled]);
+    applyPaneTerminalKeyboard(terminal, terminalKeyboard);
+  }, [terminalKeyboard]);
+
+  // A read-only host takes no input: keys, pastes and query answers stop here, and no cursor invites them.
+  useEffect(() => {
+    const terminal = xtermRef.current;
+    if (!terminal) return;
+    terminal.options.disableStdin = readOnly;
+    terminal.options.cursorInactiveStyle = readOnly ? 'none' : 'outline';
+    terminal.options.theme = shownTerminalTheme();
+  }, [readOnly]);
 
   const terminalScrollSurfaceRef = useScrollSurface<HTMLDivElement>({
     id: `terminal:${panel.id}`,
@@ -389,7 +445,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // Loading-mask visibility: show immediately when any loading state is
   // active, hide only after a short linger so the terminal underneath has
   // finished painting before the mask lifts.
-  const overlayActive = !isInitialized || isRefreshing || (isCliPanel && !isCliReady);
+  const overlayActive = !isInitialized || isRefreshing || (isCliPanel && !isCliReady && !readOnly);
   useEffect(() => {
     if (!overlayActive) {
       setInitError(null);
@@ -584,7 +640,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   useEffect(() => {
     const wasActive = wasActiveRef.current;
     wasActiveRef.current = panelVisible;
-    if (wasActive && !panelVisible && serializeAddonRef.current) {
+    if (wasActive && !panelVisible && serializeAddonRef.current && !isReadOnlyHost()) {
       if (Date.now() - lastSnapshotAtRef.current < SNAPSHOT_MIN_INTERVAL_MS) return;
       try {
         const serialized = serializeAddonRef.current.serialize();
@@ -613,10 +669,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     }
     const refreshTimer = setInterval(() => {
       window.electronAPI.invoke('terminal:setVisibility', panel.id, true, TERMINAL_VISIBILITY_VIEWER_ID);
-    }, TERMINAL_VISIBILITY_REFRESH_MS);
+    }, isRemoteMode ? SCREEN_ANNOUNCE_MS : TERMINAL_VISIBILITY_REFRESH_MS);
 
     return () => clearInterval(refreshTimer);
-  }, [effectiveVisible, panel.id, isInitialized]);
+  }, [effectiveVisible, panel.id, isInitialized, isRemoteMode]);
 
   // WebGL policy: a hide that will take a hot activation keeps WebGL (up to
   // MAX_KEPT_HIDDEN_WEBGL_RENDERERS); other hides detach immediately. App blur
@@ -760,24 +816,77 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     terminalScrollSurfaceRef(element);
   }, [terminalScrollSurfaceRef]);
 
-  const resizePtyToFit = useCallback(async (force = false): Promise<void> => {
-    if (!fitAddonRef.current || !terminalRef.current) return;
+  /** Chunks of output drawn so far, so a refresh can tell that some arrived while it read the snapshot. */
+  const outputSeenRef = useRef(0);
+
+  // On screen, focused or not: a window on another monitor shows a phone's takeover too.
+  const panelVisibleRef = useRef(panelVisible);
+  useLayoutEffect(() => {
+    panelVisibleRef.current = panelVisible;
+  }, [panelVisible]);
+
+  /**
+   * Mask claims taken for a size change, each let go once its replay has painted (`redrawAtNewSize`).
+   * Taken before the grid changes, so the overlay covers the refit, not only the replay after it.
+   */
+  const sizeChangeMasksRef = useRef<Array<() => void>>([]);
+  const maskSizeChange = useCallback(() => {
+    if (!panelVisibleRef.current) return;
+    flushSync(() => {
+      sizeChangeMasksRef.current.push(refreshMask.acquire());
+      setOverlayVisible(true);
+    });
+  }, [refreshMask]);
+  const unmaskSizeChanges = useCallback(() => {
+    for (const release of sizeChangeMasksRef.current.splice(0)) release();
+  }, []);
+
+  /**
+   * Draws at another screen's size, or with null gets ready to fit this window again. True when the
+   * grid changed, and then the caller replays it (`redrawAtNewSize`), which lifts the mask taken here.
+   */
+  const followSizeOwner = useCallback((owner: Pick<TerminalSizeEvent, 'cols' | 'rows' | 'label'> | null): boolean => {
+    sizeOwnerRef.current = owner;
+    setSizeOwner(owner);
+    scrollOverOwnerGrid(terminalRef.current, owner !== null);
+    const terminal = xtermRef.current;
+    if (!owner || !terminal || (terminal.cols === owner.cols && terminal.rows === owner.rows)) return false;
+    if (!refreshMask.held) maskSizeChange();
+    terminal.resize(owner.cols, owner.rows);
+    return true;
+  }, [maskSizeChange, refreshMask]);
+
+  /**
+   * Reports this window's fitted size, and fits the grid unless another screen sets the size.
+   * True when the grid changed to another screen's size, so what it shows must be replayed.
+   */
+  const resizePtyToFit = useCallback(async (force = false): Promise<boolean> => {
+    if (!fitAddonRef.current || !terminalRef.current) return false;
     // Guard before fit(): the renderer grid is the damage point, not just the IPC.
     // Width only: wrap junk is a cols problem, and a stacked pane at Allotment's
     // 120px minSize minus tab-bar chrome leaves a legitimately <100px-tall container.
     const rect = terminalRef.current.getBoundingClientRect();
-    if (rect.width < MIN_VIABLE_RECT_PX) return;
+    if (rect.width < MIN_VIABLE_RECT_PX) return false;
     const terminal = xtermRef.current;
     const prevCols = terminal?.cols;
     const prevRows = terminal?.rows;
-    fitAddonRef.current.fit();
-    const dimensions = fitAddonRef.current.proposeDimensions();
+    if (isReadOnlyHost()) {
+      if (terminal && await adoptOwnerGrid(panel.id, terminal) && terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
+      return false;
+    }
+    const claim = claimSizeRef.current;
+    claimSizeRef.current = false;
+    if (claim && sizeOwnerRef.current) followSizeOwner(null);
+    if (!sizeOwnerRef.current) fitAddonRef.current.fit();
+    const dimensions = sizeOwnerRef.current
+      ? proposeOwnGrid(terminalRef.current, fitAddonRef.current, isNearBottomRef.current)
+      : fitAddonRef.current.proposeDimensions();
     if (
       !dimensions ||
       !Number.isInteger(dimensions.cols) || !Number.isInteger(dimensions.rows) ||
       dimensions.cols < MIN_PTY_COLS || dimensions.rows < MIN_PTY_ROWS
     ) {
-      return;
+      return false;
     }
 
     // A dims change invalidates the renderer's cached rows; repaint the whole
@@ -791,14 +900,15 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     // the foreground app receives a real SIGWINCH, and its intermediate frame
     // is overwritten by the final repaint. Doing the round trip here as well
     // used to stack up to four SIGWINCHes per activation.
-    await window.electronAPI.invoke(
-      'terminal:resize',
-      panel.id,
-      dimensions.cols,
-      dimensions.rows,
-      { force },
+    const options: TerminalResizeOptions = { force, claim, viewerId: TERMINAL_VISIBILITY_VIEWER_ID };
+    const answer = decodeOptionalBoundary(
+      await window.electronAPI.invoke('terminal:resize', panel.id, dimensions.cols, dimensions.rows, options),
+      terminalSizeAnswerSchema,
     );
-  }, [panel.id]);
+    // An older host answers nothing: there, every resize is applied.
+    if (!answer || xtermRef.current !== terminal) return false;
+    return followSizeOwner(answer.owned ? null : answer);
+  }, [panel.id, followSizeOwner]);
 
   // The terminal instance lives for the lifetime of a panel. Event handlers installed
   // during initialization read changing session/config values through this ref so those
@@ -836,7 +946,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // Refresh. Eligible same-session hot
   // activations use reconcileMountedTerminal instead and never enter this
   // function.
-  const handleRefreshTerminal = useCallback(async () => {
+  const refreshTerminalNow = useCallback(async () => {
     const terminal = xtermRef.current;
     if (!terminal) return;
     // Entry guard: never reset+replay into a tiny/unsettled container (width only,
@@ -857,6 +967,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           terminal.scrollToBottom();
           isNearBottomRef.current = true;
           setShowScrollDown(false);
+          // The prompt is at the end of a grid taller than this window.
+          if (sizeOwnerRef.current) terminalRef.current?.scrollTo({ top: terminalRef.current.scrollHeight });
           return;
         }
 
@@ -872,11 +984,45 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       await resizePtyToFit();
       // Switching sessions can dispose this xterm while a resize reply is pending.
       if (xtermRef.current !== terminal) return;
-      const state = await window.electronAPI.invoke('terminal:getState', panel.id);
+      const state = await readSettledSnapshot(() => window.electronAPI.invoke('terminal:getState', panel.id), () => outputSeenRef.current);
       if (xtermRef.current !== terminal) return;
-      if (isRemoteMode && !state) throw new Error('The host did not return this terminal snapshot.');
+      const watching = isReadOnlyHost();
+      sizesAnnouncedRef.current = state?.grid !== undefined;
+      // A watching window draws the snapshot at the size it was drawn at, which the host sends with it.
+      const grid = state?.grid;
+      if (watching && isDrawableGrid(grid) && (terminal.cols !== grid.cols || terminal.rows !== grid.rows)) {
+        terminal.resize(grid.cols, grid.rows);
+      }
+      if (isRemoteMode && !state && !watching) throw new Error('The host did not return this terminal snapshot.');
       setRefreshError(null);
-      if (state?.isAlternateScreen) {
+      // A viewer that doesn't set the size can't ask the app to redraw, so its screen is replayed like a normal buffer's.
+      const replayScreen = watching || sizeOwnerRef.current !== null;
+      if (state?.isAlternateScreen && !replayScreen) {
+        const restore = selectTerminalRestoreContent(state);
+        if (terminal.buffer.active.type !== 'alternate' && restore && restore.source !== 'scrollback') {
+          // The program's full-screen frame was never replayed into this
+          // terminal (it still shows the normal buffer): replay the snapshot,
+          // which also restores the modes it set, bracketed paste among them.
+          terminal.reset();
+          pendingReplayWritesRef.current += 1;
+          await new Promise<void>((resolve) => {
+            terminal.write(restore.content, () => {
+              pendingReplayWritesRef.current -= 1;
+              resolve();
+            });
+          });
+          if (xtermRef.current !== terminal) return;
+        } else {
+          // The refresh must not leave the terminal disagreeing with the
+          // program about bracketed paste: a paste would lose its markers.
+          const bracketedPaste = selectTerminalBracketedPasteMode(state);
+          if (bracketedPaste !== undefined && bracketedPaste !== terminal.modes.bracketedPasteMode) {
+            await new Promise<void>((resolve) => {
+              terminal.write(bracketedPaste ? '\x1b[?2004h' : '\x1b[?2004l', resolve);
+            });
+            if (xtermRef.current !== terminal) return;
+          }
+        }
         // Renderer refresh alone cannot repair an application frame that was
         // restored before the visible grid settled. Ask main for a forced resize
         // (single PTY row nudge) so the foreground app receives a real resize
@@ -898,7 +1044,12 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
       };
 
-      if (state?.scrollbackBuffer) {
+      if (watching || state?.isAlternateScreen) {
+        // Its first output, when someone starts it, replaces the line.
+        notRunningRef.current = watching && !state;
+        const content = state ? selectTerminalRestoreContent(state)?.content : '\x1b[90mThis tab is not running.\x1b[0m';
+        if (content) await new Promise<void>((resolve) => { pendingReplayWritesRef.current += 1; terminal.write(content, () => { pendingReplayWritesRef.current -= 1; resolve(); }); });
+      } else if (state?.scrollbackBuffer) {
         const content = Array.isArray(state.scrollbackBuffer)
           ? state.scrollbackBuffer.join('\n')
           : state.scrollbackBuffer;
@@ -920,16 +1071,79 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     }
   }, [panel.id, resizePtyToFit, isRemoteMode]);
 
-  const handleManualRefresh = useCallback(async () => {
+  // One replay at a time, whoever asks (activation, Refresh, a size change): two at once would
+  // reset and write the same screen over each other. Each replay draws every size change made
+  // before it ended, so it lifts their masks; the next replay takes its own before a frame paints.
+  const refreshQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const runRefresh = useCallback((refresh: () => Promise<void>): Promise<void> => {
+    const run = refreshQueueRef.current.then(refresh).finally(unmaskSizeChanges);
+    refreshQueueRef.current = run.catch(() => {});
+    return run;
+  }, [unmaskSizeChanges]);
+
+  const handleRefreshTerminal = useCallback(() => runRefresh(refreshTerminalNow), [runRefresh, refreshTerminalNow]);
+
+  const handleManualRefresh = useCallback(() => runRefresh(async () => {
     const releaseMask = refreshMask.acquire();
     try {
-      await handleRefreshTerminal();
+      await refreshTerminalNow();
       await waitForNextPaint();
       await new Promise(resolve => setTimeout(resolve, TERMINAL_ACTIVATION_MASK_AFTER_PAINT_MS));
     } finally {
       releaseMask();
     }
-  }, [handleRefreshTerminal, refreshMask]);
+  }), [runRefresh, refreshTerminalNow, refreshMask]);
+
+  /** Replays the terminal at its new size behind the mask. */
+  const redrawAtNewSize = useCallback(() => {
+    void handleManualRefresh().catch(() => {});
+  }, [handleManualRefresh]);
+
+  const redrawAtNewSizeRef = useRef(redrawAtNewSize);
+  useEffect(() => {
+    redrawAtNewSizeRef.current = redrawAtNewSize;
+  }, [redrawAtNewSize]);
+
+  /** The person clicked or typed here while another screen set the size: this window takes it back. */
+  const claimTerminalSize = useCallback(() => {
+    if (!sizeOwnerRef.current || claimSizeRef.current || isReadOnlyHost()) return;
+    claimSizeRef.current = true;
+    redrawAtNewSize();
+  }, [redrawAtNewSize]);
+
+  useEffect(() => {
+    if (!terminalInstance) return;
+    const typed = terminalInstance.onKey(({ domEvent }) => { if (typesInto(domEvent)) claimTerminalSize(); });
+    return () => typed.dispose();
+  }, [terminalInstance, claimTerminalSize]);
+
+  useEffect(() => window.electronAPI.events.onTerminalSize(size => {
+    const terminal = xtermRef.current;
+    if (size.panelId !== panel.id || !terminal) return;
+    if (isReadOnlyHost()) {
+      if (terminal.cols === size.cols && terminal.rows === size.rows) return;
+      maskSizeChange();
+      terminal.resize(size.cols, size.rows);
+    } else {
+      const mine = size.viewerId === TERMINAL_VISIBILITY_VIEWER_ID;
+      const was = sizeOwnerRef.current;
+      // Its own resize, which has already fitted the grid.
+      if (mine && !was) return;
+      // Covered from here: fitting this window again changes the grid too.
+      if (mine) maskSizeChange();
+      // Output keeps arriving while the tab is hidden, so the grid changes now either way.
+      const changed = followSizeOwner(size);
+      if (mine) followSizeOwner(null);
+      else if (!changed && was) return;
+    }
+    // Replayed now wherever it is on screen; one out of sight replays when it is shown.
+    if (panelVisible) {
+      redrawAtNewSize();
+      return;
+    }
+    needsFullActivationRefreshRef.current = true;
+    hotActivationEligibleRef.current = false;
+  }), [panel.id, panelVisible, followSizeOwner, redrawAtNewSize]);
 
   // Main restarted this tab's process in place (a failed Switch to chat, Resume). The old process took
   // this viewer's registration with it, so main holds the new launch's output as hidden until the tab
@@ -951,6 +1165,16 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     await handleManualRefresh();
   }), [panel.id, isRemoteMode, activationVisible, handleManualRefresh]);
 
+  // The owner's window decides a watched terminal's size. A host from before `terminal:size` says nothing when it changes: check while shown.
+  useEffect(() => {
+    if (!readOnly || !activationVisible || !isInitialized) return;
+    const timer = setInterval(() => {
+      const terminal = xtermRef.current;
+      if (terminal && !sizesAnnouncedRef.current) void ownerGridChanged(panel.id, terminal).then((changed) => { if (changed && xtermRef.current === terminal) return handleManualRefresh(); });
+    }, OWNER_GRID_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [readOnly, activationVisible, isInitialized, panel.id, handleManualRefresh]);
+
   // Light repaint for pure-refocus activations (buffer is live, only pixels are
   // stale). Pattern: the theme effect's guarded refresh minus its unconditional
   // scrollToBottom. Snapshot/restore scroll around the fit, mirroring
@@ -964,9 +1188,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     const distanceFromBottom = Math.max(0, buffer.baseY - buffer.viewportY);
     const wasNearBottom = isNearBottomRef.current || distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_ROWS;
 
-    await resizePtyToFit();
+    const followed = await resizePtyToFit();
     // A refocus refresh may finish after switching to another session's terminal.
     if (xtermRef.current !== terminal) return;
+    if (followed) redrawAtNewSize();
     if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
 
     if (wasNearBottom) {
@@ -978,7 +1203,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       isNearBottomRef.current = false;
       setShowScrollDown(true);
     }
-  }, [resizePtyToFit]);
+  }, [resizePtyToFit, redrawAtNewSize]);
 
   const repaintTerminal = useCallback(() => {
     void reconcileMountedTerminal();
@@ -1092,22 +1317,23 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         // Store terminal state for THIS panel only (not in global variable)
         let terminalStateForThisPanel: TerminalRestoreState | null = null;
 
-        if (!initialized) {
+        if (!initialized && !isReadOnlyHost()) {
           // Initialize backend PTY process
           devLog.debug('[TerminalPanel] Initializing backend PTY process...');
-          // Use workingDirectory and sessionId if available, but don't require them
+          // Use workingDirectory and sessionId if available, but don't require them: main
+          // starts the shell in the Pane's folder when none is sent.
           // Use actual container dimensions for PTY spawn (falls back to 80x30 on backend)
           const containerRect = terminalRef.current?.getBoundingClientRect();
           const estimatedCols = containerRect ? Math.floor(containerRect.width / 8) : undefined; // rough char width estimate
           const estimatedRows = containerRect ? Math.floor(containerRect.height / 17) : undefined; // rough char height estimate
           await window.electronAPI.invoke('panels:initialize', panel.id, {
-            cwd: terminalRuntimeRef.current.workingDirectory || process.cwd(),
+            cwd: terminalRuntimeRef.current.workingDirectory || undefined,
             sessionId: terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId,
             cols: estimatedCols && estimatedCols >= 20 ? estimatedCols : undefined,
             rows: estimatedRows && estimatedRows >= 5 ? estimatedRows : undefined,
           });
           devLog.debug('[TerminalPanel] Backend PTY process initialized');
-        } else {
+        } else if (initialized) {
           // Terminal is already initialized, get its state to restore scrollback
           devLog.debug('[TerminalPanel] Restoring terminal state from backend...');
           const terminalState = await window.electronAPI.invoke('terminal:getState', panel.id);
@@ -1141,34 +1367,87 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         // Create XTerm instance
         devLog.debug('[TerminalPanel] Creating XTerm instance...');
         const initialFontFamily = buildTerminalFontFamily(terminalFontFamily);
-        terminal = new Terminal({
+        // Pasting, from the paste key and from a browser paste event alike (terminalPaste.ts).
+        const pasteTarget: TerminalPasteTarget = {
+          paste: text => terminal?.paste(text),
+          sendInput: data => sendTerminalInput(panel.id, data),
+          pasteFiles: files => pasteFilesRef.current?.(files),
+          saveClipboardImage: async () => decodeOptionalBoundary(await window.electronAPI.invoke(
+            'terminal:clipboard-paste-image',
+            terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId
+          ), terminalPasteImageResultSchema)?.filePath ?? null,
+          isRemoteMode: () => terminalRuntimeRef.current.isRemoteMode,
+          isCliPanel: () => isCliPanelRef.current,
+          // The alternate screen counts before the main process has reported a full-screen program.
+          isTuiActive: () => tuiActiveRef.current || terminal?.buffer.active.type === 'alternate',
+          isBracketedPaste: () => terminal?.modes.bracketedPasteMode ?? false,
+          isReadOnly: isReadOnlyHost,
+          isLive: () => !disposed && terminal !== null,
+          notify: message => {
+            setToastMessage(message);
+            scheduleToastClear(2500);
+          },
+        };
+
+        // Keys go through the shared terminal key policy before xterm encodes them.
+        terminal = createPaneTerminal({
           fontSize: terminalFontSize,
           fontFamily: initialFontFamily,
-          theme: getTerminalTheme(),
+          theme: shownTerminalTheme(),
           scrollback: 2500,
           cursorBlink: false,
           cursorStyle: 'block',
           cursorWidth: 1,
-          cursorInactiveStyle: 'outline',
+          cursorInactiveStyle: isReadOnlyHost() ? 'none' : 'outline',
           allowTransparency: false,
-          ...terminalCapabilityOptions(kittyKeyboardEnabledRef.current),
+          disableStdin: isReadOnlyHost(),
           scrollOnUserInput: true,
           scrollSensitivity: 1,
           altClickMovesCursor: true,
           drawBoldTextInBrightColors: true,
           rescaleOverlappingGlyphs: true,
           minimumContrastRatio: getMinimumContrastRatio(terminalRuntimeRef.current.highContrast),
-          macOptionIsMeta: false,
+          // OSC 8 hyperlinks: a click opens the page (Cmd/Ctrl-click in the other place), and
+          // resting on one shows the link popover.
           linkHandler: {
-            activate: (_event, uri) => {
+            activate: (event, uri) => {
               if (uri.startsWith('pane://')) {
                 void openPaneLink(uri).catch(error => console.error('[TerminalPanel] Failed to open Pane link:', error));
                 return;
               }
-              void window.electronAPI.openExternal(uri).catch((error) => {
-                console.error('[TerminalPanel] Failed to open terminal link:', error);
-              });
+              if (terminal) openTerminalLink(uri, panel.sessionId, event, terminal);
             },
+            hover: (event, uri) => {
+              if (!uri.startsWith('pane://')) hoverTerminalLink(uri, panel.sessionId, event);
+            },
+            leave: () => leaveLink(),
+          },
+        }, terminalKeyboardRef.current, {
+          ...desktopTerminalHost(),
+          state: () => ({
+            shortcutsEnabled: keyboardShortcutsEnabledRef.current,
+            isTuiActive: tuiActiveRef.current,
+            isCliPanel: isCliPanelRef.current,
+            findOpen: findOpenRef.current,
+          }),
+          copySelection: text => {
+            void copyTerminalText(text).catch(() => {
+              terminalRuntimeRef.current.handleClipboardError();
+            });
+          },
+          paste: () => pasteFromApp(appPasteRequest(), pasteTarget.notify),
+          clear: () => {
+            xtermRef.current?.clear();
+            if (!isReadOnlyHost()) window.electronAPI
+              .invoke('terminal:clearScrollback', panel.id)
+              .catch((error) => {
+                console.warn('[TerminalPanel] Failed to persist scrollback clear:', error);
+              });
+          },
+          sendInput: data => sendTerminalInput(panel.id, data),
+          onDecision: (event, decision) => {
+            // AltGr typing "@" (German AltGr+Q) is text: the @ picker skips this keystroke.
+            if (event.type === 'keydown' && decision.owner === 'program' && isAltGrAtSign(event)) skipNextInterceptRef.current = true;
           },
         });
         setTerminalFontObservation(initialFontFamily);
@@ -1193,114 +1472,6 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             });
           }
           return true;
-        });
-
-        // Intercept app-level shortcuts before xterm consumes them
-        terminal.attachCustomKeyEventHandler((e: KeyboardEvent) => {
-          if (isTerminalCopyShortcut(e, isMac())) {
-            if (e.type === 'keydown' && terminal?.hasSelection()) {
-              void copyTerminalText(terminal.getSelection()).catch(() => {
-                terminalRuntimeRef.current.handleClipboardError();
-              });
-            }
-            return false;
-          }
-
-          if (!keyboardShortcutsEnabledRef.current) return !isHotkeyEnabledForEvent(e);
-
-          const ctrlOrMeta = e.ctrlKey || e.metaKey;
-
-          // On macOS Control+Backslash is SIGQUIT; Command owns Pane splitting.
-          // Stop bubbling so the app's Ctrl/Cmd-normalized registry cannot split.
-          if (isMac() && e.ctrlKey && !e.metaKey && !e.altKey
-            && (e.code === 'Backslash' || e.code === 'IntlBackslash')) {
-            e.stopPropagation();
-            return true;
-          }
-
-
-          // Pane owns focused-surface scrolling before xterm encodes the key.
-          // Managed CLI panels (Claude, Codex, Cursor, etc.) reserve the exact
-          // Shift+Arrow chords for Pane; ordinary alternate-screen TUIs keep them.
-          if (isFineSurfaceScrollKey(e) || isPageSurfaceScrollKey(e)) {
-            if (terminalClaimsFineSurfaceScroll(e, {
-              isCliPanel: isCliPanelRef.current,
-              isTuiActive: tuiActiveRef.current,
-            })) {
-              // The application hotkey registry listens on window, so accepting
-              // the key in xterm is not sufficient to keep it terminal-owned.
-              e.stopPropagation();
-              return true;
-            }
-            return !isHotkeyEnabledForEvent(e);
-          }
-
-          // Cmd+K (Ctrl+K off macOS): clear xterm scrollback without writing ^K
-          // to the PTY. When a two-step key starts with it (⌘K ⌘M), the clear
-          // waits: a second step held with Cmd runs that command instead, and
-          // releasing Cmd, another key or the timeout clears (D-250).
-          if (isTerminalClearKey(e, isMac()) && !isKeySequencePending()) {
-            if (e.type === 'keydown') {
-              const clear = () => {
-                xtermRef.current?.clear();
-                window.electronAPI
-                  .invoke('terminal:clearScrollback', panel.id)
-                  .catch((error) => {
-                    console.warn('[TerminalPanel] Failed to persist scrollback clear:', error);
-                  });
-              };
-              if (startsKeySequence(e)) {
-                e.stopPropagation();
-                armKeySequence(chordForEvent(e), { onUnmatched: clear, cancelOnModifierRelease: true });
-              } else {
-                clear();
-              }
-            }
-            return false;
-          }
-
-          const terminalKeyDecision = resolveTerminalKeyHandling(e, {
-            isTuiActive: tuiActiveRef.current,
-            isCliPanel: isCliPanelRef.current,
-            isMac: isMac(),
-            keyboardShortcutsEnabled: keyboardShortcutsEnabledRef.current,
-            findOpen: findOpenRef.current,
-            releasableFromTui: isTuiReleasableChordForEvent(e),
-            keySequencePending: isKeySequencePending(),
-          });
-
-          // Shift+Enter sends the same ESC+CR sequence as Alt+Enter for CLI
-          // composers. In fullscreen agent TUIs this must run before generic
-          // passthrough, while ordinary TUIs still receive Shift+Enter directly.
-          if (terminalKeyDecision.action === 'send-input') {
-            if (e.type === 'keydown') {
-              sendTerminalInput(panel.id, terminalKeyDecision.input);
-            }
-            return false;
-          }
-          if (terminalKeyDecision.action === 'block') return false;
-          if (terminalKeyDecision.action === 'release-to-app') {
-            return !isHotkeyEnabledForEvent(e);
-          }
-          if (terminalKeyDecision.action === 'pass-through') return true;
-
-          // Detect AltGr+key producing '@' (e.g. German AltGr+Q) — set flag so the
-          // interceptor skips activation for this keystroke. AltGr sets both ctrlKey+altKey
-          // on Windows/Linux, or e.getModifierState('AltGraph') on some platforms.
-          if (e.key === '@' && (e.getModifierState('AltGraph') || (e.ctrlKey && e.altKey))) {
-            skipNextInterceptRef.current = true;
-          }
-
-          // Right Alt: let OS/browser handle (e.g. voice transcription, IME)
-          // Use e.code for physical key (e.key may report 'AltGraph' on some layouts)
-          if (e.code === 'AltRight') return false;
-
-          // Ctrl/Cmd+V: stop xterm from sending raw \x16 to PTY
-          // Returning false lets the browser trigger a native paste event instead,
-          // which is handled by our paste event listener on the terminal container
-          if (ctrlOrMeta && e.key.toLowerCase() === 'v') return false;
-
-          return !isHotkeyEnabledForEvent(e);
         });
 
         // FIX: Additional check before DOM manipulation
@@ -1329,25 +1500,29 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           // PTY output then parses into a garbage-width buffer that reflow can't fix.
           // Keeping xterm's default grid matches the PTY's default cols; the one-time
           // full activation refresh rebuilds anything that still parsed mismatched.
-          if ((terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
+          if (isReadOnlyHost()) {
+            await adoptOwnerGrid(panel.id, terminal);
+            if (disposed) return;
+          } else if ((terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
             fitAddon.fit();
             devLog.debug('[TerminalPanel] FitAddon fitted');
           } else {
             needsFullActivationRefreshRef.current = true;
             devLog.debug('[TerminalPanel] Skipped mount fit (hidden container); armed full activation refresh');
           }
-          terminal.options.theme = getTerminalTheme();
+          terminal.options.theme = shownTerminalTheme();
 
           // Load WebLinksAddon for clickable URLs
           try {
             const { WebLinksAddon: WebLinksAddonImpl } = await import('@xterm/addon-web-links');
             if (!disposed) {
               const isMac = navigator.platform.toUpperCase().includes('MAC');
+              // A click opens the URL (Cmd/Ctrl-click in the other place); resting on it shows the link popover.
               const webLinksAddon = new WebLinksAddonImpl((event, uri) => {
-                // Only open link if Ctrl (Windows/Linux) or Cmd (Mac) is held
-                if (isMac ? event.metaKey : event.ctrlKey) {
-                  window.electronAPI.openExternal(uri);
-                }
+                if (terminal) openTerminalLink(uri, panel.sessionId, event, terminal);
+              }, {
+                hover: (event, uri) => hoverTerminalLink(uri, panel.sessionId, event),
+                leave: () => leaveLink(),
               });
               terminal.loadAddon(webLinksAddon);
               webLinksAddonRef.current = webLinksAddon;
@@ -1465,104 +1640,22 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             // a resize event (minimize/fullscreen) forces invalidation.
             // Same hidden-container guard as the mount fit: a 0-width fit would
             // mangle the grid.
-            if ((terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
-              fitAddon.fit();
+            if (!isReadOnlyHost() && (terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
+              if (!sizeOwnerRef.current) fitAddon.fit();
             }
           }
 
-          // Handle paste events (Ctrl+V, voice transcription, external text injection)
-          // Attached on the container in CAPTURE phase so we fire BEFORE xterm's textarea
-          // handler. This is required for correct image paste in packaged builds: when
-          // pasting a screenshot on Windows the clipboard contains both the image bitmap
-          // AND a text/plain representation (e.g. "[Image]"). If xterm's handler fires
-          // first it pastes that text before we can intercept, and our old `!text` fallback
-          // condition was then false — so the Electron clipboard IPC was never called and
-          // no image path was pasted.
-          //
-          // Strategy:
-          //   1. Check browser clipboardData.items for an image (fast path, works on
-          //      native Windows/macOS when Chromium exposes the bitmap).
-          //   2. If not found, always try terminal:clipboard-paste-image (Electron's native
-          //      clipboard API, works for WSL screenshots and any case where Chromium
-          //      doesn't expose the image in items).  We capture the text from clipboardData
-          //      first so we can forward it manually if the Electron check finds no image.
-          //   3. If Electron clipboard has no image either, call terminal.paste(text) to
-          //      forward the text content — this replaces the xterm handler we blocked.
-          // Paste handler: we always paste the raw file path (no "[Image] " prefix).
-          // Claude Code CLI's paste parser auto-detects bare image file paths and
-          // attaches them as [Image #N] in the next API message on every platform.
-          // The "[Image] " prefix we used to add actually broke the parser's
-          // path-detection — on Windows+WSL it caused Claude to cache the file but
-          // never attach it to the API call (see commit 7b76ee5).
-          const pasteText = (text: string) => {
-            if (!terminal) return;
-            const shouldProtectMultilinePaste = isCliPanelRef.current && !tuiActiveRef.current && /[\r\n]/.test(text);
-            if (shouldProtectMultilinePaste) {
-              sendTerminalInput(panel.id, text.replace(/\r\n|\r|\n/g, '\x1b\r'));
-              return;
-            }
-
-            terminal.paste(text);
-          };
-
+          // A browser paste event: the paste key (which asks the main process to paste;
+          // see the host's `paste` above), right-click and Edit menu Paste, voice typing,
+          // text another app injects. Attached on the container in CAPTURE phase so it
+          // runs BEFORE xterm's textarea handler: a copied screenshot carries a
+          // text/plain "[Image]" beside the bitmap, and xterm would paste that text.
           const handlePaste = (e: ClipboardEvent) => {
-            // Step 1: Check for images in browser clipboard (works on native Windows/macOS)
-            const items = e.clipboardData?.items;
-            const textVal = e.clipboardData?.getData('text') ?? '';
-            if (items) {
-              for (let i = 0; i < items.length; i++) {
-                if (items[i].type.startsWith('image/')) {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  const file = items[i].getAsFile();
-                  if (!file) return;
-
-                  // Same chunked copy as a dropped file: no size limit beyond the host's free space.
-                  pasteFilesRef.current?.([file]);
-                  return;
-                }
-              }
-            }
-
-            // Step 2: No image in browser clipboard. Capture text now (before any
-            // preventDefault clears it), block xterm, then check the Electron clipboard.
-            // We always check regardless of whether text is present — the old `!text`
-            // guard caused silent failures when Windows put "[Image]" in text/plain
-            // alongside the actual bitmap (making text non-empty, skipping the fallback).
-            const text = textVal;
+            // Read the content now: it is gone once the event has been handled.
+            const content = clipboardContentFromEvent(e);
             e.stopPropagation();
             e.preventDefault();
-
-            if (terminalRuntimeRef.current.isRemoteMode) {
-              if (text && !isClipboardImagePlaceholderText(text) && !disposed && terminal) {
-                terminal.paste(text);
-              } else {
-                setToastMessage('Native image clipboard paste is unavailable in remote mode. Use drag and drop or browser image paste instead.');
-                scheduleToastClear(2500);
-              }
-              return;
-            }
-
-            (async () => {
-              if (disposed || !terminal) return;
-              try {
-                const result = decodeOptionalBoundary(await window.electronAPI.invoke(
-                  'terminal:clipboard-paste-image',
-                  terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId
-                ), terminalPasteImageResultSchema);
-                if (result?.filePath && !disposed && terminal) {
-                  terminal.paste(`${result.filePath}\n`);
-                  return;
-                }
-              } catch (err) {
-                console.error('[TerminalPanel] Clipboard fallback failed:', err);
-              }
-
-              // No image found — forward the text content xterm would have pasted.
-              if (text && !disposed && terminal) {
-                pasteText(text);
-              }
-            })();
+            void pasteIntoTerminal(content, pasteTarget);
           };
           // Attach on the container in CAPTURE phase — fires before xterm's textarea
           // listener so we control whether an image or text is pasted.
@@ -1579,23 +1672,24 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           const handleDragOver = (e: DragEvent) => {
             if (!e.dataTransfer) return;
             e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
+            e.dataTransfer.dropEffect = isReadOnlyHost() ? 'none' : 'copy';
           };
           // Save files on the terminal's host and paste each resolved path. Shared by
           // drag-and-drop, image paste and the upload button's file picker. The copies run
           // in resumable chunks with progress over the terminal, and keep going while
           // another Pane is shown: what lands meanwhile is pasted when this terminal is back.
           const pasteFiles = (files: File[]) => {
-            if (!files.length || disposed || !terminal) return;
+            if (!files.length || disposed || !terminal || isReadOnlyHost()) return;
             void uploadToTerminal(panel.id, files, {
               invoke: (channel, args) => window.electronAPI.invoke(channel, ...args),
               sessionId: terminalRuntimeRef.current.sessionId || terminalRuntimeRef.current.panelSessionId,
             });
           };
           const detachUploadPaste = attachTerminalPaste(panel.id, text => {
-            if (!disposed && terminal) terminal.paste(text);
+            if (!disposed && terminal) pasteTextIntoTerminal(text, pasteTarget);
           });
           pasteFilesRef.current = pasteFiles;
+          pasteTextRef.current = text => pasteTextIntoTerminal(text, pasteTarget);
           const handleDrop = (e: DragEvent) => {
             e.preventDefault();
             pasteFiles(Array.from(e.dataTransfer?.files ?? []));
@@ -1616,6 +1710,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           // Core write-and-ack: consume a raw output chunk for this panel.
           const writeAndAck = (output: string) => {
             if (!terminal || disposed) return;
+            if (notRunningRef.current) {
+              notRunningRef.current = false;
+              terminal.reset();
+            }
             const writeStarted = terminalTiming ? performance.now() : 0;
             terminal.write(output, () => {
               if (disposed) return;
@@ -1644,6 +1742,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           // ptyHost or not.
           const outputHandler = (data: import('../../../../shared/types/panels').TerminalOutputEvent) => {
             if ('panelId' in data && data.panelId === panel.id) {
+              outputSeenRef.current += 1;
               writeAndAck(data.output);
             }
             // Ignore session terminal output, which has no panelId.
@@ -1706,7 +1805,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                 setTerminalFontObservation(newFontFamily);
                 terminal.options.fontSize = newFontSize;
                 // Hidden-container guard (see mount fit): defer to the activation fit
-                if (fitAddon && (terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
+                if (fitAddon && !isReadOnlyHost() && !sizeOwnerRef.current && (terminalRef.current?.getBoundingClientRect().width ?? 0) >= MIN_VIABLE_RECT_PX) {
                   fitAddon.fit();
                 }
               });
@@ -1767,7 +1866,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
                   lines,
                 );
                 if (response?.success && response.data && terminal && !disposed) {
-                  terminal.paste(response.data.content);
+                  pasteTextIntoTerminal(response.data.content, pasteTarget);
                   setToastMessage(`Pasted ${response.data.lineCount} lines from ${response.data.panelTitle}`);
                 } else {
                   setToastMessage('Failed — no scrollback available');
@@ -1821,7 +1920,8 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           const debouncedResize = () => {
             if (resizeTimer) clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => {
-              if (!disposed) void terminalRuntimeRef.current.resizePtyToFit();
+              if (disposed) return;
+              void terminalRuntimeRef.current.resizePtyToFit().then(followed => { if (followed && !disposed) redrawAtNewSizeRef.current(); });
             }, 150);
           };
 
@@ -1853,7 +1953,10 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
             terminalElement?.removeEventListener('paste', handlePaste, { capture: true });
             terminalElement?.removeEventListener('dragover', handleDragOver);
             terminalElement?.removeEventListener('drop', handleDrop);
-            if (pasteFilesRef.current === pasteFiles) pasteFilesRef.current = null;
+            if (pasteFilesRef.current === pasteFiles) {
+              pasteFilesRef.current = null;
+              pasteTextRef.current = null;
+            }
             detachUploadPaste();
           };
         }
@@ -1903,7 +2006,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       }
 
       // Save serialized terminal snapshot before disposing
-      if (serializeAddonRef.current && xtermRef.current) {
+      if (serializeAddonRef.current && xtermRef.current && !isReadOnlyHost()) {
         try {
           const serialized = serializeAddonRef.current.serialize();
           window.electronAPI.invoke('terminal:saveSnapshot', panel.id, serialized);
@@ -1956,6 +2059,16 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
   // previously completed the full path and output remained ungated.
   // Performance-mode refocus of any duration stays a silent repaint.
   // Declared after WebGL policy effects so the delayed backstop covers attach races.
+  // Showing the tab, or coming back to the window, is using the terminal here: its first fit takes the
+  // size. Kept apart from the refresh below, which also re-runs when nobody switched to anything.
+  useLayoutEffect(() => {
+    if (!isInitialized || !activationVisible) return;
+    claimSizeRef.current = true;
+    if (!sizeOwnerRef.current) return;
+    needsFullActivationRefreshRef.current = true;
+    hotActivationEligibleRef.current = false;
+  }, [isInitialized, activationVisible]);
+
   useLayoutEffect(() => {
     if (!isInitialized || !fitAddonRef.current || !xtermRef.current) return;
     if (!activationVisible) {
@@ -1999,6 +2112,13 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     let delayedRefreshTimer: ReturnType<typeof setTimeout> | null = null;
     let hideOverlayTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const focusAfterActivation = () => {
+      if (!autoFocus || findBarHasFocus(panel.id)) return;
+      const active = document.activeElement;
+      if (keepsFocusOnActivation(active, isProfilesEnabled(useConfigStore.getState().config), active !== focusWhenShownRef.current)) return;
+      xtermRef.current?.focus();
+    };
+
     const fitAndRefresh = () => {
       if (cancelled || !fitAddonRef.current || !xtermRef.current || !terminalRef.current) return;
 
@@ -2016,7 +2136,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
       if (containerWidth < MIN_VIABLE_RECT_PX) {
         forwardToMainLog('warn', `[TerminalPanel] Activation refresh bailed for panel ${panel.id}: container ${containerWidth}px`);
         releaseMask();
-        if (autoFocus && fullRefresh && !findBarHasFocus(panel.id)) xtermRef.current?.focus();
+        if (fullRefresh) focusAfterActivation();
         return;
       }
 
@@ -2042,10 +2162,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         // Masked activations report from the overlay linger timer when the mask lifts.
         if (!masked) markPaneTerminalShown(panel.sessionId);
 
-        // Cmd+F pressed while the terminal was restoring: keep focus in the find bar.
-        if (autoFocus && (fullRefresh || hotActivation) && !findBarHasFocus(panel.id)) {
-          xtermRef.current?.focus();
-        }
+        if (fullRefresh || hotActivation) focusAfterActivation();
 
         delayedRefreshTimer = setTimeout(() => {
           void (async () => {
@@ -2092,7 +2209,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     const buffer = terminal.buffer.active;
     const distanceFromBottom = Math.max(0, buffer.baseY - buffer.viewportY);
     const wasNearBottom = isNearBottomRef.current || distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_ROWS;
-    const newTheme = getTerminalTheme();
+    const newTheme = shownTerminalTheme();
     terminal.options.theme = newTheme;
     terminal.options.minimumContrastRatio = getMinimumContrastRatio(highContrast);
     const rows = terminal.rows;
@@ -2125,24 +2242,34 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
     <div
       ref={setTerminalSurfaceRef}
       data-pane-part="terminal"
+      data-terminal-panel-id={panel.id}
       className="h-full w-full relative group/terminal"
       onMouseMove={onMouseMove}
+      onPointerDownCapture={claimTerminalSize}
+      onPasteCapture={claimTerminalSize}
+      onCompositionStartCapture={claimTerminalSize}
     >
       {/* ph-no-capture keeps xterm out of session recordings: its WebGL canvas
           never replays, and replaying scrollback rewrites the scrollbar
           slider's style thousands of times, which the recorder would serialize. */}
-      <div ref={terminalRef} className="ph-no-capture h-full w-full" data-terminal-font={terminalFontObservation} data-window-focused={windowFocused ? "true" : "false"} />
-      {refreshError && <div role="status" className="absolute bottom-0 inset-x-0 z-30 bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
-        Terminal restoration needs attention: {refreshError}
-        <button type="button" className="ml-3 text-text-primary" onClick={() => void handleManualRefresh()}>Retry snapshot</button>
-      </div>}
+      <div ref={terminalRef} className={`ph-no-capture h-full w-full${readOnly ? ' overflow-auto' : ''}`} data-terminal-font={terminalFontObservation} data-window-focused={windowFocused ? "true" : "false"} />
+      {/* The bottom lines lie over the terminal's last rows and never resize it (no refit). */}
+      <div className="absolute bottom-0 inset-x-0 z-30">
+        {!readOnly && sizeOwner && <TerminalSizeOwnerLine label={sizeOwner.label} onFit={claimTerminalSize} />}
+        {!readOnly && <TerminalDictationLine dictation={dictation} />}
+        {refreshError && <div role="status" className="bg-surface-secondary px-3 py-2 text-xs text-text-secondary">
+          Terminal restoration needs attention: {refreshError}
+          <button type="button" className="ml-3 text-text-primary" onClick={() => void handleManualRefresh()}>Retry snapshot</button>
+        </div>}
+      </div>
 
       {/* Pane find bar: overlays the terminal, never resizes it (no refit); sits below the toolbar (top-1, h-6) */}
       <FindBar panelId={panel.id} className="top-8 right-3" />
 
-      {/* Terminal scroll buttons — compact, revealed on hover or keyboard focus */}
+      {/* Terminal toolbar: compact, revealed on hover or keyboard focus, and kept in view while this terminal dictates */}
       {isInitialized && (
-        <div className="absolute top-1 right-4 z-30 flex items-center opacity-0 pointer-events-none group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity">
+        <div className={`absolute top-1 right-4 z-30 flex items-center group-hover/terminal:opacity-100 group-hover/terminal:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity ${dictation.phase === 'idle' ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'}`}>
+          {!readOnly && <TerminalDictationMic dictation={dictation} onPressed={() => xtermRef.current?.focus()} />}
           <input
             ref={uploadInputRef}
             type="file"
@@ -2157,7 +2284,7 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           <button
             type="button"
             onClick={() => uploadInputRef.current?.click()}
-            className={TERMINAL_TOOLBAR_BUTTON}
+            className={`needs-full-access ${TERMINAL_TOOLBAR_BUTTON}`}
             title="Upload files"
           >
             <span className={TERMINAL_TOOLBAR_CHIP}><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">

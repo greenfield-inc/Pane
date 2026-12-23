@@ -601,7 +601,7 @@
       "--name",
       "farm",
       "--tool-command",
-      "agent-farm run free-range",
+      "agent-farm run greenfield/orchestrator",
       "--agent",
       "claude",
       "--prompt",
@@ -667,13 +667,6 @@
       "--summary-file=/tmp/report.md",
       "--pane-dir",
       "/tmp/pane"
-    ],
-    [
-      "report",
-      "--outcome",
-      " plan ready ",
-      "--summary-file",
-      "status.json"
     ],
     [
       "panels",
@@ -1117,135 +1110,6 @@
       "5000"
     ],
     [
-      "loops",
-      "create",
-      "--repo",
-      "active",
-      "--name",
-      "nightly",
-      "--cron",
-      "0 3 * * *",
-      "--agent",
-      "claude",
-      "--prompt",
-      "Sweep bugs",
-      "--worktree-name",
-      "nightly-sweep",
-      "--paused",
-      "--dry-run",
-      "--yes",
-      "--json"
-    ],
-    [
-      "loops",
-      "create",
-      "--repo=2",
-      "--name=deps",
-      "--cron=0 9 * * 1",
-      "--tool-command",
-      "./scripts/nightly-report.sh",
-      "--prompt-file",
-      "-"
-    ],
-    [
-      "loops",
-      "create",
-      "--session",
-      "new",
-      "--name",
-      "triage",
-      "--cron",
-      "0 9 * * 1-5",
-      "--agent",
-      "claude",
-      "--prompt",
-      "Triage",
-      "--yes"
-    ],
-    [
-      "loops",
-      "update",
-      "--loop",
-      "loop-1",
-      "--cron",
-      "0 4 * * *",
-      "--yes"
-    ],
-    [
-      "loops",
-      "update",
-      "--loop",
-      "loop-1",
-      "--session",
-      "Nightly",
-      "--yes"
-    ],
-    [
-      "loops",
-      "run",
-      "--loop=loop-1",
-      "--yes",
-      "--json"
-    ],
-    [
-      "loops",
-      "pause",
-      "--loop",
-      "loop-1",
-      "--pane-dir",
-      "/tmp/pane"
-    ],
-    [
-      "loops",
-      "list",
-      "--json"
-    ],
-    [
-      "loops",
-      "--help"
-    ],
-    [
-      "profiles",
-      "list",
-      "--json"
-    ],
-    [
-      "profiles",
-      "show",
-      "greenfield",
-      "--yaml"
-    ],
-    [
-      "profiles",
-      "launch",
-      "greenfield",
-      "--prompt",
-      "Add dark mode",
-      "--repo",
-      "active",
-      "--session",
-      "Nightly",
-      "--harness",
-      "claude/opus",
-      "--agent-harness",
-      "planner=codex",
-      "--agent-harness={\"reviewer\":\"claude\"}",
-      "--command",
-      "aider=aider --yes-always",
-      "--yes",
-      "--json"
-    ],
-    [
-      "profiles",
-      "runs",
-      "--pane-dir",
-      "/tmp/pane"
-    ],
-    [
-      "profiles",
-      "--help"
-    ],
-    [
       "notify",
       "--ui",
       "options",
@@ -1362,6 +1226,26 @@
       "--json"
     ],
     [
+      "secrets",
+      "lease",
+      "--project",
+      "stripe",
+      "STRIPE_SECRET_KEY",
+      "--reason",
+      "- for the webhook tests",
+      "WEBHOOK_SECRET",
+      "--json"
+    ],
+    [
+      "secrets",
+      "lease",
+      "end",
+      "--id",
+      "3f9a2c1b7d4e8f06",
+      "--yes",
+      "--json"
+    ],
+    [
       "repos",
       "update",
       "--repo",
@@ -1413,59 +1297,6 @@
       "--json"
     ],
     [
-      "autopilot",
-      "status",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "waiting"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--item",
-      "n-1",
-      "--note",
-      "Needs a go",
-      "--next",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--file",
-      "/tmp/plan.html",
-      "--title",
-      "Plan",
-      "--tab",
-      "https://localhost:5173",
-      "--tab=/tmp/notes.md"
-    ],
-    [
-      "autopilot",
-      "stack",
-      "push",
-      "--session",
-      "Release"
-    ],
-    [
-      "watch",
-      "--as",
-      "autopilot",
-      "--kinds",
-      "item.created,item.answered,session.created,session.archived,orchestrator.turn_ended",
-      "--until-event",
-      "--json"
-    ],
-    [
       "inbox",
       "ack",
       "in-1a2b3c4d",
@@ -1484,76 +1315,15 @@
     ],
     [
       "notify",
-      "--ui",
-      "ask",
-      "--title",
-      "Which?",
-      "--about-session=Release",
-      "--json"
-    ],
-    [
-      "autopilot",
+      "--took",
+      "Q-20",
       "answer",
-      "n-1",
-      "--choice",
-      "Yes",
-      "--note",
-      "Go",
-      "--because",
-      "D-22",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--approve",
-      "--because=The person said so"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--deny",
-      "--because",
-      "D-23"
-    ],
-    [
-      "autopilot",
-      "answer",
-      "n-1",
-      "--text",
-      "main",
-      "--because",
-      "D-24"
-    ],
-    [
-      "autopilot",
-      "close",
-      "n-1",
-      "--reason",
-      "The PR merged",
-      "--json"
-    ],
-    [
-      "autopilot",
-      "rewrite",
-      "n-1",
-      "--ui",
-      "options",
-      "--title",
-      "Q-3: Which?",
-      "--context",
-      "Why",
-      "--choices=[{\"label\":\"A\"}]",
-      "--links=[{\"label\":\"Notes\",\"url\":\"https://example.com\"}]",
       "--json"
     ],
     [
       "notify",
-      "--took",
+      "--close",
       "Q-20",
-      "answer",
       "--json"
     ],
     [
@@ -1601,6 +1371,295 @@
       "update-snapshot",
       "--yes",
       "--json"
+    ],
+    [
+      "todos",
+      "create",
+      "Keyboard sheet",
+      "--summary",
+      "Every shortcut",
+      "--done-when",
+      "Sheet opens",
+      "--done-when",
+      "Approvals work",
+      "--parent",
+      "T-11",
+      "--repo",
+      "pane",
+      "--agent",
+      "claude",
+      "--attach",
+      "plan.html",
+      "--attach",
+      "https://example.com/x",
+      "--no-start",
+      "--json"
+    ],
+    [
+      "todos",
+      "create",
+      "--repo",
+      "pane",
+      "Fix",
+      "the",
+      "focus",
+      "ring"
+    ],
+    [
+      "todos",
+      "create",
+      "--done-when=[\"one\",\"two\"]",
+      "--attach=[\"a.html\",\"b.png\"]",
+      "Two lines"
+    ],
+    [
+      "todos",
+      "create",
+      "--",
+      "-x flag title"
+    ],
+    [
+      "todos",
+      "comment",
+      "T-12",
+      "- did the sheet\n- next: approvals",
+      "--json"
+    ],
+    [
+      "todos",
+      "update",
+      "T-12",
+      "--title",
+      "New title",
+      "--summary",
+      "New",
+      "--done-when",
+      "One",
+      "--check",
+      "1,3",
+      "--check",
+      "2",
+      "--uncheck",
+      "4",
+      "--json"
+    ],
+    [
+      "todos",
+      "attach",
+      "T-12",
+      "docs/plan.html",
+      "--kind",
+      "plan",
+      "--label",
+      "Plan",
+      "--note",
+      "Read section 2",
+      "--json"
+    ],
+    [
+      "todos",
+      "detach",
+      "12",
+      "3",
+      "--json"
+    ],
+    [
+      "todos",
+      "show",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "list",
+      "--all",
+      "--json"
+    ],
+    [
+      "todos",
+      "assign",
+      "T-12",
+      "--panel",
+      "panel-1",
+      "--json"
+    ],
+    [
+      "todos",
+      "ask",
+      "T-12",
+      "Should it list chat shortcuts?",
+      "--json"
+    ],
+    [
+      "todos",
+      "comment",
+      "T-12",
+      "Sheet done.",
+      "--escalate",
+      "--json"
+    ],
+    [
+      "todos",
+      "review",
+      "T-12",
+      "--summary",
+      "Ready",
+      "--no-attachments",
+      "A config change only",
+      "--json"
+    ],
+    [
+      "todos",
+      "done",
+      "T-12",
+      "--person-said",
+      "ship it",
+      "--json"
+    ],
+    [
+      "todos",
+      "drop",
+      "T-12",
+      "--reason",
+      "Covered by T-11",
+      "--json"
+    ],
+    [
+      "todos",
+      "archive",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "start",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "stop",
+      "T-12",
+      "--pane-dir",
+      "/tmp/pane",
+      "--json"
+    ],
+    [
+      "todos",
+      "snooze",
+      "T-12",
+      "--until",
+      "tomorrow 14:30",
+      "--note",
+      "Check Sentry",
+      "--remind-me",
+      "--json"
+    ],
+    [
+      "todos",
+      "snooze",
+      "12",
+      "--until=in 2h",
+      "--json"
+    ],
+    [
+      "todos",
+      "wake",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "list",
+      "--status",
+      "snoozed",
+      "--json"
+    ],
+    [
+      "notify",
+      "--ui",
+      "ask",
+      "--title",
+      "Which?",
+      "--todo",
+      "T-12",
+      "--json"
+    ],
+    [
+      "report",
+      "--state",
+      "ready",
+      "--summary",
+      "Done",
+      "--todo",
+      "T-12",
+      "--json"
+    ],
+    [
+      "agents",
+      "start",
+      "--pane",
+      "pane-1",
+      "--agent",
+      "codex",
+      "--prompt",
+      "Review it",
+      "--todo",
+      "T-12",
+      "--yes",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "Sales Follow Ups",
+      "--profile",
+      "tyler/sales",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "s1",
+      "--profile",
+      "greenfield/orchestrator",
+      "--variant",
+      "fast",
+      "--agent",
+      "claude",
+      "--new-conversation",
+      "--expect-revision",
+      "7"
+    ],
+    [
+      "sessions",
+      "reload-profile",
+      "--session",
+      "s1",
+      "--json"
+    ],
+    [
+      "run",
+      "--wait",
+      "--timeout",
+      "10m",
+      "--pane",
+      "pane-1",
+      "--json",
+      "--",
+      "make",
+      "build",
+      "--wait"
+    ],
+    [
+      "run",
+      "--wait",
+      "--title",
+      "Tests",
+      "pnpm",
+      "test"
     ]
   ],
   "help": {
@@ -1633,13 +1692,11 @@
     ],
     "npmIncludes": [
       "pnpm dlx runpane@latest",
-      "npx --yes runpane@latest",
-      "runpane loops list"
+      "npx --yes runpane@latest"
     ],
     "pipIncludes": [
       "pipx run runpane",
-      "python -m pip install runpane && python -m runpane setup",
-      "python -m runpane loops list"
+      "python -m pip install runpane && python -m runpane setup"
     ],
     "installIncludes": [
       "--version <latest|vX.Y.Z>",

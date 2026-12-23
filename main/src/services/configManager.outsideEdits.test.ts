@@ -43,7 +43,7 @@ describe('ConfigManager keeps outside edits to config.json', () => {
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-outside-edits-'));
-    process.env.PANE_DIR = dir;
+    vi.stubEnv('PANE_DIR', dir);
     configPath = path.join(dir, 'config.json');
     manager = new ConfigManager();
     await manager.initialize();
@@ -52,8 +52,18 @@ describe('ConfigManager keeps outside edits to config.json', () => {
   afterEach(async () => {
     manager.stopWatching();
     vi.restoreAllMocks();
-    delete process.env.PANE_DIR;
+    vi.unstubAllEnvs();
     await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('loads the settings of the removed Profiles engine and keeps them through a save', async () => {
+    const retired = { profilesEnabled: true, profiles: { enabled: ['greenfield', 'mine'] } };
+    await atomicHandEdit(configPath, (c) => { Object.assign(c, retired); });
+    const reloaded = new ConfigManager();
+    await reloaded.initialize();
+    await reloaded.updateConfig({ notesEnabled: true });
+    expect(await onDisk(configPath)).toMatchObject({ ...retired, notesEnabled: true });
+    reloaded.stopWatching();
   });
 
   const writers: Array<[string, (m: ConfigManager) => Promise<AppConfig | void>]> = [
@@ -101,7 +111,7 @@ describe('ConfigManager keeps outside edits to config.json', () => {
 
   it('keeps hand-edited overrides when a renderer copy from before the edit saves one key', async () => {
     const rendererCopy = await manager.reloadFromDisk();
-    const staleOverrides = { ...(rendererCopy.keyboardShortcutOverrides ?? {}) };
+    const staleOverrides = { ...rendererCopy.keyboardShortcutOverrides };
     await atomicHandEdit(configPath, addKeys);
     // The CMD-K CMD-S save sends the whole map from the renderer's copy, without the hand-edited ids.
     await manager.updateConfig({ keyboardShortcutOverrides: { ...staleOverrides, 'cycle-tab-next-d': 'mod+alt+]' } });

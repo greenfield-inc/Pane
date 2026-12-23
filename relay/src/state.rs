@@ -2,6 +2,7 @@
 
 use crate::alerts::Alerts;
 use crate::config::Config;
+use crate::eab::Eab;
 use crate::io::BoxStream;
 use crate::registry::{Registry, Update};
 use std::collections::{HashMap, HashSet};
@@ -22,9 +23,11 @@ pub enum Out {
 #[derive(Clone)]
 pub struct AgentHandle {
     pub session: u64,
-    pub tx: mpsc::UnboundedSender<Out>,
+    pub tx: mpsc::Sender<Out>,
     /// Cancelled when the computer is cut off; its client connections watch it.
     pub cut: CancellationToken,
+    /// Cancelled to wake and terminate the control writer/reader immediately.
+    pub done: CancellationToken,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,10 +74,12 @@ impl Bucket {
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
+const DAY: Duration = Duration::from_secs(86_400);
 /// A control connection sending more frames than this a minute is cut off.
 const MAX_FRAMES_PER_MIN: u64 = 600;
 
 /// What a usage counter counts, each with its own limit (see PROTOCOL.md, Limits).
+#[derive(Clone, Copy)]
 pub enum Charge<'a> {
     /// Client connections to a computer, by computer id and client source.
     Client(&'a str, &'a str),
@@ -88,6 +93,10 @@ pub enum Charge<'a> {
     AgentConns(&'a str),
     /// Computers new to this relay, by source.
     NewIds(&'a str),
+    /// Google Trust Services EAB keys, by computer id.
+    Eab(&'a str),
+    /// Google Trust Services EAB keys across all of this relay's computers.
+    EabRelay,
 }
 
 /// The address a client is counted under: IPv4 as is, IPv6 by its /64, the
@@ -121,6 +130,7 @@ pub struct State {
     pub domain: String,
     pub registry: Registry,
     pub alerts: Alerts,
+    pub eab: Eab,
     /// The in-process iroh relay's loopback address.
     pub direct_addr: SocketAddr,
     /// The port the https listener is bound to.
@@ -134,16 +144,48 @@ pub struct State {
     buckets: Mutex<HashMap<String, Bucket>>,
     blocked: RwLock<HashSet<String>>,
     open_clients: AtomicUsize,
+    /// Open client connections per computer and client source.
+    client_pairs: Mutex<HashMap<(String, String), usize>>,
+    /// When each computer last connected here, for `counts`.
+    seen: Mutex<HashMap<String, Instant>>,
     next_session: AtomicU64,
 }
 
-/// Holds one of the --max-connections client slots.
-pub struct ClientSlot(Arc<State>);
+/// Holds one of the --max-connections client slots, and for a computer's client
+/// its place in `counts`.
+pub struct ClientSlot(Arc<State>, Option<(String, String)>);
 
 impl Drop for ClientSlot {
     fn drop(&mut self) {
         self.0.open_clients.fetch_sub(1, Ordering::Relaxed);
+        if let Some(pair) = self.1.take() {
+            let mut pairs = self.0.client_pairs.lock().unwrap();
+            if let Some(n) = pairs.get_mut(&pair) {
+                *n -= 1;
+                if *n == 0 {
+                    pairs.remove(&pair);
+                }
+            }
+        }
     }
+}
+
+/// What the relay logs once an hour and at shutdown: counts only, never ids or addresses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Computers with a control connection here now.
+    pub computers: usize,
+    /// Distinct computers that connected here in the last 24 hours.
+    pub computers_seen_24h: usize,
+    /// Distinct computer and client-address pairs with an open connection through this relay:
+    /// the phones, glasses and other Panes reaching a computer through it. Devices on the
+    /// computer's own network or Tailscale don't pass through the relay, and the relay forwards
+    /// TLS without decrypting it, so it can't tell which kind each one is.
+    pub clients: usize,
+    /// Open client connections; one device often holds several.
+    pub client_connections: usize,
+    /// Computers with at least one open client connection.
+    pub computers_with_clients: usize,
 }
 
 pub fn frame(v: serde_json::Value) -> String {
@@ -162,6 +204,7 @@ impl State {
         domain: String,
         registry: Registry,
         alerts: Alerts,
+        eab: Eab,
         direct_addr: SocketAddr,
         https_port: u16,
     ) -> Self {
@@ -170,6 +213,7 @@ impl State {
             domain,
             registry,
             alerts,
+            eab,
             direct_addr,
             https_port,
             shutdown: CancellationToken::new(),
@@ -181,8 +225,30 @@ impl State {
             buckets: Mutex::default(),
             blocked: RwLock::default(),
             open_clients: AtomicUsize::new(0),
+            client_pairs: Mutex::default(),
+            seen: Mutex::default(),
             next_session: AtomicU64::new(1),
         }
+    }
+
+    /// A `--dev` relay's state with default limits and no DNS helpers, for unit tests.
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        use clap::Parser;
+        let cfg = Config::parse_from(["pane-relay", "--dev"]);
+        let alerts = Alerts::load(&cfg).unwrap();
+        let registry = Registry::new(&[], None, None, 10).unwrap();
+        let direct = "127.0.0.1:1".parse().unwrap();
+        let eab = Eab::load(&cfg).unwrap();
+        Self::new(
+            cfg,
+            "pane.localhost".into(),
+            registry,
+            alerts,
+            eab,
+            direct,
+            8443,
+        )
     }
 
     pub fn computers(&self) -> usize {
@@ -198,7 +264,12 @@ impl State {
     }
 
     /// Makes this session the computer's control connection, replacing any earlier one.
-    pub fn register_agent(&self, id: &str, tx: mpsc::UnboundedSender<Out>) -> AgentHandle {
+    pub fn register_agent(
+        &self,
+        id: &str,
+        tx: mpsc::Sender<Out>,
+        done: CancellationToken,
+    ) -> AgentHandle {
         let session = self.next_session.fetch_add(1, Ordering::Relaxed);
         let mut agents = self.agents.lock().unwrap();
         let old = agents.remove(id);
@@ -206,14 +277,28 @@ impl State {
             Some(old) => old.cut.clone(),
             None => self.shutdown.child_token(),
         };
-        let handle = AgentHandle { session, tx, cut };
+        let handle = AgentHandle {
+            session,
+            tx,
+            cut,
+            done,
+        };
         agents.insert(id.to_string(), handle.clone());
         drop(agents);
-        if let Some(old) = old {
-            let _ = old.tx.send(close_frame(
-                "replaced",
-                "Another connection for this computer replaced this one.",
-            ));
+        self.seen
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), Instant::now());
+        if let Some(old) = old
+            && old
+                .tx
+                .try_send(close_frame(
+                    "replaced",
+                    "Another connection for this computer replaced this one.",
+                ))
+                .is_err()
+        {
+            old.done.cancel();
         }
         self.set_presence(id, Presence::Online);
         handle
@@ -242,8 +327,31 @@ impl State {
         let Some(agent) = self.agents.lock().unwrap().remove(id) else {
             return;
         };
-        tracing::warn!(id, code, "computer cut off");
-        let _ = agent.tx.send(close_frame(code, message));
+        self.cut_handle(id, agent, code, message);
+    }
+
+    /// Cuts a computer off only if its currently registered session matches `session`.
+    /// Returns true when that session was cut, or false when another session already replaced it.
+    pub fn cut_session(&self, id: &str, session: u64, code: &str, message: &str) -> bool {
+        let agent = {
+            let mut agents = self.agents.lock().unwrap();
+            match agents.get(id) {
+                Some(a) if a.session == session => agents.remove(id),
+                _ => return false,
+            }
+        };
+        let Some(agent) = agent else {
+            return false;
+        };
+        self.cut_handle(id, agent, code, message);
+        true
+    }
+
+    fn cut_handle(&self, id: &str, agent: AgentHandle, code: &str, message: &str) {
+        tracing::warn!(id, session = agent.session, code, "computer cut off");
+        if agent.tx.try_send(close_frame(code, message)).is_err() {
+            agent.done.cancel();
+        }
         agent.cut.cancel();
         self.set_presence(id, Presence::Offline);
     }
@@ -282,16 +390,44 @@ impl State {
         self.pending.lock().unwrap().remove(conn)
     }
 
-    pub fn client_slot(self: &Arc<Self>) -> Option<ClientSlot> {
+    /// A client slot for the iroh relay, or for a computer's client with `computer`
+    /// (its id and the client's source).
+    pub fn client_slot(self: &Arc<Self>, computer: Option<(&str, &str)>) -> Option<ClientSlot> {
         let n = self.open_clients.fetch_add(1, Ordering::Relaxed);
-        let slot = ClientSlot(self.clone());
+        let pair = computer.map(|(id, source)| (id.to_string(), source.to_string()));
+        if let Some(pair) = &pair {
+            *self
+                .client_pairs
+                .lock()
+                .unwrap()
+                .entry(pair.clone())
+                .or_default() += 1;
+        }
+        let slot = ClientSlot(self.clone(), pair);
         (n < self.cfg.max_connections).then_some(slot)
     }
 
-    /// Adds `n` to a counter and returns its level: over its limit slows, over twice refuses.
-    pub fn charge(&self, charge: Charge, n: u64) -> Level {
+    /// Forgets computers last seen more than a day ago, then counts.
+    pub fn counts(&self) -> Counts {
+        let mut seen = self.seen.lock().unwrap();
+        seen.retain(|_, at| at.elapsed() < DAY);
+        let computers_seen_24h = seen.len();
+        drop(seen);
+        let pairs = self.client_pairs.lock().unwrap();
+        let with_clients: HashSet<&str> = pairs.keys().map(|(id, _)| id.as_str()).collect();
+        Counts {
+            computers: self.computers(),
+            computers_seen_24h,
+            clients: pairs.len(),
+            client_connections: pairs.values().sum(),
+            computers_with_clients: with_clients.len(),
+        }
+    }
+
+    /// A counter's key, window and limit.
+    fn counter(&self, charge: Charge) -> (String, Duration, u64) {
         let cfg = &self.cfg;
-        let (key, window, limit) = match charge {
+        match charge {
             Charge::Client(id, source) => (
                 format!("client {id} {source}"),
                 MINUTE,
@@ -310,7 +446,14 @@ impl State {
                 cfg.limit_agent_conns_per_min,
             ),
             Charge::NewIds(source) => (format!("new {source}"), HOUR, cfg.limit_new_ids_per_hour),
-        };
+            Charge::Eab(id) => (format!("eab {id}"), DAY, cfg.limit_eab_per_day),
+            Charge::EabRelay => ("eab *".to_string(), HOUR, cfg.limit_eab_per_hour),
+        }
+    }
+
+    /// Adds `n` to a counter and returns its level: over its limit slows, over twice refuses.
+    pub fn charge(&self, charge: Charge, n: u64) -> Level {
+        let (key, window, limit) = self.counter(charge);
         let mut usage = self.usage.lock().unwrap();
         let now = Instant::now();
         let fresh = Usage {
@@ -333,11 +476,37 @@ impl State {
         }
     }
 
+    /// Takes back one count, for a charge whose work failed before it was used.
+    pub fn refund(&self, charge: Charge) {
+        let (key, _, _) = self.counter(charge);
+        if let Some(u) = self.usage.lock().unwrap().get_mut(&key) {
+            u.count = u.count.saturating_sub(1);
+        }
+    }
+
     /// Counts a new client connection against both the computer-and-source
     /// counter and the source's own.
     pub fn charge_client(&self, id: &str, source: &str) -> Level {
-        let pair = self.charge(Charge::Client(id, source), 1);
-        pair.max(self.charge(Charge::Source(source), 1))
+        let src = self.charge(Charge::Source(source), 1);
+        if src == Level::Over {
+            return Level::Over;
+        }
+        // Only allocate a per-(id, source) usage entry when the computer is connected here,
+        // so a flood of random SNIs from one IP cannot grow `self.usage` without bound.
+        if self.agent(id).is_none() {
+            return src;
+        }
+        src.max(self.charge(Charge::Client(id, source), 1))
+    }
+
+    #[cfg(test)]
+    pub fn open_clients(&self) -> usize {
+        self.open_clients.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn usage_len(&self) -> usize {
+        self.usage.lock().unwrap().len()
     }
 
     /// True while the computer is past twice its own control-frame limit.
@@ -437,7 +606,16 @@ mod tests {
         let alerts = Alerts::load(&cfg).unwrap();
         let registry = Registry::new(&[], None, None, 10).unwrap();
         let direct = "127.0.0.1:1".parse().unwrap();
-        let state = State::new(cfg, "pane.localhost".into(), registry, alerts, direct, 8443);
+        let eab = Eab::load(&cfg).unwrap();
+        let state = State::new(
+            cfg,
+            "pane.localhost".into(),
+            registry,
+            alerts,
+            eab,
+            direct,
+            8443,
+        );
         let new_id = |ip: &str| {
             let source = registration_source(ip.parse().unwrap());
             state.charge(Charge::NewIds(&source), 1)
@@ -449,5 +627,15 @@ mod tests {
         assert_ne!(new_id("2001:db8:0:ff::1"), Level::Ok);
         // The next /56 has its own count.
         assert_eq!(new_id("2001:db8:0:100::1"), Level::Ok);
+    }
+
+    #[test]
+    fn random_unknown_snis_do_not_grow_usage_map_unboundedly() {
+        let state = State::for_tests();
+        for n in 0..2000u32 {
+            let id = format!("{n:016x}");
+            let _ = state.charge_client(&id, "203.0.113.10");
+        }
+        assert_eq!(state.usage_len(), 1);
     }
 }

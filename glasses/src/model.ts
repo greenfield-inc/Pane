@@ -2,7 +2,7 @@ import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifySource, NotifyU
 
 /** The part of a computer's Notify state (`notify:remote-snapshot`, `notify:shared-changed`) the glasses read. */
 export interface NotifyCardState extends Pick<NotifySharedState, 'machine' | 'epoch' | 'revision'> {
-  items: Array<Pick<NotifyItem, 'id' | 'ui' | 'title' | 'context' | 'suggestions' | 'state' | 'createdAt'> & {
+  items: Array<Pick<NotifyItem, 'id' | 'ui' | 'title' | 'context' | 'suggestions' | 'state' | 'createdAt' | 'version'> & {
     choices?: Array<{ label: string }>;
     source: Pick<NotifySource, 'name' | 'paneId' | 'panelId'>;
   }>;
@@ -16,6 +16,8 @@ export interface Card {
   /** The computer's name, such as "studio-mac". */
   machine: string;
   itemId: string;
+  /** The item's version as shown (1 until its asker updates it): an answer names it, and the computer refuses one for an earlier version. */
+  version?: number;
   ui: NotifyUi;
   /** True for a question still waiting for an answer; false for an info card. */
   waiting: boolean;
@@ -180,6 +182,7 @@ export function cardsFromNotify(computerId: string, state: NotifyCardState): Car
       computerId,
       machine: state.machine,
       itemId: item.id,
+      version: item.version ?? 1,
       ui: item.ui,
       waiting: item.state === 'waiting',
       title: item.title,

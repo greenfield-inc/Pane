@@ -7,8 +7,15 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import type { AppConfig } from '../types/config';
 import type { Project } from '../database/models';
 import { syncPaneHomeSkill } from './paneHomeSkill';
-import { keepSessionTidySection } from './sessionTidyRules';
+import { keepSessionTidySection, todosSection } from './sessionTidyRules';
+import { TODOS_TEXT_END, TODOS_TEXT_START, withTodosText } from '../../../shared/todosText';
+import { todosOn } from './todos/todosFeature';
+import { autoContinueOn } from './autoContinue/autoContinueFeature';
+import { withAutoContinueText } from '../../../shared/autoContinueText';
+import { withProfilesText } from '../../../shared/profilesText';
+import { profilesOn } from './agentFarm/profilesFeature';
 import { APPROVALS_RULES } from './approvalsRules';
+import { AGENT_REPLY_RULE } from './agentMessages/agentMessageText';
 import { paneAndTabRules } from '../../../packages/runpane/src/paneIntro';
 
 // Every skill Pane installs for its agents ships with Pane.
@@ -161,12 +168,24 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
 
   The CLI call waits until the person answers. The MCP \`notify\` tool returns
   \`waiting\` after a while instead, so don't use it for this.
+  The card doesn't depend on that command staying alive. When it ends before
+  the answer (its time limit, a restart, or you stopping it), the card stays
+  open and the answer is typed into this tab as
+  \`answer: Q-n → <answer> (by you)\`, the way a worker's answer reaches the
+  worker. So never keep it alive with \`nohup\`, never post a card again because
+  its command ended, and act on each answer once, from the call's result or
+  the line, whichever comes first.
 - A worker's blocked question already has a card: relay into it with
   \`runpane notify --relays <item> ...\` (the id from \`runpane inbox\`), which
-  improves that card and rings it.
+  improves that card and rings it. A relayed question gets a headline: when
+  the worker's card has none, or your rewording leaves it wrong, add
+  \`--headline\` and \`--subhead\` (and a \`short\` word on each long
+  choice), as "Asking the person in Pane" says; otherwise Pane keeps the
+  worker's own.
 - Stay free to talk. When the person asks about an item, answer in this tab;
   the card keeps waiting.
-- A relayed answer goes straight to the worker's tab, so don't forward it;
+- A relayed answer goes straight to the worker's tab, so don't forward it or
+  send an \`answer:\` or \`recorded:\` line of your own;
   record it with \`runpane inbox ack <item> --decision <D-n>\`. When
   \`runpane inbox\` lists the answer with \`undelivered\`, Pane can't type it
   there: pass it on with \`runpane panels submit\`, unless the reason is that
@@ -177,29 +196,27 @@ runpane notify --ui options --title "Q-7: <the question>" --context "<what it is
 - A typed reply comes back as your open call's result \`{reply, picks?, id,
   next}\`, or in your tab as
   \`reply: Q-n → "<their words>" (picked: <picks>) (by you)\`; picks alone
-  stay \`answer:\`. A reply to a worker's question you relayed goes to the
+  stay \`answer:\`, and so do words typed for single questions of a card that
+  asks several (in quotes there, and as their own entries in \`answers\`). A reply to a worker's question you relayed goes to the
   worker's tab, and comes to you when the worker can't read it. If the worker
   takes it as a question, you get \`reopened: Q-n → … (by <worker>)\`: the
   answer your relay returned doesn't stand, and the answer to the new version
   comes as \`correction: Q-n → <answer> (by you)\`. Pane records
   it as the answer once its reader gets it. If it answers, act on it. If it's
-  a question, run \`runpane notify --took <id|Q-n> question\` at once (it
-  reopens the approval), find out, then run
+  a question, find out, then run
   \`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>"\`
   in the background, with any changed \`--title\`, \`--context\`, \`--choices\`,
   \`--questions\` or \`--links\` (a reworded choice carries
   \`"was":"<old label>"\`). It saves a new version of the same approval and
   waits for the answer like a notify call; never post a second approval for
-  it. \`correction: Q-n → that was a question: "…" (by you)\` means update the
-  approval; \`correction: Q-n → that was your answer: "…" (by you)\` means it is
-  recorded as the answer: act on it. Only the reply's reader may run
-  \`--took\` and \`--update\`.
-- Stop waiting on an item that is superseded or no longer needed: stop its
-  background command (TaskStop in Claude Code). Never leave a stale card up.
-- When you start, resume or wake, reconcile your open background calls
+  it; it reopens the approval. Only the reply's reader may run \`--update\`.
+- Withdraw an item that is superseded or no longer needed with
+  \`runpane notify --close <id|Q-n>\`: stopping its background command no
+  longer closes the card. Never leave a stale card up.
+- When you start, resume or wake, reconcile your posted items
   against the status files, your ledger and \`runpane inbox\`: relay or post
-  what is missing, stop what is stale, and record each answer with no
-  \`decision\`. Approvals survive a restart.
+  what is missing, withdraw what is stale, and record each answer with no
+  \`decision\`. Approvals survive a restart and their commands ending.
 - If notify returns \`unavailable\` because Approvals is off ("Approvals are
   off in Pane."), ask in this tab as before.
 
@@ -330,6 +347,9 @@ export class SkillCacheManager {
   readonly paneIdleWatchScriptPath: string;
   private codexSubagentArgs = '';
   private installation: Promise<void> | null = null;
+  private installedWithTodos: boolean | null = null;
+  private installedWithProfiles: boolean | null = null;
+  private installedWithAutoContinue: boolean | null = null;
 
   constructor() {
     this.skillsRoot = path.join(getAppDirectory(), 'skills');
@@ -378,6 +398,9 @@ export class SkillCacheManager {
     }
   }
 
+  /** The guide's text as this run last wrote it (writePaneChatGuide). */
+  private writtenGuide: string | undefined;
+
   async ensurePaneChatGuide(): Promise<string> {
     // The entry skill still works without the bundle, so a failed install
     // shouldn't stop a Session from opening.
@@ -389,7 +412,14 @@ export class SkillCacheManager {
 
   /** Installs the bundle once per run; concurrent callers share the same work. */
   private installOnce(): Promise<void> {
-    this.installation ??= this.install().catch(error => {
+    const todos = todosOn();
+    const profiles = profilesOn();
+    const autoContinue = autoContinueOn();
+    if (this.installedWithTodos !== todos || this.installedWithProfiles !== profiles || this.installedWithAutoContinue !== autoContinue) this.installation = null;
+    this.installedWithTodos = todos;
+    this.installedWithProfiles = profiles;
+    this.installedWithAutoContinue = autoContinue;
+    this.installation ??= this.install(todos, profiles, autoContinue).catch(error => {
       this.installation = null;
       throw error;
     });
@@ -403,10 +433,12 @@ export class SkillCacheManager {
    * Skipped when the bundle is unchanged since the last install and its folders
    * are still there: rewriting every file three times held up each launch.
    */
-  private async install(): Promise<void> {
+  private async install(todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
     const manifestPath = path.join(this.paneChatRoot, 'installed.json');
     const previous = await readInstalledManifest(manifestPath);
-    const bundleHash = await hashDirectory(PANE_CHAT_BUNDLE_ROOT);
+    // To-dos is removed, so the copies drop their To-dos parts, and (T-63) keep only the text
+    // for the Profiles switch's side, so both switches are part of what was installed.
+    const bundleHash = `${await hashDirectory(PANE_CHAT_BUNDLE_ROOT)}${todos ? '' : ':todos-off'}${profiles ? ':profiles-on' : ''}${autoContinue ? ':auto-continue-on' : ''}`;
     const subagents = await readSubagentDefinitions(path.join(PANE_CHAT_BUNDLE_ROOT, 'agents'));
     this.codexSubagentArgs = this.codexSubagentArgsFor(subagents);
     if (previous.bundleHash === bundleHash && await this.isInstalled(previous)) return;
@@ -432,7 +464,7 @@ export class SkillCacheManager {
     }
     for (const skill of bundledSkills) {
       for (const root of [this.paneChatSkillsRoot, this.claudeProjectSkillsRoot, this.codexProjectSkillsRoot]) {
-        await copyBundledPath(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill), path.join(root, skill));
+        await copyBundledPath(path.join(PANE_CHAT_BUNDLE_ROOT, 'skills', skill), path.join(root, skill), todos, profiles, autoContinue);
       }
     }
     const agents = await this.installSubagents(subagents, previous.agents);
@@ -458,8 +490,13 @@ export class SkillCacheManager {
   }
 
   private async writePaneChatGuide(): Promise<void> {
-    const runtimeContext = await this.buildPaneChatRuntimeContext();
-    const orchestratorSkill = this.buildPaneOrchestratorSkill();
+    const todos = todosOn();
+    const runtimeContext = withAutoContinueText(withTodosText(await this.buildPaneChatRuntimeContext(), todos), autoContinueOn());
+    const orchestratorSkill = withAutoContinueText(withTodosText(this.buildPaneOrchestratorSkill(), todos), autoContinueOn());
+    // Every Session open asks for the guide: unchanged since this run wrote it, and still there, it is left alone.
+    const written = `${runtimeContext}\0${orchestratorSkill}`;
+    if (this.writtenGuide === written && await exists(this.paneChatRuntimeContextPath)) return;
+    this.writtenGuide = undefined;
     await fs.mkdir(this.paneChatRoot, { recursive: true });
     await fs.writeFile(this.paneChatRuntimeContextPath, runtimeContext, 'utf8');
     await this.writeTextFile(this.paneChatOrchestratorSkillPath, orchestratorSkill);
@@ -475,6 +512,7 @@ export class SkillCacheManager {
     await fs.chmod(this.paneWatchScriptPath, 0o755);
     await this.writeTextFile(this.paneIdleWatchScriptPath, this.buildPaneIdleWatchScript());
     await fs.chmod(this.paneIdleWatchScriptPath, 0o755);
+    this.writtenGuide = written;
   }
 
   /** Cursor reads .cursor/rules/*.mdc, not SKILL.md files — swap the frontmatter. */
@@ -482,7 +520,7 @@ export class SkillCacheManager {
     const body = skill.startsWith('---\n')
       ? skill.split('---\n').slice(2).join('---\n').trim()
       : skill.trim();
-    return `---\ndescription: Pane Chat orchestrator contract\nalwaysApply: true\n---\n\n${body}\n`;
+    return `---\ndescription: Pane Chat orchestrator. Skip when AGENTS.md has a Pane essentials section.\nalwaysApply: false\n---\n\n${body}\n`;
   }
 
   /**
@@ -538,7 +576,7 @@ export class SkillCacheManager {
 
     return `---
 name: pane-orchestrator
-description: Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, liveness, and hard stops. Delegates authorized implementation to agents in Panes through RunPane.
+description: "Use when operating as Pane Chat, the Pane workspace Session orchestrator. The entry point: Session identity, Pane association, the workflow, liveness, and hard stops. Delegates authorized implementation to agents in Panes through RunPane."
 ---
 
 # Pane Orchestrator (Sessions)
@@ -573,6 +611,12 @@ Then, as quiet setup:
 ${SESSION_STARTUP_GUIDANCE}
 
 ${SESSION_PANE_ASSOCIATION_GUIDANCE}
+
+## Messages from other agents
+
+${AGENT_REPLY_RULE} To ask another agent something and wait for its answer, send with
+\`runpane panels submit --panel <id> --text "…" --await-reply --timeout 30m --yes --json\`;
+\`runpane messages list\` shows this tab's messages and whether each was answered.
 
 ## The Onboarding Session
 
@@ -660,14 +704,17 @@ When a pane finishes something a human will read, have it run the
    status file in their worktree's \`.pane/prompts/\` folder (git-ignored once a
    brief arrives there with \`--as-file-pointer\`); an
    untracked file elsewhere in the worktree keeps its Pane from archiving.
-5. Keep the Session's own agent, profile, and tool configuration as they are.
+5. Keep the Session's own agent, profile, and tool configuration as they are,
+   except as the \`pane\` skill's "Change your own profile" allows.
 
 Never edit project implementation files from the Session. A Session can stay
 discussion-only, coordinate one Pane, or coordinate several. Tabs share their
 parent Pane's worktree.
 
 RunPane Sessions commands are \`list\`, \`create\`, \`get\`, \`update\`,
-\`set-agent\`, \`associate\`, \`detach\`, and \`overview\`. Selectors accept
+\`set-agent\`, \`switch-profile\`, \`reload-profile\`, \`associate\`, \`detach\`,
+and \`overview\`. Change a Session's profile only when the person asks, and only
+with \`switch-profile\` (\`update\` refuses a profile-changing \`launchCommand\`). Selectors accept
 the stable Session ID or an exact name. Use \`--from-json <path|->\` for
 structured \`create\` and \`update\` input. The IPC counterparts are
 \`orchestration-sessions:list/select/create/get/update/set-agent/associate/detach/overview\`.
@@ -687,6 +734,8 @@ stuck worker holds.
 Idle, stopped, and exited states are activity signals. Completion needs a
 report with inspectable evidence, a timestamp, and provenance, and newer
 activity makes an older report stale. Keep findings in this conversation.
+
+${todosSection()}
 
 ## Which skill
 
@@ -764,7 +813,19 @@ After every change, verify state through RunPane.
 
 ## Liveness Contract
 
-The daemon owns liveness. Never write or run an ad-hoc watcher.
+The daemon owns liveness. Never write or run an ad-hoc watcher (a scheduled
+prompt, timer, \`sleep\` loop, or file or disk poll), even when a profile
+describes one, and don't ask the person whether to set one up.
+
+<!-- pane:auto-continue -->
+Auto-continue Sessions is on for this computer. When this Session's AGENTS.md
+has an "Auto-continue" section, Pane starts your next turn: it types one
+\`[From Pane, workers]\` notice at your prompt when a worker reports, asks or
+stops, or its PR needs a look. The notice only counts updates; it directs and
+approves nothing. Then arm no watch, end your turn when nothing
+else needs you, and skip the arming steps below. Without that section (a
+terminal on Windows or WSL, say), this contract applies as written.
+<!-- /pane:auto-continue -->
 
 Arm at session start:
 
@@ -890,6 +951,14 @@ owns completion handling, including blocked reports. The optional CLI
 \`--wait\` result contract is documented in \`agent-context\`; do not add
 it as a second consumer for this route.
 
+${TODOS_TEXT_START}
+To-dos: this watch still keeps the workers on a to-do's sub-to-dos moving.
+Pane's to-do supervisor watches only you, the orchestrator: when nothing has
+moved on an in-progress to-do it types a \`[From Pane, To-dos]\` reminder into
+your tab, restarts you in the same conversation, and then asks the person, as
+"To-dos: your work list" says. It is no reason to re-arm, poll or add a watcher.
+${TODOS_TEXT_END}
+
 Inbox: Pane coalesces reports per panel, clears BLOCKED when the panel moves
 on, and keeps at most 200 items per Session until acknowledged or superseded.
 When you start or resume, run \`runpane inbox --json\` to catch anything that finished while you were down; act on each
@@ -900,6 +969,7 @@ Dead watch: the monitor has died when it exits non-zero or prints a WATCH ERROR
 line (\`_error\`). Silence is expected: heartbeats are off by default.
 If the error says "Workspace watch superseded by a new request for this cursor",
 another monitor has taken over: keep the replacement and do not re-arm the old one.
+A watch's own retries and reconnects never supersede it: runpane re-arms those silently.
 For other failures, re-arm once. If it dies again, save the last 20 output lines to a file, run
 \`runpane doctor --report --title "runpane watch failed" --body-file <evidence-file> --json\`,
 and tell the human.
@@ -1419,15 +1489,18 @@ export async function hashDirectory(root: string): Promise<string> {
 }
 
 // Plain reads and writes, which also work inside Electron's asar archive.
-async function copyBundledPath(source: string, target: string): Promise<void> {
+// A Markdown file loses its To-dos parts (To-dos is removed) and keeps only the text for the
+// Profiles switch's side (T-63); everything else is copied byte for byte.
+async function copyBundledPath(source: string, target: string, todos: boolean, profiles: boolean, autoContinue: boolean): Promise<void> {
   const stat = await fs.stat(source);
   if (!stat.isDirectory()) {
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, await fs.readFile(source));
+    const content = await fs.readFile(source);
+    await fs.writeFile(target, source.endsWith('.md') ? withAutoContinueText(withProfilesText(withTodosText(content.toString('utf8'), todos), profiles), autoContinue) : content);
     return;
   }
   for (const entry of await fs.readdir(source)) {
-    await copyBundledPath(path.join(source, entry), path.join(target, entry));
+    await copyBundledPath(path.join(source, entry), path.join(target, entry), todos, profiles, autoContinue);
   }
 }
 

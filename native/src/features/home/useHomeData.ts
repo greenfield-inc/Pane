@@ -1,12 +1,13 @@
 import { useDaemon } from '@/daemon';
 import type { AllMachinesFeed } from '@/features/allMachines/AllMachinesRows';
+import { activityNow } from '@/features/allMachines/machineSnapshotRead';
 import { useOtherMachines } from '@/features/allMachines/useOtherMachines';
 import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { useMachinePrefs } from '@/features/machines/machinePrefs';
 import { useMachines } from '@/features/machines/useMachines';
 import { useNotifyShared } from '@/features/notify/hooks';
 import { useAgentStatuses, usePendingPermissions, useProjects } from '@/features/panes/hooks';
-import { useSessions } from '@/features/sessions/hooks';
+import { useSessionActivity, useSessions } from '@/features/sessions/hooks';
 
 /**
  * The machine the phone is on, read live: its Panes, agent statuses, permission requests, Notify
@@ -20,17 +21,20 @@ export function useCurrentMachine({ name, unreachable = false, retry }: { name?:
   const permissions = usePendingPermissions();
   const notify = useNotifyShared();
   const sessions = useSessions();
+  const activity = useSessionActivity();
   const feed: AllMachinesFeed = {
     key: profile.id,
     name: name ?? profile.label,
     // Approvals still list when only the Panes read failed.
     snapshot: projects.data || permissions.data || notify.data
-      ? { projects: projects.data ?? [], statuses: statuses.data, permissions: permissions.data, notify: notify.data, sessions: sessions.data?.sessions }
+      ? { projects: projects.data ?? [], statuses: statuses.data, permissions: permissions.data, notify: notify.data, sessions: sessions.data?.sessions, activity: activityNow(activity), ...(sessions.isError && !sessions.unavailable ? { missed: ['sessions' as const] } : {}) }
       : undefined,
     offlineSince: unreachable ? projects.dataUpdatedAt : undefined,
+    // Wait for statuses too, so dots don't flip from "No agent" to their real status.
+    waiting: { lists: projects.isPending || statuses.isPending, approvals: permissions.isPending || notify.isPending, sessions: sessions.isPending },
     // Connected, but the first read failed: say why, with Try again.
     error: !unreachable && !projects.data && projects.isError ? projects.error.message : undefined,
-    retry: unreachable && retry ? retry : () => void projects.refetch(),
+    retry: unreachable && retry ? retry : () => void Promise.all([projects.refetch(), sessions.refetch(), activity.refetch()]),
   };
   return {
     profile,
@@ -40,7 +44,6 @@ export function useCurrentMachine({ name, unreachable = false, retry }: { name?:
     notify,
     sessions,
     feed,
-    // Wait for statuses too, so dots don't flip from "No agent" to their real status.
     loading: projects.isPending || statuses.isPending,
     refetch: () => Promise.all([projects.refetch(), statuses.refetch(), permissions.refetch(), notify.refetch(), sessions.refetch()]),
   };

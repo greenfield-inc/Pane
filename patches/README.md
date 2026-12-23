@@ -73,7 +73,43 @@ The patch, in both `lib/` bundles:
    bounds check, so after `clear` it returned stale rows from earlier output,
    and the search addon joined a stale soft-wrapped row onto the last line
    (find showed "0 of N" after wrapping past the last match).
-   `frontend/src/components/terminal/xtermBufferBounds.test.ts` covers it. Regenerate it the same way as the WebGL patch
-when bumping `@xterm/xterm`, after checking whether upstream fixed
-`SortedList.delete` (or `DecorationService`'s dispose path) and
-`BufferApiView.getLine` itself.
+   `frontend/src/components/terminal/xtermBufferBounds.test.ts` covers it.
+3. Describes a Ctrl, Alt or Meta shortcut by the key's US position when the
+   keyboard layout types a letter of a non-Latin script there (Russian,
+   Greek, Hebrew), in the two encoders that read the typed character. Every
+   other key is left as xterm sends it: a Latin-script letter (German ü,
+   French é, Spanish ñ, Turkish ı) and a symbol (Swedish §, French ²,
+   Spanish ¡). The test is the one Pane's own key policy uses,
+   `/^(?!\p{Script=Latin})\p{L}$/u` (`layoutKey` in
+   `shared/utils/keyboardChords.ts`). xterm's classic encoder
+   already goes by position, so Ctrl+C interrupted on a Russian layout only
+   while neither of these was on; Pane turns win32-input-mode on for every
+   Windows terminal, and agents turn the kitty protocol on.
+   - Kitty protocol (`KittyKeyboard`, new `_paneBaseKey`): without "report
+     alternate keys", Ctrl+С on the C key is sent as `CSI 99;5u`, as on a US
+     layout, instead of `CSI 1089;5u`. With it, the layout's key is kept and
+     the base-layout key the protocol defines is added: `CSI 1089::99;5u`.
+     A program that asks for alternate keys must read that third sub-field
+     to see the position; one that ignores it still sees "Ctrl plus с".
+     AltGr (Ctrl+Alt) and plain typing are left alone.
+   - win32-input-mode (`Win32InputMode._getUnicodeChar`): Ctrl with a
+     non-Latin letter sends what a US layout sends for the position: the
+     control character for a letter key (3 for the C key), the US character
+     for a punctuation key (91 for the "[" key, where Russian types the
+     letter х), instead of the typed letter's code point.
+4. Drops a mouse report whose position is not a number
+   (`MouseStateService.restrictMouseEvent`). A touch scroll that keeps
+   gliding after the finger lifts raises wheel events with no coordinates,
+   and with mouse reporting on the program received `NaN;NaNM` as typed text.
+   The glide's reports are dropped, not given a position, so a program that
+   reads the mouse stops scrolling when the finger lifts.
+
+`frontend/src/components/terminal/xtermLayoutKeys.test.ts` covers 3 and 4.
+
+When bumping `@xterm/xterm`, first check whether upstream fixed each:
+`SortedList.delete` (or `DecorationService`'s dispose path),
+`BufferApiView.getLine`, the key code in `KittyKeyboard._getKeyCode` and
+`Win32InputMode._getUnicodeChar` for a non-ASCII `ev.key`, and the position
+of the gesture events `touch.ts` makes in `_inertia`. Run the three tests
+named above against the new version unpatched; drop the edits that pass.
+Regenerate the rest the same way as the WebGL patch.

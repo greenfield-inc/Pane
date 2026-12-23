@@ -101,6 +101,16 @@ export interface MachineHealthSettings {
   /** Under memory pressure, pause Panes idle this many hours (default 2). */
   pauseIdleHours?: number;
   autoPauseUnderPressure?: boolean;
+  /**
+   * To-dos (D-408): "Hold to-do agents when this machine is busy". On unless set to false: the load
+   * gate queues to-do starts and pauses to-dos under heavy sustained load.
+   */
+  holdTodoAgents?: boolean;
+  /**
+   * Settings › Machine health › Cards and notifications. Off unless set to true; off quiets every card and
+   * notification except critical disk. Shared with the person's other computers.
+   */
+  notifications?: boolean;
 }
 
 /** The value of every machine health setting nobody has overridden. */

@@ -1,3 +1,4 @@
+import { getAppExecutablePath, getClaudeConfigDir, getCodexHomeDir } from '../utils/env';
 import { execFile } from 'child_process';
 import { constants } from 'fs';
 import fs from 'fs/promises';
@@ -14,6 +15,7 @@ import { syncPaneUserSkills, type UserSkillTarget } from './paneUserSkills';
 import { PANE_MCP_SERVER_NAME } from './paneMcpNames';
 import { isPanePluginEnabled } from './claudePanePlugin';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type JsonObject, type JsonValue } from '../../../shared/validation/boundaryDecoder';
+import { windowsCommandShell } from '../utils/windowsProgram';
 
 const execFileAsync = promisify(execFile);
 
@@ -356,10 +358,10 @@ async function buildHostTarget(host: PaneMcpHost): Promise<McpRegistrationTarget
 
   const claude = host.claudeExecutablePath || await findExecutable('claude');
   if (claude) {
-    const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+    const claudeDir = getClaudeConfigDir();
     const settingsPath = path.join(claudeDir, 'settings.json');
     target.claude = {
-      configPath: path.join(process.env.CLAUDE_CONFIG_DIR || os.homedir(), '.claude.json'),
+      configPath: path.join(process.env.CLAUDE_CONFIG_DIR?.trim() || os.homedir(), '.claude.json'),
       settingsPath,
       run: (args) => runHostCli(claude, args),
     };
@@ -367,7 +369,7 @@ async function buildHostTarget(host: PaneMcpHost): Promise<McpRegistrationTarget
     if (!await isPanePluginEnabled(settingsPath)) target.userSkills?.push({ client: 'Claude Code', skillsRoot: path.join(claudeDir, 'skills') });
     else target.retiredUserSkills = [{ client: 'Claude Code', skillsRoot: path.join(claudeDir, 'skills') }];
   }
-  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const codexHome = getCodexHomeDir();
   if (await exists(codexHome) || await findExecutable('codex')) {
     target.codex = { configPath: path.join(codexHome, 'config.toml') };
     target.userSkills?.push({ client: 'Codex', skillsRoot: path.join(codexHome, 'skills') });
@@ -446,7 +448,7 @@ async function runHostCli(executable: string, args: string[]): Promise<void> {
     // npm installs claude as a .cmd shim, which only cmd.exe can run. Arguments are paths and
     // KEY=value pairs without quotes, so wrapping each in double quotes is enough.
     const line = [executable, ...args].map((arg) => `"${arg}"`).join(' ');
-    await execFileAsync('cmd.exe', ['/d', '/s', '/c', `"${line}"`], { env, timeout: CLI_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: true });
+    await execFileAsync(windowsCommandShell(), ['/d', '/s', '/c', `"${line}"`], { env, timeout: CLI_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: true });
     return;
   }
   await execFileAsync(executable, args, { env, timeout: CLI_TIMEOUT_MS, windowsHide: true });
@@ -522,7 +524,7 @@ async function syncRegistrations(
   if (enabled) await installRunpaneCopy(path.join(paneDir, 'mcp', 'runpane'));
   const host: PaneMcpHost = {
     // An AppImage's execPath is a per-launch mount; APPIMAGE is the stable file.
-    executable: process.env.APPIMAGE || process.execPath,
+    executable: getAppExecutablePath(),
     scriptPath,
     paneDir,
     toolsets: options.config.agentContext?.mcpToolsets,

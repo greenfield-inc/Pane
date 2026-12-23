@@ -1,3 +1,4 @@
+import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import React, { useCallback, memo, useState, useRef, useEffect, useMemo } from 'react';
 import { Plus, X, Terminal, PanelRight, FolderTree, TerminalSquare, Play, Globe, Pencil, Sprout, Boxes } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -26,18 +27,8 @@ import { focusChatSoon } from '../../services/regionFocus';
 import { SwitchToChatPaletteEntry } from './SwitchToChat';
 import { CustomCommandForm } from './CustomCommandForm';
 import { AgentFarmProfileDialog } from '../chatTab/AgentFarmProfileDialog';
-import { LaunchProfileDialog } from '../profiles/LaunchProfileDialog';
-import type { LibraryProfile } from '../../../../shared/types/profiles';
 import type { WorktreeFileSyncEntry } from '../../../../shared/types/worktreeFileSync';
-
-const ADD_TOOL_MENU_WIDTH = 280;
-const ADD_TOOL_MENU_VIEWPORT_MARGIN = 8;
-const MAX_CUSTOM_COMMAND_LABEL_LENGTH = 18;
-
-function truncateCustomCommandLabel(label: string): string {
-  if (label.length <= MAX_CUSTOM_COMMAND_LABEL_LENGTH) return label;
-  return `${label.slice(0, MAX_CUSTOM_COMMAND_LABEL_LENGTH - 3)}...`;
-}
+import { ADD_TOOL_MENU_VIEWPORT_MARGIN, placeAddToolMenu, truncateCustomCommandLabel } from './addToolMenuLayout';
 
 // Build prompt for setting up intelligent dev command — adapts based on Worktree File Sync config
 function buildSetupRunScriptPrompt(fileSyncEntries?: WorktreeFileSyncEntry[]): string {
@@ -45,7 +36,7 @@ function buildSetupRunScriptPrompt(fileSyncEntries?: WorktreeFileSyncEntry[]): s
   const envEnabled = fileSyncEntries?.some(e => e.path.startsWith('.env') && e.enabled) ?? true;
 
   const depsStep = nodeModulesEnabled
-    ? '3. Dependencies are pre-installed by Pane (node_modules is copied and install runs automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
+    ? '3. Dependencies are pre-installed by Pane (it runs the install automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
     : '3. Auto-detects if deps need installing (package.json mtime > node_modules mtime)';
 
   const envNote = envEnabled
@@ -114,8 +105,8 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   const [showDropdown, setShowDropdown] = useState(false);
   // Read the catalog again each time the menu opens, so an agent installed meanwhile is offered.
   useEffect(() => { if (showDropdown && chatTabs) void refreshChatAgents(window.electronAPI.chatTab); }, [showDropdown, chatTabs]);
+  const readOnly = useReadOnlyHost();
   const [profileDialogOpen, setProfileDialogOpen] = useState(false);
-  const [launchingProfile, setLaunchingProfile] = useState<LibraryProfile | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const addToolButtonRef = useRef<HTMLButtonElement>(null);
   const dropdownMenuRef = useRef<HTMLDivElement>(null);
@@ -186,24 +177,19 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     const updatePosition = () => {
       if (!dropdownRef.current) return;
       const rect = externalAnchorRef.current ?? dropdownRef.current.getBoundingClientRect();
-      const width = Math.min(
-        ADD_TOOL_MENU_WIDTH,
-        window.innerWidth - (ADD_TOOL_MENU_VIEWPORT_MARGIN * 2),
-      );
-      const left = Math.max(
-        ADD_TOOL_MENU_VIEWPORT_MARGIN,
-        Math.min(
-          rect.left,
-          window.innerWidth - width - ADD_TOOL_MENU_VIEWPORT_MARGIN,
-        ),
-      );
+      const { left, minWidth, maxWidth } = placeAddToolMenu({
+        anchorLeft: rect.left,
+        viewportWidth: window.innerWidth,
+        menuWidth: dropdownMenuRef.current?.getBoundingClientRect().width ?? 0,
+      });
       setDropdownStyle({
         position: 'fixed',
         top: rect.bottom + 4,
         left,
         zIndex: 10000,
-        width,
-        maxWidth: `calc(100vw - ${ADD_TOOL_MENU_VIEWPORT_MARGIN * 2}px)`,
+        // The menu is as wide as its widest row (w-max) within these bounds.
+        minWidth,
+        maxWidth,
         maxHeight: Math.max(0, window.innerHeight - rect.bottom - 4 - ADD_TOOL_MENU_VIEWPORT_MARGIN),
         overflowY: 'auto',
         // Pinned under the button's left edge, so that corner is where the menu
@@ -215,9 +201,14 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     updatePosition();
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
+    // The menu's width follows its rows (the custom command form, a renamed
+    // command), so it is placed again whenever that width changes.
+    const resizeObserver = new ResizeObserver(updatePosition);
+    if (dropdownMenuRef.current) resizeObserver.observe(dropdownMenuRef.current);
     return () => {
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
+      resizeObserver.disconnect();
     };
   }, [showDropdown]);
 
@@ -267,6 +258,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   useEffect(() => {
     const handleOpenRequest = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
+      if (isReadOnlyHost()) return;
       externalAnchorRef.current = event.detail?.rect ?? null;
       setShowDropdown(true);
     };
@@ -430,8 +422,8 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
 
   const rightActions = (
         <div className="flex items-center gap-1 flex-shrink-0 ml-auto">
-          {activePanel && <SwitchToChatPaletteEntry key={`switch-${activePanel.id}`} panel={activePanel} view="pane" />}
-          {activePanel && <PromoteChatButton key={activePanel.id} panel={activePanel} paneName={session?.name} />}
+          {!readOnly && activePanel && <SwitchToChatPaletteEntry key={`switch-${activePanel.id}`} panel={activePanel} view="pane" />}
+          {!readOnly && activePanel && <PromoteChatButton key={activePanel.id} panel={activePanel} paneName={session?.name} />}
           {/* Run Dev Server button */}
           {session && (
             <Tooltip content={
@@ -450,7 +442,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               <button
                 type="button"
                 aria-label={resolvedRunScript ? `Run ${resolvedRunScript.command}` : 'Set up run script'}
-                className="inline-flex items-center justify-center h-[var(--panel-tab-height)] px-2.5 rounded text-text-tertiary hover:text-status-success hover:bg-surface-hover transition-colors flex-shrink-0"
+                className="needs-full-access inline-flex items-center justify-center h-[var(--panel-tab-height)] px-2.5 rounded text-text-tertiary hover:text-status-success hover:bg-surface-hover transition-colors flex-shrink-0"
                 onClick={handleRunDevServer}
               >
                 <Play aria-hidden="true" className="w-4 h-4" />
@@ -566,7 +558,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               ref={addToolButtonRef}
               type="button"
               className={cn(
-                "inline-flex items-center justify-center h-7 w-7 ml-0.5 text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle",
+                "needs-full-access inline-flex items-center justify-center h-7 w-7 ml-0.5 text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle",
                 tabsInGroups && "hidden",
               )}
               onClick={() => setShowDropdown(!showDropdown)}
@@ -592,7 +584,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               return (el: HTMLButtonElement | null) => { dropdownItemsRef.current[index] = el; };
             };
             const menuItemClass = "flex items-center gap-2 w-full h-7 px-2.5 rounded text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary focus:bg-bg-hover focus:text-text-primary focus:outline-none text-left";
-            const separator = <hr className="my-1 border-t border-border-primary" />;
+            const separator = <hr className="pane-glass-divider my-1 border-t border-border-primary" />;
             const otherPanelTypes = availablePanelTypes.filter(t => t !== 'terminal' && t !== 'chat' && t !== 'explorer' && t !== 'browser');
             const groupLabel = (label: string) => (
               <div role="presentation" className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-text-muted">{label}</div>
@@ -602,7 +594,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
             return createPortal(
             <div
               ref={dropdownMenuRef}
-              className="min-w-[228px] p-1 bg-surface-primary border border-border-primary rounded-lg shadow-dropdown z-50"
+              className="pane-glass w-max p-1 z-50"
               style={dropdownStyle}
               role="menu"
               onKeyDown={handleDropdownKeyDown}
@@ -673,19 +665,6 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                     </button>
                   ))}
                 </>
-              )}
-              {/* Profiles run in terminal tabs, so "Profile…" is there with chat tabs off too. */}
-              {!chatTabs && session && (
-                <button
-                  type="button"
-                  ref={itemRef()}
-                  role="menuitem"
-                  className={menuItemClass}
-                  onClick={() => { setShowDropdown(false); setProfileDialogOpen(true); }}
-                >
-                  <Sprout className="w-3.5 h-3.5 flex-shrink-0" />
-                  <span className="truncate">Profile…</span>
-                </button>
               )}
               {/* Terminal - plain terminal */}
               {availablePanelTypes.includes('terminal') && (
@@ -894,12 +873,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
       <AgentFarmProfileDialog
         onClose={() => setProfileDialogOpen(false)}
         onCreate={async launch => { await window.electronAPI.chatTab.create({ sessionId: session.id, launch }); }}
-        onLaunchProfile={profile => { setProfileDialogOpen(false); setLaunchingProfile(profile); }}
-        byName={chatTabs}
       />
-    )}
-    {launchingProfile && session && (
-      <LaunchProfileDialog profile={launchingProfile} defaults={{ repoId: session.projectId }} onClose={() => setLaunchingProfile(null)} onLaunched={() => setLaunchingProfile(null)} />
     )}
 
     </>

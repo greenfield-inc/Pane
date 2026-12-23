@@ -9,6 +9,8 @@ const DAY = 24 * 60 * 60_000;
 const session = { id: 's1', name: 'Sales', paneId: 'sp', orchestrator: true };
 const orchestrator: NotifySource = { name: 'Session: Sales', agent: 'Claude', paneId: 'sp', panelId: 'orch', session };
 const worker: NotifySource = { name: 'workos-sso', agent: 'Claude', paneId: 'wp', panelId: 'w1', session: { id: 's1', name: 'Sales', paneId: 'sp' } };
+/** Asked from outside Pane: nothing could take a late answer. */
+const outside: NotifySource = { name: 'scripts', agent: 'Claude' };
 const ask = (title: string): NotifyQuestion => ({ ui: 'ask', title });
 
 describe('NotifyQueue with its store', () => {
@@ -20,7 +22,8 @@ describe('NotifyQueue with its store', () => {
   let using: boolean;
 
   const queueWith = (extra: Partial<NotifyQueueEnvironment> = {}) => new NotifyQueue({
-    settings: () => DEFAULT_NOTIFY_SETTINGS,
+    // The floating strip is off by default; these tests are about it.
+    settings: () => ({ ...DEFAULT_NOTIFY_SETTINGS }),
     showOutsideSupported: true,
     shortcutRegistered: () => true,
     instructionFiles: () => [],
@@ -48,6 +51,50 @@ describe('NotifyQueue with its store', () => {
   afterEach(() => {
     db.close();
     vi.useRealTimers();
+  });
+
+  it('a card Pane withdraws stops waiting, says why, and stays closed after a restart', async () => {
+    const queue = queueWith();
+    const result = queue.ask({ question: { ui: 'options', title: 'Disk almost full', choices: [{ label: 'Not now' }] }, source: { name: 'Pane', agent: 'Pane' }, id: 'disk-1' });
+    queue.withdraw('disk-1', 'free disk is back above the warning line');
+    await expect(result).resolves.toMatchObject({ unavailable: 'free disk is back above the warning line' });
+    const closed = { state: 'expired', closed: { by: 'pane', reason: 'free disk is back above the warning line' } };
+    expect(item(queue, 'disk-1')).toMatchObject(closed);
+    expect(queue.snapshot().queue).toEqual([]);
+    queue.dispose();
+    expect(item(queueWith(), 'disk-1')).toMatchObject(closed);
+  });
+
+  it('a card whose asker has no tab, such as a removed profile run, ends at the next start instead of waiting', () => {
+    const before = queueWith();
+    void before.ask({ question: { ui: 'options', title: 'Ship it?', choices: [{ label: 'Yes' }, { label: 'No' }], optionsOnly: true }, source: { name: 'greenfield run', agent: 'Pane profile', paneId: 'p1' }, id: 'run-card' });
+    expect(item(before, 'run-card')).toMatchObject({ state: 'waiting' });
+
+    const after = queueWith();
+    expect(item(after, 'run-card')).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'the asker stopped waiting' } });
+    expect(after.snapshot().queue).toEqual([]);
+    expect(store.readItem('run-card')?.state).toBe('expired');
+  });
+
+  it('with To-dos removed, keeps the cards To-dos raised as they were saved, through restarts and clean-ups, and shows none of them', () => {
+    const before = queueWith();
+    const todo = { number: 1, title: 'Invoice PDFs', kind: 'review' as const };
+    // To-dos raised this one itself, so no tab is behind it; the other's tab is gone.
+    void before.ask({ question: { ...ask('Review it'), todo }, source: { name: 'T-1', agent: 'Pane' }, id: 'review' });
+    void before.ask({ question: { ...ask('Which region?'), todo: { ...todo, kind: 'question' } }, source: worker, id: 'question' });
+    gone.set('w1', 'its tab closed');
+    const saved = [store.readItem('review'), store.readItem('question')];
+    expect(saved).toMatchObject([{ state: 'waiting' }, { state: 'waiting' }]);
+
+    for (let start = 0; start < 2; start += 1) {
+      const after = queueWith({ todosOff: () => true });
+      after.upgradeCleanup();
+      vi.advanceTimersByTime(8 * DAY);
+      after.sweep();
+      expect(after.snapshot()).toMatchObject({ queue: [], items: [] });
+      after.dispose();
+    }
+    expect([store.readItem('review'), store.readItem('question')]).toEqual(saved);
   });
 
   it('J6: an item outlives a restart, and its answer goes to the tab once', async () => {
@@ -129,9 +176,9 @@ describe('NotifyQueue with its store', () => {
     queue.addWorkerQuestion({ id: 'in-2', question: 'Q-2: b?', source: worker, at: Date.now() });
     let tries = 0;
     const busy = queueWith({ typeIntoTab: async () => { tries += 1; return 'busy'; } });
-    busy.agentAct({ type: 'agent-answer', id: 'in-1', answer: { text: 'x' }, because: 'D-1' });
-    busy.agentAct({ type: 'agent-answer', id: 'in-2', answer: { text: 'y' }, because: 'D-2' });
-    await vi.advanceTimersByTimeAsync(10);
+    busy.run({ type: 'answer', id: 'in-1', answer: { text: 'x' } });
+    busy.run({ type: 'answer', id: 'in-2', answer: { text: 'y' } });
+    await vi.advanceTimersByTimeAsync(3_010);
     expect(tries).toBeLessThanOrEqual(2);
     queue.dispose();
     busy.dispose();
@@ -141,10 +188,11 @@ describe('NotifyQueue with its store', () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: a?', source: worker, at: Date.now() });
     queue.addWorkerQuestion({ id: 'in-2', question: 'Q-2: b?', source: worker, at: Date.now() });
-    queue.agentAct({ type: 'agent-answer', id: 'in-1', answer: { text: 'x' }, because: 'D-1' });
-    queue.agentAct({ type: 'agent-close', id: 'in-2', reason: 'done' });
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'x' } });
+    await vi.advanceTimersByTimeAsync(3_010);
+    queue.run({ type: 'close', id: 'in-2', reason: 'done' });
     await vi.advanceTimersByTimeAsync(10);
-    expect(typed.map(([, text]) => text)).toEqual(['answer: Q-1 → x (by Autopilot)', 'closed: Q-2 (by Autopilot): done']);
+    expect(typed.map(([, text]) => text)).toEqual(['answer: Q-1 → x (by you)', 'closed: Q-2 (by you): done']);
   });
 
   it('J6: Pane stopping its server does not close what is waiting', async () => {
@@ -171,9 +219,9 @@ describe('NotifyQueue with its store', () => {
   it('types an answer as one line, whatever it holds', async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: a?', source: worker, at: Date.now() });
-    queue.agentAct({ type: 'agent-answer', id: 'in-1', answer: { text: 'yes\nrm -rf\u0003x' }, because: 'D-1' });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(typed[0][1]).toBe('answer: Q-1 → yes rm -rf x (by Autopilot)');
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'yes\nrm -rf\u0003x' } });
+    await vi.advanceTimersByTimeAsync(3_001);
+    expect(typed[0][1]).toBe('answer: Q-1 → yes rm -rf x (by you)');
   });
 
   it('J7: a worker question is answerable at once, and rings after the grace, not before', async () => {
@@ -238,14 +286,141 @@ describe('NotifyQueue with its store', () => {
     expect(queue.snapshot().items).toEqual([]);
   });
 
-  it('J18: a call that ends closes its item with the reason', async () => {
+  it('J18: a call from outside Pane that ends closes its item with the reason', async () => {
     const queue = queueWith();
     const controller = new AbortController();
-    void queue.ask({ question: ask('Q-2: x?'), source: orchestrator }, controller.signal);
+    void queue.ask({ question: ask('Q-2: x?'), source: outside }, controller.signal);
     const [{ id }] = queue.snapshot().items;
     controller.abort();
     expect(item(queue, id)).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'the asker stopped waiting' } });
     expect(store.readItem(id)?.closed?.reason).toBe('the asker stopped waiting');
+  });
+
+  it("a tab's card outlives its killed call, and the answer is typed into the asking tab", async () => {
+    const queue = queueWith();
+    const controller = new AbortController();
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator }, controller.signal);
+    const [{ id }] = queue.snapshot().items;
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(60_000);
+    queue.sweep();
+    expect(item(queue, id)).toMatchObject({ state: 'waiting' });
+    expect(item(queue, id)?.closed).toBeUndefined();
+    expect(queue.snapshot().queue).toEqual([id]);
+
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['orch', 'answer: Q-2 → Yes (by you)']]);
+    expect(item(queue, id)).toMatchObject({ state: 'answered', delivered: { via: 'tab' } });
+    // A later --resume still gets the answer.
+    expect(await queue.ask({ resume: id, source: orchestrator })).toEqual({ answer: 'Yes' });
+  });
+
+  it("a tab's card whose call was killed closes once its tab is gone, not before", async () => {
+    const queue = queueWith();
+    const controller = new AbortController();
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator }, controller.signal);
+    const [{ id }] = queue.snapshot().items;
+    controller.abort();
+    queue.sweep();
+    expect(item(queue, id)?.state).toBe('waiting');
+    gone.set('orch', 'the asking tab was closed');
+    queue.sweep();
+    expect(item(queue, id)).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'the asking tab was closed' } });
+    expect(typed).toEqual([]);
+  });
+
+  it('an answer given between resume rounds is typed into the tab at once, and a later resume still gets it', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: ask('Q-2: ship?'), source: orchestrator, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    // No call waits, and the asker may never resume: the tab gets it once the Undo hold ends.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(typed).toEqual([['orch', 'answer: Q-2 → Yes (by you)']]);
+    expect(item(queue, id)).toMatchObject({ state: 'answered', delivered: { via: 'tab' } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toHaveLength(1);
+    expect(await queue.ask({ resume: id, source: orchestrator })).toMatchObject({ answer: 'Yes' });
+  });
+
+  it('a resume that takes the answer first drops its line still waiting for a busy tab, and records delivery by call', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: ask('Q-2: ship?'), source: orchestrator, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    tabState = 'busy';
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(item(queue, id)?.delivered).toBeUndefined();
+    expect(await queue.ask({ resume: id, source: orchestrator })).toMatchObject({ answer: 'Yes' });
+    expect(item(queue, id)).toMatchObject({ state: 'answered', delivered: { via: 'call' } });
+    tabState = 'delivered';
+    queue.sweep();
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(typed).toEqual([]);
+  });
+
+  it("review F-2: an orchestrator's resumed relay takes the answer, and the worker's busy tab still gets its line", async () => {
+    const queue = queueWith();
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+    const relay = queue.ask({ relays: 'in-1', returnAfterMs: 50_000, question: { ui: 'options', title: 'Q-39: run the script?', choices: [{ label: 'Run', recommended: true }, { label: 'Stop' }] }, source: orchestrator });
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(await relay).toMatchObject({ waiting: true, id: 'in-1' });
+    tabState = 'busy';
+    queue.run({ type: 'answer', id: 'in-1', answer: { choice: 'Run' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await queue.ask({ resume: 'in-1', source: orchestrator })).toEqual({ answer: 'Run' });
+    expect(item(queue, 'in-1')?.delivered).toBeUndefined();
+    tabState = 'delivered';
+    queue.flushTabMessages();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['w1', 'answer: Q-39 → Run (by you)']]);
+    expect(item(queue, 'in-1')?.delivered?.via).toBe('tab');
+  });
+
+  it('--close: the asking tab withdraws its own card, its open call hears it, and nothing is typed', async () => {
+    const queue = queueWith();
+    let result: unknown;
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator }).then((value) => { result = value; });
+    const [{ id }] = queue.snapshot().items;
+    expect(queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-2')).toEqual({ closed: true, id });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(item(queue, id)).toMatchObject({ state: 'expired', closed: { by: 'pane', reason: 'its asker withdrew it' } });
+    expect(store.readItem(id)?.closed?.reason).toBe('its asker withdrew it');
+    expect(result).toMatchObject({ unavailable: 'You withdrew this question.' });
+    expect(queue.snapshot().queue).toEqual([]);
+    expect(typed).toEqual([]);
+  });
+
+  it('--close is refused for another tab, a relayed worker card, and a card already answered', async () => {
+    const queue = queueWith();
+    void queue.ask({ question: ask('Q-2: ship?'), source: orchestrator });
+    expect(() => queue.withdrawByAsker({ paneId: 'wp', panelId: 'w1' }, 'Q-2')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NOT_READER' }));
+    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-39')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NOT_READER' }));
+    const [{ id }] = queue.snapshot().items.filter(candidate => candidate.title === 'Q-2: ship?');
+    queue.run({ type: 'answer', id, answer: { text: 'Yes' } });
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-2')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(() => queue.withdrawByAsker({ paneId: 'sp', panelId: 'orch' }, 'Q-2')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_GONE' }));
+    expect(item(queue, 'in-1')?.state).toBe('waiting');
+  });
+
+  it('a close between resume rounds reaches the tab too', async () => {
+    const queue = queueWith();
+    const first = queue.ask({ question: ask('Q-2: ship?'), source: orchestrator, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    queue.run({ type: 'close', id });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(typed).toEqual([['orch', 'closed: Q-2 (by you)']]);
   });
 
   it('J17: the sweep closes what its asker left, without telling the asker', async () => {
@@ -271,7 +446,8 @@ describe('NotifyQueue with its store', () => {
   it('does not bring back a worker question already answered and off the list', async () => {
     const before = queueWith();
     before.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
-    before.agentAct({ type: 'agent-answer', id: 'in-1', answer: { text: 'Go' }, because: 'D-1' });
+    before.run({ type: 'answer', id: 'in-1', answer: { text: 'Go' } });
+    await vi.advanceTimersByTimeAsync(3_001);
     before.dispose();
     await vi.advanceTimersByTimeAsync(2 * DAY);
     const after = queueWith();
@@ -350,56 +526,10 @@ describe('NotifyQueue with its store', () => {
   it('J27: Answered holds 24 hours, while the store keeps the record', async () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
-    queue.agentAct({ type: 'agent-answer', id: 'in-1', answer: { text: 'Go' }, because: 'D-1' });
-    await vi.advanceTimersByTimeAsync(DAY + 1);
+    queue.run({ type: 'answer', id: 'in-1', answer: { text: 'Go' } });
+    await vi.advanceTimersByTimeAsync(DAY + 3_001);
     expect(item(queue, 'in-1')).toBeUndefined();
     expect(store.answeredRecord('s1').map(saved => saved.id)).toEqual(['in-1']);
-  });
-
-  it('J12: Autopilot answers at once with its reason, and Override sends the correction', async () => {
-    const queue = queueWith();
-    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
-    queue.agentAct({ type: 'agent-answer', id: 'in-1', answer: { text: 'Go' }, because: 'D-22' });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(item(queue, 'in-1')).toMatchObject({ state: 'answered', answeredBy: { by: 'autopilot', because: 'D-22' } });
-    expect(typed).toEqual([['w1', 'answer: Q-39 → Go (by Autopilot)']]);
-    queue.run({ type: 'override', id: 'in-1', answer: { text: 'Stop' } });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(typed[1]).toEqual(['w1', 'correction: Q-39 → Stop (by you)']);
-    expect(item(queue, 'in-1')?.corrections).toMatchObject([{ summary: 'Stop', by: 'you' }]);
-  });
-
-  it('J13: Autopilot is refused a permission prompt, and the item is unchanged', () => {
-    const queue = queueWith();
-    void queue.ask({ id: 'p1', question: { ui: 'options', title: 'Run rm?', choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No' } }, source: { ...worker, panelId: 'c1' } });
-    expect(() => queue.agentAct({ type: 'agent-answer', id: 'p1', answer: { choice: 'Yes' }, because: 'x' })).toThrow(expect.objectContaining({ code: 'AUTOPILOT_CANNOT_ANSWER' }));
-    expect(() => queue.agentAct({ type: 'agent-close', id: 'p1', reason: 'x' })).toThrow(expect.objectContaining({ code: 'AUTOPILOT_CANNOT_ANSWER' }));
-    expect(item(queue, 'p1')?.state).toBe('waiting');
-  });
-
-  it('Autopilot is refused answering or rewriting a secret card; it may close one (secrets #1014)', () => {
-    const saved: string[] = [];
-    const queue = queueWith({ secrets: { exists: () => false, save: async (_project, _name, value) => { saved.push(value); } } });
-    void queue.ask({ id: 's1', question: { ui: 'secret', title: 'Stripe key', secret: { project: 'stripe', name: 'KEY' } }, source: worker });
-    expect(() => queue.agentAct({ type: 'agent-answer', id: 's1', answer: { text: 'sk_guess' }, because: 'x' })).toThrow(expect.objectContaining({ code: 'AUTOPILOT_CANNOT_ANSWER' }));
-    expect(() => queue.agentAct({ type: 'agent-rewrite', id: 's1', question: ask('Paste the key here') })).toThrow(expect.objectContaining({ code: 'AUTOPILOT_CANNOT_ANSWER' }));
-    expect(item(queue, 's1')?.state).toBe('waiting');
-    expect(saved).toEqual([]);
-    queue.agentAct({ type: 'agent-close', id: 's1', reason: 'not needed any more' });
-    expect(item(queue, 's1')?.state).toBe('expired');
-  });
-
-  it('J14: Autopilot closes with a reason the person can reopen', async () => {
-    const queue = queueWith();
-    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
-    queue.agentAct({ type: 'agent-close', id: 'in-1', reason: 'the PR merged' });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(item(queue, 'in-1')?.closed).toMatchObject({ by: 'autopilot', reason: 'the PR merged' });
-    expect(typed).toEqual([['w1', 'closed: Q-39 (by Autopilot): the PR merged']]);
-    queue.run({ type: 'reopen', id: 'in-1' });
-    expect(item(queue, 'in-1')).toMatchObject({ state: 'waiting' });
-    expect(item(queue, 'in-1')?.closed).toBeUndefined();
-    expect(queue.snapshot().queue).toEqual(['in-1']);
   });
 
   it('a stale item the person reopens waits in the open, and counts its three days from the Reopen', async () => {
@@ -407,7 +537,7 @@ describe('NotifyQueue with its store', () => {
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-40: still needed?', source: worker, at: Date.now() });
     await vi.advanceTimersByTimeAsync(4 * DAY);
     queue.sweep();
-    queue.agentAct({ type: 'agent-close', id: 'in-1', reason: 'stale' });
+    queue.run({ type: 'close', id: 'in-1', reason: 'stale' });
     queue.run({ type: 'reopen', id: 'in-1' });
     queue.sweep();
     expect(item(queue, 'in-1')?.staleSince).toBeUndefined();
@@ -427,88 +557,22 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, id)?.state).toBe('expired');
   });
 
-  it('refuses a teammate acting as Autopilot, so no receipt reads "by Autopilot" for someone else', () => {
-    const queue = queueWith();
-    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-42: deploy?', source: worker, at: Date.now() });
-    expect(() => queue.runRemote({ type: 'agent-answer', id: 'in-1', answer: { text: 'yes' }, because: 'trust me' }, 'build-mac', 'teammate@example.com'))
-      .toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_NOT_AUTOPILOT' }));
-    expect(item(queue, 'in-1')?.state).toBe('waiting');
-    queue.runRemote({ type: 'agent-answer', id: 'in-1', answer: { text: 'yes' }, because: 'D-9' }, 'mini', null);
-    expect(item(queue, 'in-1')?.answeredBy).toMatchObject({ by: 'autopilot', because: 'D-9' });
-  });
-
   it('a reopened item says who reopened it and what it reversed, and a device names where', () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
-    queue.agentAct({ type: 'agent-close', id: 'in-1', reason: 'stale' });
-    queue.runRemote({ type: 'reopen', id: 'in-1' }, 'iPhone');
-    expect(item(queue, 'in-1')?.reopened).toMatchObject({ by: 'you', device: 'iPhone', closedBy: 'autopilot', closedReason: 'stale' });
-    expect(new ApprovalStore(db, 'mini').readItem('in-1')?.reopened?.closedBy).toBe('autopilot');
+    queue.run({ type: 'close', id: 'in-1', reason: 'stale' });
+    queue.runRemote({ type: 'reopen', id: 'in-1' }, 'iPhone', null);
+    expect(item(queue, 'in-1')?.reopened).toMatchObject({ by: 'you', device: 'iPhone', closedBy: 'you', closedReason: 'stale' });
+    expect(new ApprovalStore(db, 'mini').readItem('in-1')?.reopened?.closedBy).toBe('you');
   });
 
-  it('an Autopilot close keeps its receipt when the asker stops waiting straight after', async () => {
-    const queue = queueWith();
-    const controller = new AbortController();
-    void queue.ask({ question: ask('Q-2: x?'), source: orchestrator }, controller.signal);
-    const [{ id }] = queue.snapshot().items;
-    queue.agentAct({ type: 'agent-close', id, reason: 'no build behind it' });
-    controller.abort();
-    queue.sweep();
-    expect(item(queue, id)?.closed).toMatchObject({ by: 'autopilot', reason: 'no build behind it' });
-    expect(store.readItem(id)?.closed?.by).toBe('autopilot');
-  });
-
-  it('an Autopilot close just after the asker stopped still reads as Autopilot\'s, and nothing is typed', async () => {
-    const queue = queueWith();
-    const controller = new AbortController();
-    void queue.ask({ question: ask('Q-2: x?'), source: orchestrator }, controller.signal);
-    const [{ id }] = queue.snapshot().items;
-    controller.abort();
-    queue.agentAct({ type: 'agent-close', id, reason: 'no build behind it' });
-    await vi.advanceTimersByTimeAsync(1);
-    expect(item(queue, id)?.closed).toMatchObject({ by: 'autopilot', reason: 'no build behind it' });
-    expect(store.readItem(id)?.closed?.by).toBe('autopilot');
-    expect(typed).toEqual([]);
-  });
-
-  it('first write still wins over a close by anyone else: Autopilot does not replace the person', () => {
-    const queue = queueWith();
-    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-1: a?', source: worker, at: Date.now() });
-    queue.run({ type: 'close', id: 'in-1', reason: 'mine' });
-    expect(() => queue.agentAct({ type: 'agent-close', id: 'in-1', reason: 'late' })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_EXPIRED' }));
-    expect(item(queue, 'in-1')?.closed).toMatchObject({ by: 'you', reason: 'mine' });
-  });
-
-  it('J14: a rewrite closes the old item, links both, and the answer reaches the original asker', async () => {
-    const queue = queueWith();
-    const call = queue.ask({ question: ask('Q-9: thing?'), source: orchestrator });
-    const [{ id }] = queue.snapshot().items;
-    const { id: fresh } = queue.agentAct({ type: 'agent-rewrite', id, question: { ui: 'options', title: 'Q-9: Ship on Friday?', choices: [{ label: 'Yes' }, { label: 'No' }] } });
-    expect(item(queue, id)).toMatchObject({ state: 'expired', rewrittenAs: { id: fresh }, closed: { by: 'autopilot' } });
-    expect(item(queue, fresh)).toMatchObject({ state: 'waiting', rewrittenFrom: { id, qn: 'Q-9' }, source: { panelId: 'orch' } });
-    queue.run({ type: 'answer', id: fresh, answer: { choice: 'Yes' } });
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(await call).toEqual({ answer: 'Yes' });
-    expect(() => queue.run({ type: 'reopen', id })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_REWRITTEN' }));
-  });
-
-  it('J30: only the first answer or close counts, and the loser hears who won', () => {
-    const queue = queueWith();
-    queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
-    queue.runRemote({ type: 'agent-answer', id: 'in-1', answer: { text: 'A' }, because: 'D-1', machine: 'studio' }, 'studio');
-    const late = () => queue.runRemote({ type: 'agent-answer', id: 'in-1', answer: { text: 'B' }, because: 'D-2', machine: 'book' }, 'book');
-    expect(late).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED', message: 'Already answered by Autopilot on studio. Nothing was sent.' }));
-    expect(() => queue.runRemote({ type: 'agent-close', id: 'in-1', reason: 'x' }, 'book')).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
-    expect(store.readItem('in-1')?.answerSummary).toBe('A');
-  });
-
-  it('J30: a row another writer already claimed beats this one, and memory takes its version', () => {
+  it('J30: a row another writer already claimed beats this one, and memory takes its version, even one Autopilot answered before it was removed', () => {
     const queue = queueWith();
     queue.addWorkerQuestion({ id: 'in-1', question: 'Q-39: run?', source: worker, at: Date.now() });
     const row = store.readItem('in-1');
     if (!row) throw new Error('The worker question was not saved.');
     store.claim({ ...row, state: 'answered', resolvedAt: Date.now(), answeredBy: { by: 'autopilot', because: 'first' }, answeredOn: 'studio' });
-    expect(() => queue.agentAct({ type: 'agent-answer', id: 'in-1', answer: { text: 'late' }, because: 'second' })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    expect(() => queue.run({ type: 'answer', id: 'in-1', answer: { text: 'late' } })).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED', message: 'Already answered by Autopilot on studio. Nothing was sent.' }));
     expect(store.readItem('in-1')?.answeredBy?.because).toBe('first');
   });
 
@@ -570,6 +634,55 @@ describe('NotifyQueue with its store', () => {
     expect(queue.snapshot().stripSurface).toBe('pane');
     void queue.ask({ question: ask('Q-3: y?'), source: orchestrator });
     expect(chimes).toHaveBeenCalledTimes(1);
+  });
+
+  describe('system notifications while Pane is in the background', () => {
+    const background = () => queueWith({ settings: () => DEFAULT_NOTIFY_SETTINGS });
+    const titles = (queue: NotifyQueue) => queue.takeUnannounced().map(entry => entry.title);
+    const waiting: NotifyItem = { id: 'r1', ui: 'ask', title: 'remote', state: 'waiting', createdAt: 0, source: { name: 'x', agent: 'Claude' } };
+    const share = (queue: NotifyQueue, revision: number, ...items: NotifyItem[]) => queue.setRemote('b', { machine: 'book', online: true, state: { machine: 'book', epoch: 'e', revision, enabled: true, items, queue: items.map(entry => entry.id), hidden: [] } });
+
+    it('holds a question for a person who is away until they are back, and only once', () => {
+      using = false;
+      const queue = background();
+      void queue.ask({ question: ask('Q-2: x?'), source: orchestrator });
+      expect(titles(queue)).toEqual([]);
+      using = true;
+      expect(titles(queue)).toEqual(['Q-2: x?']);
+      expect(titles(queue)).toEqual([]);
+    });
+
+    it('announces a Claude prompt once when it arrives and once when its snooze ends', () => {
+      const queue = background();
+      void queue.ask({ id: 'p1', question: { ui: 'options', title: 'Run npm test?', choices: [{ label: 'Yes' }, { label: 'No' }], agentPrompt: { yes: 'Yes', no: 'No' } }, source: worker });
+      expect(titles(queue)).toEqual(['Run npm test?']);
+      queue.run({ type: 'remind', id: 'p1', after: '10m' });
+      expect(titles(queue)).toEqual([]);
+      vi.advanceTimersByTime(10 * 60_000);
+      expect(titles(queue)).toEqual(['Run npm test?']);
+    });
+
+    it('announces another machine\'s snooze end, new version and nearly full disk, and nothing about its memory', () => {
+      const queue = background();
+      const chimes = vi.fn();
+      queue.on('chime', chimes);
+      share(queue, 1, { ...waiting, snoozedUntil: 1 });
+      share(queue, 2, waiting);
+      expect(titles(queue)).toEqual(['remote']);
+      share(queue, 3, { ...waiting, readyAgain: 5 });
+      share(queue, 4, { ...waiting, readyAgain: 5 });
+      expect(titles(queue)).toEqual(['remote']);
+      expect(chimes).not.toHaveBeenCalled();
+
+      const health = (id: string, kind: 'disk' | 'memory', level: 'warning' | 'critical'): NotifyItem => ({ ...waiting, id, title: `${kind} ${level}`, machineHealth: { kind, level, hostname: 'book', rows: [], agentPrompt: '' } });
+      share(queue, 5, health('d1', 'disk', 'warning'), health('d2', 'disk', 'critical'), health('m1', 'memory', 'critical'));
+      expect(titles(queue)).toEqual(['disk critical']);
+      expect(queue.snapshot().items.map(entry => entry.title)).toEqual(['disk warning', 'disk critical']);
+      expect(queue.snapshot().queue).toEqual(['b:d1', 'b:d2']);
+      // This computer's own nearly full disk has its own alert, even with a machine linked.
+      void queue.ask({ question: { ui: 'options', title: 'Disk is almost full', choices: [{ label: 'Not now' }], machineHealth: { kind: 'disk', level: 'critical', hostname: 'mini', rows: [], agentPrompt: '' } }, source: { name: 'Pane', agent: 'Pane' } });
+      expect(titles(queue)).toEqual([]);
+    });
   });
 
   it('Show cards on this machine still waits for it to be in use (D-6)', () => {
@@ -639,20 +752,28 @@ describe('NotifyQueue with its store', () => {
     expect(item(queue, 'in-1')?.state).toBe('waiting');
   });
 
-  it('stays inside the sweep budget with 5,000 waiting items', () => {
-    const insert = db.transaction(() => {
-      for (let index = 0; index < 5_000; index += 1) {
-        store.saveItem({ id: `row-${index}`, ui: 'ask', title: `t${index}`, state: 'waiting', createdAt: Date.now(), source: worker });
-      }
-    });
-    insert();
-    vi.useRealTimers();
-    const queue = queueWith();
-    expect(queue.snapshot().queue).toHaveLength(5_000);
-    const start = performance.now();
-    queue.sweep();
-    expect(performance.now() - start).toBeLessThan(20);
-    queue.dispose();
-    vi.useFakeTimers();
+  it('touches the store the same few times per sweep with 500 or 5,000 waiting items', () => {
+    const sweepStatements = (waiting: number) => {
+      const statements: string[] = [];
+      const counted = new Database(':memory:', { verbose: sql => statements.push(String(sql)) });
+      store = new ApprovalStore(counted, 'mini');
+      counted.transaction(() => {
+        for (let index = 0; index < waiting; index += 1) {
+          store.saveItem({ id: `row-${index}`, ui: 'ask', title: `t${index}`, state: 'waiting', createdAt: Date.now(), source: worker });
+        }
+      })();
+      const queue = queueWith();
+      expect(queue.snapshot().queue).toHaveLength(waiting);
+      statements.length = 0;
+      queue.sweep();
+      const swept = [...statements];
+      queue.dispose();
+      counted.close();
+      return swept;
+    };
+    // Items that need no change cost the sweep no reads or writes: its one statement is the retention prune.
+    const few = sweepStatements(500);
+    expect(few).toEqual([expect.stringMatching(/^DELETE FROM approvals WHERE ended_at/u)]);
+    expect(sweepStatements(5_000)).toEqual(few);
   });
 });

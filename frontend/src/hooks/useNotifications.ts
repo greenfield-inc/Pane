@@ -6,7 +6,13 @@ import { useConfigStore } from '../stores/configStore';
 import { ToolPanel } from '../../../shared/types/panels';
 import type { AgentState } from '../../../shared/types/agentStatus';
 import { isDesktopAlertHandedOff } from './desktopAlertHandoff';
+import { countsAsWaiting, useNotifyStore } from '../stores/notifyStore';
 import { openPanelOnClick } from './notificationClick';
+import { notificationIconUrl } from './notificationIcon';
+import { NotificationsByTag, panelNotificationTag } from './notificationReplacement';
+
+/** How long a blocked tab waits for its approval before notifying by itself. */
+const PROMPT_APPROVAL_WAIT_MS = 2000;
 
 // Extend window interface for webkit audio context compatibility
 declare global {
@@ -97,6 +103,9 @@ export function useNotifications() {
   // Track previous agentStatus per panelId to detect transitions.
   const prevAgentStatusRef = useRef<Record<string, AgentState>>({});
 
+  // The notification shown for each tag, so a newer one for the same tab replaces it.
+  const shownNotificationsRef = useRef(new NotificationsByTag<Notification>());
+
   // Project name cache keyed by project id, refreshed on mount and on project changes.
   const projectNamesRef = useRef<Map<number, string>>(new Map());
   useEffect(() => {
@@ -140,8 +149,10 @@ export function useNotifications() {
   useEffect(() => window.electronAPI?.notify?.onChime(playBeep), []);
 
   // Fires unconditionally; activity gating lives in the maybeNotify* callers.
-  // A notification replaces an earlier one with the same tag. A panel target
-  // makes the notification open that tab when clicked.
+  // A notification replaces an earlier one with the same tag: the tag is also
+  // passed to Chromium, and the earlier one is closed here because not every OS
+  // notification center honours it. A panel target makes the notification open
+  // that tab when clicked.
   const fireNotification = useCallback((
     title: string,
     body: string,
@@ -151,13 +162,15 @@ export function useNotifications() {
   ) => {
     requestPermission().then((hasPermission) => {
       if (hasPermission) {
+        const defaultIcon = notificationIconUrl();
         const notification = new Notification(title, {
           body,
-          icon: icon || '/favicon.ico',
-          badge: '/favicon.ico',
+          icon: icon || defaultIcon,
+          badge: defaultIcon,
           tag,
           requireInteraction: false,
         });
+        shownNotificationsRef.current.replace(tag, notification);
         const openPaneLink = window.electronAPI?.window?.openPaneLink;
         if (panelTarget && openPaneLink) openPanelOnClick(notification, panelTarget, openPaneLink);
 
@@ -223,13 +236,26 @@ export function useNotifications() {
 
     void isDesktopAlertHandedOff(window.electronAPI?.notifications?.isHandedOff).then((handedOff) => {
       if (handedOff) return;
-      fireNotification(`${context.panelName} finished`, context.body, undefined, `pane:panel:${panelId}`, context.panelTarget);
+      fireNotification(`${context.panelName} finished`, context.body, undefined, panelNotificationTag(panelId), context.panelTarget);
     });
   }
 
-  // Fires as soon as an agent flips to blocked: it is waiting on the human, so
-  // there is nothing to debounce — the sooner the user knows, the better.
+  // An approval for the same prompt sends the one notification, from main. It can arrive just after
+  // the tab reads blocked, so wait for it before deciding nobody else tells the person.
   function maybeNotifyPanelBlocked(panelId: string) {
+    window.setTimeout(() => {
+      if (usePanelStore.getState().agentStatus[panelId] === 'blocked' && !hasPromptApproval(panelId)) notifyPanelBlocked(panelId);
+    }, PROMPT_APPROVAL_WAIT_MS);
+  }
+
+  /** A waiting approval asks what this tab is blocked on: its Claude prompt, or any question of a chat tab. */
+  function hasPromptApproval(panelId: string): boolean {
+    const isChat = Object.values(usePanelStore.getState().panels).some((panels) => panels.some((panel) => panel.id === panelId && panel.type === 'chat'));
+    return useNotifyStore.getState().snapshot?.items.some((item) => countsAsWaiting(item) && item.source.panelId === panelId
+      && (isChat || item.originKind === 'claude-prompt')) ?? false;
+  }
+
+  function notifyPanelBlocked(panelId: string) {
     const currentSettings = settingsRef.current;
     if (!currentSettings.enabled) return;
     if (windowFocusedRef.current) return;
@@ -239,13 +265,13 @@ export function useNotifications() {
 
     void isDesktopAlertHandedOff(window.electronAPI?.notifications?.isHandedOff).then((handedOff) => {
       if (handedOff) return;
-      fireNotification(`${context.panelName} needs your input`, context.body, undefined, `pane:panel:${panelId}`, context.panelTarget);
+      fireNotification(`${context.panelName} needs your input`, context.body, undefined, panelNotificationTag(panelId), context.panelTarget);
     });
   }
 
   // Subscribe to panelStore.agentStatus (the unified per-panel agent state) and
-  // notify on its transitions: -> blocked fires immediately ("needs your
-  // input"); working -> idle fires after the daemon's authoritative settle.
+  // notify on its transitions: -> blocked fires ("needs your
+  // input") unless an approval announces it; working -> idle fires after the daemon's authoritative settle.
   // Uses the unary subscribe form since panelStore does
   // not use the subscribeWithSelector middleware.
   useEffect(() => {
@@ -273,7 +299,7 @@ export function useNotifications() {
       prevAgentStatusRef.current = { ...agentStatus };
     });
     return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- subscription must be created once; the notify helpers read live state via refs
+    // oxlint-disable-next-line react/exhaustive-deps -- subscription must be created once; the notify helpers read live state via refs
   }, []);
 
   useEffect(() => {

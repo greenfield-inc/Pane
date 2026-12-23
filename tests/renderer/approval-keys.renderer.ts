@@ -1,13 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
 declare global {
-  interface Window { approvalKeysTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string } }>; run: (id: string) => void; view: () => string } }
+  interface Window { approvalKeysTest: { commands: () => Array<{ type: string; id?: string; answer?: { picks?: string[]; text?: string }; version?: number }>; run: (id: string) => void; view: () => string; update: () => void } }
 }
 
 const commands = (page: Page) => page.evaluate(() => window.approvalKeysTest.commands());
 const question = (page: Page, at: number) => page.getByTestId('approval-question').nth(at);
 const option = (page: Page, at: number, label: string) => question(page, at).getByRole('radio', { name: label });
-
 test.describe('the approval column (D-381)', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/renderer-tests/approval-keys.html?surface=column');
@@ -64,7 +63,7 @@ test.describe('the approval column (D-381)', () => {
     await expect(option(page, 1, 'Yes, a small dot Recommended')).toBeFocused();
     await page.keyboard.press('Space');
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] } }]);
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] }, version: 1 }]);
   });
 
   test('⌘↩ sends once from the reply box, with the words', async ({ page }) => {
@@ -90,6 +89,60 @@ test.describe('the approval column (D-381)', () => {
     await expect(composer).toHaveValue('j k 1 r g');
     await expect(page.getByTestId('approval-pager')).toHaveText('1 of 2');
     expect(await commands(page)).toEqual([]);
+  });
+
+  test('1–9 pick in the focused question, and ⌘↩ sends (D-653)', async ({ page }) => {
+    await option(page, 0, '⌘/ everywhere Recommended').focus();
+    await page.keyboard.press('3');
+    await expect(option(page, 0, 'Both')).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('2');
+    await expect(option(page, 1, 'No marker')).toHaveAttribute('aria-checked', 'true');
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'No marker'] }, version: 1 }]);
+  });
+
+  test('J and K do nothing, ↩ or ⇧↩ on an option picks that option (never the recommended one for you), and only ⌘↩ sends (D-653)', async ({ page }) => {
+    const both = option(page, 0, 'Both');
+    await expect(page.locator('[data-highlighted]')).toHaveCount(0);
+    await expect(question(page, 0).getByTestId('approval-recommended')).toHaveText('Recommended');
+    await both.focus();
+    for (const key of ['j', 'k']) await page.keyboard.press(key);
+    await expect(both).toBeFocused();
+    await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+    // ↩ and ⇧↩ pick the focused option, as Space does: never the recommended one, never a clear, never a send.
+    await page.keyboard.press('Shift+Enter');
+    await expect(both).toHaveAttribute('aria-checked', 'true');
+    await expect(option(page, 0, '⌘/ everywhere Recommended')).toHaveAttribute('aria-checked', 'false');
+    await page.keyboard.press('Enter');
+    await expect(both).toHaveAttribute('aria-checked', 'true');
+    await page.waitForTimeout(200);
+    expect(await commands(page)).toEqual([]);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('1');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q12', answer: { picks: ['Both', 'Yes, a small dot'] }, version: 1 }]);
+  });
+
+  test('the hint is one line: 1–9 picks · ⌘↩ sends (D-653)', async ({ page }) => {
+    await expect(page.getByTestId('approval-reply-hint')).toHaveText(/^1–9 picks · (⌘↩|Ctrl\+Enter|.+) sends$/);
+    await expect(page.getByTestId('approval-reply-hint')).not.toContainText('J');
+  });
+
+  test('a new version clears the picks and keeps the words; ⌘↩ sends them on v2 (D-653)', async ({ page }) => {
+    await option(page, 0, 'Both').focus();
+    await page.keyboard.press('Space');
+    await page.getByTestId('approval-reply-box').fill('only on macOS for now');
+    await page.evaluate(() => window.approvalKeysTest.update());
+    await expect(question(page, 0)).toContainText('Which key opens the sheet, on every platform?');
+    await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+    await expect(page.getByTestId('approval-reply-box')).toHaveValue('only on macOS for now');
+    await page.getByTestId('approval-reply-box').press('ControlOrMeta+Enter');
+    await expect.poll(() => commands(page)).toHaveLength(1);
+    const [sent] = await commands(page);
+    expect(sent).toMatchObject({ type: 'answer', id: 'q12', version: 2, answer: { text: 'only on macOS for now' } });
+    expect((sent.answer?.picks ?? []).filter(Boolean)).toEqual([]);
   });
 
   test('the palette\'s Next and Previous Approval page the approval shown', async ({ page }) => {
@@ -149,9 +202,9 @@ test.describe('the Approvals screen (D-381)', () => {
     await page.keyboard.press('Enter');
     await expect(page.getByTestId('approvals-beside').getByRole('radio').first()).toBeFocused();
     await page.keyboard.press('ControlOrMeta+Alt+BracketRight');
-    await expect(page.getByRole('tab', { name: 'Summary' })).toHaveAttribute('aria-selected', 'true');
-    // Focus moves to the tab shown, out of the Summary's frame, so the next tab key still reaches Pane.
-    await expect(page.getByRole('tab', { name: 'Summary' })).toBeFocused();
+    await expect(page.getByRole('tab', { name: 'Explainer' })).toHaveAttribute('aria-selected', 'true');
+    // Focus moves to the tab shown, out of the Explainer's frame, so the next tab key still reaches Pane.
+    await expect(page.getByRole('tab', { name: 'Explainer' })).toBeFocused();
     await page.keyboard.press('ControlOrMeta+Alt+BracketLeft');
     await expect(page.getByRole('tab', { name: 'Decide' })).toHaveAttribute('aria-selected', 'true');
   });
@@ -184,5 +237,54 @@ test.describe('the Approvals screen (D-381)', () => {
     await expect(box).toHaveValue('j k 1 r g');
     await expect(box).toBeFocused();
     await expect(row(page, 0)).toHaveAttribute('aria-current', 'true');
+  });
+});
+
+test.describe('a Session chat\'s approval key (D-381)', () => {
+  /** ⌥⌘A on macOS; Ctrl+K, then Ctrl+A elsewhere (Ctrl+Alt+A is AltGr on many layouts). */
+  async function openSessionApprovalKey(page: Page) {
+    if (await page.evaluate(() => navigator.platform.toUpperCase().includes('MAC'))) {
+      await page.keyboard.press('Meta+Alt+KeyA');
+      return;
+    }
+    await page.keyboard.press('Control+KeyK');
+    await page.keyboard.press('Control+KeyA');
+  }
+
+  test('opens the Session\'s approval on its first question, and pressed again goes back to the chat with the draft kept', async ({ page }) => {
+    await page.goto('/renderer-tests/approval-keys.html?surface=session');
+    const composer = page.getByLabel('Chat composer');
+    await composer.click();
+    await page.keyboard.type('a half-written reply');
+    await expect(page.getByTestId('approval-column')).toHaveCount(0);
+
+    await openSessionApprovalKey(page);
+    const column = page.getByTestId('approval-column');
+    await expect(column).toBeVisible();
+    // The newest waiting approval opens (T-88), with focus on its first question's option.
+    await expect(page.getByTestId('approval-title')).toHaveText('Q-12: Which key opens the keyboard shortcut sheet?');
+    await expect(column.getByRole('radio').first()).toBeFocused();
+
+    await openSessionApprovalKey(page);
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue('a half-written reply');
+    // The approval stays open beside the chat; the key only moved focus.
+    await expect(column).toBeVisible();
+
+    // And once more: back into the open approval.
+    await openSessionApprovalKey(page);
+    await expect(column.getByRole('radio').first()).toBeFocused();
+  });
+
+  test('with nothing waiting in the Session, says so and leaves focus in the chat', async ({ page }) => {
+    await page.goto('/renderer-tests/approval-keys.html?surface=session&waiting=none');
+    const composer = page.getByLabel('Chat composer');
+    await composer.click();
+    await page.keyboard.type('draft');
+    await openSessionApprovalKey(page);
+    await expect(page.getByTestId('key-hint')).toHaveText('Nothing in this Session is waiting on you.');
+    await expect(page.getByTestId('approval-column')).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue('draft');
   });
 });

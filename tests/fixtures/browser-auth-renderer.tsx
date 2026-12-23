@@ -4,7 +4,7 @@ import BrowserPanel from '../../frontend/src/components/panels/browser/BrowserPa
 import { BrowserDataSetting } from '../../frontend/src/components/settings/categories/BrowserDataSetting';
 import { useConfigStore } from '../../frontend/src/stores/configStore';
 import '../../frontend/src/index.css';
-import type { AppConfig } from '../../frontend/src/types/config';
+import type { AppConfig } from '../../shared/types/config';
 import type { ToolPanel } from '../../shared/types/panels';
 
 export interface AuthTestTab { id: string; sessionId: string; label: string; url: string }

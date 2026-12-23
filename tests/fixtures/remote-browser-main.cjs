@@ -17,6 +17,9 @@ const { prepareRemoteBrowserFiles } = require(`${dist}/main/src/daemon/client/re
 const { remotePaneClientController } = require(`${dist}/main/src/daemon/client/remotePaneClient.js`);
 app.setPath('userData', path.join(process.env.PANE_DIR, 'electron'));
 
+// Never takes focus from the app the person is in.
+if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+
 app.whenReady().then(async () => {
   const root = process.env.PANE_DIR;
   const bundle = path.join(root, 'Preview bundle');

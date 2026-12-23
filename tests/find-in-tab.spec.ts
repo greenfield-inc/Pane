@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installElectronApiMock } from './electronApiMock';
+import { gotoApp, installElectronApiMock } from './electronApiMock';
 import { DEFAULT_NOTIFY_SETTINGS, type NotifyItem, type NotifySnapshot } from '../shared/types/notify';
 
 // Cmd+F (Ctrl+F off macOS) opens Pane's find bar in the focused tab: J1
@@ -41,7 +41,7 @@ const scrollback = Array.from({ length: 40 }, (_, index) => (index % 10 < 3 ? `l
 const markdown = '# Install\n\nRun the install step first.\n\n```sh\npnpm install\n```\n';
 
 async function openPane(page: Page) {
-  await page.goto('/');
+  await gotoApp(page);
   await page.getByRole('button', { name: `Expand project ${project.name}`, exact: true }).click();
   await page.getByRole('button', { name: session.name, exact: true }).click();
 }
@@ -130,7 +130,10 @@ async function openMarkdownPreview(page: Page, content: string) {
     };
     if (!wrap()) document.addEventListener('DOMContentLoaded', wrap, { once: true });
   });
-  await openPane(page);
+  // The editor tab is loaded on demand, after navigation, and asks for the file only once its code
+  // has run. Wait for the file itself, within the test's timeout, so the first assertion on the
+  // preview times its rendering alone and not the loading of the tab's code on a busy machine.
+  await Promise.all([page.waitForResponse('**/__find-preview/**'), openPane(page)]);
   return page.getByRole('tabpanel');
 }
 
@@ -181,17 +184,19 @@ test('markdown preview: matches scrolled into view by hand are highlighted', asy
   const tab = await openMarkdownPreview(page, many);
   const last = tab.getByText('Paragraph 1099 has a kiwi.');
   await expect(last).toBeAttached();
+  // The preview draws a document once: the paragraphs on screen now are still the ones on screen
+  // after the find bar has opened and searched. Redrawn paragraphs would leave the matches' ranges
+  // pointing at removed text, and made this test scroll to an element that was gone.
+  const firstDrawn = await last.elementHandle();
   await tab.getByText('Paragraph 0 has a kiwi.').click();
 
   await page.keyboard.press('ControlOrMeta+f');
   await findBar(page).getByRole('textbox', { name: 'Find' }).fill('kiwi');
   await expect(findBar(page)).toContainText('1 of 1100');
+  expect(await firstDrawn?.evaluate(node => node.isConnected)).toBe(true);
 
-  // The preview can re-render its paragraphs once more after loading; retry the scroll.
-  await expect(async () => {
-    await last.scrollIntoViewIfNeeded({ timeout: 1000 });
-    await expect(last).toBeInViewport({ timeout: 500 });
-  }).toPass();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
   await expect.poll(() => page.evaluate(() => {
     const target = Array.from(document.querySelectorAll('p')).find(p => p.textContent === 'Paragraph 1099 has a kiwi.');
     const highlight = CSS.highlights.get('pane-find-match');
@@ -201,7 +206,7 @@ test('markdown preview: matches scrolled into view by hand are highlighted', asy
   await expect(findBar(page)).toContainText('1 of 1100');
 });
 
-// ⌘F on approvals, the Approvals screen, the Summary and chats (keyboard-approvals C2, C3).
+// ⌘F on approvals, the Approvals screen, the Explainer and chats (keyboard-approvals C2, C3).
 
 const asker = { paneId: 'worker-pane', panelId: 'worker-panel', name: 'planner', agent: 'Claude', session: { id: 'plans', name: 'Pane UI/UX improvements', paneId: 'find-session' } };
 const approvals: NotifyItem[] = [
@@ -224,7 +229,7 @@ function notifySnapshot(items: NotifyItem[]): NotifySnapshot {
   };
 }
 
-const summaryHtml = '<!doctype html><html><head><title>Summary</title></head><body><h1>What is decided</h1><p>The sheet opens with one key.</p><p>The key works while typing.</p></body></html>';
+const summaryHtml = '<!doctype html><html><head><title>Explainer</title></head><body><h1>What is decided</h1><p>The sheet opens with one key.</p><p>The key works while typing.</p></body></html>';
 
 async function openApprovals(page: Page) {
   const terminal = panel('find-terminal', 'terminal', 'Terminal', 0, true, { isInitialized: true }, true);
@@ -270,6 +275,85 @@ test('Approvals screen: Cmd+F searches the list and the open approval, and follo
   await expect(page.getByTestId('approvals-queue')).toBeVisible();
 });
 
+test('Approvals screen: Cmd+F works right after opening it, with focus still on the sidebar or nowhere', async ({ page }) => {
+  await openApprovals(page);
+  // The click on Approvals left focus on its sidebar button; no Session tab is on screen.
+  await expect(page.getByTestId('approvals-nav')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeFocused();
+  await input.fill('keyboard');
+  await expect(findBar(page)).toContainText('1 of 3');
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+
+  // The window brought up from a notification: focus on nothing at all.
+  await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(input).toBeFocused();
+  await expect(findBar(page)).toContainText('1 of 3');
+});
+
+test('another computer\'s linked page: Cmd+F finds text inside it, also with focus inside it', async ({ page }) => {
+  const remote: NotifyItem = { ...approvals[0], id: 'mini:q-remote', machineId: 'mini', machine: 'Machine B', title: 'Q-13: Approve the plan draft?', links: [{ label: 'Plan draft', path: '/work/plan.html' }] };
+  const plan = { kind: 'html', path: '/work/plan.html', html: '<!doctype html><body><h1>Plan draft</h1><p>The lighthouse is red.</p><p>The other lighthouse is white.</p></body>' };
+  const terminal = panel('find-terminal', 'terminal', 'Terminal', 0, true, { isInitialized: true }, true);
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [terminal], activeProjectId: project.id,
+    notifySnapshot: notifySnapshot([remote]),
+    machineConnections: {
+      machines: [
+        { id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null },
+        { id: 'mini', label: 'Machine B', kind: 'remote', status: 'online', offlineSince: null },
+      ],
+      reads: { mini: { 'autopilot:read-doc': plan } },
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openPane(page);
+  await page.getByTestId('approvals-nav').click();
+  await page.getByTestId('approval-tab').filter({ hasText: 'Plan draft' }).click();
+  const frame = page.frameLocator('[data-testid="approvals-machine-page"]');
+  await frame.getByText('The lighthouse is red.').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeFocused();
+  await input.fill('lighthouse');
+  await expect(findBar(page)).toContainText('1 of 2');
+  await page.keyboard.press('ControlOrMeta+g');
+  await expect(findBar(page)).toContainText('2 of 2');
+  // Still no scripts in another computer's page.
+  const sandbox = await page.getByTestId('approvals-machine-page').getAttribute('sandbox');
+  expect(sandbox?.split(/\s+/)).not.toContain('allow-scripts');
+  // Esc with focus back in the page closes the bar, not Approvals.
+  await frame.getByText('The lighthouse is red.').click();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(page.getByTestId('approvals-queue')).toBeVisible();
+});
+
+test('Explainer expanded to fill the window: Cmd+F shows its bar over the page, and Esc in the page closes it', async ({ page }) => {
+  await openApprovals(page);
+  await page.getByRole('tab', { name: /Explainer/ }).click();
+  const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
+  await expect(frame.getByRole('heading', { name: 'What is decided' })).toBeVisible();
+  await page.getByTestId('expand-tab').first().click();
+  await expect(page.locator('[data-testid="expandable-region"][data-expanded="true"]')).toBeVisible();
+  await frame.getByText('The sheet opens with one key.').click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
+  await input.fill('key');
+  await expect(findBar(page)).toContainText('1 of 2');
+  if (process.env.PANE_VERIFY_DIR) await page.screenshot({ path: `${process.env.PANE_VERIFY_DIR}/find-expanded-explainer.png` });
+  // Esc in the page closes the bar first; the page stays expanded.
+  await frame.getByText('The sheet opens with one key.').click();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(page.locator('[data-testid="expandable-region"][data-expanded="true"]')).toBeVisible();
+});
+
 test('Approvals screen: Cmd+F from the reply box searches the approval and keeps the draft', async ({ page }) => {
   await openApprovals(page);
   const reply = page.getByTestId('approval-reply-box');
@@ -282,9 +366,9 @@ test('Approvals screen: Cmd+F from the reply box searches the approval and keeps
   await expect(reply).toHaveValue('a draft answer');
 });
 
-test('Summary: Cmd+F finds text inside the sandboxed page, also with focus inside it', async ({ page }) => {
+test('Explainer: Cmd+F finds text inside the sandboxed page, also with focus inside it', async ({ page }) => {
   await openApprovals(page);
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Explainer/ }).click();
   const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
   await expect(frame.getByRole('heading', { name: 'What is decided' })).toBeVisible();
   const frameMatches = () => page.locator('[data-testid="approval-summary-frame"]').evaluate((element) => {
@@ -342,4 +426,61 @@ test('chat: Cmd+F from the composer searches the whole conversation', async ({ p
   await page.keyboard.press('Escape');
   await expect(findBar(page)).toHaveCount(0);
   await expect(composer).toHaveText('draft');
+});
+
+test('chat: Cmd+F finds a message far above the turns on screen in a long chat, and shows it', async ({ page }) => {
+  const chat = panel('find-chat', 'chat', 'Claude', 0, true, { agent: 'claude', launch: { kind: 'new' }, cwd: project.path, status: 'idle' });
+  // 150 turns: only the newest render until find opens (T-87 Phase 2).
+  const messages = Array.from({ length: 150 }, (_, turn) => [
+    { id: `u${turn}`, role: 'user' as const, text: `Request ${turn}: check module ${turn % 7}.` },
+    { id: `a${turn}`, role: 'assistant' as const, text: `Reply ${turn}: the module is fine.\n\n- one\n- two\n\nShort.` },
+  ]).flat();
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [chat], activeProjectId: project.id,
+    chatMessages: { [chat.id]: messages },
+  });
+  await openPane(page);
+  await expect(page.getByText('Reply 149:', { exact: false })).toBeVisible();
+  await expect(page.getByText('Request 3:', { exact: false })).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Message Claude' }).click();
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = findBar(page).getByRole('textbox', { name: 'Find' });
+  await expect(input).toBeFocused();
+  await input.fill('Request 3:');
+  await expect(findBar(page)).toContainText('1 of 1');
+  await expect(page.getByText('Request 3:', { exact: false })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(findBar(page)).toHaveCount(0);
+  await expect(async () => expect(await page.locator('.chat-turn-row').count()).toBeLessThan(60)).toPass();
+});
+
+test('chat: the count keeps up while the conversation streams, not only once it pauses', async ({ page }) => {
+  const chat = panel('find-chat', 'chat', 'Claude', 0, true, { agent: 'claude', launch: { kind: 'new' }, cwd: project.path, status: 'idle' });
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [chat], activeProjectId: project.id,
+    chatMessages: { [chat.id]: [{ id: 'm1', role: 'assistant', text: 'Streaming the needle report.' }] },
+  });
+  await openPane(page);
+  const message = page.getByText('Streaming the needle report.');
+  await message.click();
+  await page.keyboard.press('ControlOrMeta+f');
+  await findBar(page).getByRole('textbox', { name: 'Find' }).fill('needle');
+  await expect(findBar(page)).toContainText('1 of 1');
+  // A chunk every 60 ms for 2 seconds: the stream never pauses long enough for a quiet-period search.
+  const { counts, chunks } = await message.evaluate(async (host) => {
+    const seen = new Set<string>();
+    const bar = () => document.querySelector('search[aria-label="Find in tab"]')?.textContent?.match(/of (\d+)/)?.[1] ?? '';
+    const started = performance.now();
+    while (performance.now() - started < 2000) {
+      const chunk = document.createElement('span');
+      chunk.textContent = ' another needle';
+      host.appendChild(chunk);
+      seen.add(bar());
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    return { counts: [...seen], chunks: host.querySelectorAll('span').length };
+  });
+  expect(counts.length).toBeGreaterThan(1);
+  // Once it stops, the count covers every chunk.
+  await expect(findBar(page)).toContainText(`of ${chunks + 1}`);
 });

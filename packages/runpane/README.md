@@ -224,6 +224,11 @@ macOS, `exe` on Windows, `appimage` on Linux).
 --verbose
 ```
 
+On macOS the client default, `dmg`, only opens in Finder for a person to drag
+Pane into Applications, so `install` exits 1 with `ERR_RUNPANE_INSTALL_UNFINISHED`
+instead of reporting Pane installed. On a remote or headless Mac, use
+`--format zip`, which installs into `~/Applications` without help.
+
 Daemon setup also forwards Pane remote-host options:
 
 ```bash
@@ -231,6 +236,24 @@ Daemon setup also forwards Pane remote-host options:
 --prefer-tunnel <tailscale|ssh|manual|auto>
 --print-only
 ```
+
+### Running a Command in a Tab
+
+Run a test suite, a build or a server where the person can watch it, and get its
+output and exit status back:
+
+```bash
+runpane run --wait -- pnpm test
+runpane run --wait --timeout 10m --json -- make build
+runpane run -- pnpm dev
+```
+
+The command gets its own terminal tab in this Pane (`--pane <pane-id>` picks
+another). Quote a command with pipes or `&&` as one string. With `--wait`,
+runpane exits with the command's own status; 124 means the wait passed
+`--timeout` and the command is still running, and 125 means Pane could not start
+the command or lost it. The finished tab keeps its output, how the command ended
+and a **Run again** button. Pane never runs the command again by itself.
 
 ### Watching the Workspace
 
@@ -282,9 +305,7 @@ total deadline (exit 124); under follow it bounds each daemon request.
 
 REPORT remains the completion signal: workers use `runpane report --state
 ready|blocked|failed|done --summary-file <path>`, adding a PR/head and a question
-when blocked. A step of a Pane profile workflow ends with `runpane report
---outcome "<name>"`, one of the step's declared outcomes (it implies
-`--state done`). READY alone is activity evidence. Read the full report with
+when blocked. READY alone is activity evidence. Read the full report with
 `runpane agents status --panel <id> --json`. Resume stopped workers in the same
 panel with `runpane panels resume --panel <id> --wait-ready --yes --json`.
 
@@ -318,26 +339,22 @@ orchestrator relays a worker's question into its card with `runpane notify
 When the person types a reply on an approval, `runpane notify` returns
 `{reply, picks?, id, next}` (or, with no open call, Pane types a `reply:` line
 into the asking tab), and Pane records the reply as the answer. When it asks a
-question instead, `runpane notify --took <id|Q-n> question [--status <text>]`
-reopens the approval and shows that you are getting more context. Then
+question instead, find out, then
 `runpane notify --update <id|Q-n> --asked <text> --what-changed <text>` with
 any changed `--title`, `--context`, `--choices` (a reworded choice adds
 `"was"`, its old label), `--questions` or `--links` saves a new version and
 waits on it. `--ui options` may ask 2 to 4 `--questions` (`[{title, choices}]`)
 at once instead of `--choices`, and `--links` may name another approval as
-`{label, approval}`.
+`{label, approval}`. A local file is `{"label":"Mock-ups","path":"/abs/path/index.html"}`:
+`url` is only for http(s) pages (a `file://` url is read as its path). A file the
+card's text names but no link opens is attached for you, and a card naming one
+that isn't there is refused. The card's warnings print on stderr before it
+waits; `runpane notify --check` shows the card and its warnings and posts nothing.
 
-Autopilot (experimental) reads `runpane autopilot status|waiting|stack` and adds
-to its stack with `runpane autopilot stack push (--item <id>|--file <path>|--url
-<url>|--session <id|name>) [--tab <path-or-url>]... [--next]`. It acts on waiting
-items with `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text
-<text>) --because <why>`, `runpane autopilot close <id> --reason <why>` and
-`runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> ...`,
-recorded "by Autopilot"; permission prompts stay the person's. It waits with
-`runpane watch --as autopilot --kinds
-item.created,item.answered,session.created,session.archived,orchestrator.turn_ended
---until-event --json`; like `agent.report.missing`, these kinds reach only
-watchers that list them.
+A question asked from a Pane tab stays open if the call waiting on it ends
+first (killed, timed out, the agent restarted): Pane types the answer into the
+tab as `answer: Q-n → <answer> (by you)`. To withdraw a card you no longer
+need, run `runpane notify --close <id|Q-n>`; it prints `{closed: true, id}`.
 
 To dispatch and get the result in one call, add `--wait`. It blocks on that
 panel and prints one line of JSON when the worker reports (exit 0), ends
@@ -543,8 +560,9 @@ shared installer behavior:
   behavior.
 - If daemon setup flags change, update docs, README files, and wrapper tests
   together.
-- Keep the CI wrapper matrix green: Linux, macOS, Windows, Node 22.23.4/24.22.1, and
-  Python 3.8/3.13 (runs on PRs that touch the wrappers or contract).
+- Keep the CI wrapper matrix green: Linux at Node 22.23.4/Python 3.8 and Node
+  24.22.1/Python 3.13, and Windows at Node 22.23.4/Python 3.8 (runs on PRs that
+  touch the wrappers or contract).
 
 ## Publishing
 

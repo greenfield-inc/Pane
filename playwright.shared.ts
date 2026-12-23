@@ -22,11 +22,26 @@ export function getPlaywrightBaseURL(port = getPlaywrightPort()): string {
   return `http://localhost:${port}`;
 }
 
+/** Serves frontend/dist (`pnpm build:frontend`), the renderer people run, for the timing suites. */
+export function getPlaywrightPreviewServer(port = getPlaywrightPort()) {
+  return {
+    command: `pnpm --filter frontend exec vite preview --port ${port} --strictPort`,
+    port,
+    reuseExistingServer: false,
+    timeout: 45 * 1000,
+    env: getPlaywrightServerEnv(port),
+  };
+}
+
 export function getPlaywrightServerEnv(
   port = getPlaywrightPort(),
   extraEnv: PlaywrightServerEnvironment = {},
 ): PlaywrightServerEnvironment {
   return {
+    // A fresh PANE_DIR's first launch plays the launch animation over the app; tests start past it.
+    PANE_DISABLE_LAUNCH_INTRO: '1',
+    // A config whose server launches the app (electron-dev): it never takes focus from the person's app.
+    PANE_TEST_NO_ACTIVATE: '1',
     ...extraEnv,
     PORT: String(port),
     VITE_PORT: String(port),

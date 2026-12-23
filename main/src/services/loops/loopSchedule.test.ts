@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { decideLoop, nextLoopRun, previewLoopSchedule } from './loopSchedule';
+import { describe, expect, it, vi } from 'vitest';
+import { nextLoopRun, previewLoopSchedule } from './loopSchedule';
 
 // The expected instants below are worked by hand for New York, where 2026's
 // clocks go forward on March 8 and back on November 1.
-process.env.TZ = 'America/New_York';
+vi.stubEnv('TZ', 'America/New_York');
 
 const utc = (iso: string) => Date.parse(iso);
 
@@ -14,7 +14,7 @@ describe('previewLoopSchedule', () => {
       const preview = previewLoopSchedule(cron, now);
       return preview.ok ? preview.scheduleText : preview.error;
     };
-    // The picker's words, as the form, the Loops page and `runpane loops` all show them.
+    // The picker's words, as the trigger sheet and `runpane sessions get` show them.
     expect(text('0 3 * * *')).toBe('Daily at 3:00 AM');
     expect(text('30 9 * * 1')).toBe('Weekly on Monday at 9:30 AM');
     expect(text('0 8 * * 0,6')).toBe('Weekly on Sat, Sun at 8:00 AM');
@@ -68,39 +68,5 @@ describe('nextLoopRun across daylight saving', () => {
     // The run happens at 03:30 EDT (07:30 UTC), then 02:30 EDT on March 9.
     expect(nextLoopRun('30 2 * * *', utc('2026-03-07T17:00:00Z'))).toBe(utc('2026-03-08T07:30:00Z'));
     expect(nextLoopRun('30 2 * * *', utc('2026-03-08T07:30:00Z'))).toBe(utc('2026-03-09T06:30:00Z'));
-  });
-});
-
-describe('decideLoop', () => {
-  // Daily at 03:00 EDT = 07:00 UTC. The loop counts slots after Oct 23 12:00 UTC.
-  const cron = '0 3 * * *';
-  const from = utc('2026-10-23T12:00:00Z');
-  const slot = utc('2026-10-24T07:00:00Z');
-
-  it('waits for the next slot', () => {
-    expect(decideLoop(cron, from, utc('2026-10-24T06:00:00Z'))).toEqual({ kind: 'wait', atMs: slot });
-  });
-
-  it('runs a slot up to 15 minutes late', () => {
-    expect(decideLoop(cron, from, utc('2026-10-24T07:15:00Z'))).toEqual({ kind: 'run', slotAtMs: slot });
-  });
-
-  it('skips a slot more than 15 minutes late', () => {
-    expect(decideLoop(cron, from, utc('2026-10-24T07:16:00Z'))).toEqual({ kind: 'skip', slotAtMs: slot });
-  });
-
-  it('skips only the latest slot after days away', () => {
-    // Away from Oct 23 to Oct 27 08:00 UTC: Oct 24, 25, 26 and 27 were missed.
-    expect(decideLoop(cron, from, utc('2026-10-27T08:00:00Z'))).toEqual({
-      kind: 'skip',
-      slotAtMs: utc('2026-10-27T07:00:00Z'),
-    });
-  });
-
-  it('does not repeat a slot it has already handled', () => {
-    expect(decideLoop(cron, slot, utc('2026-10-24T07:05:00Z'))).toEqual({
-      kind: 'wait',
-      atMs: utc('2026-10-25T07:00:00Z'),
-    });
   });
 });

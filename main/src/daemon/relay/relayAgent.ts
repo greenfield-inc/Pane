@@ -2,6 +2,7 @@ import tls from 'tls';
 import type { Duplex } from 'stream';
 import { boundary, decodeOptionalBoundary, type BoundarySchema } from '../../../../shared/validation/boundaryDecoder';
 import { signRelayChallenge, type ComputerKey } from './computerKey';
+import type { ExternalAccountKey } from './computerCertificate';
 
 export type RelayAgentState =
   | { status: 'connecting'; attempt: number; lastError: string | null }
@@ -23,6 +24,8 @@ export interface RelayAgentOptions {
   onClient(stream: Duplex, peer: string): void;
   onState?(state: RelayAgentState): void;
   log?(line: string): void;
+  /** Override the HTTP 101 upgrade and post-101 welcome timeouts (defaults to 15 s). */
+  handshakeTimeoutMs?: number;
 }
 
 /** A string field, or undefined when it is absent or not a string. */
@@ -42,6 +45,9 @@ const relayFrameSchema = boundary.object({
   message: text,
   status: { decode: (current) => decodeOptionalBoundary(current.value, boundary.number) } satisfies BoundarySchema<number | undefined>,
   body: text,
+  keyId: text,
+  hmacKey: text,
+  email: text,
 });
 type RelayFrame = ReturnType<typeof relayFrameSchema.decode>;
 
@@ -64,7 +70,7 @@ export type RelayAlert = RelayAlertPayload & { grant: string };
 export interface RelayGrantRequest { platform: 'ios' | 'android'; token: string; hostProfileId: string }
 
 /** A request to the relay; its answer is an `ok` or `error` frame with the same `req`. */
-type RelayRequest = { t: 'txt'; values: string[] } | ({ t: 'alert' } & RelayAlert) | ({ t: 'grant' } & RelayGrantRequest);
+type RelayRequest = { t: 'txt'; values: string[] } | { t: 'eab'; staging: boolean } | ({ t: 'alert' } & RelayAlert) | ({ t: 'grant' } & RelayGrantRequest);
 
 /** A frame the computer sends to the relay (relay/PROTOCOL.md). */
 type ComputerFrame =
@@ -76,6 +82,7 @@ type ComputerFrame =
 /** The relay answers each ping at once, so a link with no answer for SILENCE_TIMEOUT_MS is dead: noticed within about 10 s. */
 const PING_INTERVAL_MS = 5_000;
 const SILENCE_TIMEOUT_MS = 8_000;
+const HANDSHAKE_TIMEOUT_MS = 15_000;
 const MAX_FRAME_BYTES = 64 * 1024;
 /**
  * Reconnect delays, each jittered down to half so computers spread out after a relay restart. The
@@ -100,6 +107,7 @@ export class RelayAgent {
   private refused = false;
   private retryTimer: NodeJS.Timeout | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
+  private handshakeTimer: NodeJS.Timeout | null = null;
   private lastHeard = 0;
   private lastTick = 0;
   private nextRequest = 1;
@@ -150,6 +158,17 @@ export class RelayAgent {
     await this.request({ t: 'txt', values });
   }
 
+  /**
+   * A one-time Google Trust Services EAB key, minted by the relay for this computer (relay/PROTOCOL.md,
+   * EAB keys): for its staging CA when `staging`, with the relay's contact email for the account.
+   * The key is a secret: it is never logged.
+   */
+  async externalAccountKey(staging: boolean): Promise<ExternalAccountKey> {
+    const answer = await this.request({ t: 'eab', staging });
+    if (!answer.keyId || !answer.hmacKey) throw new Error('The relay answered without a Google Trust Services key.');
+    return { keyId: answer.keyId, hmacKey: answer.hmacKey, email: answer.email };
+  }
+
   /** Delivers a push alert with the Pane app's keys held by the relay (relay/PROTOCOL.md, Alerts). */
   async sendAlert(alert: RelayAlert): Promise<{ status: number; body: string }> {
     const answer = await this.request({ t: 'alert', ...alert });
@@ -173,7 +192,7 @@ export class RelayAgent {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.requests.delete(req);
-        reject(new Error('The relay did not answer within 20 seconds.'));
+        reject(new RelayRequestError('timeout', 'The relay did not answer within 20 seconds.'));
       }, 20_000);
       this.requests.set(req, {
         resolve: (answer) => { clearTimeout(timer); resolve(answer); },
@@ -201,6 +220,7 @@ export class RelayAgent {
         }
         this.control = socket;
         this.lastHeard = Date.now();
+        this.startHandshakeTimer(socket);
         this.readFrames(socket);
         socket.on('close', () => this.onControlClosed(socket, 'The relay closed the connection.'));
         socket.on('error', (error) => this.onControlClosed(socket, error.message));
@@ -250,6 +270,7 @@ export class RelayAgent {
         return;
       }
       case 'welcome':
+        this.clearHandshakeTimer();
         this.attempt = 0;
         this.setState({ status: 'online', region: frame.region ?? '', domain: frame.domain ?? '' });
         this.options.log?.(`[relay] connected to ${this.options.relayHost} as ${String(frame.id)}`);
@@ -326,7 +347,25 @@ export class RelayAgent {
     this.scheduleRetry(reason);
   }
 
+  private startHandshakeTimer(socket: tls.TLSSocket): void {
+    this.clearHandshakeTimer();
+    const timeoutMs = this.options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS;
+    this.handshakeTimer = setTimeout(() => {
+      this.handshakeTimer = null;
+      if (this.control === socket) {
+        socket.destroy(new Error(`${this.options.relayHost} did not complete the relay handshake within ${Math.round(timeoutMs / 1000)} seconds.`));
+      }
+    }, timeoutMs);
+    this.handshakeTimer.unref();
+  }
+
+  private clearHandshakeTimer(): void {
+    if (this.handshakeTimer) clearTimeout(this.handshakeTimer);
+    this.handshakeTimer = null;
+  }
+
   private teardown(error: Error): void {
+    this.clearHandshakeTimer();
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
     for (const pending of this.requests.values()) pending.reject(error);
@@ -353,6 +392,7 @@ export class RelayAgent {
 /** Opens TLS to the relay and performs the `pane-relay/1` upgrade on `path`. */
 function upgrade(options: RelayAgentOptions, path: string): Promise<{ stream: tls.TLSSocket }> {
   return new Promise((resolve, reject) => {
+    const timeoutMs = options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS;
     const socket = tls.connect({
       host: options.connectHost ?? options.relayHost,
       port: options.relayPort ?? 443,
@@ -360,36 +400,64 @@ function upgrade(options: RelayAgentOptions, path: string): Promise<{ stream: tl
       ca: options.ca ? [...tls.rootCertificates, options.ca.toString()] : undefined,
       ALPNProtocols: ['http/1.1'],
     });
-    const timer = setTimeout(() => socket.destroy(new Error(`${options.relayHost} did not answer within 15 seconds.`)), 15_000);
+    let settled = false;
     let head = Buffer.alloc(0);
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off('data', onData);
+      socket.off('error', onError);
+      socket.off('end', onClosedEarly);
+      socket.off('close', onClosedEarly);
+    };
+    const rejectOnce = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      // Keep a no-op listener so late teardown errors from the destroyed TLS socket never become uncaught.
+      socket.on('error', () => {});
+      if (!socket.destroyed) socket.destroy();
+      reject(error);
+    };
+    const resolveOnce = (stream: tls.TLSSocket) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ stream });
+    };
+    const timer = setTimeout(() => {
+      rejectOnce(new Error(`${options.relayHost} did not answer within ${Math.round(timeoutMs / 1000)} seconds.`));
+    }, timeoutMs);
+    timer.unref?.();
     const onData = (chunk: Buffer) => {
       head = Buffer.concat([head, chunk]);
       const end = head.indexOf('\r\n\r\n');
       if (end === -1) {
-        if (head.length > 16 * 1024) socket.destroy(new Error('The relay sent an oversized answer.'));
+        if (head.length > 16 * 1024) {
+          rejectOnce(new Error('The relay sent an oversized answer.'));
+        }
         return;
       }
-      socket.off('data', onData);
-      socket.off('error', onError);
-      clearTimeout(timer);
       const statusLine = head.subarray(0, head.indexOf('\r\n')).toString('latin1');
-      if (!/^HTTP\/1\.1 101 /u.test(statusLine)) {
-        socket.destroy();
-        reject(new Error(`The relay refused ${path.startsWith('/v1/data') ? 'a data connection' : 'this computer'}: ${statusLine}`));
+      if (!statusLine.startsWith('HTTP/1.1 101 ')) {
+        rejectOnce(new Error(`The relay refused ${path.startsWith('/v1/data') ? 'a data connection' : 'this computer'}: ${statusLine}`));
         return;
       }
       // Paused, so nothing is emitted before the caller attaches its reader.
       socket.pause();
       const rest = head.subarray(end + 4);
       if (rest.length) socket.unshift(rest);
-      resolve({ stream: socket });
+      resolveOnce(socket);
     };
     const onError = (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
+      rejectOnce(error);
+    };
+    const onClosedEarly = () => {
+      rejectOnce(new Error(`${options.relayHost} closed the connection before completing upgrade.`));
     };
     socket.on('data', onData);
     socket.once('error', onError);
+    socket.once('end', onClosedEarly);
+    socket.once('close', onClosedEarly);
     socket.once('secureConnect', () => {
       socket.write(`GET ${path} HTTP/1.1\r\nHost: ${options.relayHost}\r\nUpgrade: pane-relay/1\r\nConnection: Upgrade\r\n\r\n`);
     });
