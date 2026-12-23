@@ -725,11 +725,14 @@ test.describe('the chat composer\'s mic', () => {
     await expect(input).not.toHaveAttribute('readonly', '');
   });
 
-  test('with no voice key reads "Set up dictation" and opens Settings › Integrations', async ({ page }, testInfo) => {
+  test('with no voice key is the plain mic with an amber dot, and opens Settings › Integrations', async ({ page }, testInfo) => {
     await openComposer(page, 'width=760&dictation=no-key');
     const setup = page.getByRole('button', { name: 'Set up dictation', exact: true });
     await expect(setup).toBeVisible();
-    await expect(setup).toContainText('Set up dictation');
+    await expect(setup).toHaveText('');
+    await expect(setup.locator('.chat-dictation-dot')).toBeVisible();
+    await setup.hover();
+    await expect(page.getByRole('tooltip')).toHaveText('Dictation needs a Deepgram or fal key. Add one in Settings › Integrations.');
     await page.locator('.chat-composer').screenshot({ path: testInfo.outputPath('chat-5-no-key.png') });
     const opened = page.evaluate(() => new Promise<string>(resolve => {
       // SAFETY: requestOpenSettings dispatches this event with the settings target as its detail.
@@ -785,14 +788,12 @@ test.describe('the chat composer\'s mic', () => {
     await expect(chatMic(page)).toBeDisabled();
   });
 
-  test('× hides "Set up dictation" on this device, and the mic comes back once there is a voice key', async ({ page }) => {
+  test('Hide in its options takes the mic with no voice key away on this device, and the mic comes back once there is a voice key', async ({ page }) => {
     await openComposer(page, 'width=760&dictation=no-key');
-    const hide = page.getByRole('button', { name: 'Hide Set up dictation' });
-    // From the keyboard, focus goes to the box, not to nothing.
-    await hide.focus();
-    await page.keyboard.press('Enter');
+    await chatMic(page).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /^Hide on this device/ }).click();
     await expect(chatMic(page)).toHaveCount(0);
-    await expect(hide).toHaveCount(0);
+    // Focus goes to the box, not to nothing.
     await expect(page.getByRole('textbox', { name: /^Message / })).toBeFocused();
     await page.reload();
     await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
@@ -801,14 +802,12 @@ test.describe('the chat composer\'s mic', () => {
     await expect(chatMic(page)).toHaveAccessibleName('Dictate');
   });
 
-  for (const [width, size] of [[320, 44], [390, 44], [520, 28]]) {
+  for (const [width, size] of [[320, 44], [390, 44], [520, 30], [760, 30]]) {
     test(`with no voice key a ${width}px column has the plain mic with a dot, which opens setup`, async ({ page }) => {
       await openComposer(page, `width=${width}&dictation=no-key`);
       const mic = chatMic(page);
       await expect(mic).toHaveAccessibleName('Set up dictation');
       await expect(mic.locator('.chat-dictation-dot')).toBeVisible();
-      await expect(mic.locator('.chat-chip-label')).toBeHidden();
-      await expect(page.getByRole('button', { name: 'Hide Set up dictation' })).toHaveCount(0);
       const box = await mic.boundingBox();
       expect([box?.width, box?.height]).toEqual([size, size]);
       const opened = page.evaluate(() => new Promise<boolean>(resolve => window.addEventListener('pane:open-settings', () => resolve(true), { once: true })));

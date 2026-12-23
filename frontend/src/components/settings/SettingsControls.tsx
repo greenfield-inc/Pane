@@ -118,8 +118,9 @@ export function SegmentedControl<T extends string | number>({
           className={cn(
             'min-h-8 rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle',
             value === option.id
-              ? 'bg-surface-primary text-text-primary shadow-sm'
-              : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary',
+              ? 'bg-interactive-surface text-text-primary ring-1 ring-inset ring-interactive'
+              // No fill on hover: only the picked side has one, or the other would look picked.
+              : 'text-text-secondary hover:text-text-primary',
           )}
         >
           {option.label}

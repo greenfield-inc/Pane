@@ -3267,7 +3267,8 @@ test('a Session dragged in the Sessions list stays where it is dropped, across a
     const drawn = await layoutBox(line);
     expect(drawn.y).toBeGreaterThanOrEqual(alpha.y + alpha.height - 3);
     expect(drawn.y + drawn.height).toBeLessThanOrEqual(bravo.y + 3);
-    expect(bravo.y - alpha.y).toBeLessThan(alpha.height + 2);
+    // One 36px row and the 3px gap.
+    expect(bravo.y - alpha.y).toBe(39);
   });
 
   await expect.poll(() => listedSessions(page, 'orchestration-sessions-list')).toEqual(['Alpha', 'Delta', 'Bravo', 'Charlie']);

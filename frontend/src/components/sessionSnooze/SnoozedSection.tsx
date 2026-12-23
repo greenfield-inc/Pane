@@ -1,11 +1,13 @@
 import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { ChevronDown, ChevronRight, MessageSquare, Moon, Sun } from 'lucide-react';
+import { MessageSquare, Moon, Sun } from 'lucide-react';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import { sessionWhenExact, sessionWhenShort } from '../../../../shared/utils/sessionWhen';
 import { shownHostId, useConfigStore } from '../../stores/configStore';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { cn } from '../../utils/cn';
 import { SessionName } from '../SessionName';
+import { SidebarSectionHeader } from '../SidebarSectionHeader';
+import { SIDEBAR_ROW } from '../sidebarRow';
 import { TriggerMark } from '../triggers/TriggerMark';
 import { Tooltip } from '../ui/Tooltip';
 
@@ -44,38 +46,27 @@ export function SnoozedSection({ sessions, profiles, onOpen, onContextMenu }: Sn
   };
 
   return (
-    <div role="group" aria-label="Snoozed" data-testid="snoozed-section" className="mt-3">
-      <button
-        type="button"
-        data-sidebar-item
-        aria-expanded={expanded}
-        aria-controls="orchestration-snoozed-list"
-        onClick={() => setExpanded(value => !value)}
-        className="flex h-8 w-full items-center gap-1.5 pl-4 pr-3 text-left text-[10px] font-semibold uppercase leading-4 tracking-wider text-text-tertiary transition-colors hover:text-text-primary focus:outline-none focus-visible:text-text-primary"
-      >
-        {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-        <span>Snoozed</span>
-        <span className="tabular-nums">{sessions.length}</span>
-      </button>
+    <div role="group" aria-label="Snoozed" data-testid="snoozed-section">
+      <SidebarSectionHeader label="Snoozed" count={sessions.length} expanded={expanded} onToggle={() => setExpanded(value => !value)} controls="orchestration-snoozed-list" />
       {error && <p role="alert" className="mx-3 mb-1 text-[11px] text-status-error">{error}</p>}
-      <div id="orchestration-snoozed-list" hidden={!expanded}>
+      <div id="orchestration-snoozed-list" className={expanded ? 'flex flex-col' : 'hidden'}>
         {sessions.map(session => {
           const until = Date.parse(session.snooze?.until ?? '');
           const overdue = until <= now;
           const when = overdue ? `Due ${sessionWhenShort(until, now)}, waiting for ${hostName}` : sessionWhenShort(until, now);
           const hasMessage = Boolean(session.snooze?.message);
           return (
-            <div key={session.id} className="group/snoozed relative mx-2 flex h-7 items-center rounded-md text-[13px] text-text-muted hover:bg-surface-hover" data-testid={`snoozed-session-${session.id}`}>
+            <div key={session.id} className={cn(SIDEBAR_ROW, 'group/snoozed relative text-text-muted hover:bg-surface-hover')} data-testid={`snoozed-session-${session.id}`}>
               <button
                 type="button"
                 data-sidebar-item
                 aria-label={`Open Session ${session.name}, snoozed until ${sessionWhenExact(until, now)}`}
                 onClick={() => onOpen(session.id)}
                 onContextMenu={event => onContextMenu(event, session)}
-                className={cn('flex min-w-0 flex-1 items-center gap-2 rounded py-1 pr-2 text-left focus:outline-none', profiles ? 'pl-2' : 'pl-1')}
+                className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded py-1 pr-2 text-left focus:outline-none', profiles ? 'pl-2' : 'pl-1')}
               >
                 {/* Lines up with the Session rows above: the mark in a 16px box, or after the chevron column. */}
-                {!profiles && <span className="w-4 flex-shrink-0" aria-hidden="true" />}
+                {!profiles && <span className="w-[18px] flex-shrink-0" aria-hidden="true" />}
                 <span className={cn('flex flex-shrink-0 justify-center', profiles && 'w-4')}>
                   <Moon className="h-3 w-3 text-text-tertiary" aria-hidden="true" />
                 </span>

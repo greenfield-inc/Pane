@@ -388,21 +388,8 @@ body.understory {
    the scrollbar's width always, so rows keep theirs when it comes and goes. */
 .pane-sidebar-list {
   scrollbar-gutter: stable;
-  --sidebar-section-height: 2rem;
-  scroll-padding-block: calc(2 * var(--sidebar-section-height) + 0.25rem) calc(var(--sidebar-section-height) + 0.25rem);
-}
-
-/* All machines' sidebar at Claude's proportions (D-640): 14.5px names on 36px rows
-   3px apart, read by the rows' --pane-sidebar-row-* classes. Its section headers
-   are 36px (AllMachinesSidebar). Elsewhere the rows keep their 13px on 28px. */
-.pane-sidebar-roomy {
-  --pane-sidebar-row-height: 2.25rem;
-  --pane-sidebar-row-text: 14.5px;
-  --pane-sidebar-row-gap: 1.5px;
-}
-
-.pane-sidebar-roomy .pane-sidebar-list {
   --sidebar-section-height: 2.25rem;
+  scroll-padding-block: calc(2 * var(--sidebar-section-height) + 0.25rem) calc(var(--sidebar-section-height) + 0.25rem);
 }
 
 /* A short window can leave the compact rail less room than its two pinned
