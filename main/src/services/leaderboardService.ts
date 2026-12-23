@@ -168,7 +168,8 @@ export class LeaderboardService {
 
   /** Reads the login shell once, on first use, so it never delays opening the window. */
   private isDoNotTrack(): Promise<boolean> {
-    return this.doNotTrack ??= resolveDoNotTrack();
+    this.doNotTrack ??= resolveDoNotTrack();
+    return this.doNotTrack;
   }
 
   private enqueue<Result>(operation: () => Promise<Result>): Promise<Result> {
