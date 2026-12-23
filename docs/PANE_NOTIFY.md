@@ -558,11 +558,24 @@ this machine's own loopback ports (fixed STUN bytes, which the page can't
 choose). `alert()`, `confirm()` and `print()` do nothing. Only the person's own clicks count: a click the page's script
 makes opens no link and no viewer. Its own scripts run: a lightbox, tabs or a
 slider work as they would in a browser, and `#` links scroll within the page.
-A link that leaves the page (`http`, `https`, `mailto`) opens as
-Settings › Links says. The web app, whose own policy allows no inline
+A link to another page opens in the same place, with Back and Forward in the bar
+above it: the pages left stay loaded, so Back finds each where it was
+(`frontend/src/components/approvals/pageTrail.ts`). A web link opens there in the
+in-app browser's own session, and its own pages are part of the same Back;
+Cmd-click (Ctrl-click) and `mailto` links open as Settings › Links says. A link to
+another local page (relative or `file:`) is read by the machine that holds the
+approval (`notify:linked-page`, `main/src/services/pageAssets/linkedPage.ts`)
+and walled off like the first. It opens only an `.html` or `.htm` file, by its
+real path, inside the approval's folders (the asking Pane's worktree, its Session's folder) or the
+folder of the approval's page the person started from; a page reached by a link
+adds no folder. Any other link says in one line why it didn't open, in place of
+the page: the page clicked in goes behind it either way, so its script can't tell
+a file that opened from one that didn't. A machine with an older Pane can't serve
+a second page, and the line says to update it. The web app, whose own policy allows no inline
 scripts, shows the page with scripts off in a sandboxed frame; there too a
-`#` link scrolls within the page (it used to blank it), and links that leave
-open in a new browser tab. The phone also shows pages with scripts off. A tap
+`#` link scrolls within the page (it used to blank it), web links
+open in a new browser tab, and a link to another local page says it opens only in
+the desktop app. The phone also shows pages with scripts off. A tap
 on a picture there (except an icon, an SVG or a picture that links to the web)
 opens it over the whole screen, in place of any lightbox of the page's own:
 pinch to zoom, swipe between that page's pictures, and a tap, a swipe down or ✕

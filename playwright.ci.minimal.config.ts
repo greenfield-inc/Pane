@@ -21,6 +21,7 @@ const BROWSER_SPECS = [
   'analytics-consent.spec.ts',
   'appearance-bootstrap.spec.ts',
   'approval-copy-text.spec.ts',
+  'approval-page-links-browser.spec.ts',
   'approval-tab-link.spec.ts',
   'approvals-system.spec.ts',
   'archive-cleanup.spec.ts',

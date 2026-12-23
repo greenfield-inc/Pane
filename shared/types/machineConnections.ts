@@ -80,6 +80,8 @@ export const MACHINE_READ_CHANNELS = [
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk to send (D-680).
   'notify:page-image',
+  // Another local page a link in an approval's page names; nothing on the host changes.
+  'notify:linked-page',
   'panels:agent-statuses',
   'orchestration-sessions:activity-list',
   // Host snapshots (T-116): the owner's other machines keep each chat Session ready ahead of opening.

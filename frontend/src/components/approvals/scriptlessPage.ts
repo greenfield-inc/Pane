@@ -1,3 +1,4 @@
+import { pageLink } from '../../../../shared/approvalPage/pageClick';
 import { isImageDataUrl, type ApprovalPageMessage } from '../../../../shared/types/approvalPage';
 
 /**
@@ -7,7 +8,7 @@ import { isImageDataUrl, type ApprovalPageMessage } from '../../../../shared/typ
  * - A `#` link stays in the page. Followed by the browser, it would load `about:blank#…` in the
  *   frame and blank the page; set from here, the fragment is a same-document jump, so the page
  *   scrolls and a CSS `:target` lightbox opens.
- * - A link that leaves the page opens per Settings > Links; nothing else navigates.
+ * - A web or mail link opens in a new browser tab; any other link says it won't open here.
  * - A plain image opens Pane's image viewer.
  */
 
@@ -53,13 +54,8 @@ export function scriptlessClick(event: MouseEvent, page: ScriptlessPageWindow): 
       page.location.hash = href.slice(1);
       return undefined;
     }
-    try {
-      const url = new URL(href);
-      if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:') return { kind: 'open-link', url: url.href, swap: event.metaKey || event.ctrlKey };
-    } catch {
-      // A relative link names a file beside the page, which isn't here.
-    }
-    return undefined;
+    const link = pageLink(href);
+    return link?.kind === 'open-link' ? { ...link, swap: event.metaKey || event.ctrlKey } : link;
   }
   if (event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return undefined;
   const image = closestElement(event.target, 'img');

@@ -15,7 +15,8 @@ import { DocumentView, WebPage } from '../documents/DocumentView';
 import { isLightTheme, useTheme } from '../../contexts/ThemeContext';
 import { readSummaryPage, type SummaryRead } from './summaryPage';
 import { MachineDocument } from './MachineContext';
-import { ApprovalPageFrame, pageSafetyWords } from './ApprovalPageFrame';
+import { ApprovalPageArea } from './ApprovalPageArea';
+import { ApprovalPageFrame } from './ApprovalPageFrame';
 import { ApprovalImageViewer } from './imageViewer/ApprovalImageViewer';
 import { openImageViewer } from './imageViewer/imageViewerStore';
 import { SUMMARY_TAB_KEY, linkTabKey } from './imageViewer/useApprovalImages';
@@ -875,14 +876,7 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
   const label = page?.kind === 'page' ? baseName(page.path) : 'Written by Pane';
   const machine = otherMachine(item);
   return (
-    <div className="absolute inset-0 flex flex-col p-3" data-testid="approval-summary">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-secondary">
-        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-secondary bg-surface-tertiary px-3 text-[12.5px] text-text-tertiary">
-          <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate font-medium text-text-secondary" data-testid="approval-summary-source">{label}</span>
-          {machine && <span className="min-w-0 shrink truncate" data-testid="approval-summary-machine">· on {machine}</span>}
-          <span className="shrink-0">· {pageSafetyWords()}</span>
-        </div>
+    <ApprovalPageArea item={item} label={label} icon={BookOpen} machine={machine} testIds={{ area: 'approval-summary', label: 'approval-summary-source', machine: 'approval-summary-machine' }}>
         {page?.kind === 'failed' ? (
           <div className="m-auto px-6 text-center text-[13px] text-text-secondary" role="status">
             <p>{page.message}</p>
@@ -903,8 +897,7 @@ export function SummaryView({ item, page, onRetry }: { item: NotifyItem; page: S
           <ApprovalPageFrame item={item} html={page.html} title={`Explainer: ${item.title}`} tabKey={SUMMARY_TAB_KEY} tabLabel="Explainer" source={SUMMARY_SOURCE} testId="approval-summary-frame" />
         )}
         </SkeletonSwap>}
-      </div>
-    </div>
+    </ApprovalPageArea>
   );
 }
 
@@ -941,7 +934,7 @@ export function LinkTab({ item, link, target, onOpenApproval }: { item: NotifyIt
   if (linkedFileReadsHere(item, activeMachineId) && !/\.html?$/iu.test(link.path)) {
     return <div className="absolute inset-0 flex flex-col overflow-y-auto"><DocumentView key={link.path} path={link.path} label={link.label} onOpenImage={(src) => openImageViewer({ itemId: item.id, tabKey, src })} /></div>;
   }
-  return <MachineFileFrame item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'this machine'} page={page} /></MachineFileFrame>;
+  return <MachineFileFrame key={`${item.id}:${link.path}`} item={item} label={link.label}><MachineDocument key={link.path} item={item} path={link.path} label={link.label} machine={item.machine ?? 'this machine'} page={page} /></MachineFileFrame>;
 }
 
 /** Where a Q-n link looks, in words, and the machine when it's another one; `undefined` when a Q-n can't be looked up. */
@@ -963,20 +956,10 @@ function missingLinkWords(item: NotifyItem, label: string, ref: string): string 
 
 /** A file read from the approval's machine, under a header naming the file and, when it's another computer, that machine. */
 export function MachineFileFrame({ item, label, children }: { item: NotifyItem; label: string; children: ReactNode }) {
-  const machine = otherMachine(item);
   return (
-    <div className="absolute inset-0 flex flex-col p-3" data-testid="approval-machine-file">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-secondary">
-        <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border-secondary bg-surface-tertiary px-3 text-[12.5px] text-text-tertiary">
-          <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate font-medium text-text-secondary">{label}</span>
-          {machine && <span className="min-w-0 shrink truncate" data-testid="approval-file-machine">· on {machine}</span>}
-          {/* An HTML page shows walled off on the desktop, with scripts off in the web app (ApprovalPageFrame). */}
-          <span className="shrink-0">· {pageSafetyWords()}</span>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-      </div>
-    </div>
+    <ApprovalPageArea item={item} label={label} icon={FileText} machine={otherMachine(item)} testIds={{ area: 'approval-machine-file', machine: 'approval-file-machine' }}>
+      {children}
+    </ApprovalPageArea>
   );
 }
 

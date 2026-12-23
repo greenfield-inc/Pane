@@ -30,11 +30,14 @@ export const APPROVAL_PAGE_HOST_CHANNEL = 'pane-approval-page';
  * reach `ipcRenderer`, so these are Pane's own, not the page's. Pane still checks each one.
  * - `open-image`: a click on an image the page left alone; `src` is the image as the page shows it,
  *   `index` its place among the page's images, `original` its `data-pane-original` (a shrunk copy).
- * - `open-link`: a click on a link that leaves the page (http, https, mailto).
+ * - `open-link`: a click on a link with a scheme of its own (http, https, mailto, or one Pane won't open).
+ * - `open-page`: a click on a link to another local page, `href` as the page wrote it. The machine
+ *   that holds the approval resolves it (LINKED_PAGE_CHANNEL).
  */
 export type ApprovalPageMessage =
   | { kind: 'open-image'; src: string; index: number; original?: string }
-  | { kind: 'open-link'; url: string; swap: boolean };
+  | { kind: 'open-link'; url: string; swap: boolean }
+  | { kind: 'open-page'; href: string };
 
 /** The attribute the holding machine puts on an `<img>` it shrank to send: the reference the page used. */
 export const ORIGINAL_IMAGE_ATTRIBUTE = 'data-pane-original';
@@ -49,6 +52,18 @@ export type PageImageSource = { kind: 'summary' } | { kind: 'link'; path: string
 export type PageImageRead =
   | { kind: 'image'; dataUrl: string }
   | { kind: 'missing'; message: string };
+
+/**
+ * Reads the page a link in an approval's page names (`[approvalId, page, { href, from? }]`): `page` is
+ * the approval's own page the person started from, `from` the file the link is in once they have
+ * followed one (the `path` this answered).
+ */
+export const LINKED_PAGE_CHANNEL = 'notify:linked-page';
+
+/** The answer to LINKED_PAGE_CHANNEL: the page with its files inline, or why it won't open, in one line. */
+export type LinkedPageRead =
+  | { kind: 'page'; path: string; html: string }
+  | { kind: 'refused'; message: string };
 
 /** Whether `url` is an image Pane may show: a `data:image/…` URL, never an address that loads anything. */
 export function isImageDataUrl(url: string): boolean {

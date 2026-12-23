@@ -35,13 +35,13 @@ describe('an approval page with scripts off (the web app, D-680)', () => {
     expect(page.location.hash).toBe('s0');
   });
 
-  it('a link that leaves the page opens per Settings > Links; a file beside it goes nowhere', () => {
+  it('a link that leaves the page opens per Settings > Links; a file beside it is asked of Pane, a script link is nothing', () => {
     document.body.innerHTML = '<a id="pr" href="https://github.com/x/pull/1">PR</a><a id="other" href="other.html">other</a><a id="js" href="javascript:alert(1)">js</a>';
     const outside = click(element('#pr', HTMLAnchorElement), { metaKey: true });
     expect(scriptlessClick(outside.event, outside.page)).toEqual({ kind: 'open-link', url: 'https://github.com/x/pull/1', swap: true });
-    for (const id of ['#other', '#js']) {
+    for (const [id, asked] of [['#other', { kind: 'open-page', href: 'other.html' }], ['#js', undefined]] as const) {
       const { event, page } = click(element(id, HTMLAnchorElement));
-      expect(scriptlessClick(event, page)).toBeUndefined();
+      expect(scriptlessClick(event, page)).toEqual(asked);
       expect(event.defaultPrevented).toBe(true);
     }
   });

@@ -27,36 +27,48 @@ function plainClick(event: MouseEvent): boolean {
   return event.button === 0 && !event.altKey && !event.shiftKey && !event.metaKey && !event.ctrlKey;
 }
 
-/** A link that leaves the page: an absolute web or mail address, never another file beside it or a script. */
-function leavingLink(anchor: HTMLAnchorElement): string | undefined {
-  const raw = anchor.getAttribute('href')?.trim() ?? '';
-  if (!raw || raw.startsWith('#')) return undefined;
+/**
+ * What a link asks of Pane: an address with a scheme of its own, or another local page (a relative
+ * or `file:` link). Nothing for the page's own: a `#` link or a `javascript:` one.
+ */
+export function pageLink(raw: string): { kind: 'open-link'; url: string } | { kind: 'open-page'; href: string } | undefined {
+  const href = raw.trim();
+  if (!href || href.startsWith('#')) return undefined;
   try {
-    const url = new URL(raw, document.baseURI);
-    return url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:' ? url.href : undefined;
+    const url = new URL(href, 'file:///');
+    if (url.protocol === 'javascript:') return undefined;
+    if (url.protocol !== 'file:') return { kind: 'open-link', url: url.href };
   } catch {
-    return undefined;
+    // Not an address: the machine that holds the page says so, as for any link it refuses.
   }
+  return { kind: 'open-page', href };
+}
+
+/** The link around `element`, if any: HTML's, an image map's or an SVG's. */
+function linkAround(element: Element): string | undefined {
+  const link = element.closest('a, area');
+  return link?.getAttribute('href') ?? link?.getAttribute('xlink:href') ?? undefined;
 }
 
 /**
  * What a click in an approval page asks of Pane, if anything; `event` is handled as it bubbles to
- * the page's window, after the page's own handlers. A leaving link is always kept from navigating.
+ * the page's window, after the page's own handlers. A link is always kept from navigating.
  * Only the person's own clicks count (D-680 check): a click the page's script makes (`a.click()`,
  * `dispatchEvent`) is untrusted and asks nothing, so a page can't open links or Mail by itself.
  */
 export function approvalPageClick(event: MouseEvent): ApprovalPageMessage | undefined {
   const element = elementOf(event.target);
   if (!element) return undefined;
-  const anchor = element.closest('a[href]');
-  if (anchor instanceof HTMLAnchorElement && event.button === 0) {
-    const url = leavingLink(anchor);
-    if (url) {
+  const href = linkAround(element);
+  if (href !== undefined && event.button === 0) {
+    const link = pageLink(href);
+    if (link) {
       // The page never navigates away (main refuses it too). A link the page's own script took
       // (a tab that is a link, say) stays the page's, and so does any click its script made.
       const pageTookIt = event.defaultPrevented || !event.isTrusted;
       event.preventDefault();
-      return pageTookIt ? undefined : { kind: 'open-link', url, swap: event.metaKey || event.ctrlKey };
+      if (pageTookIt) return undefined;
+      return link.kind === 'open-link' ? { ...link, swap: event.metaKey || event.ctrlKey } : link;
     }
   }
   if (!event.isTrusted) return undefined;

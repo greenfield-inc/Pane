@@ -174,6 +174,8 @@ export const DAEMON_OWNED_EXACT_CHANNELS = [
   'notify:summary-page',
   // The original of an image an approval's page shows shrunk (D-680).
   'notify:page-image',
+  // Another local page a link in an approval's page names; nothing on the host changes.
+  'notify:linked-page',
   'file:copy',
   'file:delete',
   'file:duplicate',
