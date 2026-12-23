@@ -243,7 +243,8 @@ async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner, 'execF
 
 /**
  * Why removing this worktree would delete work that Restore can't bring back though its files look
- * clean, as a sentence for the person, or undefined. Rejects when git can't answer.
+ * clean, as a sentence for the person, or undefined. Rejects when git can't answer. Its commits are
+ * safe, on a branch or not: archiving keeps them (archivedCheckout.ts).
  */
 export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<string | undefined> {
   const run = async (args: string[], at = cwd) => (await runner.execFile('git', args, at, { silent: true, timeout: 30_000 })).stdout.trim();
@@ -258,9 +259,7 @@ export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<stri
     if (!inside.startsWith(`${top}/`) || !await directoryExists(inside, runner.wslContext)) continue;
     if (await run(['status', '--porcelain', '--untracked-files=normal'], inside)) return `Another git worktree inside it, ${inside.slice(top.length + 1)}, has uncommitted changes.`;
   }
-  // On a branch, the branch holds the commit.
-  if (await run(['branch', '--show-current'])) return undefined;
-  return await run(['for-each-ref', '--count=1', '--contains', 'HEAD']) ? undefined : 'Its latest commits are on no branch, so Restore can\'t bring them back.';
+  return undefined;
 }
 
 /**

@@ -55,8 +55,8 @@ Before it touches anything, Pane checks again, right then:
   working or waiting on you, has an open approval, has text you typed and did
   not send, or has uncommitted changes (agent setup folders such as `.claude/`
   don't count). It also skips one that archiving a Pane by hand would ask
-  about: work in a git submodule that is nowhere else, a rebase in progress, changes in a
-  worktree inside it, or commits on no branch. A WSL Pane is
+  about: work in a git submodule that is nowhere else, a rebase in progress, or changes
+  in a worktree inside it. A WSL Pane is
   checked inside its distro. A Pane whose folder is missing counts as finished
   only when the folder around it is there: on an unplugged drive, Pane can't tell.
 - It skips any folder a running process is working in.
