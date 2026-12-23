@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { originLine } from '@shared/approvalReceipts';
+import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
 
 import { askerLine, questionDetail, type ApprovalList } from '@/features/approvals/approvals';
 import { NewBadge } from '@/features/approvals/NewBadge';
@@ -36,7 +37,7 @@ export interface CurrentMachineActions {
   togglePanePinned(paneId: string): void;
   archivePane(pane: { id: string; name: string }): void;
   toggleSessionPinned(sessionId: string, pinned: boolean): void;
-  archiveSession(sessionId: string): void;
+  archiveSession(session: OrchestrationSessionRecord): void;
   setPanePaused(paneId: string, paused: boolean): void;
   setSessionPaused(sessionId: string, paused: boolean): void;
 }
@@ -154,7 +155,7 @@ export function RecentRowView({ row, waiting, fresh = 0, machine, named, current
       swipe={swipes ? {
         pinned: Boolean(row.session.isPinned),
         onTogglePinned: () => actions.toggleSessionPinned(row.session.id, !row.session.isPinned),
-        onArchive: () => actions.archiveSession(row.session.id),
+        onArchive: () => actions.archiveSession(row.session),
         pause: { paused: Boolean(row.session.paused), onToggle: () => actions.setSessionPaused(row.session.id, !row.session.paused) },
       } : undefined}
     />
