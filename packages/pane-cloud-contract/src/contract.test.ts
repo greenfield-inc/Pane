@@ -115,3 +115,22 @@ describe('canonical JSON, the bytes operation signatures cover', () => {
     expect(canonicalJson({ b: 1, a: { d: [2, { f: 'x', e: null }], c: true }, B: 'upper' })).toBe('{"B":"upper","a":{"c":true,"d":[2,{"e":null,"f":"x"}]},"b":1}');
   });
 });
+
+describe('HTTP client timeouts', () => {
+  it('passes an AbortSignal timeout by default and aborts stalled servers cleanly', async () => {
+    const server = createServer(() => {
+      // Hold request open without responding
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    // SAFETY: a server listening on a TCP port reports an AddressInfo.
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const started = Date.now();
+      await expect(createServiceClient({ baseUrl, token: 't', timeoutMs: 120 }).getAccount()).rejects.toThrow();
+      expect(Date.now() - started).toBeLessThan(2_000);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});

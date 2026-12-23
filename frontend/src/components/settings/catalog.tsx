@@ -15,7 +15,6 @@ import {
   Link,
   Link2,
   Monitor,
-  Navigation,
   Settings,
   Shield,
   SlidersHorizontal,
@@ -24,6 +23,8 @@ import {
 } from 'lucide-react';
 import type { SettingsCategoryId, SettingsSettingId } from '../../types/settings';
 import { CONFIGURED_AGENT_IDS, agentLabel } from '../../../../shared/agents';
+import type { TerminalPlatform } from '../../../../shared/terminal/terminalKeyPolicy';
+import { rendererTerminalPlatform } from '../../utils/platformUtils';
 
 export interface SettingsCategoryDefinition {
   id: SettingsCategoryId;
@@ -35,30 +36,53 @@ export interface SettingsCategoryDefinition {
   availability?: { disabled: boolean; reason: string };
 }
 
+/**
+ * The Terminal category's settings and search words on `platform`. A setting
+ * one platform does not have is absent from its catalog and its search too.
+ */
+export function terminalSettingsFor(platform: TerminalPlatform): Pick<SettingsCategoryDefinition, 'settingIds' | 'aliases'> {
+  const isMac = platform === 'mac';
+  const isWindows = platform === 'windows';
+  return {
+    settingIds: [
+      'terminal-font-family', 'terminal-font-size', 'terminal-power-mode',
+      ...(isMac ? ['terminal-option-as-meta'] as const : []),
+      'terminal-taken-keys', 'terminal-copy-on-select',
+      ...(isWindows ? ['terminal-ctrl-c-copies-selection'] as const : []),
+      'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell',
+    ],
+    aliases: [
+      'font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker',
+      'keyboard', 'keys', 'shortcuts', 'give back',
+      ...(isMac ? ['option', 'meta', 'alt'] : []),
+      ...(isWindows ? ['ctrl+c', 'interrupt'] : []),
+    ],
+  };
+}
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
   {
     id: 'general',
     label: 'General',
-    description: 'Startup, application updates, feedback, power, pausing idle Panes, and opening files.',
+    description: 'Startup, quitting, application updates, feedback, power, port checks, pausing idle Panes, and opening files.',
     icon: Settings,
-    settingIds: ['automatic-updates', 'check-updates-now', 'send-feedback', 'start-on-login', 'keep-awake', 'background-activity', 'resume-paused-on-open', 'auto-pause', 'html-file-open-mode'],
-    aliases: ['startup', 'updates', 'feedback', 'bug report', 'feature request', 'github issue', 'login', 'sleep', 'caffeinate', 'awake', 'power', 'battery', 'plugged in', 'lid', 'background', 'low power', 'battery saver', 'ports', 'usage', 'pause', 'paused', 'resume', 'idle', 'auto-pause', 'html', 'preview', 'open html', 'explorer', 'source'],
+    settingIds: ['automatic-updates', 'check-updates-now', 'send-feedback', 'start-on-login', 'when-i-quit', 'keep-awake', 'background-activity', 'port-probes', 'resume-paused-on-open', 'auto-pause', 'html-file-open-mode'],
+    aliases: ['startup', 'quit', 'exit', 'close window', 'keep running', 'menu bar', 'tray', 'stop agents', 'updates', 'feedback', 'bug report', 'feature request', 'github issue', 'login', 'sleep', 'caffeinate', 'awake', 'power', 'battery', 'plugged in', 'lid', 'background', 'low power', 'battery saver', 'ports', 'probe', 'listener', 'socket', 'oauth', 'callback', 'exclude', 'usage', 'pause', 'paused', 'resume', 'idle', 'auto-pause', 'html', 'preview', 'open html', 'explorer', 'source'],
   },
   {
     id: 'appearance',
     label: 'Appearance',
     description: 'Theme, scale, and sidebar presentation.',
     icon: Monitor,
-    settingIds: ['appearance-mode', 'theme', 'system-light-theme', 'system-dark-theme', 'custom-theme', 'high-contrast', 'ui-scale', 'sidebar-pane-rows'],
+    settingIds: ['appearance-mode', 'theme', 'system-light-theme', 'system-dark-theme', 'custom-theme', 'high-contrast', 'reduce-transparency', 'ui-scale', 'sidebar-pane-rows'],
     aliases: ['theme', 'display', 'sidebar', 'zoom', 'contrast', 'accessibility', 'custom theme', 'css', 'restyle', 'colors'],
   },
   {
     id: 'terminal',
     label: 'Terminal',
-    description: 'Terminal display, selection, references, shell, and power behavior.',
+    description: 'Terminal display, keyboard, selection, references, shell, and power behavior.',
     icon: Terminal,
-    settingIds: ['terminal-font-family', 'terminal-font-size', 'terminal-power-mode', 'terminal-copy-on-select', 'terminal-references-enabled', 'terminal-reference-paste-mode', 'terminal-reference-line-count', 'terminal-shell'],
-    aliases: ['font', 'shell', 'scrollback', 'gpu', 'battery', 'copy', 'select', 'selection', 'clipboard', 'popover', '@', 'mention', 'picker'],
+    ...terminalSettingsFor(rendererTerminalPlatform()),
   },
   {
     id: 'links',
@@ -73,8 +97,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'AI & Agents',
     description: 'Agent defaults, context, and CLI installations.',
     icon: Bot,
-    settingIds: ['chat-tabs', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'claude-executable'],
-    aliases: ['chat tabs', 'chat', 'pane chat', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor'],
+    settingIds: ['chat-tabs', 'chat-prompt-suggestions', 'chat-tab-keys', 'default-pane-chat-agent', 'mcp-registration', 'mcp-toolsets', 'answer-prompts-from-pane', 'agent-farm-telemetry', 'agent-skill', 'agent-context', 'session-import', 'session-defaults', 'snooze-morning', 'claude-executable'],
+    aliases: ['chat tabs', 'chat', 'pane chat', 'suggest next prompt', 'autocomplete', 'permission', 'prompts', 'hooks', 'agents.md', 'mcp', 'tools', 'skill', 'import', 'migrate', 'conductor', 'agent farm', 'telemetry', 'snooze', 'morning'],
   },
   {
     id: 'agents',
@@ -89,16 +113,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Approvals',
     description: 'What agents are waiting on you for, answered from any app.',
     icon: Inbox,
-    settingIds: ['notify-enabled', 'notify-cards-on', 'notify-show-outside', 'notify-position', 'notify-shortcut', 'notify-updates-hide-after', 'notify-sound', 'notify-show-details'],
+    settingIds: ['notify-enabled', 'notify-cards-on', 'notify-shortcut', 'notify-updates-hide-after', 'notify-sound', 'notify-show-details'],
     aliases: ['notify', 'approvals', 'questions', 'approve', 'answer', 'ask', 'strip', 'answer all', 'shortcut', 'updates', 'sound', 'details', 'inbox', 'show cards on', 'machine', 'computer'],
-  },
-  {
-    id: 'autopilot',
-    label: 'Autopilot',
-    description: 'Your own instructions for Autopilot.',
-    icon: Navigation,
-    settingIds: ['autopilot-instructions'],
-    aliases: ['autopilot', 'instructions', 'prompt', 'custom prompt', 'tune', 'behavior'],
   },
   {
     id: 'usage',
@@ -121,8 +137,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Machine health',
     description: 'Disk warnings, finished Panes, leaks, and what Pane may clean up by itself.',
     icon: HardDrive,
-    settingIds: ['machine-health-notifications', 'machine-health-disk', 'machine-health-memory', 'machine-health-finished', 'machine-health-leak', 'machine-health-auto-archive', 'machine-health-auto-agent-temp', 'machine-health-auto-paused-scratch', 'machine-health-auto-archived-folders', 'machine-health-auto-pause', 'machine-health-hold-todo-agents', 'machine-health-run-now'],
-    aliases: ['notifications', 'alerts', 'quiet', 'mute', 'storage', 'disk', 'disk space', 'free space', 'memory', 'ram', 'pressure', 'swap', 'leak', 'leaking', 'cleanup', 'clean up', 'resources', 'temp', 'tmp', 'snapshot', 'backup', 'finished', 'archive', 'processes', 'load', 'busy', 'cpu', 'queue', 'hold'],
+    settingIds: ['machine-health-notifications', 'machine-health-disk', 'machine-health-memory', 'machine-health-finished', 'machine-health-leak', 'machine-health-auto-archive', 'machine-health-auto-agent-temp', 'machine-health-auto-paused-scratch', 'machine-health-auto-archived-folders', 'machine-health-auto-pause', 'machine-health-run-now'],
+    aliases: ['notifications', 'alerts', 'quiet', 'mute', 'storage', 'disk', 'disk space', 'free space', 'memory', 'ram', 'pressure', 'swap', 'leak', 'leaking', 'cleanup', 'clean up', 'resources', 'temp', 'tmp', 'snapshot', 'backup', 'finished', 'archive', 'processes'],
   },
   {
     id: 'notifications',
@@ -162,12 +178,12 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     description: 'Provider credentials and voice transcription.',
     icon: BrainCircuit,
     settingIds: ['voice-transcription', 'apns-credentials'],
-    aliases: ['fal', 'openrouter', 'deepgram', 'voice', 'dictation', 'apns', 'push', 'notifications', 'keys'],
+    aliases: ['fal', 'openrouter', 'deepgram', 'voice', 'dictation', 'language', 'multilingual', 'apns', 'push', 'notifications', 'keys'],
   },
   {
     id: 'secrets',
     label: 'Secrets',
-    description: 'Values agents use through runpane secrets exec, on every machine.',
+    description: 'Values agents use in commands and on websites, on every machine.',
     icon: KeyRound,
     settingIds: ['pane-secrets'],
     aliases: ['secret', 'secrets', 'api key', 'token', 'password', 'credentials', 'keychain', 'env', 'environment', 'runpane secrets'],
@@ -177,7 +193,7 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Shortcuts',
     description: 'Application and terminal snippet hotkeys, and game controllers.',
     icon: Keyboard,
-    settingIds: ['keyboard-shortcuts', 'command-palette-shortcut', 'keyboard-shortcut-map', 'controller', 'kitty-keyboard', 'terminal-shortcuts'],
+    settingIds: ['keyboard-shortcuts', 'arrow-keys-open-sessions', 'command-palette-shortcut', 'keyboard-shortcut-map', 'controller', 'kitty-keyboard', 'terminal-shortcuts'],
     aliases: ['hotkeys', 'keyboard', 'keybindings', 'keybinding', 'rebind', 'remap', 'agent shortcut', 'snippets', 'kitty', 'key reporting', 'controller', 'gamepad', 'game controller', 'xbox', 'playstation', 'nintendo', 'button letters'],
   },
   {
@@ -201,8 +217,8 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     label: 'Advanced',
     description: 'Diagnostics, terminal backend, environment paths, and experimental features.',
     icon: SlidersHorizontal,
-    settingIds: ['verbose-logging', 'developer-mode', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'autopilot', 'notes', 'todos', 'attention-inbox'],
-    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'autopilot', 'agent above sessions', 'to-dos', 'todos', 'work list'],
+    settingIds: ['verbose-logging', 'journey-timings', 'pty-host', 'additional-paths', 'mission-control', 'notes', 'session-groups', 'remote-screen', 'auto-continue', 'profiles', 'attention-inbox'],
+    aliases: ['debug', 'verbose', 'developer', 'performance', 'timings', 'pty', 'path', 'experimental', 'mission control', 'inbox', 'attention', 'session groups', 'groups', 'auto-continue', 'auto continue sessions', 'wake orchestrator', 'profiles', 'agent farm', 'telemetry'],
   },
 ] as const;
 

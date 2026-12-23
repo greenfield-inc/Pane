@@ -13,6 +13,7 @@ interface GitFileWatcherInternals {
   transitionToPolling(sessionId: string, worktreePath: string, err: Error): Promise<void>;
   pollStatusSnapshot(sessionId: string): Promise<void>;
   handleWatcherFailure(sessionId: string, err: Error): void;
+  handleFileChange(sessionId: string, filename: string, eventType: string): void;
   watchedSessions: Map<string, { mode: string; watcherErrorLogged: boolean; lastStatusSnapshot?: string }>;
 }
 
@@ -71,6 +72,23 @@ describe('GitFileWatcher pure logic', () => {
     expect(internals.watchedSessions.size).toBe(0);
     expect(exec).not.toHaveBeenCalled();
     expect(logger.warns[0]).toContain('home directory');
+  });
+
+  it('names the files that changed, together, and says when it can\'t', async () => {
+    build();
+    internals.watchedSessions.set('pane', { mode: 'native', watcherErrorLogged: false });
+    const changes: Array<string[] | null> = [];
+    watcher.on('files-changed', (_sessionId: string, paths: string[] | null) => changes.push(paths));
+    internals.handleFileChange('pane', 'src\\a.ts', 'change');
+    internals.handleFileChange('pane', 'src\\a.ts', 'change');
+    internals.handleFileChange('pane', 'b.md', 'rename');
+    expect(changes).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    internals.handleFileChange('pane', 'b.md', 'change');
+    internals.handleFileChange('pane', '', 'change');
+    internals.handleFileChange('pane', 'c.md', 'change');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(changes).toEqual([['src/a.ts', 'b.md'], null]);
   });
 
   describe('isIgnoredEventPath', () => {

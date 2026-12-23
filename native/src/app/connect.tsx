@@ -1,11 +1,13 @@
 import * as Linking from 'expo-linking';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useHostsStore } from '@/auth/hostsStore';
 import { PRIVACY_POLICY_URL } from '@/features/app/privacyPolicy';
 import { ComputersScreen } from '@/features/computers/ComputersScreen';
+import { Onboarding } from '@/features/onboarding/Onboarding';
+import { useOnboarding } from '@/features/onboarding/onboardingFlow';
 import { ConnectForm } from '@/features/pairing/ConnectForm';
 import { PairingCamera } from '@/features/pairing/PairingCamera';
 import { useTheme } from '@/theme';
@@ -17,7 +19,8 @@ import { useControllerActions } from '@/features/controller/useControllerActions
 const GET_PANE_URL = 'https://runpane.com';
 
 /**
- * First launch opens on the camera: scan the code in Pane on your computer. Below it: paste a
+ * The very first launch walks the onboarding (the logo, what Pane on a phone does, how to pair).
+ * After it, this opens on the camera: scan the code in Pane on your computer. Below it: paste a
  * connection code, use Tailscale instead (Your computers), or try the demo.
  */
 export default function ConnectScreen() {
@@ -26,6 +29,30 @@ export default function ConnectScreen() {
   const [mode, setMode] = useState<'camera' | 'connect' | 'computers'>('camera');
   // A controller's B leaves Tailscale or the code form, like their Back link.
   useControllerActions('home', { 'controller-back': () => (mode === 'camera' ? false : setMode('camera')) });
+  const onboarded = useOnboarding(state => state.seen);
+  const markOnboarded = useOnboarding(state => state.markSeen);
+  // A pairing link opened from the phone's camera pairs over the onboarding; that counts as done.
+  useEffect(() => useHostsStore.subscribe(state => {
+    if (state.profiles.length > 0) markOnboarded();
+  }), [markOnboarded]);
+
+  if (!onboarded) {
+    return (
+      <Onboarding
+        onScan={markOnboarded}
+        onSkip={markOnboarded}
+        onOtherWays={() => {
+          setMode('connect');
+          markOnboarded();
+        }}
+        onDemo={() => {
+          markOnboarded();
+          startDemo();
+        }}
+        onGetPane={() => void Linking.openURL(GET_PANE_URL)}
+      />
+    );
+  }
 
   if (mode === 'camera') {
     return (

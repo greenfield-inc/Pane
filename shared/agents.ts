@@ -22,6 +22,12 @@ export interface AgentChatConfig {
   paneMcpHttp?: boolean;
   /** How the agent marks skills and takes them in a message; absent when it does not mark them (schema.json). */
   skills?: 'meta' | 'dollar';
+  /** The model of Pane's plain Agent Farm profile, pane/<agent> (T-63). */
+  profileModel?: string;
+  /** The company whose service reads this agent's conversations, named before a transcript is handed to it (T-220). */
+  provider?: string;
+  /** A switch to another Agent Farm profile of this agent keeps the conversation (T-63). */
+  profileSwitchKeepsConversation?: boolean;
   legacyClients?: boolean;
   registryIds?: readonly string[];
 }
@@ -31,13 +37,30 @@ export interface AgentSessionConfig {
   flag: string;
   minimumVersion: string;
   idPattern: string;
+  /** Other flags that open a conversation by id, such as aliases for `flag`. */
+  idFlags?: readonly string[];
+  /** Multiline pattern whose first capture group reads the conversation id printed when the TUI exits. */
+  exitIdPattern?: string;
+  /** A log the running CLI writes; Pane directs each launch with `flag` or matches `dir` by pid and reads the open conversation's id. */
+  idLog?: { flag?: string; dir: string; pidPattern: string; idPattern: string };
   /** The flag also creates the conversation, so Pane picks the id and every launch runs the same command. */
   paneChoosesId?: boolean;
   /** Flags with which a command picks its own conversation; Pane runs that command unchanged. */
   selectors?: readonly string[];
 }
 
+/** One headless turn that names a new worktree (schema.json). */
+export interface AgentNamingConfig {
+  model: string;
+  args: readonly string[];
+  output: 'result-json' | 'last-message-file';
+  settings?: { flag: string; value: object };
+  mcpList?: readonly string[];
+}
+
 interface AgentConfigBase {
+  naming?: AgentNamingConfig;
+  models?: { flag: string };
   title: string;
   label: string;
   icon: string;
@@ -57,9 +80,11 @@ interface AgentConfigBase {
     configDir?: string;
     session?: AgentSessionConfig;
   };
-  install: { url: string; command: string };
+  install: { url: string; command: string; fallbackPaths?: readonly string[] };
   /** Transcript folders, relative to the home the CLI runs with. */
   transcriptDirs?: readonly string[];
+  /** Its `/compact`: whether it takes words that say what to keep; absent when it has none. */
+  compact?: 'message' | 'plain';
   /** Per-session temp folders: `{tmp}` is /tmp on macOS and Linux, the OS temp folder on Windows; `{uid}` the user id. */
   tempDirs?: readonly string[];
   onboarding?: boolean;

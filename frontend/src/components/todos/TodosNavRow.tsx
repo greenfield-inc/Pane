@@ -5,8 +5,8 @@ import { toggleTodos } from './todosNavigation';
 import { useTodosNav } from './useTodoEntries';
 import { useTodosEnabled } from '../../stores/todosStore';
 
-/** The sidebar row classes ProjectSessionList's other entries use (Loops, Approvals). */
-const ROW = 'mx-2 flex w-[calc(100%-1rem)] items-center gap-2 px-2 text-left transition-colors h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary';
+/** The sidebar row classes ProjectSessionList's other entries use (Approvals). */
+const ROW = 'mx-2 flex w-[calc(100%-1rem)] items-center gap-2 px-2 text-left transition-colors h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary';
 
 /**
  * Opens To-dos, and clicked again returns to the view you left (D-409). The Working spinner shows
@@ -52,6 +52,7 @@ export function TodosRailButton({ buttonClass, activeClass, idleClass }: { butto
     <button
       type="button"
       data-testid="compact-todos"
+      data-sidebar-destination
       data-compact-rail-item
       onClick={toggleTodos}
       aria-pressed={nav.open}

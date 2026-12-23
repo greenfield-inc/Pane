@@ -28,9 +28,12 @@ export function machineColorVar(slot: number): string {
   return `var(--color-machine-${slot + 1})`;
 }
 
-/** "travel-laptop · macOS": what a mark's tooltip says. */
-export function machineMarkTitle(machine: { name: string; os: MachineOs | null }): string {
-  return machine.os ? `${machine.name} · ${machine.os}` : machine.name;
+/** What a row's mark says of a machine that stopped answering: `reconnecting` for its first minutes, then `offline`. */
+export type MarkOutage = 'reconnecting' | 'offline';
+
+/** "travel-laptop · macOS": what a mark's tooltip says, ending "· reconnecting" or "· offline" for a machine that stopped answering. */
+export function machineMarkTitle(machine: { name: string; os: MachineOs | null }, outage: MarkOutage | null = null): string {
+  return [machine.name, machine.os, outage].filter(Boolean).join(' · ');
 }
 
 /**
@@ -40,7 +43,8 @@ export function machineMarkTitle(machine: { name: string; os: MachineOs | null }
 export function MachineMark({ letters, slot, presence = 'solid', size, className }: MachineMarkProps) {
   const { tile, one, two } = SIZES[size];
   const color = machineColorVar(slot);
-  const style: CSSProperties = { width: tile, height: tile, color };
+  // A row mark stays an 18px square, and widens for wide letters (WW) instead of clipping them.
+  const style: CSSProperties = size === 'row' ? { minWidth: tile, height: tile, paddingInline: 1, color } : { width: tile, height: tile, color };
   if (size !== 'logo') style.backgroundColor = `color-mix(in srgb, ${color} 16%, transparent)`;
   if (size === 'rail') style.boxShadow = `inset 0 0 0 1.5px color-mix(in srgb, ${color} 70%, transparent)`;
   return (
@@ -61,13 +65,15 @@ export function MachineMark({ letters, slot, presence = 'solid', size, className
 }
 
 /**
- * A row's machine: its 18px mark, read as "on travel-laptop". The row puts it in a fixed
- * 18px box, so names of any length line up down the list.
+ * A list row's machine as its 18px mark, read as "on travel-laptop" (the command palette's rows;
+ * the All machines sidebar tints its rows instead). A machine that just stopped answering pulses
+ * its mark and reads "on travel-laptop, reconnecting"; one gone longer dims it and reads
+ * "on travel-laptop, offline". The rest of the row keeps its own look.
  */
-export function MachineRowMark({ machine, className }: { machine: { name: string; letters: string; slot: number }; className?: string }) {
+export function MachineRowMark({ machine, outage = null, className }: { machine: { name: string; letters: string; slot: number }; outage?: MarkOutage | null; className?: string }) {
   return (
-    <span role="img" aria-label={`on ${machine.name}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
-      <MachineMark letters={machine.letters} slot={machine.slot} size="row" />
+    <span role="img" aria-label={`on ${machine.name}${outage ? `, ${outage}` : ''}`} data-testid="machine-row-mark" className={cn('inline-flex flex-none', className)}>
+      <MachineMark letters={machine.letters} slot={machine.slot} size="row" presence={outage === 'reconnecting' ? 'pulsing' : outage ? 'dimmed' : 'solid'} />
     </span>
   );
 }

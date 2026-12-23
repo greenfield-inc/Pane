@@ -15,6 +15,7 @@
         'oled': ['dark', 'oled'],
         'dusk': ['dark', 'dusk'],
         'dusk-oled': ['dark', 'dusk', 'dusk-oled'],
+        'graphite': ['dark', 'graphite'],
         'forge': ['dark', 'forge'],
         'ember': ['dark', 'ember'],
         'aurora': ['dark', 'aurora'],
@@ -37,6 +38,8 @@
         'low-fatigue': ['dark', 'low-fatigue'],
         'high-legibility': ['light', 'high-legibility'],
       };
+      // Sharp themes draw the Hybrid window base, the rest Layers (shared/theme/themeCatalog.ts SHARP_THEMES).
+      const sharpThemes = ['light', 'forge', 'night-owl', 'night-owl-oled', 'terracotta', 'dark', 'oled', 'acid', 'folio', 'newsprint', 'dot-matrix'];
       try {
         const defaults = { appearanceMode: 'system', theme: 'folio', systemLightTheme: 'folio', systemDarkTheme: 'dusk-oled' };
         const snapshot = window.electronAPI?.appearanceSnapshot;
@@ -55,12 +58,14 @@
         const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
         let resolved = mode === 'fixed' ? fixedTheme : (prefersDark ? darkTheme : lightTheme);
         let custom = [];
+        let customCorners;
         if (resolved === 'custom') {
           // The Custom theme shows as its base with its cached colours; its CSS follows from src/utils/customTheme.ts,
           // which also replaces these colours with its own checked sheet.
           let cachedCustom;
           try { cachedCustom = JSON.parse(localStorage.getItem('pane.custom-theme.v1') || 'null'); } catch { cachedCustom = undefined; }
           const base = cachedCustom?.base;
+          customCorners = cachedCustom?.theme?.corners;
           custom = Object.prototype.hasOwnProperty.call(themeClasses, base) ? ['pane-custom-theme'] : [];
           resolved = custom.length ? base : (mode === 'system' && prefersDark ? defaults.systemDarkTheme : defaults.theme);
           // Only colour tokens with plain hex or rgb() values, which cannot load anything.
@@ -76,11 +81,15 @@
         window.__paneBootstrapThemeClasses = [...themeClasses[resolved], ...custom];
         document.documentElement.classList.add(...window.__paneBootstrapThemeClasses);
         document.documentElement.style.colorScheme = themeClasses[resolved][0];
+        // A Custom theme's own corners name its base; otherwise its palette's do (shared/types/customTheme.ts shownWindowBase).
+        const corners = custom.length && ['sharp', 'rounded'].includes(customCorners) ? customCorners : (sharpThemes.includes(resolved) ? 'sharp' : 'rounded');
+        document.documentElement.setAttribute('data-pane-base', corners === 'sharp' ? 'hybrid' : 'layers');
         if (localStorage.getItem('high-contrast') === 'true') document.documentElement.classList.add('high-contrast');
       } catch {
         window.__paneBootstrapThemeClasses = ['light', 'folio'];
         document.documentElement.classList.add(...window.__paneBootstrapThemeClasses);
         document.documentElement.style.colorScheme = 'light';
+        document.documentElement.setAttribute('data-pane-base', 'hybrid');
         if (localStorage.getItem('high-contrast') === 'true') document.documentElement.classList.add('high-contrast');
       }
     </script>
@@ -92,6 +101,21 @@
       if (localStorage.getItem('high-contrast') === 'true') document.body.classList.add('high-contrast');
     </script>
     <div id="root"></div>
+    <script>
+      // The first launch's ground: main decided this launch plays the animation (--pane-launch-intro)
+      // and made the window this colour, so it is the first frame too. src/launchIntro/launchIntro.ts
+      // draws the animation over it; LAUNCH_COLORS.background (shared/constants/launchIntro.ts) is
+      // this colour. A reload is not a launch.
+      (() => {
+        if (!window.electronAPI?.launchIntro) return;
+        if (performance.getEntriesByType('navigation')[0]?.type === 'reload') return;
+        const ground = document.createElement('div');
+        ground.id = 'pane-launch-intro';
+        ground.setAttribute('aria-hidden', 'true');
+        Object.assign(ground.style, { position: 'fixed', inset: '0', zIndex: '2147483600', background: '#010409' });
+        document.body.append(ground);
+      })();
+    </script>
     <script>
       // The launch outline: the window's first frame, drawn before the app's code loads (main shows
       // the window on it). The title bar, sidebar and, when launch reopens a chat, that chat's message
@@ -177,10 +201,9 @@
             input.style.height = 'auto';
             input.style.height = `${input.scrollHeight}px`;
           });
-          const attach = el('button', 'chat-icon', {});
-          attach.type = 'button';
-          attach.tabIndex = -1;
-          attach.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus h-4 w-4" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>';
+          // Static Lucide Plus and ArrowUp match the composer until React takes over.
+          const attach = el('span', 'chat-icon chat-plus', {});
+          attach.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>';
           const send = el('button', 'chat-send', {});
           send.type = 'button';
           send.disabled = true;
@@ -193,7 +216,8 @@
                   el('div', 'agent-chat chat-tab absolute inset-0 flex min-h-0 flex-col', {},
                     el('div', 'min-h-0 flex-1'),
                     el('div', 'chat-composer-footer', {},
-                      el('div', 'chat-composer', {}, input,
+                      el('div', 'chat-composer', {},
+                        el('div', 'chat-input-box', {}, input),
                         el('div', 'chat-composer-actions', {}, attach, el('div', 'chat-composer-end', {}, send)))))),
                 dock ? el('div', 'flex-shrink-0 border-t border-border-primary', { height: `${dock}px` },
                   el('div', 'h-8 border-b border-border-primary bg-surface-primary')) : ''),

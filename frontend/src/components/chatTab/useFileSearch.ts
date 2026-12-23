@@ -10,7 +10,7 @@ const SEARCHING: FileSearch = { rows: [], status: 'searching', query: '' };
  * The @ menu's files from the host. A menu that just opened searches at once; typing waits for
  * the last key. Earlier rows stay until the newer ones arrive. `query` is undefined while closed.
  */
-export function useFileSearch(client: ChatTabClient, panelId: string, query: string | undefined): FileSearch {
+export function useFileSearch(client: ChatTabClient | undefined, panelId: string | undefined, query: string | undefined): FileSearch {
   const open = query !== undefined;
   const [search, setSearch] = useState(SEARCHING);
   const [typed, setTyped] = useState(false);
@@ -21,7 +21,7 @@ export function useFileSearch(client: ChatTabClient, panelId: string, query: str
     return undefined;
   }, [open]);
   useEffect(() => {
-    if (query === undefined) return undefined;
+    if (query === undefined || !client || !panelId) return undefined;
     let current = true;
     const run = () => {
       setTyped(true);

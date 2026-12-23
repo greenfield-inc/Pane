@@ -4,6 +4,8 @@ import * as path from 'path';
 import { isMainThread, parentPort, Worker } from 'worker_threads';
 import { PANE_SCRATCH_FOLDER } from '../../../../shared/constants/paneFolders';
 import { PaneError } from '../../../../shared/paneError';
+// This file is also the worker's entry: each thread has its own Electron fs patch, and the walk stats every file.
+import '../../asarGuard';
 
 /** A folder to size; with `split`, its node_modules and ignored folders are counted apart. */
 export interface SizeRequest {

@@ -17,7 +17,7 @@ const migration: NotifyQuestion = { ui: 'approve', title: 'Apply migration 0042 
 
 function makeQueue(overrides: Partial<NotifySettings> = {}, machine?: string) {
   // The floating strip is off by default; these tests are about it.
-  let settings: NotifySettings = { ...DEFAULT_NOTIFY_SETTINGS, showOutsidePane: true, ...overrides };
+  let settings: NotifySettings = { ...DEFAULT_NOTIFY_SETTINGS, ...overrides };
   const queue = new NotifyQueue({ settings: () => settings, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [], machine });
   return {
     queue,
@@ -66,6 +66,18 @@ describe('NotifyQueue', () => {
     expect(back.find(item => item.title === sessionStore.title)?.todo).toEqual({ number: 1, title: 'Invoice PDFs' });
   });
 
+  it('still shows a card To-dos raised on a linked computer with an older Pane, which still runs To-dos, and sends the answer there', async () => {
+    const env = { settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: true, shortcutRegistered: () => true, instructionFiles: () => [] };
+    const older = new NotifyQueue(env);
+    const here = new NotifyQueue({ ...env, todosOff: () => true });
+    void ask(older, { ui: 'options', title: 'Review it', choices: [{ label: 'Accept' }, { label: 'Ask for changes' }], todo: { number: 1, title: 'Invoice PDFs', kind: 'review' } }, { name: 'T-1', agent: 'Pane' });
+    here.setRemote('studio', { machine: 'mac-studio', online: true, state: older.sharedState() });
+    const [card] = here.snapshot().items;
+    expect(card).toMatchObject({ title: 'Review it', state: 'waiting', machineId: 'studio' });
+    expect(here.snapshot().queue).toEqual([card.id]);
+    expect(here.remoteTarget(card.id)).toMatchObject({ machineId: 'studio', online: true });
+  });
+
   it('withdraws the cards of paused tabs, leaving nothing in Notify and telling their agents', async () => {
     const { queue } = makeQueue();
     const paused = ask(queue, sessionStore, claude);
@@ -78,6 +90,21 @@ describe('NotifyQueue', () => {
     expect(paused.result).toMatchObject({ unavailable: 'Its tab was paused in Pane.' });
     expect(queue.hasOpenFor(['panel-1'])).toBe(false);
     expect(queue.snapshot().items.map(item => item.source.panelId)).toEqual(['panel-2']);
+  });
+
+  it("lets go of a put-away loop tab's call and keeps its card waiting for the answer", async () => {
+    const { queue } = makeQueue();
+    const call = ask(queue, sessionStore, claude);
+    const id = onlyId(queue);
+
+    queue.letGoForPanels(['panel-1']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(call.result).toMatchObject({ waiting: true, id });
+    expect(queue.snapshot().queue).toEqual([id]);
+
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(queue.snapshot().items.find(item => item.id === id)).toMatchObject({ state: 'answered', answerSummary: 'Keep Redis' });
   });
 
   it('a dismissed card passes the move check, then ends like any other when the move pauses its tab', async () => {
@@ -240,6 +267,7 @@ describe('NotifyQueue', () => {
 
   it('shows an update on screen when nothing else is up, and sends it to the inbox while a question shows', async () => {
     const { queue } = makeQueue({ updatesHideAfterSeconds: 6 });
+    queue.setPaneFocused(true);
     const checks: NotifyQuestion = { ui: 'info', title: 'PR #812 checks passed' };
 
     expect(await queue.ask({ question: checks, source: claude })).toEqual({ delivered: 'screen' });
@@ -254,6 +282,7 @@ describe('NotifyQueue', () => {
 
   it('pauses the countdown of an update while it is hovered', async () => {
     const { queue } = makeQueue({ updatesHideAfterSeconds: 6 });
+    queue.setPaneFocused(true);
     await queue.ask({ question: { ui: 'info', title: 'Deploy finished' }, source: claude });
     const id = queue.snapshot().items[0].id;
 
@@ -304,6 +333,67 @@ describe('NotifyQueue', () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(await call).toEqual({ answer: 'Keep Redis' });
     expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('answered');
+  });
+
+  it('ends a call past its 15 minutes when the answer held at the cap is undone', async () => {
+    const { queue } = makeQueue();
+    let call = queue.ask({ question: sessionStore, source: outside, returnAfterMs: 50_000 });
+    const id = onlyId(queue);
+    for (let round = 0; round < 17; round += 1) {
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(await call).toMatchObject({ waiting: true });
+      call = queue.ask({ resume: id, source: outside, returnAfterMs: 50_000 });
+    }
+    await vi.advanceTimersByTimeAsync(49_000);
+
+    // Answered at 14:59 and undone at 15:01, after the cap passed during the hold.
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(2_000);
+    queue.run({ type: 'undo', id });
+    expect(await call).toEqual({ unavailable: 'Nobody answered within 15 minutes.', next: 'Ask in the terminal instead.' });
+    expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('expired');
+  });
+
+  it('keeps an answer given late in the resume grace, though no resume arrives before its Undo hold ends', async () => {
+    const { queue } = makeQueue();
+    const first = queue.ask({ question: sessionStore, source: outside, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+
+    // 28 s into the 30 s grace: the Undo hold ends after it.
+    await vi.advanceTimersByTimeAsync(28_000);
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(queue.snapshot().items.find(item => item.id === id)?.state).toBe('answered');
+    expect(await queue.ask({ resume: id, source: outside })).toEqual({ answer: 'Keep Redis' });
+  });
+
+  it('gives a client between resume calls a new grace when an answer is undone, then expires it', async () => {
+    const { queue } = makeQueue();
+    const first = queue.ask({ question: sessionStore, source: outside, returnAfterMs: 50_000 });
+    await vi.advanceTimersByTimeAsync(50_000);
+    const waiting = await first;
+    const id = 'id' in waiting ? waiting.id : '';
+    const state = () => queue.snapshot().items.find(item => item.id === id)?.state;
+
+    await vi.advanceTimersByTimeAsync(28_000);
+    queue.run({ type: 'answer', id, answer: { choice: 'Keep Redis' } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    queue.run({ type: 'undo', id });
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(state()).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state()).toBe('expired');
+  });
+
+  it('takes a bare pick of an option an older agent marked needsText as the answer (D-653)', async () => {
+    const { queue } = makeQueue();
+    const answer = queue.ask({ question: { ui: 'options', title: 'Email the print shop?', choices: [{ label: 'Send it' }, { label: 'Change something', needsText: true }] }, source: claude });
+    // A phone's button or Watch sends the pick alone.
+    queue.run({ type: 'answer', id: onlyId(queue), answer: { choice: 'Change something' } });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await answer).toEqual({ answer: 'Change something' });
   });
 
   it('delivers an answer given between two resume calls to the next one', async () => {
@@ -380,29 +470,24 @@ describe('NotifyQueue', () => {
     expect(queue.snapshot().items).toEqual([]);
   });
 
-  it('chooses where the strip shows from focus, Show outside Pane, Pause and the round', () => {
-    const { queue, setSettings } = makeQueue();
+  it('shows the strip only inside Pane, and not while paused or with the round open', () => {
+    const { queue } = makeQueue();
     ask(queue, sessionStore);
-    expect(queue.snapshot().stripSurface).toBe('window');
+    expect(queue.snapshot().stripSurface).toBeNull();
 
     queue.setPaneFocused(true);
     expect(queue.snapshot().stripSurface).toBe('pane');
-    queue.setPaneFocused(false);
-    setSettings({ showOutsidePane: false });
-    expect(queue.snapshot().stripSurface).toBeNull();
-
-    setSettings({ showOutsidePane: true });
     queue.run({ type: 'pause', minutes: 60 });
     expect(queue.snapshot()).toMatchObject({ stripSurface: null, pausedUntil: expect.any(Number) });
     vi.advanceTimersByTime(60 * 60_000);
-    expect(queue.snapshot().stripSurface).toBe('window');
+    expect(queue.snapshot().stripSurface).toBe('pane');
 
     queue.setRoundOpen(true);
     expect(queue.snapshot().stripSurface).toBeNull();
   });
 
-  it('off by default, hands each question over once for a system notification while Pane is in the background', () => {
-    const { queue } = makeQueue({ showOutsidePane: DEFAULT_NOTIFY_SETTINGS.showOutsidePane });
+  it('hands each question over once for a system notification while Pane is in the background', () => {
+    const { queue } = makeQueue();
     const titles = () => queue.takeUnannounced().map(item => item.title);
     ask(queue, sessionStore);
     expect(queue.snapshot().stripSurface).toBeNull();
@@ -430,11 +515,8 @@ describe('NotifyQueue', () => {
     expect(titles()).toEqual(['Which session store should the refactor use?']);
   });
 
-  it('hands over no notification for a floating card, or a health card', () => {
-    const { queue, setSettings } = makeQueue();
-    ask(queue, sessionStore);
-    expect(queue.takeUnannounced()).toEqual([]);
-    setSettings({ showOutsidePane: false });
+  it('hands over no notification for a health card', () => {
+    const { queue } = makeQueue();
     ask(queue, { ...migration, machineHealth: { kind: 'disk', level: 'critical', hostname: 'mac', rows: [], agentPrompt: '' } });
     expect(queue.takeUnannounced()).toEqual([]);
   });
@@ -541,6 +623,59 @@ describe('NotifyQueue across machines', () => {
 
     expect(hostCall.result).toEqual({ answer: 'Keep Redis' });
     expect(laptopCall.result).toEqual({ approved: true });
+  });
+
+  describe('an answer names the version it was given to', () => {
+    /** A plan approval its asker has updated once: it is at version 2. */
+    const updatedOnce = () => {
+      const { queue: host } = makeQueue({}, 'mac-studio');
+      const call = ask(host, { ui: 'approve', title: 'Approve plan v1?' }, claude);
+      const id = onlyId(host);
+      void host.update({ panelId: claude.panelId }, id, { asked: '', whatChanged: 'Dropped the cache step', title: 'Approve plan v2?' });
+      expect(host.snapshot().items[0]).toMatchObject({ title: 'Approve plan v2?', version: 2, state: 'waiting' });
+      return { host, id, call };
+    };
+
+    it('refuses one given to an earlier version, from another screen or this one, and the question keeps waiting', () => {
+      const { host, id, call } = updatedOnce();
+      const stale = { type: 'answer' as const, id, answer: { approved: true }, version: 1 };
+      expect(() => host.runRemote(stale, 'Apple Watch', null)).toThrow(expect.objectContaining({
+        code: 'ERR_NOTIFY_CHANGED',
+        message: 'This question changed: auth-refactor updated it after the version you answered (you saw version 1, it is now version 2). Nothing was sent.',
+        next: 'Review the new version, then answer again.',
+      }));
+      expect(() => host.run(stale)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      expect(host.snapshot().items[0]).toMatchObject({ state: 'waiting', version: 2 });
+      expect(call.result).toBeUndefined();
+    });
+
+    it('takes one given to the current version', async () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, "Parsa's iPhone", null);
+      expect(host.snapshot().items[0]).toMatchObject({ state: 'sent', answeredOn: "Parsa's iPhone" });
+    });
+
+    it('takes one that names no version, as a phone from before versions were sent gives it', () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true } }, "Parsa's iPhone", null);
+      expect(host.snapshot().items[0].state).toBe('sent');
+    });
+
+    it('counts an item never updated as version 1', () => {
+      const { queue: host } = makeQueue({}, 'mac-studio');
+      ask(host, migration, claude);
+      const id = onlyId(host);
+      expect(host.snapshot().items[0].version).toBeUndefined();
+      expect(() => host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, 'parsa-devbox', null)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      host.run({ type: 'answer', id, answer: { approved: true }, version: 1 });
+      expect(host.snapshot().items[0].state).toBe('sent');
+    });
+
+    it('says an answered question was answered, whichever version the late answer names', () => {
+      const { host, id } = updatedOnce();
+      host.runRemote({ type: 'answer', id, answer: { approved: true }, version: 2 }, "Parsa's iPhone", null);
+      expect(() => host.runRemote({ type: 'answer', id, answer: { approved: false }, version: 1 }, 'Apple Watch', null)).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_ANSWERED' }));
+    });
   });
 
   it('holds an answer from another device on every screen, and Undo from a third one brings it back everywhere', async () => {

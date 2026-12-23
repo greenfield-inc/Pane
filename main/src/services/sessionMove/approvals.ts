@@ -29,7 +29,7 @@ function inRoots(scope: ApprovalScope, file: string): boolean {
 
 function keepsLink(scope: ApprovalScope, link: NotifyLink): boolean {
   if ('path' in link) return inRoots(scope, link.path);
-  if ('url' in link && hasFileProtocol(link.url)) {
+  if ('url' in link && !('panel' in link) && hasFileProtocol(link.url)) {
     try {
       return inRoots(scope, fileURLToPath(link.url));
     } catch {

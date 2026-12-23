@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceCursorStore } from './workspaceCursorStore';
 
 const tempDirectories: string[] = [];
@@ -54,5 +54,26 @@ describe('WorkspaceCursorStore', () => {
     now += 31 * 24 * 60 * 60 * 1000;
     expect(store.evictStale()).toEqual(['stale']);
     expect(store.get('stale')).toBeUndefined();
+  });
+
+  it('survives a deferred save that fails, and saves once the disk lets it', () => {
+    vi.useFakeTimers();
+    try {
+      const file = cursorFile();
+      const folder = path.dirname(file);
+      const store = new WorkspaceCursorStore(file);
+      store.create('monitor', 1, 'epoch-one');
+      fs.rmSync(folder, { recursive: true });
+      fs.writeFileSync(folder, 'in the way');
+      store.saveSoon(() => store.advance('monitor', 5, 'epoch-one'));
+      expect(() => vi.advanceTimersByTime(1_000)).not.toThrow();
+      expect(() => store.flush()).not.toThrow();
+
+      fs.rmSync(folder);
+      vi.advanceTimersByTime(30_000);
+      expect(new WorkspaceCursorStore(file).get('monitor')).toMatchObject({ gen: 5 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

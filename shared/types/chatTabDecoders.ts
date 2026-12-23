@@ -31,7 +31,7 @@ const event: BoundarySchema<ChatTabEvent> = boundary.object({
 const problem: BoundarySchema<ChatTabProblem> = boundary.object({
   code: boundary.enumeration('signed-out', 'not-installed', 'adapter-setup', 'exited', 'failed', 'unsupported-host'),
   message: boundary.string, next: boundary.string,
-  action: boundary.optional(boundary.enumeration('sign-in', 'install', 'restart')), url: boundary.optional(boundary.string),
+  action: boundary.optional(boundary.enumeration('sign-in', 'install', 'restart', 'reload-profile')), url: boundary.optional(boundary.string),
 });
 const image = boundary.object({ mimeType: boundary.string, data: boundary.string });
 const queued: BoundarySchema<ChatTabQueuedPrompt> = boundary.object({ operationId: boundary.string, text: boundary.string, images: boundary.optional(boundary.array(image)), queuedAt: boundary.string, stored: boundary.optional(boundary.literal(true)), imageCount: boundary.optional(boundary.number) });
@@ -57,6 +57,7 @@ const view: BoundarySchema<ChatTabView> = boundary.object({
   queue: boundary.array(queued),
   transcript: boundary.optional(transcript),
   messageCount: boundary.number,
+  promptSuggestion: boundary.optional(boundary.string),
   context: boundary.optional(boundary.object({ used: boundary.number, size: boundary.number })),
   tasks: boundary.optional(boundary.array(boundary.object({ id: boundary.string, kind: boundary.string, title: boundary.optional(boundary.string), startedAt: boundary.string, canStop: boundary.optional(boundary.literal(false)) }))),
   clearedAt: boundary.optional(boundary.string),

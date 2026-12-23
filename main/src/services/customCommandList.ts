@@ -1,6 +1,6 @@
 import { PaneError } from '../../../shared/paneError';
 import { validateCustomCommandResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
-import type { CustomCommand } from '../types/config';
+import type { CustomCommand } from '../../../shared/types/config';
 
 /**
  * Edits to a machine's ordered list of saved launch commands (`customCommands` in config.json).

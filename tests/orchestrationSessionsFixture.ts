@@ -3,9 +3,12 @@
 // orchestration host, and the gestures the specs share.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { installElectronApiMock, type ElectronApiMockOptions } from './electronApiMock';
+import type { SessionTrigger } from '../shared/types/sessionTrigger';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import type { TailnetMachineList } from '../shared/types/workspaceAccess';
 import type { NotifySnapshot } from '../shared/types/notify';
+import type { OrchestrationPanePr, OrchestrationSessionOverview, SessionSnooze } from '../shared/types/orchestrationSession';
+import type { SessionInstructionMode } from '../shared/types/sessionProfile';
 import type { CustomCommandResume } from '../shared/types/customCommandResume';
 
 export type UiAssociationFixture = {
@@ -31,7 +34,13 @@ export type UiPaneOverviewFixture = {
     state: string;
     hasUncommittedChanges?: boolean;
   };
+  pr?: OrchestrationPanePr;
+  report?: OrchestrationSessionOverview['panes'][number]['report'];
+  machine?: OrchestrationSessionOverview['panes'][number]['machine'];
 };
+
+/** What the live board reads beside a Session's Panes. */
+export type UiOverviewFacts = Partial<Pick<OrchestrationSessionOverview, 'activity' | 'previousOpenedAt' | 'statusFile'>>;
 
 export type UiSessionFixture = {
   runtime?: 'windows' | 'wsl';
@@ -39,9 +48,13 @@ export type UiSessionFixture = {
   id: string;
   name: string;
   agent: 'claude' | 'codex' | 'cursor';
+  /** The Agent Farm profile the Session runs (T-63); the row shows its avatar. */
+  agentProfile?: { ref: string; hash: string };
+  agentProfileChanged?: true;
   launchCommand?: string;
   customResume?: CustomCommandResume | null;
   profile?: string;
+  instructionMode?: SessionInstructionMode;
   internalSessionId: string;
   panelIds: Record<'claude' | 'codex' | 'cursor', string>;
   goal: string;
@@ -63,7 +76,11 @@ export type UiSessionFixture = {
   createdAt: string;
   updatedAt: string;
   archived: boolean;
+  /** The host's order of the last reply and the last view (unread Sessions, T-117). */
+  readState?: { clock: number; viewed: number; replied: number };
   isPinned: boolean;
+  snooze?: SessionSnooze;
+  triggers?: SessionTrigger[];
 };
 
 export type SessionFixtureOptions = {
@@ -73,6 +90,7 @@ export type SessionFixtureOptions = {
   listDelayMs?: number;
   getDelayMs?: number;
   overviewPanes?: Record<string, UiPaneOverviewFixture[]>;
+  overviewFacts?: Record<string, UiOverviewFacts>;
   defaultOrchestratorAgent?: UiSessionFixture['agent'];
   initialConfig?: JsonObject;
   rememberPaneLayouts?: boolean;
@@ -81,11 +99,15 @@ export type SessionFixtureOptions = {
   initialPanels?: JsonObject[];
   initialLayout?: JsonObject;
   /** Machines for All machines (T-45): the other machines, their reads, and this computer's name. */
-  machines?: Pick<NonNullable<Parameters<typeof installElectronApiMock>[1]>, 'initialPreferences' | 'machineConnections' | 'workspaceAccess' | 'platform'>;
-  /** To-dos and saved machines, for a Session whose to-dos meet another machine's (T-51). */
-  todos?: ElectronApiMockOptions['todos'];
+  machines?: Pick<NonNullable<Parameters<typeof installElectronApiMock>[1]>, 'initialPreferences' | 'machineConnections' | 'workspaceAccess' | 'platform' | 'machineRunAnswers'>;
+  /** Saved machines, for a Session that meets another machine's. */
   machineConnections?: ElectronApiMockOptions['machineConnections'];
   computers?: ElectronApiMockOptions['computers'];
+  /** The host's Session activity baseline (orchestration-sessions:activity-list); absent, the host has none. */
+  sessionActivity?: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }>;
+  /** This computer's Agent Farm profiles, for the New Session palette (T-63). */
+  agentFarmProfiles?: ElectronApiMockOptions['agentFarmProfiles'];
+  profileEditor?: ElectronApiMockOptions['profileEditor'];
 };
 
 export function sessionFixture(
@@ -170,8 +192,7 @@ export async function installSessionsFixture(
   fixtureOptions: SessionFixtureOptions = {},
 ): Promise<void> {
   await installElectronApiMock(page, {
-    // Session layouts as they are with To-dos on (T-39); a spec that checks To-dos off passes todosEnabled: false.
-    initialConfig: { defaultOrchestratorAgent: fixtureOptions.defaultOrchestratorAgent ?? 'claude', todosEnabled: true, ...fixtureOptions.initialConfig },
+    initialConfig: { defaultOrchestratorAgent: fixtureOptions.defaultOrchestratorAgent ?? 'claude', ...fixtureOptions.initialConfig },
     initialProjects: fixtureOptions.projects ?? [{ id: 1, name: 'Pane fixtures', path: '/tmp/pane-fixtures', active: true }],
     activeProjectId: fixtureOptions.activeProjectId,
     initialSessions: paneSessions,
@@ -180,12 +201,13 @@ export async function installSessionsFixture(
     notifySnapshot: fixtureOptions.notifySnapshot,
     initialPanels: fixtureOptions.initialPanels,
     initialLayout: fixtureOptions.initialLayout,
-    todos: fixtureOptions.todos,
     machineConnections: fixtureOptions.machineConnections,
     computers: fixtureOptions.computers,
+    agentFarmProfiles: fixtureOptions.agentFarmProfiles,
+    profileEditor: fixtureOptions.profileEditor,
     ...fixtureOptions.machines,
   });
-  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, distributions }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; distributions: string[] }) => {
+  await page.addInitScript(({ seed, listDelayMs, getDelayMs, overviewPanes, overviewFacts, distributions, sessionActivity }: { seed: UiSessionFixture[]; listDelayMs: number; getDelayMs: number; overviewPanes: Record<string, UiPaneOverviewFixture[]>; overviewFacts: Record<string, UiOverviewFacts>; distributions: string[]; sessionActivity: Array<{ sessionId: string; state: 'working' | 'idle'; workingPanes: number }> | null }) => {
     type SessionRecord = UiSessionFixture;
     type Selector = { sessionId?: string; name?: string };
     type Update = Partial<Pick<SessionRecord, 'name' | 'goal' | 'context' | 'decisions' | 'blockers' | 'nextAction' | 'archived' | 'isPinned' | 'launchCommand' | 'profile' | 'customResume'>> & { expectedRevision?: number };
@@ -225,6 +247,8 @@ export async function installSessionsFixture(
     let releaseHeldLists = () => {};
     let selectCalls = 0;
     const selectedIds: string[] = [];
+    const createInputs: JsonObject[] = [];
+    const profileCalls: Array<{ action: 'switch' | 'reload'; sessionId: string; ref?: string; agent?: string }> = [];
     let overviewCalls = 0;
     let nextOrchestrationUpdateError: string | null = null;
     type ArchiveSelection = { archivePaneIds: string[]; forcePaneIds: string[] };
@@ -300,6 +324,7 @@ export async function installSessionsFixture(
 
     const api = {
       runtimes: async () => success({ distributions }),
+      activityList: sessionActivity ? async () => success(clone(sessionActivity)) : undefined,
       list: async () => {
         const selected = selectedSessionId && sessions.find(session => session.id === selectedSessionId && !session.archived)
           ? selectedSessionId
@@ -319,7 +344,13 @@ export async function installSessionsFixture(
         changed('selected');
         return success({ sessions: clone(sessions), selectedSessionId });
       },
-      create: async (input: { name: string; goal?: string; context?: string; agent?: SessionRecord['agent']; launchCommand?: string; profile?: string; customResume?: CustomCommandResume | null; runtime?: 'windows' | 'wsl'; wslDistribution?: string; isPinned?: boolean }) => {
+      create: async (input: { name: string; goal?: string; context?: string; agent?: SessionRecord['agent']; agentProfile?: string; launchCommand?: string; profile?: string; instructionMode?: SessionInstructionMode; customResume?: CustomCommandResume | null; runtime?: 'windows' | 'wsl'; wslDistribution?: string; isPinned?: boolean }) => {
+        createInputs.push(clone(input));
+        // As main does: a field the caller leaves out takes the app's Session default.
+        const config = (await window.electronAPI.config.get()).data;
+        const launchCommand = input.launchCommand ?? config?.defaultSessionCommand ?? '';
+        const profile = input.profile ?? config?.defaultSessionProfile;
+        const customResume = input.customResume !== undefined ? input.customResume : config?.defaultSessionResume ?? undefined;
         const id = `created-session-${nextId++}`;
         const record: SessionRecord = {
           id,
@@ -327,9 +358,10 @@ export async function installSessionsFixture(
           runtime: input.runtime,
           wslDistribution: input.wslDistribution,
           agent: input.agent ?? 'claude',
-          launchCommand: input.launchCommand,
-          customResume: input.customResume,
-          profile: input.profile,
+          launchCommand,
+          customResume,
+          profile,
+          instructionMode: input.instructionMode ?? config?.defaultSessionInstructionMode,
           internalSessionId: `__orchestration_session_${id}terminal__`,
           panelIds: {
             claude: `__orchestration_panel_${id}_claude`,
@@ -351,6 +383,9 @@ export async function installSessionsFixture(
           archived: false,
           isPinned: input.isPinned ?? false,
         };
+        // As main does (T-63): a named profile, else Claude or Codex on its own; other agents start directly.
+        if (input.agentProfile) record.agentProfile = { ref: input.agentProfile, hash: 'fixture' };
+        else if (record.agent === 'claude' || record.agent === 'codex') record.agentProfile = { ref: `pane/${record.agent}`, hash: 'fixture' };
         sessions = [...sessions, record];
         selectedSessionId = id;
         persistState();
@@ -386,6 +421,7 @@ export async function installSessionsFixture(
           launchCommand: input.launchCommand ?? record.launchCommand,
           customResume: input.customResume !== undefined ? input.customResume : record.customResume,
           profile: input.profile ?? record.profile,
+          instructionMode: input.instructionMode ?? record.instructionMode,
           revision: record.revision + 1,
           updatedAt: new Date().toISOString(),
         });
@@ -419,6 +455,37 @@ export async function installSessionsFixture(
         persistState();
         changed('reordered');
         return success({ sessions: clone(sessions), selectedSessionId });
+      },
+      // T-63: Switch profile and Reload profile, as the host answers them.
+      switchProfile: async (selector: Selector, request: { ref: string; agent?: string; expect: { agent: string; ref?: string; effect: string } }) => {
+        const record = find(selector);
+        const ref = request.ref;
+        profileCalls.push(request.agent ? { action: 'switch', sessionId: record.id, ref, agent: request.agent } : { action: 'switch', sessionId: record.id, ref });
+        const list = await window.electronAPI.chatTab.profiles();
+        const agent = ref.startsWith('pane/') ? ref.slice('pane/'.length) : request.agent ?? list.profiles.find(entry => entry.ref === ref)?.harness ?? record.agent;
+        const previous = { agent: record.agent, ref: record.agentProfile?.ref };
+        const effect = previous.ref === ref ? 'current' : agent !== record.agent || agent === 'codex' ? 'new-conversation' : 'kept';
+        // As the host: what the person saw must still hold (review F-1).
+        if (effect !== 'current' && (request.expect.agent !== previous.agent || request.expect.ref !== previous.ref || request.expect.effect !== effect)) {
+          return { success: false, error: 'The Session changed since you chose. The Session was not switched.' };
+        }
+        // SAFETY: the fixture's profiles run the configured agents.
+        record.agent = agent as SessionRecord['agent'];
+        record.agentProfile = { ref, hash: 'fixture' };
+        delete record.agentProfileChanged;
+        record.revision += 1;
+        persistState();
+        changed('updated');
+        return success({ session: clone(record), previous, effect });
+      },
+      reloadProfile: async (selector: Selector) => {
+        const record = find(selector);
+        profileCalls.push({ action: 'reload', sessionId: record.id });
+        delete record.agentProfileChanged;
+        record.revision += 1;
+        persistState();
+        changed('updated');
+        return success(clone(record));
       },
       setAgent: async (selector: Selector, agent: SessionRecord['agent']) => {
         const record = find(selector);
@@ -473,7 +540,7 @@ export async function installSessionsFixture(
       overview: async (selector: Selector) => {
         const record = find(selector);
         overviewCalls += 1;
-        return success({ session: clone(record), status: 'unassociated', panes: clone(overviewPanes[record.id] ?? []), activity: clone(record.activity), refreshedAt: new Date().toISOString() });
+        return success({ session: clone(record), status: 'unassociated', panes: clone(overviewPanes[record.id] ?? []), activity: clone(record.activity), refreshedAt: new Date().toISOString(), ...clone(overviewFacts[record.id] ?? {}) });
       },
     };
 
@@ -486,6 +553,8 @@ export async function installSessionsFixture(
       releaseOrchestrationLists: () => { heldLists = null; releaseHeldLists(); },
       getOrchestrationSelectCalls: () => selectCalls,
       getOrchestrationSelectedIds: () => [...selectedIds],
+      getOrchestrationCreateInputs: () => clone(createInputs),
+      getProfileCalls: () => clone(profileCalls),
       getOrchestrationViewRequests: () => clone(viewRequests),
       getOrchestrationOverviewCalls: () => overviewCalls,
       setOrchestrationOverviewPanes: (sessionId: string, panes: UiPaneOverviewFixture[]) => {
@@ -502,6 +571,13 @@ export async function installSessionsFixture(
       emitOrchestrationChanged: (kind = 'updated') => window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId: selectedSessionId, kind } })),
       getOrchestrationSelectedSessionId: () => selectedSessionId,
       getOrchestrationRecord: (sessionId: string) => clone(sessions.find(session => session.id === sessionId) ?? null),
+      // Stands in for the host recording a reply (or a view): the record changes and the host says so.
+      setOrchestrationReadState: (sessionId: string, readState: NonNullable<SessionRecord['readState']>) => {
+        const record = find({ sessionId });
+        record.readState = clone(readState);
+        persistState();
+        window.dispatchEvent(new CustomEvent('orchestration-sessions-changed', { detail: { sessionId, kind: 'replied' } }));
+      },
       failNextOrchestrationUpdate: (message: string) => { nextOrchestrationUpdateError = message; },
       getOrchestrationArchiveSelections: () => clone(archiveSelections),
       blockPaneArchive: (paneId: string, code: string) => { archiveBlocks[paneId] = code; },
@@ -516,7 +592,7 @@ export async function installSessionsFixture(
         selectedSessionId = sessions.find(session => !session.archived)?.id;
       },
     });
-  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, distributions: fixtureOptions.distributions ?? [] });
+  }, { seed: initialSessions, listDelayMs: fixtureOptions.listDelayMs ?? 0, getDelayMs: fixtureOptions.getDelayMs ?? 0, overviewPanes: fixtureOptions.overviewPanes ?? {}, overviewFacts: fixtureOptions.overviewFacts ?? {}, distributions: fixtureOptions.distributions ?? [], sessionActivity: fixtureOptions.sessionActivity ?? null });
 }
 
 export async function dismissStartupDialogs(page: Page): Promise<void> {

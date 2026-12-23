@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ChatTabAnswer, ChatTabQuestion } from '../../../../shared/types/chatTab';
 import { questionAnswer, questionFields, questionSteps, steppedAnswer, stepSummary, unshownRequiredFields, type QuestionField } from '../../../../shared/chatTabQuestions';
+import { isQuestionSubmitKey } from './questionKeys';
 import type { JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { isImeComposing } from '../../utils/ime';
 
 /** Typing in a box keeps its keys: digits are text there, and Enter is the box's own. */
 const typing = (target: EventTarget) => target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'number') || target instanceof HTMLTextAreaElement;
@@ -54,8 +56,8 @@ export function ChatQuestionCard({ question, disabled, onAnswer }: { question: C
     onAnswer(rest ? { action: 'accept', content: rest } : { action: 'decline' });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.nativeEvent.isComposing || disabled) return;
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); return; }
+    if (isImeComposing(event) || disabled) return;
+    if (isQuestionSubmitKey(event)) { event.preventDefault(); submit(); return; }
     if (!stepped) return;
     const choice = step.find(field => field.kind === 'single' || field.kind === 'multiple');
     if (/^[1-9]$/.test(event.key) && !typing(event.target) && choice && (choice.kind === 'single' || choice.kind === 'multiple')) {

@@ -3,6 +3,7 @@ import { ExternalLink, X } from 'lucide-react';
 import { API } from '../utils/api';
 import { useWindowActive } from '../hooks/useWindowActive';
 import { TAILNET_HTTPS_OFF_REASON, TAILSCALE_DNS_ADMIN_URL } from '../../../shared/types/workspaceAccess';
+import { reportActionFailure } from '../stores/errorStore';
 
 /** Main re-reads Tailscale every minute; reading its cached status this often, while the window is on screen, is cheap. */
 const POLL_MS = 15_000;
@@ -45,7 +46,7 @@ export function TailnetHttpsBanner() {
       </p>
       <button
         type="button"
-        onClick={() => void window.electronAPI.openExternal(TAILSCALE_DNS_ADMIN_URL)}
+        onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal(TAILSCALE_DNS_ADMIN_URL))}
         className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 font-medium text-interactive hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle"
       >
         Open Tailscale DNS settings

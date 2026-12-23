@@ -1,6 +1,6 @@
 import { dehydrate, hashKey, hydrate, type DehydratedState, type Query, type QueryClient } from '@tanstack/react-query';
 
-import { hostIdHash } from '@/auth/hosts';
+import { keepMachineFiles, machineFileName, type SavedStateFiles } from './machineFiles';
 
 /** A saved file with any other version is discarded. */
 const VERSION = 1;
@@ -19,31 +19,14 @@ const SAVED_CHANNELS = new Set([
   'permission:getPending',
   'notify:remote-snapshot',
   'orchestration-sessions:list',
-  'autopilot:snapshot',
   // The machine's lists as All reads them while the phone is on another machine.
   'all-machines:snapshot',
 ]);
-/** Lists kept for the Panes and Sessions read most recently: their tabs, and a Session's name and members. */
-const RECENT_CHANNELS = new Set(['panels:list', 'orchestration-sessions:get']);
+/** Lists kept for the Panes and Sessions read most recently: their tabs, and a Session's name, members and files. */
+const RECENT_CHANNELS = new Set(['panels:list', 'orchestration-sessions:get', 'orchestration-sessions:files']);
 
-/** Files by name, one per machine; the name carries nothing of the machine's token. */
-export interface SavedStateFiles {
-  read(name: string): string | null;
-  write(name: string, text: string): void;
-  remove(name: string): void;
-  /** Every saved file's name. */
-  list(): string[];
-}
-
-/** A machine's file: named by a hash of its id, so nothing of its token is in the name. */
-export const machineFileName = (machineId: string) => `${hostIdHash(machineId)}.json`;
+export { keepMachineFiles, machineFileName, type SavedStateFiles };
 const fileName = machineFileName;
-
-/** Deletes every file in `files` that belongs to none of `machineIds`. */
-export function keepMachineFiles(files: SavedStateFiles, machineIds: readonly string[]) {
-  const kept = new Set(machineIds.map(fileName));
-  for (const name of files.list()) if (!kept.has(name)) files.remove(name);
-}
 
 /**
  * Keeps each machine's last-known lists on the phone, so a launch, a return or a switch paints
@@ -142,5 +125,17 @@ function withoutMachine(query: SavedQuery): SavedQuery {
 
 function withMachine(query: SavedQuery, machineId: string): SavedQuery {
   const queryKey = [machineId, ...query.queryKey.slice(1)];
-  return { ...query, queryKey, queryHash: hashKey(queryKey) };
+  return { ...query, queryKey, queryHash: hashKey(queryKey), state: { ...query.state, data: fromBefore(queryKey[1], query.state.data) } };
+}
+
+/**
+ * Who was at work when a list was saved says nothing about now: restored statuses are marked `saved`,
+ * which a live status event keeps and the next read drops, and a restored activity list is left out.
+ */
+function fromBefore(channel: unknown, data: unknown): unknown {
+  if (typeof data !== 'object' || data === null) return data;
+  if (channel === 'runpane:workspace:state') return { ...data, saved: true };
+  if (channel !== 'all-machines:snapshot') return data;
+  const { activity: _, statuses, ...lists } = data as { activity?: unknown; statuses?: object };
+  return { ...lists, ...(statuses ? { statuses: { ...statuses, saved: true } } : {}) };
 }

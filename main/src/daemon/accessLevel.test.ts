@@ -17,15 +17,15 @@ import { isPaneDaemonEventChannel } from './server';
 // The commands and events a second person may read, as the plan approved them (D-169). The host's
 // list is compared with this one, so widening it is a reviewed change to this file too.
 const READABLE = [
-  'chat-tab:agents', 'chat-tab:get', 'chat-tab:history', 'folders:get-by-project', 'loops:list',
-  'mission-control:list-agents', 'mission-control:snapshots',
+  'chat-tab:agents', 'chat-tab:get', 'chat-tab:history', 'folders:get-by-project',
+  'mission-control:list-agents', 'mission-control:snapshots', 'mobile:status-history',
   'orchestration-sessions:activity-list', 'orchestration-sessions:get', 'orchestration-sessions:list', 'orchestration-sessions:overview',
   'panels:agent-statuses', 'panels:checkInitialized', 'panels:get-conversation-messages', 'panels:get-layout', 'panels:get-prompts', 'panels:getActive', 'panels:list',
   'projects:get-active', 'projects:get-all', 'relay:client:computer', 'relay:client:computers', 'remote:pwa-affordances',
-  'runpane:loops:list', 'runpane:panels:last-message', 'runpane:panels:list', 'runpane:panels:output', 'runpane:panels:screen',
+  'runpane:panels:last-message', 'runpane:panels:list', 'runpane:panels:output', 'runpane:panels:screen',
   'runpane:panes:list', 'runpane:panes:overview', 'runpane:repos:list', 'runpane:sessions:get', 'runpane:sessions:list', 'runpane:sessions:overview',
   'runpane:todos:list', 'runpane:todos:show', 'runpane:workspace:state', 'runpane:workspaces:describe',
-  'sessions:get', 'sessions:get-all', 'sessions:get-all-with-projects', 'sessions:get-archived-with-projects', 'sessions:get-conversation',
+  'session-groups:list', 'session-groups:enabled', 'sessions:get', 'sessions:get-all', 'sessions:get-all-with-projects', 'sessions:get-archived-with-projects', 'sessions:get-conversation',
   'sessions:get-conversation-message-count', 'sessions:get-conversation-messages', 'sessions:get-pane-order',
   'terminal:getAltScreenState', 'terminal:getScrollbackClean', 'terminal:getState', 'todos:detail', 'todos:snapshot',
 ];
@@ -35,10 +35,10 @@ const ANSWERED = [
   'terminal:ack', 'terminal:reply', 'terminal:resetFlowControl', 'terminal:resize', 'terminal:setVisibility',
 ];
 const READABLE_EVENTS = [
-  'chat-tab:event', 'chat-tab:state', 'chat-tab:view', 'folder:created', 'folder:deleted', 'folder:updated', 'git-status-loading', 'git-status-updated', 'loops:changed',
+  'chat-tab:event', 'chat-tab:state', 'chat-tab:view', 'folder:created', 'folder:deleted', 'folder:updated', 'git-status-loading', 'git-status-updated',
   'orchestration-sessions:activity', 'orchestration-sessions:changed', 'orchestration-sessions:overview-updated',
   'panel:activityStatus', 'panel:agentStatus', 'panel:created', 'panel:deleted', 'panel:event', 'panel:layoutChanged', 'panel:prompt-added', 'panel:response-added', 'panel:updated',
-  'project:list-changed', 'project:updated', 'session:created', 'session:creation-failed', 'session:deleted', 'session:updated', 'sessions:loaded',
+  'project:list-changed', 'project:updated', 'session-groups:changed', 'session:created', 'session:creation-failed', 'session:deleted', 'session:updated', 'sessions:loaded',
   'terminal:alternateScreen', 'terminal:cliReady', 'terminal:exited', 'terminal:output', 'terminal:ptyReady', 'terminal:relaunched', 'todos:changed',
 ];
 
@@ -150,7 +150,7 @@ describe('a device paired Read only', () => {
     expect(await upgrade('/voice/deepgram-stream')).toBe(403);
   });
 
-  it('leaves out settings, launch commands, what waits on the owner, and file, diff and browser tabs', async () => {
+  it('leaves out settings, launch commands, group instructions, what waits on the owner, and file, diff and browser tabs', async () => {
     const registry = new PaneCommandRegistry();
     const project = { id: 1, name: 'app', path: '/app', system_prompt: 'private', run_script: 'KEY=abc npm start', sessions: [{ id: 'pane' }] };
     const secret = 'API_KEY=hidden';
@@ -176,15 +176,15 @@ describe('a device paired Read only', () => {
     registry.register('runpane:panels:list', () => ({ ok: true, panels }));
     registry.register('panels:getActive', () => panels[2]);
     registry.register('orchestration-sessions:overview', () => ({ success: true, data: { session: { name: 'Ship', profile: secret, openingPrompt: secret, launchCommand: secret, customResume: { command: secret } }, panes: [{ panels: [...panels, closed] }] } }));
-    registry.register('loops:list', () => ({ success: true, data: [{ id: 'l', name: 'Nightly', prompt: 'report', initialInput: secret, toolCommand: `${secret} ./report.sh` }] }));
-    registry.register('chat-tab:get', () => ({ panelId: 'c', permissions: [{ toolCall: 'diff' }], questions: [{}], queue: [{}], messageCount: 2 }));
+    registry.register('session-groups:list', () => ({ groups: [{ id: 'g', name: 'Platform', icon: { kind: 'symbol', name: 'server' }, instructions: secret }], order: ['g'] }));
+    registry.register('chat-tab:get', () => ({ panelId: 'c', permissions: [{ toolCall: 'diff' }], questions: [{}], queue: [{}], messageCount: 2, promptSuggestion: 'Run the tests.' }));
     const { invoke, stream, server } = await serve(registry);
 
     expect((await invoke('sessions:get-all-with-projects')).body).toEqual({ ok: true, result: { success: true, data: [{ id: 1, name: 'app', path: '/app', sessions: [{ id: 'pane' }] }] } });
     expect((await invoke('panels:list')).body).toEqual({ ok: true, result: { success: true, data: shown } });
     expect((await invoke('runpane:panels:list')).body).toEqual({ ok: true, result: { ok: true, panels: shown } });
     expect((await invoke('orchestration-sessions:overview')).body).toEqual({ ok: true, result: { success: true, data: { session: { name: 'Ship' }, panes: [{ panels: [...shown, closed] }] } } });
-    expect((await invoke('loops:list')).body).toEqual({ ok: true, result: { success: true, data: [{ id: 'l', name: 'Nightly', prompt: 'report' }] } });
+    expect((await invoke('session-groups:list')).body).toEqual({ ok: true, result: { groups: [{ id: 'g', name: 'Platform', icon: { kind: 'symbol', name: 'server' } }], order: ['g'] } });
     expect((await invoke('chat-tab:get')).body).toEqual({ ok: true, result: { panelId: 'c', permissions: [], questions: [], queue: [], messageCount: 2 } });
     expect((await invoke('panels:getActive')).body).toEqual({ ok: true, result: null });
     expect((await invoke('sessions:get-all-with-projects', 'owner-token')).body).toEqual({ ok: true, result: { success: true, data: [project] } });

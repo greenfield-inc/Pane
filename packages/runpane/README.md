@@ -224,6 +224,11 @@ macOS, `exe` on Windows, `appimage` on Linux).
 --verbose
 ```
 
+On macOS the client default, `dmg`, only opens in Finder for a person to drag
+Pane into Applications, so `install` exits 1 with `ERR_RUNPANE_INSTALL_UNFINISHED`
+instead of reporting Pane installed. On a remote or headless Mac, use
+`--format zip`, which installs into `~/Applications` without help.
+
 Daemon setup also forwards Pane remote-host options:
 
 ```bash
@@ -231,6 +236,24 @@ Daemon setup also forwards Pane remote-host options:
 --prefer-tunnel <tailscale|ssh|manual|auto>
 --print-only
 ```
+
+### Running a Command in a Tab
+
+Run a test suite, a build or a server where the person can watch it, and get its
+output and exit status back:
+
+```bash
+runpane run --wait -- pnpm test
+runpane run --wait --timeout 10m --json -- make build
+runpane run -- pnpm dev
+```
+
+The command gets its own terminal tab in this Pane (`--pane <pane-id>` picks
+another). Quote a command with pipes or `&&` as one string. With `--wait`,
+runpane exits with the command's own status; 124 means the wait passed
+`--timeout` and the command is still running, and 125 means Pane could not start
+the command or lost it. The finished tab keeps its output, how the command ended
+and a **Run again** button. Pane never runs the command again by itself.
 
 ### Watching the Workspace
 
@@ -316,8 +339,7 @@ orchestrator relays a worker's question into its card with `runpane notify
 When the person types a reply on an approval, `runpane notify` returns
 `{reply, picks?, id, next}` (or, with no open call, Pane types a `reply:` line
 into the asking tab), and Pane records the reply as the answer. When it asks a
-question instead, `runpane notify --took <id|Q-n> question [--status <text>]`
-reopens the approval and shows that you are getting more context. Then
+question instead, find out, then
 `runpane notify --update <id|Q-n> --asked <text> --what-changed <text>` with
 any changed `--title`, `--context`, `--choices` (a reworded choice adds
 `"was"`, its old label), `--questions` or `--links` saves a new version and
@@ -333,18 +355,6 @@ A question asked from a Pane tab stays open if the call waiting on it ends
 first (killed, timed out, the agent restarted): Pane types the answer into the
 tab as `answer: Q-n → <answer> (by you)`. To withdraw a card you no longer
 need, run `runpane notify --close <id|Q-n>`; it prints `{closed: true, id}`.
-
-Autopilot (experimental) reads `runpane autopilot status|waiting|stack` and adds
-to its stack with `runpane autopilot stack push (--item <id>|--file <path>|--url
-<url>|--session <id|name>) [--tab <path-or-url>]... [--next]`. It acts on waiting
-items with `runpane autopilot answer <id> (--choice <label>|--approve|--deny|--text
-<text>) --because <why>`, `runpane autopilot close <id> --reason <why>` and
-`runpane autopilot rewrite <id> --ui <options|approve|ask> --title <text> ...`,
-recorded "by Autopilot"; permission prompts stay the person's. It waits with
-`runpane watch --as autopilot --kinds
-item.created,item.answered,session.created,session.archived,orchestrator.turn_ended
---until-event --json`; like `agent.report.missing`, these kinds reach only
-watchers that list them.
 
 To dispatch and get the result in one call, add `--wait`. It blocks on that
 panel and prints one line of JSON when the worker reports (exit 0), ends

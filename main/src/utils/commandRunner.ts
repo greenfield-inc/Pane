@@ -7,6 +7,8 @@ export interface CommandRunOptions {
   maxBuffer?: number;
   env?: Record<string, string>;
   silent?: boolean;
+  /** See `commandExecutor.execAsync`: the line is the person's or the project's, not Pane's. */
+  localPrograms?: boolean;
 }
 
 export class CommandRunner {

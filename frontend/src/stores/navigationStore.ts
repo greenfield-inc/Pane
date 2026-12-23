@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { PaneNavigationView } from '../../../shared/types/hostNavigation';
-import { isTodosEnabled, shownHostId, useConfigStore } from './configStore';
+import { isProfilesEnabled, isTodosEnabled, shownHostId, useConfigStore } from './configStore';
+import { changeSidebarDock } from '../utils/sidebarDock';
 
 export type SidebarNavigationScope = 'repositories' | 'pinned' | 'orchestration';
 
@@ -58,7 +59,7 @@ interface NavigationState {
   hydrateExpandedSessions: (sessionIds: string[]) => void;
   toggleSessionExpanded: (sessionId: string) => string[];
 
-  // Repositories open inside the sidebar's Archived list, kept here for the same reason.
+  // Repositories open inside the archive popover's list, kept here for the same reason.
   expandedArchivedProjects: Set<number>;
   hydrateExpandedArchivedProjects: (projectIds: number[]) => void;
   toggleArchivedProjectExpanded: (projectId: number) => number[];
@@ -79,9 +80,6 @@ interface NavigationState {
   resourcesMachineId: string | null;
   navigateToMissionControl: () => void;
   navigateToSsh: () => void;
-  navigateToLoops: () => void;
-  /** Autopilot spans every Session, so it clears the project scope. */
-  navigateToAutopilot: () => void;
   /**
    * Opens Approvals (the `notify` view), on `itemId` when given. The first entry remembers the
    * view and Pane you left (`returnPaneId`), which `leaveApprovals` hands back.
@@ -111,6 +109,13 @@ interface NavigationState {
   /** The to-do a Session was last opened from (round 8, T-4): that Session's breadcrumb returns to it. */
   todoSessionOrigin: TodoSessionOrigin | null;
   setTodoSessionOrigin: (origin: TodoSessionOrigin | null) => void;
+  /**
+   * Opens Profiles (T-63): this computer's Agent Farm profiles. Like To-dos, the first entry
+   * remembers the view and Pane you left (`returnPaneId`), which `leaveProfiles` hands back.
+   */
+  navigateToProfiles: (options?: { returnPaneId?: string | null }) => void;
+  profilesReturn: ApprovalsReturn | null;
+  leaveProfiles: () => ApprovalsReturn;
 }
 
 /** A to-do page: its number on machine `machineId` (`local`, or the saved machine the window was switched to). */
@@ -151,16 +156,15 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   sidebarCollapsed: globalThis.localStorage?.getItem('pane-sidebar-collapsed') === 'true',
   setSidebarCollapsed: (collapsed) => {
     localStorage.setItem('pane-sidebar-collapsed', String(collapsed));
-    set((state) => ({
+    const apply = () => set((state) => ({
       sidebarCollapsed: collapsed,
       maximizedRegion: collapsed && state.maximizedRegion === 'sidebar' ? null : state.maximizedRegion,
     }));
+    // Reduce Motion crossfades the change instead of the dock's slide (utils/sidebarDock.ts).
+    if (get().sidebarCollapsed === collapsed) apply();
+    else changeSidebarDock(apply);
   },
-  toggleSidebarCollapsed: () => set((state) => {
-    const next = !state.sidebarCollapsed;
-    localStorage.setItem('pane-sidebar-collapsed', String(next));
-    return { sidebarCollapsed: next, maximizedRegion: next && state.maximizedRegion === 'sidebar' ? null : state.maximizedRegion };
-  }),
+  toggleSidebarCollapsed: () => get().setSidebarCollapsed(!get().sidebarCollapsed),
 
   maximizedRegion: null,
   setMaximizedRegion: (region) => set({ maximizedRegion: region }),
@@ -273,17 +277,6 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     activeProjectId: null
   }),
 
-  // Loops span every project, so the page clears the project scope.
-  navigateToLoops: () => set({
-    activeView: 'loops',
-    activeProjectId: null
-  }),
-
-  navigateToAutopilot: () => set({
-    activeView: 'autopilot',
-    activeProjectId: null
-  }),
-
   // Approvals lists what waits on you from every project.
   navigateToNotify: (options) => {
     const state = get();
@@ -308,10 +301,8 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 
   // To-dos lists every to-do on every machine, so it clears the project scope.
   navigateToTodos: (options) => {
-    // To-dos off (T-39): no link, search result or remembered view opens it. Before the settings
-    // load it opens, and SessionView leaves it once they say To-dos is off.
-    const config = useConfigStore.getState().config;
-    if (config && !isTodosEnabled(config)) return;
+    // To-dos is removed: no link, search result or remembered view opens it.
+    if (!isTodosEnabled(useConfigStore.getState().config)) return;
     const state = get();
     const todosReturn = state.activeView === 'todos'
       ? state.todosReturn
@@ -333,4 +324,23 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
   },
   todoSessionOrigin: null,
   setTodoSessionOrigin: (origin) => set({ todoSessionOrigin: origin }),
+
+  // Profiles are this computer's, so it clears the project scope.
+  navigateToProfiles: (options) => {
+    // Profiles off (D-474): nothing opens it. Before the settings load it opens, and SessionView
+    // leaves it once they say Profiles is off.
+    const config = useConfigStore.getState().config;
+    if (config && !isProfilesEnabled(config)) return;
+    const state = get();
+    const profilesReturn = state.activeView === 'profiles'
+      ? state.profilesReturn
+      : { view: state.activeView, projectId: state.activeProjectId, paneId: options?.returnPaneId ?? null };
+    set({ activeView: 'profiles', activeProjectId: null, profilesReturn });
+  },
+  profilesReturn: null,
+  leaveProfiles: () => {
+    const back = get().profilesReturn ?? { view: 'sessions', projectId: null, paneId: null };
+    set({ activeView: back.view === 'profiles' ? 'sessions' : back.view, activeProjectId: back.projectId, profilesReturn: null });
+    return back;
+  },
 }));

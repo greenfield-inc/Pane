@@ -1,3 +1,4 @@
+import { isReadStateChange } from '../../../shared/sessionUnread';
 import { isReadOnlyHost } from './readOnlyHostStore';
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
@@ -5,7 +6,7 @@ import type { TodoAction, TodoActionResult, TodoCreateInput, TodoDetail, TodoLis
 import { isMac } from '../utils/platformUtils';
 import { LOCAL_MACHINE_ID, type MachineCommand, type MachineConnectionsEvent, type MachineEventChannel, type MachineState } from '../../../shared/types/machineConnections';
 import { otherMachines } from '../components/todos/todoList';
-import { approvalsByTodo, emptyTodoScope, todoApprovalScope, type TodoApprovalScope } from '../components/todos/sessionTodos';
+import { approvalsByTodo, emptyTodoScope, todoApprovalScope, type TodoApprovalScope } from '../../../shared/sessionTodos';
 import { machineOfItem, todoKey, todoRefOn, type TodoKey } from '../../../shared/todoKey';
 import { sessionTodoEntries } from '../components/todos/sessionTodosList';
 import type { TodoEntry } from '../components/todos/todoList';
@@ -17,7 +18,7 @@ import { showActionError } from './errorStore';
 import { selectNotifyItems, sessionTodoApprovals, useNotifyStore } from './notifyStore';
 import { useNavigationStore } from './navigationStore';
 import type { NotifyItem, NotifySnapshot } from '../../../shared/types/notify';
-import type { AutopilotDocument } from '../../../shared/types/autopilot';
+import type { LinkedDocument } from '../../../shared/types/linkedDocument';
 
 /** What one to-do channel answers: the IPC envelope `todos:*` replies in. */
 export interface TodosAnswer<T> {
@@ -52,8 +53,11 @@ export interface TodosApi {
   act: (action: TodoAction) => Promise<TodosAnswer<TodoActionResult>>;
   /** `todos:changed`: something on the host changed its to-dos. Returns the unsubscribe. */
   onChanged: (listener: () => void) => () => void;
-  /** An attached file or a description's image, read from the to-do's machine (an HTML page as its text where the app can't load a file URL). */
-  readDoc: (path: string) => Promise<AutopilotDocument>;
+  /**
+   * An attached file or a description's image, read from the to-do's machine (an HTML page as its text where the app can't load a file URL).
+   * `bytes` asks the web app's host for a non-text file's bytes too, to download or share; the desktop opens the file itself and ignores it.
+   */
+  readDoc: (path: string, options?: { bytes?: boolean }) => Promise<LinkedDocument>;
   /** A web address, outside the app. */
   openUrl: (url: string) => void;
   /** Absent where the app can't pick or save a file (the web app): 📎 then stays out of the composer. */
@@ -64,7 +68,7 @@ export interface TodosApi {
 
 /** The desktop's to-do API: the preload's, unchanged. Null outside Electron until one is installed. */
 function electronTodosApi(): TodosApi | null {
-  // To-dos is off by default (T-39): the desktop reads none, and main refuses the channels anyway.
+  // To-dos is removed: the desktop reads none, and main refuses the channels anyway.
   if (!isTodosEnabled(useConfigStore.getState().config)) return null;
   const api = window.electronAPI;
   if (!api?.todos) return null;
@@ -74,7 +78,7 @@ function electronTodosApi(): TodosApi | null {
     create: (input) => api.todos.create(input),
     act: (action) => api.todos.act(action),
     onChanged: (listener) => api.events.onTodosChanged(listener),
-    readDoc: (path) => api.autopilot.readDoc(path),
+    readDoc: (path) => api.documents.readDoc(path),
     openUrl: (url) => { void api.openExternal(url); },
     // A read-only computer takes no files, so nothing picks, pastes or drops one.
     files: isReadOnlyHost() ? undefined : {
@@ -101,19 +105,16 @@ export function todosApi(): TodosApi | null {
 }
 
 /**
- * Whether To-dos shows anywhere (T-39). The desktop follows its own switch (Settings › Advanced ›
- * Experimental › To-dos); the web app shows To-dos once its host answers with them, so a host with
- * To-dos off shows none.
+ * Whether To-dos shows anywhere: never, now that it is removed, on the desktop or in the web app,
+ * whatever computer either is connected to.
  */
 export function useTodosEnabled(): boolean {
-  const switchedOn = useConfigStore(state => isTodosEnabled(state.config));
-  const hostAnswered = useTodosStore(state => state.snapshot !== null);
-  return installedApi ? hostAnswered : switchedOn;
+  return useConfigStore(state => isTodosEnabled(state.config));
 }
 
 /** What `useTodosEnabled` says, read once outside React. */
 export function todosEnabledNow(): boolean {
-  return installedApi ? useTodosStore.getState().snapshot !== null : isTodosEnabled(useConfigStore.getState().config);
+  return isTodosEnabled(useConfigStore.getState().config);
 }
 
 /** A host with To-dos off refuses its channels with this (main's TODOS_DISABLED). */
@@ -479,7 +480,8 @@ export function useTodosMachines(): void {
     const onEvent = (event: MachineConnectionsEvent) => {
       if (event.type === 'machines') applyMachines(event.machines);
       else if (event.type === 'resync') schedule(event.machineId);
-      else if (REMOTE_TODO_EVENTS.has(event.channel)) schedule(event.machineId);
+      // A Session's read state (a view, a reply) never changes how its to-dos read.
+      else if (REMOTE_TODO_EVENTS.has(event.channel) && !isReadStateChange(event)) schedule(event.machineId);
     };
     const unsubscribe = api.onEvent(onEvent);
     // The settings can arrive after the machines: which computer this window shows decides who is listed (T-8).
@@ -523,22 +525,6 @@ export function useTodoDetail(number: number | null, machineId?: string): TodoDe
 /** To-do `number`'s page of the computer this window shows, as last read; none before it is read. */
 export function todoDetailNow(number: number): TodoDetail | undefined {
   return useTodosStore.getState().details.get(todoKey(shownNow(), number));
-}
-
-/** This machine's to-dos' own Sessions, kept out of the Sessions sidebar, All machines and Mod+1–9 (D-409). */
-export function useTodoSessionIds(): ReadonlySet<string> {
-  const ids = useTodosStore(state => state.snapshot?.ownSessionIds);
-  return useMemo(() => new Set(ids ?? []), [ids]);
-}
-
-/** Every machine's to-dos' own Sessions, as `<machine id>:<Session id>`, for All machines. */
-export function useMachineTodoSessionKeys(): ReadonlySet<string> {
-  const local = useTodosStore(state => state.snapshot?.ownSessionIds);
-  const remote = useTodosStore(state => state.remote);
-  return useMemo(() => new Set([
-    ...(local ?? []).map(id => `${LOCAL_MACHINE_ID}:${id}`),
-    ...Object.values(remote).flatMap(machine => (machine.snapshot?.ownSessionIds ?? []).map(id => `${machine.machineId}:${id}`)),
-  ]), [local, remote]);
 }
 
 /** Keeps the snapshot current while the app is mounted: on start and whenever main says it changed. */
@@ -589,9 +575,9 @@ export function resetTodos(): void {
 
 /**
  * Reads the snapshot now and again whenever the host says it changed, or an approval linked to a
- * to-do settles. Returns the stop. The desktop runs it for the app's life; the web app per host.
+ * to-do settles. Returns the stop.
  */
-export function watchTodos(refresh: () => Promise<void> = useTodosStore.getState().refresh): () => void {
+function watchTodos(refresh: () => Promise<void> = useTodosStore.getState().refresh): () => void {
   const api = todosApi();
   if (!api) return () => undefined;
   void refresh();
@@ -738,14 +724,6 @@ export function useSessionTodoEntries(sessionId: string, machineId?: string): To
   const rows = useTodosStore(state => machineRows(state, machine, shownHost));
   // Keyed by the machine its approval scope uses (T-51), so a row and its cards name the same to-do.
   return useMemo(() => (rows ? sessionTodoEntries(rows, sessionId, machine) : null), [rows, sessionId, machine]);
-}
-
-/** As useSessionTodoEntries, read once from the store's current state. */
-export function sessionTodoEntriesNow(sessionId: string, machineId?: string): TodoEntry[] | null {
-  const shownHost = shownHostId(useConfigStore.getState().config);
-  const machine = sessionTodoMachine(machineId, shownHost);
-  const rows = machineRows(useTodosStore.getState(), machine, shownHost);
-  return rows ? sessionTodoEntries(rows, sessionId, machine) : null;
 }
 
 /** The approvals waiting on you for a Session's to-dos: oldest first, and how many each of its to-dos has. */

@@ -1,5 +1,6 @@
 import type { BrowserInput, BrowserTabView } from '@shared/types/browserStream';
 import type { DeviceDriver } from '@shared/types/devices';
+import type { BrowserPanelState } from '@shared/types/panels';
 
 /**
  * The phone's side of a browser tab streamed from its host (docs/BROWSER_AGENTS.md): who it is,
@@ -29,18 +30,32 @@ export function stopLine(stop: StreamStop, host: string): string {
   }
 }
 
-/** The driver chip's words and its button, as on the desktop's chip. */
-/** The line over a streamed tab: the page shown is the computer's own, live. */
-export function liveLine(host: string): string {
-  return `Live from ${host}`;
+/** What the bar's agent icon says about the page. */
+export interface AgentStatus {
+  title: string;
+  detail: string;
+  /** An agent is on the page, or waits for the person to hand it back, and the screen shows no live view of it. */
+  dot: boolean;
 }
 
-export function driverChip(driver: DeviceDriver, agentName: string | undefined): { label: string; action: string; to: 'person' | 'agent' } {
-  if (driver.by === 'agent') return { label: `${driver.agent} is driving`, action: 'Take over', to: 'person' };
-  const agent = driver.agentWaiting ?? agentName ?? 'agent';
-  return { label: driver.agentWaiting ? `You're driving · ${driver.agentWaiting} is waiting` : "You're driving", action: `Hand to ${agent}`, to: 'agent' };
+/** The agent's part in a page the phone shows its own copy of; null where no agent has had one. */
+export function copyStatus(state: Pick<BrowserPanelState, 'driver' | 'agentUse'> | undefined, host: string): AgentStatus | null {
+  const driver = state?.driver;
+  if (driver?.by === 'person') return { title: `You’re driving on ${host}`, detail: driver.agentWaiting ? `${driver.agentWaiting} is waiting. Your copy loads on this phone.` : 'Your copy loads on this phone.', dot: driver.agentWaiting !== undefined };
+  if (driver) return { title: `${driver.agent} is using this page`, detail: 'Your copy loads on this phone.', dot: true };
+  return state?.agentUse ? { title: 'An agent used this page', detail: 'Your copy loads on this phone.', dot: false } : null;
 }
 
+/** The same for a page streamed live from `host`. */
+export function liveStatus(driver: DeviceDriver | undefined, host: string): AgentStatus {
+  if (driver?.by === 'person') return { title: `You’re driving on ${host}`, detail: driver.agentWaiting ? `${driver.agentWaiting} is waiting.` : 'Taps and typing go to its screen.', dot: false };
+  return { title: `Watching ${host} live`, detail: driver ? 'You’re seeing its screen. Take over to tap and type in it.' : 'You’re seeing its screen. Taps and typing go to it.', dot: false };
+}
+
+/** The button that changes who drives. */
+export function driverAction(driver: DeviceDriver, agentName: string | undefined): { title: string; to: 'person' | 'agent' } {
+  return driver.by === 'agent' ? { title: 'Take over', to: 'person' } : { title: `Hand to ${driver.agentWaiting ?? agentName ?? 'agent'}`, to: 'agent' };
+}
 
 /**
  * What the hidden keyboard field holds when empty: one zero-width space, so Backspace on an empty

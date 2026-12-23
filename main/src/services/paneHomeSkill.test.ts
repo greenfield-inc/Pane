@@ -4,6 +4,7 @@ import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PANE_MANAGED_SKILL_MARKER,
+  buildPaneTodosSkill,
   buildPaneHomeSkill,
   installPaneHomeSkill,
   paneHomeSkillDirs,
@@ -71,6 +72,7 @@ describe('Pane home skill', () => {
 
   it('tells an agent how to reach Pane and the person when its tools look missing', () => {
     const skill = buildPaneHomeSkill();
+    expect(skill).toMatch(/^description: ".*"$/m);
     const description = /^description: (.*)$/m.exec(skill)?.[1] ?? '';
     for (const trigger of ['worktree', 'Session', 'notify', 'runpane', 'machine']) expect(description).toContain(trigger);
     expect(skill).toContain('runpane notify --ui options');
@@ -82,7 +84,8 @@ describe('Pane home skill', () => {
 
   it('tells a Session worker to report blocked and an orchestrator to post in the background', () => {
     const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
-    expect(PANE_MANAGED_SKILL_MARKER).toBe('<!-- pane-managed-skill v4 -->');
+    expect(PANE_MANAGED_SKILL_MARKER).toBe('<!-- pane-managed-skill v6 -->');
+    expect(skill).toContain('Skip in Sessions with a Pane essentials section');
     expect(skill).toContain("A worker in a Session** (`PANE_SESSION_DIR` is set and `PANE_ORCHESTRATION_SESSION_ID` isn't");
     expect(skill).toContain("doesn't call `notify`. Run `runpane report --state blocked --question '<question>'`");
     expect(skill).toContain('Start the question with its Q-n when your orchestrator gave you one');
@@ -113,10 +116,11 @@ describe('Pane home skill', () => {
     const skill = buildPaneHomeSkill().replace(/\s+/g, ' ');
     expect(skill).toContain('`reply: Q-n → "<their words>" (picked: <picks>) (by you)`');
     expect(skill).toContain('Pane records the reply as the answer once it reaches you');
-    expect(skill).toContain('run `runpane notify --took <id|Q-n> question --json` at once. That reopens the approval');
+    expect(skill).not.toContain('--took');
     expect(skill).toContain('`runpane notify --update <id|Q-n> --asked "<their question>" --what-changed "<one line per change>" --json`');
     expect(skill).toContain('never post a second approval for it.');
-    expect(skill).toContain('`correction: Q-n → that was your answer: "…" (by you)` means it is recorded as the answer: act on it.');
+    expect(skill).toContain('That reopens the approval as a new version');
+    expect(skill).toContain('**Another reply** may follow at any time');
     expect(skill).toContain('about 80 to 100 characters on one line');
     expect(skill).toContain('{"label":"Q-12","approval":"<id|Q-n>"}');
   });
@@ -197,21 +201,15 @@ describe('Pane home skill', () => {
     expect((await syncPaneHomeSkill({}, dirs)).map(result => result.outcome)).toEqual(['written', 'unchanged']);
   });
 
-  it('writes the pane-todos skill beside pane only while To-dos is on, and keeps To-dos out of pane (T-39)', async () => {
-    const todosDirs = dirs.map(dir => path.join(path.dirname(dir), 'pane-todos'));
+  it('takes out the pane-todos skill an earlier Pane installed, and leaves a person\'s own one', async () => {
+    const [installed, theirs] = dirs.map(dir => path.join(path.dirname(dir), 'pane-todos'));
+    await installPaneHomeSkill([installed], buildPaneTodosSkill());
+    await fs.mkdir(theirs, { recursive: true });
+    await fs.writeFile(path.join(theirs, 'SKILL.md'), 'My own skill\n');
     await syncPaneHomeSkill({}, dirs);
-    for (const dir of todosDirs) await expect(fs.access(dir)).rejects.toThrow();
+    await expect(fs.access(installed)).rejects.toThrow();
+    expect(await fs.readFile(path.join(theirs, 'SKILL.md'), 'utf8')).toBe('My own skill\n');
     for (const dir of dirs) expect(await fs.readFile(path.join(dir, 'SKILL.md'), 'utf8')).not.toMatch(/to-do|todos|--todo/i);
-
-    await syncPaneHomeSkill({ todosEnabled: true }, dirs);
-    for (const dir of todosDirs) {
-      const skill = await fs.readFile(path.join(dir, 'SKILL.md'), 'utf8');
-      expect(skill).toContain('name: pane-todos');
-      expect(skill).toContain('runpane report --state blocked --question "<question>" --todo T-n');
-    }
-
-    await syncPaneHomeSkill({ todosEnabled: false }, dirs);
-    for (const dir of todosDirs) await expect(fs.access(dir)).rejects.toThrow();
   });
 
   it('follows the setting: on by default, off removes', async () => {

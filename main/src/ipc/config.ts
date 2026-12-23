@@ -1,8 +1,9 @@
 import { IpcMain } from 'electron';
 import { execFile } from 'child_process';
 import type { AppServices } from './types';
-import type { AppConfig, UpdateConfigRequest } from '../types/config';
-import { readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import type { AppConfig } from '../types/config';
+import type { UpdateConfigRequest } from '../../../shared/types/config';
+import { glassesPaneCaller, readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePwaAffordances, RemotePwaSessionAgents, RemoteSettingsPatch } from '../../../shared/types/remoteDaemon';
 import { SHORTCUT_LETTER, sharedShortcutLetter } from '../../../shared/utils/terminalShortcuts';
 import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
@@ -30,6 +31,13 @@ function rendererConfig(config: AppConfig, configManager: ConfigManager): AppCon
   return { ...config, analytics: { ...config.analytics, enabled: false, ...(disabledByEnvironment && { disabledByEnvironment: true }) } };
 }
 
+/**
+ * The affordances with what the desktop's New Session page reads from the same config: the profiles
+ * pinned in the Profiles tab and whether a new Session starts pinned. Older hosts omit both, and
+ * this one omits them for glasses and read-only devices.
+ */
+type HostAffordances = RemotePwaAffordances & Pick<AppConfig, 'pinnedProfiles' | 'defaultSessionPinned'>;
+
 export function registerConfigHandlers(
   ipcMain: IpcMain,
   { app, configManager, claudeCodeManager, databaseService, getMainWindow, sessionManager }: AppServices,
@@ -42,7 +50,7 @@ export function registerConfigHandlers(
   });
 
   if (commandRegistry) {
-    const buildAffordances = (): RemotePwaAffordances => {
+    const buildAffordances = (): HostAffordances => {
       const config = configManager.getConfig();
       // A read-only device can use none of these, and a shortcut or command can hold anything the owner typed.
       if (readOnlyPaneCaller()) {
@@ -74,13 +82,18 @@ export function registerConfigHandlers(
         chatTabsEnabled: config.chatTabsEnabled === true,
         os: machineOs(process.platform),
         resumePausedOnOpen: config.resumePausedOnOpen === true,
+        ...(!glassesPaneCaller() && {
+          pinnedProfiles: config.pinnedProfiles ?? [],
+          defaultSessionPinned: config.defaultSessionPinned === true,
+        }),
+        ...(!glassesPaneCaller() && process.platform === 'darwin' && config.remoteScreenEnabled === true && { remoteScreen: true }),
       };
     };
     commandRegistry.register('remote:pwa-affordances', buildAffordances);
     commandRegistry.bindChannel(ipcMain, 'remote:pwa-affordances');
 
     // The settings a paired phone may write: the shortcut list and voice keys. Key sharing has its own commands.
-    commandRegistry.register('remote:settings:update', async (patch: PaneCommandValue): Promise<RemotePwaAffordances> => {
+    commandRegistry.register('remote:settings:update', async (patch: PaneCommandValue): Promise<HostAffordances> => {
       const unknown = Object.keys(decodeBoundary(patch, boundary.jsonObject)).filter(field => !(field in remoteSettingsFields));
       if (unknown.length > 0) throw new Error(`remote:settings:update does not accept ${unknown.join(', ')}`);
       const decoded: RemoteSettingsPatch = decodeBoundary(patch, boundary.object(remoteSettingsFields));
@@ -248,7 +261,7 @@ export function registerConfigHandlers(
 
         const enumerateWindowsFonts = (): void => {
           const psCommand = `[System.Reflection.Assembly]::LoadWithPartialName('System.Drawing') | Out-Null; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }`;
-          execFile('powershell.exe', ['-NoProfile', '-Command', psCommand], { timeout: 10000 }, (psError, psStdout) => {
+          execFile('powershell.exe', ['-NoProfile', '-Command', psCommand], { timeout: 10000, windowsHide: true }, (psError, psStdout) => {
             if (psError) {
               console.warn('[Config] PowerShell font enumeration failed:', psError.message);
               resolve([]);

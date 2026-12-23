@@ -272,9 +272,8 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
         )}
 
         <div className="space-y-8">
-          {/* Project Overview */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <FolderIcon className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">Project Overview</h3>
@@ -360,9 +359,8 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
             </FieldWithTooltip>
           </div>
 
-          {/* Worktree Configuration */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <GitBranch className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">Worktree Configuration</h3>
@@ -410,9 +408,8 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
             </FieldWithTooltip>
           </div>
 
-          {/* Session Behavior */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <Code2 className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">Pane Behavior</h3>
@@ -578,9 +575,8 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
             <ProjectEnvVarsSection rows={envRows} onChange={setEnvRows} defaultProject={secretProjectFor(project.name)} />
           )}
 
-          {/* AI Prompt Customization */}
           <div className="space-y-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-border-primary">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-border-primary">
               <BrainCircuit className="w-5 h-5 text-interactive" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-text-primary">AI Prompt Customization</h3>
@@ -605,9 +601,8 @@ export default function ProjectSettings({ project, isOpen, onClose, onUpdate, on
             </FieldWithTooltip>
           </div>
 
-          {/* Danger Zone */}
           <div className="border-t border-status-error/20 pt-6">
-            <div className="flex items-center gap-2 pb-3 border-b border-status-error/20">
+            <div className="pane-glass-divider flex items-center gap-2 pb-3 border-b border-status-error/20">
               <Trash2 className="w-5 h-5 text-status-error" />
               <div>
                 <h3 className="text-heading-3 font-semibold text-status-error">Danger Zone</h3>

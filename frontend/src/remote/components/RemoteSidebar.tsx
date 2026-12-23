@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, MessageSquare, Monitor, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, RefreshCw, TerminalSquare, X } from 'lucide-react';
-import { useEffect, useMemo, type ReactNode } from 'react';
-import type { OrchestrationSessionRecord } from '../../../../shared/types/orchestrationSession';
+import { memo, useEffect, useMemo, type ReactNode } from 'react';
+import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '../../../../shared/types/panels';
 import type { RemoteProjectWithSessions } from '../runtime/remoteRuntimeAdapter';
 import type { Session } from '../../types/session';
@@ -16,8 +16,6 @@ import { useRemoteSidebarSectionsStore, type RemoteSidebarSection } from '../sto
 import { Bone, LoadingStatus, Skeleton, SkeletonSwap } from '../../components/ui/Skeleton';
 import { useRemoteExpandedSessionsStore } from '../stores/remoteExpandedSessionsStore';
 import { RemoteTodosEntry } from './RemoteTodos';
-import { useTodoSessionIds } from '../../stores/todosStore';
-import { isTodoSession } from '../../components/orchestrationSessionVisibility';
 
 /** Sidebar actions. Panes are the PWA's "sessions"; Sessions are orchestration Sessions. */
 export interface RemoteSidebarActions {
@@ -31,9 +29,9 @@ export interface RemoteSidebarActions {
   createPane: (project?: RemoteProjectWithSessions) => void;
   openSession: (sessionId: string) => void;
   createSession: () => void;
-  toggleSessionPinned: (session: OrchestrationSessionRecord) => void;
-  setSessionArchived: (session: OrchestrationSessionRecord, archived: boolean) => void;
-  setSessionPaused: (session: OrchestrationSessionRecord, paused: boolean) => void;
+  toggleSessionPinned: (session: OrchestrationSessionSummary) => void;
+  setSessionArchived: (session: OrchestrationSessionSummary, archived: boolean) => void;
+  setSessionPaused: (session: OrchestrationSessionSummary, paused: boolean) => void;
   reloadSessions: () => void;
   loadArchived: () => void;
   refresh: () => void;
@@ -62,7 +60,7 @@ const SECTION_HEADER = 'flex min-h-11 min-w-0 flex-1 items-center gap-1.5 rounde
 const SECTION_ACTION = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 md:h-7 md:w-7';
 const ROW_ACTION = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50 md:h-8 md:w-8';
 
-export function RemoteSidebar({
+export const RemoteSidebar = memo(function RemoteSidebar({
   loading,
   actionId = null,
   actions,
@@ -94,14 +92,11 @@ export function RemoteSidebar({
     () => getPinnedSessions([...paneById.values()], createProjectById(projects)),
     [paneById, projects],
   );
-  // A to-do's own Session lives under To-dos (D-409): no list here shows it (T-7).
-  const todoSessionIds = useTodoSessionIds();
-  const listedSessions = useMemo(() => sessions.filter(session => !isTodoSession(session, todoSessionIds)), [sessions, todoSessionIds]);
-  const activeSessions = useMemo(() => listedSessions.filter(session => session.archived !== true), [listedSessions]);
+  const activeSessions = useMemo(() => sessions.filter(session => session.archived !== true), [sessions]);
   const pinnedSessions = useMemo(() => activeSessions.filter(session => session.isPinned === true), [activeSessions]);
   const archivedSessions = useMemo(
-    () => listedSessions.filter(session => session.archived === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [listedSessions],
+    () => sessions.filter(session => session.archived === true).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [sessions],
   );
 
   // Each host has its own opened Sessions on this device.
@@ -119,7 +114,7 @@ export function RemoteSidebar({
   const selectedScope = useMemo(() => {
     if (!selectedPaneId || openSessionId) return null;
     const scopes: string[] = [];
-    const addSessionScopes = (list: OrchestrationSessionRecord[], placement: 'pinned' | 'sessions') => {
+    const addSessionScopes = (list: OrchestrationSessionSummary[], placement: 'pinned' | 'sessions') => {
       for (const session of list) {
         // A collapsed Session's Pane rows are hidden, so they cannot carry the highlight.
         if (!expandedSessionIds.has(session.id)) continue;
@@ -139,17 +134,15 @@ export function RemoteSidebar({
       key={`${scope}:${pane.id}`}
       pane={pane}
       label={label}
+      scope={scope}
       detail={detail}
       selected={selectedPaneId === pane.id && selectedScope === scope}
       busy={actionId === pane.id}
-      onSelect={() => actions.selectPane(pane.id, scope)}
-      onTogglePinned={() => actions.togglePanePinned(pane.id)}
-      onArchive={() => actions.archivePane(pane.id)}
-      onTogglePaused={() => actions.setPanePaused(pane.id, !pane.paused)}
+      actions={actions}
     />
   );
 
-  const sessionRow = (session: OrchestrationSessionRecord, placement: 'pinned' | 'sessions') => {
+  const sessionRow = (session: OrchestrationSessionSummary, placement: 'pinned' | 'sessions') => {
     const panes = session.associations
       .map(association => paneById.get(association.paneId))
       .filter((pane): pane is Session => pane !== undefined);
@@ -419,7 +412,7 @@ export function RemoteSidebar({
       </div>
     </aside>
   );
-}
+});
 
 interface SidebarSectionProps {
   section: RemoteSidebarSection;
@@ -491,26 +484,22 @@ function ArchivedRow({ label, detail, restoreLabel, icon, busy, onRestore }: Arc
 interface RemotePaneRowProps {
   pane: Session;
   label: string;
+  scope: string;
   /** Secondary muted text, e.g. a pinned Pane's repository. */
   detail?: string;
   selected: boolean;
   busy: boolean;
-  onSelect: () => void;
-  onTogglePinned: () => void;
-  onArchive: () => void;
-  onTogglePaused: () => void;
+  actions: RemoteSidebarActions;
 }
 
-function RemotePaneRow({
+const RemotePaneRow = memo(function RemotePaneRow({
   pane,
   label,
+  scope,
   detail,
   selected,
   busy,
-  onSelect,
-  onTogglePinned,
-  onArchive,
-  onTogglePaused,
+  actions,
 }: RemotePaneRowProps) {
   const paused = pane.paused;
   return (
@@ -525,7 +514,7 @@ function RemotePaneRow({
     >
       <button
         type="button"
-        onClick={onSelect}
+        onClick={() => actions.selectPane(pane.id, scope)}
         aria-current={selected ? 'page' : undefined}
         title={paused ? pausedTitle(paused) : undefined}
         className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left md:py-2"
@@ -540,7 +529,7 @@ function RemotePaneRow({
         <button
           type="button"
           disabled={busy}
-          onClick={onTogglePinned}
+          onClick={() => actions.togglePanePinned(pane.id)}
           className={`needs-full-access ${ROW_ACTION} ${pane.isFavorite ? 'text-interactive hover:text-interactive-hover' : 'text-text-muted hover:text-text-primary'}`}
           title={pane.isFavorite ? 'Unpin' : 'Pin'}
           aria-label="Pin pane"
@@ -551,7 +540,7 @@ function RemotePaneRow({
         <button
           type="button"
           disabled={busy}
-          onClick={onTogglePaused}
+          onClick={() => actions.setPanePaused(pane.id, !pane.paused)}
           className={`needs-full-access ${ROW_ACTION} text-text-muted hover:text-text-primary`}
           title={paused ? 'Resume' : 'Pause'}
           aria-label={paused ? 'Resume pane' : 'Pause pane'}
@@ -561,7 +550,7 @@ function RemotePaneRow({
         <button
           type="button"
           disabled={busy}
-          onClick={onArchive}
+          onClick={() => actions.archivePane(pane.id)}
           className={`needs-full-access ${ROW_ACTION} text-text-muted hover:text-status-error`}
           title="Archive"
           aria-label="Archive pane"
@@ -571,7 +560,7 @@ function RemotePaneRow({
       </span>
     </div>
   );
-}
+});
 
 /** Unpin glyph for a pinned row, pin glyph otherwise; both share one box. */
 function PinIcon({ pinned }: { pinned: boolean }) {

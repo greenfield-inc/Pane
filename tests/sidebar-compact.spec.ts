@@ -1,8 +1,46 @@
 import { expect, test } from '@playwright/test';
 import { installElectronApiMock, gotoApp } from './electronApiMock';
+import { dismissStartupDialogs, installSessionsFixture, layoutBox, paneFixture, sessionFixture } from './orchestrationSessionsFixture';
 import { collapseSidebar, projects, session } from './sidebarCompactFixture';
 
 test.describe('compact sidebar', () => {
+  for (const sessionProfilesEnabled of [true, false]) {
+    test(`snoozed Sessions line up with the rows above (profiles: ${sessionProfilesEnabled})`, async ({ page }) => {
+      const at = '2026-12-16T12:00:00.000Z';
+      await installSessionsFixture(page, [
+        sessionFixture('awake', 'Checkout speed', 'Goal.', 'Context.', at),
+        { ...sessionFixture('asleep', 'Invoice export', 'Goal.', 'Context.', at), snooze: { at, until: '2099-01-01T09:00:00.000Z' } },
+      ], [], { initialConfig: { theme: 'light', sessionProfilesEnabled } });
+      await gotoApp(page);
+      await dismissStartupDialogs(page);
+      await page.getByRole('button', { name: /^Snoozed/ }).click();
+      const awake = await layoutBox(page.getByTestId('sidebar').getByText('Checkout speed', { exact: true }));
+      const asleep = await layoutBox(page.getByTestId('snoozed-section').getByText('Invoice export', { exact: true }));
+      expect(asleep.x).toBe(awake.x);
+    });
+  }
+
+  test('a scrollbar in the sidebar never changes the width of its rows', async ({ playwright, launchOptions, baseURL }) => {
+    // Playwright hides scrollbars; the app does not.
+    const browser = await playwright.chromium.launch({ ...launchOptions, ignoreDefaultArgs: ['--hide-scrollbars'] });
+    const page = await browser.newPage({ baseURL, viewport: { width: 1200, height: 600 } });
+    const at = '2026-12-16T12:00:00.000Z';
+    await installSessionsFixture(page,
+      Array.from({ length: 20 }, (_, index) => sessionFixture(`s${index}`, `Session ${index}`, 'Goal.', 'Context.', at)),
+      [paneFixture('pane', 'Pane')], { initialConfig: { theme: 'light' } });
+    await gotoApp(page);
+    await dismissStartupDialogs(page);
+    const list = page.getByTestId('sidebar').locator('.pane-sidebar-list');
+    const measure = () => list.evaluate(element => ({ width: element.clientWidth, scrolls: element.scrollHeight > element.clientHeight }));
+    const open = await measure();
+    await page.getByRole('button', { name: 'Sessions', exact: true }).click();
+    await expect(page.getByTestId('orchestration-session-s0')).toBeHidden();
+    const closed = await measure();
+    expect([open.scrolls, closed.scrolls]).toEqual([true, false]);
+    expect(closed.width).toBe(open.width);
+    await browser.close();
+  });
+
   for (const [theme, layout] of [['night-owl', 'single'], ['light', 'single'], ['night-owl', 'two-row'], ['light', 'two-row']]) {
     test(`pane titles use the row width beneath quick actions (${theme}, ${layout})`, async ({ page }) => {
       const title = 'pictur-pr-web-component-sidebar-action-overlay';
@@ -496,4 +534,110 @@ test.describe('compact sidebar', () => {
     });
   });
 
+  test('uses repository expansion, shared filtering, and stable control sizing', async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 360 });
+    const extraSessions = Array.from({ length: 8 }, (_, index) =>
+      session(`extra-${index}`, `Extra ${index}`, 1, {
+        createdAt: `2026-01-${String(index + 10).padStart(2, '0')}T00:00:00.000Z`,
+      }));
+
+    await installElectronApiMock(page, {
+      initialConfig: { theme: 'night-owl' },
+      initialProjects: projects,
+      initialSessions: [
+        session('pinned', 'Pinned work', 1, {
+          isFavorite: true,
+          favoritePinnedAt: '2026-01-03T00:00:00.000Z',
+        }),
+        session('regular', 'Regular work', 1),
+        session('beta', 'Beta work', 2),
+        session('hidden', 'Hidden work', 1, { isHidden: true }),
+        ...extraSessions,
+      ],
+      initialUiState: {
+        expandedProjects: [1],
+        pinnedSectionExpanded: false,
+        repositoriesSectionExpanded: true,
+      },
+    });
+
+    await gotoApp(page);
+    await collapseSidebar(page);
+
+    await expect(page.getByTestId('compact-pinned-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('compact-pinned-pane-pinned')).toHaveCount(0);
+    await expect(page.getByTestId('compact-repository-1')).toBeVisible();
+    await expect(page.getByTestId('compact-repository-pane-pinned')).toBeVisible();
+    await expect(page.getByTestId('compact-repository-pane-regular')).toBeVisible();
+    await expect(page.getByTestId('compact-repository-pane-beta')).toHaveCount(0);
+    await expect(page.getByTestId('compact-repository-pane-hidden')).toHaveCount(0);
+
+    await page.getByTestId('compact-repositories-toggle').click();
+    await expect(page.getByTestId('compact-repositories-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByTestId('compact-repository-1')).toHaveCount(0);
+
+    await page.getByTestId('compact-repositories-toggle').click();
+    await page.getByTestId('compact-pinned-toggle').click();
+    await expect(page.getByTestId('compact-pinned-pane-pinned')).toBeVisible();
+
+    const itemSizes = await page.locator('[data-compact-rail-item]').evaluateAll(elements =>
+      elements.map(element => {
+        const rect = element.getBoundingClientRect();
+        return { width: rect.width, height: rect.height };
+      }));
+    expect(itemSizes.length).toBeGreaterThan(10);
+    expect(itemSizes.every(({ width, height }) => width === 36 && height === 36)).toBe(true);
+
+    const paneChatSize = await page.getByTestId('compact-pane-chat').boundingBox();
+    expect(paneChatSize?.width).toBe(36);
+    expect(paneChatSize?.height).toBe(36);
+    await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible();
+    await page.getByTestId('compact-repository-1').scrollIntoViewIfNeeded();
+    await page.mouse.move(320, 180);
+    await page.screenshot({
+      path: 'test-results/compact-sidebar-short-repositories.png',
+      clip: { x: 0, y: 0, width: 180, height: 360 },
+    });
+  });
+
+  test('pins the Projects header only when the rail has room for a row beside it', async ({ page }) => {
+    const pinned = Array.from({ length: 12 }, (_, index) =>
+      session(`pinned-${index}`, `Pinned ${index}`, 1, {
+        isFavorite: true,
+        favoritePinnedAt: `2026-01-${String(index + 10).padStart(2, '0')}T00:00:00.000Z`,
+      }));
+    await installElectronApiMock(page, {
+      initialConfig: { theme: 'night-owl' },
+      initialProjects: projects,
+      initialSessions: pinned,
+      initialUiState: { pinnedSectionExpanded: true, repositoriesSectionExpanded: true },
+    });
+
+    await gotoApp(page);
+    await collapseSidebar(page);
+
+    const rail = page.getByRole('navigation', { name: 'Compact sidebar' });
+    const header = rail.locator('.pane-sidebar-projects-header');
+    const headerPosition = () => header.evaluate(element => getComputedStyle(element).position);
+
+    // Normal window: the pinned rows overflow, so the header rests on the rail's bottom edge.
+    expect(await headerPosition()).toBe('sticky');
+    const railBox = await rail.boundingBox();
+    const headerBox = await header.boundingBox();
+    expect(railBox && headerBox && Math.round(headerBox.y + headerBox.height)).toBe(railBox && Math.round(railBox.y + railBox.height));
+    await page.getByTestId('compact-repositories-toggle').click();
+    await expect(page.getByTestId('compact-repositories-toggle')).toHaveAttribute('aria-expanded', 'false');
+
+    // Short window: the header scrolls with the rows, so the last pinned row comes fully into view.
+    await page.setViewportSize({ width: 640, height: 360 });
+    await expect.poll(headerPosition).toBe('static');
+    const lastPinned = page.getByRole('group', { name: 'Pinned panes' }).getByRole('button').last();
+    await lastPinned.scrollIntoViewIfNeeded();
+    const lastBox = await lastPinned.boundingBox();
+    const shortRailBox = await rail.boundingBox();
+    // The rail's fixed controls leave the list less than a row here, so the list keeps one row of room.
+    expect(shortRailBox?.height).toBeGreaterThanOrEqual(36);
+    expect(lastBox && shortRailBox && lastBox.y + lastBox.height <= shortRailBox.y + shortRailBox.height).toBe(true);
+    await lastPinned.click();
+  });
 });

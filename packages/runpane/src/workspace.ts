@@ -181,6 +181,8 @@ function toMachine(peer: ReturnType<typeof peerSchema.decode>, self: boolean, ow
 }
 
 function runTailscale(args: string[]): Promise<string | null> {
+  // Isolated test Panes (tests/isolatedPane.ts, D-288) see no Tailscale, as the app does (tailscaleSetup.ts).
+  if (process.env.PANE_DISABLE_TAILSCALE === '1') return Promise.resolve(null);
   const candidates: Array<{ command: string; env?: NodeJS.ProcessEnv }> = [{ command: 'tailscale' }];
   if (process.platform === 'darwin') {
     for (const app of ['/Applications/Tailscale.app', path.join(os.homedir(), 'Applications', 'Tailscale.app')]) {
@@ -217,8 +219,10 @@ function namesWithIds(machines: readonly TailnetMachine[]): string {
 
 export function resolveMachine(query: string, machines: readonly TailnetMachine[]): TailnetMachine {
   const wanted = query.trim().toLowerCase().replace(/\.$/, '');
+  // A saved computer's label ("Studio Mac") is kept as an alias in its name-key form ("studio-mac").
+  const labelKey = machineNameKey(query);
   const exact = machines.filter((machine) => machine.name === wanted || machine.dnsName.toLowerCase() === wanted
-    || machine.ips.includes(wanted) || machine.aliases?.includes(wanted));
+    || machine.ips.includes(wanted) || machine.aliases?.includes(wanted) || machine.aliases?.includes(labelKey));
   const matches = exact.length ? exact : machines.filter((machine) => machine.name.startsWith(wanted));
   if (matches.length === 1) return matches[0];
   if (matches.length > 1) {
@@ -359,7 +363,7 @@ function hostOf(baseUrl: string): string {
   }
 }
 
-/** The tailnet machine a saved computer is: by its Tailscale route, else by a name no other saved computer has. */
+/** The tailnet machine a saved computer is: by its Tailscale route, else your own machine by a name no other saved computer has. */
 function peerOf(computer: SavedComputer, computers: readonly SavedComputer[], peers: readonly TailnetMachine[]): TailnetMachine | undefined {
   const tailnetName = computer.routes.find((route) => route.tailnetMachine)?.tailnetMachine?.toLowerCase();
   const hosts = new Set(computer.routes.map((route) => hostOf(route.baseUrl)));
@@ -367,7 +371,7 @@ function peerOf(computer: SavedComputer, computers: readonly SavedComputer[], pe
   if (byRoute || computer.routes.some((route) => route.kind === 'tailscale')) return byRoute;
   const key = machineNameKey(computer.label);
   if (computers.filter((other) => machineNameKey(other.label) === key).length > 1) return undefined;
-  return peers.find((peer) => peer.name === key);
+  return peers.find((peer) => peer.mine && peer.name === key);
 }
 
 const ROUTE_ORDER = ['lan', 'tailscale', 'ssh', 'public', 'relay'];
@@ -460,7 +464,7 @@ async function withOs(machine: TailnetMachine, known: boolean): Promise<TailnetM
  * The machines runpane workspace can reach, one entry per computer: those saved in Pane, each with
  * its routes, and the tailnet's other machines. A saved computer on the tailnet is one entry.
  */
-async function readMachines(paneDir?: string): Promise<Tailnet> {
+export async function readMachines(paneDir?: string): Promise<Tailnet> {
   const [tailnet, computers] = await Promise.all([readTailnet(), readSavedComputers(paneDir)]);
   const peers = tailnet.ok ? tailnet.machines : [];
   const merged = new Set<TailnetMachine>();

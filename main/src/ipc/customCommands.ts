@@ -1,6 +1,7 @@
 import type { IpcMainHandleLike, PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
 import { readOnlyPaneCaller, teammatePaneCaller } from '../daemon/commandRegistry';
-import type { AppConfig, CustomCommand } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { CustomCommand } from '../../../shared/types/config';
 import { applyCustomCommandEdit, type CustomCommandEdit, type CustomCommandEditOutcome, type CustomCommandResumePatch } from '../services/customCommandList';
 import { boundary, decodeBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import { PaneError, paneErrorText } from '../../../shared/paneError';

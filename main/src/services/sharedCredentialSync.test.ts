@@ -23,6 +23,7 @@ import {
   type SharedNotifySwitchHost,
 } from '../../../shared/types/sharedCredentials';
 import type { MachineConnectionsEvent } from '../../../shared/types/machineConnections';
+import { mergeExperimentalSwitches, syncExperimentalSwitches, type ExperimentalSwitches, type ExperimentalSwitchHost } from '../../../shared/types/experimentalSwitches';
 import { decodeBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import type { AppConfig } from '../types/config';
 
@@ -211,6 +212,48 @@ describe('syncSharedNotifySwitch', () => {
 
     expect(one.current()).toEqual({ enabled: false, changedAt: 0 });
     expect(two.current()).toEqual({ enabled: false, changedAt: 0 });
+  });
+});
+
+describe('syncExperimentalSwitches', () => {
+  function switchesHost(initial: ExperimentalSwitches) {
+    let switches = initial;
+    const endpoint: ExperimentalSwitchHost = {
+      read: async () => switches,
+      apply: async incoming => { switches = mergeExperimentalSwitches(switches, incoming); },
+    };
+    return { endpoint, current: () => switches };
+  }
+
+  it('gives every host the newest value of each switch, on or off, and skips hosts it cannot reach', async () => {
+    const mac = switchesHost({ sessionGroupsEnabled: { on: true, changedAt: 200 }, notesEnabled: { on: true, changedAt: 100 } });
+    const mini = switchesHost({ sessionGroupsEnabled: { on: false, changedAt: 100 }, notesEnabled: { on: false, changedAt: 300 } });
+    const unreachable: ExperimentalSwitchHost = { read: async () => { throw new Error('connect ECONNREFUSED'); }, apply: async () => undefined };
+
+    expect(await syncExperimentalSwitches([mac.endpoint, unreachable, mini.endpoint])).toEqual({ reached: 2, updated: 2 });
+
+    const expected = { sessionGroupsEnabled: { on: true, changedAt: 200 }, notesEnabled: { on: false, changedAt: 300 } };
+    expect(mac.current()).toEqual(expected);
+    expect(mini.current()).toEqual(expected);
+  });
+
+  it.each([
+    ['first', [{ on: false, changedAt: 0 }, { on: true, changedAt: 0 }]],
+    ['last', [{ on: true, changedAt: 0 }, { on: false, changedAt: 0 }]],
+  ])('never moves a switch nobody changed: off@0 and on@0 each stay (off host %s)', async (_position, values) => {
+    const hosts = values.map(state => switchesHost({ sessionGroupsEnabled: state }));
+
+    expect(await syncExperimentalSwitches(hosts.map(host => host.endpoint))).toEqual({ reached: 2, updated: 0 });
+    expect(hosts.map(host => host.current().sessionGroupsEnabled)).toEqual(values);
+  });
+
+  it('sends nothing to a host that already agrees, or that does not know the newer switch', async () => {
+    const mac = switchesHost({ sessionGroupsEnabled: { on: true, changedAt: 200 }, notesEnabled: { on: true, changedAt: 200 } });
+    const older = switchesHost({ sessionGroupsEnabled: { on: true, changedAt: 200 } });
+    const apply = vi.spyOn(older.endpoint, 'apply');
+
+    expect(await syncExperimentalSwitches([mac.endpoint, older.endpoint])).toEqual({ reached: 2, updated: 0 });
+    expect(apply).not.toHaveBeenCalled();
   });
 });
 
@@ -417,7 +460,7 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(await there.secrets.readLogin('bank', 'PIN')).toEqual({ value: '7402', sites: ['https://bank.example'] });
     expect(await here.secrets.readLogin('card', 'PIN')).toEqual({ value: '9155', sites: ['https://card.example'] });
     // Never as a plain secret, on either.
-    expect(await there.secrets.exportForSync()).toEqual({});
+    expect((await there.secrets.exportForSync()).paneSecrets).toEqual({});
 
     await here.secrets.delete('bank', 'PIN');
     await settled();
@@ -455,6 +498,87 @@ describe('SharedCredentialSync and the Approvals switch', () => {
     expect(peer.calls('notify:switch:apply')).toEqual([]);
   });
 
+  /** Two real machines, each with its own config (as saved before this version when given), syncing with each other. */
+  async function pairedMachines(aConfig?: Partial<AppConfig>, bConfig?: Partial<AppConfig>) {
+    const hostFor = async (config?: Partial<AppConfig>) => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pane-switch-sync-'));
+      dirs.push(dir);
+      if (config) await fs.writeFile(path.join(dir, 'config.json'), JSON.stringify(config));
+      vi.stubEnv('PANE_DIR', dir);
+      const configManager = new ConfigManager();
+      await configManager.initialize();
+      const registry = new PaneCommandRegistry();
+      const secrets = new PaneSecretStore(configManager, keychainSecretBackend(new FakeKeychain(), 'Pane (test)'), () => 'this-mac');
+      // SAFETY: These handlers read only configManager from the services bag.
+      registerSharedCredentialHandlers({ configManager } as AppServices, registry, secrets);
+      return { configManager, registry };
+    };
+    const a = await hostFor(aConfig);
+    const b = await hostFor(bConfig);
+    const reaching = (other: typeof a) => ({
+      subscribe: () => () => undefined,
+      remotes: () => [{
+        id: 'other',
+        invoke: async (channel: string, args: unknown[]) => {
+          const input: PaneCommandValue = JSON.parse(JSON.stringify(args[0] ?? null));
+          return overTheWire(await other.registry.invokeRemote(channel, [input, { clientId: 'paired' }]));
+        },
+      }],
+    });
+    const syncs = [new TrackedSync(a.configManager, reaching(b)), new TrackedSync(b.configManager, reaching(a))];
+    running.push(...syncs);
+    syncs.forEach(sync => sync.start());
+    await settled();
+    return { a: a.configManager, b: b.configManager };
+  }
+
+  it('keeps two real machines on the same Experimental switches, newest change winning both ways, and never shares Use this Mac from your phone', async () => {
+    const { a, b } = await pairedMachines();
+
+    await a.updateConfig({ sessionGroupsEnabled: true });
+    await settled();
+    expect(b.getConfig().sessionGroupsEnabled).toBe(true);
+    expect(b.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled).toBe(a.getConfig().experimentalSwitchesChangedAt?.sessionGroupsEnabled);
+
+    // The other way, and off: the later change wins.
+    await b.updateConfig({ sessionGroupsEnabled: false, notesEnabled: true });
+    await settled();
+    expect(a.getConfig().sessionGroupsEnabled).toBe(false);
+    expect(a.getConfig().notesEnabled).toBe(true);
+
+    await a.updateConfig({ remoteScreenEnabled: true });
+    await settled();
+    expect(b.getConfig().remoteScreenEnabled).toBe(false);
+    expect(a.getConfig().remoteScreenEnabled).toBe(true);
+  });
+
+  it('leaves Auto-continue Sessions on each computer: on from before the upgrade, or turned on now, it starts nothing on the other', async () => {
+    const { a, b } = await pairedMachines({ autoContinueSessions: true });
+    expect(b.getConfig().autoContinueSessions).not.toBe(true);
+
+    await a.updateConfig({ autoContinueSessions: false });
+    await b.updateConfig({ autoContinueSessions: true });
+    await settled();
+    expect(a.getConfig().autoContinueSessions).toBe(false);
+    expect(b.getConfig().autoContinueSessions).toBe(true);
+  });
+
+  it('changes nothing anywhere when a fresh install joins: switches nobody changed since the upgrade stay as each computer has them', async () => {
+    // Profiles turned off and Session Groups turned on before this version: no times.
+    const { a, b } = await pairedMachines(undefined, { sessionProfilesEnabled: false, profilesTurnedOnOnce: true, sessionGroupsEnabled: true });
+
+    expect(a.getConfig().sessionProfilesEnabled).toBe(true);
+    expect(a.getConfig().sessionGroupsEnabled).toBe(false);
+    expect(b.getConfig().sessionProfilesEnabled).toBe(false);
+    expect(b.getConfig().sessionGroupsEnabled).toBe(true);
+
+    // The first click on either is a change, and it travels.
+    await b.updateConfig({ sessionGroupsEnabled: false });
+    await b.updateConfig({ sessionGroupsEnabled: true });
+    await settled();
+    expect(a.getConfig().sessionGroupsEnabled).toBe(true);
+  });
+
   it('catches up when a saved machine reconnects', async () => {
     const peer = machine('build-box', { enabled: true, changedAt: 0 });
     const { configManager, report } = await start([peer]);
@@ -482,13 +606,14 @@ describe('SharedCredentialSync and the Approvals switch', () => {
   it('skips a machine on an older build without a warning, and still shares keys with it', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const peer = machine('old-box', 'older');
-    const { configManager } = await start([peer], { notify: { enabled: false }, notifyEnabledChangedAt: 5_000 });
+    const { configManager } = await start([peer], { notify: { enabled: false }, notifyEnabledChangedAt: 5_000, sessionGroupsEnabled: true, experimentalSwitchesChangedAt: { sessionGroupsEnabled: 5_000 } });
 
     await configManager.updateConfig({ deepgramApiKey: 'dg-fake-0123456789abcdef' });
     await vi.waitFor(() => expect(peer.keys().deepgramApiKey?.value).toBe('dg-fake-0123456789abcdef'), { timeout: 5_000 });
     await settled();
 
     expect(peer.calls('notify:switch:apply')).toEqual([]);
+    expect(peer.calls('experimental:switches:apply')).toEqual([]);
     expect(configManager.getConfig().notify?.enabled).toBe(false);
     expect(warn).not.toHaveBeenCalled();
   });

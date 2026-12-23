@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { areKeyboardShortcutsEnabled, isCommandPaletteShortcutEnabled, useConfigStore } from './configStore';
 import {
   cancelKeySequence,
+  coverWorkspace,
   effectiveCatalogChord,
   isBoundChordForEvent,
   isTuiReleasableChordForEvent,
@@ -236,6 +237,27 @@ describe('hotkeyStore keyboard shortcut preference', () => {
 
     expect(action).toHaveBeenCalledOnce();
     expect(preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it('turns off the covered workspace\'s commands while a page covers it, and keeps the app\'s (#1809 F-7)', () => {
+    const closeTab = vi.fn();
+    const settings = vi.fn();
+    useConfigStore.setState({ config: {} });
+    useHotkeyStore.getState().register({ id: 'close-active-tab', label: 'Close active tab', category: 'tabs', action: closeTab });
+    useHotkeyStore.getState().register({ id: 'open-settings', label: 'Open Settings', category: 'navigation', action: settings });
+    const field = { tagName: 'TEXTAREA', isContentEditable: false, classList: { contains: () => false }, closest: () => null };
+    const pressMod = (key: string) => press(keyboardEvent({ key, code: key === ',' ? 'Comma' : `Key${key.toUpperCase()}`, ctrlKey: true }, field, vi.fn()));
+
+    const release = coverWorkspace();
+    pressMod('w');
+    pressMod(',');
+    expect(closeTab).not.toHaveBeenCalled();
+    expect(settings).toHaveBeenCalledOnce();
+
+    release();
+    release();
+    pressMod('w');
+    expect(closeTab).toHaveBeenCalledOnce();
   });
 
   it('remaps dispatch immediately and unassigns without removing the command', () => {

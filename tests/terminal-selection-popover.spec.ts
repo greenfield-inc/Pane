@@ -158,7 +158,7 @@ test('selection popover works in restored bottom and tab terminals', async ({ pa
   for (const terminal of assertions) {
     await selectFirstLine(page, terminal);
     await expect(page.getByRole('button', { name: 'Copy', exact: true }).first()).toBeVisible();
-    await page.mouse.click(20, 20);
+    await page.mouse.click(120, 20);
     await expect(page.getByRole('button', { name: 'Copy', exact: true })).toHaveCount(0);
   }
 

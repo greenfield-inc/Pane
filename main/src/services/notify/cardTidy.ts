@@ -43,7 +43,7 @@ function linkOf(target: string): NotifyLink {
 }
 
 /** The first sentence, without its full stop, and what follows. Undefined when there is only one. */
-function firstSentence(text: string): { head: string; rest: string } | undefined {
+export function firstSentence(text: string): { head: string; rest: string } | undefined {
   // A parenthesis can hold a sentence end ("(…; cover sheet ready.)"): skip ends inside one.
   let depth = 0;
   for (let index = 0; index < text.length; index += 1) {
@@ -147,6 +147,7 @@ export function tidyCard(card: CardFields): TidiedCard | undefined {
   if (choices) tidied.choices = choices;
   if (questions) tidied.questions = questions;
   if (allLinks.length) tidied.links = allLinks;
+  if (card.summaryPage) tidied.summaryPage = card.summaryPage;
   if ([...tidied.title].length > CARD_TITLE_REFUSE) return undefined;
   const asSent: TidiedCard['asSent'] = { title };
   if (card.context !== undefined) asSent.context = card.context;

@@ -6,6 +6,7 @@ import { useApprovalColumnStore, type ApprovalSurface } from '../../stores/appro
 import { focusFirstQuestion, whenShown } from './approvalKeys';
 import { isBeingRead } from './approvalCard';
 import { APPROVAL_COLUMN } from './approvalDom';
+import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
 
 interface Advance {
   surface: ApprovalSurface;
@@ -16,17 +17,17 @@ interface Advance {
   /** The approval just answered or dismissed. */
   fromId: string;
   items: readonly NotifyItem[];
-  /** Answered (the next card says it was sent, with Undo), or dismissed (nothing to say). */
-  sent: boolean;
+  /** How it finished: answered (the next card says it was sent, with Undo), closed or dismissed (nothing to say). */
+  done: ApprovalDone;
   open: (itemId: string) => void;
-  /** Nothing else waits on this surface. */
-  caughtUp: () => void;
+  /** Nothing else waits on this surface: it goes back to where the person was (T-156). */
+  nothingLeft: () => void;
   /** Puts keyboard focus in the next card once it renders (the DOM's, by default). */
   focus?: (surface: ApprovalSurface, itemId: string) => void;
 }
 
 /**
- * What a column moves on to, counts as left, and leaves "All caught up" for (T-88): a card that
+ * What a column moves on to, counts as left, and goes back for (T-88, T-156): a card that
  * waits on the person now, not dismissed, and not a reply an agent is reading or asking about
  * (Send moves past those, J14). A dismissed card still waits in Approvals and can be picked by
  * hand, but never comes back by itself.
@@ -36,31 +37,35 @@ export function canAdvanceTo(item: NotifyItem): boolean {
 }
 
 /**
- * After a Send or Dismiss, the column moves on to the next approval itself (T-88), instead of
+ * After a Send, Close or Dismiss, the column moves on to the next approval itself (T-88), instead of
  * closing or staying on the one just answered: the next one down the list that still waits, with
  * keyboard focus on its first question so the person keeps going from the keyboard. Returns it, or
  * undefined when nothing else waits.
  */
-export function advanceApproval({ surface, order, before = order, fromId, items, sent, open, caughtUp, focus = focusApprovalSoon }: Advance): string | undefined {
+export function advanceApproval({ surface, order, before = order, fromId, items, done, open, nothingLeft, focus = focusApprovalSoon }: Advance): string | undefined {
   const byId = new Map(items.map((item) => [item.id, item]));
   const next = nextAfterAnswer(placeAnswered(order, before, fromId), fromId, (id) => {
     const item = byId.get(id);
     return item !== undefined && canAdvanceTo(item);
   });
   if (!next) {
-    caughtUp();
+    nothingLeft();
     useApprovalColumnStore.getState().noteAdvanced(surface, null);
     return undefined;
   }
+  // The card leaving is done: it says so as it goes, and the next comes from its side of the list.
+  const from = before.indexOf(fromId);
+  const to = before.indexOf(next);
+  noteSwitchIntent(surface, { to: next, dir: from !== -1 && to !== -1 && to < from ? -1 : 1, done });
   open(next);
   // After opening it: opening an approval on its own ends the line, as paging does.
-  useApprovalColumnStore.getState().noteAdvanced(surface, sent ? fromId : null);
+  useApprovalColumnStore.getState().noteAdvanced(surface, done === 'sent' ? fromId : null);
   focus(surface, next);
   return next;
 }
 
 /**
- * Whether keyboard focus still belongs to `surface`: in its column or "All caught up", or nowhere
+ * Whether keyboard focus still belongs to `surface`: in its column, or nowhere
  * (the card that held it just went). Focus the person put anywhere else stays there.
  */
 function ownsFocus(surface: ApprovalSurface): boolean {

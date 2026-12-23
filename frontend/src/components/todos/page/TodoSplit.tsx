@@ -2,7 +2,7 @@ import { useReadOnlyHost } from '../../../stores/readOnlyHostStore';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { BarChart3, ExternalLink, Image as ImageIcon, ListTodo, MessageSquareMore, MoreHorizontal, Plus, X, type LucideIcon } from 'lucide-react';
 import { newestFirst } from '../../../../../shared/approvalOrder';
-import { leadingQn } from '../../../../../shared/autopilotDecision';
+import { leadingQn } from '../../../../../shared/leadingQn';
 import type { TodoAttachment, TodoDetail } from '../../../../../shared/types/todos';
 import { LOCAL_MACHINE_ID } from '../../../../../shared/types/machineConnections';
 import { notifyItem, selectNotifyItems, useNotifyStore, countsAsWaiting } from '../../../stores/notifyStore';
@@ -15,7 +15,10 @@ import { ApprovalColumn } from '../../approvals/ApprovalColumn';
 import { ApprovalOrigin } from '../../approvals/ApprovalOrigin';
 import { SplitApprovalOverlay } from '../../approvals/SplitApprovalOverlay';
 import { MachineDocument } from '../../approvals/MachineContext';
-import { AutopilotDocument, AutopilotWebPage, FittedImage } from '../../autopilot/AutopilotDocument';
+import { DocumentView, WebPage, FittedImage } from '../../documents/DocumentView';
+import { ExpandableRegion } from '../../expand/ExpandableRegion';
+import { ExpandButton } from '../../expand/ExpandButton';
+import { todoAttachmentExpandId } from '../../../stores/expandedTabStore';
 import { Dropdown } from '../../ui/Dropdown';
 import { useNow } from '../../notify/useNow';
 import { relativeAge } from '../../notify/notifyFormat';
@@ -340,6 +343,7 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
   const web = isWebTarget(attachment.target);
   const here = attachmentIsHere(detail, attachment, activeMachineId);
   const Icon = ATTACHMENT_KIND_ICON[attachment.kind];
+  const expandId = todoAttachmentExpandId(detail.todo.number, attachment.id);
   const revealLabel = isMac() ? 'Reveal in Finder' : isWindows() ? 'Show in Explorer' : 'Show in folder';
   const menu = [
     { id: 'reveal', label: revealLabel, disabled: web || !here, onClick: () => revealAttachment(attachment) },
@@ -354,6 +358,7 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
         {from !== undefined && <span className="shrink-0">· from T-{from}</span>}
         {!here && <span className="shrink-0 truncate">· on {attachment.machine ?? detail.machine}</span>}
         <span className="flex-1" />
+        <ExpandButton id={expandId} />
         {here && (
           <button type="button" onClick={() => openAttachmentOutside(attachment)} className="inline-flex shrink-0 items-center gap-1 text-interactive-text hover:underline" data-testid="todo-split-open">
             Open <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -366,12 +371,17 @@ function SplitAttachment({ detail, attachment, from }: { detail: TodoDetail; att
           menuLabel={`${attachment.label} actions`}
         />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {web
-          ? <AutopilotWebPage key={attachment.target} src={attachment.target} title={attachment.label} />
-          : here
-            ? <AutopilotDocument key={attachment.target} path={attachment.target} label={attachment.label} goneLine={`${attachment.label} isn't on ${attachment.machine ?? detail.machine} anymore`} />
-            : <MachineDocument key={attachment.target} item={{ machineId }} path={attachment.target} label={attachment.label} machine={attachment.machine ?? detail.machine} />}
+      {/* Expand fills the main content with the page or file, without reloading it (T-161). */}
+      <div className="relative min-h-0 flex-1">
+        <ExpandableRegion id={expandId} label={attachment.label}>
+          <div className="flex h-full min-h-0 flex-col overflow-hidden">
+            {web
+              ? <WebPage key={attachment.target} src={attachment.target} title={attachment.label} />
+              : here
+                ? <DocumentView key={attachment.target} path={attachment.target} label={attachment.label} goneLine={`${attachment.label} isn't on ${attachment.machine ?? detail.machine} anymore`} />
+                : <MachineDocument key={attachment.target} item={{ machineId }} path={attachment.target} label={attachment.label} machine={attachment.machine ?? detail.machine} />}
+          </div>
+        </ExpandableRegion>
       </div>
     </div>
   );

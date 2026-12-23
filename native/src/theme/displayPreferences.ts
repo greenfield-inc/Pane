@@ -5,12 +5,16 @@ import { parseTerminalFont, parseUiScale } from './display';
 
 const UI_SCALE_KEY = 'display.uiScale';
 const TERMINAL_FONT_KEY = 'display.terminalFontSize';
+const REDUCE_TRANSPARENCY_KEY = 'display.reduceTransparency';
 
 interface DisplayPreferences {
   uiScale: number;
   terminalFontSize: number;
+  /** Glass draws as the theme's solid raised colour, and a screen that steps back is dimmed with a 92% scrim. */
+  reduceTransparency: boolean;
   setUiScale(scale: number): void;
   setTerminalFontSize(size: number): void;
+  setReduceTransparency(reduce: boolean): void;
 }
 
 /**
@@ -20,6 +24,7 @@ interface DisplayPreferences {
 export const useDisplayPreferences = create<DisplayPreferences>(set => ({
   uiScale: parseUiScale(SecureStore.getItem(UI_SCALE_KEY)),
   terminalFontSize: parseTerminalFont(SecureStore.getItem(TERMINAL_FONT_KEY)),
+  reduceTransparency: SecureStore.getItem(REDUCE_TRANSPARENCY_KEY) === '1',
   setUiScale: uiScale => {
     set({ uiScale });
     save(UI_SCALE_KEY, String(uiScale));
@@ -27,6 +32,10 @@ export const useDisplayPreferences = create<DisplayPreferences>(set => ({
   setTerminalFontSize: terminalFontSize => {
     set({ terminalFontSize });
     save(TERMINAL_FONT_KEY, String(terminalFontSize));
+  },
+  setReduceTransparency: reduceTransparency => {
+    set({ reduceTransparency });
+    save(REDUCE_TRANSPARENCY_KEY, reduceTransparency ? '1' : '0');
   },
 }));
 

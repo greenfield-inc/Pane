@@ -6,11 +6,13 @@ import { SettingRow, SettingsPage } from '../SettingRow';
 import { SecretField } from '../SecretField';
 import { SegmentedControl } from '../SettingsControls';
 import type { SettingsPersistence } from '../useSettingsPersistence';
-import type { AppConfig } from '../../../types/config';
-import type { VoiceTranscriptionMode } from '../../../../../shared/types/voiceTranscription';
+import type { AppConfig } from '../../../../../shared/types/config';
+import type { VoiceDictationLanguage, VoiceTranscriptionMode } from '../../../../../shared/types/voiceTranscription';
+import { dictationLanguageOf } from '../../../../../shared/voice/deepgramLive';
 import type { ApnsCredentialConfig, SharedCredentialId } from '../../../../../shared/types/sharedCredentials';
-import { formatDistanceToNow } from '../../../utils/timestampUtils';
+import { formatDistanceToNow } from '../../../../../shared/utils/timestampUtils';
 import { VOICE_KEY_FIELDS, voiceKeyProblem, type VoiceKeyCheck, type VoiceKeyField } from '../../../../../shared/voice/voiceKeys';
+import { reportActionFailure } from '../../../stores/errorStore';
 
 const SHARING_DOCS_URL = 'https://github.com/greenfield-inc/Pane/blob/main/docs/SHARED_CREDENTIALS.md';
 const DEFAULT_APNS_TOPIC = 'com.dcouple.pane.mobile';
@@ -31,7 +33,7 @@ function SharingNote() {
   return (
     <p className="text-xs text-text-tertiary">
       Pane shares these keys with your other Pane hosts through the devices you paired, so you set each one once.{' '}
-      <button type="button" className="text-interactive hover:underline" onClick={() => void window.electronAPI.openExternal(SHARING_DOCS_URL)}>
+      <button type="button" className="text-interactive hover:underline" onClick={() => void reportActionFailure('Could not open the link', window.electronAPI.openExternal(SHARING_DOCS_URL))}>
         How sharing works
       </button>
     </p>
@@ -46,6 +48,7 @@ export function IntegrationsSettings({ persistence, onDirtyChange }: Integration
     deepgramApiKey: config.deepgramApiKey ?? '',
     // SAFETY: The surrounding typed producer establishes the narrower value shape consumed here.
     voiceTranscriptionMode: config.voiceTranscriptionMode ?? 'streaming' as VoiceTranscriptionMode,
+    voiceDictationLanguage: dictationLanguageOf(config),
   };
   const persistedKey = JSON.stringify(persisted);
   const [draft, setDraft] = useState(persisted);
@@ -80,6 +83,7 @@ export function IntegrationsSettings({ persistence, onDirtyChange }: Integration
       openRouterApiKey: draft.openRouterApiKey.trim() || undefined,
       deepgramApiKey: deepgramApiKey || undefined,
       voiceTranscriptionMode: draft.voiceTranscriptionMode,
+      voiceDictationLanguage: draft.voiceDictationLanguage,
     });
     if (saved && !apnsDirty) onDirtyChange(false);
     if (!saved || !deepgramApiKey || deepgramApiKey === persisted.deepgramApiKey) return;
@@ -139,15 +143,27 @@ export function IntegrationsSettings({ persistence, onDirtyChange }: Integration
               onRemove={() => editKey('deepgramApiKey', '')}
             />
             <div className="space-y-2">
-              <p className="text-xs font-medium text-text-secondary">Default PWA voice mode</p>
+              <p className="text-xs font-medium text-text-secondary">Default voice mode</p>
               <SegmentedControl<VoiceTranscriptionMode>
-                label="Default PWA voice mode"
+                label="Default voice mode"
                 value={draft.voiceTranscriptionMode}
                 options={[
                   { id: 'streaming', label: 'Live streaming', description: 'Deepgram Nova-3 with realtime text.' },
                   { id: 'recorded', label: 'Batch recorded', description: 'Fal Wizper after recording stops.' },
                 ]}
                 onChange={(value) => setDraft((current) => ({ ...current, voiceTranscriptionMode: value }))}
+              />
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-text-secondary">Live dictation language</p>
+              <SegmentedControl<VoiceDictationLanguage>
+                label="Live dictation language"
+                value={draft.voiceDictationLanguage}
+                options={[
+                  { id: 'multi', label: 'Multilingual', description: 'Any of Nova-3\'s languages, switching mid-sentence.' },
+                  { id: 'en', label: 'English', description: 'English only. Costs about 20% less.' },
+                ]}
+                onChange={(value) => setDraft((current) => ({ ...current, voiceDictationLanguage: value }))}
               />
             </div>
             <div className="flex justify-end">

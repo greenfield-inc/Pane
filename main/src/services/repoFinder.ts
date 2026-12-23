@@ -5,6 +5,7 @@ import path from 'path';
 import { CommandRunner } from '../utils/commandRunner';
 import { escapeForBash, linuxToUNCPath } from '../utils/wslUtils';
 import { ShellDetector } from '../utils/shellDetector';
+import { withTimeoutFallback } from '../utils/withTimeout';
 import { agentPresetsForPlatform } from '../../../shared/constants/agentLaunchPresets';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
@@ -266,16 +267,13 @@ export async function findHostRepos(options: HostFinderOptions = {}): Promise<Fo
 /** What the first screen needs about this computer: its repos, its shells, and its default WSL distro. */
 export async function findHostRepoContext(options: HostFinderOptions & { getDefaultWslDistro: () => Promise<string | undefined> }): Promise<HostRepos> {
   const isWindows = (options.platform ?? process.platform) === 'win32';
-  let timer: NodeJS.Timeout | undefined;
   // A slow wsl.exe must not hold the Windows column past its budget.
-  const distroWithinBudget = async () => Promise.race([
-    options.getDefaultWslDistro(),
-    new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), options.budgetMs ?? HOST_BUDGET_MS); }),
-  ]);
   const [repos, wslDistro] = await Promise.all([
     findHostRepos(options),
-    isWindows ? distroWithinBudget() : Promise.resolve(undefined),
-  ]).finally(() => clearTimeout(timer));
+    isWindows
+      ? withTimeoutFallback(options.getDefaultWslDistro(), options.budgetMs ?? HOST_BUDGET_MS, undefined)
+      : Promise.resolve(undefined),
+  ]);
   return { repos, shells: isWindows ? shortShellNames() : [], wslDistro: wslDistro ?? null };
 }
 

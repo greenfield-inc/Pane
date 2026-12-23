@@ -125,7 +125,7 @@ const CONFIRM_DESCRIPTION = 'Confirm this change (the CLI\'s --yes). Pane refuse
 type ContractFlag = McpToolContract['flags'][string][number];
 
 /**
- * The contract as MCP serves it while To-dos is off (T-39): no todos commands, no `--todo` input
+ * The contract as MCP serves it, now that To-dos is removed: no todos commands, no `--todo` input
  * on notify, report and agents start, and no to-do flag descriptions.
  */
 export function mcpContractWithoutTodos(contract: McpToolContract = RUNPANE_CONTRACT): McpToolContract {

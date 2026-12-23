@@ -2221,6 +2221,23 @@ async fn alerts_carry_only_the_fields_pane_sends() {
             ),
             "unconfigured",
         ),
+        // A Notify question with its headline, who asked and its subhead.
+        (
+            ios(
+                json!({"notifyId": "n1", "notifyUi": "options", "notifyChoices": ["Merge", "Hold"],
+            "aps": {"alert": {"title": "Merge the desktop launch animation?", "subtitle": "desktop-launch",
+                "body": "Checks pass."}, "category": "options", "mutable-content": 1}}),
+            ),
+            "unconfigured",
+        ),
+        (
+            ios(json!({"aps": {"alert": {"title": "x", "subtitle": long}}})),
+            "bad-request",
+        ),
+        (
+            ios(json!({"aps": {"alert": {"title": "x", "subtitle-loc-key": "x"}}})),
+            "bad-request",
+        ),
         (
             ios(json!({"aps": {}, "url": "https://example.com"})),
             "bad-request",
@@ -2250,6 +2267,17 @@ async fn alerts_carry_only_the_fields_pane_sends() {
             "data": {"notifyTitle": "Build", "notifyBody": "Build has a question",
                 "notifyChoices": "[\"Yes\",\"No\"]", "notifyTag": "c1"}})),
             "unconfigured",
+        ),
+        (
+            android(json!({"token": "t", "android": {"priority": "high"},
+            "data": {"notifyTitle": "Merge the desktop launch animation?", "notifySubtitle": "desktop-launch",
+                "notifyBody": "Checks pass.", "notifyTag": "c1"}})),
+            "unconfigured",
+        ),
+        // Who asked is a data field: the system notification has no subtitle.
+        (
+            android(json!({"token": "t", "notification": {"title": "x", "subtitle": "y"}})),
+            "bad-request",
         ),
         (
             android(json!({"token": "t", "data": {"link": "https://example.com"}})),

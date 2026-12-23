@@ -1,16 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { NotifyItem } from '../../../../shared/types/notify';
 import { cn } from '../../utils/cn';
 import { Bone, Skeleton, SkeletonSwap, LoadingStatus } from '../ui/Skeleton';
-import { FittedImage } from '../autopilot/AutopilotDocument';
-import { ATTACHMENT_FRAME_SANDBOX } from '../todos/page/attachmentPage';
-import { machineDocFailure, machineFileLinks, readMachineDoc, type MachineDoc } from './machineDoc';
+import { FittedImage } from '../documents/DocumentView';
+import { RemoteFileCard } from '../documents/FileCard';
+import type { FileBytesSource } from '../documents/useFileSave';
+import { PdfDocument } from '../documents/PdfDocument';
+import { FIND_FRAME_ATTRIBUTE } from '../find/surfaceFind';
+import { SUMMARY_FRAME_SANDBOX, withSummaryPolicy } from '../../../../shared/utils/summaryPolicy';
+import { machineDocFailure, machineFileLinks, readMachineDoc, readMachineFileBytes, type MachineDoc } from './machineDoc';
+import type { PageImageSource } from '../../../../shared/types/approvalPage';
+import { ApprovalPageFrame, type ApprovalPageFrameProps } from './ApprovalPageFrame';
+import { openImageViewer } from './imageViewer/imageViewerStore';
 
 /**
- * What a linked document from another machine shows: opening, its page, image or text, or one line saying
- * why not, with Retry when the machine didn't answer.
+ * What a linked document from another machine shows: opening, its page, image, PDF or text, a card for
+ * any other file, or one line saying why not, with Retry when the machine didn't answer.
+ * `path` names the file's type and the name it is saved under; `readBytes` reads it for Download and Share.
  */
-export function MachineDocView({ doc, label, machine, onRetry }: { doc: MachineDoc | null; label: string; machine: string; onRetry?: () => void }) {
+/** A linked file shown as one of an approval's tabs (D-680): its page runs walled off, and its images open Pane's viewer. */
+export interface ApprovalPageContext {
+  item: ApprovalPageFrameProps['item'];
+  tabKey: string;
+  tabLabel: string;
+  source: PageImageSource;
+}
+
+export function MachineDocView({ doc, label, machine, onRetry, path, readBytes, page }: { doc: MachineDoc | null; label: string; machine: string; onRetry?: () => void; path?: string; readBytes?: FileBytesSource; page?: ApprovalPageContext }) {
   const failure = doc && machineDocFailure(doc, label, machine);
   if (doc && failure) {
     return (
@@ -33,13 +49,19 @@ export function MachineDocView({ doc, label, machine, onRetry }: { doc: MachineD
       </Skeleton>
     </>
   );
+  // A PDF draws here from its bytes; one too big to send, and any other file, is a card, never text.
+  if (doc?.kind === 'pdf' && doc.data !== undefined) return <PdfDocument data={doc.data} label={label} path={path} size={doc.size} machine={machine} />;
+  if (doc?.kind === 'pdf' || doc?.kind === 'file') return <RemoteFileCard label={label} path={path ?? (doc.kind === 'pdf' ? `${label}.pdf` : undefined)} size={doc.size} machine={machine} read={readBytes} />;
   return (
     <SkeletonSwap loading={!doc} skeleton={skeleton}>
       {doc?.kind === 'html'
-        // Another machine's page, sent as text: no scripts (Pane's own content policy would block them anyway), no forms, no navigation.
-        ? <iframe title={label} srcDoc={doc.html} sandbox={ATTACHMENT_FRAME_SANDBOX} className="min-h-0 w-full flex-1 border-0" data-testid="approvals-machine-page" />
+        // An approval's page runs walled off (D-680). Any other page, sent as text, is framed as before:
+        // no scripts, no forms, no navigation, nothing fetched; same-origin only so Pane's ⌘F can read it.
+        ? page
+          ? <ApprovalPageFrame item={page.item} html={doc.html} title={label} tabKey={page.tabKey} tabLabel={page.tabLabel} source={page.source} testId="approvals-machine-page" />
+          : <iframe title={label} srcDoc={withSummaryPolicy(doc.html)} sandbox={SUMMARY_FRAME_SANDBOX} {...{ [FIND_FRAME_ATTRIBUTE]: '' }} className="min-h-0 w-full flex-1 border-0" data-testid="approvals-machine-page" />
         : doc?.kind === 'image'
-          ? <FittedImage src={doc.dataUrl} label={label} />
+          ? <FittedImage src={doc.dataUrl} label={label} onOpen={page ? (src) => openImageViewer({ itemId: page.item.id, tabKey: page.tabKey, src }) : undefined} />
           : doc && <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-[12.5px] leading-relaxed text-text-primary" data-testid="approvals-machine-text">
           {doc.kind === 'text' ? doc.text : ''}
         </pre>}
@@ -48,17 +70,20 @@ export function MachineDocView({ doc, label, machine, onRetry }: { doc: MachineD
 }
 
 /** One linked document, read from the item's machine. A failure is one line, and nothing keeps spinning. */
-export function MachineDocument({ item, path, label, machine }: { item: Pick<NotifyItem, 'machineId'>; path: string; label: string; machine: string }) {
+export function MachineDocument({ item, path, label, machine, page }: { item: Pick<NotifyItem, 'machineId'> & Partial<Pick<NotifyItem, 'id'>>; path: string; label: string; machine: string; page?: ApprovalPageContext }) {
   const [doc, setDoc] = useState<MachineDoc | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // What is read: this approval's file on its machine. A new snapshot of the same item isn't a new
+  // document, but another approval (or machine) at the same path is: the old read is dropped and
+  // the file read again for it.
+  const itemId = item.id;
+  const machineId = item.machineId;
   useEffect(() => {
     let live = true;
     setDoc(null);
-    void readMachineDoc(item, path).then((result) => { if (live) setDoc(result); });
+    void readMachineDoc({ id: itemId, machineId }, path).then((result) => { if (live) setDoc(result); });
     return () => { live = false; };
-    // The item's id and machine stay with its key; a new snapshot of it isn't a new document.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, attempt]);
+  }, [itemId, machineId, path, attempt]);
   const retry = () => {
     setDoc(null);
     // Reconnect now rather than at the machine's next scheduled retry, then read again.
@@ -66,7 +91,8 @@ export function MachineDocument({ item, path, label, machine }: { item: Pick<Not
     const reconnect = machineId === 'local' ? Promise.resolve() : window.electronAPI.machines.retry(machineId).catch(() => undefined);
     void reconnect.then(() => setAttempt((current) => current + 1));
   };
-  return <MachineDocView doc={doc} label={label} machine={machine} onRetry={retry} />;
+  const readBytes = useCallback(() => readMachineFileBytes({ machineId }, path), [machineId, path]);
+  return <MachineDocView doc={doc} label={label} machine={machine} onRetry={retry} path={path} readBytes={readBytes} page={page} />;
 }
 
 /**

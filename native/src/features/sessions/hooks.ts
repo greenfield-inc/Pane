@@ -5,15 +5,21 @@ import type {
   OrchestrationSessionListResult,
   OrchestrationSessionUpdateInput,
   OrchestrationSessionView,
+  SessionActivity,
 } from '@shared/types/orchestrationSession';
 import type { RunpanePauseResult } from '@shared/types/runpaneOrchestration';
 
 import { useDaemon, useDaemonEvent, useDaemonQueryKey, useInvokeMutation, useInvokeQuery } from '@/daemon';
+import { channelUnavailable } from '@/features/allMachines/machineSnapshotRead';
+import { reorderSessions } from '@/features/home/sessionReorder';
 import { useOpenSessions } from '@/features/panes/useOpenSessions';
+
+import { sessionViewArgs } from './sessionAhead';
 
 type SessionView = OrchestrationSessionView<{ id: string; name: string }>;
 
 const LIST = 'orchestration-sessions:list';
+const ACTIVITY = 'orchestration-sessions:activity-list';
 const GET = 'orchestration-sessions:get';
 const PANES = 'sessions:get-all-with-projects';
 
@@ -39,13 +45,16 @@ export function useSessions() {
   return { ...sessions, unavailable: sessionsUnavailable(sessions.error) };
 }
 
-/** Hosts without Sessions answer their channels with "No Pane daemon command registered". */
-export function sessionsUnavailable(error: Error | null): boolean {
-  return error?.message.includes('No Pane daemon command registered') ?? false;
+/** Which Sessions have an agent at work, read again each time the host says one changed. */
+export function useSessionActivity() {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(ACTIVITY);
+  useDaemonEvent('orchestration-sessions:activity', () => void queryClient.invalidateQueries({ queryKey }));
+  return useInvokeQuery<SessionActivity[]>(ACTIVITY, [], { retry: false });
 }
 
-/** The get channel's arguments; `chatTabs` tells the host this app can open a chat orchestrator (D-203). */
-export const sessionViewArgs = (sessionId: string) => [{ sessionId }, { chatTabs: true, chatAgents: true }];
+/** Hosts without Sessions answer their channels with "No Pane daemon command registered". */
+export const sessionsUnavailable = channelUnavailable;
 
 /** A Session with its workspace Pane and agent chat. Never selects it on the host, so the desktop stays put. */
 export function useSessionView(sessionId: string) {
@@ -65,6 +74,14 @@ export function useUpdateSession() {
     });
     await mutation.mutateAsync([{ sessionId }, update]);
   };
+}
+
+/** Saves the order of one list of Sessions on the host, shown at once (`reorderSessions`). */
+export function useReorderSessions() {
+  const queryClient = useQueryClient();
+  const queryKey = useDaemonQueryKey(LIST);
+  const mutation = useInvokeMutation<[{ sessionIds: string[] }]>('orchestration-sessions:reorder', { invalidates: [LIST] });
+  return (sessionIds: string[]) => reorderSessions({ queryClient, queryKey }, sessionIds, ids => mutation.mutateAsync([{ sessionIds: ids }]));
 }
 
 /** Pauses or resumes a Session's chat and every Pane in it, graying the row out (or back) at once. */

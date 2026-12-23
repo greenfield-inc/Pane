@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { LayoutGrid, MoreHorizontal, Plus } from 'lucide-react';
+import { useSessionGroupsStore } from '../../stores/sessionGroupsStore';
+import { carriesMachineSession, carriesSession, readDraggedMachineSessions, readDraggedSessionIds } from '../../utils/sessionDrag';
+import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
+import { Tooltip } from '../ui/Tooltip';
+import { cn } from '../../utils/cn';
+import { GroupIcon } from './GroupIcon';
+import { NewGroupDialog } from './NewGroupDialog';
+import { useGroupCounts } from './useGroupCounts';
+import { groupMachineSessions } from './groupMachineSessions';
+
+const GROUP_DRAG_MIME = 'application/x-pane-session-group';
+const ALL = 'all';
+
+/**
+ * The Session Group tiles under Search: All, each group, and New at the end. A click filters the
+ * Sessions list in this window to the group; another click, or the tile's •••, opens its page.
+ * Dropping Sessions on a tile moves them into that group; dragging a tile reorders them.
+ */
+export function SessionGroupTiles() {
+  const groups = useSessionGroupsStore(state => state.groups);
+  const chosen = useSessionGroupsStore(state => state.chosenGroupId);
+  const creating = useSessionGroupsStore(state => state.creating);
+  const { choose, openPage, setCreating, reorder, assign } = useSessionGroupsStore.getState();
+  const counts = useGroupCounts();
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { rowRef, more } = useMoreToTheRight(groups.length);
+
+  // The chosen tile stays in view, such as a group just made at the end of a long row.
+  useEffect(() => {
+    rowRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [chosen, groups.length, rowRef]);
+
+  const fail = (what: string) => (cause: unknown) => setError(`${what} ${ipcErrorMessage(cause, 'The host did not answer.')}`);
+
+  const onDragOver = (event: DragEvent, target: string) => {
+    const movesGroup = event.dataTransfer.types.includes(GROUP_DRAG_MIME);
+    if (movesGroup ? target === ALL : !carriesSession(event.dataTransfer) && !carriesMachineSession(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDropTarget(target);
+  };
+
+  const onDrop = (event: DragEvent, target: string) => {
+    event.preventDefault();
+    setDropTarget(null);
+    const movedGroup = event.dataTransfer.getData(GROUP_DRAG_MIME);
+    if (movedGroup) {
+      if (movedGroup === target || target === ALL) return;
+      const ids = groups.map(group => group.id).filter(id => id !== movedGroup);
+      ids.splice(ids.indexOf(target), 0, movedGroup);
+      void reorder(ids).catch(fail('The tile order was not saved.'));
+      return;
+    }
+    // Dropping on All takes the Sessions out of their group.
+    const groupId = target === ALL ? null : target;
+    const onMachines = readDraggedMachineSessions(event.dataTransfer);
+    if (onMachines.length > 0) {
+      void groupMachineSessions(onMachines, groupId).then(failure => { if (failure) setError(failure); });
+      return;
+    }
+    const sessionIds = readDraggedSessionIds(event.dataTransfer);
+    if (sessionIds.length > 0) void assign(sessionIds, groupId).catch(fail(sessionIds.length === 1 ? 'The Session was not moved.' : 'The Sessions were not moved.'));
+  };
+
+  const dropOn = (target: string) => ({
+    dropping: dropTarget === target,
+    onDragOver: (event: DragEvent) => onDragOver(event, target),
+    onDragLeave: () => setDropTarget(null),
+    onDrop: (event: DragEvent) => onDrop(event, target),
+  });
+
+  return (
+    <div data-testid="session-group-tiles">
+      <div className="-mx-1 flex">
+        <div ref={rowRef} role="tablist" aria-label="Session Groups"
+          className={cn('flex min-w-0 overflow-x-auto pt-1 [scrollbar-width:none]', more && '[mask-image:linear-gradient(to_right,black_calc(100%-32px),transparent)]')}>
+          <Tile label="All" selected={chosen === null} onClick={() => choose(null)} {...dropOn(ALL)}>
+            <LayoutGrid className="h-[18px] w-[18px] text-text-secondary" aria-hidden="true" />
+          </Tile>
+          {groups.map(group => (
+            <Tile
+              key={group.id} label={group.name} selected={chosen === group.id} testId={`session-group-tile-${group.id}`}
+              waiting={counts.get(group.id)?.waiting}
+              onClick={() => chosen === group.id ? openPage(group.id) : choose(group.id)}
+              onMore={() => { choose(group.id); openPage(group.id); }}
+              onDragStart={event => { event.dataTransfer.setData(GROUP_DRAG_MIME, group.id); event.dataTransfer.effectAllowed = 'move'; }}
+              {...dropOn(group.id)}
+            >
+              <GroupIcon group={group} size={20} />
+            </Tile>
+          ))}
+        </div>
+        <div className={cn(TILE_COLUMN, 'pt-1')}>
+          <button type="button" data-testid="session-group-new" aria-label="New group" aria-expanded={creating} onClick={() => setCreating(true)}
+            data-bare data-chosen={creating || undefined}
+            className={cn(TILE, 'text-text-secondary')}>
+            <Plus className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+          <span className={cn(TILE_LABEL, creating ? 'text-text-primary' : 'text-text-tertiary')}>New</span>
+        </div>
+      </div>
+      {error && <p role="alert" className="mt-1 text-xs text-status-error">{error} <button type="button" className="underline" onClick={() => setError(null)}>Dismiss</button></p>}
+      {creating && <NewGroupDialog onClose={() => setCreating(false)} />}
+    </div>
+  );
+}
+
+const TILE_COLUMN = 'group-tile-column group/tile relative flex w-[57px] shrink-0 flex-col items-center gap-1 pb-1';
+const TILE = 'group-tile relative flex h-10 w-10 items-center justify-center rounded-[10px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive';
+const TILE_LABEL = 'max-w-full truncate text-center text-[11px]';
+
+interface TileProps {
+  label: string;
+  selected: boolean;
+  dropping: boolean;
+  /** Cards waiting on you from its Sessions: any shows the amber dot. */
+  waiting?: number;
+  testId?: string;
+  children: React.ReactNode;
+  onClick: () => void;
+  /** Opens the group's page. */
+  onMore?: () => void;
+  onDragStart?: (event: DragEvent) => void;
+  onDragOver: (event: DragEvent) => void;
+  onDragLeave: () => void;
+  onDrop: (event: DragEvent) => void;
+}
+
+function Tile({ label, selected, dropping, waiting = 0, testId, children, onClick, onMore, onDragStart, onDragOver, onDragLeave, onDrop }: TileProps) {
+  return (
+    <div className={TILE_COLUMN} draggable={Boolean(onDragStart)} onDragStart={onDragStart} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop} data-testid={testId}>
+      <div className="relative">
+        <Tooltip content={label} side="bottom">
+          <button type="button" role="tab" aria-selected={selected} aria-label={waiting > 0 ? `${label}, ${waiting} waiting on you` : label} onClick={onClick}
+            data-chosen={selected || undefined}
+            className={cn(TILE, dropping && 'ring-2 ring-inset ring-interactive')}>
+            {children}
+          </button>
+        </Tooltip>
+        {waiting > 0 && <span aria-hidden="true" className="pointer-events-none absolute right-[3px] top-[3px] h-[7px] w-[7px] rounded-full bg-status-warning" />}
+        {onMore && (
+          <button type="button" aria-label={`Open ${label}`} onClick={onMore}
+            className="absolute -bottom-1 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-surface-primary text-text-secondary opacity-0 shadow ring-1 ring-border-primary hover:text-text-primary focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-interactive group-hover/tile:opacity-100">
+            <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <span className={cn(TILE_LABEL, selected ? 'font-medium text-text-primary' : 'text-text-tertiary')}>{label}</span>
+    </div>
+  );
+}
+
+/** Whether the row has tiles scrolled out of view at its right end, where it fades before New. */
+function useMoreToTheRight(count: number) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const read = () => setMore(row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+    read();
+    row.addEventListener('scroll', read, { passive: true });
+    const observer = new ResizeObserver(read);
+    observer.observe(row);
+    return () => { row.removeEventListener('scroll', read); observer.disconnect(); };
+  }, [count]);
+  return { rowRef, more };
+}

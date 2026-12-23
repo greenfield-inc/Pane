@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 
 import type { ConnectionNotice, ConnectionPresence } from '@shared/remoteClient';
 
-import { useTheme } from '@/theme';
+import { useTheme, viewerColors } from '@/theme';
 import { Text } from '@/ui';
 
 /** How far content under a machine that isn't connected fades. */
@@ -17,20 +17,22 @@ export function presenceLabel(presence: ConnectionPresence, machine: string): st
   return presence === 'connected' ? `Connected to ${machine}` : presence === 'unreachable' ? `Can't reach ${machine}` : `Reconnecting to ${machine}`;
 }
 
-/** The one-line bar under a header once the grace window has passed. */
-export function ConnectionBar({ notice, onRetry }: { notice: ConnectionNotice | null; onRetry: () => void }) {
+/** The one-line bar under a header once the grace window has passed. `viewer`: in the file viewer's dark look. */
+export function ConnectionBar({ notice, onRetry, viewer = false }: { notice: ConnectionNotice | null; onRetry: () => void; viewer?: boolean }) {
   const { colors } = useTheme();
   if (!notice) return null;
+  const look = viewer ? { backgroundColor: viewerColors.fill, borderBottomColor: viewerColors.edge } : { backgroundColor: colors.surface, borderBottomColor: colors.border };
+  const onDark = viewer ? { color: viewerColors.text } : undefined;
   return (
-    <View testID="connection-bar" accessibilityLiveRegion="polite" style={[styles.bar, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
-      <Text variant="footnote" tone="secondary" style={styles.barText}>{notice.message}</Text>
+    <View testID="connection-bar" accessibilityLiveRegion="polite" style={[styles.bar, look]}>
+      <Text variant="footnote" tone="secondary" style={[styles.barText, onDark]}>{notice.message}</Text>
       {notice.pairAgain ? (
         <Pressable testID="connection-pair-again" accessibilityRole="button" hitSlop={10} onPress={() => router.push('/scan')}>
-          <Text variant="footnote" tone="accent" style={styles.retry}>Pair again</Text>
+          <Text variant="footnote" tone="accent" style={[styles.retry, onDark]}>Pair again</Text>
         </Pressable>
       ) : notice.canRetry ? (
         <Pressable testID="connection-retry" accessibilityRole="button" accessibilityLabel="Retry now" hitSlop={10} onPress={onRetry}>
-          <Text variant="footnote" tone="accent" style={styles.retry}>Retry now</Text>
+          <Text variant="footnote" tone="accent" style={[styles.retry, onDark]}>Retry now</Text>
         </Pressable>
       ) : null}
     </View>

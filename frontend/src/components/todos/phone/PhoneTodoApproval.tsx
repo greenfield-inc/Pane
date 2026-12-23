@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { leadingQn } from '../../../../../shared/autopilotDecision';
+import { leadingQn } from '../../../../../shared/leadingQn';
 import { countsAsWaiting, selectNotifyItems, useNotifyStore } from '../../../stores/notifyStore';
 import { todoApprovalSurface, useApprovalColumnStore } from '../../../stores/approvalColumnStore';
 import { snoozeRequestedFor, useTodoDetail, useTodosStore } from '../../../stores/todosStore';
@@ -57,7 +57,7 @@ export function PhoneTodoApproval({ number, id, onSelect, onBack }: PhoneTodoApp
           order={order}
           onSelect={onSelect}
           groupLabel={`T-${number} approvals`}
-          onSent={onBack}
+          onDone={onBack}
         />
       </div>
     </PhoneScreen>

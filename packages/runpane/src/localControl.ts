@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
@@ -10,6 +10,8 @@ import { confirmMutation } from './daemonActions';
 import { RunpaneError, describeFailure } from './errors';
 import { RUNPANE_CONTRACT } from './generated/contract';
 import { parseReportOptions, type NotifyChoice, type NotifySubQuestion } from './notify';
+import { waitForMessageReply } from './messages';
+import { panelCommandSchema, type PanelCommand } from './run';
 import {
   CONVERSATION_ID_PATTERN,
   CONVERSATION_SOURCES,
@@ -21,7 +23,8 @@ import {
   type RunpaneAgent,
 } from './commands';
 import type { BoundarySchema, JsonObject, JsonValue } from './boundaryDecoder';
-import { parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
+import { instructionModeSchema, parseSessionCreatePayload, parseSessionUpdatePayload } from './sessionPayload';
+import { derivedWatchCursorName, sessionWatchCursorName } from './watchCursor';
 import { describeReport, effectiveWatchHeartbeatMs, formatNonEntry, formatWaitResult, type WatchFormat } from './watchLines';
 
 interface OrchestrationLink {
@@ -66,11 +69,20 @@ interface OrchestrationSessionRecord {
   name: string;
   /** The name is still the default `New chat`; the Session agent renames it once. */
   nameIsDefault?: boolean;
+  move?: { state: 'arriving' | 'moving' | 'moved'; machine: string; moveId: string; at: string };
   archived?: boolean;
   isPinned?: boolean;
   /** Set while the Session's chat and every Pane in it are paused. */
   paused?: PausedMark;
   agent: RunpaneAgent;
+  /** The Agent Farm profile the Session's agent runs (`pane/claude` is Claude on its own) and its plugin's content hash; absent for a Session that starts its agent directly. */
+  agentProfile?: { ref: string; hash: string };
+  /** The profile the Session's agent really starts with, and where that comes from (T-171). */
+  effectiveProfile?: { ref: string; source: 'agentProfile' | 'lead-tab' | 'agent' };
+  /** The launch command names another profile than `effectiveProfile`, which nothing starts; `next` switches to it. */
+  launchCommandIgnored?: { ref: string; next: string };
+  /** The lead runs in a terminal; `refused` says why it can't change profile (T-171 PR B). */
+  terminalLead?: { refused?: string };
   internalSessionId: string;
   /** Each agent's Session panel id, keyed by agent id; older Pane versions send fewer agents. */
   panelIds: JsonObject;
@@ -86,6 +98,14 @@ interface OrchestrationSessionRecord {
   report?: OrchestrationReport;
   reportActivityId?: string;
   reportAcceptedAt?: string;
+  /** Set while snoozed: it wakes at `until` and sends `message`. */
+  snooze?: { until: string; message?: string; at: string };
+  /** Messages Pane sends the Session's agent once (`at`) or on a schedule (`cron`), each with who set it and its last runs, newest first. */
+  triggers?: Array<{ id: string; name: string; prompt: string; cron?: string; at?: string; setBy?: { by: string; at: string; agent?: string; why?: string }; scheduleText?: string; enabled: boolean; compact?: true; compactMessage?: string; nextRunAt?: string; runs: Array<{ at: string; status: string; detail: string }> }>;
+  /** When its Claude agent checks back by itself. */
+  checkBack?: { at: string; reason?: string };
+  /** Its Session Group, if any. */
+  groupId?: string;
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -112,6 +132,35 @@ interface RunpaneSessionResult {
 
 interface SessionSelectorValue {
   sessionId: string;
+}
+
+/** What `sessions switch-profile` sends the daemon (T-171). */
+interface SessionProfileSwitchRequest {
+  selector: SessionSelectorValue;
+  profile: string;
+  variant?: string;
+  agent?: RunpaneAgent;
+  newConversation: boolean;
+  expectedRevision?: number;
+}
+
+/** `sessions switch-profile` (T-171). */
+interface RunpaneSessionProfileSwitchResult {
+  ok: true;
+  session: OrchestrationSessionRecord;
+  /** What the Session ran before: switch back to it to undo. */
+  previous: { agent: RunpaneAgent; ref?: string };
+  effect: 'current' | 'kept' | 'new-conversation';
+  applied: 'now' | 'after-turn';
+  generation?: number;
+}
+
+/** `sessions reload-profile` (T-171). */
+interface RunpaneSessionProfileReloadResult {
+  ok: true;
+  session: OrchestrationSessionRecord;
+  applied: 'now' | 'after-turn' | 'snapshot-only';
+  generation?: number;
 }
 
 interface OrchestrationPanelOverview {
@@ -396,6 +445,7 @@ interface PaneCreateSuccessItem {
   expectedReport?: ExpectedReport;
   /** Set when setup waits for a slot; the agent starts after setup, so there is no panel yet. */
   setupQueue?: { position: number; message: string };
+  setupPending?: { message: string };
   /** The base a worktree Pane started from; `notice` says when it could not be refreshed from the remote. */
   base?: PaneBase;
 }
@@ -609,7 +659,8 @@ interface PanelOpenResult {
   ok: true;
   paneId: string;
   panelId: string;
-  type: 'browser' | 'editor';
+  /** `browser` or `editor` for a page or file; a pane:// link to a tab gives that tab's own type. */
+  type: string;
   title: string;
   url?: string;
   filePath?: string;
@@ -693,6 +744,8 @@ interface PaneArchiveSuccessResult {
   forced: boolean;
   worktreeCleanup: WorktreeCleanupState;
   trashDeletion?: WorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
   worktreePath?: string;
   safetyCheck: PaneArchiveSafetyCheck;
 }
@@ -707,6 +760,8 @@ interface PaneArchiveBulkItem {
   safetyCheck?: PaneArchiveSafetyCheck;
   worktreeCleanup?: WorktreeCleanupState;
   trashDeletion?: WorktreeTrashDeletion;
+  cleanupError?: string;
+  remainingPath?: string;
   worktreePath?: string;
   scratch?: PaneScratch;
 }
@@ -808,6 +863,8 @@ interface PanelSummary {
   agentType?: string;
   agentDetection?: 'declared' | 'command' | 'process' | 'screen';
   launchCommand?: string;
+  /** On a `runpane run` tab: its command and how it stands. */
+  command?: PanelCommand;
   isCliPanel?: boolean;
   dock?: boolean;
   position?: number;
@@ -821,6 +878,8 @@ interface PanelSummary {
   resumeSource?: 'agent-farm' | 'configured' | 'agent';
   /** Who opened the tab through runpane; omitted for the person's tabs and tabs from before Pane recorded it. */
   openedBy?: { source: 'agent' | 'user'; panelId?: string };
+  /** A chat tab's composer settings as its settings row shows them; absent from an older Pane. */
+  chat?: { fullAccess: boolean; mode?: string; model?: string; effort?: string };
 }
 
 interface PanelListResult {
@@ -871,7 +930,7 @@ interface PanelCreateRequest {
   type?: 'terminal' | 'chat';
   tool?: PaneToolSpec;
   /** A chat tab: a plain agent, or an Agent Farm profile with its launch arguments. */
-  chat?: { agent?: string; profile?: string; args?: Record<string, string>; initialInput?: string; title?: string };
+  chat?: { agent?: string; profile?: string; args?: Record<string, string>; parent?: string; initialInput?: string; title?: string; fullAccess?: boolean; mode?: string; model?: string; effort?: string };
   /** A native session id the new tab resumes, as panes adopt --resume. */
   resume?: string;
   noFocus?: boolean;
@@ -911,6 +970,10 @@ interface PanelCreateResult {
   attachments?: string[];
   warnings?: PromptWarning[];
   expectedReport?: ExpectedReport;
+  /** `--full-access`: whether the chat tab has it; a copy of `chat.fullAccess`. */
+  fullAccess?: { requested: true; applied: boolean };
+  /** A chat tab created with --full-access, --mode, --model or --effort: what was applied, and why not. */
+  chat?: { fullAccess?: { requested: true; applied: boolean }; mode?: string; model?: string; effort?: string; reason?: string };
   nextCommand?: string;
 }
 
@@ -942,6 +1005,10 @@ interface PanelInputRequest {
   source?: 'user' | 'agent';
   /** panels submit only. */
   expectReport?: boolean;
+  /** panels submit only: type nothing unless an agent, not the shell, has the foreground. */
+  agentOnly?: boolean;
+  /** panels submit `--await-reply`: Pane holds the reply for this call from before the message is typed. */
+  awaitReply?: boolean;
 }
 
 interface PanelInputResult {
@@ -1006,6 +1073,7 @@ interface PanelScreenResult {
   hasMore: boolean;
   text: string;
   state: PanelStateSummary;
+  command?: PanelCommand;
   composer: {
     isPresent: boolean;
     hasUndeliveredText: boolean;
@@ -1018,6 +1086,8 @@ interface PanelSubmitResult {
   /** Epoch of the pre-dispatch journal position. */
   epoch?: string;
   ok: boolean;
+  /** T-104: the message's id when an agent's tab sent it to another agent's tab. */
+  messageId?: string;
   generation?: number;
   panelId: string;
   paneId?: string;
@@ -1057,6 +1127,7 @@ interface PanelWaitResult extends PanelReadiness {
   panelId: string;
   paneId?: string;
   stopped?: true;
+  command?: PanelCommand;
   screen: {
     source: PanelScreenResult['source'] | 'acpTranscript';
     text: string;
@@ -1108,12 +1179,7 @@ type WorkspaceEntryKind =
   | 'pr.comment'
   | 'pr.stopped'
   | 'github.unavailable'
-  | 'github.recovered'
-  | 'item.created'
-  | 'item.answered'
-  | 'session.created'
-  | 'session.archived'
-  | 'orchestrator.turn_ended';
+  | 'github.recovered';
 
 interface WorkspacePanelSummary {
   panelId: string;
@@ -1161,7 +1227,6 @@ interface WorkspaceEntry {
   lastOutputSource?: 'transcript' | 'screen';
   expectedSince?: string;
   screenLines?: string[];
-  itemId?: string;
   /** A remote Session member's entry: the saved machine it came from, and its epoch and generation there. */
   machine?: { id: string; label: string; epoch: string; gen: number };
 }
@@ -1375,6 +1440,9 @@ const reportChoiceSchema = boundary.object({
   label: boundary.nonEmptyString,
   detail: boundary.optional(boundary.string),
   recommended: boundary.optional(boundary.boolean),
+  short: boundary.optional(boundary.string),
+  needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
 });
 const agentReportFields = {
   state: boundary.enumeration('ready', 'blocked', 'failed', 'done'),
@@ -1459,6 +1527,7 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   agentType: boundary.optional(boundary.string),
   agentDetection: boundary.optional(boundary.enumeration('declared', 'command', 'process', 'screen')),
   launchCommand: boundary.optional(boundary.string),
+  command: boundary.optional(panelCommandSchema),
   isCliPanel: boundary.optional(boundary.boolean),
   dock: boundary.optional(boundary.boolean),
   position: boundary.optional(boundary.number),
@@ -1471,6 +1540,12 @@ const panelSummarySchema: BoundarySchema<PanelSummary> = boundary.object({
   openedBy: boundary.optional(boundary.object({
     source: boundary.enumeration('agent', 'user'),
     panelId: boundary.optional(boundary.string),
+  })),
+  chat: boundary.optional(boundary.object({
+    fullAccess: boundary.boolean,
+    mode: boundary.optional(boundary.string),
+    model: boundary.optional(boundary.string),
+    effort: boundary.optional(boundary.string),
   })),
 });
 
@@ -1570,14 +1645,25 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   id: boundary.nonEmptyString,
   name: boundary.nonEmptyString,
   nameIsDefault: boundary.optional(boundary.boolean),
+  move: boundary.optional(boundary.object({
+    state: boundary.enumeration('arriving', 'moving', 'moved'),
+    machine: boundary.nonEmptyString,
+    moveId: boundary.nonEmptyString,
+    at: boundary.nonEmptyString,
+  })),
   archived: boundary.optional(boundary.boolean),
   isPinned: boundary.optional(boundary.boolean),
   paused: boundary.optional(pausedMarkSchema),
   agent: agentSchema,
+  agentProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, hash: boundary.string })),
+  effectiveProfile: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, source: boundary.enumeration('agentProfile', 'lead-tab', 'agent') })),
+  launchCommandIgnored: boundary.optional(boundary.object({ ref: boundary.nonEmptyString, next: boundary.nonEmptyString })),
+  terminalLead: boundary.optional(boundary.object({ refused: boundary.optional(boundary.nonEmptyString) })),
   internalSessionId: boundary.nonEmptyString,
   panelIds: boundary.jsonObject,
   launchCommand: boundary.optional(boundary.string),
   profile: boundary.optional(boundary.string),
+  instructionMode: instructionModeSchema,
   goal: boundary.string,
   context: boundary.string,
   decisions: boundary.array(boundary.string),
@@ -1590,6 +1676,15 @@ const orchestrationSessionRecordSchema: BoundarySchema<OrchestrationSessionRecor
   report: boundary.optional(orchestrationReportSchema),
   reportActivityId: boundary.optional(boundary.nonEmptyString),
   reportAcceptedAt: boundary.optional(boundary.nonEmptyString),
+  snooze: boundary.optional(boundary.object({ until: boundary.nonEmptyString, message: boundary.optional(boundary.string), at: boundary.nonEmptyString })),
+  triggers: boundary.optional(boundary.array(boundary.object({
+    id: boundary.nonEmptyString, name: boundary.string, prompt: boundary.string, cron: boundary.optional(boundary.string), at: boundary.optional(boundary.string), scheduleText: boundary.optional(boundary.string),
+    setBy: boundary.optional(boundary.object({ by: boundary.string, at: boundary.string, agent: boundary.optional(boundary.string), why: boundary.optional(boundary.string) })),
+    enabled: boundary.boolean, compact: boundary.optional(boundary.literal(true)), compactMessage: boundary.optional(boundary.string), nextRunAt: boundary.optional(boundary.string),
+    runs: boundary.array(boundary.object({ at: boundary.string, status: boundary.string, detail: boundary.string })),
+  }))),
+  checkBack: boundary.optional(boundary.object({ at: boundary.nonEmptyString, reason: boundary.optional(boundary.string) })),
+  groupId: boundary.optional(boundary.nonEmptyString),
   revision: boundary.number,
   createdAt: boundary.nonEmptyString,
   updatedAt: boundary.nonEmptyString,
@@ -1609,6 +1704,20 @@ export const runpaneSessionResultSchema: BoundarySchema<RunpaneSessionResult> = 
     keptPanes: boundary.array(boundary.object({ paneId: boundary.nonEmptyString, name: boundary.string, code: archiveBlockCodeSchema })),
     failedPanes: boundary.array(boundary.object({ paneId: boundary.nonEmptyString, name: boundary.string, error: boundary.string })),
   })),
+});
+const runpaneSessionProfileSwitchResultSchema: BoundarySchema<RunpaneSessionProfileSwitchResult> = boundary.object({
+  ok: boundary.literal(true),
+  session: orchestrationSessionRecordSchema,
+  previous: boundary.object({ agent: agentSchema, ref: boundary.optional(boundary.nonEmptyString) }),
+  effect: boundary.enumeration('current', 'kept', 'new-conversation'),
+  applied: boundary.enumeration('now', 'after-turn'),
+  generation: boundary.optional(boundary.number),
+});
+const runpaneSessionProfileReloadResultSchema: BoundarySchema<RunpaneSessionProfileReloadResult> = boundary.object({
+  ok: boundary.literal(true),
+  session: orchestrationSessionRecordSchema,
+  applied: boundary.enumeration('now', 'after-turn', 'snapshot-only'),
+  generation: boundary.optional(boundary.number),
 });
 const orchestrationPanelOverviewSchema = boundary.object({
   panelId: boundary.nonEmptyString,
@@ -1832,6 +1941,9 @@ export const paneCreateResultSchema: BoundarySchema<PaneCreateResult> = boundary
         position: boundary.number,
         message: boundary.string,
       })),
+      setupPending: boundary.optional(boundary.object({
+        message: boundary.string,
+      })),
       base: boundary.optional(boundary.object({
         ref: boundary.string,
         commit: boundary.optional(boundary.string),
@@ -1890,6 +2002,8 @@ const paneArchiveResultSchema: BoundarySchema<PaneArchiveResult> = boundary.unio
     forced: boundary.boolean,
     worktreeCleanup: worktreeCleanupSchema,
     trashDeletion: boundary.optional(trashDeletionSchema),
+    cleanupError: boundary.optional(boundary.string),
+    remainingPath: boundary.optional(boundary.string),
     worktreePath: boundary.optional(boundary.string),
     safetyCheck: archiveSafetySchema,
   }),
@@ -1934,6 +2048,8 @@ const paneArchiveBulkResultSchema: BoundarySchema<PaneArchiveBulkResult> = bound
     safetyCheck: boundary.optional(archiveSafetySchema),
     worktreeCleanup: boundary.optional(worktreeCleanupSchema),
     trashDeletion: boundary.optional(trashDeletionSchema),
+    cleanupError: boundary.optional(boundary.string),
+    remainingPath: boundary.optional(boundary.string),
     worktreePath: boundary.optional(boundary.string),
     scratch: boundary.optional(paneScratchSchema),
   })),
@@ -1962,7 +2078,7 @@ const panelOpenResultSchema: BoundarySchema<PanelOpenResult> = boundary.object({
   ok: boundary.literal(true),
   paneId: boundary.string,
   panelId: boundary.string,
-  type: boundary.enumeration('browser', 'editor'),
+  type: boundary.string,
   title: boundary.string,
   url: boundary.optional(boundary.string),
   filePath: boundary.optional(boundary.string),
@@ -2032,6 +2148,7 @@ const panelResumeResultSchema: BoundarySchema<PanelResumeResult> = boundary.obje
   readiness: boundary.optional(panelReadinessSchema),
   nextCommand: boundary.string,
 });
+const fullAccessResultSchema = boundary.object({ requested: boundary.literal(true), applied: boundary.boolean });
 export const panelCreateResultSchema: BoundarySchema<PanelCreateResult> = boundary.object({
   ok: boundary.boolean,
   paneId: boundary.string,
@@ -2050,6 +2167,14 @@ export const panelCreateResultSchema: BoundarySchema<PanelCreateResult> = bounda
   attachments: boundary.optional(boundary.array(boundary.string)),
   warnings: promptWarningsSchema,
   expectedReport: boundary.optional(expectedReportSchema),
+  fullAccess: boundary.optional(fullAccessResultSchema),
+  chat: boundary.optional(boundary.object({
+    fullAccess: boundary.optional(fullAccessResultSchema),
+    mode: boundary.optional(boundary.string),
+    model: boundary.optional(boundary.string),
+    effort: boundary.optional(boundary.string),
+    reason: boundary.optional(boundary.string),
+  })),
   nextCommand: boundary.optional(boundary.string),
   epoch: boundary.optional(boundary.string),
   generation: boundary.optional(boundary.number),
@@ -2087,6 +2212,7 @@ export const panelScreenResultSchema: BoundarySchema<PanelScreenResult> = bounda
   hasMore: boundary.boolean,
   text: boundary.string,
   state: panelStateSchema,
+  command: boundary.optional(panelCommandSchema),
   composer: boundary.object({
     isPresent: boundary.boolean,
     hasUndeliveredText: boundary.boolean,
@@ -2114,6 +2240,7 @@ export const panelSubmitResultSchema: BoundarySchema<PanelSubmitResult> = bounda
   nextCommand: boundary.optional(boundary.string),
   epoch: boundary.optional(boundary.string),
   generation: boundary.optional(boundary.number),
+  messageId: boundary.optional(boundary.string),
 });
 const panelSubmitComposerResultSchema: BoundarySchema<PanelSubmitComposerResult> = boundary.object({
   ok: boundary.boolean,
@@ -2140,6 +2267,7 @@ const panelWaitResultSchema: BoundarySchema<PanelWaitResult> = boundary.object({
   blocked: boundary.optional(panelBlockedSchema),
   reason: panelReadinessReasonSchema,
   stopped: boundary.optional(boundary.literal(true)),
+  command: boundary.optional(panelCommandSchema),
   nextCommand: boundary.optional(boundary.string),
   panelId: boundary.string,
   paneId: boundary.optional(boundary.string),
@@ -2193,11 +2321,6 @@ const workspaceEntryKindSchema = boundary.enumeration(
   'github.recovered',
   'agent.report',
   'agent.report.missing',
-  'item.created',
-  'item.answered',
-  'session.created',
-  'session.archived',
-  'orchestrator.turn_ended',
 );
 const agentStateSchema = boundary.enumeration('blocked', 'working', 'idle', 'unknown');
 const workspacePanelSummarySchema: BoundarySchema<WorkspacePanelSummary> = boundary.object({
@@ -2245,7 +2368,6 @@ const workspaceEntrySchema: BoundarySchema<WorkspaceEntry> = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   expectedSince: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
-  itemId: boundary.optional(boundary.string),
   machine: boundary.optional(boundary.object({ id: boundary.string, label: boundary.string, epoch: boundary.string, gen: boundary.number })),
 });
 export const workspaceStateResultSchema: BoundarySchema<WorkspaceStateResult> = boundary.object({
@@ -2574,12 +2696,14 @@ export async function runSessionsCreate(parsed: ParsedArgs): Promise<number> {
   return printSessionResult(result, parsed.json, 'Created');
 }
 
-export async function runSessionsGet(parsed: ParsedArgs): Promise<number> {
-  const selector = sessionSelectorFromParsed(parsed);
-  const result = await invokeDaemon('runpane:sessions:get', [selector], runpaneSessionResultSchema, {
+export function readNamedSession(parsed: ParsedArgs): Promise<RunpaneSessionResult> {
+  return invokeDaemon('runpane:sessions:get', [sessionSelectorFromParsed(parsed)], runpaneSessionResultSchema, {
     paneDir: parsed.paneDir,
   });
-  return printSessionResult(result, parsed.json, '');
+}
+
+export async function runSessionsGet(parsed: ParsedArgs): Promise<number> {
+  return printSessionResult(await readNamedSession(parsed), parsed.json, '');
 }
 
 export async function runSessionsUpdate(parsed: ParsedArgs): Promise<number> {
@@ -2605,6 +2729,54 @@ export async function runSessionsSetAgent(parsed: ParsedArgs): Promise<number> {
     paneDir: parsed.paneDir,
   });
   return printSessionResult(result, parsed.json, 'Updated agent for');
+}
+
+/** When a Switch or Reload takes effect, in words (T-171). */
+const PROFILE_APPLIED = {
+  now: 'its agent restarts on it now',
+  'after-turn': 'its agent restarts on it when it finishes the reply it is in',
+  'snapshot-only': 'its lead runs in a terminal that doesn\'t run through Agent Farm and keeps running as it is; tabs opened from now on take the new snapshot',
+} as const satisfies Record<RunpaneSessionProfileReloadResult['applied'], string>;
+
+export async function runSessionsSwitchProfile(parsed: ParsedArgs): Promise<number> {
+  const selector = sessionSelectorFromParsed(parsed);
+  if (!parsed.switchProfile) throw new Error('runpane sessions switch-profile requires --profile <ref>, such as --profile greenfield/orchestrator.');
+  const request: SessionProfileSwitchRequest = { selector, profile: parsed.switchProfile, newConversation: parsed.newConversation === true };
+  if (parsed.switchVariant) request.variant = parsed.switchVariant;
+  if (parsed.agent) request.agent = parsed.agent;
+  if (parsed.expectedRevision !== undefined) request.expectedRevision = parsed.expectedRevision;
+  const result = await invokeDaemon('runpane:sessions:switch-profile', [request], runpaneSessionProfileSwitchResultSchema, { paneDir: parsed.paneDir });
+  if (parsed.json) {
+    printJson(result);
+    return 0;
+  }
+  const ref = result.session.agentProfile?.ref ?? parsed.switchProfile;
+  if (result.effect === 'current') {
+    console.log(`${result.session.name} (${result.session.id}) already runs ${ref}; nothing changed.`);
+    return 0;
+  }
+  const conversation = result.effect === 'kept' ? 'the conversation is kept' : 'a new conversation starts, given the old transcript';
+  console.log(`Switched ${result.session.name} (${result.session.id}) to ${ref}: ${conversation}, and ${PROFILE_APPLIED[result.applied]}.`);
+  if (result.previous.ref) {
+    // Going back has the same effect as coming here: a new conversation needs the caller's word again (review #1863).
+    const back = `runpane sessions switch-profile --session ${result.session.id} --profile ${result.previous.ref}${result.previous.agent !== result.session.agent ? ` --agent ${result.previous.agent}` : ''}`;
+    console.log(result.effect === 'new-conversation'
+      ? `  to switch back (another new conversation; pass --new-conversation only with the person's OK): ${back} --new-conversation`
+      : `  to switch back: ${back}`);
+  }
+  return 0;
+}
+
+export async function runSessionsReloadProfile(parsed: ParsedArgs): Promise<number> {
+  const selector = sessionSelectorFromParsed(parsed);
+  const result = await invokeDaemon('runpane:sessions:reload-profile', [{ selector }], runpaneSessionProfileReloadResultSchema, { paneDir: parsed.paneDir });
+  if (parsed.json) {
+    printJson(result);
+    return 0;
+  }
+  const ref = result.session.agentProfile?.ref ?? result.session.effectiveProfile?.ref;
+  console.log(`Reloaded ${result.session.name} (${result.session.id})${ref ? ` on ${ref}` : ''}: ${PROFILE_APPLIED[result.applied]}.`);
+  return 0;
 }
 
 export async function runSessionsAssociate(parsed: ParsedArgs): Promise<number> {
@@ -2759,291 +2931,6 @@ function formatLockLine(lock: LockRecord): string {
   return `${lock.name} [${scope}] held by ${formatLockOwner(lock.owner)} until ${lock.expiresAt}${note}`;
 }
 
-const LOOP_AGENTS = ['claude', 'codex', 'cursor'] as const;
-type LoopAgent = typeof LOOP_AGENTS[number];
-
-/** Exactly one target: `projectId` (each run is a new Pane) or `orchestrationSessionId` (each run messages that Session's agent). */
-interface LoopInput {
-  id?: string;
-  name: string;
-  projectId?: number;
-  /** A Session id; saving also accepts a Session name or `new`. */
-  orchestrationSessionId?: string;
-  cron: string;
-  agent?: LoopAgent;
-  toolCommand?: string;
-  initialInput?: string;
-  worktreeTemplate?: string;
-  enabled: boolean;
-}
-
-interface LoopRun {
-  id: string;
-  loopId: string;
-  slotAtMs: number;
-  trigger: 'schedule' | 'manual';
-  status: 'started' | 'failed' | 'skipped';
-  error: string | null;
-  sessionId: string | null;
-}
-
-/** The CLI's copy of `Loop` in shared/types/loop.ts, which this package cannot import. */
-interface Loop extends Omit<LoopInput, 'id'> {
-  id: string;
-  createdAtMs: number;
-  nextRunAtMs: number | null;
-  scheduleText: string;
-  runs: LoopRun[];
-}
-
-type LoopSchedulePreview = { ok: true; scheduleText: string; nextRunAtMs: number } | { ok: false; error: string };
-
-/** An optional loop field the daemon may send as null. */
-const optionalLoopText = boundary.optional(boundary.nullable(boundary.string));
-const loopRunSchema: BoundarySchema<LoopRun> = boundary.object({
-  id: boundary.string,
-  loopId: boundary.string,
-  slotAtMs: boundary.number,
-  trigger: boundary.enumeration('schedule', 'manual'),
-  status: boundary.enumeration('started', 'failed', 'skipped'),
-  error: boundary.nullable(boundary.string),
-  sessionId: boundary.nullable(boundary.string),
-});
-const loopFieldsSchema = boundary.object({
-  id: boundary.string,
-  name: boundary.string,
-  projectId: boundary.optional(boundary.nullable(boundary.number)),
-  orchestrationSessionId: optionalLoopText,
-  cron: boundary.string,
-  agent: boundary.optional(boundary.nullable(boundary.enumeration(...LOOP_AGENTS))),
-  toolCommand: optionalLoopText,
-  initialInput: optionalLoopText,
-  worktreeTemplate: optionalLoopText,
-  enabled: boundary.boolean,
-  createdAtMs: boundary.number,
-  nextRunAtMs: boundary.nullable(boundary.number),
-  scheduleText: boundary.string,
-  runs: boundary.array(loopRunSchema),
-});
-/** Drops unset optional fields and puts the set ones last; the Python CLI prints loops in this same order. */
-const loopSchema: BoundarySchema<Loop> = {
-  decode(cursor) {
-    const { projectId, orchestrationSessionId, agent, toolCommand, initialInput, worktreeTemplate, ...rest } = loopFieldsSchema.decode(cursor);
-    const loop: Loop = rest;
-    if (projectId) loop.projectId = projectId;
-    if (orchestrationSessionId) loop.orchestrationSessionId = orchestrationSessionId;
-    if (agent) loop.agent = agent;
-    if (toolCommand) loop.toolCommand = toolCommand;
-    if (initialInput) loop.initialInput = initialInput;
-    if (worktreeTemplate) loop.worktreeTemplate = worktreeTemplate;
-    return loop;
-  },
-};
-const loopPreviewSchema: BoundarySchema<LoopSchedulePreview> = boundary.union(
-  boundary.object({ ok: boundary.literal(true), scheduleText: boundary.string, nextRunAtMs: boundary.number }),
-  boundary.object({ ok: boundary.literal(false), error: boundary.string }),
-);
-
-const loopListResultSchema = boundary.object({ ok: boundary.literal(true), loops: boundary.array(loopSchema) });
-const loopResultSchema = boundary.object({ ok: boundary.literal(true), loop: loopSchema });
-const loopDeleteResultSchema = boundary.object({ ok: boundary.literal(true), deleted: boundary.string });
-
-async function listLoops(parsed: ParsedArgs): Promise<Loop[]> {
-  return (await invokeDaemon('runpane:loops:list', [], loopListResultSchema, { paneDir: parsed.paneDir })).loops;
-}
-
-export async function runLoopsList(parsed: ParsedArgs): Promise<number> {
-  const loops = await listLoops(parsed);
-  if (parsed.json) {
-    printJson({ ok: true, loops });
-    return 0;
-  }
-  if (loops.length === 0) {
-    console.log('No loops. Create one with `runpane loops create`.');
-    return 0;
-  }
-  const repoNames = new Map<number, string>();
-  if (loops.some((loop) => loop.projectId)) {
-    const repos = await invokeDaemon('runpane:repos:list', [], repoListResultSchema, { paneDir: parsed.paneDir });
-    for (const repo of repos.repos) repoNames.set(repo.id, repo.name);
-  }
-  const sessionNames = loops.some((loop) => loop.orchestrationSessionId) ? await loopSessionNames(parsed) : new Map<string, string>();
-  for (const loop of loops) {
-    const target = loop.orchestrationSessionId
-      ? describeLoopSession(sessionNames, loop.orchestrationSessionId)
-      : (loop.projectId && repoNames.get(loop.projectId)) || `repo ${loop.projectId}`;
-    const [lastRun] = loop.runs;
-    const last = lastRun ? ` · last ${describeLoopRunStatus(lastRun)} ${formatLoopTime(lastRun.slotAtMs)}` : '';
-    console.log(`${loop.name} (${loop.id}) · ${target} · ${loop.scheduleText} · ${describeNextRun(loop)}${last}`);
-  }
-  return 0;
-}
-
-export async function runLoopsSave(parsed: ParsedArgs): Promise<number> {
-  const input = parsed.command === 'loops update' ? await mergeLoopUpdate(parsed) : await buildLoopCreate(parsed);
-  if (parsed.dryRun) {
-    const preview = await invokeDaemon('runpane:loops:preview', [{ cron: input.cron }], loopPreviewSchema, { paneDir: parsed.paneDir });
-    if (!preview.ok) throw new RunpaneError('ERR_RUNPANE_LOOP_CRON', `${preview.error} Nothing was saved.`, 'Pass a five-field cron such as "0 3 * * *" with --cron.');
-    const result = { ok: true, dryRun: true, input, scheduleText: preview.scheduleText, nextRunAtMs: preview.nextRunAtMs };
-    if (parsed.json) printJson(result);
-    else console.log(`Would save loop ${input.name}: ${preview.scheduleText}, next run ${formatLoopTime(preview.nextRunAtMs)}${input.enabled ? '' : ' (paused)'}.`);
-    return 0;
-  }
-  await confirmMutation(parsed);
-  const { loop } = await invokeDaemon('runpane:loops:save', [input], loopResultSchema, { paneDir: parsed.paneDir });
-  if (parsed.json) printJson({ ok: true, loop });
-  else console.log(`Saved loop ${loop.name} (${loop.id}): ${loop.scheduleText}, ${describeNextRun(loop)}.`);
-  return 0;
-}
-
-/** A started run with a warning needs the person, as the app shows it. */
-function describeLoopRunStatus(run: LoopRun): string {
-  return run.status === 'started' && run.error ? 'needs attention' : run.status;
-}
-
-export async function runLoopsRun(parsed: ParsedArgs): Promise<number> {
-  const id = requireLoopId(parsed);
-  await confirmMutation(parsed);
-  const { loop } = await invokeDaemon('runpane:loops:run-now', [{ loopId: id }], loopResultSchema, { paneDir: parsed.paneDir });
-  const [run] = loop.runs;
-  if (parsed.json) {
-    printJson({ ok: true, loop });
-  } else if (run?.status === 'failed') {
-    console.log(`Run of ${loop.name} failed: ${run.error ?? 'unknown error'}`);
-  } else {
-    // A Session run with a warning was held, so it was not sent.
-    const session = loop.orchestrationSessionId ? describeLoopSession(await loopSessionNames(parsed), loop.orchestrationSessionId) : undefined;
-    const started = !session ? `Started a run of ${loop.name}${run?.sessionId ? ` in Pane ${run.sessionId}` : ''}`
-      : run?.error ? `Started a run of ${loop.name} for ${session}` : `Sent a run of ${loop.name} to ${session}`;
-    console.log(run?.error ? `${started}; it needs attention: ${run.error}` : `${started}.`);
-  }
-  return run?.status === 'failed' ? 1 : 0;
-}
-
-export async function runLoopsSetEnabled(parsed: ParsedArgs, enabled: boolean): Promise<number> {
-  const id = requireLoopId(parsed);
-  await confirmMutation(parsed);
-  const { loop } = await invokeDaemon('runpane:loops:set-enabled', [{ loopId: id, enabled }], loopResultSchema, { paneDir: parsed.paneDir });
-  if (parsed.json) printJson({ ok: true, loop });
-  else console.log(enabled ? `Resumed loop ${loop.name}: ${describeNextRun(loop)}.` : `Paused loop ${loop.name}.`);
-  return 0;
-}
-
-export async function runLoopsDelete(parsed: ParsedArgs): Promise<number> {
-  const id = requireLoopId(parsed);
-  await confirmMutation(parsed);
-  await invokeDaemon('runpane:loops:delete', [{ loopId: id }], loopDeleteResultSchema, { paneDir: parsed.paneDir });
-  if (parsed.json) printJson({ ok: true, deleted: id });
-  else console.log(`Deleted loop ${id}.`);
-  return 0;
-}
-
-/** Session names by id, for naming a Session loop's target. */
-async function loopSessionNames(parsed: ParsedArgs): Promise<Map<string, string>> {
-  const { sessions } = await invokeDaemon('runpane:sessions:list', [], runpaneSessionListResultSchema, { paneDir: parsed.paneDir });
-  return new Map(sessions.map((session) => [session.id, session.name]));
-}
-
-function describeLoopSession(sessionNames: Map<string, string>, sessionId: string): string {
-  return `Session ${sessionNames.get(sessionId) ?? sessionId}`;
-}
-
-function requireLoopId(parsed: ParsedArgs): string {
-  const id = parsed.loopId?.trim();
-  if (!id) throw new Error(`runpane ${parsed.command} requires --loop <id>. See ids with \`runpane loops list\`.`);
-  return id;
-}
-
-function loopAgent(parsed: ParsedArgs): LoopAgent | undefined {
-  const agent = parsed.agent;
-  if (agent === undefined) return undefined;
-  if (agent === 'claude' || agent === 'codex' || agent === 'cursor') return agent;
-  throw new Error(`Loops run ${LOOP_AGENTS.join(', ')}, or any command with --tool-command; got --agent ${agent}.`);
-}
-
-/** The project id `--repo` names, resolved by the daemon exactly as `panes list --repo` resolves it. */
-async function resolveLoopProjectId(parsed: ParsedArgs, repo: string): Promise<number> {
-  const result = await invokeDaemon('runpane:panes:list', [{ repo }], paneListResultSchema, { paneDir: parsed.paneDir });
-  if (!result.repo) throw new Error(`No Pane repo matches --repo ${repo}. See saved repos with \`runpane repos list\`.`);
-  return result.repo.id;
-}
-
-async function buildLoopCreate(parsed: ParsedArgs): Promise<LoopInput> {
-  const name = parsed.name?.trim();
-  const session = parsed.sessionId?.trim();
-  if (parsed.repo && session) throw new Error('runpane loops create takes either --repo or --session, not both.');
-  if ((!parsed.repo && !session) || !name || !parsed.cron) {
-    throw new Error('runpane loops create requires --repo <selector> or --session <id|name|new>, --name <name>, and --cron <expr>.');
-  }
-  const agent = loopAgent(parsed);
-  if (agent && parsed.toolCommand) throw new Error('runpane loops create takes either --agent or --tool-command, not both.');
-  if (!agent && !parsed.toolCommand) throw new Error('runpane loops create requires either --agent or --tool-command.');
-  return withoutEmptyLoopFields({
-    name,
-    projectId: parsed.repo ? await resolveLoopProjectId(parsed, parsed.repo) : undefined,
-    orchestrationSessionId: session,
-    cron: parsed.cron,
-    agent,
-    toolCommand: parsed.toolCommand,
-    initialInput: resolveInitialInput(parsed),
-    worktreeTemplate: parsed.worktreeName,
-    enabled: !parsed.paused,
-  });
-}
-
-/** Reads the loop and replaces the fields the flags name; --agent and --tool-command replace each other, as do --repo and --session. */
-async function mergeLoopUpdate(parsed: ParsedArgs): Promise<LoopInput> {
-  const id = requireLoopId(parsed);
-  if (parsed.paused) throw new Error('runpane loops update does not take --paused. Use `runpane loops pause --loop <id>`.');
-  const agent = loopAgent(parsed);
-  if (agent && parsed.toolCommand) throw new Error('Pass either --agent or --tool-command, not both.');
-  const session = parsed.sessionId?.trim();
-  if (parsed.repo && session) throw new Error('Pass either --repo or --session, not both.');
-  const loops = await listLoops(parsed);
-  const loop = loops.find((candidate) => candidate.id === id);
-  if (!loop) throw new RunpaneError('ERR_RUNPANE_LOOP_NOT_FOUND', `No loop found with id ${id}. Nothing was changed.`, 'See loop ids with `runpane loops list`.');
-  const replacesTool = Boolean(agent || parsed.toolCommand);
-  const replacesTarget = Boolean(parsed.repo || session);
-  const initialInput = resolveInitialInput(parsed);
-  return withoutEmptyLoopFields({
-    id,
-    name: parsed.name?.trim() || loop.name,
-    projectId: parsed.repo ? await resolveLoopProjectId(parsed, parsed.repo) : replacesTarget ? undefined : loop.projectId,
-    orchestrationSessionId: replacesTarget ? session : loop.orchestrationSessionId,
-    cron: parsed.cron ?? loop.cron,
-    agent: replacesTool ? agent : loop.agent,
-    toolCommand: replacesTool ? parsed.toolCommand : loop.toolCommand,
-    initialInput: initialInput ?? loop.initialInput,
-    worktreeTemplate: parsed.worktreeName ?? loop.worktreeTemplate,
-    enabled: loop.enabled,
-  });
-}
-
-/** Leaves out the optional fields that are unset or blank, so the daemon stores them as absent. */
-function withoutEmptyLoopFields(input: LoopInput): LoopInput {
-  const { projectId, orchestrationSessionId, agent, toolCommand, initialInput, worktreeTemplate, ...rest } = input;
-  const result: LoopInput = rest;
-  if (projectId) result.projectId = projectId;
-  if (orchestrationSessionId) result.orchestrationSessionId = orchestrationSessionId;
-  if (agent) result.agent = agent;
-  if (toolCommand?.trim()) result.toolCommand = toolCommand;
-  if (initialInput?.trim()) result.initialInput = initialInput;
-  if (worktreeTemplate?.trim()) result.worktreeTemplate = worktreeTemplate;
-  return result;
-}
-
-function describeNextRun(loop: Loop): string {
-  if (!loop.enabled) return 'paused';
-  return loop.nextRunAtMs === null ? 'no next run' : `next run ${formatLoopTime(loop.nextRunAtMs)}`;
-}
-
-/** Local time as YYYY-MM-DD HH:MM, matching the loop's local-time cron. */
-function formatLoopTime(ms: number): string {
-  const date = new Date(ms);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 function sessionSelectorFromParsed(parsed: ParsedArgs): SessionSelectorValue {
   const sessionId = parsed.sessionId?.trim();
   if (!sessionId) throw new Error('Named Session id or name is required via --session.');
@@ -3058,6 +2945,10 @@ function printSessionResult(result: RunpaneSessionResult, json: boolean, action:
   const prefix = action ? `${action} ` : '';
   console.log(`${prefix}${result.session.name} (${result.session.id})`);
   if (result.panelId) console.log(`  panel: ${result.panelId}`);
+  const effective = result.session.effectiveProfile;
+  if (effective) console.log(`  profile: ${effective.ref} (${effective.source === 'agentProfile' ? 'the Session\'s profile' : effective.source === 'lead-tab' ? 'what its lead tab starts' : 'the agent on its own'})`);
+  const ignored = result.session.launchCommandIgnored;
+  if (ignored) console.log(`  launchCommand names ${ignored.ref}, which nothing starts; to run it: ${ignored.next}`);
   if (result.panes) {
     console.log(`  archived ${result.panes.archivedPaneIds.length} Pane(s)`);
     for (const pane of result.panes.keptPanes) console.log(`  kept open: ${pane.name} (${pane.paneId}) ${pane.code}; check it with \`runpane panes archive --pane ${pane.paneId} --dry-run\``);
@@ -3151,6 +3042,9 @@ export async function runWatch(parsed: ParsedArgs, dispatch?: DispatchWatchTarge
   };
   const request = {
     as: watchAs,
+    // This process's own token for its cursor: its retries and reconnects replace its earlier wait
+    // quietly, so only a different watcher supersedes it.
+    owner: watchAs ? watchOwnerToken() : undefined,
     since: parsed.watchSince,
     epoch: parsed.watchEpoch,
     from: parsed.watchFrom,
@@ -3175,6 +3069,8 @@ export async function runWatch(parsed: ParsedArgs, dispatch?: DispatchWatchTarge
   };
 
   let armed = false;
+  // Set when the daemon reports that this process's own retry replaced its wait: re-arm silently.
+  let rearm = false;
   let failingCode: string | undefined;
   let lastFailureAt = 0;
   let lastHeartbeatAt = Date.now();
@@ -3184,6 +3080,7 @@ export async function runWatch(parsed: ParsedArgs, dispatch?: DispatchWatchTarge
   let lastActivityAt = Date.now();
   let lastActivityGeneration: number | undefined;
   do {
+    rearm = false;
     if (expireAfterMs !== undefined && Date.now() - lastActivityAt >= expireAfterMs) {
       if (failingCode) return 1;
       emitWatchLine(formatNonEntry('_expired', { expireAfterMs }, format));
@@ -3207,7 +3104,7 @@ export async function runWatch(parsed: ParsedArgs, dispatch?: DispatchWatchTarge
     const timeoutMs = parsed.selfTest ? 0 : Math.min(requestedWaitMs, heartbeatWaitMs, expiryWaitMs, 120_000);
     try {
       const callRequest = parsed.selfTest
-        ? { ...request, as: undefined, since: undefined, epoch: undefined, from: 'now' as const, idleAfterMs: 0, timeoutMs: 0 }
+        ? { ...request, as: undefined, owner: undefined, since: undefined, epoch: undefined, from: 'now' as const, idleAfterMs: 0, timeoutMs: 0 }
         : { ...request, timeoutMs, idleWindowStartMs: anonymousIdleWindowStartMs };
       const result = await invokeDaemon('runpane:workspace:wait', [callRequest], workspaceWaitResultSchema, {
         paneDir: parsed.paneDir,
@@ -3279,6 +3176,10 @@ export async function runWatch(parsed: ParsedArgs, dispatch?: DispatchWatchTarge
       }
     } catch (error) {
       const watchError = error instanceof Error ? error : new Error(String(error));
+      if (isOwnWatchReplacement(watchError)) {
+        rearm = true;
+        continue;
+      }
       if (!keepsWaiting || !isRetryableWatchError(watchError)) {
         return emitWatchFailure(watchError, format);
       }
@@ -3290,9 +3191,22 @@ export async function runWatch(parsed: ParsedArgs, dispatch?: DispatchWatchTarge
       failingCode = code;
       await new Promise(resolve => setTimeout(resolve, 1_000));
     }
-  } while (keepsWaiting);
+  } while (keepsWaiting || rearm);
 
   return 0;
+}
+
+let ownWatchToken: string | undefined;
+
+/** One token per runpane process, sent with every named watch request it makes. */
+function watchOwnerToken(): string {
+  ownWatchToken ??= `watch-${process.pid}-${randomUUID()}`;
+  return ownWatchToken;
+}
+
+/** The daemon dropped an older wait because this same process re-armed the cursor. */
+function isOwnWatchReplacement(error: Error): boolean {
+  return error instanceof PaneDaemonClientError && error.code === 'ERR_WORKSPACE_WATCH_REPLACED';
 }
 
 function emitWatchLine(line: string): void {
@@ -3308,29 +3222,6 @@ function exitWhenReaderCloses(): void {
     if (!CLOSED_READER_CODES.has(error.code ?? '')) throw error;
     process.exit(0);
   });
-}
-
-/** Names older daemons accept; the daemon itself allows up to 128 characters. */
-const PORTABLE_WATCH_CURSOR_PATTERN = /^[A-Za-z0-9._-]{1,64}$/u;
-
-/**
- * Returns a derived watch cursor name (one runpane builds from an ID, not one the user typed)
- * that every daemon accepts. A name that is too long or has other characters becomes
- * `<prefix>-<first 12 hex chars of its sha256>`, which is stable across runs.
- */
-function derivedWatchCursorName(prefix: string, name: string): string {
-  if (PORTABLE_WATCH_CURSOR_PATTERN.test(name)) return name;
-  return `${prefix}-${createHash('sha256').update(name).digest('hex').slice(0, 12)}`;
-}
-
-/**
- * Default cursor for `watch --session`: `session-<uuid>` for a Session id
- * (`__orchestration_session_<uuid>__`), `session-<name>` for a name, shortened like any
- * derived name when it is longer than 64 characters or has other characters.
- */
-function sessionWatchCursorName(session: string): string {
-  const uuid = /^__orchestration_session_(.+)__$/u.exec(session)?.[1];
-  return derivedWatchCursorName('session', `session-${uuid ?? session}`);
 }
 
 function watchErrorCode(error: Error): string {
@@ -3349,7 +3240,11 @@ function isRetryableWatchError(error: Error): boolean {
   return error.code === 'ERR_RUNPANE_DAEMON_CLOSED'
     || error.code === 'ERR_RUNPANE_DAEMON_CONNECT_FAILED'
     || error.code === 'ERR_RUNPANE_DAEMON_TIMEOUT'
+    || error.code === 'ERR_WORKSPACE_UNREACHABLE'
+    || error.code === 'ERR_WORKSPACE_TIMEOUT'
     || error.code === 'ECONNREFUSED'
+    || error.code === 'ECONNRESET'
+    || error.code === 'EPIPE'
     || error.code === 'ENOENT';
 }
 
@@ -3626,6 +3521,7 @@ export async function runPanelsCreate(parsed: ParsedArgs): Promise<number> {
   const request = await buildPanelCreateRequest(parsed);
   if (parsed.expectReport !== undefined) request.expectReport = parsed.expectReport;
   await confirmPanelCreate(parsed, request);
+  await assertHostAppliesChatSettings(parsed, request);
 
   const result = await invokeDaemon('runpane:panels:create', [request], panelCreateResultSchema, {
     paneDir: parsed.paneDir,
@@ -3645,7 +3541,9 @@ export async function runPanelsCreate(parsed: ParsedArgs): Promise<number> {
 }
 
 export async function runPanelsOpen(parsed: ParsedArgs): Promise<number> {
-  const paneId = parsed.paneId || process.env.PANE_SESSION_ID;
+  // A pane:// link to a tab names its own Pane.
+  const linkedPane = parsed.url && /^pane:/i.test(parsed.url) ? new URLSearchParams(parsed.url.split('?')[1] ?? '').get('pane') : null;
+  const paneId = parsed.paneId || linkedPane || process.env.PANE_SESSION_ID;
   if (!paneId) {
     throw new Error('runpane panels open requires --pane (or PANE_SESSION_ID from a Pane terminal).');
   }
@@ -4011,7 +3909,7 @@ export async function runReport(parsed: ParsedArgs, env: NodeJS.ProcessEnv = pro
   const summaryPath = parsed.summaryFile !== undefined && parsed.summaryFile !== '-'
     ? path.resolve(parsed.summaryFile)
     : undefined;
-  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions);
+  const options = parseReportOptions(parsed.question ?? '', parsed.notifyChoices, parsed.notifyQuestions, { headline: parsed.notifyHeadline, subhead: parsed.notifySubhead }, parsed.reportActIn);
   const result = await invokeDaemon('runpane:report', [{
     ...identity,
     state: parsed.reportState,
@@ -4070,6 +3968,8 @@ interface InboxItem {
   lastOutputSource?: 'transcript' | 'screen';
   reason?: string;
   screenLines?: string[];
+  /** When Auto-continue told the orchestrator about it. */
+  toldAt?: string;
 }
 
 /** An answer to one of the Session's workers, kept 7 days so its D-n can be recorded. */
@@ -4083,6 +3983,8 @@ interface InboxAnswer {
   panelId?: string;
   answeredAt: string;
   delivered?: 'call' | 'tab';
+  /** Why Pane can't type it into the worker's tab. */
+  undelivered?: string;
   decision?: string;
 }
 
@@ -4098,6 +4000,8 @@ interface InboxAckResult {
   ok: true;
   acknowledged: string[];
   unknown: string[];
+  /** Acknowledged items whose answer Pane could not type into the worker's tab, each with why (never one still queued). */
+  undelivered?: InboxAnswer[];
 }
 
 const inboxItemSchema: BoundarySchema<InboxItem> = boundary.object({
@@ -4115,6 +4019,7 @@ const inboxItemSchema: BoundarySchema<InboxItem> = boundary.object({
   lastOutputSource: boundary.optional(boundary.enumeration('transcript', 'screen')),
   reason: boundary.optional(boundary.string),
   screenLines: boundary.optional(boundary.array(boundary.string)),
+  toldAt: boundary.optional(boundary.string),
 });
 const inboxAnswerSchema: BoundarySchema<InboxAnswer> = boundary.object({
   id: boundary.string,
@@ -4139,7 +4044,13 @@ const inboxAckResultSchema: BoundarySchema<InboxAckResult> = boundary.object({
   ok: boundary.literal(true),
   acknowledged: boundary.array(boundary.string),
   unknown: boundary.array(boundary.string),
+  undelivered: boundary.optional(boundary.array(inboxAnswerSchema)),
 });
+
+/** One line per answer Pane could not type into its worker's tab, with the command that passes it on. */
+function undeliveredAnswerLines(answers: readonly InboxAnswer[] | undefined): string[] {
+  return (answers ?? []).map(answer => `Not delivered to ${answer.worker}: "${answer.answer}" (${answer.undelivered ?? 'not typed into its tab'}). Pass it on: runpane panels submit --panel ${answer.panelId ?? '<panel-id>'} --text "answer: ${answer.answer}" --yes`);
+}
 
 const MAX_INBOX_DETAIL_LENGTH = 300;
 const INBOX_DECISION = /^D-\d+$/;
@@ -4200,6 +4111,7 @@ export async function runInboxAck(parsed: ParsedArgs, env: NodeJS.ProcessEnv = p
   } else {
     console.log(`Acknowledged ${result.acknowledged.length} inbox item${result.acknowledged.length === 1 ? '' : 's'}${decision && result.acknowledged.length > 0 ? `, recorded as ${decision}` : ''}.`);
     if (result.unknown.length > 0) console.log(`Not found (already acknowledged?): ${result.unknown.join(', ')}`);
+    for (const line of undeliveredAnswerLines(result.undelivered)) console.log(line);
   }
   return 0;
 }
@@ -4242,6 +4154,16 @@ export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
   if (parsed.waitForResult && result.ok) {
     return waitForDispatchResult(parsed, { paneId: result.paneId, panelId: result.panelId, since: result.generation, epoch: result.epoch });
   }
+  if (parsed.awaitReply && result.ok) {
+    if (!result.messageId) {
+      throw new RunpaneError(
+        'ERR_AWAIT_REPLY_NOT_A_MESSAGE',
+        `Pane sent the text to panel ${result.panelId}, but not as an agent-to-agent message, so there is no reply to wait for.`,
+        'Run --await-reply from an agent\'s Pane tab (PANE_PANEL_ID set) to another agent\'s tab, without --source user.',
+      );
+    }
+    return waitForMessageReply(parsed, result.messageId);
+  }
 
   if (parsed.json) {
     printJson(result);
@@ -4250,6 +4172,7 @@ export async function runPanelsSubmit(parsed: ParsedArgs): Promise<number> {
     const verified = result.verifiedSubmitted ? ' verified' : ' unverified';
     console.log(`${verb} ${result.inputBytes} byte${result.inputBytes === 1 ? '' : 's'} via ${result.sequenceName} to panel ${result.panelId}.${verified}`);
     printDelivery(result.delivery);
+    if (result.messageId) console.log(`Message ${result.messageId}: the reply comes back to this tab as "reply: ${result.messageId} → …".`);
     if (result.blocked) {
       console.log(`Blocked: ${result.blocked.message}`);
     }
@@ -4578,7 +4501,37 @@ function keysToBytes(keys: string[]): string {
   }).join('');
 }
 
+/** What `runpane:doctor` says about the daemon's features; a Pane from before the list has none. */
+const chatSettingsDoctorSchema = boundary.object({
+  app: boundary.object({ version: boundary.string }),
+  daemon: boundary.object({ features: boundary.optional(boundary.array(boundary.string)) }),
+});
+
+/**
+ * A Pane from before --full-access, --mode, --model and --effort drops the fields it doesn't know
+ * and would send the first prompt on the agent's own settings, so it is refused before the create.
+ */
+export async function assertHostAppliesChatSettings(parsed: ParsedArgs, request: PanelCreateRequest): Promise<void> {
+  const chat = request.chat;
+  if (!chat || !(chat.fullAccess || chat.mode || chat.model || chat.effort)) return;
+  const doctor = await invokeDaemon('runpane:doctor', [], chatSettingsDoctorSchema, { paneDir: parsed.paneDir });
+  if (doctor.daemon.features?.includes('chat-settings')) return;
+  throw new RunpaneError(
+    'ERR_RUNPANE_CHAT_SETTINGS_UNSUPPORTED',
+    `Pane ${doctor.app.version} is older than --full-access, --mode, --model and --effort: it would start the chat tab on the agent's own settings${chat.initialInput ? ' and send it the first prompt' : ''}. No tab was created and nothing was sent.`,
+    'Update Pane with `runpane update` and restart it, then run this again.',
+  );
+}
+
+/** The chat composer's flags this command line carries; only a chat tab can apply them. */
+function chatSettingFlags(parsed: ParsedArgs): string[] {
+  return [parsed.fullAccess && '--full-access', parsed.chatMode && '--mode', parsed.handoffModel && '--model', parsed.handoffEffort && '--effort']
+    .filter((flag): flag is string => Boolean(flag));
+}
+
 export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<PanelCreateRequest> {
+  // --model and --effort name a handoff's receiver; on these two commands they are the chat tab's own.
+  const ownsChatSettings = parsed.command === 'panels create' || parsed.command === 'agents start';
   if (!parsed.paneId) {
     throw new Error('runpane panels create requires --pane.');
   }
@@ -4587,6 +4540,7 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
   }
   const source = parsed.source === 'user' || parsed.source === 'agent' ? parsed.source : undefined;
   if (parsed.launchArgs && !parsed.agentFarm) throw new Error('--arg is a launch argument for --agent-farm; pass --agent-farm <profile> too.');
+  if (parsed.agentFarmParent && !parsed.agentFarm) throw new Error('--parent is the Agent Farm parent token of a linked agent; pass --agent-farm <profile> too, or run the link\'s command with --tool-command.');
   if (parsed.chat || parsed.agentFarm) {
     if (parsed.toolCommand) throw new Error('A chat tab runs its agent over ACP, so it takes --agent or --agent-farm, not --tool-command.');
     const agent = parsed.chatAgent ?? parsed.agent;
@@ -4597,8 +4551,13 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
     if (agent) chat.agent = agent;
     if (parsed.agentFarm) chat.profile = parsed.agentFarm;
     if (parsed.launchArgs) chat.args = parsed.launchArgs;
+    if (parsed.agentFarmParent) chat.parent = parsed.agentFarmParent;
     if (initialInput) chat.initialInput = initialInput;
     if (parsed.title) chat.title = parsed.title;
+    if (parsed.fullAccess) chat.fullAccess = true;
+    if (parsed.chatMode) chat.mode = parsed.chatMode;
+    if (ownsChatSettings && parsed.handoffModel) chat.model = parsed.handoffModel;
+    if (ownsChatSettings && parsed.handoffEffort) chat.effort = parsed.handoffEffort;
     return {
       paneId: parsed.paneId,
       type: 'chat',
@@ -4611,6 +4570,11 @@ export async function buildPanelCreateRequest(parsed: ParsedArgs): Promise<Panel
       readyTimeoutMs: parsed.readyTimeoutMs,
     };
   }
+
+  // A terminal agent takes these on its own command line; dropping them silently would start it on other settings.
+  const chatOnly = ownsChatSettings ? chatSettingFlags(parsed) : [];
+  const chatOnlyWording = chatOnly.length === 1 ? 'sets a chat tab\'s composer setting, so it needs' : 'set a chat tab\'s composer settings, so they need';
+  if (chatOnly.length) throw new RunpaneError('ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT', `${chatOnly.join(', ')} ${chatOnlyWording} --chat. No tab was created.`, 'Add --chat, or for a terminal tab put the agent\'s own flags in --tool-command.');
 
   return {
     paneId: parsed.paneId,
@@ -4636,6 +4600,15 @@ function resolvePinnedOverride(parsed: ParsedArgs): boolean | undefined {
 }
 
 export async function buildPaneCreateRequest(parsed: ParsedArgs): Promise<PaneCreateRequest> {
+  // A new Pane opens a terminal agent, which would start on its own settings without a word.
+  const chatOnly = parsed.command === 'panes create' || parsed.command === 'agents start' ? chatSettingFlags(parsed) : [];
+  if (chatOnly.length) {
+    throw new RunpaneError(
+      'ERR_RUNPANE_CHAT_SETTINGS_NEED_CHAT',
+      `${chatOnly.join(', ')} ${chatOnly.length === 1 ? 'sets a chat tab\'s composer setting' : 'set a chat tab\'s composer settings'}, and a new Pane opens a terminal agent. No Pane was created.`,
+      'Create the Pane without them, then add the chat tab with `runpane panels create --pane <pane-id> --chat --agent <id>` and these flags. For a terminal agent, put its own flags in --tool-command.',
+    );
+  }
   if (parsed.fromJson) {
     const payload = JSON.parse(stripUtf8Bom(readInputSource(parsed.fromJson)));
     const request = parsePaneCreateRequestPayload(payload);
@@ -5186,11 +5159,6 @@ function workspaceLabel(kind: WorkspaceEntryKind): string {
     'github.recovered': 'GITHUB.RECOVERED',
     'agent.report': 'REPORT',
     'agent.report.missing': 'MISSING REPORT',
-    'item.created': 'ITEM',
-    'item.answered': 'ANSWERED',
-    'session.created': 'SESSION NEW',
-    'session.archived': 'SESSION ARCHIVED',
-    'orchestrator.turn_ended': 'TURN ENDED',
   } satisfies Record<WorkspaceEntryKind, string>;
   return labels[kind];
 }
@@ -5278,6 +5246,9 @@ function printPaneCreateResult(result: PaneCreateResult, dryRun = false, action:
       if (item.setupQueue) {
         console.log(`  ${item.setupQueue.message}`);
       }
+      if (item.setupPending) {
+        console.log(`  ${item.setupPending.message}`);
+      }
       if (item.nextCommand) {
         console.log(`  Next: ${item.nextCommand}`);
       }
@@ -5306,7 +5277,14 @@ function printPaneArchiveResult(result: PaneArchiveResult): void {
   }
 
   const trash = result.trashDeletion === 'pending' ? ' (files are still being deleted in the background)' : '';
-  console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
+  if (result.worktreeCleanup === 'failed') {
+    const left = result.remainingPath ? `its worktree folder was not removed: ${result.remainingPath} is still on disk` : 'its cleanup did not finish';
+    console.error(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}, but ${left}.`);
+    if (result.cleanupError) console.error(result.cleanupError);
+    console.error("Next: open the archive icon at the bottom of Pane's sidebar and choose Retry cleanup on the Pane's row.");
+  } else {
+    console.log(`Archived pane ${result.paneId}${result.forced ? ' (forced)' : ''}. Worktree cleanup: ${result.worktreeCleanup}${trash}.`);
+  }
   printArchiveSkipReason(result.safetyCheck);
   if (result.safetyCheck.mergedViaPr) {
     console.log(`Merged via PR #${result.safetyCheck.mergedViaPr.number} (head ${result.safetyCheck.mergedViaPr.headOid}).`);
@@ -5378,6 +5356,8 @@ function printPanelCreateResult(result: PanelCreateResult): void {
   if (result.readiness) printReadiness(result.readiness);
   printInitialInputDelivery(result.initialInput);
   printPromptNotes(result);
+  if (result.fullAccess) console.log(`Full access: ${result.fullAccess.applied ? 'on' : 'not applied'}`);
+  if (result.chat?.reason) console.log(result.chat.reason);
   if (result.nextCommand) {
     console.log(`Next: ${result.nextCommand}`);
   }
@@ -5463,6 +5443,12 @@ function printPanelResumeResult(result: PanelResumeResult): void {
   console.log(`Next: ${result.nextCommand}`);
 }
 
+/** `running`, `exited with status 2`, or why a command has no exit status. */
+function describePanelCommand(command: PanelCommand): string {
+  if (command.state === 'exited') return `exited with status ${command.exitCode}`;
+  return command.reason ? `${command.state} (${command.reason})` : command.state;
+}
+
 function printPanelWaitResult(result: PanelWaitResult): void {
   if (result.ok) {
     console.log(`Matched ${result.condition} for panel ${result.panelId} after ${result.elapsedMs}ms.`);
@@ -5476,6 +5462,7 @@ function printPanelWaitResult(result: PanelWaitResult): void {
     console.log(`Did not match ${result.condition} for panel ${result.panelId}.`);
   }
   if (result.reason) console.log(`Why: ${result.reason.message}`);
+  if (result.command) console.log(`Command: ${describePanelCommand(result.command)}`);
 
   const statusParts = [
     result.state.running === false ? 'stopped' : undefined,
@@ -5523,11 +5510,12 @@ function printPanelListResult(result: PanelListResult): void {
     const agent = panel.agentType ? ` ${panel.agentType}` : '';
     const detection = panel.agentDetection && panel.agentDetection !== 'command' ? ` (${panel.agentDetection})` : '';
     const resume = panel.resumeId ? ` resume ${panel.resumeId}` : '';
-    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${initialized}${stopped}${agent}${detection}${resume}`);
+    const state = panel.command ? ` command ${describePanelCommand(panel.command)}` : `${initialized}${stopped}`;
+    console.log(`${marker} ${panel.id}\t${panel.type}\t${panel.title}${state}${agent}${detection}${resume}`);
   }
 }
 
-function isInteractiveShell(): boolean {
+export function isInteractiveShell(): boolean {
   return Boolean(input.isTTY && output.isTTY && !process.env.CI);
 }
 

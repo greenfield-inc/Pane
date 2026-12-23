@@ -77,6 +77,25 @@ code,
   user-select: text;
 }
 
+/*
+ * Approvals are read and quoted (T-180): a card's words opt back in. Its controls stay chrome,
+ * except an option that carries `data-copyable`, whose label and note a drag selects;
+ * `notePress` and `endsTextSelection` (utils/textSelection.ts) keep that drag from picking the
+ * option. A secret's field is a password input, which never copies.
+ */
+.pane-copyable,
+[data-pane-part="notify-card"] {
+  user-select: text;
+}
+
+:is(.pane-copyable, [data-pane-part="notify-card"]) :is(button, [role="button"], [role="tab"], summary, kbd, [aria-hidden="true"]) {
+  user-select: none;
+}
+
+:is(.pane-copyable, [data-pane-part="notify-card"]) :is(button, [role="button"])[data-copyable] {
+  user-select: text;
+}
+
 /* Keyboard focus on a control that draws no ring of its own gets the theme's
    ring instead of the browser's. `:where` keeps this at zero specificity, so any
    component ring or `outline-none` still wins. */
@@ -273,10 +292,8 @@ body.understory {
   background-color: color-mix(in srgb, var(--color-bg-primary) 45%, transparent);
 }
 
-/* Theme-aware structural shells.
-   Folio, Newsprint and Walnut are intentionally absent from the shell selector
-   lists below — the print themes use the flat base layout with rule-line
-   borders (see effects.css). */
+/* Structural shells. Their frame padding, gap and corners come from the
+   window base (see "Window base" below). */
 .pane-main-layout {
   padding: var(--app-frame-padding);
   gap: var(--app-frame-gap);
@@ -352,11 +369,11 @@ body.understory {
   box-shadow: 0 0 0 2px var(--color-focus-ring-subtle);
 }
 
-/* Flat chrome. Every theme shares one edge-to-edge layout: surfaces are
-   separated by a single hairline and a tonal step, never by cards, radii or
-   shadows. Theme personality lives in colour tokens, not in the frame. */
+/* The sidebar's block takes the window base's platform colour, so everything
+   inside it that paints the sidebar's surface (sticky headers, the footer)
+   matches the block. See "Window base" below. */
 .pane-sidebar-shell {
-  border-right: var(--border-hairline) solid var(--color-border-primary);
+  --color-surface-secondary: var(--color-platform);
   user-select: none;
 }
 
@@ -367,14 +384,63 @@ body.understory {
 /* Both section actions remain reachable: Sessions pins above Projects, which
    rests at the bottom until its rows reach the viewport. The groups use
    display: contents so sticky headers share the list's containing block.
-   Reserve the covered space when keyboard focus scrolls a row into view. */
+   Reserve the covered space when keyboard focus scrolls a row into view, and
+   the scrollbar's width always, so rows keep theirs when it comes and goes. */
 .pane-sidebar-list {
+  scrollbar-gutter: stable;
   --sidebar-section-height: 2rem;
   scroll-padding-block: calc(2 * var(--sidebar-section-height) + 0.25rem) calc(var(--sidebar-section-height) + 0.25rem);
 }
 
+/* All machines' sidebar at Claude's proportions (D-640): 14.5px names on 36px rows
+   3px apart, read by the rows' --pane-sidebar-row-* classes. Its section headers
+   are 36px (AllMachinesSidebar). Elsewhere the rows keep their 13px on 28px. */
+.pane-sidebar-roomy {
+  --pane-sidebar-row-height: 2.25rem;
+  --pane-sidebar-row-text: 14.5px;
+  --pane-sidebar-row-gap: 1.5px;
+}
+
+.pane-sidebar-roomy .pane-sidebar-list {
+  --sidebar-section-height: 2.25rem;
+}
+
+/* A short window can leave the compact rail less room than its two pinned
+   headers and one 36px item (8rem). Pinned headers would then cover every row
+   under them, so below 8rem they scroll with the rows instead, and the reserved
+   scroll padding drops to zero with them: padding taller than the rail stops
+   scrollIntoView from moving at all (#1561). A container query cannot style
+   the container itself, so the padding steps on its own scrollport height
+   (100%): clamp gives 0 below 8rem and the full reservation above it. */
 .pane-sidebar-shell-collapsed .pane-sidebar-list {
   --sidebar-section-height: 2.5rem;
+  --compact-rail-pinned: clamp(0%, (100% - 8rem) * 1000, 100%);
+  container: compact-rail / size;
+  /* Both edges, so the icons stay centred. */
+  scrollbar-gutter: stable both-edges;
+  scroll-padding-block:
+    min(var(--compact-rail-pinned), calc(2 * var(--sidebar-section-height) + 0.25rem))
+    min(var(--compact-rail-pinned), calc(var(--sidebar-section-height) + 0.25rem));
+}
+
+/* The rail's fixed top and bottom controls (eight 36px buttons since the Pane
+   mark joined the top, #1848) take about 346px, so a 360px window would leave
+   the list a 14px sliver where no row ever fits. The list keeps room for one
+   36px item and the list's 0.25rem gap on each side; when the window is
+   shorter than that, the rail itself scrolls the difference (#1561). */
+.pane-sidebar-shell-collapsed {
+  overflow-y: auto;
+}
+
+.pane-sidebar-shell-collapsed .pane-sidebar-list {
+  min-height: calc(2.25rem + 2 * 0.25rem);
+}
+
+@container compact-rail (max-height: 8rem) {
+  .pane-sidebar-projects-header,
+  .pane-sidebar-sessions-header {
+    position: static;
+  }
 }
 
 .pane-sidebar-projects-header {
@@ -418,8 +484,367 @@ body.understory {
   background-color: color-mix(in srgb, var(--color-focus-ring) 22%, var(--color-surface-selected));
 }
 
-.panel-tab-bar {
+/* Window base (glass plan, D1). <html> carries data-pane-base, named by the
+   theme's corners (shared/theme/themeCatalog.ts): `layers` on rounded themes,
+   `hybrid` on sharp ones. Neither draws a line between the sidebar and the
+   content, under the title bar or under a tab bar: regions differ by tone
+   (colors.css, "Window base"; windowBase.test.ts). High contrast and High
+   Legibility draw borders back. Every selector sits in :where() so it beats a
+   Tailwind utility only by coming later, and a Custom theme's CSS, which loads
+   after this sheet, still wins over it. */
+
+/* Layers: the sidebar and the content are rounded platforms on the window base,
+   with a faint wash of the theme's accent from two corners. */
+:root {
+  /* The plate Windows and Linux draw behind the window controls (utils/titleBarOverlay.ts). */
+  --window-controls-plate: var(--color-surface-primary);
+}
+
+:root[data-pane-base="layers"] {
+  --app-frame-padding: var(--space-2);
+  --app-frame-gap: var(--space-2);
+  --panel-shell-radius: var(--radius-xl);
+  --window-controls-plate: var(--color-window-base);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-app-shell {
+  background-color: var(--color-window-base);
+  background-image:
+    radial-gradient(90% 70% at 0% 0%, var(--color-window-wash), transparent 70%),
+    radial-gradient(70% 60% at 100% 100%, var(--color-window-wash), transparent 70%);
+}
+
+/* Black themes are black: no wash behind the platforms. */
+:where(:root[data-pane-base="layers"]:is(.oled, .dusk-oled, .night-owl-oled)) .pane-app-shell {
+  background-image: none;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-content-platform {
+  background-color: var(--color-bg-primary);
+}
+
+:where(:root[data-pane-base="layers"]) :is(.pane-sidebar-shell, .pane-content-platform) {
+  border: var(--border-hairline) solid var(--color-platform-edge);
+  border-radius: var(--panel-shell-radius);
+  overflow: hidden;
+}
+
+/* The title bar is part of the base: the platforms start under it. */
+:where(:root[data-pane-base="layers"]) .pane-window-title-bar {
+  background-color: transparent;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-window-title-bar-sidebar {
+  display: none;
+}
+
+/* A maximized sidebar spreads over the content inside the frame, not over its margin. */
+:where(:root[data-pane-base="layers"]) .pane-main-layout > .pane-sidebar-slot.absolute {
+  inset: var(--app-frame-padding);
+}
+
+/* Hybrid: flat blocks edge to edge, told apart by tone. Over the sidebar the
+   title bar takes the sidebar's colour, so the block runs to the top. */
+.pane-window-title-bar-sidebar {
+  background-color: var(--color-platform);
+}
+
+/* High contrast and High Legibility: borders are drawn, and the platforms are
+   already opaque. */
+:where(:root:is(.high-contrast, .high-legibility)) :is(.panel-tab-bar, .panel-group-tab-bar) {
   border-bottom: var(--border-hairline) solid var(--color-border-primary);
+}
+
+:where(:root:is(.high-contrast, .high-legibility)) .pane-window-title-bar {
+  box-shadow: inset 0 calc(-1 * var(--border-hairline)) 0 var(--color-border-primary);
+}
+
+:where(:root[data-pane-base="hybrid"]:is(.high-contrast, .high-legibility)) :is(.pane-sidebar-shell, .pane-window-title-bar-sidebar) {
+  border-right: var(--border-hairline) solid var(--color-border-primary);
+}
+
+:where(:root[data-pane-base="layers"]:is(.high-contrast, .high-legibility)) :is(.pane-sidebar-shell, .pane-content-platform) {
+  border-color: var(--color-border-primary);
+}
+
+/* Inside the window (glass plan, D2): the surfaces inside the frame follow the
+   base. Selectors keep the window-base section's rule: a Custom theme's CSS,
+   which loads after this sheet, still wins. */
+
+/* No dividing lines. A neutral line on one side of a block (under a header or a
+   tab row, between columns, between list rows) is not drawn anywhere in the
+   window, on either base: regions differ by tone or space. Its width stays, so
+   nothing moves. Full outlines (cards, fields, chips), coloured lines (the
+   selected tab, errors, focus) and the overlays outside the window (menus,
+   dialogs) are untouched. High contrast and High Legibility draw them all. */
+:where(:root:not(.high-contrast):not(.high-legibility)) [data-pane-part="app"] :is(.border-t, .border-b, .border-l, .border-r, .border-x, .border-y):is(.border-border-primary, .border-border-secondary) {
+  border-color: transparent;
+}
+
+:where(:root:not(.high-contrast):not(.high-legibility)) [data-pane-part="app"] :is(.divide-border-primary, .divide-border-secondary) > :not([hidden]) ~ :not([hidden]) {
+  border-color: transparent;
+}
+
+/* Text fields are filled with a tint instead of outlined. Focus still draws
+   their focus border and ring, an error its red border, and High contrast
+   every border. */
+[data-pane-part="input"]:not([aria-invalid="true"]) {
+  background-color: var(--color-field);
+}
+
+:where(:root:not(.high-contrast):not(.high-legibility)) [data-pane-part="input"]:not([aria-invalid="true"]):not(:focus) {
+  border-color: transparent;
+}
+
+/* An approval's reply box is the chat composer (T-152): a field, so it is
+   filled and loses its resting outline the same way. */
+:where(:root:not(.high-contrast):not(.high-legibility)) [data-pane-part="approval-composer"]:not(:focus-within) {
+  border-color: transparent;
+}
+
+/* A panel hosted in a side column (the Changes list) takes the column's tone. */
+[data-focus-region="right-panel"] .diff-panel {
+  background-color: transparent;
+}
+
+/* A resize handle's rule shows only while it is pointed at, dragged or focused. */
+:where(:root:not(.high-contrast):not(.high-legibility)) .pane-outer-resize-separator-rule {
+  background: transparent;
+}
+
+/* A field drawn by hand (a label around a bare input, bg-field): its outline only under High contrast. */
+:where(:root:is(.high-contrast, .high-legibility)) .pane-field-edge {
+  border-color: var(--color-border-primary);
+}
+
+/* Approvals: the sidebar and the open approval are platforms; the list column
+   between them has none of its own. On Layers its rows sit on the window base
+   (and its wash), edge to edge between the two rounded platforms. */
+/* Its text sits on the base, so it takes the base's text colours on both bases. */
+.pane-approvals-list {
+  --color-text-secondary: var(--color-text-secondary-on-base);
+  --color-text-tertiary: var(--color-text-tertiary-on-base);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-content-platform:has(.pane-approvals-screen) {
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 0;
+  overflow: visible;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-approvals-screen {
+  background-color: transparent;
+  gap: var(--app-frame-gap);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-approvals-list {
+  background-color: transparent;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-approvals-beside {
+  background-color: var(--color-bg-primary);
+  border: var(--border-hairline) solid var(--color-platform-edge);
+  border-radius: var(--panel-shell-radius);
+  overflow: hidden;
+}
+
+/* On the Hybrid the list is a flat block in the base's tone, beside the sidebar
+   and the open approval. Black themes keep a black base, so the approval's edge
+   tells it apart there, as their content platform's does on Layers. */
+:where(:root[data-pane-base="hybrid"]) .pane-approvals-list {
+  background-color: var(--color-window-base);
+}
+
+:where(:root[data-pane-base="hybrid"]:is(.oled, .night-owl-oled)) .pane-approvals-beside {
+  box-shadow: inset var(--border-hairline) 0 0 var(--color-platform-edge);
+}
+
+/* Settings takes the whole window. On Layers its list and its page are two
+   rounded platforms under the title bar's strip, like the sidebar and the
+   content; on the Hybrid the list is a side column. */
+:where(:root[data-pane-base="layers"]) [data-pane-part="settings"] {
+  background-color: transparent;
+}
+
+.pane-settings-drag {
+  background-color: transparent;
+}
+
+:where(:root[data-pane-base="layers"]) .pane-settings-layout {
+  gap: var(--app-frame-gap);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-settings-nav {
+  background-color: var(--color-platform);
+}
+
+:where(:root[data-pane-base="layers"]) :is(.pane-settings-nav, .pane-settings-content) {
+  border: var(--border-hairline) solid var(--color-platform-edge);
+  border-radius: var(--panel-shell-radius);
+}
+
+:where(:root[data-pane-base="layers"]) .pane-settings-content {
+  background-color: var(--color-bg-primary);
+}
+
+:where(:root[data-pane-base="layers"]:is(.high-contrast, .high-legibility)) :is(.pane-approvals-beside, .pane-settings-nav, .pane-settings-content) {
+  border-color: var(--color-border-primary);
+}
+
+/* Floating glass (glass plan, D3). The command palette, menus, popovers,
+   context menus, dialogs and toasts are glass on both window bases: a blur of
+   what is behind them under --color-glass, a tint of the theme's raised surface
+   (colors.css, "Floating glass"; glassContrast.test.ts), with a faint edge of
+   their own and no lines inside. On Layers they take its rounded corners; on
+   the Hybrid the theme's own. Only open overlays blur, so nothing blurred sits
+   over a terminal at rest. Reduce transparency (Pane's switch or the system's),
+   High contrast and High Legibility draw them solid; the last two draw borders
+   and inner lines back. */
+:root {
+  --glass-blur: 20px;
+  --glass-radius: var(--card-radius);
+  --glass-dialog-radius: var(--modal-radius);
+  --glass-palette-radius: var(--modal-radius);
+}
+
+:root[data-pane-base="layers"] {
+  --glass-radius: var(--radius-xl);
+  --glass-dialog-radius: var(--radius-2xl);
+  --glass-palette-radius: 22px;
+}
+
+.pane-glass {
+  background-color: var(--color-glass);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: var(--border-hairline) solid var(--color-glass-edge);
+  border-radius: var(--glass-radius);
+  box-shadow: var(--shadow-dropdown-elevated);
+}
+
+.pane-glass-dialog {
+  border-radius: var(--glass-dialog-radius);
+  box-shadow: var(--modal-shadow);
+}
+
+.pane-glass-palette {
+  border-radius: var(--glass-palette-radius);
+}
+
+/* Groups inside glass are told apart by space, not a line. */
+.pane-glass .pane-glass-divider {
+  border-color: transparent;
+}
+
+:root {
+  /* Solid glass (Reduce transparency, High contrast, High Legibility): the
+     raised colour with no blur, over a 92% scrim. One set of values, read by
+     the class rule and the system media query below. */
+  --glass-solid-fill: var(--color-surface-primary);
+  --glass-solid-scrim: color-mix(in srgb, var(--color-bg-primary) 92%, transparent);
+}
+
+/* Muted text sits close to AA even on the solid surface, so on glass it takes
+   the tertiary colour, which keeps 4.5:1 over any backdrop (glassContrast.test.ts). */
+:root:not(.high-contrast, .high-legibility) .pane-glass {
+  --color-text-muted: var(--color-text-tertiary);
+}
+
+:root:is(.reduce-transparency, .high-contrast, .high-legibility) .pane-glass {
+  background-color: var(--glass-solid-fill);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root:is(.reduce-transparency, .high-contrast, .high-legibility) .pane-glass-scrim {
+  background-color: var(--glass-solid-scrim);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .pane-glass {
+    background-color: var(--glass-solid-fill);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .pane-glass-scrim {
+    background-color: var(--glass-solid-scrim);
+  }
+}
+
+:root:is(.high-contrast, .high-legibility) .pane-glass {
+  border-color: var(--color-border-primary);
+}
+
+:root:is(.high-contrast, .high-legibility) .pane-glass .pane-glass-divider {
+  border-color: var(--color-border-primary);
+}
+
+/* Floating glass motion (glass plan, D4). Glass fades in and out as one piece
+   with its blur: the opacity sits on the element that blurs, since an ancestor
+   below 1 would cut the blur off from what is behind it. The first frame is
+   already one frame in (the negative delay), so the frame after the key press
+   shows the palette. Closing is shorter than opening. A Radix dialog stays
+   mounted while the hold animation on its content runs, which is how its
+   glass gets to fade out; Dropdown keeps a closing menu for the same time.
+   `data-motion="instant"` (Modal's `instant`) opts out. Reduce Motion makes
+   both a 120 ms crossfade. A background window keeps them running (the pause at
+   the top of this file would hold one half-faded); a hidden one skips them. */
+@keyframes pane-glass-in {
+  from { opacity: 0; }
+}
+
+@keyframes pane-glass-out {
+  to { opacity: 0; }
+}
+
+@keyframes pane-glass-hold {
+  to { visibility: visible; }
+}
+
+.pane-glass,
+.pane-glass-scrim {
+  animation: pane-glass-in var(--duration-glass-in) var(--ease-out-strong) -16ms both;
+}
+
+:is(.pane-glass, .pane-glass-scrim)[data-state='closed'],
+[data-pane-part='dialog'][data-state='closed'] > .pane-glass {
+  animation: pane-glass-out var(--duration-glass-out) var(--ease-out-strong) both;
+  pointer-events: none;
+}
+
+[data-pane-part='dialog'][data-state='closed'] {
+  animation: pane-glass-hold var(--duration-glass-out) linear;
+  pointer-events: none;
+}
+
+.pane-glass-scrim[data-motion='instant'],
+[data-pane-part='dialog'][data-motion='instant'],
+[data-pane-part='dialog'][data-motion='instant'] > .pane-glass {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-glass-in: var(--duration-crossfade);
+    --duration-glass-out: var(--duration-crossfade);
+  }
+}
+
+html.window-blurred :is(.pane-glass, .pane-glass-scrim, [data-pane-part='dialog']) {
+  animation-play-state: running !important;
+}
+
+html.window-hidden :is(.pane-glass, .pane-glass-scrim, [data-pane-part='dialog']) {
+  animation: none !important;
+}
+
+/* Reduce Motion: the sidebar's dock is a crossfade of the whole window
+   (utils/sidebarDock.ts, changeSidebarDock). */
+html[data-dock-crossfade]::view-transition-old(root),
+html[data-dock-crossfade]::view-transition-new(root) {
+  animation-duration: var(--duration-crossfade, 120ms);
 }
 
 .pane-drag-area {
@@ -443,15 +868,6 @@ body.understory {
 /* Keep custom scroll regions visually silent too */
 .scrollbar-thin {
   scrollbar-width: none;
-}
-
-/* Autopilot's chat header (AutopilotView.tsx): its text labels show only when the header itself
-   has room for them; below that the icons stand alone. 32rem is the widest the header's content
-   gets with every label on (Running, with Pause). */
-.autopilot-header { container: autopilot-header / inline-size; }
-.autopilot-header-label { display: none; }
-@container autopilot-header (min-width: 32rem) {
-  .autopilot-header-label { display: inline; }
 }
 
 /* A horizontal strip with a hidden scrollbar: its trailing edge fades, so an item cut by the
@@ -514,12 +930,6 @@ body.understory {
   transform: scale(0.97);
   transition-duration: var(--duration-press);
 }
-
-/* `.pane-reveal` marks a width/height reveal — the sidebar slot, the terminal
-   rail, the terminal dock. It carries no styles of its own: the transition lives
-   on the element as Tailwind utilities, and this is the handle reduced motion
-   uses to collapse all three at once. Deliberately not `will-change`, which
-   cannot promote a layout property and would only cost. */
 
 /* Press feedback for touch. `.pane-press` assumes a pointer that can hover, so
    its colour half does the confirming and the scale is a bonus. A finger has no
@@ -1089,6 +1499,14 @@ html.window-hidden .skeleton-fade-out {
   --vscode-editorWidget-foreground: #e6edf3 !important;
 }
 
+/* Graphite theme overrides — neutral gray editor */
+:root.graphite {
+  --vscode-editor-background: #191919 !important;
+  --vscode-editor-foreground: #f0f0f0 !important;
+  --vscode-editorWidget-background: #191919 !important;
+  --vscode-editorWidget-foreground: #f0f0f0 !important;
+}
+
 /* Forge theme overrides — IntelliJ editor colors */
 :root.forge {
   --vscode-editor-background: #1E1F22 !important;
@@ -1335,9 +1753,11 @@ html.window-hidden .skeleton-fade-out {
 }
 
 /* ---------------------------------------------------------------------------
-   No chrome motion. Layout reveals, hover colour fades, menu/dialog entrances
-   and exits all happen instantly. The only motion left is information:
-   spinners, pulses, progress sweeps and status rings that say "busy".
+   Chrome is instant by default. The composer controls opt in to shared
+   feedback in agentChat.css. Floating glass fades in and out ("Floating
+   glass motion") and the sidebar docks (useSidebarDock, D4). Other
+   motion left is information: spinners, pulses, progress sweeps and status
+   rings that say "busy".
    --------------------------------------------------------------------------- */
 *, *::before, *::after {
   transition-duration: 0s !important;
@@ -1348,7 +1768,7 @@ html.window-hidden .skeleton-fade-out {
   transform: none;
 }
 
-/* The one exception: an answered Notify card collapses and the cards below slide
+/* An answered Notify card collapses and the cards below slide
    up, so the list doesn't jump under the pointer. A blurred window and reduced
    motion still close it instantly. */
 .pane-notify-collapse {
@@ -1450,6 +1870,57 @@ html.window-hidden .skeleton-fade-out {
   .pane-machine-mark[data-presence='pulsing'] .pane-machine-letters { animation: none; }
 }
 
+/* A row's machine in the All machines sidebar: a short bar of its colour on the
+   leading edge, at a tenth of its strength, so it says which machine the row is
+   on without colouring the list (D-122). The row has no wash: its hover and
+   selected shades are the sidebar's own, at the same corners on every row, so a
+   row where one machine's rows meet the next one's looks like its neighbours.
+   The bar is shorter than the row so it never reads as a selection mark. It sits
+   under the row's open button (the row is its own stacking context and the bar
+   at z-index -1 in it, over the row's shade), so that button's focus ring stays
+   on top. An outage does not lean on the faint bar: while its machine
+   reconnects the bar pulses in the machine's full colour, and once it is
+   offline it is a solid neutral bar. */
+.pane-machine-bar {
+  isolation: isolate;
+}
+
+.pane-machine-bar::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--pane-machine-color) 10%, transparent);
+}
+
+.pane-machine-bar[data-machine-presence='pulsing']::after {
+  background-color: var(--pane-machine-color);
+  animation: pane-machine-pulse 1.6s ease-in-out infinite;
+}
+
+.pane-machine-bar[data-machine-presence='dimmed']::after {
+  background-color: var(--color-text-tertiary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-machine-bar[data-machine-presence='pulsing']::after { animation: none; opacity: 0.6; }
+}
+
+/* The actions button shows over the row's right end on hover or keyboard focus, so
+   the row never changes width: what sits under it fades out. */
+.pane-machine-bar:is(:hover, :has([data-row-actions]:focus-visible)) .pane-row-trailing {
+  opacity: 0;
+}
+
+.pane-machine-bar:is(:hover, :has([data-row-actions]:focus-visible)) .pane-row-fade-end {
+  mask-image: linear-gradient(to left, transparent 18px, #000 34px);
+}
+
 /* Pane find (Cmd/Ctrl+F) in file previews and other page text. Drawn with the
    CSS Custom Highlight API, so the page's own elements are never rewritten. */
 ::highlight(pane-find-match) {
@@ -1459,3 +1930,53 @@ html.window-hidden .skeleton-fade-out {
   background-color: var(--color-status-warning);
   color: var(--color-text-on-status-warning);
 }
+
+/* A page expanded to fill the main content (T-161, ExpandableRegion): each ancestor is lifted over
+   its siblings, so no overlay or stacking context around it covers the expanded page. A right
+   sidebar kept beside it goes one higher, so a lifted ancestor it overlaps never paints over it. */
+[data-expand-ancestor] {
+  z-index: var(--z-expanded) !important;
+}
+[data-expand-kept] {
+  z-index: calc(var(--z-expanded) + 1) !important;
+}
+
+/* A Session Group's tile: one quiet gray in every theme, so only the icon has a colour. */
+.group-tile { --group-tile-shade: 4.5%; background-color: color-mix(in srgb, var(--color-text-primary) var(--group-tile-shade), transparent); }
+.group-tile[data-bare] { --group-tile-shade: 0%; }
+.group-tile:hover,
+.group-tile-column:hover .group-tile { --group-tile-shade: 8%; }
+.group-tile.group-tile[data-chosen] { --group-tile-shade: 10%; }
+.dark .group-tile.group-tile[data-chosen] { --group-tile-shade: 12%; }
+
+/* A group's instructions: Markdown written in place. */
+.group-instructions { outline: none; font-size: 15.5px; line-height: 26px; color: var(--color-text-primary); }
+.group-instructions > * + * { margin-top: 10px; }
+.group-instructions :is(h1, h2, h3, h4, h5, h6) { position: relative; font-weight: 600; letter-spacing: -0.01em; line-height: 1.35; }
+.group-instructions h1 { font-size: 24px; }
+.group-instructions h2 { font-size: 20px; }
+.group-instructions :is(h3, h4, h5, h6) { font-size: 17px; }
+.group-instructions > * + :is(h1, h2, h3, h4, h5, h6) { margin-top: 24px; }
+/* The line you're on shows its Markdown mark, in the margin so nothing moves. */
+.group-instructions :is(h1, h2, h3, h4, h5, h6).has-focus::before { position: absolute; right: calc(100% + 10px); font-weight: 400; color: var(--color-text-muted); }
+.group-instructions h1.has-focus::before { content: '#'; }
+.group-instructions h2.has-focus::before { content: '##'; }
+.group-instructions h3.has-focus::before { content: '###'; }
+.group-instructions h4.has-focus::before { content: '####'; }
+.group-instructions h5.has-focus::before { content: '#####'; }
+.group-instructions h6.has-focus::before { content: '######'; }
+.group-instructions strong { font-weight: 600; }
+.group-instructions :is(ul, ol) { padding-left: 24px; }
+.group-instructions ul { list-style: disc; }
+.group-instructions ol { list-style: decimal; }
+.group-instructions li + li { margin-top: 3px; }
+.group-instructions li::marker { color: var(--color-text-tertiary); }
+.group-instructions ul[data-type="taskList"] { padding-left: 2px; list-style: none; }
+.group-instructions ul[data-type="taskList"] li { display: flex; gap: 9px; }
+.group-instructions ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.group-instructions blockquote { padding-left: 14px; border-left: 3px solid var(--color-border-primary); color: var(--color-text-secondary); }
+.group-instructions :not(pre) > code { padding: 2px 5px; border-radius: 5px; background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent); font-size: 0.87em; }
+.group-instructions pre { padding: 12px 14px; overflow-x: auto; border-radius: 8px; background-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent); font-size: 13.5px; line-height: 21px; }
+.group-instructions a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--color-text-tertiary); }
+.group-instructions hr { margin-block: 20px; border-color: var(--color-border-primary); }
+.group-instructions p.is-editor-empty:first-child::before { float: left; height: 0; color: var(--color-text-muted); pointer-events: none; content: attr(data-placeholder); }

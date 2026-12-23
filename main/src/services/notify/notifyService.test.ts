@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import { NotifyService } from './notifyService';
+import { NotifyQueue } from './notifyQueue';
+import { PaneError } from '../../../../shared/paneError';
+import { DEFAULT_NOTIFY_SETTINGS } from '../../../../shared/types/notify';
 import Database from 'better-sqlite3-multiple-ciphers';
 import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestration';
@@ -86,6 +89,104 @@ describe('NotifyService in-use poll', () => {
     reads = 0;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(reads).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('NotifyService answering another machine\'s question when the reply is lost', () => {
+  let host: NotifyQueue;
+  let service: NotifyService;
+  let lands: boolean;
+  let sends: number;
+  let key: string;
+  /** The code a send fails with. */
+  let failure: string;
+  let refreshes: number;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubEnv('PANE_DISABLE_OS_INTEGRATION', '1');
+    lands = true;
+    sends = 0;
+    failure = 'ERR_REMOTE_DELIVERY_UNKNOWN';
+    refreshes = 0;
+    host = new NotifyQueue({ settings: () => DEFAULT_NOTIFY_SETTINGS, showOutsideSupported: false, shortcutRegistered: () => true, instructionFiles: () => [], machine: 'mac-studio' });
+    class FakeConfigManager extends EventEmitter {
+      getConfig(): AppConfig { return { machineId: 'laptop' }; }
+    }
+    const readStudio = () => service.queue.setRemote('studio', { machine: 'mac-studio', online: true, state: host.sharedState() });
+    service = new NotifyService({
+      // SAFETY: NotifyService reads only getConfig() and 'config-updated' from its ConfigManager.
+      configManager: new FakeConfigManager() as ConfigManager,
+      getMainWindow: () => null,
+      findPane: () => undefined,
+      rendererArguments: () => [],
+      headless: true,
+      machine: 'laptop',
+      publish: () => {},
+      sendToMachine: async (_machineId, command) => {
+        sends += 1;
+        if (lands && command.type !== 'open-link') await host.runRemote(command, 'laptop', null);
+        throw new PaneError(failure, 'Delivery unknown: the remote response was interrupted.', 'Check the destination before trying again.');
+      },
+      refreshMachine: async () => { refreshes += 1; readStudio(); },
+    });
+    void host.ask({ question: { ui: 'approve', title: 'Apply migration 0042 to staging?' }, source: { paneId: 'p1', panelId: 't1', name: 'billing', agent: 'Claude' } });
+    readStudio();
+    key = `studio:${host.snapshot().queue[0]}`;
+  });
+
+  afterEach(() => {
+    service.dispose();
+    host.dispose();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+
+  const card = () => service.snapshot().items.find(item => item.id === key);
+
+  it('keeps the card as sent from here when the machine took the answer', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    // "Sent to mac-studio", with Undo: no other device is named as the one that answered.
+    expect(card()).toMatchObject({ state: 'sent' });
+    expect(card()?.answeredOn).toBeUndefined();
+  });
+
+  it('leaves the card waiting and answerable when the machine never got the answer', async () => {
+    lands = false;
+    await expect(service.run({ type: 'answer', id: key, answer: { approved: true } })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    expect(card()).toMatchObject({ state: 'waiting' });
+    await expect(service.run({ type: 'answer', id: key, answer: { approved: true } })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    expect(sends).toBe(2);
+  });
+
+  it('takes an Undo as done when the machine took it and only its reply was lost', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    await service.run({ type: 'undo', id: key });
+    expect(card()).toMatchObject({ state: 'waiting' });
+  });
+
+  it('says so when an Undo never reached the machine, and leaves the card sent', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    lands = false;
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_REMOTE_DELIVERY_UNKNOWN' });
+    expect(card()).toMatchObject({ state: 'sent' });
+  });
+
+  it('says the machine went offline when the link drops under an Undo, after reading the machine once', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    lands = false;
+    failure = 'ERR_REMOTE_TRANSPORT';
+    refreshes = 0;
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_APPROVALS_MACHINE_OFFLINE' });
+    expect(card()).toMatchObject({ state: 'sent' });
+    expect(refreshes).toBe(1);
+  });
+
+  it('says so when an Undo is pressed for a machine that went offline', async () => {
+    await service.run({ type: 'answer', id: key, answer: { approved: true } });
+    service.queue.setRemote('studio', { machine: 'mac-studio', online: false, state: host.sharedState() });
+    await expect(service.run({ type: 'undo', id: key })).rejects.toMatchObject({ code: 'ERR_APPROVALS_MACHINE_OFFLINE' });
+    expect(sends).toBe(1);
   });
 });
 
@@ -248,35 +349,11 @@ describe('NotifyService: a remote member\'s --todo (T-51, D-1 C, D-4)', () => {
     return service.queue.snapshot().items.find(item => item.id === 'in-1');
   }
 
-  it('both machines have a T-28: the card on the Session\'s machine links its own T-28, and the worker\'s T-28 is untouched', async () => {
-    const worker = await machineWithT28('Phone-number sign-up, sign-in and invites', 'install-b');
-    const session = await machineWithT28('Accept Google Cloud\'s HIPAA BAA', 'install-a');
-    const workersOwn = worker.require(28);
-    // On the MacBook: the Pane is in no Session there, so its check writes nothing.
-    const check = worker.checkReportTodo('tab-b', 'T-28', false);
-    expect(check.todoNumber).toBeUndefined();
-    worker.recordReportTodo(check);
-    expect(worker.require(28)).toEqual(workersOwn);
-    // On the mini: the report arrives with the MacBook's install id, and links the mini's T-28.
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-84: Phone-number accounts: go?', todo: 'T-28', installId: 'install-b', reportedAt: new Date().toISOString() });
-    expect(card?.todo).toEqual({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA', installId: 'install-a' });
-    expect(card?.source.name).toBe('Signup on tylers-macbook-pro');
-  });
-
-  it('a number the Session\'s machine has no open to-do for leaves the card unlinked, and says why in the log', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('a file a worker on another machine links names that machine, so this one\'s file at the same path is never taken for it', async () => {
     const session = await machineWithT28('Mine', 'install-a');
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-2: go?', todo: 'T-99', installId: 'install-b', reportedAt: new Date().toISOString() });
-    expect(card).toBeDefined();
-    expect(card?.todo).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('A worker on tylers-macbook-pro asked about T-99, which is no open to-do on this machine'));
-    warn.mockRestore();
-  });
-
-  it('an older worker machine sends no install id: the Session\'s machine still links its own T-28', async () => {
-    const session = await machineWithT28('Accept Google Cloud\'s HIPAA BAA', 'install-a');
-    const card = sessionMachine(session, { state: 'blocked', question: 'Q-84: go?', todo: 'T-28', reportedAt: new Date().toISOString() });
-    expect(card?.todo).toMatchObject({ number: 28, title: 'Accept Google Cloud\'s HIPAA BAA' });
+    const summary = JSON.stringify({ needs_you: { question: 'Q-3: go?', files: ['/work/plan.html', 'https://x.dev/page'] } });
+    const card = sessionMachine(session, { state: 'blocked', question: 'Q-3: go?', summary, reportedAt: new Date().toISOString() });
+    expect(card?.links).toMatchObject([{ path: '/work/plan.html', machine: 'tylers-macbook-pro' }, { url: 'https://x.dev/page' }]);
   });
 
   it('To-dos off on the Session\'s machine: the card shows with no to-do link and its T-28 is untouched', async () => {

@@ -8,7 +8,6 @@ import type { SettingsPersistence } from '../useSettingsPersistence';
 import type { SettingsSettingId } from '../../../types/settings';
 import { showActionError } from '../../../stores/errorStore';
 import { cn } from '../../../utils/cn';
-import { isTodosEnabled } from '../../../stores/configStore';
 
 interface NumberFieldProps {
   label: string;
@@ -29,7 +28,7 @@ function NumberField({ label, unit, saved, min, max, onSave }: NumberFieldProps)
   return (
     <div className="flex items-center gap-2">
       <label htmlFor={id} className="sr-only">{label}</label>
-      <input id={id} type="number" inputMode="numeric" min={min} max={max} step={1} value={text} aria-invalid={invalid || undefined}
+      <input id={id} type="number" inputMode="numeric" min={min} max={max} step={1} value={text} aria-invalid={invalid || undefined} data-pane-part="input"
         onChange={event => setText(event.target.value)} onBlur={save} onKeyDown={event => { if (event.key === 'Enter') save(); }}
         className={cn('w-20 rounded-md border bg-surface-primary px-2 py-1 text-sm text-text-primary', invalid ? 'border-status-error' : 'border-border-primary')} />
       <span className="text-sm text-text-secondary">{unit}</span>
@@ -56,7 +55,7 @@ export function MachineHealthSettings({ persistence }: { persistence: SettingsPe
   return (
     <SettingsPage title="Machine health" description="Pane watches free disk, memory pressure and every process it started. It removes its own leftovers by itself and asks before anything else; each kind below can be switched to automatic.">
       <SettingsSection title="Notifications">
-        <SettingRow settingId="machine-health-notifications" label="Cards and notifications" description={`About low disk, finished Panes, processes left behind and leaks, on all your computers. When off, Pane still warns you when free disk drops below ${health.diskCriticalGB ?? 5} GB. Resources always shows everything, memory included.`} saveState={persistence.saveStates['machine-health-notifications']}>
+        <SettingRow settingId="machine-health-notifications" label="Cards and notifications" description={`About low disk, finished Panes, processes left behind and leaks, on all your computers. When off, Pane still warns you when free disk drops below ${health.diskCriticalGB ?? 5} GB. When this computer gets busy, a short toast still says so, at most once an hour. Resources always shows everything, memory included.`} saveState={persistence.saveStates['machine-health-notifications']}>
           <ImmediateToggle label="Cards and notifications" value={health.notifications === true} onSave={value => save('machine-health-notifications', { notifications: value })} />
         </SettingRow>
       </SettingsSection>
@@ -87,12 +86,6 @@ export function MachineHealthSettings({ persistence }: { persistence: SettingsPe
           </SettingRow>
         ))}
       </SettingsSection>
-      {/* To-dos off (T-39): its load setting waits with it. */}
-      {isTodosEnabled(persistence.config) && <SettingsSection title="To-dos">
-        <SettingRow settingId="machine-health-hold-todo-agents" label="Hold to-do agents when this machine is busy" description="While CPU or memory pressure stays high, new to-dos wait as Queued and start when load comes down. Under heavy load that lasts, Pane pauses some in-progress to-dos and resumes them later, in the same conversations." saveState={persistence.saveStates['machine-health-hold-todo-agents']}>
-          <ImmediateToggle label="Hold to-do agents when this machine is busy" value={health.holdTodoAgents !== false} onSave={value => save('machine-health-hold-todo-agents', { holdTodoAgents: value })} />
-        </SettingRow>
-      </SettingsSection>}
       <SettingsSection title="Pane's own leftovers">
         <SettingRow settingId="machine-health-run-now" label="Remove Pane's leftovers now" description="Replaced update copies and old migration backups go by themselves after each storage scan: daily and when disk runs low. Scan and run that pass now." saveState={undefined}>
           <div className="flex items-center gap-3">

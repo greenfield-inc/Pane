@@ -2,17 +2,22 @@
  * The tabs a controller writes into: a chat tab's composer and a terminal
  * agent's input line. Each mounted panel registers what dictation (R2), Send
  * (Y), the key pad (X) and jump to bottom (R3) do for it, on its root element.
+ * An approval's reply box registers too, for dictation only.
  * The target is the one holding focus, else the focused split's.
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 export interface ControllerTarget {
+  /** The tab, or an approval's reply box (`replyBoxId`). */
   panelId: string;
-  kind: 'chat' | 'terminal';
-  /** Dictated words: into the chat composer, or typed into the agent's input as a paste with no Enter. */
+  /** `reply`: an approval's reply box. Its words go to the card's draft, so they are kept once the card is left. */
+  kind: 'chat' | 'terminal' | 'reply';
+  /** Dictated words: into the chat composer or reply box, or typed into the agent's input as a paste with no Enter. */
   insertText(text: string): void;
   /** Y: the chat's Send, or Enter on its own in a terminal. */
   send(): void;
+  /** "Send when I stop" may send here: a chat, or a terminal running an agent. A plain shell never gets Enter by itself. */
+  sendsOnStop(): boolean;
   jumpToBottom(): void;
   /** The D-pad, A and the key pad's keys; terminals only. */
   pressKey?(key: TerminalKey): void;
@@ -38,7 +43,7 @@ export function terminalKeyBytes(key: TerminalKey, applicationCursorKeys: boolea
 
 const targets = new Map<Element, ControllerTarget>();
 
-function registerControllerTarget(element: Element, target: ControllerTarget): () => void {
+export function registerControllerTarget(element: Element, target: ControllerTarget): () => void {
   targets.set(element, target);
   return () => {
     if (targets.get(element) === target) targets.delete(element);
@@ -58,10 +63,23 @@ export function useControllerTarget(ref: RefObject<Element | null>, target: Cont
       kind,
       insertText: text => latest.current.insertText(text),
       send: () => latest.current.send(),
+      sendsOnStop: () => latest.current.sendsOnStop(),
       jumpToBottom: () => latest.current.jumpToBottom(),
       pressKey: key => latest.current.pressKey?.(key),
     });
   }, [ref, panelId, kind]);
+}
+
+/** The target a tab registered, whether or not it has focus: the one its own mic writes into. */
+export function controllerTargetFor(panelId: string): ControllerTarget | null {
+  let found: ControllerTarget | null = null;
+  for (const [element, target] of targets) {
+    if (target.panelId !== panelId) continue;
+    // A tab drawn in two places (or registered again) answers with the one on screen.
+    if (element.isConnected && isShown(element)) return target;
+    found ??= target;
+  }
+  return found;
 }
 
 function isShown(element: Element): boolean {
@@ -69,9 +87,31 @@ function isShown(element: Element): boolean {
   return rect.width > 0 && rect.height > 0;
 }
 
+/** Whether tab `panelId` is on screen, behind another tab ('hidden'), or closed ('gone'). */
+export function controllerTargetPresence(panelId: string): 'shown' | 'hidden' | 'gone' {
+  let presence: 'hidden' | 'gone' = 'gone';
+  for (const [element, target] of targets) {
+    if (target.panelId !== panelId) continue;
+    if (element.isConnected && isShown(element)) return 'shown';
+    presence = 'hidden';
+  }
+  return presence;
+}
+
+/** The reply box focus is in: the Dictate key writes into it, as its own mic does. */
+export function focusedReplyTarget(): ControllerTarget | null {
+  const active = document.activeElement;
+  for (const [element, target] of targets) {
+    if (target.kind === 'reply' && active && element.contains(active)) return target;
+  }
+  return null;
+}
+
 /** The target focus is in, else the one in the focused split of the main area. */
 export function focusedControllerTarget(): ControllerTarget | null {
   const active = document.activeElement;
+  const reply = focusedReplyTarget();
+  if (reply) return reply;
   for (const [element, target] of targets) {
     if (active && element.contains(active)) return target;
   }
@@ -79,7 +119,7 @@ export function focusedControllerTarget(): ControllerTarget | null {
     ?? document.querySelector('[data-focus-region="main"]');
   if (!group) return null;
   for (const [element, target] of targets) {
-    if (group.contains(element) && isShown(element)) return target;
+    if (target.kind !== 'reply' && group.contains(element) && isShown(element)) return target;
   }
   return null;
 }

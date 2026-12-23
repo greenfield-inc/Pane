@@ -1,15 +1,18 @@
+import { sessionIsUnread } from '../../../shared/sessionUnread';
+import { sessionAgentTabShown } from '../utils/sessionReplyVisible';
 import { registerRemoteWorkspaceRestore } from '../utils/remoteRestoration';
-import { useApprovalColumnStore } from '../stores/approvalColumnStore';
+import { openSessionApproval, useApprovalColumnStore } from '../stores/approvalColumnStore';
 import { SessionApprovalColumn, SessionApprovalsButton } from './approvals/SessionApprovals';
 import { openNewSessionApprovals } from './approvals/useSessionApprovals';
 import type { CustomCommandResume } from '../../../shared/types/customCommandResume';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Info, RefreshCw, Settings, Terminal, X } from 'lucide-react';
 import { API } from '../utils/api';
 import type { Session } from '../types/session';
 import { PANE_CHAT_AGENT_LABELS, type PaneChatAgent, type PaneChatState } from '../../../shared/types/paneChat';
 import type {
   OrchestrationSessionRecord,
+  OrchestrationSessionSummary,
   OrchestrationSessionUpdateInput,
   OrchestrationSessionView,
 } from '../../../shared/types/orchestrationSession';
@@ -29,8 +32,8 @@ import { SessionWorkspaceSkeleton } from './SessionWorkspaceSkeleton';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from './ui/Modal';
 import { SessionLaunchFields } from './SessionLaunchFields';
 import { SessionChangesPanel, SessionOverviewPanel, useSessionOverview } from './SessionOverviewPanel';
+import { newestFullRecord, SessionSettingsForm, withNewerSummary } from '../utils/sessionRecords';
 import { useConfigStore } from '../stores/configStore';
-import { DEFAULT_SESSION_PROFILE } from '../../../shared/types/sessionProfile';
 import { cn } from '../utils/cn';
 import { LiveRegion } from './ui/LiveRegion';
 import { Tooltip } from './ui/Tooltip';
@@ -49,6 +52,22 @@ import { configuredAgent } from '../../../shared/agents';
 import { useHotkey } from '../hooks/useHotkey';
 import { readDraggedSessionId, startSessionDrag, useDraggedSessionId } from '../utils/sessionDrag';
 import type { DropZone, LayoutDirection } from '../utils/layoutTree';
+import { switchMark } from '../../../shared/switchMarks';
+import { useCursorFollowEnabled } from '../services/sessionCursor';
+import { useRemoteSessionView } from '../stores/remoteSessionView';
+import { RemoteSessionTileBody } from './RemoteSessionView';
+import { SessionShowContext, type SessionShow } from '../contexts/SessionShowContext';
+import { QuietSkeletons } from './ui/Skeleton';
+import { tileOpenOptions } from '../utils/tileOpenOptions';
+import {
+  cachedSessionView,
+  isOpening,
+  openSessionView,
+  peekSessionView,
+  updateCachedSession,
+  useSessionViewCache,
+  type SessionViewEntry,
+} from '../stores/sessionViewCache';
 import {
   closeSessionTile,
   dropSessionOnTile,
@@ -58,6 +77,7 @@ import {
   focusedSessionTile,
   resizeSessionSplit,
   showSessionInLayout,
+  findTileForSession,
   toggleMaximizedTile,
 } from '../utils/sessionWorkspaceLayout';
 
@@ -145,7 +165,7 @@ export function PaneChatView() {
           <>
             <h2 className="text-base font-semibold text-text-primary">Choose a Session</h2>
             <p className="mt-2 text-sm text-text-secondary">
-              Create a new Session or restore one from Archived.
+              Create a new Session or restore one from the archive icon in the sidebar.
             </p>
             <Button
               type="button"
@@ -181,6 +201,8 @@ function SessionWorkspace() {
   const selectedSessionId = useOrchestrationSessionStore(state => state.selectedSessionId);
   const selectionRevision = useOrchestrationSessionStore(state => state.selectionRevision);
   const select = useOrchestrationSessionStore(state => state.select);
+  // The sidebar cursor's Session shows in the focused tile only, and is never saved into the layout (T-87).
+  const cursorSessionId = useOrchestrationSessionStore(state => state.cursorSessionId);
   const layout = useSessionWorkspaceLayoutStore(state => state.layout);
   const applyLayout = useSessionWorkspaceLayoutStore(state => state.apply);
   const hydrateLayout = useSessionWorkspaceLayoutStore(state => state.hydrate);
@@ -201,16 +223,13 @@ function SessionWorkspace() {
     if (sessionId === useOrchestrationSessionStore.getState().selectedSessionId) return;
     void select({ sessionId }).catch(() => undefined);
   }, [select]);
+  /** A select the layout makes on its own; it never replaces the Session a machine switch landed on. */
+  const selectAutomatically = useCallback((sessionId: string) => {
+    if (sessionId === useOrchestrationSessionStore.getState().selectedSessionId) return;
+    void select({ sessionId }, { automatic: true }).catch(() => undefined);
+  }, [select]);
 
-  // The Session on screen counts as opened when it shows (a launch restores one without a click)
-  // and each time the window comes back to it: a phone's Recent lists Sessions by when they were opened.
-  const shownChatPaneId = sessions.find(session => session.id === selectedSessionId)?.internalSessionId;
-  useEffect(() => {
-    if (!shownChatPaneId) return;
-    const markOpened = () => { void API.sessions.markViewed(shownChatPaneId).catch(() => undefined); };
-    markOpened();
-    return window.electronAPI?.events?.onWindowFocusChanged?.(focused => { if (focused) markOpened(); });
-  }, [shownChatPaneId]);
+  useReadWhileShown(sessions.find(session => session.id === selectedSessionId));
 
   // Something always has to be selected for the layout to have a starting tile;
   // what the layout already shows beats an arbitrary first Session.
@@ -218,8 +237,8 @@ function SessionWorkspace() {
     if (selectedSessionId || activeSessionIds.length === 0) return;
     const current = currentLayout();
     const focused = current ? focusedSessionId(current) : undefined;
-    selectSession(focused && activeSessionIds.includes(focused) ? focused : activeSessionIds[0]);
-  }, [activeSessionIds, currentLayout, selectSession, selectedSessionId]);
+    selectAutomatically(focused && activeSessionIds.includes(focused) ? focused : activeSessionIds[0]);
+  }, [activeSessionIds, currentLayout, selectAutomatically, selectedSessionId]);
 
   // Read the host's remembered layout once its Sessions are known, then let the
   // selection adopt what it restored. The store hydrates once per host and only
@@ -236,10 +255,10 @@ function SessionWorkspace() {
     void hydrateLayout(activeSessionIds, selectedSessionId, selectionRevision > 0).then(hydrated => {
       if (!hydrated || cancelled) return;
       const focused = focusedSessionId(hydrated);
-      if (activeSessionIds.includes(focused)) selectSession(focused);
+      if (activeSessionIds.includes(focused)) selectAutomatically(focused);
     });
     return () => { cancelled = true; };
-  }, [activeSessionIds, hydrateLayout, remoteHostId, selectSession, selectedSessionId, selectionRevision]);
+  }, [activeSessionIds, hydrateLayout, remoteHostId, selectAutomatically, selectedSessionId, selectionRevision]);
 
   // Archiving or deleting a Session retires its tile.
   useEffect(() => {
@@ -377,7 +396,12 @@ function SessionWorkspace() {
 
   // The displayed tree follows intent in this commit. The passive effect above
   // only remembers it; it must never expose the outgoing focused workspace.
-  const displayedLayout = selectedSessionId ? showSessionInLayout(layout, selectedSessionId) : layout;
+  // The cursor shows its Session in the focused tile only. One already on screen in another
+  // tile is left where it is: the settled focus (and a maximized tile) stays until it settles.
+  const settledLayout = selectedSessionId ? showSessionInLayout(layout, selectedSessionId) : layout;
+  const displayedLayout = cursorSessionId && !findTileForSession(settledLayout.root, cursorSessionId)
+    ? showSessionInLayout(settledLayout, cursorSessionId)
+    : settledLayout;
   return (
     <div data-testid="session-tile-layout" className="relative flex min-h-0 flex-1 overflow-hidden bg-bg-primary">
       <SessionTileLayout
@@ -409,6 +433,61 @@ interface SessionTileProps {
 }
 
 const ignoreTileEvent = () => undefined;
+/** A Session shown live (not from the cursor's cache), as it always was. */
+const NOT_PEEKING: SessionShow = { peeking: false, startsAgents: true };
+/** The same, landed on by a rest on another machine: a paused chat stays paused (T-132). */
+const QUIET_SHOW: SessionShow = { peeking: false, startsAgents: false };
+
+/**
+ * Reads a Session the person has settled on (the workspace's selected Session, or one beside its
+ * approval): it counts as opened when it shows and each time the window comes back to it (a phone's
+ * Recent lists Sessions by when they were opened), and a reply that lands while the window has focus
+ * is read at once only while the person can see it: the window has native focus and the Session's
+ * agent tab is in front (not the Overview, To-dos or another tab), so the sidebar never bolds the
+ * Session on screen and never clears a reply nobody saw (review #1764 F-1). A hover preview never calls it.
+ */
+function useReadWhileShown(session: OrchestrationSessionSummary | undefined): void {
+  const chatPaneId = session?.internalSessionId;
+  // Each new unread reply, even one that lands before the last view has cleared the one before.
+  const unreadReply = session && sessionIsUnread(session) ? session.readState?.replied : undefined;
+  const agentPanelIds = useMemo(() => (session ? Object.values(session.panelIds) : []), [session]);
+  const replyShown = usePanelStore(state => (chatPaneId ? sessionAgentTabShown(state.layouts[chatPaneId], agentPanelIds) : false));
+  const windowFocused = useNativeWindowFocus();
+  useEffect(() => {
+    if (!chatPaneId) return;
+    const markOpened = () => { void API.sessions.markViewed(chatPaneId).catch(() => undefined); };
+    markOpened();
+    return window.electronAPI?.events?.onWindowFocusChanged?.(focused => { if (focused) markOpened(); });
+  }, [chatPaneId]);
+  useEffect(() => {
+    if (!chatPaneId || unreadReply === undefined || !replyShown || !windowFocused) return;
+    void API.sessions.markViewed(chatPaneId).catch(() => undefined);
+  }, [chatPaneId, unreadReply, replyShown, windowFocused]);
+}
+
+/**
+ * Whether the BrowserWindow itself has focus, from the main process: document.hasFocus() can stay
+ * true for a blurred Electron window. Outside Electron it falls back to the document's focus events.
+ */
+function useNativeWindowFocus(): boolean {
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const electronWindow = window.electronAPI?.window;
+    const onFocusChanged = window.electronAPI?.events?.onWindowFocusChanged;
+    if (electronWindow?.isFocused && onFocusChanged) {
+      let live = true;
+      electronWindow.isFocused().then(value => { if (live) setFocused(value); }).catch(() => undefined);
+      const unsubscribe = onFocusChanged(value => setFocused(value));
+      return () => { live = false; unsubscribe?.(); };
+    }
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => { window.removeEventListener('focus', onFocus); window.removeEventListener('blur', onBlur); };
+  }, []);
+  return focused;
+}
 
 /**
  * One Session shown live beside something else (Approvals' right side): the same workspace as
@@ -416,6 +495,8 @@ const ignoreTileEvent = () => undefined;
  */
 export function SessionBeside({ sessionId }: { sessionId: string }) {
   const tile = useMemo((): SessionTileNode => ({ type: 'session', id: `beside-${sessionId}`, sessionId }), [sessionId]);
+  // Shown here because the person settled on its approval: reading it here reads it.
+  useReadWhileShown(useOrchestrationSessionStore(state => state.sessions.find(session => session.id === sessionId)));
   return <SessionTile tile={tile} isFocused tiled={false} inline draggedSessionId={null} onFocus={ignoreTileEvent} onDropSession={ignoreTileEvent} />;
 }
 
@@ -438,6 +519,14 @@ function SessionTile({
 }: SessionTileProps) {
   const sessionId = tile.sessionId;
   const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
+  // Arrow keys open chat Sessions (T-87): the tile paints from the Session view cache.
+  const cached = useCursorFollowEnabled() && !inline;
+  // Another machine's Session under the cursor shows, read-only, in the focused tile (T-116 PR 6).
+  // Deferred: drawing it never holds the next key press (D-6); a newer press interrupts the draw.
+  const remoteTarget = useDeferredValue(useRemoteSessionView(state => state.target));
+  const remote = cached && isFocused ? remoteTarget : undefined;
+  // A Session a rest landed on (T-132): its chats' reads start no paused agent.
+  const quiet = useOrchestrationSessionStore(state => state.quietSessionId === sessionId);
   const visit = useOrchestrationSessionStore(state => state.selectionVisits[sessionId] ?? 0);
   const [view, setView] = useState<OrchestrationSessionView<Session> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -459,7 +548,14 @@ function SessionTile({
     setIsLoading(true);
     setError(null);
     try {
-      const response = await API.orchestrationSessions.get({ sessionId });
+      switchMark('session:get:start', { sessionId });
+      // Landed on by a 1 s rest on another machine (T-132): opened as a rest settles, so its chat's
+      // agent starts unless it is paused, which waits for typing, Enter or a click (#1777).
+      const quiet = useOrchestrationSessionStore.getState().quietSessionId === sessionId;
+      const response = quiet
+        ? await API.orchestrationSessions.open({ sessionId }, { resume: false }).then(opened => ({ ...opened, data: opened.data?.view ?? undefined }))
+        : await API.orchestrationSessions.get({ sessionId });
+      switchMark('session:get:end', { sessionId });
       if (generation !== requestGeneration.current) return;
       const responseFailure = responseError(response, 'Failed to open Session');
       if (responseFailure || !response.data) throw responseFailure ?? new Error('Failed to open Session');
@@ -474,15 +570,16 @@ function SessionTile({
   }, [sessionId, hostId, visit]);
 
   useEffect(() => {
+    if (cached) return undefined;
     void load();
     return () => { requestGeneration.current += 1; };
-  }, [load]);
+  }, [cached, load]);
 
   // The view carries a snapshot of the record; a changed agent, or an agent tab
   // that moved (Switch to chat), needs a fresh panel, while any other edit only
   // needs the newer record folded in.
   useEffect(() => {
-    if (!view || !record || view.session.id !== record.id) return;
+    if (cached || !view || !record || view.session.id !== record.id) return;
     if (view.agent !== record.agent || view.panel.id !== record.panelIds[record.agent]) {
       const reloadKey = `${record.id}:${record.agent}:${record.panelIds[record.agent]}`;
       if (agentReloadKey.current === reloadKey) return;
@@ -494,14 +591,16 @@ function SessionTile({
     }
     agentReloadKey.current = null;
     if (view.session.revision === record.revision) return;
-    setView(current => current ? { ...current, session: record } : current);
-  }, [load, record, view]);
+    // The list sends summaries (T-127): keep the view's profile and activity log while folding the rest in.
+    setView(current => current ? { ...current, session: withNewerSummary(current.session, record) } : current);
+  }, [cached, load, record, view]);
 
   const handleOverviewUpdate = useCallback(async (input: OrchestrationSessionUpdateInput): Promise<OrchestrationSessionRecord> => {
     if (!view) throw new Error('This Session is not open');
     const next = await useOrchestrationSessionStore.getState().update(
       { sessionId },
-      { ...input, expectedRevision: view.session.revision },
+      // A form filled from an older record sends that record's revision (settingsSave).
+      { ...input, expectedRevision: input.expectedRevision ?? view.session.revision },
     );
     setView(current => current ? { ...current, session: next } : current);
     return next;
@@ -521,7 +620,13 @@ function SessionTile({
 
   const handleDropZoneChange = useCallback((zone: DropZone | null) => setDropZone(zone), []);
 
-  const focusThisTile = useCallback(() => onFocus(tile.id), [onFocus, tile.id]);
+  // Focusing a tile selects its Session, which starts a fresh visit and reloads the tile. Its
+  // close button must not focus it first: the reload swaps the header out between mousedown
+  // and mouseup, so the click never lands and closing an unfocused tile took two clicks.
+  const focusThisTile = useCallback((event: React.SyntheticEvent) => {
+    if (event.target instanceof Element && event.target.closest('[data-tile-close]')) return;
+    onFocus(tile.id);
+  }, [onFocus, tile.id]);
 
   const chrome: SessionTileChrome = useMemo(() => ({
     tiled,
@@ -551,18 +656,24 @@ function SessionTile({
       onMouseDownCapture={focusThisTile}
       onFocusCapture={focusThisTile}
     >
-      {view && view.session.id === sessionId && loadingSessionId === sessionId && loadingHostId === hostId && loadingVisit === visit && !isLoading && !selectionError && !error ? (
-        <NamedSessionWorkspace
-          // Changing which Session a tile shows starts that Session's workspace
-          // fresh, exactly as switching Sessions always has: its inspector, its
-          // terminal dock and its tab state belong to the Session, not the tile.
-          key={view.session.id}
-          view={view}
-          error={error}
-          chrome={chrome}
-          onOverviewUpdate={handleOverviewUpdate}
-          onRetry={() => void load()}
-        />
+      {remote ? (
+        <RemoteSessionTileBody target={remote} />
+      ) : cached ? (
+        <CachedSessionTileBody sessionId={sessionId} record={record} hostId={hostId} chrome={chrome} />
+      ) : view && view.session.id === sessionId && loadingSessionId === sessionId && loadingHostId === hostId && loadingVisit === visit && !isLoading && !selectionError && !error ? (
+        <SessionShowContext.Provider value={quiet ? QUIET_SHOW : NOT_PEEKING}>
+          <NamedSessionWorkspace
+            // Changing which Session a tile shows starts that Session's workspace
+            // fresh, exactly as switching Sessions always has: its inspector, its
+            // terminal dock and its tab state belong to the Session, not the tile.
+            key={view.session.id}
+            view={view}
+            error={error}
+            chrome={chrome}
+            onOverviewUpdate={handleOverviewUpdate}
+            onRetry={() => void load()}
+          />
+        </SessionShowContext.Provider>
       ) : (
         <SessionTileFallback
           record={record}
@@ -592,8 +703,125 @@ function SessionTile({
   );
 }
 
+/**
+ * A tile's Session painted from the Session view cache (T-87, with arrow keys opening
+ * Sessions). A Session held is shown at once; one not held is read with one `peek` while
+ * the sidebar cursor shows it (nothing saved, no agent started) or one `open` once
+ * settled. Until it arrives the tile keeps what it showed, dimmed, under the new name:
+ * no skeleton, so moving the cursor never flashes bones.
+ */
+function CachedSessionTileBody({ sessionId, record, hostId, chrome }: {
+  sessionId: string;
+  record?: OrchestrationSessionSummary;
+  hostId: string | null | undefined;
+  chrome: SessionTileChrome;
+}) {
+  const cursorSessionId = useOrchestrationSessionStore(state => state.cursorSessionId);
+  const quietSessionId = useOrchestrationSessionStore(state => state.quietSessionId);
+  const peeking = cursorSessionId === sessionId;
+  const selectionError = useOrchestrationSessionStore(state => state.selectedSessionId === sessionId ? state.selectionError : null);
+  const entry = useSessionViewCache(state => state.entries[sessionId]);
+  const [failure, setFailure] = useState<{ sessionId: string; message: string } | null>(null);
+  const [retry, setRetry] = useState(0);
+  // What the tile showed last, kept on screen (dimmed) while the next Session is read.
+  const [shown, setShown] = useState<SessionViewEntry | undefined>(entry);
+  if (entry && entry !== shown) setShown(entry);
+
+  const internalSessionId = record?.internalSessionId;
+  // The agent changed, or its tab moved (Switch to chat): what the cache holds is another tab.
+  const stale = !!entry && !!record && (entry.view.agent !== record.agent || entry.view.panel.id !== record.panelIds[record.agent]);
+  const opened = entry?.opened === true;
+  const held = entry !== undefined;
+  useEffect(() => {
+    if (!internalSessionId) return undefined;
+    let cancelled = false;
+    const target = { sessionId, internalSessionId, hostId };
+    const fail = (cause: unknown) => {
+      if (!cancelled) setFailure({ sessionId, message: cause instanceof Error ? cause.message : 'Failed to open Session' });
+    };
+    setFailure(current => (current?.sessionId === sessionId ? current : null));
+    if (peeking) {
+      if (!held) void peekSessionView(target).catch(fail);
+    } else if ((!opened || stale) && !isOpening(sessionId)) {
+      void openSessionView(target, tileOpenOptions(sessionId, quietSessionId)).catch(fail);
+    }
+    return () => { cancelled = true; };
+  }, [sessionId, internalSessionId, hostId, peeking, held, opened, stale, retry, quietSessionId]);
+
+  const display = entry ?? shown;
+  const view = useMemo(() => {
+    if (!display) return undefined;
+    // A newer record (a rename, a pin) folds into the held view without a read.
+    const current = record?.id === display.view.session.id ? record : undefined;
+    return current && current.revision > display.view.session.revision ? { ...display.view, session: withNewerSummary(display.view.session, current) } : display.view;
+  }, [display, record]);
+
+  // The cursor's Session, and the one kept dimmed behind it while the next is read, are only
+  // being looked at: nothing is saved for them, and no agent starts.
+  const showsAnother = !!display && display.view.session.id !== sessionId;
+  const show = useMemo(() => {
+    const shownId = display?.view.session.id;
+    const lookedAt = showsAnother || shownId === cursorSessionId;
+    return { peeking: lookedAt, startsAgents: !lookedAt && shownId !== quietSessionId, entry: display };
+  }, [cursorSessionId, display, quietSessionId, showsAnother]);
+
+  const onOverviewUpdate = useCallback(async (input: OrchestrationSessionUpdateInput): Promise<OrchestrationSessionRecord> => {
+    const base = cachedSessionView(sessionId)?.view;
+    if (!base) throw new Error('This Session is not open');
+    const next = await useOrchestrationSessionStore.getState().update({ sessionId }, { ...input, expectedRevision: Math.max(base.session.revision, record?.revision ?? 0) });
+    updateCachedSession(sessionId, { view: { ...base, session: next } });
+    return next;
+  }, [record?.revision, sessionId]);
+
+  const retryOpen = useCallback(() => {
+    setFailure(null);
+    if (selectionError) void useOrchestrationSessionStore.getState().select({ sessionId }).catch(() => undefined);
+    setRetry(value => value + 1);
+  }, [selectionError, sessionId]);
+
+  const error = selectionError ?? (failure?.sessionId === sessionId ? failure.message : null);
+  if (error && !entry) {
+    return <SessionTileFallback record={record} error={error} isLoading={false} chrome={chrome} onRetry={retryOpen} />;
+  }
+  if (!display || !view) {
+    // Nothing shown yet (the cursor came from another view): no bones while the cursor only passes over.
+    return (
+      <QuietSkeletons quiet={peeking}>
+        <SessionTileFallback record={record} error={null} isLoading chrome={chrome} onRetry={retryOpen} />
+      </QuietSkeletons>
+    );
+  }
+  return (
+    <SessionShowContext.Provider value={show}>
+      <div
+        className={cn('flex h-full min-h-0 flex-col', showsAnother && 'pointer-events-none opacity-50')}
+        // The Session shown before, while this one is read: it takes no focus and no clicks.
+        inert={showsAnother || undefined}
+        data-session-shown-before={showsAnother ? display.view.session.id : undefined}
+      >
+        {/* No bones anywhere in a Session the cursor only passes over, nor in the one kept dimmed behind it (T-87, G). */}
+        <QuietSkeletons quiet={show.peeking}>
+          <NamedSessionWorkspace
+            key={display.view.session.id}
+            view={view}
+            error={null}
+            chrome={chrome}
+            onOverviewUpdate={onOverviewUpdate}
+            onRetry={retryOpen}
+          />
+        </QuietSkeletons>
+      </div>
+      {showsAnother && (
+        <div className="absolute inset-x-0 top-0 z-20 bg-bg-primary" data-testid="session-tile-next-name">
+          <SessionTileHeader name={record?.name ?? 'Session'} chrome={chrome} />
+        </div>
+      )}
+    </SessionShowContext.Provider>
+  );
+}
+
 function SessionTileFallback({ record, error, isLoading, chrome, onRetry }: {
-  record?: OrchestrationSessionRecord;
+  record?: OrchestrationSessionSummary;
   error: string | null;
   isLoading: boolean;
   chrome: SessionTileChrome;
@@ -619,12 +847,12 @@ function SessionTileFallback({ record, error, isLoading, chrome, onRetry }: {
 }
 
 /** The agent tab's title, as the host names it, for a Session not open yet. */
-function agentTabTitle(record: OrchestrationSessionRecord | undefined): string {
+function agentTabTitle(record: OrchestrationSessionSummary | undefined): string {
   return record ? `${record.name} · ${configuredAgent(record.agent).title}` : 'Session';
 }
 
 /** A Session's workspace skeleton, in the layout this window last showed it with. */
-function SavedSessionSkeleton({ record, name, chromeInline }: { record?: OrchestrationSessionRecord; name: string; chromeInline: boolean }) {
+function SavedSessionSkeleton({ record, name, chromeInline }: { record?: OrchestrationSessionSummary; name: string; chromeInline: boolean }) {
   const internalId = record?.internalSessionId;
   const layout = usePanelStore(state => (internalId ? state.layouts[internalId] : undefined));
   const panels = usePanelStore(state => (internalId ? state.panels[internalId] : undefined));
@@ -701,6 +929,7 @@ function SessionTileHeader({ name, chrome, error, actions }: {
             <button
               type="button"
               aria-label={`Stop tiling ${name}`}
+              data-tile-close
               onClick={chrome.onClose}
               className="inline-flex h-7 w-7 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive"
             >
@@ -795,7 +1024,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
       <LiveRegion>{statusAnnouncement}</LiveRegion>
       <SessionTileHeader name={view.session.name} chrome={chrome} error={error} />
       <TodoBreadcrumb session={view.session} />
-      {showSettings && <SessionSettingsDialog record={view.session} onClose={() => setShowSettings(false)} onSave={saveOverview} />}
+      {showSettings && <SessionSettingsDialog record={newestFullRecord(view.session, overview?.session)} onClose={() => setShowSettings(false)} onSave={saveOverview} />}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <SessionProvider session={view.internalSession}>
           <SessionWorkspacePanels agentPanel={view.panel} agentPanelIds={Object.values(view.session.panelIds)}
@@ -813,7 +1042,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
             hidden={chrome.hidden}
             tileMaximized={chrome.maximized}
             onToggleTileMaximize={chrome.onToggleMaximize}
-            overviewContent={<SessionOverviewPanel
+            overviewContent={showStage => <SessionOverviewPanel
             record={view.session}
             folderSessionId={view.panel.sessionId}
             overview={overview}
@@ -825,6 +1054,7 @@ function NamedSessionWorkspace({ view, error, chrome, onOverviewUpdate, onRetry 
               return record;
             }}
             onRetry={onRetry}
+            onOpenApproval={id => { openSessionApproval(view.session.id, id); showStage(); }}
           />}
             todosContent={<SessionTodosTab sessionId={view.session.id} inChat={view.panel.id} />}
             todosWaiting={todosWaiting}
@@ -885,9 +1115,12 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
 }) {
   const config = useConfigStore(state => state.config);
   const fetchConfig = useConfigStore(state => state.fetchConfig);
-  const [command, setCommand] = useState(record.launchCommand ?? '');
-  const [customResume, setCustomResume] = useState<CustomCommandResume | null>(record.customResume ?? null);
-  const [profile, setProfile] = useState(record.profile ?? DEFAULT_SESSION_PROFILE);
+  // Made once when the dialog opens: a save is checked against the record the form was filled from (review F-3).
+  const [form, setForm] = useState(() => new SessionSettingsForm(record));
+  const [command, setCommand] = useState(form.values.launchCommand);
+  const [customResume, setCustomResume] = useState<CustomCommandResume | null>(form.values.customResume);
+  const [profile, setProfile] = useState(form.values.profile);
+  const [instructionMode, setInstructionMode] = useState(form.values.instructionMode);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -900,10 +1133,23 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave({ launchCommand: command, profile, customResume });
+      await onSave(form.saveInput({ launchCommand: command, profile, instructionMode, customResume }));
       onClose();
     } catch (cause) {
-      setSaveError(cause instanceof Error ? cause.message : 'Failed to save Session settings');
+      // Save stays disabled while the current settings load.
+      const next = await form.afterFailure(cause instanceof Error ? cause.message : 'Failed to save Session settings', async () => {
+        const response = await API.orchestrationSessions.get({ sessionId: record.id });
+        if (!response.success || !response.data) throw new Error(response.error ?? 'The host did not send the Session.');
+        return response.data.session;
+      });
+      if (next.form !== form) {
+        setForm(next.form);
+        setCommand(next.form.values.launchCommand);
+        setCustomResume(next.form.values.customResume);
+        setProfile(next.form.values.profile);
+        setInstructionMode(next.form.values.instructionMode);
+      }
+      setSaveError(next.message);
     } finally {
       setSaving(false);
     }
@@ -915,7 +1161,9 @@ function SessionSettingsDialog({ record, onClose, onSave }: {
         <ModalHeader title="Session settings" />
         <ModalBody className="min-h-0 space-y-4">
           <p className="text-sm text-text-secondary">Saved changes apply the next time this Session terminal starts. Saving keeps the current conversation running.</p>
-          <SessionLaunchFields resume={customResume} onResumeChange={setCustomResume} command={command} profile={profile} customCommands={config?.customCommands} onCommandChange={setCommand} onProfileChange={setProfile} />
+          {/* Remounted when a refusal refills the form, so its own profile draft starts from the refill. */}
+          <SessionLaunchFields key={form.revision} resume={customResume} onResumeChange={setCustomResume} command={command} profile={profile} customCommands={config?.customCommands} onCommandChange={setCommand} instructionMode={instructionMode}
+            onProfileChange={values => { setProfile(values.profile); setInstructionMode(values.instructionMode); }} />
           {saveError && <p role="alert" className="text-sm text-status-error">{saveError}</p>}
         </ModalBody>
         <ModalFooter className="shrink-0">

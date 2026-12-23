@@ -1,12 +1,15 @@
 import type { AgentDisplayStatus } from '@shared/types/agentStatus';
 import type { NotifyItem, NotifySharedState } from '@shared/types/notify';
-import type { OrchestrationSessionRecord } from '@shared/types/orchestrationSession';
+import type { OrchestrationSessionRecord, SessionActivity } from '@shared/types/orchestrationSession';
 import type { TerminalPausedMark } from '@shared/types/panels';
 import type { PanePermissionRequest } from '@shared/types/permissions';
 
 import { answeredItems, approvalAt, approvalItems, isWithAgent, staleItems, type OfflineMachine } from '@/features/approvals/approvals';
 import { paneAgent, paneDisplayStatus, type AgentStatusSnapshot } from '@/features/panes/agentStatus';
 import type { ProjectWithPanes } from '@/features/panes/paneList';
+
+/** A machine's lists besides its projects, each its own read. */
+export type MachinePart = 'statuses' | 'permissions' | 'notify' | 'sessions';
 
 /** What home lists for one machine; every read but the projects may be missing. */
 export interface MachineSnapshot {
@@ -16,6 +19,13 @@ export interface MachineSnapshot {
   notify?: NotifySharedState;
   /** Orchestrator Sessions; missing on hosts without them. */
   sessions?: OrchestrationSessionRecord[];
+  /** Which Sessions have an agent at work; missing on hosts that don't say, and when the read failed. */
+  activity?: SessionActivity[];
+  /**
+   * The lists whose read failed this time (it timed out, say): each holds its last answer, or
+   * nothing when there is none. Left out when every read answered.
+   */
+  missed?: readonly MachinePart[];
 }
 
 /** One saved machine's rows for All machines. */
@@ -28,7 +38,7 @@ export interface MachineFeed {
   /** Set while the machine can't be reached: its rows are from this time, and are drawn dimmed. */
   offlineSince?: number;
   /** The machine the phone is on answers list by list: which lists are still on their way. */
-  waiting?: { lists: boolean; approvals: boolean };
+  waiting?: { lists: boolean; approvals: boolean; sessions?: boolean };
   /** It answers, but its list couldn't be read. */
   error?: string;
 }

@@ -5,7 +5,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
 import { Focusable } from '@/features/controller/Focusable';
+import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
 import { ScopeRing } from '@/features/controller/FocusScope';
+
+import { RowTouch } from './RowTouch';
 
 /**
  * The PWA's drawer and dialog pieces (frontend/src/remote/components) that the
@@ -157,6 +161,7 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
  * A PWA dialog as a native sheet: title bar with a close X, body, and a
  * bordered footer. The ScrollView must be the sheet's root view (see
  * src/ui/Sheet.tsx); on Android the footer follows the content to stay on screen.
+ * Its footer holds the answers, so a sideways drag there presses nothing.
  */
 export function DialogSheet({ title, onClose, closeDisabled, footer, children, testID }: {
   title: string;
@@ -167,6 +172,7 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
   testID?: string;
 }) {
   const theme = useTheme();
+  const { notice, retry } = useConnectionPresence();
   const insets = useSafeAreaInsets();
   const divider = { borderColor: theme.colors.border };
   return (
@@ -175,6 +181,7 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
       style={{ backgroundColor: theme.colors.surface }}
       contentContainerStyle={styles.sheet}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets
     >
       <View style={[styles.sheetHeader, divider]}>
@@ -183,8 +190,10 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
           <Icon ios="xmark" android="close" size={16} />
         </IconButton>
       </View>
+      {/* A sheet covers its screen's bar, so it says for itself why nothing loads or sends. */}
+      <ConnectionBar notice={notice} onRetry={retry} />
       {children}
-      <View style={[styles.sheetFooter, divider, { paddingBottom: Math.max(insets.bottom, 20) }]}>{footer}</View>
+      <RowTouch style={[styles.sheetFooter, divider, { paddingBottom: Math.max(insets.bottom, 20) }]}>{footer}</RowTouch>
       <ScopeRing />
     </ScrollView>
   );
