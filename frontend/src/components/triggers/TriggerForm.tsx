@@ -130,18 +130,30 @@ export function TriggerForm({ session, place, trigger, host, expanded, onBack, o
     }
   };
 
-  const onEnterSaves = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== 'Enter' || isImeComposing(event)) return;
+  const onEnterSaves = (event: KeyboardEvent) => {
+    // With another key held it is a new line, or a shortcut such as Expand's.
+    if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || isImeComposing(event)) return;
     event.preventDefault();
     void save();
   };
   const onMessageKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (isImeComposing(event) || composer.keyDown(event)) return;
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      void save();
-    }
+    onEnterSaves(event);
   };
+  // On What to keep, Esc is Back. Read before the dialog, which would close on it.
+  useEffect(() => {
+    if (!typed.keeping) return;
+    const back = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.stopPropagation();
+      if (isImeComposing({ nativeEvent: event, keyCode: event.keyCode })) return;
+      event.preventDefault();
+      draft.keeping = false;
+      setTyped(current => ({ ...current, keeping: false }));
+    };
+    window.addEventListener('keydown', back, true);
+    return () => window.removeEventListener('keydown', back, true);
+  }, [typed.keeping, draft]);
   const type = (words: string) => { when.type(words); setError(null); whenRef.current?.focus(); };
   const suggest = ({ label, words }: Suggestion) => <button key={label} type="button" className="needs-full-access font-medium text-text-primary hover:underline" onClick={() => type(words)}>{label}</button>;
   /** Adds a way to stop to what is typed. */

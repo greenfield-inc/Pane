@@ -3929,6 +3929,15 @@ test('a trigger gets a name, when it stops and what to keep, and keeps them all 
   await expect(keep.getByRole('textbox', { name: 'What to keep' })).toBeFocused();
   await page.keyboard.type('The supplier names.');
   await keep.getByRole('button', { name: 'Back to the trigger' }).click();
+  // Esc goes back too, and drops nothing.
+  await dialog.getByRole('button', { name: 'What to keep' }).click();
+  await page.keyboard.press('Escape');
+  await expect(when).toHaveValue('daily at 9am, 4 times, until the file is here');
+  // Only Enter alone saves.
+  for (const field of [dialog.getByLabel('Name'), when, dialog.getByTestId('trigger-message')]) {
+    for (const key of ['Shift', 'Meta', 'Control', 'Alt']) await field.press(`${key}+Enter`);
+  }
+  expect(await calls()).toEqual([]);
 
   // The shortcut Pane's other pages use, then its button.
   await dialog.getByLabel('Name').press('ControlOrMeta+Shift+Enter');
@@ -3947,7 +3956,13 @@ test('a trigger gets a name, when it stops and what to keep, and keeps them all 
   await page.setViewportSize(size);
   await page2.getByRole('button', { name: 'What to keep' }).click();
   await expect(page2.getByRole('textbox', { name: 'What to keep' })).toHaveValue('The supplier names.');
-  await page2.getByRole('button', { name: 'Done' }).click();
+  await page.keyboard.press('Escape');
+  for (const field of ['Name', 'When']) {
+    await page2.getByLabel(field).press('ControlOrMeta+Shift+Enter');
+    await expect(dialog).toBeVisible();
+    expect(await calls()).toEqual([]);
+    await dialog.getByRole('button', { name: /^Expand/ }).click();
+  }
   await page2.getByRole('button', { name: /^Collapse/ }).click();
   await expect(dialog.getByTestId('trigger-message')).toHaveValue('Look for the price file in imports.');
   await schedule.click();

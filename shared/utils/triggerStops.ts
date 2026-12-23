@@ -20,7 +20,13 @@ type TriggerStopsProblem = 'until' | 'date' | 'limit';
 
 export const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 
-const COUNT = new RegExp(`(?:^|[\\s,;]+)(?:(?:and|or|for|only|after|at most|up to|max(?:imum)?) )*(\\d+|${NUMBER_WORDS.join('|')}) ?(?:times?|runs?|x)(?: (?:at most|max(?:imum)?|only|in total))?[\\s.]*$`, 'i');
+const LIMITING = 'at most|no more than|up to|max(?:imum)?';
+const COUNT = new RegExp(`(?:^|[\\s,;(]+)(?:(?:and|or|but|for|only|after|${LIMITING}) )*(\\d+|${NUMBER_WORDS.join('|')}) ?(?:times?|runs?|x)(?: (?:at most|max(?:imum)?|only|in total))?[\\s.)]*$`, 'i');
+/** "max 4", with no "times". After "is" or "has" it is about something else: "until the queue is at most 4". */
+const BARE_COUNT = new RegExp(`(?:^|[\\s,;(]+)(?<!\\b(?:is|are|was|were|has|have|had|to|['’]s)\\s+)(?:(?:and|or|but) )?(?:${LIMITING}) (\\d+|${NUMBER_WORDS.join('|')})[\\s.)]*$`, 'i');
+/** After "until", a count is the limit only in a part of its own or with a limiting word. */
+const LIMITS = new RegExp(`^\\s*[,;(]|^\\s+(?:or|but)\\b|\\b(?:only|${LIMITING})\\b`, 'i');
+const readCount = (text: string) => COUNT.exec(text) ?? BARE_COUNT.exec(text);
 const UNTIL = /(?:^|[\s,;]+)(?:(?:and|or) )?until\b/i;
 
 /** Splits what was typed into the time and when it stops. */
@@ -28,12 +34,12 @@ export function readTriggerStops(typed: string): TriggerStops & { when: string; 
   const split = UNTIL.exec(typed);
   let when = split ? typed.slice(0, split.index) : typed;
   let words = split ? typed.slice(split.index + split[0].length) : undefined;
-  let count = COUNT.exec(when);
+  let count = readCount(when);
   if (count) when = when.slice(0, count.index);
   else if (words !== undefined) {
-    // "until it's done, 4 times"; but "until it failed 3 times" is all what it waits for.
-    count = COUNT.exec(words);
-    if (count && !/^\s*[,;]|^\s+or\b/i.test(count[0])) count = null;
+    // "until it's done at most 4 times"; but "until it failed 3 times" is all what it waits for.
+    count = readCount(words);
+    if (count && !LIMITS.test(count[0])) count = null;
     if (count) words = words.slice(0, count.index);
   }
   when = when.trim();

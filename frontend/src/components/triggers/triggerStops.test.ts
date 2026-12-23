@@ -12,6 +12,16 @@ describe('readTriggerStops', () => {
     ['every day at 9 until it’s done', 'every day at 9', undefined, done],
     ['every day at 9, 4 times, until the file is here', 'every day at 9', 4, 'the file is here'],
     ['every day at 9 until the File is here, or 4 times', 'every day at 9', 4, 'the File is here'],
+    // After "until", a count is the limit with a limiting word, a comma, "or", "but" or brackets.
+    ...[
+      ' at most 4 times', ' max 4 times', ' maximum 4 times', ' up to 4 times', ' only 4 times', ' no more than 4 runs', ' 4 times max', ' 4 times at most',
+      ' and at most 4 times', ', but at most 4 times', ' but at most four times', ' or at most 4 times', ' (4 times max)', ' (4 times)', ' (max 4)', ' max 4', ' at most 4', ', max 4', ', at most 4', ', up to 4.',
+    ].map((end): [string, string, number, string] => [`daily at 9am until it's done${end}`, 'daily at 9am', 4, done]),
+    ['daily at 9am until the file is here, max 4', 'daily at 9am', 4, 'the file is here'],
+    ['daily at 9am, max 4', 'daily at 9am', 4, undefined],
+    ['hourly until the queue is at most 4', 'hourly', undefined, 'the queue is at most 4'],
+    ['hourly until at least 3 runs passed', 'hourly', undefined, 'at least 3 runs passed'],
+    ['hourly until it failed at least 3 times', 'hourly', undefined, 'it failed at least 3 times'],
     // What it waits for is kept as written, a count in it included.
     ['hourly until it failed 3 times', 'hourly', undefined, 'it failed 3 times'],
     ["hourly until Friday's report is in", 'hourly', undefined, "Friday's report is in"],
