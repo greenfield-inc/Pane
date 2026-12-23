@@ -703,6 +703,8 @@ test.describe('Approvals newest first, one after another (T-88)', () => {
     await emit(page, snapshot);
     await expect(column.getByTestId('approval-title')).toHaveText(options.title);
     await expect(column.getByTestId('approval-sent-before')).toHaveCount(0);
+    // With the answer still picked, to change rather than to give again.
+    await expect(column.getByRole('radio', { name: /Keep Redis/ })).toBeChecked();
   });
 
   test('review S-2: a Send that returns late moves on through the list as it is then', async ({ page }) => {
