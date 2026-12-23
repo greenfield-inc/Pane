@@ -587,7 +587,13 @@ its prompt and in the terminal's foreground process group. A wrapper and the
 agent it started share that group, so an agent-farm worker (`node
 telemetry.mjs` running `claude`) qualifies. A shell, a nested shell, `ssh` or a
 REPL there keeps the answer owed, and the card reads "not delivered to <tab>
-yet" until it goes. Where Pane can't see what runs in the tab (Windows, WSL and
+yet" until it goes. So does a Claude or Codex composer with unsent text in it:
+Pane types nothing into the person's draft, and the answer goes once that text
+is sent or cleared. When Pane typed an answer but couldn't tell whether the
+agent took it, the next try reads the agent's transcript first. If the answer is
+there, it counts as delivered. If it isn't, or there is no transcript, Pane types
+it again: a repeated answer costs the agent a turn, a lost one leaves it waiting.
+Where Pane can't see what runs in the tab (Windows, WSL and
 the PTY host), or the tab closed, the answer is never typed: the card reads
 "not delivered to <tab>: <why>" with Copy answer, and `runpane inbox` lists it
 as `undelivered`. The orchestrator passes on one Pane couldn't see to type; one

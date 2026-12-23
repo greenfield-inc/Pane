@@ -411,14 +411,24 @@ function askerPaneGone(database: NotifyServices['databaseService'], item: Notify
 const CHAT_START_MS = 1_500;
 const CHAT_POLL_MS = 100;
 
+/** The last text typed into each tab without seeing its agent take it, and when that first try began. */
+const unconfirmed = new Map<string, { text: string; since: number }>();
+
 /**
  * Types replies, owed answers, to-do messages and Session updates only at a live agent's prompt.
  * A command left running in the background can keep the agent's status at working after its turn
- * ends. `busy` means try again later. Pane checks `wanted` again right before the send
+ * ends. `busy` means try again later. A Claude or Codex composer holding anything else, such as
+ * the person's draft, is `busy` too, with nothing typed. Pane checks `wanted` again right before the send
  * and before each Enter (submitOnlyToAgent). With it, a chat send the agent
- * refuses at once is `busy` too.
+ * refuses at once is `busy` too, and the caller keeps track of its own earlier tries.
+ *
+ * Without `wanted`, a retry of text Pane typed but could not confirm reports `delivered` if the agent's
+ * transcript shows it took the text since. Otherwise it types the text again: a repeated message costs
+ * the agent a turn, a lost one leaves it waiting.
  */
 export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, panelId: string, text: string, { wanted }: { wanted?: () => boolean } = {}): Promise<TabTypeOutcome> {
+  const earlier = wanted ? undefined : unconfirmed.get(panelId);
+  const triedSince = earlier?.text === text ? earlier.since : undefined;
   const panel = panelManager.getPanel(panelId);
   // An archived Pane keeps its tabs' records for Restore, but their agents ended or are ending: no tab there takes an answer.
   if (!panel || databaseService.getSession(panel.sessionId)?.archived) return 'gone';
@@ -434,15 +444,20 @@ export async function typeIntoLocalTab(commandRegistry: PaneCommandRegistry, pan
     // Where Pane can't see what runs in the tab (Windows, WSL, the PTY host), it never types (F-7).
     if (agentInForeground === undefined) return 'unsupported';
     if (!tabTakesText(status, agentInForeground)) return 'busy';
-    // The Session waker checks its own staged text. Other messages need an empty prompt.
-    if (reported === 'working' && !wanted && composerFor(panelId, undefined) !== 'empty') return 'busy';
+    // The Session waker checks its own staged text. Other messages need a prompt that is empty, or that still holds this text.
+    if (reported === 'working' && !wanted && composerFor(panelId, text) === 'other') return 'busy';
   }
   try {
     const submit = () => commandRegistry.invoke('runpane:panels:submit', [{ panelId, input: text, expectReport: false, fromPane: true }]);
     if (wanted?.() === false) return 'busy';
-    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted)),
-      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string) }));
-    if (result?.ok === false) return 'busy';
+    const since = triedSince ?? Date.now();
+    const result = decodeOptionalBoundary(await (panel.type === 'chat' ? submit() : submitOnlyToAgent(panelId, submit, wanted ?? (() => true), triedSince)),
+      boundary.object({ ok: boundary.optional(boundary.boolean), operationId: boundary.optional(boundary.string), inputBytes: boundary.optional(boundary.number) }));
+    if (result?.ok === false) {
+      if (!wanted && result.inputBytes) unconfirmed.set(panelId, { text, since });
+      return 'busy';
+    }
+    unconfirmed.delete(panelId);
     return wanted && panel.type === 'chat' && result?.operationId && await chatRefused(panelId, result.operationId) ? 'busy' : 'delivered';
   } catch (error) {
     // Not started yet, say: the next time it's at its prompt, or the next sweep, tries again.

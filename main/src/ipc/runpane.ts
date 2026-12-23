@@ -575,15 +575,17 @@ const lockListRequestSchema = boundary.object({
 });
 
 /** Panels where a submit in flight is an owed answer: it is written only while an agent, not Pane's shell, has the foreground. */
-const agentOnlySubmits = new Map<string, (() => boolean) | undefined>();
+const agentOnlySubmits = new Map<string, { wanted?: () => boolean; triedSince?: number }>();
 
 /**
  * Runs `submit` (a `runpane:panels:submit` to `panelId`) so it writes nothing once Pane's own shell has the foreground (F-7).
  * With `wanted`, a Claude or Codex tab also gets Enter only while `wanted()` holds and its composer shows
  * exactly the text Pane typed: never a menu, where Enter picks an option, and never the person's text.
+ * `triedSince` is when an earlier, unconfirmed try of the same text began: if the agent's transcript shows
+ * it took the text since, that is the delivery and nothing is typed.
  */
-export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean): Promise<T> {
-  agentOnlySubmits.set(panelId, wanted);
+export async function submitOnlyToAgent<T>(panelId: string, submit: () => Promise<T>, wanted?: () => boolean, triedSince?: number): Promise<T> {
+  agentOnlySubmits.set(panelId, { wanted, triedSince });
   try {
     return await submit();
   } finally {
@@ -2166,10 +2168,19 @@ export function registerRunpaneHandlers(
       // the message), so staging never waits for it to be idle.
       if (shellTookOver()) return blocked('The agent in this tab exited before Pane typed the answer; no input was sent.');
       if (normalized.agentOnly && agentUnconfirmed()) return notAgent();
-      const wanted = agentOnlySubmits.get(panel.id);
+      const { wanted, triedSince } = agentOnlySubmits.get(panel.id) ?? {};
       let mayPressEnter: (() => boolean) | undefined;
       let staged: Pick<StagedComposerText, 'inputBytes'> = { inputBytes: 0 };
       if (wanted) {
+        const probe = composerDeliveryProbe(panel, sessionManager.getSession(panel.sessionId)?.worktreePath, agentType, stagedInput);
+        const taken = probe && triedSince !== undefined ? (await checkTranscriptDelivery({ ...probe, sentAtMs: triedSince })).delivery : undefined;
+        if (taken) {
+          return {
+            ok: true, panelId: panel.id, paneId: panel.sessionId, inputBytes: 0, enter: 'cr', sequenceName: 'enter-cr',
+            verifiedSubmitted: true, verification: 'observed', delivery: taken, sentAt: new Date().toISOString(),
+            ...promptFields, warnings, nextCommand: panelWaitCommand(panel.id),
+          };
+        }
         const shows = composerFor(panel.id, stagedInput);
         if (shows === 'other' || !wanted()) return blocked('The composer is not empty, or this message is no longer wanted; no input was sent.');
         // Text an earlier try left there is sent, never typed twice.
