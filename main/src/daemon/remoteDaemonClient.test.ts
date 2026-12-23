@@ -1009,6 +1009,20 @@ describe('RemoteDaemonClient against a host that runs each request id once', () 
     await sent;
   });
 
+  it('does not claim five minutes of resending when the person changes computers during a send', async () => {
+    const { host, client } = await connectToDeduplicatingHost();
+    let taken = 0;
+    // The host takes it; its answer is still out.
+    host.onInvoke(() => { taken += 1; return new Promise<Response>(() => undefined); });
+    const sent = client.invoke('chat-tab:send', ['panel-1', {}]).catch((error: Error) => error.message);
+    await flush();
+    client.disconnect();
+    await vi.advanceTimersByTimeAsync(50);
+    const message = await sent;
+    expect(message).toMatch(/^Delivery unknown: the connection to .+ ended before it confirmed this action\. Check the current state before trying again\.$/);
+    expect(taken).toBe(1);
+  });
+
   it('still refuses a write made while restoring, which restore steps rely on', async () => {
     const { client, host, drop } = await connectToDeduplicatingHost();
     let restoring: Promise<unknown> | null = null;
@@ -1137,6 +1151,64 @@ describe('RemoteDaemonClient stream replaced while its runtime id is looked up',
     await vi.advanceTimersByTimeAsync(2_000);
 
     expect(host.streamCount).toBeGreaterThan(streams);
+    client.disconnect();
+  });
+});
+
+describe('RemoteDaemonClient health timeouts, body cancellation, and streamless deadlines', () => {
+  it('bounds each checkHealth attempt to 8 s even on relay profiles and stops retrying permanent 404', async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    let healthCalls = 0;
+    const fetchMock = vi.fn(async (url: string, init?: { signal?: AbortSignal }) => {
+      if (url.endsWith('/health')) healthCalls += 1;
+      if (url.endsWith('/health') && healthCalls === 1) {
+        // First attempt stalls until its 8 s per-attempt signal fires.
+        return new Promise<never>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+        });
+      }
+      return {
+        ok: false,
+        status: 404,
+        body: { getReader: () => { throw new Error('unused'); }, cancel },
+        json: async () => ({}),
+      };
+    });
+    const client = new RemoteDaemonClient({
+      profile: {
+        ...PROFILE,
+        relay: { computerId: 'abcdefghijklmnop', domain: 'runpane.net', fingerprint: 'A'.repeat(43) },
+      },
+      transport: createFetchEventStreamTransport(fetchMock),
+      fetch: fetchMock,
+      runtimeId: () => 'runtime-1',
+      clientLabel: 'Pane for iOS',
+    });
+
+    const connecting = client.connect();
+    const caught = connecting.catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const error = await caught;
+    expect(error).toBeInstanceOf(Error);
+    // Attempt 1 timed out at 8 s, attempt 2 got permanent 404 and stopped immediately (no attempts 3..5).
+    expect(healthCalls).toBe(2);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    client.disconnect();
+  });
+
+  it('bounds streamless channels like mobile:push-register with a 15 s attempt timeout without claiming nothing changed', async () => {
+    const host = createFakeHost();
+    host.dropTunnel(true);
+    const client = createClient(host);
+
+    const pending = client.invoke('mobile:push-register', [{ platform: 'ios', token: 'tok', installationId: 'id', hostProfileId: 'p1' }]);
+    const caught = pending.catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const error = await caught;
+    expect(error).toBeInstanceOf(RemoteUnconfirmedResultError);
+    expect(error.message).toContain('did not answer within 15 s');
+    expect(error.message).toContain('may have reached the host');
+    expect(error.message).not.toContain('Nothing changed there');
     client.disconnect();
   });
 });

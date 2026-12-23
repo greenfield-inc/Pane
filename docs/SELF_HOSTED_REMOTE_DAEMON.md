@@ -237,6 +237,8 @@ Use the PWA for phone or tablet access to remote terminals, chats, browser tabs,
 For iPhone or iPad, open the URL in Safari, tap Share, then tap `Add to Home Screen`.
 For Android, open the URL in Chrome, open the browser menu, then tap `Add to Home screen` or `Install app`.
 
+A terminal fits the screen you last used it on. Opening or typing in one on the phone fits it to the phone, and the computer shows it at that size with a line saying so. Click or type in it there to fit it to that window again; it also goes back by itself when the phone closes the tab or locks, and within 50 seconds when the phone loses its connection (up to 155 seconds for an older phone app or web client). A phone that reconnects takes the size again only once you use the terminal there. Lines an agent already wrapped at the old width stay wrapped.
+
 SSH tunnel mode is mainly useful from desktop clients. For mobile browser access, prefer Tailscale or Manual HTTPS so the phone can reach the daemon URL directly.
 
 ### Browser tabs on the phone
@@ -255,7 +257,7 @@ The phone's own copy loads through phone addresses (a host on an older Pane stre
 
 ### Files on the phone
 
-Each pane's Explorer tab shows its worktree as a tree. Tap a text file to read and edit it; Save writes it to the host. The Diff tab lists the branch's changes with their counts and opens each file to its patch, read-only; a chat's **View diff** brings it forward. Text files over 1 MB, and binary files that are not images, PDFs, video or audio, stay on the desktop. Images, PDFs, video and audio of any size preview on the phone, and video seeks without downloading the whole file. Open in Safari opens a preview outside the app.
+Each pane's Explorer tab shows its worktree as a tree. Tap a text file to read and edit it; Save writes it to the host, which merges what an agent or script changed there meanwhile. The Diff tab lists the branch's changes with their counts and opens each file to its patch, read-only; a chat's **View diff** brings it forward. Text files over 1 MB, and binary files that are not images, PDFs, video or audio, stay on the desktop. Images, PDFs, video and audio of any size preview on the phone, and video seeks without downloading the whole file. Open in Safari opens a preview outside the app.
 
 In the Pane phone app, Explorer lists the branch's changed files first, then opens one folder at a time with a path bar and search, and files are read-only: code with syntax colours, Markdown rendered or as source, and images up to 5 MB. Text over 1 MB and other binaries stay on the computer, with Copy path. Everything, images included, comes through the app's own connection, so it works over every connection the app supports. Editor tabs open their file in the same viewer. The Diff tab lists the branch's changes with their counts and shows each file's patch, and Run script tabs show the script's output live; both are read-only, so commit, revert and start or stop the script on the computer.
 
@@ -376,7 +378,7 @@ Recommended checks after connecting:
 1. Verify projects and sessions load in the client.
 2. Open a terminal-backed session and confirm output streaming works.
 3. Send terminal input and verify the remote runtime receives it.
-4. Resize a terminal and confirm the remote terminal resizes.
+4. Click in a terminal, then resize the window and confirm the remote terminal resizes.
 5. Open a file and confirm read/write works.
 6. Check git status and commit/diff flows.
 7. Run an approve-mode command and confirm the permission dialog appears on the client.

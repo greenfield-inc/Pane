@@ -1,7 +1,7 @@
-import { app, BrowserWindow, session, webContents, type WebContents } from 'electron';
+import { app, BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { hasHeadlessDaemonLaunchArg } from '../../utils/runtimeMode';
 import { SHARED_BROWSER_PARTITION } from '../../../../shared/constants/browserPartitions';
-import { BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice } from '../../../../shared/types/browser';
+import { BROWSER_PASSKEY_FAILED_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, type BrowserTabNotice, type StoppedSignIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { boundary, decodeBoundary, decodeOptionalBoundary } from '../../../../shared/validation/boundaryDecoder';
 import { hardenWebviewPreferences } from '../webviewPreferences';
@@ -88,6 +88,7 @@ export function resumeHostingPages(): void {
 /** Browser tabs as this computer's main process has them: the panel store and the pages its window registered. */
 export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, commandRegistry: PaneCommandRegistry, sessions: Pick<NodeJS.EventEmitter, 'on'>): BrowserHost {
   popupHost = { getMainWindow, commandRegistry };
+  void app.whenReady().then(failPasskeyPrompts);
   /** What setHeld last handed over, to tell the window again when main mounts a page itself. */
   let held: readonly string[] = [];
   let hadWindow = getMainWindow() !== null;
@@ -131,7 +132,12 @@ export function electronBrowserHost(getMainWindow: () => BrowserWindow | null, c
     page: (panelId) => newestPage(panelId),
     sizeHidden: (panelId, size) => {
       const window = hostedPages.get(panelId) ?? popupPages.get(panelId);
-      if (window && !window.isDestroyed()) window.setContentSize(size?.width ?? HIDDEN_PAGE.width, size?.height ?? HIDDEN_PAGE.height);
+      if (!window || window.isDestroyed()) return;
+      const { width, height } = size ?? HIDDEN_PAGE;
+      // Asked for the size it has, the window does nothing, though its page may have missed it: go through another.
+      const [hasWidth, hasHeight] = window.getContentSize();
+      if (hasWidth === width && hasHeight === height) window.setContentSize(width, height + 1);
+      window.setContentSize(width, height);
     },
     hasWindow: () => getMainWindow() !== null,
     windowMountsTabs: () => {
@@ -256,19 +262,37 @@ let remotelyWatched = new Set<string>();
 /** What popup tabs need from the host, once electronBrowserHost has run. */
 let popupHost: { getMainWindow: () => BrowserWindow | null; commandRegistry: PaneCommandRegistry } | undefined;
 
-type SignInListener = (panelId: string, signIn: { site: string; url: string }) => void;
+type SignInListener = (panelId: string, signIn: StoppedSignIn) => void;
 const signInListeners = new Set<SignInListener>();
 
 /**
- * A tab stopped a sign-in that refuses to run inside apps: the tab in this window says so, and so
- * does every screen streaming it (browser:view), each offering its own browser.
+ * A tab stopped a sign-in: the tab in this window says so, and so does every screen streaming it
+ * (browser:view), each offering its own browser.
  */
-export function refuseSignIn(panelId: string, site: string, url: string): void {
+export function refuseSignIn(panelId: string, site: string, url: string, passkey?: boolean): void {
   // The line offers a web page in another browser; a tab on any other page stops without one.
   if (!/^https?:\/\//i.test(url)) return;
-  const notice: BrowserTabNotice = { kind: 'sign-in', site, url };
+  const signIn: StoppedSignIn = { site, url };
+  if (passkey) signIn.passkey = true;
+  const notice: BrowserTabNotice = { kind: 'sign-in', ...signIn };
   popupHost?.getMainWindow()?.webContents.send(BROWSER_TAB_NOTICE_CHANNEL, { panelId, notice });
-  for (const listener of signInListeners) listener(panelId, { site, url });
+  for (const listener of signInListeners) listener(panelId, signIn);
+}
+
+/**
+ * Every page in the browser tabs' store fails passkey prompts fast (browserPagePreload.ts), and the
+ * tab says so. A sign-in popup's window has no line of its own, so its opener's tab says it. Either
+ * way the line offers the opener's page, since the popup's own needs its opener.
+ */
+function failPasskeyPrompts(): void {
+  session.fromPartition(SHARED_BROWSER_PARTITION).registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, '..', '..', 'browserPagePreload.js') });
+  ipcMain.on(BROWSER_PASSKEY_FAILED_CHANNEL, ({ sender }) => {
+    const opener = sender.opener ? webContents.fromFrame(sender.opener) : undefined;
+    const tabs = getPaneWebviewContextMap();
+    const tab = tabs.get(sender.id) ?? (opener && tabs.get(opener.id));
+    const url = (opener ?? sender).getURL();
+    if (tab) refuseSignIn(tab.panelId, hostOf(url), url, true);
+  });
 }
 
 /**

@@ -1,6 +1,6 @@
 import { createRoot, type Root } from 'react-dom/client';
-import { FileCard, OpenWithSystemButton, RemoteFileCard } from '../../frontend/src/components/autopilot/FileCard';
-import { PdfDocument } from '../../frontend/src/components/autopilot/PdfDocument';
+import { FileCard, OpenWithSystemButton, RemoteFileCard } from '../../frontend/src/components/documents/FileCard';
+import { PdfDocument } from '../../frontend/src/components/documents/PdfDocument';
 import { bytesToBase64 } from '../../shared/utils/base64';
 import '../../frontend/src/index.css';
 

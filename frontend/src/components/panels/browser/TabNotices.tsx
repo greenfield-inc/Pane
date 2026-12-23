@@ -1,6 +1,6 @@
 import React from 'react';
 import { AppWindow, Download, ExternalLink, KeyRound, LogIn, X } from 'lucide-react';
-import { browserLoginLine, type BrowserTabNotice } from '../../../../../shared/types/browser';
+import { browserLoginLine, type BrowserTabNotice, type StoppedSignIn } from '../../../../../shared/types/browser';
 
 export interface ShownTabNotice {
   key: string;
@@ -29,7 +29,7 @@ export const TabNotices: React.FC<TabNoticesProps> = ({ notices, onOpenApp, onOp
           <button type="button" className={ACTION} onClick={() => onOpenApp(key, notice.id)}>Open</button>
           <button type="button" className={ACTION} onClick={() => onDismiss(key)}>Cancel</button>
         </>}
-        {notice.kind === 'sign-in' && <SignInLine site={notice.site} onOpen={() => onOpenSignIn(key, notice.url)} />}
+        {notice.kind === 'sign-in' && <SignInLine signIn={notice} onOpen={() => onOpenSignIn(key, notice.url)} />}
         {notice.kind === 'downloaded' && <>
           <Download className="h-3.5 w-3.5 flex-shrink-0 text-status-success" />
           <span className="min-w-0 truncate" title={notice.file}>{notice.agent ? `${notice.agent} downloaded ${notice.name}` : `Downloaded ${notice.name}`}</span>
@@ -51,14 +51,20 @@ export const TabNotices: React.FC<TabNoticesProps> = ({ notices, onOpenApp, onOp
   </>
 );
 
-/** "<site> won't sign in here. Open this page in your browser": a tab's own line, and a stream's. */
-export const SignInLine: React.FC<{ site: string; onOpen: () => void }> = ({ site, onOpen }) => (
+/** Why a sign-in stopped, and "Open this page in your browser": a tab's own line, and a stream's. */
+export const SignInLine: React.FC<{ signIn: StoppedSignIn; onOpen: () => void }> = ({ signIn, onOpen }) => (
   <>
     <LogIn className="h-3.5 w-3.5 flex-shrink-0 text-text-tertiary" />
     {/* The whole sentence is the message, so a narrow tab wraps it rather than cutting it. */}
-    <span className="min-w-0 flex-1">{site} won&apos;t sign in here.</span>
-    <button type="button" className={ACTION} onClick={onOpen}>
-      <span className="inline-flex items-center gap-1">Open this page in your browser <ExternalLink className="h-3 w-3" aria-hidden /></span>
-    </button>
+    <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-1.5">
+      <span className={signIn.passkey ? 'min-w-0 flex-[1_1_20rem]' : 'min-w-0 flex-1'}>
+        {signIn.passkey
+          ? "This site asked for a passkey. Pane's browser can't reach 1Password or iCloud Keychain passkeys. Sign in with a password, or open this page in Chrome."
+          : `${signIn.site} won't sign in here.`}
+      </span>
+      <button type="button" className={ACTION} onClick={onOpen}>
+        <span className="inline-flex items-center gap-1">Open this page in your browser <ExternalLink className="h-3 w-3" aria-hidden /></span>
+      </button>
+    </div>
   </>
 );

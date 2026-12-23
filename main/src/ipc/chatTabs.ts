@@ -259,7 +259,6 @@ async function chatTabFiles(services: AppServices, id: string, query: string): P
   const panel = panelManager.getPanel(id);
   const state = panel?.type === 'chat' ? decodeChatPanelState(panel.state.customState) : undefined;
   if (!panel || !state) throw new PaneError('CHAT_PANEL_MISSING', 'This chat tab no longer exists, so no files were listed.', 'Open another chat tab.');
-  if (state.autopilotRunId) throw new PaneError('CHAT_FILES_UNAVAILABLE', 'Autopilot\'s chat does not list files. Nothing was listed.', 'Name the file in your message instead.');
   const session = services.sessionManager.getSession(panel.sessionId);
   const worktree = session?.worktreePath;
   if (!session || !worktree || leavesFolder(query)) return [];
@@ -407,7 +406,7 @@ function switchPorts(services: AppServices, registry: PaneCommandRegistry): Swit
         return Promise.race([manager.ensure(id), limit]).finally(() => clearTimeout(timer));
       },
       banner: id => manager.view(id, 0, false).banner,
-      close: async id => { await manager.close(id); await panelManager.deletePanel(id); },
+      close: id => manager.close(id, () => panelManager.deletePanel(id)),
       activate: async id => {
         const panel = panelManager.getPanel(id);
         if (panel) await panelManager.setActivePanel(panel.sessionId, id);

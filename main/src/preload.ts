@@ -1,6 +1,7 @@
 import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
-import type { LoopInput } from '../../shared/types/loop';
+import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
+import type { SessionGroupInput } from '../../shared/types/sessionGroups';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -14,7 +15,7 @@ import { LAUNCH_INTRO_ARG } from '../../shared/constants/launchIntro';
 import { forwardedKeydownInit, type ForwardedKey } from '../../shared/utils/forwardedKey';
 import { SESSION_LIST_SUMMARY } from '../../shared/types/orchestrationSession';
 import type { ProfileSyncStatus } from '../../shared/types/profileSync';
-import { BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
+import { BROWSER_PAGE_ZOOM_CHANNEL, BROWSER_PAGE_ZOOM_KEY_CHANNEL, BROWSER_TAB_NOTICE_CHANNEL, BROWSER_VIEW_LIVE_CHANNEL } from '../../shared/types/browser';
 import {
   WINDOW_CONTROLS_OVERLAY_ARG,
   type WindowControlsOverlayColors,
@@ -51,7 +52,8 @@ import type { PaneChatAgent } from '../../shared/types/paneChat';
 import type { DiffScope, FileDiffRequest } from '../../shared/types/gitDiff';
 import type { PanelAgentStatusEvent } from '../../shared/types/agentStatus';
 import type { NotifyCommand, NotifyNavigateTarget, NotifySnapshot, NotifyWindowSize } from '../../shared/types/notify';
-import type { AutopilotDocument, AutopilotInstructionsView, AutopilotSnapshot, AutopilotStackCommand, AutopilotStackPushRequest } from '../../shared/types/autopilot';
+import type { RemoteScreenNoticeAction, RemoteScreenNoticeState } from '../../shared/types/remoteScreenNotice';
+import type { LinkedDocument } from '../../shared/types/linkedDocument';
 import type { MachineCommand, MachineConnectionsEvent, MachineLatency, MachineReadChannel, MachineResult, MachineState } from '../../shared/types/machineConnections';
 import { MACHINE_MIRROR_CHANNELS, type MachineChatEvent, type MachineMirrorListing } from '../../shared/types/machineMirror';
 import type { SessionSnapshot } from '../../shared/types/sessionSnapshot';
@@ -60,7 +62,7 @@ import type {
   OrchestrationSessionCreateInput,
   OrchestrationSessionArchiveSelection,
   OrchestrationSessionSelector,
-  OrchestrationSessionProfileSwitchRequest,
+  OrchestrationSessionProfileReloadRequest, OrchestrationSessionProfileSwitchRequest,
   SessionActivity,
   OrchestrationSessionUpdateInput,
 } from '../../shared/types/orchestrationSession';
@@ -85,6 +87,7 @@ import { boundary, decodeBoundary, type JsonObject } from '../../shared/validati
 import { decodeAppearanceSnapshotArg, type ThemeChoice } from '../../shared/types/appearance';
 import { decodeLaunchChatArg } from '../../shared/types/hostNavigation';
 import type { CustomThemeState } from '../../shared/types/customTheme';
+import type { TerminalSizeEvent } from '../../shared/types/terminalSize';
 
 interface LogEntry {
   timestamp: string;
@@ -244,13 +247,16 @@ const DOM_EVENT_CHANNELS = [
   'browser-panel:agent-cursor',
   // A browser tab's page took keyboard focus (a click inside it never reaches this DOM).
   'browser-panel:page-focused',
-  // Escape pressed in a browser tab's page while its Pane find bar is open.
+  // Escape pressed in a page (a browser tab's, an approval's) while the Pane find bar searching it is open.
   'browser-panel:find-escape',
   'browser-panel:file-refused',
   // A line under a browser tab's address bar: an app link to confirm, a sign-in sent out, a download.
   BROWSER_TAB_NOTICE_CHANNEL,
   // View live from a browser tab's page menu.
   BROWSER_VIEW_LIVE_CHANNEL,
+  // A browser tab's zoom changed, and a zoom key meant for its page.
+  BROWSER_PAGE_ZOOM_CHANNEL,
+  BROWSER_PAGE_ZOOM_KEY_CHANNEL,
   // A docs page's link that opens a new window.
   'docs:open-link',
 ];
@@ -492,22 +498,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }): Promise<IPCResponse> => invokeIpc('diagnostics:renderer-fatal', payload),
   },
 
-  // Autopilot (experimental): its switch, Start/Pause/Go on, runs, stack and documents
-  autopilot: {
-    snapshot: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:snapshot'),
-    setEnabled: (enabled: boolean): Promise<AutopilotSnapshot> => invokeIpc('autopilot:set-enabled', enabled),
-    start: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:start'),
-    pause: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:pause'),
-    goOn: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:go-on'),
-    setSentinel: (on: boolean): Promise<AutopilotSnapshot> => invokeIpc('autopilot:sentinel', on),
-    newRun: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:new-run'),
-    instructions: (): Promise<AutopilotInstructionsView> => invokeIpc('autopilot:instructions'),
-    setInstructions: (text: string): Promise<AutopilotInstructionsView> => invokeIpc('autopilot:set-instructions', text),
-    opened: (): Promise<AutopilotSnapshot> => invokeIpc('autopilot:opened'),
-    stack: (command: AutopilotStackCommand): Promise<AutopilotSnapshot> => invokeIpc('autopilot:stack', command),
-    push: (request: AutopilotStackPushRequest): Promise<AutopilotSnapshot> => invokeIpc('autopilot:push', request),
-    readDoc: (file: string): Promise<AutopilotDocument> => invokeIpc('autopilot:read-doc', file),
-    onChanged: on<[snapshot: AutopilotSnapshot]>('autopilot:changed'),
+  // Files linked from approvals and to-dos (the channel keeps its old name for older phones and machines)
+  documents: {
+    readDoc: (file: string): Promise<LinkedDocument> => invokeIpc('autopilot:read-doc', file),
   },
 
   chatTab: {
@@ -582,13 +575,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
     reorder: (sessionIds: string[]): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reorder', { sessionIds }, SESSION_LIST_SUMMARY),
     setAgent: (selector: OrchestrationSessionSelector, agent: PaneChatAgent): Promise<IPCResponse> => invokeIpc('orchestration-sessions:set-agent', selector, agent),
     switchProfile: (selector: OrchestrationSessionSelector, request: OrchestrationSessionProfileSwitchRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:switch-profile', selector, request),
-    reloadProfile: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector),
+    reloadProfile: (selector: OrchestrationSessionSelector, request?: OrchestrationSessionProfileReloadRequest): Promise<IPCResponse> => invokeIpc('orchestration-sessions:reload-profile', selector, request),
     associate: (selector: OrchestrationSessionSelector, association: OrchestrationAssociationInput): Promise<IPCResponse> => invokeIpc('orchestration-sessions:associate', selector, association),
     detach: (selector: OrchestrationSessionSelector, paneId?: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:detach', selector, paneId),
     overview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:overview', selector),
     activityList: (): Promise<IPCResponse> => invokeIpc('orchestration-sessions:activity-list'),
     archivePreview: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive-preview', selector),
     archive: (selector: OrchestrationSessionSelector, selection: OrchestrationSessionArchiveSelection): Promise<IPCResponse> => invokeIpc('orchestration-sessions:archive', selector, selection),
+    snooze: (selector: OrchestrationSessionSelector, request: { until: number; message?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:snooze', selector, request),
+    wake: (selector: OrchestrationSessionSelector): Promise<IPCResponse> => invokeIpc('orchestration-sessions:wake', selector),
+    saveTrigger: (selector: OrchestrationSessionSelector, input: SessionTriggerInput & { id?: string }): Promise<IPCResponse> => invokeIpc('orchestration-sessions:save-trigger', selector, input),
+    previewSchedule: (cron: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:preview-schedule', cron),
+    deleteTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:delete-trigger', selector, { id }),
+    runTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:run-trigger', selector, { id }),
+    seeTrigger: (selector: OrchestrationSessionSelector, id: string): Promise<IPCResponse> => invokeIpc('orchestration-sessions:see-trigger', selector, { id }),
+  },
+
+  // Session Groups: the tiles above the Sessions list (docs/SESSIONS.md)
+  sessionGroups: {
+    list: (): Promise<IPCResponse> => invokeIpc('session-groups:list'),
+    create: (input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:create', input),
+    update: (group: string, input: SessionGroupInput): Promise<IPCResponse> => invokeIpc('session-groups:update', { group }, input),
+    delete: (group: string): Promise<IPCResponse> => invokeIpc('session-groups:delete', { group }),
+    reorder: (ids: string[]): Promise<IPCResponse> => invokeIpc('session-groups:reorder', { ids }),
+    assign: (sessionIds: string[], group: string | null): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group }),
   },
 
   // Token usage, cost and rate-limit reporting
@@ -630,15 +640,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     preview: (file: SetupFile, fileName: string): Promise<IPCResponse> => invokeIpc('setup:preview', file, fileName),
   },
 
-  // Loops (scheduled tasks)
-  loops: {
-    list: (): Promise<IPCResponse> => invokeIpc('loops:list'),
-    save: (input: LoopInput): Promise<IPCResponse> => invokeIpc('loops:save', input),
-    delete: (id: string): Promise<IPCResponse> => invokeIpc('loops:delete', id),
-    setEnabled: (id: string, enabled: boolean): Promise<IPCResponse> => invokeIpc('loops:set-enabled', id, enabled),
-    runNow: (id: string): Promise<IPCResponse> => invokeIpc('loops:run-now', id),
-    preview: (cron: string): Promise<IPCResponse> => invokeIpc('loops:preview', cron),
-  },
   // To-dos (D-409): every to-do on this machine
   todos: {
     snapshot: (): Promise<IPCResponse> => invokeIpc('todos:snapshot'),
@@ -985,12 +986,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onSshRouteProgress: on<[progress: SshRouteProgress]>('ssh:route-progress'),
     onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
-    onLoopsChanged: onSignal('loops:changed'),
+    onSessionGroupsChanged: onSignal('session-groups:changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),
     onSessionDeleted: on<[session: Pick<Session, 'id'>]>('session:deleted'),
     onSessionsLoaded: on<[sessions: Session[]]>('sessions:loaded'),
+    onSessionFilesChanged: on<[data: { sessionId: string; paths: string[] | null }]>('session:files-changed'),
     onGitStatusUpdated: on<[data: GitStatusUpdateData]>('git-status-updated'),
     onGitStatusLoading: on<[data: { sessionId: string }]>('git-status-loading'),
     onSessionOutput: on<[output: SessionOutputData]>('session:output'),
@@ -1027,6 +1029,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onTerminalOutput: on<[output: TerminalOutputEvent]>('terminal:output'),
 
     onTerminalRelaunched: on<[data: { sessionId: string; panelId: string }]>('terminal:relaunched'),
+
+    onTerminalSize: on<[size: TerminalSizeEvent]>('terminal:size'),
 
     onTerminalCliReady: on<[data: { panelId: string }]>('terminal:cliReady'),
 
@@ -1074,8 +1078,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // Window focus state from BrowserWindow (more reliable than document.hasFocus())
     onAppMenuAction: on<[action: 'open-about' | 'open-settings']>('app:menu-action'),
     onWindowFocusChanged: on<[focused: boolean]>('window:focus-changed'),
-    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number }) => void) => {
-      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean; restoreId?: number }) => callback({ hostChanged: payload?.hostChanged === true, restoreId: payload?.restoreId });
+    onRemoteDaemonResyncRequested: (callback: (event: { hostChanged: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => void) => {
+      const wrappedCallback = (_event: Electron.IpcRendererEvent, payload?: { hostChanged?: boolean; restoreId?: number; repeat?: boolean; machineId?: string }) => callback({ hostChanged: payload?.hostChanged === true, restoreId: payload?.restoreId, repeat: payload?.repeat === true, machineId: payload?.machineId });
       ipcRenderer.on('remote-daemon:resync-required', wrappedCallback);
       return () => ipcRenderer.removeListener('remote-daemon:resync-required', wrappedCallback);
     },
@@ -1162,6 +1166,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openSettings: (): Promise<void> => invokeIpc('notifications:open-settings'),
   },
 
+  // An approval's page with scripts on, walled off (D-680): served from memory at its own pane-page:// address.
+  approvalPages: {
+    register: (html: string): Promise<string> => ipcRenderer.invoke('approval-page:register', html),
+    release: (url: string): Promise<void> => ipcRenderer.invoke('approval-page:release', url),
+  },
+
   // Pane Notify: the queue's snapshot and the actions every surface sends back
   notify: {
     getSnapshot: (): Promise<NotifySnapshot> => invokeIpc('notify:snapshot'),
@@ -1171,10 +1181,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onChime: onSignal('notify:chime'),
     /** Main asks the main window to show the Notify inbox or Settings → Notify. */
     onNavigate: on<[target: NotifyNavigateTarget]>('notify:navigate'),
-    /** Floating windows only: fit the window to its card. */
+    /** The round only: fit the window to its card. */
     resizeWindow: (size: NotifyWindowSize): void => ipcRenderer.send('notify:window-size', size),
-    /** Floating strip only: take key focus so a text or note field can be typed in. */
-    focusWindow: (): Promise<void> => invokeIpc('notify:window-focus'),
+  },
+
+  // The notice on this Mac while a phone shows its screen: setup, then Stop
+  remoteScreenNotice: {
+    getState: (): Promise<RemoteScreenNoticeState | null> => ipcRenderer.invoke('remote-screen:notice-state'),
+    onState: on<[state: RemoteScreenNoticeState]>('remote-screen:notice-state'),
+    act: (action: RemoteScreenNoticeAction): void => ipcRenderer.send('remote-screen:notice-action', action),
   },
 
   // Every machine the desktop knows: this computer and each saved machine, addressed by id
@@ -1218,6 +1233,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Window state queries (invoke, not event subscriptions)
   window: {
     consumeUncleanShutdown: async (): Promise<boolean> => decodeBoundary(await invokeIpc('app:consume-unclean-shutdown'), boundary.boolean),
+    /** More › Quit and stop agents, where Pane has no native menu: quits even when set to keep running. */
+    quitAndStopAgents: (): Promise<void> => invokeIpc('app:quit-and-stop-agents'),
     isFocused: async (): Promise<boolean> => decodeBoundary(await invokeIpc('window:is-focused'), boundary.boolean),
     reportVisibility: (visible: boolean): void => {
       ipcRenderer.send('window:visibility-changed', visible);

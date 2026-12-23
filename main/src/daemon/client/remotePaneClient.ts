@@ -5,7 +5,7 @@ import { pinnedServerIdentity } from '../relay/keyPinning';
 import { DirectPath } from '../relay/directPath';
 import { findPaneDirect } from '../relay/paneDirect';
 import { RELAY_CLIENT_COMMANDS } from '../../../../shared/types/relay';
-import { COMPUTER_ROUTE_LABELS, applyRoutesReport, decodeComputerRoutesReport, verifiedTailnetName, primaryProfile, routeProfile, routesReachableHere, type ComputerRoute, type ComputerRouteKind, type ComputerRoutesReport } from '../../../../shared/types/remoteComputers';
+import { COMPUTER_ROUTE_LABELS, applyRoutesReport, decodeComputerRoutesReport, verifiedTailnetName, primaryProfile, routeProfile, routesReachableHere, usableRoutes, type ComputerRoute, type ComputerRouteKind, type ComputerRoutesReport } from '../../../../shared/types/remoteComputers';
 import { EventEmitter } from 'events';
 import { lookup as defaultLookup, Resolver } from 'dns';
 import http, { type IncomingMessage, type RequestOptions } from 'http';
@@ -69,6 +69,18 @@ import {
   type ProbeOutcome,
 } from './connectionChecks';
 
+/**
+ * What a window is told when it must restore: a host restore names the machine, so the window
+ * draws what it kept of it before reading its config (D-658); `repeat` only when set.
+ */
+interface ResyncPayload { hostChanged: boolean; restoreId: number; machineId?: string; repeat?: true }
+function resyncPayload(restore: { id: number; hostChanged: boolean; repeat: boolean; machineId: string }): ResyncPayload {
+  const payload: ResyncPayload = { hostChanged: restore.hostChanged, restoreId: restore.id };
+  if (restore.hostChanged) payload.machineId = restore.machineId;
+  if (restore.repeat) payload.repeat = true;
+  return payload;
+}
+
 interface RemoteConnectionStateMetadata {
   lastSeenAt?: string | null;
   /** The host's Pane version from its ready event; absent before ready and from older hosts. */
@@ -77,6 +89,10 @@ interface RemoteConnectionStateMetadata {
   hostMachineId?: string;
   /** Whether the host sends `workspace:entry` events; false from hosts before remote Session members. */
   hostWorkspaceEntries?: boolean;
+  /** Whether the host lets this computer change its Sessions' profiles; undefined from hosts that let no other computer. */
+  hostProfileChanges?: boolean;
+  /** Why not, when it is the owner's Tailscale login and a computer saved on the host is turned off. */
+  hostProfileChangesLoginOff?: boolean;
   /** What the host reported about itself on its ready event: its install id and routes. Older hosts omit it. */
   hostRoutes?: ComputerRoutesReport;
   /** The route the connection is on (`ComputerRoute.id`); absent for a connection with one route. */
@@ -122,6 +138,8 @@ interface RemotePaneClientOptions {
   onResyncRequired?: () => void | Promise<void>;
   /** Resolves the host's name before the Tailscale fallback; the system resolver unless a test fakes it. */
   dnsLookup?: LookupFunction;
+  /** This computer's name, sent to the host as its device label; the OS hostname unless a test fakes it. */
+  hostname?: () => string;
   /**
    * The computer's routes, nearest first (D-51). The client connects on the first that answers,
    * moves to the next when one drops, and moves back when a nearer one answers again. Absent: the
@@ -193,6 +211,8 @@ interface RemoteReadyEventPayload {
   /** `ComputerRoutesReport`, decoded where it is used. */
   computer?: JsonValue;
   workspaceEntries?: boolean;
+  profileChanges?: boolean;
+  profileChangesLoginOff?: boolean;
 }
 
 const remoteInvokeResponseSchema: BoundarySchema<RemoteInvokeResponsePayload> = boundary.union(
@@ -221,6 +241,8 @@ const remoteReadyEventSchema: BoundarySchema<RemoteReadyEventPayload> = boundary
   machineId: boundary.optional(boundary.string),
   computer: boundary.optional(boundary.json),
   workspaceEntries: boundary.optional(boundary.boolean),
+  profileChanges: boundary.optional(boundary.boolean),
+  profileChangesLoginOff: boundary.optional(boundary.boolean),
 });
 const remoteHeartbeatSchema: BoundarySchema<RemoteDaemonHeartbeatPayload> = boundary.object({
   timestamp: boundary.nonEmptyString,
@@ -277,6 +299,8 @@ const UNKNOWN_COMMAND_MESSAGE = 'No Pane daemon command registered';
 const PORTS_LIST_RETRY_MS = 5_000;
 /** A machine heard from this recently is reachable: switching to it skips the connection checklist (T-128). */
 const RECENT_ANSWER_MS = 30_000;
+/** How long the connection a switch leaves stays open, so switching back takes it instead of dialling (D-658). The host keeps an idle connection as long. */
+const PARKED_CONNECTION_MS = 65_000;
 
 /** Answers whether a saved machine answered in the last `ms`, and the route it is on; `MachineConnections.answeredWithin`. */
 export type RecentAnswers = (computerId: string, ms: number) => LiveRoute | null;
@@ -312,6 +336,18 @@ type RemoteRequestOptions = RequestOptions & {
   checkServerIdentity?: ReturnType<typeof pinnedServerIdentity>;
 };
 
+/**
+ * Asks a linked computer, with this computer's key, for this computer's own token there: null when it
+ * gives none. Set while phone access runs (relayHost.ts); a linked computer replaces its tokens after
+ * an unlink, so the window's connection to it gets a new one instead of stopping.
+ */
+type LinkTokenRenewer = (computerId: string) => Promise<string | null>;
+let linkTokenRenewer: LinkTokenRenewer | null = null;
+
+export function setLinkTokenRenewer(renewer: LinkTokenRenewer | null): void {
+  linkTokenRenewer = renewer;
+}
+
 export class RemotePaneClient {
   private normalizedBaseUrl: URL;
   /** The route the connection uses now, as prepared for dialing. */
@@ -341,6 +377,7 @@ export class RemotePaneClient {
   ) => void;
   private readonly onResyncRequired?: () => void | Promise<void>;
   private readonly dnsLookup: LookupFunction;
+  private readonly hostname: () => string;
   /** A relay profile's direct QUIC path and the probes that pick between it and the relay; null without `pane-direct`. */
   private readonly direct: DirectPath | null;
   /**
@@ -408,6 +445,7 @@ export class RemotePaneClient {
     this.onConnectionStateChange = options.onConnectionStateChange;
     this.onResyncRequired = options.onResyncRequired;
     this.dnsLookup = options.dnsLookup ?? defaultLookup;
+    this.hostname = options.hostname ?? getOsHostname;
     // The direct QUIC path rides on the relay route only.
     const relayRoute = this.routes.find((route) => route.kind === 'relay' && route.profile.relay);
     const directBin = relayRoute ? findPaneDirect() : null;
@@ -566,6 +604,29 @@ export class RemotePaneClient {
     this.clearHeartbeatStaleTimer();
     if (response && !response.destroyed) response.destroy(reason);
     if (request && !request.destroyed) request.destroy(reason);
+  }
+
+  /** A renewal running for this connection, shared by every request the old token failed. */
+  private renewing: Promise<boolean> | null = null;
+
+  /**
+   * The route's link token was refused: asks the linked computer for a new one with this computer's key and
+   * puts it on each route that had the old one. False for a read-only token, a route not pinned to a
+   * computer's key, or when the computer gives none.
+   */
+  private renewLinkToken(): Promise<boolean> {
+    const { relay, token } = this.currentProfile;
+    if (!relay || !token || tokenAccess(token) === 'read' || !linkTokenRenewer) return Promise.resolve(false);
+    const renewer = linkTokenRenewer;
+    this.renewing ??= renewer(relay.computerId).then((renewed) => {
+      // Replaced meanwhile, by a saved route the connection adopted.
+      if (this.currentProfile.token !== token) return true;
+      if (!renewed) return false;
+      this.currentProfile = { ...this.currentProfile, token: renewed };
+      this.routes = this.routes.map((route) => (route.profile.token === token ? { ...route, profile: { ...route.profile, token: renewed } } : route));
+      return true;
+    }, () => false).finally(() => { this.renewing = null; });
+    return this.renewing;
   }
 
   /** A codeless profile without a password relies on Tailscale identity alone. */
@@ -911,8 +972,9 @@ export class RemotePaneClient {
     });
   }
 
-  private async invokeRequest(channel: string, args: unknown[], signal?: AbortSignal, requestId?: string): Promise<JsonValue | undefined> {
+  private async invokeRequest(channel: string, args: unknown[], signal?: AbortSignal, requestId?: string, renewed = false): Promise<JsonValue | undefined> {
     const endpoint = buildRemoteEndpoint(this.normalizedBaseUrl, 'invoke');
+    const sentWith = this.currentProfile.token;
     let payload: RemoteInvokeResponsePayload;
     const generation = this.streamGeneration;
     // Reads and viewer bookkeeping change nothing the person must check, so losing one is only an interruption.
@@ -939,7 +1001,11 @@ export class RemotePaneClient {
         // more on its own connection. Not when this client closed the connection itself, on leaving the host.
         sharesConnection ? { options: this.buildRequestOptions(endpoint, request), allowed: () => !this.closedByClient } : undefined,
       );
-      if (response.statusCode === 401 || response.statusCode === 403) {
+      // A host that keeps one command from this device still accepts its sign-in: only that call fails.
+      const commandRefused = response.statusCode === 403 && response.body.includes('"ERR_WORKSPACE_ONLY_COMMAND"');
+      if ((response.statusCode === 401 || response.statusCode === 403) && !commandRefused) {
+        // A linked computer that replaced its tokens: once with this computer's own.
+        if (!renewed && (this.currentProfile.token !== sentWith || await this.renewLinkToken())) return this.invokeRequest(channel, args, signal, requestId, true);
         this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
         throw new PaneError('ERR_REMOTE_AUTH', 'The host rejected your credentials.', 'Open connection settings to sign in again.');
       }
@@ -1052,7 +1118,8 @@ export class RemotePaneClient {
         ...this.authorizationHeader(),
         Accept: 'text/event-stream',
         'X-Pane-Client-Label': this.profile.label,
-        'X-Pane-Client-Device-Label': getRemoteClientDeviceLabel(),
+        // Percent-encoded: a Mac's name ("Sam’s MacBook Pro") is not a valid raw header value. The host decodes it.
+        'X-Pane-Client-Device-Label': encodeURIComponent(getRemoteClientDeviceLabel(this.hostname)),
         'X-Pane-Remote-Runtime-Id': REMOTE_RUNTIME_ID,
       };
       // Names this install, so the host knows it reads its cards ("Show cards on").
@@ -1067,7 +1134,11 @@ export class RemotePaneClient {
             rejectBeforeReady(message, true);
             // One route refusing the credential leaves the others to try.
             if (final && (response.statusCode === 401 || response.statusCode === 403)) {
-              this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
+              // A linked computer that replaced its tokens: the next attempt uses this computer's own.
+              const renewing = this.renewLinkToken();
+              void renewing.then((renewedToken) => {
+                if (!renewedToken) this.stopRecovery('The host rejected your credentials. Open connection settings to sign in again.');
+              });
             }
           } catch (error) {
             rejectBeforeReady(getErrorMessage(error, 'Remote response interrupted'), true);
@@ -1096,10 +1167,12 @@ export class RemotePaneClient {
               this.markRemoteSeen();
               armTimeout(this.restoreTimeoutMs, `Workspace restoration timed out after ${this.restoreTimeoutMs}ms`);
               if (resolveOnReady && !settled) { settled = true; resolve(); }
-              const host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries'> = {
+              const host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries' | 'hostProfileChanges' | 'hostProfileChangesLoginOff'> = {
                 hostVersion: readyPayload.paneVersion,
                 hostMachineId: readyPayload.machineId,
                 hostWorkspaceEntries: readyPayload.workspaceEntries === true,
+                hostProfileChanges: readyPayload.profileChanges,
+                hostProfileChangesLoginOff: readyPayload.profileChangesLoginOff,
               };
               const hostRoutes = decodeComputerRoutesReport(readyPayload.computer);
               if (hostRoutes) host.hostRoutes = hostRoutes;
@@ -1295,7 +1368,7 @@ export class RemotePaneClient {
     status: RemotePaneConnectionStatus,
     reason: string,
     errorMessage: string | null = null,
-    host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries'> = {},
+    host: Pick<RemoteConnectionStateMetadata, 'hostVersion' | 'hostMachineId' | 'hostRoutes' | 'hostWorkspaceEntries' | 'hostProfileChanges' | 'hostProfileChangesLoginOff'> = {},
   ): void {
     const route = this.routes[this.routeIndex];
     console.info(`[Pane remote daemon] ${this.profile.label}: ${status}${this.routes.length > 1 ? ` on ${route.kind}` : ''} (${reason})`);
@@ -1409,8 +1482,12 @@ export class RemotePaneClientController extends EventEmitter {
   private rendererIds: () => number[] = () => [];
   private restoreSequence = 0;
   private pendingRestore: {
-    id: number; hostChanged: boolean; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
+    id: number; hostChanged: boolean; repeat: boolean; machineId: string; waiting: Set<number>; resolve: () => void; reject: (error: Error) => void;
   } | null = null;
+  /** The host the windows were last told to clear what they held for; none once they show this computer again (D-658). */
+  private renderersResetFor: string | null = null;
+  /** The connection the window last switched away from, kept for a switch back, with how it was shown (D-658). */
+  private parked: { client: RemotePaneClient; state: RemotePaneConnectionState; timer: ReturnType<typeof setTimeout> } | null = null;
   private activationCommitted: (() => void) | null = null;
   private connectionGeneration = 0;
   /** Mirrors the active host's forwarded ports onto this machine's loopback. */
@@ -1564,11 +1641,11 @@ export class RemotePaneClientController extends EventEmitter {
 
   /** Switches the saved mode to this computer, as picking it does; the saved host stays listed. */
   private async openOnThisComputer(): Promise<void> {
-    const remoteDaemon = normalizeRemoteDaemonConfig(this.configManager?.getConfig().remoteDaemon);
-    if (remoteDaemon.client.mode !== 'remote') return;
-    await this.configManager?.updateConfigWith(() => ({
-      remoteDaemon: { ...remoteDaemon, client: { ...remoteDaemon.client, mode: 'local', activeProfileId: null } },
-    }));
+    if (normalizeRemoteDaemonConfig(this.configManager?.getConfig().remoteDaemon).client.mode !== 'remote') return;
+    await this.configManager?.updateConfigWith((latest) => {
+      const remoteDaemon = normalizeRemoteDaemonConfig(latest.remoteDaemon);
+      return { remoteDaemon: { ...remoteDaemon, client: { ...remoteDaemon.client, mode: 'local', activeProfileId: null } } };
+    });
   }
 
   isRemoteModeActive(): boolean {
@@ -1669,6 +1746,11 @@ export class RemotePaneClientController extends EventEmitter {
       return this.getConnectionState();
     }
     const generation = ++this.activationGeneration;
+    const parked = this.parked;
+    if (!sameProfile && !options.recheck && parked?.client.profile.id === profile.id && parked.client.adoptRoutes(this.routesFor(profile))) {
+      this.unpark(parked);
+      return this.getConnectionState();
+    }
     const startedAt = performance.now();
     const recent = sameProfile || options.recheck ? null : this.recentAnswers?.(profile.id, RECENT_ANSWER_MS) ?? null;
     if (recent) {
@@ -1816,17 +1898,22 @@ export class RemotePaneClientController extends EventEmitter {
   rendererReady(rendererId: number): void {
     const pending = this.pendingRestore;
     if (!pending?.waiting.has(rendererId)) return;
-    this.rendererEventSink.send('remote-daemon:resync-required', { hostChanged: pending.hostChanged, restoreId: pending.id });
+    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload(pending));
   }
 
-  private restoreRenderers(hostChanged: boolean): Promise<void> {
+  private restoreRenderers(hostChanged: boolean, profileId: string): Promise<void> {
     this.pendingRestore?.reject(new Error('Restoration superseded'));
+    // A host restore again for the host the windows were already told to clear for (one that did
+    // not finish, then a reconnect) repeats it: what they hold is that host's, and clearing it
+    // again would blank the Session on screen (D-658).
+    const repeat = hostChanged && this.renderersResetFor === profileId;
+    if (hostChanged) this.renderersResetFor = profileId;
     const id = ++this.restoreSequence;
     const waiting = new Set(this.rendererIds());
     const result = waiting.size ? new Promise<void>((resolve, reject) => {
-      this.pendingRestore = { id, hostChanged, waiting, resolve, reject };
+      this.pendingRestore = { id, hostChanged, repeat, machineId: profileId, waiting, resolve, reject };
     }) : Promise.resolve();
-    this.rendererEventSink.send('remote-daemon:resync-required', { hostChanged, restoreId: id });
+    this.rendererEventSink.send('remote-daemon:resync-required', resyncPayload({ id, hostChanged, repeat, machineId: profileId }));
     return result;
   }
 
@@ -1881,10 +1968,11 @@ export class RemotePaneClientController extends EventEmitter {
     return this.check?.id === checkId ? profile : null;
   }
 
-  async switchToLocalMode(): Promise<RemotePaneConnectionState> {
+  /** `park` (a switch the person made) keeps the host's connection a while for a switch back (D-658). */
+  async switchToLocalMode(options: { park?: boolean } = {}): Promise<RemotePaneConnectionState> {
     this.check = null;
     this.connectionGeneration += 1;
-    await this.disconnectActiveClient();
+    await this.disconnectActiveClient(options.park === true);
     this.setConnectionState(createDefaultRemotePaneConnectionState());
     return this.getConnectionState();
   }
@@ -1969,8 +2057,9 @@ export class RemotePaneClientController extends EventEmitter {
   routesFor(profile: RemotePaneConnectionProfile): RemoteRouteCandidate[] {
     const computers = this.configManager ? normalizeRemoteDaemonConfig(this.configManager.getConfig().remoteDaemon).client.computers : [];
     const computer = computers.find((candidate) => candidate.id === profile.id);
-    if (!computer?.routes.length) return [{ routeId: '', kind: profile.relay ? 'relay' : 'public', profile }];
-    return routesReachableHere(computer.routes, Object.values(networkInterfaces()).flatMap((entries) => entries ?? []))
+    const routes = computer ? usableRoutes(computer) : [];
+    if (!computer || !routes.length) return [{ routeId: '', kind: profile.relay ? 'relay' : 'public', profile }];
+    return routesReachableHere(routes, Object.values(networkInterfaces()).flatMap((entries) => entries ?? []))
       .map((route) => ({ routeId: route.id, kind: route.kind, profile: routeProfile(computer, route) }));
   }
 
@@ -2141,6 +2230,11 @@ export class RemotePaneClientController extends EventEmitter {
         },
       },
       onConnectionStateChange: (status, errorMessage, metadata) => {
+        if (this.parked?.client === client) {
+          // A parked connection that drops is not kept: a switch back dials as before.
+          if (status !== 'connected') this.dropParked();
+          return;
+        }
         if (staged && this.stagedClient === client) {
           stagedStatus = { status, errorMessage, metadata: { ...stagedStatus?.metadata, ...metadata } };
           if (status === 'connected') quietFailure = false;
@@ -2174,7 +2268,7 @@ export class RemotePaneClientController extends EventEmitter {
         await promotion;
         if (this.activeClient !== client) return;
         this.emit('resync');
-        await this.restoreRenderers(hostChanged);
+        await this.restoreRenderers(hostChanged, client.profile.id);
         hostChanged = false;
         void this.refreshTunnelledPorts(client);
       },
@@ -2205,11 +2299,12 @@ export class RemotePaneClientController extends EventEmitter {
         // The window is on the new machine now: a cancel can no longer stop this switch, which
         // would redial the old one while its link still closes (review 1781 R2-SF-2).
         if (this.cancelPending?.profileId === savedProfile.id) this.cancelPending = null;
+        const previousState = this.state;
         const shown = stagedStatus ?? { status: 'restoring' as const, errorMessage: null, metadata: undefined };
         this.setConnectionState(stateFor(shown.status, shown.errorMessage, shown.metadata, client.profile.baseUrl));
         promoted();
         await tunnel?.close();
-        await previous?.disconnect();
+        if (previous) this.park(previous, previousState);
       };
       if (staged) {
         // A caller that commits the switch shows it then, so a cancel until then still leaves the
@@ -2368,6 +2463,73 @@ export class RemotePaneClientController extends EventEmitter {
     }
   }
 
+  /** Keeps a connection the window left, while it is up, for a switch back; the one kept before closes. */
+  private park(client: RemotePaneClient, state: RemotePaneConnectionState): void {
+    this.dropParked();
+    if (state.status !== 'connected') {
+      void client.disconnect();
+      return;
+    }
+    const timer = setTimeout(() => { if (this.parked?.client === client) this.dropParked(); }, PARKED_CONNECTION_MS);
+    timer.unref?.();
+    this.parked = { client, state, timer };
+  }
+
+  private dropParked(): void {
+    const parked = this.parked;
+    this.parked = null;
+    if (!parked) return;
+    clearTimeout(parked.timer);
+    void parked.client.disconnect();
+  }
+
+  /**
+   * A switch back to the machine whose connection is parked takes it: no checks and no dial. Like a
+   * dialled switch it is staged until its caller commits it, then the windows restore that host.
+   */
+  private unpark(parked: NonNullable<RemotePaneClientController['parked']>): void {
+    const { client } = parked;
+    const profileId = client.profile.id;
+    clearTimeout(parked.timer);
+    this.parked = null;
+    // A dial still finding its route to another machine is superseded, like any newer switch.
+    this.connectionGeneration += 1;
+    this.dropStagedClient();
+    this.settleActivation();
+    this.stagedClient = client;
+    const promote = async (): Promise<void> => {
+      // Cancelled or replaced before its commit: the window stays where it is.
+      if (this.stagedClient !== client) { await client.disconnect(); return; }
+      this.stagedClient = null;
+      const previous = this.activeClient;
+      const previousState = this.state;
+      const tunnel = this.portTunnel;
+      this.pendingRestore?.reject(new Error('Connection changed'));
+      this.pendingRestore = null;
+      this.activeClient = client;
+      this.portTunnel = createPortTunnel(port => client.openPortStream(port));
+      this.tunnelledSnapshot = null;
+      if (this.cancelPending?.profileId === profileId) this.cancelPending = null;
+      this.setConnectionState({ ...parked.state, status: 'connected', lastError: null });
+      await tunnel?.close();
+      if (previous) this.park(previous, previousState);
+      this.emit('resync');
+      await this.restoreRenderers(true, profileId).catch(() => undefined);
+      if (this.activeClient === client) void this.refreshTunnelledPorts(client);
+    };
+    if (this.rendererIds().length === 0) {
+      void promote();
+      return;
+    }
+    // Shown once its caller commits it (its config written); a cancel until then leaves the window where it is (QA 1781 F-3).
+    this.committing = profileId;
+    this.cancelPending = { profileId, beforeCommit: true, cancel: () => {
+      this.dropStagedClient();
+      this.cancelledBeforeCommit = profileId;
+    } };
+    this.stagedPromotion = () => { void promote().catch(error => console.warn('[Pane remote daemon] Could not switch back onto the kept connection:', error)); };
+  }
+
   /** Closes the connection a switch was dialing beside the window's own; the window stays as it is. */
   private dropStagedClient(): void {
     const staged = this.stagedClient;
@@ -2383,18 +2545,22 @@ export class RemotePaneClientController extends EventEmitter {
     else void staged.disconnect();
   }
 
-  private async disconnectActiveClient(): Promise<void> {
+  private async disconnectActiveClient(park = false): Promise<void> {
     this.dropStagedClient();
     this.settleActivation();
     this.pendingRestore?.reject(new Error('Connection changed'));
     this.pendingRestore = null;
+    this.renderersResetFor = null;
     const client = this.activeClient;
+    const state = this.state;
     this.activeClient = null;
     const tunnel = this.portTunnel;
     this.portTunnel = null;
     this.tunnelledSnapshot = null;
     await tunnel?.close();
-    if (client) {
+    if (client && park) {
+      this.park(client, state);
+    } else if (client) {
       await client.disconnect();
       trackRemotePaneEvent(this.analyticsManager, 'remote_pane_client_disconnected', {
         surface: 'desktop',
@@ -2867,8 +3033,8 @@ function extractRemoteErrorMessage(body: string): string | null {
   }
 }
 
-function getRemoteClientDeviceLabel(): string {
-  const localHostname = getOsHostname().trim();
+function getRemoteClientDeviceLabel(hostname: () => string): string {
+  const localHostname = hostname().trim();
   if (localHostname) {
     return localHostname.slice(0, 80);
   }

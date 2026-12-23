@@ -1056,7 +1056,7 @@ test.describe('Send while dictating', () => {
 test.describe('An approval that is being dictated', () => {
   async function openCard(page: Page) {
     const snapshot = notifyFixture();
-    const choices = [{ label: 'Keep Redis', recommended: true }, { label: 'Change the store', needsText: true }, { label: 'Change the date', needsText: true }];
+    const choices = [{ label: 'Keep Redis', recommended: true }, { label: 'Change the store' }];
     await installElectronApiMock(page, {
       initialProjects: [project], initialSessions: [session], initialPanels: panels,
       initialPreferences: { controller_cheat_sheet_seen: 'true', dictation_mode: '', dictation_send_on_stop: 'false' },
@@ -1081,37 +1081,18 @@ test.describe('An approval that is being dictated', () => {
   // SAFETY: finishWords is set by openCard above once the words are being read.
   const finishWords = (page: Page) => page.evaluate(() => (window as typeof window & { finishWords?: () => void }).finishWords?.());
 
-  test('Enter on the picked option waits for the words in the reply box, and sends once with them', async ({ page }) => {
+  test('⌘↩ on the picked option waits for the words in the reply box, and sends once with them', async ({ page }) => {
     const column = await openCard(page);
     await column.getByRole('radio', { name: /Keep Redis/ }).click();
     await column.getByTestId('approval-composer').getByRole('button', { name: /^Dictate/ }).click();
     await expect(column.getByTestId('dictation-recording')).toBeVisible();
     await page.evaluate(() => window.__voice.say('run the tests again', true));
     await column.getByRole('radio', { name: /Keep Redis/ }).focus();
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
+    // installVoice makes the renderer read Windows, so the send key is Ctrl+↩.
+    await page.keyboard.press('Control+Enter');
     await page.waitForFunction(() => 'finishWords' in window);
     expect(await commands(page)).toEqual([]);
     await finishWords(page);
     await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'q-options', answer: { picks: ['Keep Redis'], text: CLEANED }, version: 1 }]);
-  });
-
-  test('words still being read when another option is picked stay with the option they were spoken for', async ({ page }) => {
-    const column = await openCard(page);
-    const words = column.getByTestId('approval-option-words-text');
-    await column.getByRole('radio', { name: /Change the store/ }).click();
-    await column.getByTestId('approval-option-words').getByRole('button', { name: /^Dictate/ }).click();
-    await expect(column.getByTestId('dictation-recording')).toBeVisible();
-    await page.evaluate(() => window.__voice.say('run the tests again', true));
-    await column.getByTestId('approval-option-send').click();
-    await page.waitForFunction(() => 'finishWords' in window);
-    await column.getByRole('radio', { name: /Change the date/ }).click();
-    await finishWords(page);
-    await page.waitForTimeout(600);
-    await expect(words).toHaveValue('');
-    await expect(column.getByTestId('approval-option-send')).toBeDisabled();
-    expect(await commands(page)).toEqual([]);
-    await column.getByRole('radio', { name: /Change the store/ }).click();
-    await expect(words).toHaveValue(CLEANED);
   });
 });

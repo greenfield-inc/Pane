@@ -4,6 +4,7 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import type { CommandRunner } from '../utils/commandRunner';
 import type { PathResolver } from '../utils/pathResolver';
+import { withTimeoutFallback } from '../utils/withTimeout';
 import { forceRemoveWorktree, stopFsmonitorDaemon } from './gitPerformanceConfig';
 import { boundary, decodeOptionalBoundary } from '../../../shared/validation/boundaryDecoder';
 
@@ -95,14 +96,7 @@ export async function removeWorktreeViaTrash(
   void sweepTrashRoot(trashRoot);
 
   const graceMs = options.inlineGraceMs ?? INLINE_DELETE_GRACE_MS;
-  let graceTimer: ReturnType<typeof setTimeout> | undefined;
-  const finished = await Promise.race([
-    deletion,
-    new Promise<boolean>(resolve => {
-      graceTimer = setTimeout(() => resolve(false), graceMs);
-    }),
-  ]);
-  clearTimeout(graceTimer);
+  const finished = await withTimeoutFallback(deletion, graceMs, false);
   return finished ? 'done' : 'pending';
 }
 

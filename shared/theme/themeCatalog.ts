@@ -41,6 +41,7 @@ const THEME_OPTIONS = [
   { id: 'forge', label: 'Forge', description: 'IntelliJ-style two-tone graphite with a blue accent', family: 'Standard', corners: 'sharp' },
   { id: 'night-owl', label: 'Night Owl', description: 'Warm rose and crimson, no blue light', family: 'Standard', corners: 'sharp' },
   { id: 'night-owl-oled', label: 'Night Owl (OLED)', description: 'Night Owl on pure-black foundations', family: 'Standard', corners: 'sharp' },
+  { id: 'graphite', label: 'Graphite', description: 'Plain neutral grays with a blue accent', family: 'Standard', corners: 'rounded' },
   { id: 'dusk', label: 'Dusk', description: 'Achromatic navy-gray with soft radii', family: 'Standard', corners: 'rounded' },
   { id: 'dusk-oled', label: 'Dusk (OLED)', description: 'Dusk on pure-black foundations', family: 'Standard', corners: 'rounded' },
   { id: 'ember', label: 'Ember', description: 'Synthwave graphite with a copper-pink glow', family: 'Standard', corners: 'rounded' },

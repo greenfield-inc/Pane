@@ -12,7 +12,7 @@ import { RunpaneError } from './errors';
 // Machine writes go through one request each; larger files go in parts joined on the destination.
 import { divergedCopy, WRITE_CHUNK_BYTES, type FileDigest } from './checkedCopy';
 import { RUNPANE_CONTRACT } from './generated/contract';
-import { readTailnet, resolveMachine, workspaceTarget, type TailnetMachine } from './workspace';
+import { readMachines, readTailnet, resolveMachine, workspaceTarget, type TailnetMachine } from './workspace';
 import { agentModelArgs, agentTerminalCommand } from './agents';
 
 /**
@@ -47,7 +47,7 @@ const THIS_MACHINE = /\b(this machine|this computer|here|locally|local|localhost
 const REPORT_TIMEOUT_MS = 180_000;
 
 export interface HandoffDestination {
-  /** A Tailscale machine name, or null for this machine. */
+  /** A machine's name, or null for this machine. */
   machine: string | null;
   agent: RunpaneAgent;
   model?: string;
@@ -68,6 +68,16 @@ export interface DestinationOverrides {
  * Flags win over the text. Anything it cannot place is an error, not a guess.
  */
 export function parseDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides = {}): HandoffDestination {
+  return readDestination(text, machines, overrides).destination;
+}
+
+/** A destination and the machine it matched (none for this one): two machines can share a name, so don't look it up again by name. */
+interface MatchedDestination {
+  destination: HandoffDestination;
+  target?: TailnetMachine;
+}
+
+function readDestination(text: string, machines: readonly TailnetMachine[], overrides: DestinationOverrides): MatchedDestination {
   let local = false;
   const words = text.replace(THIS_MACHINE, () => { local = true; return ' '; })
     .split(/[\s,]+/).filter(Boolean);
@@ -93,17 +103,18 @@ export function parseDestination(text: string, machines: readonly TailnetMachine
   const agent = overrides.agent ?? agents[0];
   if (!agent) throw new Error(`Name the agent: ${RUNPANE_CONTRACT.enums.agents.join(', ')}. For example: runpane handoff "claude opus on parsas-macbook-pro" --note-file ~/handoff.md`);
 
-  let machine: string | null = null;
+  let matched: TailnetMachine | undefined;
   if (overrides.machine) {
-    machine = machineName(resolveMachine(overrides.machine, machines));
+    matched = resolveMachine(overrides.machine, machines);
   } else if (unknown.length > 1) {
     throw new Error(`Could not read "${unknown.join(' ')}" in "${text}". Name one machine, or pass --machine <name>.`);
   } else if (unknown.length === 1) {
     if (local) throw new Error(`"${text}" names this machine and "${unknown[0]}". Name one.`);
-    machine = machineName(resolveMachine(unknown[0], machines));
+    matched = resolveMachine(unknown[0], machines);
   }
 
-  const destination: HandoffDestination = { machine, agent };
+  const target = matched?.self ? undefined : matched;
+  const destination: HandoffDestination = { machine: target?.name ?? null, agent };
   const model = overrides.model ?? models[0];
   const effort = overrides.effort ?? efforts[0];
   if (model !== undefined && !/^[A-Za-z0-9._:/-]+$/.test(model)) throw new Error('Invalid model identifier. Use letters, numbers, dots, underscores, colons, slashes, or hyphens.');
@@ -119,11 +130,7 @@ export function parseDestination(text: string, machines: readonly TailnetMachine
   if (model) destination.model = model;
   if (effort) destination.effort = effort;
   if (wsl) destination.wsl = true;
-  return destination;
-}
-
-function machineName(machine: TailnetMachine): string | null {
-  return machine.self ? null : machine.name;
+  return { destination, target };
 }
 
 const agentSchema = boundary.enumeration(...RUNPANE_CONTRACT.enums.agents);
@@ -940,8 +947,8 @@ interface HandoffResult {
 
 export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   const cwd = process.cwd();
-  const tailnet = await readTailnet();
-  const self = tailnet.ok ? tailnet.self.name : (process.env.HOSTNAME ?? 'this-machine');
+  let tailnet = await readTailnet();
+  let self = tailnet.ok ? tailnet.self.name : (process.env.HOSTNAME ?? 'this-machine');
   // Which tab the receiver reports back to; planCarry may correct PANE_PANEL_ID.
   let senderPanel: string | null | undefined;
   const origin = (state: GitState | null): NoteOrigin => ({
@@ -965,10 +972,26 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   if (!text && !parsed.handoffMachine && !parsed.agent) {
     throw new Error('runpane handoff needs a destination, for example: runpane handoff "claude opus on parsas-macbook-pro" --note-file ~/handoff.md. Start the note with: runpane handoff --template > ~/handoff.md');
   }
-  const machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
-  const destination = parseDestination(text, machines, {
+  let machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
+  const read = (): MatchedDestination => readDestination(text, machines, {
     machine: parsed.handoffMachine, agent: parsed.agent, model: parsed.handoffModel, effort: parsed.handoffEffort,
   });
+  let found: MatchedDestination | undefined;
+  try {
+    // --machine can be a linked computer's id, which must not match the start of a Tailscale name.
+    if (!parsed.handoffMachine) found = read();
+  } catch (error) {
+    if (!(error instanceof RunpaneError) || error.code !== 'ERR_WORKSPACE_MACHINE_UNKNOWN') throw error;
+  }
+  // Tailscale doesn't reach it: a computer linked in Pane is reached over its saved routes.
+  if (!found || found.target?.online === false) {
+    tailnet = await readMachines(parsed.paneDir);
+    if (tailnet.ok) self = tailnet.self.name;
+    machines = tailnet.ok ? [tailnet.self, ...tailnet.machines] : [];
+    found = read();
+  }
+  const { destination } = found;
+  let { target } = found;
   if (destination.wsl) throw new Error('Handoff to a WSL receiver is not supported yet. Choose a native destination without wsl; nothing was committed or sent.');
   // OpenCode receives a handoff only to continue an OpenCode session; a fresh OpenCode agent
   // with only the note is not supported. Decide that before touching git or the destination.
@@ -1005,11 +1028,10 @@ export async function runHandoff(parsed: ParsedArgs): Promise<number> {
   // never a checkout. Anywhere inside git, even in a Session terminal, keeps the Pane route below.
   const sessionId = getPaneOrchestrationSessionId();
   if (sessionId && !tryGit(['rev-parse', '--show-toplevel'], cwd)) {
-    return handOffSession({ parsed, sessionId, destination, machines, self, origin: origin(null), noteText, noteInfo, warnings, say });
+    return handOffSession({ parsed, sessionId, destination, target, self, origin: origin(null), noteText, noteInfo, warnings, say });
   }
 
   let state = withoutNote(readGitState(cwd), parsed.handoffNoteFile);
-  let target = destination.machine ? machines.find((machine) => machine.name === destination.machine) : undefined;
   let remote = target ? await remoteDestination(target) : localDestination(self, parsed.paneDir);
   let listed: ReturnType<typeof repoListResultSchema.decode>;
   try {
@@ -1322,7 +1344,7 @@ interface SessionHandoff {
   parsed: ParsedArgs;
   sessionId: string;
   destination: HandoffDestination;
-  machines: TailnetMachine[];
+  target?: TailnetMachine;
   self: string;
   origin: NoteOrigin;
   noteText?: string;
@@ -1337,8 +1359,7 @@ interface SessionHandoff {
  * and next action. Nothing is pushed or copied but the note, and the sender Session stays as it is.
  * Like every Session, the receiver waits for its first message.
  */
-async function handOffSession({ parsed, sessionId, destination, machines, self, origin, noteText, noteInfo, warnings, say }: SessionHandoff): Promise<number> {
-  const target = destination.machine ? machines.find((machine) => machine.name === destination.machine) : undefined;
+async function handOffSession({ parsed, sessionId, destination, target, self, origin, noteText, noteInfo, warnings, say }: SessionHandoff): Promise<number> {
   if (!target) {
     throw new RunpaneError(
       'ERR_HANDOFF_SESSION_SAME_MACHINE',

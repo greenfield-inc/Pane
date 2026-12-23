@@ -13,6 +13,7 @@ import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDec
 import { ConfigManager } from '../services/configManager';
 import { MachineConnections } from '../services/machineConnections';
 import { panelManager } from '../services/panelManager';
+import { terminalPanelManager } from '../services/terminalPanelManager';
 import { resetPaneRuntimeForTests, setPaneRuntime } from '../core/runtime';
 import { tabLink, type NotifyCheckResult, type NotifyItem, type NotifyResult, type NotifySharedState, type NotifyTodoLink } from '../../../shared/types/notify';
 import { FIXTURES, withAgentText } from '../test/compactFixtures';
@@ -21,17 +22,12 @@ import type { PaneCommandValue } from '../daemon/commandRegistry';
 import type { RemotePaneConnectionState } from '../../../shared/types/remoteDaemon';
 import type { SessionInboxEnded } from '../services/sessionInbox';
 import type { RunpaneInboxItem } from '../../../shared/types/runpaneOrchestration';
-import { LoopManager } from '../services/loops/loopManager';
-import { LoopRepository } from '../services/loops/loopRepository';
-import { createLoopTestDb } from '../services/loops/loopTestDb';
 
 /** A Pane's Notify handlers, registered the way the app registers them; no window or phone. */
 async function startPane() {
   const registry = new PaneCommandRegistry();
   const configManager = new ConfigManager();
   await configManager.initialize();
-  // Show outside Pane off: no floating windows in a test.
-  await configManager.updateConfig({ notify: { showOutsidePane: false } });
   const services = { configManager, sessionManager: { getSession: () => undefined }, getMainWindow: () => null };
   return { registry, configManager, notify: registerNotifyHandlers(ipcMain, services, registry) };
 }
@@ -292,6 +288,27 @@ describe('Notify across machines, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
+  it('takes a pick and typed words for each question from an older phone as one reply (D-653)', async () => {
+    const host = await startPane();
+    const call = host.registry.invoke<NotifyResult>('runpane:notify', [{
+      ui: 'options', title: 'Plan the release?', questions: [{ title: 'Ship when?', choices: [{ label: 'Today' }, { label: 'Monday' }] }, { title: 'Who tells customers?', choices: [{ label: 'Support' }, { label: 'Nobody' }] }], caller: { cwd: '/repo/api' },
+    }]);
+    await flush();
+    const [shared] = (await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items;
+    // No phone is offered words for each question since D-653; one from before still sends them for one release.
+    expect(shared).not.toHaveProperty('takesQuestionWords');
+    // An Override and Autopilot's answer name no version, so they can't carry words for each question.
+    for (const command of [{ type: 'override' }, { type: 'agent-answer', because: 'D-1' }]) {
+      await expect(host.registry.invoke('notify:remote-command', [{ ...command, id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] } }, { device: 'iPhone' }])).rejects.toThrow();
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await host.registry.invoke('notify:remote-command', [{ type: 'answer', id: shared.id, answer: { answers: [{ pick: 'Monday' }, { words: 'Sam' }] }, version: 1 }, { device: 'iPhone' }]);
+    vi.useRealTimers();
+    expect(await call).toMatchObject({ reply: 'Who tells customers? → Sam', picks: ['Monday', ''] });
+    expect((await host.registry.invoke<NotifySharedState>('notify:remote-snapshot', [])).items[0]).toMatchObject({ state: 'answered', answeredOn: 'iPhone' });
+    host.notify.dispose();
+  });
+
   it("shows the machine the app is on once, and this computer's own question once", async () => {
     vi.spyOn(remotePaneClientController, 'getConnectionState').mockReturnValue(connected);
     vi.spyOn(remotePaneClientController, 'isRemoteModeActive').mockReturnValue(true);
@@ -314,15 +331,12 @@ describe('Notify across machines, through the registered handlers', () => {
     pane.notify.dispose();
   });
 
-  it("refuses a teammate acting as Autopilot on another machine's item before passing it on", async () => {
+  it('reads who added a link, and which machine holds its file, from another machine\'s card', async () => {
     const pane = await startPane();
-    const saved = savedMachines({ studio: stateOf('mac-studio', question('q-1', 'Ship it?', 1_000)) });
-    followSavedMachines(saved.machines);
+    const links = [{ label: 'Plan', path: '/work/plan.html', machine: 'devbox', addedBy: 'Ship orchestrator', addedAt: 5 }, { label: 'PR', url: 'https://x.dev/pull/1', addedBy: 'Autopilot', addedAt: 6 }];
+    followSavedMachines(savedMachines({ studio: stateOf('mac-studio', { ...question('q-1', 'Ship it?', 1_000), links }) }).machines);
     await flush();
-
-    await expect(pane.notify.runRemote({ type: 'agent-answer', id: 'studio:q-1', answer: { approved: true }, because: 'trust me' }, 'build-mac', 'teammate@example.com'))
-      .rejects.toMatchObject({ code: 'ERR_NOTIFY_NOT_AUTOPILOT' });
-    expect(saved.sent).toEqual([]);
+    expect(pane.notify.snapshot().items.find(item => item.id === 'studio:q-1')?.links).toEqual(links);
     pane.notify.dispose();
   });
 
@@ -511,21 +525,19 @@ describe('Approvals items, through the registered handlers', () => {
     ['session-pane', { id: 'session-pane', name: 'Launch' }],
     ['worker', { id: 'worker', name: 'api-fix' }],
     ['loose', { id: 'loose', name: 'docs' }],
-    ['run-1', { id: 'run-1', name: 'deal-watch · Nov 16 09:00' }],
-    ['run-2', { id: 'run-2', name: 'deal-watch · Nov 17 09:00' }],
-    ['run-3', { id: 'run-3', name: 'deal-watch · Nov 18 09:00' }],
   ]);
   const launch = { id: 'session-1', name: 'Launch', paneId: 'session-pane' };
   const later = { id: 'session-2', name: 'Later', paneId: 'later-pane' };
   let openSessions = [launch, later];
+  let sessionTriggers: Array<{ id: string; triggers: Array<{ enabled: boolean; cron?: string }> }> = [];
   const sessionListeners = new Set<() => void>();
   const sessions = {
     approvalSession: (paneId: string) => paneId === 'session-pane' ? { ...launch, orchestrator: true } : paneId === 'worker' ? launch : undefined,
-    approvalSessionsById: () => new Map(openSessions.map(session => [session.id, session])),
     approvalSessionRecord: (sessionId: string) => {
       const session = openSessions.find(candidate => candidate.id === sessionId);
       return session ? { name: session.name, paneId: session.paneId, archived: false } : undefined;
     },
+    triggers: () => sessionTriggers,
     on: (_event: 'changed', listener: () => void) => { sessionListeners.add(listener); },
     off: (_event: 'changed', listener: () => void) => { sessionListeners.delete(listener); },
   };
@@ -534,167 +546,40 @@ describe('Approvals items, through the registered handlers', () => {
     openSessions = openSessions.filter(session => session.id !== sessionId);
     for (const listener of sessionListeners) listener();
   };
-  afterEach(() => { openSessions = [launch, later]; });
+  afterEach(() => { openSessions = [launch, later]; sessionTriggers = []; });
 
   /** A Pane with Sessions and, optionally, a Session inbox. */
-  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>, loopManager?: LoopManager) {
+  async function startWithSessions(inbox?: ReturnType<typeof inboxOf>) {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
-    await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true } });
+    await configManager.updateConfig({ notify: { enabled: true } });
     const services = {
       configManager,
       sessionManager: { getSession: (id: string) => panes.get(id) },
       getMainWindow: () => null,
       orchestrationSessionManager: sessions,
       sessionInbox: inbox,
-      loopManager,
     };
     return { configManager, registry, notify: registerNotifyHandlers(ipcMain, services, registry) };
   }
 
-  it('lets a later run of a loop update the card an earlier run posted, and nobody else (#1446)', async () => {
-    const db = createLoopTestDb();
-    let run = 0;
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async () => ({ sessionId: `run-${++run}` }),
-      archiveRun: async () => true,
-      projectExists: () => true,
-      prepareSession: async target => target,
-    });
-    const loop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-    await loops.runNow(loop.id);
-    await loops.runNow(loop.id);
-    const pane = await startWithSessions(undefined, loops);
-    const posted = await pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      ui: 'options', caller: { paneId: 'run-1', panelId: 'run-1-tab' }, title: '3 new deals?', context: 'Two under $40.',
-      choices: [{ label: 'Got it' }, { label: 'Not interested' }], returnAfterMs: 1,
-    }]);
-    const id = pane.notify.snapshot().items[0].id;
-    expect(posted).toMatchObject({ waiting: true });
-    // A loop refreshing its own card has no question of the person's to quote: no --asked.
-    const update = (paneId: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      update: id, whatChanged: 'Now 5 deals', title: '5 new deals?', caller: { paneId, panelId: `${paneId}-tab` }, returnAfterMs: 1,
-    }]);
-
-    await expect(update('loose')).rejects.toMatchObject({ code: 'ERR_NOTIFY_NOT_READER' });
-    await update('run-2');
-    expect(pane.notify.snapshot().items).toMatchObject([{ title: '5 new deals?', revision: { asked: '' } }]);
-
-    // Once the person answers, the card stays answered: a later run can no longer reopen it.
-    await pane.notify.run({ type: 'answer', id, answer: { choice: 'Got it' } });
-    await expect(update('run-2')).rejects.toMatchObject({ code: expect.stringMatching(/^ERR_NOTIFY_/u) });
-    pane.notify.dispose();
-  });
-
-  // T-181 review 2: an --update keeps serving the card it changes, so its pages are checked with that card's scope.
-  it('checks an update\'s pages with the scope of the card it changes, not the updating run\'s', async () => {
-    const work = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'pane-update-scope-'));
-    const first = panes.get('run-1');
-    try {
-      await fsPromises.mkdir(path.join(work, 'mock'), { recursive: true });
-      await fsPromises.mkdir(path.join(work, 'current'), { recursive: true });
-      await fsPromises.writeFile(path.join(work, 'current', 'b.png'), 'B');
-      const mock = path.join(work, 'mock', 'index.html');
-      await fsPromises.writeFile(mock, '<img src="../current/b.png">');
-      const run1 = { id: 'run-1', name: 'deal-watch · Nov 16 09:00', worktreePath: work };
-      panes.set('run-1', run1);
-      const db = createLoopTestDb();
-      let run = 0;
-      const loops = new LoopManager({
-        repo: new LoopRepository(() => db),
-        startRun: async () => ({ sessionId: `run-${++run}` }),
-        archiveRun: async () => true,
-        projectExists: () => true,
-        prepareSession: async target => target,
-      });
-      const loop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-      await loops.runNow(loop.id);
-      await loops.runNow(loop.id);
-      const pane = await startWithSessions(undefined, loops);
-      await pane.registry.invoke<NotifyResult>('runpane:notify', [{ ui: 'options', caller: { paneId: 'run-1', panelId: 'run-1-tab' }, title: '3 new deals?', context: 'Two under $40.', choices: [{ label: 'Got it' }, { label: 'Not interested' }], returnAfterMs: 1 }]);
-      const id = pane.notify.snapshot().items[0].id;
-      const pageWarnings = async (request: Record<string, PaneCommandValue>) => {
-        const checked = await pane.registry.invoke<{ warnings: string[] }>('runpane:notify:check', [{ title: '5 new deals?', caller: { paneId: 'run-2', panelId: 'run-2-tab' }, links: [{ label: 'Deals', path: mock }], ...request }]);
-        return checked.warnings.filter(warning => warning.includes('references')).join('\n');
-      };
-      // run-2 updating run-1's card: run-1's worktree applies, as it will when the card is served.
-      expect(await pageWarnings({ update: id, whatChanged: 'Now 5 deals' })).toBe('');
-      // A new card from run-2 (no worktree): the page's folder only.
-      expect(await pageWarnings({ ui: 'options', context: 'Five.', choices: [{ label: 'Got it' }, { label: 'Not interested' }] })).toMatch(/\.\.\/current\/b\.png: outside/);
-      pane.notify.dispose();
-    } finally {
-      if (first) panes.set('run-1', first);
-      await fsPromises.rm(work, { recursive: true, force: true });
-    }
-  });
-
-  it('acts on the run\'s own Q-n card before another run\'s, and else on the newest (#1451 FU-2)', async () => {
-    const db = createLoopTestDb();
-    let run = 0;
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async () => ({ sessionId: `run-${++run}` }),
-      archiveRun: async () => true,
-      projectExists: () => true,
-      prepareSession: async target => target,
-    });
-    const loop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-    for (let index = 0; index < 3; index += 1) await loops.runNow(loop.id);
-    const pane = await startWithSessions(undefined, loops);
-    const ask = (paneId: string, title: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      ui: 'options', caller: { paneId, panelId: `${paneId}-tab` }, title, context: 'Deals.', choices: [{ label: 'Got it' }, { label: 'Not interested' }], returnAfterMs: 1,
-    }]);
-    // Each caller's tab is a tab of its run's Pane, so a card is its asker's own by tab.
+  it('keeps the cards of a tab paused while its Session has a repeating trigger on, and withdraws the cards of any other paused tab', async () => {
+    sessionTriggers = [{ id: 'session-1', triggers: [{ enabled: true, cron: '30 7 * * *' }] }, { id: 'session-2', triggers: [{ enabled: false, cron: '0 9 * * *' }] }];
+    const pane = await startWithSessions();
     vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => ({
       id: panelId, sessionId: panelId.replace(/-tab$/u, ''), type: 'terminal', title: panelId,
       state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
     }));
-    // Two runs each asked a Q-1, a minute apart, both still waiting.
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-16T09:00:00Z') });
-    await ask('run-1', 'Q-1: 3 new deals?');
-    vi.setSystemTime(Date.parse('2026-11-16T09:01:00Z'));
-    await ask('run-2', 'Q-1: 4 new deals?');
-    const update = (paneId: string, title: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      update: 'Q-1', whatChanged: 'More deals', title, caller: { paneId, panelId: `${paneId}-tab` }, returnAfterMs: 1,
+    const ask = (paneId: string, title: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
+      ui: 'options', caller: { paneId, panelId: `${paneId}-tab` }, title, context: 'Due today.', choices: [{ label: 'Done' }, { label: 'Later' }], returnAfterMs: 1,
     }]);
-    const titles = () => pane.notify.snapshot().items.map(item => `${item.source.paneId}: ${item.title}`).sort();
+    await ask('session-pane', 'Renew the passport?');
+    await ask('loose', 'Merge the docs fix?');
 
-    // Run 1 updates its own Q-1, never run 2's newer one.
-    await update('run-1', 'Q-1: 5 new deals?');
-    expect(titles()).toEqual(['run-1: Q-1: 5 new deals?', 'run-2: Q-1: 4 new deals?']);
-    // A run with no Q-1 of its own takes the newest one the loop posted.
-    await update('run-3', 'Q-1: 6 new deals?');
-    expect(titles()).toEqual(['run-1: Q-1: 5 new deals?', 'run-2: Q-1: 6 new deals?']);
-    pane.notify.dispose();
-  });
+    terminalPanelManager.emit('pause-changed', { panelIds: ['session-pane-tab', 'loose-tab'], paused: true });
 
-  it("warns a loop off info cards, which disappear before the person is back (#1446)", async () => {
-    const db = createLoopTestDb();
-    const loops = new LoopManager({
-      repo: new LoopRepository(() => db),
-      startRun: async loop => ({ sessionId: loop.projectId ? 'loose' : null }),
-      archiveRun: async () => true,
-      projectExists: () => true,
-      prepareSession: async target => target,
-    });
-    const projectLoop = await loops.save({ name: 'deal-watch', projectId: 1, cron: '0 9 * * *', agent: 'claude', enabled: false });
-    await loops.runNow(projectLoop.id);
-    await loops.save({ name: 'standup', orchestrationSessionId: launch.id, cron: '0 8 * * *', agent: 'claude', initialInput: 'Summarize.', enabled: false });
-    const pane = await startWithSessions(undefined, loops);
-    const ask = (ui: string, paneId: string) => pane.registry.invoke<NotifyResult>('runpane:notify', [{
-      ui, caller: { paneId, panelId: `${paneId}-tab` }, title: '3 new deals', context: 'Two under $40.', returnAfterMs: 1,
-      ...(ui === 'options' && { choices: [{ label: 'Got it' }, { label: 'Not interested' }] }),
-    }]);
-
-    // A project loop's run Pane, and a Session loop's own Session.
-    expect((await ask('info', 'loose')).warnings).toEqual([expect.stringMatching(/^The loop "deal-watch" runs while the person is away.*--ui options/u)]);
-    expect((await ask('info', 'session-pane')).warnings).toEqual([expect.stringMatching(/^The loop "standup"/u)]);
-    // A card that waits is what a loop should post; a Pane no loop runs in is not a loop.
-    expect((await ask('options', 'loose')).warnings ?? []).not.toContainEqual(expect.stringMatching(/^The loop/u));
-    loops.delete(projectLoop.id);
-    expect((await ask('info', 'loose')).warnings).toBeUndefined();
+    expect(pane.notify.snapshot().items.map(item => item.title)).toEqual(['Renew the passport?']);
     pane.notify.dispose();
   });
 
@@ -925,6 +810,9 @@ describe('Approvals items, through the registered handlers', () => {
     }
   });
 
+  /** A link the relaying orchestrator adds says so, and when. */
+  const relayed = { addedBy: expect.stringMatching(/^(?!the ).+ orchestrator$/), addedAt: expect.any(Number) };
+
   it("shows the tab a blocked worker says to act in as its card's main action, and keeps it when the orchestrator relays with its own links (#1975)", async () => {
     const orchestrator = { paneId: 'session-pane', panelId: 'orchestrator-panel' };
     const item = blocked(Date.now());
@@ -936,7 +824,7 @@ describe('Approvals items, through the registered handlers', () => {
     const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
     void pane.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Sign in to Stripe?', context: 'The worker needs the invoices.', links: [pr], caller: orchestrator }]);
     await flush();
-    expect(pane.notify.snapshot().items[0].links).toEqual([signIn, pr]);
+    expect(pane.notify.snapshot().items[0].links).toEqual([signIn, { ...pr, ...relayed }]);
     pane.notify.dispose();
   });
 
@@ -951,14 +839,14 @@ describe('Approvals items, through the registered handlers', () => {
       const inherited = await startWithSessions(inboxOf([blocked(Date.now())]));
       void inherited.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, caller: orchestrator }]);
       await flush();
-      expect(inherited.notify.snapshot().items[0].links).toEqual([status, { label: 'plan.md', path: plan }]);
+      expect(inherited.notify.snapshot().items[0].links).toEqual([status, { label: 'plan.md', path: plan, ...relayed }]);
       inherited.notify.dispose();
 
       const replaced = await startWithSessions(inboxOf([blocked(Date.now())]));
       const pr = { label: 'PR #1', url: 'https://github.com/org/repo/pull/1' };
       void replaced.registry.invoke('runpane:notify', [{ relays: 'in-1', ui: 'ask', title: 'Use the invoice id?', context: `The plan is ${plan}.`, links: [pr], caller: orchestrator }]);
       await flush();
-      expect(replaced.notify.snapshot().items[0].links).toEqual([pr, { label: 'plan.md', path: plan }]);
+      expect(replaced.notify.snapshot().items[0].links).toEqual([{ ...pr, ...relayed }, { label: 'plan.md', path: plan, ...relayed }]);
       replaced.notify.dispose();
     } finally {
       await fsPromises.rm(folder, { recursive: true, force: true });
@@ -1379,7 +1267,7 @@ describe('Approvals related links, through the registered handlers', () => {
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
-    await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true } });
+    await configManager.updateConfig({ notify: { enabled: true } });
     const opened: PaneCommandValue[] = [];
     let pageRefused = false;
     registry.register('runpane:panels:open', async (request: PaneCommandValue) => {
@@ -1438,7 +1326,7 @@ describe('A card that links a Pane tab (#1975), through the registered handlers'
     const registry = new PaneCommandRegistry();
     const configManager = new ConfigManager();
     await configManager.initialize();
-    await configManager.updateConfig({ notify: { showOutsidePane: false, enabled: true } });
+    await configManager.updateConfig({ notify: { enabled: true } });
     const focused: PaneCommandValue[] = [];
     registry.register('runpane:panes:focus', async (request: PaneCommandValue) => { focused.push(request); return { ok: true }; });
     vi.spyOn(panelManager, 'getPanel').mockImplementation(panelId => panelId === 'signin-tab' ? {

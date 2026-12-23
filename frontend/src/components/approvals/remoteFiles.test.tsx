@@ -55,7 +55,7 @@ describe('an approval from another machine opens its files here', () => {
 
   it('an image from another machine shows as the image, fitted', () => {
     const markup = renderToStaticMarkup(<MachineDocView doc={{ kind: 'image', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }} label="shot.png" machine="tylers-mac-mini" />);
-    expect(markup).toContain('data-testid="autopilot-image-doc"');
+    expect(markup).toContain('data-testid="linked-image-doc"');
     expect(markup).toContain('src="data:image/png;base64,iVBORw0KGgo="');
     expect(markup).not.toContain('approvals-machine-text');
   });

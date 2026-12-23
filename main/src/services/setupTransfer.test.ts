@@ -144,6 +144,12 @@ describe('exportSetup', () => {
     expect(file.sections.customCommands?.map(command => command.command)).toEqual(['~/bin/serve.cmd', '~\\tools\\x.exe --flag', 'C:\\Users\\Anabel\\x.exe']);
   });
 
+  it('transfers the default Session workflow with its behavior', async () => {
+    const config = { defaultSessionInstructionMode: 'custom', defaultSessionProfile: 'Use the project guide.' } as const;
+    const { file } = await exportSetup(sources({ config }), ['agentPresets'], NOW);
+    expect(readSetupFile(JSON.stringify(file), 'setup.json').sections.agentPresets).toMatchObject(config);
+  });
+
   it('summarizes each row for the card', async () => {
     const { rows } = await exportSetup(sources({
       config: { defaultOrchestratorAgent: 'claude', defaultSessionCommand: 'codex --yolo', agentContext: { registerMcp: false }, appearanceMode: 'system', systemDarkTheme: 'dusk' },
@@ -210,6 +216,15 @@ describe('readSetupFile', () => {
     const file = readSetupFile(JSON.stringify({
       ...setupFile({}),
       sections: { preferences: { notesEnabled: true, profilesEnabled: true, profiles: { enabled: ['greenfield'] } } },
+    }), 'pane-setup.json');
+
+    expect(file.sections).toEqual({ preferences: { notesEnabled: true } });
+  });
+
+  it('ignores the Profiles switch in an older Pane\'s file, so importing never undoes the choice here (D-718)', () => {
+    const file = readSetupFile(JSON.stringify({
+      ...setupFile({}),
+      sections: { preferences: { notesEnabled: true, sessionProfilesEnabled: true } },
     }), 'pane-setup.json');
 
     expect(file.sections).toEqual({ preferences: { notesEnabled: true } });

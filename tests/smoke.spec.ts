@@ -70,6 +70,8 @@ async function openSettings(page: Page) {
   const collapseSidebarButton = page.getByRole('button', { name: 'Collapse sidebar' });
   await expect(collapseSidebarButton).toBeVisible({ timeout: 5000 });
   await collapseSidebarButton.click();
+  // The collapsed sidebar has its own Settings button: one found before the swap is gone when it is clicked.
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeVisible({ timeout: 5000 });
 
   const settingsButton = page.getByRole('button', { name: 'Settings' }).first();
   await expect(settingsButton).toBeVisible({ timeout: 5000 });

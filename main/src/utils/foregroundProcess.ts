@@ -63,3 +63,20 @@ export async function readForegroundGroupMembers(shellPid: number): Promise<Fore
   }
   return { pgid, members };
 }
+
+/** Every shell with a job in the background or stopped, by pid. POSIX only. */
+export async function readShellsWithJobs(): Promise<Set<number>> {
+  const { stdout } = await execFileAsync('ps', ['-A', '-o', 'pid=,ppid=,pgid=,tty='], { encoding: 'utf8', timeout: PS_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
+  return shellsWithJobs(stdout);
+}
+
+/**
+ * A shell's job is its own child, leads a process group and shares the shell's terminal. The helpers
+ * prompts keep running are not: gitstatusd and powerlevel10k's worker are detached from the shell, and
+ * zsh-async's has a terminal of its own.
+ */
+export function shellsWithJobs(psOutput: string): Set<number> {
+  const rows = psOutput.split('\n').map(line => line.trim().split(/\s+/u)).filter(row => row.length === 4);
+  const terminals = new Map(rows.map(([pid, , , tty]) => [pid, tty]));
+  return new Set(rows.filter(([pid, parent, group, tty]) => pid === group && terminals.get(parent) === tty).map(([, parent]) => Number(parent)));
+}

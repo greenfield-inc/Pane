@@ -128,14 +128,21 @@ function pairingFailure(code: string, name: string): RelayPairingError {
 const RELAY_PAIRING_TIMEOUT_MS = 10_000;
 
 /** A pairing request's answer: its status and JSON body, read within RELAY_PAIRING_TIMEOUT_MS or thrown. */
-export async function fetchWithin(fetch: RemoteFetch, url: string, init: Parameters<RemoteFetch>[1]): Promise<{ ok: boolean; status: number; body: unknown }> {
+export async function fetchWithin(fetch: RemoteFetch, url: string, init?: Parameters<RemoteFetch>[1]): Promise<{ ok: boolean; status: number; body: unknown }> {
   const abort = new AbortController();
+  const outer = init?.signal;
+  const onOuterAbort = () => abort.abort();
+  if (outer) {
+    if (outer.aborted) abort.abort();
+    else outer.addEventListener('abort', onOuterAbort, { once: true });
+  }
   const timer = setTimeout(() => abort.abort(), RELAY_PAIRING_TIMEOUT_MS);
   try {
     const response = await fetch(url, { ...init, signal: abort.signal });
     return { ok: response.ok, status: response.status, body: await response.json() };
   } finally {
     clearTimeout(timer);
+    outer?.removeEventListener('abort', onOuterAbort);
   }
 }
 
@@ -309,13 +316,18 @@ const statusSchema = boundary.object({
   since: boundary.nullable(boundary.string),
 });
 
-/** When the relay says the computer told it it went to sleep, that time; otherwise null. */
-export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile): Promise<string | null> {
+/** Whether the relay last heard from the computer, heard it go to sleep, or lost it, and since when; null when the relay can't say. */
+export async function relayStatus(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<{ state: 'online' | 'asleep' | 'offline'; since: string | null } | null> {
   try {
-    const response = await fetch(`https://${profile.relay.domain}/v1/status/${profile.relay.computerId}`, { cache: 'no-store' });
-    const status = decodeOptionalBoundary(await response.json(), statusSchema);
-    return status?.state === 'asleep' ? status.since : null;
+    const response = await fetchWithin(fetch, `https://${profile.relay.domain}/v1/status/${profile.relay.computerId}`, { cache: 'no-store', signal });
+    return decodeOptionalBoundary(response.body, statusSchema) ?? null;
   } catch {
     return null;
   }
+}
+
+/** When the relay says the computer told it it went to sleep, that time; otherwise null. */
+export async function relayAsleepSince(fetch: RemoteFetch, profile: RelayConnectionProfile, signal?: AbortSignal): Promise<string | null> {
+  const status = await relayStatus(fetch, profile, signal);
+  return status?.state === 'asleep' ? status.since : null;
 }

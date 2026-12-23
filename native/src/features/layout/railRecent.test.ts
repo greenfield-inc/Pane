@@ -15,6 +15,15 @@ describe('initials', () => {
     expect(initials('v2.release')).toBe('VR');
   });
 
+  it('skips joining words, unless the name has no others', () => {
+    expect(initials('Chief of Staff')).toBe('CS');
+    expect(initials('Spanner to Postgres migration')).toBe('SP');
+    expect(initials('T-211 · Mobile app')).toBe('T2');
+    expect(initials('Release · notes')).toBe('RN');
+    expect(initials('to do')).toBe('DO');
+    expect(initials('On the')).toBe('OT');
+  });
+
   it('takes the first two characters of a single word', () => {
     expect(initials('pane')).toBe('PA');
     expect(initials('x')).toBe('X');

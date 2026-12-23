@@ -23,7 +23,7 @@ const MODULE = /^(?:node:)?child_process$/u;
 const STARTERS = new Set(["spawn", "spawnSync", "execFile", "execFileSync"]);
 // Programs that exist only on macOS or Linux, so a call that names one never runs on Windows.
 const NOT_ON_WINDOWS = new Set([
-  "ditto", "du", "fc-list", "lsof", "open", "osascript", "plutil", "ps", "sh", "sudo", "sysctl", "system_profiler", "systemctl", "top",
+  "dbus-send", "ditto", "du", "fc-list", "lsof", "open", "osascript", "plutil", "ps", "sh", "sudo", "sysctl", "system_profiler", "systemctl", "top",
   "uname", "which", "wslpath", "xclip",
 ]);
 

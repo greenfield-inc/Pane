@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useState, type RefObject } from 'react';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { boxText, type ReplyBoxName } from '@shared/approvalReply';
 import { dictationPreview } from '@shared/voice/dictationMic';
@@ -10,7 +10,6 @@ import { useControllerActions } from '@/features/controller/useControllerActions
 import { setBoxText, useReplyDraft } from '@/features/notify/replyDrafts';
 import { AttachSheet } from '@/features/upload/AttachSheet';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
-import type { useUploads } from '@/features/upload/useUploads';
 import { DictationKeys } from '@/features/voice/DictationKeys';
 import { DictationMic, RecordingTime } from '@/features/voice/DictationMic';
 import { DictationSheets, useDictationSheets, VoiceSavedNotice } from '@/features/voice/DictationSheets';
@@ -18,13 +17,14 @@ import { VoiceMessage } from '@/features/voice/VoiceMessage';
 import { scaleType, useTheme } from '@/theme';
 import { Icon, pressedOpacity, Text } from '@/ui';
 
+import type { useReplyUploads } from './ReplyUploads';
 import { useReplyVoice } from './ReplyVoice';
 
 /**
- * One place to type a reply on an approval: the card's reply box, or the picked option's own. Every
+ * One place to type a reply on an approval: the card's reply box, or a question's own words. Every
  * one has its mic just left of Send. What's typed lives in the card's draft (`replyDrafts`).
  */
-export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend, uploads, autoFocus, dictatesByController, testID }: {
+export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend, uploads, autoFocus, inputRef, dictatesByController, testID }: {
   card: string;
   box: ReplyBoxName;
   label: string;
@@ -35,8 +35,10 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
   busy: boolean;
   onSend: () => void;
   /** Files can go with the reply; without it there is no +. */
-  uploads?: ReturnType<typeof useUploads>;
+  uploads?: ReturnType<typeof useReplyUploads>;
   autoFocus?: boolean;
+  /** The text field, for a card to focus it (a pick that needs words). */
+  inputRef?: RefObject<TextInput | null>;
   /** A controller's R2 dictates here. */
   dictatesByController?: boolean;
   testID: string;
@@ -76,7 +78,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
             {dictationPreview(text, voice.preview) || (recording ? 'Listening…' : voice.phase === 'starting' ? 'Starting…' : 'Finishing…')}
           </Text>
         ) : (
-          <TextInput {...autocorrect} testID={`${testID}-text`} accessibilityLabel={label} placeholder={placeholder} placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
+          <TextInput {...autocorrect} ref={inputRef} testID={`${testID}-text`} accessibilityLabel={label} placeholder={placeholder} placeholderTextColor={colors.textMuted} selectionColor={colors.accent}
             value={text} onChangeText={next => setBoxText(card, box, next)} multiline editable={!busy} autoFocus={autoFocus} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             style={[scaleType(styles.input, theme.uiScale), { color: colors.text }]} />
         )}
@@ -84,7 +86,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
           ? <DictationKeys testID={`${testID}-dictation`} onCancel={voice.cancel} onKeep={() => voice.finish()} />
           : <DictationMic testID={`${testID}-mic`} variant="chat" voice={voice} blocked={busy} onSetup={() => sheets.openSetup()} onOptions={sheets.openOptions} timer="none" />}
         <Focusable enabled={sendable} onActivate={onSend}>
-          <Pressable testID={`${testID}-send`} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !sendable, busy }} disabled={!sendable} onPress={onSend}
+          <Pressable testID={`${testID}-send`} accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: !sendable, busy }} disabled={!sendable} onPress={() => { onSend(); Keyboard.dismiss(); }}
             android_ripple={{ color: colors.border, borderless: true, radius: 22, foreground: true }} style={({ pressed }) => [styles.target, { opacity: pressedOpacity(pressed) }]}>
             <View style={[styles.send, { backgroundColor: sendable ? colors.accent : colors.surfacePressed }]}>
               {busy ? <ActivityIndicator size="small" color={colors.textSecondary} /> : <Icon ios="arrow.up" android="arrow_upward" size={16} color={sendable ? colors.onAccent : colors.textMuted} />}
@@ -100,7 +102,7 @@ export function ReplyBox({ card, box, label, placeholder, canSend, busy, onSend,
         </Pressable>
       ) : null}
       <DictationSheets sheets={sheets} voice={voice} />
-      {uploads ? <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source)} /> : null}
+      {uploads ? <AttachSheet visible={attaching} onClose={() => setAttaching(false)} onPick={source => void uploads.attach(source, box)} /> : null}
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { profileAvatar, profileDisplayName } from './profileAvatar';
+import { profileAvatar, profileDisplayName } from '../../../shared/profileAvatar';
 import { profileEntryName } from '../../../shared/agentProfiles';
 
 describe('profileAvatar', () => {

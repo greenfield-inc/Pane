@@ -93,6 +93,9 @@ describe('which Sessions can run as a chat', () => {
     expect(reason({ agent: 'claude', launchCommand: 'claude', runtime: 'wsl' })).toContain('WSL');
     expect(reason({ agent: 'claude', launchCommand: 'claude', resume: 'abc' })).toContain('terminal conversation');
     expect(reason({ agent: 'claude', launchCommand: 'claude', promoted: true })).toContain('terminal conversation');
+    // Already in a chat: only a conversation that came from a terminal had its --model taken by Switch to chat.
+    expect(reason({ agent: 'claude', launchCommand: 'claude --model opus', promoted: true, inChat: true })).toBeUndefined();
+    expect(reason({ agent: 'claude', launchCommand: 'claude --model opus', inChat: true })).toContain('claude --model opus');
     expect(reason({ agent: 'aider' })).toContain("don't run aider");
     expect(sessionChatLaunch({ agent: 'cursor', launchCommand: 'cursor-agent --force --trust' })).toEqual({ launch: { kind: 'agent', fullAccess: true } });
   });
