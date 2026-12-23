@@ -72,6 +72,15 @@ install heartbeat. It is off when any of these holds:
   (the install ID, identity) are dropped, so once the file reads, its
   analytics settings stand as they were.
 
+## Addresses Stay on This Computer
+
+PostHog adds addresses to events after its own masking: a clicked link's (`attr__href`,
+`$external_click_url`, `$elements_chain`), the page's (`$current_url`, `$pathname`, `$host` and
+their `$initial_` and `$session_entry_` copies) and its referrer. A page view also carries the
+window title, which is the open Pane's name. `removeAddresses` in
+`frontend/src/services/posthog.ts` takes all of them out as the SDK's `before_send` step, along
+with any other value that is an address or a path. Keep it the last step.
+
 ## Required Event Context
 
 Every first-run funnel event must include:
@@ -351,6 +360,7 @@ or add coverage in:
 - `main/src/services/analyticsManager.test.ts` (error events and the heartbeat)
 - `main/src/utils/analyticsEnvironment.test.ts` (environment tags)
 - `frontend/src/services/posthog.test.ts` (aliases and environment tags on events)
+- `frontend/src/services/posthogAddresses.test.ts` (no address or path in what the SDK sends)
 - `main/src/services/pairingAnalytics.test.ts` and `frontend/src/hooks/pairingReport.test.ts` (pairing and certificate events)
 - `tests/analytics-consent.spec.ts`
 

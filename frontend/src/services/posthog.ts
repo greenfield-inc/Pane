@@ -1,4 +1,4 @@
-import posthog from 'posthog-js/dist/module.no-external';
+import posthog, { type CaptureResult } from 'posthog-js/dist/module.no-external';
 import type { AnalyticsIdentity } from '../../../shared/types/config';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
@@ -47,6 +47,33 @@ function compactProperties(properties: AnalyticsProperties): CompactAnalyticsPro
     if (value !== undefined) compacted[key] = value;
   }
   return compacted;
+}
+
+// What PostHog fills with an address, or with the window title (the open Pane's name).
+const ADDRESS_KEY = /^(?:\$.*(?:url|host|pathname|referrer|referring_domain)|attr__href|title)$/;
+// Any other value that is an address or a path.
+const ADDRESS_VALUE = /:\/\/|^(?:mailto:|(?:~|\.{1,2}|[a-z]:)?[\\/])/i;
+
+/**
+ * The last step before the SDK sends an event. PostHog adds addresses after its own masking: a clicked link's,
+ * this page's, and where the page was opened from. Settings › Privacy says that none of them leaves this computer.
+ */
+function removeAddresses(event: CaptureResult | null): CaptureResult | null {
+  if (!event) return null;
+  const { properties, $set, $set_once } = event;
+  // The SDK sends events as JSON, so reading them back as JSON loses nothing that would have been sent.
+  const cleaned: Pick<CaptureResult, 'properties' | '$set' | '$set_once'> = JSON.parse(
+    JSON.stringify({ properties, $set, $set_once }),
+    (key, value) => ADDRESS_KEY.test(key) || (typeof value === 'string' && ADDRESS_VALUE.test(value)) ? undefined : value,
+  );
+  // The clicked elements come a second time as one string, the link's address inside. Write it again without.
+  if (properties.$elements_chain) {
+    const elements: Array<{ tag_name: string; nth_child: number; nth_of_type: number }> = cleaned.properties.$elements ?? [];
+    cleaned.properties.$elements_chain = elements
+      .map((element) => `${element.tag_name}:nth-child="${element.nth_child}"nth-of-type="${element.nth_of_type}"`)
+      .join(';');
+  }
+  return { ...event, ...cleaned };
 }
 
 function personProperties(identity?: AnalyticsIdentity): Record<string, JsonValue> {
@@ -197,6 +224,7 @@ export function initPostHog(config: PostHogConfig, options: PostHogInitOptions =
       },
       mask_all_text: true,
       mask_all_element_attributes: true,
+      before_send: removeAddresses,
       // Error boundaries report sanitized app exceptions through main. Never
       // capture console errors (which can contain CLI output, code or prompts).
       capture_exceptions: false,

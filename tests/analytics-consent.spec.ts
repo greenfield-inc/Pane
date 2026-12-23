@@ -162,6 +162,8 @@ test('bundled analytics preserves identity and opt-out without remote code, conf
   const identified = parseCapturedEvents(requests).find((event) => event.event === '$identify');
   expect(identified?.properties?.distinct_id).toBe(identity.distinctId);
   expect(identified?.$set).toMatchObject({ install_id: identity.installId });
+  // PostHog adds the page's own address to every event; Pane takes it out again.
+  expect(JSON.stringify(parseCapturedEvents(requests))).not.toContain(new URL(baseURL).host);
   expect(flagOrConfigRequests(requests)).toEqual([]);
   expect(remoteScripts).toEqual([]);
 
