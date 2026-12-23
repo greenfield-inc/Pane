@@ -88,6 +88,7 @@ const BROWSER_SPECS = [
   'remote-pwa-terminal-size.spec.ts',
   'remote-pwa-view-state.spec.ts',
   'remote-runtime-state.spec.ts',
+  'remote-setup-draft.spec.ts',
   'resume-selection.spec.ts',
   'review-availability.spec.ts',
   'safe-saving.spec.ts',
