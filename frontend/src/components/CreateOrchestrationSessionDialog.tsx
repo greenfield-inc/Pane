@@ -282,8 +282,8 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
             </div>
           )}
           {account && (
-            <div className="space-y-2">
-              <span className="block text-label font-medium text-text-primary">Account</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-label font-medium text-text-primary">Account</span>
               <NewSessionAccountField account={account} disabled={isSubmitting} />
             </div>
           )}

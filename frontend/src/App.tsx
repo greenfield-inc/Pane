@@ -75,6 +75,7 @@ import { KeymapNotice } from './components/KeymapNotice';
 import { MovedLoopsDialog } from './components/MovedLoopsDialog';
 import { RestartToUpdateToast } from './components/RestartToUpdateToast';
 import { ApprovalSentToast } from './components/approvals/ApprovalSentToast';
+import { AccountSwitchToast } from './components/accounts/AccountSwitchToast';
 import { useRestartToUpdateStore, useRestartToUpdateSync } from './stores/restartToUpdateStore';
 import { createVisibilityAwareInterval } from './utils/performanceUtils';
 import { useWindowActive } from './hooks/useWindowActive';
@@ -1166,6 +1167,7 @@ function App() {
         <TriggerSheet />
         <RestartToUpdateToast />
         <ApprovalSentToast />
+        <AccountSwitchToast />
         <HealthCardPopups suppressed={isSettingsOpen || isOnboardingOpen || isWelcomeOpen} />
         <KeySequenceHint />
         <KeymapNotice

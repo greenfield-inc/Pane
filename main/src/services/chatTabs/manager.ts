@@ -31,6 +31,8 @@ import type { ChatWorkerEvidence } from '../sessionWorkers';
 import { transcriptMarkdown, transcriptPrompt, writeTranscriptFile } from './transcriptFile';
 import { shortNameOption } from './startingModels';
 import { profilesOn } from '../agentFarm/profilesFeature';
+import type { AccountId } from '../../../../shared/types/agentAccounts';
+import type { RunningAccount } from '../agentAccounts';
 
 /** Everything the agent process needs, rebuilt at every start. Never saved. */
 export interface ResolvedLaunch {
@@ -50,6 +52,8 @@ export interface ResolvedLaunch {
   agentVersion?: string;
   /** The agent runs on an account the person added, which a terminal tab can't sign in to once it is signed out. */
   addedAccount?: boolean;
+  /** The Claude or ChatGPT account the agent starts on. */
+  account?: AccountId;
 }
 
 /** Events a chat tab sends to every viewer. */
@@ -443,6 +447,14 @@ export class ChatTabManager {
   }
 
   runningPanelIds(): string[] { return [...this.tabs.entries()].flatMap(([panelId, tab]) => tab.runtime?.isAlive() ? [panelId] : []); }
+  /** The account each running Claude or Codex chat started on. */
+  runningAccounts(): RunningAccount[] {
+    return [...this.tabs].flatMap(([panelId, tab]) => {
+      const paneId = this.options.store.panel(panelId)?.sessionId;
+      const id = tab.launch?.account;
+      return tab.runtime?.isAlive() && paneId && id ? [{ paneId, orchestrationSessionId: this.options.store.state(panelId)?.orchestrationSessionId, id }] : [];
+    });
+  }
   processId(panelId: string): number | undefined { return this.tabs.get(panelId)?.runtime?.pid; }
   /** Each running chat tab's adapter process, with its Pane and tab. */
   getPanelPids(): Array<{ pid: number; sessionId: string; panelId: string }> {

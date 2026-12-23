@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, Lock, LogIn, MoreHorizontal, Plus } from 'lucide-react';
+import { Check, MoreHorizontal, Plus } from 'lucide-react';
+import { betterAccount, canUseAccount } from '../../../../../shared/accountLimits';
 import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, accountNameProblem, accountTitle, isOriginalAccount, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../../../shared/types/agentAccounts';
-import { accountLabel, accountsAnswer, orShowFailure, startAccountSignIn, useAccountsStore, useThisComputer } from '../../../stores/accountsStore';
+import { accountLabel, accountsAnswer, announceAccountSwitch, orShowFailure, startAccountSignIn, useAccountsStore, useThisComputer } from '../../../stores/accountsStore';
 import { cn } from '../../../utils/cn';
+import { AccountRow } from '../../accounts/AccountUsage';
 import { ConfirmDialog } from '../../ConfirmDialog';
 import { RenameDialog } from '../../CompactSessionMenu';
-import { AccountMark } from '../../ui/AccountMark';
 import { agentIdIcon } from '../../ui/brandIconRegistry';
+import { useNow } from '../../notify/useNow';
 import { Button } from '../../ui/Button';
 import { Dropdown, type DropdownItem } from '../../ui/Dropdown';
 import { Modal, ModalBody, ModalFooter, ModalHeader } from '../../ui/Modal';
@@ -17,6 +19,7 @@ import { SettingsPage } from '../SettingRow';
 export function AccountsSettings() {
   const { accounts, loaded, statuses, error } = useAccountsStore();
   const thisComputer = useThisComputer();
+  const now = useNow();
   const [adding, setAdding] = useState<AccountVendor | null>(null);
   const [renaming, setRenaming] = useState<AgentAccount | null>(null);
   const [removing, setRemoving] = useState<AgentAccount | null>(null);
@@ -27,34 +30,39 @@ export function AccountsSettings() {
   const change = (action: Promise<object>, failure: string) => {
     void orShowFailure(failure, action.then(() => useAccountsStore.getState().load()));
   };
+  const setDefault = async (account: AgentAccount) => {
+    await accountsAnswer(window.electronAPI?.accounts?.setDefault(account.id));
+    await useAccountsStore.getState().load();
+  };
+  const makeDefault = (account: AgentAccount, previous: AgentAccount | undefined) => {
+    void orShowFailure('Could not change the default account', setDefault(account).then(() => announceAccountSwitch(account, () => {
+      if (previous) void orShowFailure('Could not change the default account back', setDefault(previous));
+    })));
+  };
 
   return (
-    <SettingsPage title="Accounts" description={`Your Claude and ChatGPT subscriptions. Each computer signs in for itself: the vendor's own tool keeps the login on ${thisComputer}, and Pane keeps only the name.`}>
+    <SettingsPage title="Accounts" description={`Each computer signs in for itself. The ticked account is the default on ${thisComputer}.`}>
       {error && <p role="alert" className="text-sm text-status-error">{error}</p>}
       <div id={settingDomId('accounts')} data-setting-id="accounts" tabIndex={-1} className="space-y-8 outline-none">
         {loaded && !error && ACCOUNT_VENDORS.map(vendor => {
           const { label } = ACCOUNT_VENDOR_INFO[vendor];
           const own = accounts.filter(account => account.vendor === vendor);
+          const current = own.find(account => account.isDefault);
+          const better = current && betterAccount(own, statuses, current, now);
           return (
             <section key={vendor} aria-label={`${label} accounts`}>
-              <div className="flex items-center gap-2 border-b border-border-primary pb-2">
+              <div className="flex items-center gap-2 pb-2">
                 <span className="text-text-primary">{agentIdIcon(vendor, 'h-4 w-4')}</span>
                 <h3 className="text-sm font-semibold text-text-primary">{label}</h3>
-                <span className="text-xs text-text-tertiary">{own.length}</span>
-                <Button type="button" variant="secondary" size="sm" className="ml-auto" onClick={() => setAdding(vendor)}><Plus className="mr-1.5 h-3.5 w-3.5" />Add a {label} account</Button>
+                <Button type="button" variant="ghost" size="sm" className="ml-auto" aria-label={`Add account to ${label}`} onClick={() => setAdding(vendor)}><Plus className="mr-1.5 h-3.5 w-3.5" />Add account</Button>
               </div>
-              <div className="divide-y divide-border-primary">
-                {own.map(account => <AccountRow key={account.id} account={account} status={statuses[account.id]} thisComputer={thisComputer}
-                  onMakeDefault={() => change(accountsAnswer(window.electronAPI?.accounts?.setDefault(account.id)), 'Could not change the default account')}
-                  onRename={() => setRenaming(account)} onRemove={() => setRemoving(account)} />)}
+              <div className="overflow-hidden rounded-lg border border-border-primary">
+                {own.map(account => <SettingsAccount key={account.id} account={account} status={statuses[account.id]} thisComputer={thisComputer} best={account.id === better} now={now}
+                  onMakeDefault={() => makeDefault(account, current)} onRename={() => setRenaming(account)} onRemove={() => setRemoving(account)} />)}
               </div>
             </section>
           );
         })}
-      </div>
-      <div className="flex gap-3 rounded-lg border border-border-primary bg-surface-secondary px-4 py-3 text-xs leading-relaxed text-text-secondary">
-        <Lock className="mt-0.5 h-4 w-4 flex-none text-text-tertiary" aria-hidden="true" />
-        <p><strong className="font-semibold text-text-primary">Pane never holds a login.</strong> "Sign in" runs Claude Code's or Codex's own sign-in, which keeps the login in its own folder on {thisComputer}. Names sync to your other computers; logins never leave the computer they were made on. Pane never switches accounts by itself.</p>
       </div>
       {adding && <AddAccountDialog vendor={adding} taken={accounts.filter(account => account.vendor === adding && !account.removed).map(account => account.name)} onClose={() => setAdding(null)} />}
       {renaming && <RenameDialog noun="account" initialName={renaming.name} selectOnOpen onClose={() => setRenaming(null)}
@@ -76,64 +84,42 @@ export function AccountsSettings() {
   );
 }
 
-function AccountRow({ account, status, thisComputer, onMakeDefault, onRename, onRemove }: {
-  account: AgentAccount; status: AgentAccountStatus | undefined; thisComputer: string; onMakeDefault: () => void; onRename: () => void; onRemove: () => void;
+function SettingsAccount({ account, status, thisComputer, best, now, onMakeDefault, onRename, onRemove }: {
+  account: AgentAccount; status: AgentAccountStatus | undefined; thisComputer: string; best: boolean; now: number; onMakeDefault: () => void; onRename: () => void; onRemove: () => void;
 }) {
   const title = accountTitle(account.vendor, account.name);
-  const signedIn = status?.state === 'signed-in';
+  const signedOut = status?.state === 'signed-out' && !account.removed;
+  const note = useProblem(account, status);
   const items: DropdownItem[] = [
     { id: 'rename', label: 'Rename…', onClick: onRename },
-    ...(account.removed ? [] : [{ id: 'sign-in', label: signedIn ? 'Sign in again…' : 'Sign in…', onClick: () => startAccountSignIn(account.id) }]),
+    ...(account.removed ? [] : [{ id: 'sign-in', label: status?.state === 'signed-in' ? 'Sign in again…' : 'Sign in…', onClick: () => startAccountSignIn(account.id) }]),
     ...(isOriginalAccount(account.id) || account.removed ? [] : [{ id: 'remove', label: 'Remove from Pane…', variant: 'danger' as const, separatorBefore: true, onClick: onRemove }]),
   ];
   return (
-    <div className="flex min-h-[74px] items-center gap-3 py-3" data-testid="account-row" data-account={account.id}>
-      <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg border border-border-primary bg-surface-secondary text-text-primary"><AccountMark vendor={account.vendor} size="h-4 w-4" /></span>
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium text-text-primary" title={title}>{title}</span>
-          {status?.plan && <span className="flex-none rounded-full border border-border-primary px-2 text-[11px] leading-[18px] text-text-secondary">{status.plan}</span>}
-        </div>
-        <StatusLine account={account} status={status} thisComputer={thisComputer} />
-      </div>
-      {signedIn && status.week && <WeekUsage {...status.week} />}
-      <div className="flex flex-none items-center justify-end sm:min-w-36">
-        {account.isDefault && !account.removed
-          ? <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-interactive/30 bg-interactive/10 px-2 text-[11px] font-medium leading-5 text-interactive-on-tint"><Check className="h-3 w-3" aria-hidden="true" />Default on {thisComputer}</span>
-          : status?.state === 'signed-out' ? <Button type="button" variant="secondary" size="sm" onClick={() => startAccountSignIn(account.id)}><LogIn className="mr-1.5 h-3.5 w-3.5" />Sign in on {thisComputer}</Button>
-            : signedIn ? <Button type="button" variant="ghost" size="sm" onClick={onMakeDefault}>Make default</Button> : null}
-      </div>
+    <div className="flex items-center gap-1 pr-2" data-testid="account-row" data-account={account.id}>
+      <button type="button" aria-pressed={account.isDefault} title={account.isDefault ? `The default on ${thisComputer}` : `Make default on ${thisComputer}`} disabled={!canUseAccount(account, status)}
+        onClick={() => { if (!account.isDefault) onMakeDefault(); }}
+        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left enabled:hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive">
+        <span className="flex h-4 w-4 flex-none items-center justify-center">{account.isDefault && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          {/* Signed out, the button beside it says so. */}
+          <AccountRow account={account} status={signedOut ? undefined : status} best={best} now={now} />
+          {note && <span className="text-xs text-text-tertiary">{note}</span>}
+        </span>
+      </button>
+      {signedOut && <Button type="button" variant="secondary" size="sm" aria-label={`Sign in to ${account.name}`} onClick={() => startAccountSignIn(account.id)}>Sign in</Button>}
       <Dropdown trigger={<Button type="button" variant="ghost" size="sm" aria-label={`Actions for ${title}`}><MoreHorizontal className="h-4 w-4" /></Button>} items={items} position="bottom-right" width="sm" />
     </div>
   );
 }
 
-function StatusLine({ account, status, thisComputer }: { account: AgentAccount; status: AgentAccountStatus | undefined; thisComputer: string }) {
-  const { tool } = ACCOUNT_VENDOR_INFO[account.vendor];
+/** What the person has to know or fix about an account; undefined for one that works. */
+function useProblem(account: AgentAccount, status: AgentAccountStatus | undefined): string | undefined {
   const cancelled = useAccountsStore(state => state.cancelled === account.id);
-  const text = account.removed ? 'Removed on another computer. Agents won\'t start until you make another account the default.'
-    : !status ? `Checking with ${tool}…`
-      : status.state === 'signed-in' ? `Signed in on ${thisComputer}`
-        : status.state === 'signed-out' ? `${cancelled ? 'Sign-in cancelled. ' : ''}Not signed in on ${thisComputer}`
-          : status.state === 'other-login' ? `${tool} uses ${status.detail}, not this login`
-            : status.detail ?? `Pane could not ask ${tool}`;
-  const warns = account.removed || status?.state === 'other-login' || (account.isDefault && status?.state === 'signed-out');
-  return (
-    <p className={cn('mt-0.5 flex items-center gap-1.5 text-xs', warns ? 'text-status-warning' : 'text-text-tertiary')}>
-      <span aria-hidden="true" className={cn('h-2 w-2 flex-none rounded-full border', !account.removed && status?.state === 'signed-in' ? 'border-status-success bg-status-success' : warns ? 'border-status-warning' : 'border-text-tertiary')} />
-      <span>{text}</span>
-    </p>
-  );
-}
-
-function WeekUsage({ leftPercent, resets }: { leftPercent: number; resets?: string }) {
-  return (
-    <div className="w-44 flex-none text-xs" data-testid="account-week">
-      <div className="flex justify-between text-text-secondary"><span>This week</span><span className="font-medium text-text-primary">{leftPercent}% left</span></div>
-      <div className="my-1 h-1 overflow-hidden rounded-full bg-surface-tertiary"><div className={cn('h-full rounded-full', leftPercent <= 10 ? 'bg-status-error' : 'bg-status-success')} style={{ width: `${leftPercent}%` }} /></div>
-      {resets && <div className="text-text-tertiary">Resets {resets}</div>}
-    </div>
-  );
+  if (account.removed) return 'Removed on another computer. Agents won\'t start until you make another account the default.';
+  if (status?.state === 'other-login') return `${ACCOUNT_VENDOR_INFO[account.vendor].tool} uses ${status.detail}, not this login`;
+  if (status?.state === 'unknown') return status.detail;
+  return cancelled && status?.state === 'signed-out' ? 'Sign-in cancelled' : undefined;
 }
 
 function AddAccountDialog({ vendor, taken, onClose }: { vendor: AccountVendor; taken: readonly string[]; onClose: () => void }) {

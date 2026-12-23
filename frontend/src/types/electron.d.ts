@@ -397,6 +397,7 @@ interface ElectronAPI {
     typeInSignIn: (run: string, data: string) => Promise<IPCResponse<object>>;
     stopSignIn: (run: string, keep?: boolean) => Promise<IPCResponse<object>>;
     forTab: (panelId: string) => Promise<IPCResponse<{ id?: AccountId }>>;
+    leftBehind: (id: AccountId, sessionId?: string) => Promise<IPCResponse<AccountId[]>>;
   };
 
   // Token usage, cost and rate-limit reporting

@@ -21,14 +21,15 @@ import {
 import { accountSignInOf, type TerminalPanelState } from '../../../shared/types/panels';
 import { getPaneEventSink } from '../core/runtime';
 import { AccountSignIns } from '../services/accountSignIn';
-import { accountName, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, tabAccounts } from '../services/agentAccounts';
+import { accountName, accountsLeftBehind, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, tabAccounts } from '../services/agentAccounts';
 import { resolveAgentTypeFromCommand } from '../services/agents/agentIdentity';
+import { getChatTabManager } from '../services/chatTabs';
 import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import type { AppConfig } from '../types/config';
 
 const CHANNELS = ['accounts:list', 'accounts:status', 'accounts:add', 'accounts:rename', 'accounts:remove', 'accounts:set-default', 'accounts:sign-in',
-  'accounts:sign-in-start', 'accounts:sign-in-read', 'accounts:sign-in-type', 'accounts:sign-in-stop', 'accounts:for-tab'] as const;
+  'accounts:sign-in-start', 'accounts:sign-in-read', 'accounts:sign-in-type', 'accounts:sign-in-stop', 'accounts:for-tab', 'accounts:left-behind'] as const;
 
 /** "Work laptop" → `work-laptop`, with a number where another account already has the folder. */
 function newAccountId(vendor: AccountVendor, name: string, config: AppConfig): AccountId {
@@ -142,6 +143,12 @@ export function registerAgentAccountHandlers(ipcMain: IpcMain, services: AppServ
     const vendor = agentAccountVendor(state?.agent ?? state?.agentType ?? resolveAgentTypeFromCommand(state?.initialCommand));
     if (!panel || !vendor) return {};
     return { id: tabAccounts({ paneId: panel.sessionId, orchestrationSessionId: state?.orchestrationSessionId }).ids[vendor] ?? originalAccount(vendor) };
+  });
+
+  /** After a switch: the accounts that running agents of the Session, or of the default, stay on until they are restarted. */
+  register('accounts:left-behind', input => {
+    const { sessionId } = decodeBoundary(input, boundary.object({ sessionId: boundary.optional(boundary.nonEmptyString) }));
+    return accountsLeftBehind(idOf(input), sessionId, [...terminalPanelManager.runningAccounts(), ...getChatTabManager().runningAccounts()]);
   });
 
   /** A tab running the vendor's own sign-in, in the Pane or Session the person is in, else the one they last used. */

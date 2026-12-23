@@ -69,7 +69,7 @@ function useSignIn(id: AccountId, elsewhere: boolean) {
         if (!answer) return;
         await api?.stopSignIn(answer.run);
         // It may have finished just before it was cancelled.
-        if (running) await useAccountsStore.getState().loadStatuses(accountVendor(id));
+        if (running) await useAccountsStore.getState().loadStatuses(account => account.vendor === accountVendor(id));
       }).catch(() => undefined);
     };
   }, [id, elsewhere]);

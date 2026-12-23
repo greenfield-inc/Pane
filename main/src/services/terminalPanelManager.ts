@@ -210,8 +210,8 @@ import { withClaudePromptHooks } from './claudePrompts';
 import { forgetTab } from './tabListener';
 import { grantPaneMcp, paneMcpConfigEnv, paneMcpTabSettings, terminalUsesPaneMcp, withMcpConfigFile, withPaneMcpConfig } from './paneMcpEndpoint';
 import { holdOpenUntilExit } from '../utils/holdTerminalOpen';
-import { agentAccountVendor } from '../../../shared/types/agentAccounts';
-import { accountEnv, accountShellPrefix, claudeMcpServersFile, refuseUnreachableAccount, requireTabAccount, tabAccounts, type TabAccounts } from './agentAccounts';
+import { agentAccountVendor, originalAccount } from '../../../shared/types/agentAccounts';
+import { accountEnv, accountShellPrefix, claudeMcpServersFile, refuseUnreachableAccount, requireTabAccount, tabAccounts, type RunningAccount, type TabAccounts } from './agentAccounts';
 import { PANE_MCP_TOKEN_ENV, PANE_MCP_URL_ENV } from './paneMcpNames';
 import {
   bracketedPaste,
@@ -4126,8 +4126,22 @@ export class TerminalPanelManager extends EventEmitter {
 
   /** Tabs with an agent open, idle ones included. Reads no process table, so on Windows an agent that exited back to its shell still counts. */
   openAgentCount(): number {
+    return this.openAgents().length;
+  }
+
+  private openAgents(): TerminalProcess[] {
     return [...this.terminals.values()].filter(terminal =>
-      terminal.agentType !== undefined && !terminal.destroying && this.getForegroundProcess(terminal.panelId)?.isShell !== true).length;
+      terminal.agentType !== undefined && !terminal.destroying && this.getForegroundProcess(terminal.panelId)?.isShell !== true);
+  }
+
+  /** The account each open Claude or Codex agent started on. One in WSL has its own login. */
+  runningAccounts(): RunningAccount[] {
+    return this.openAgents().flatMap(terminal => {
+      const vendor = agentAccountVendor(terminal.agentType);
+      const panel = panelManager.getPanel(terminal.panelId);
+      if (!vendor || !panel || terminal.isWSL) return [];
+      return [{ paneId: panel.sessionId, orchestrationSessionId: terminalCustomState(panel.state).orchestrationSessionId, id: terminal.accounts.ids[vendor] ?? originalAccount(vendor) }];
+    });
   }
 
   private readShellsWithJobs: () => Promise<Set<number>> = readShellsWithJobs;

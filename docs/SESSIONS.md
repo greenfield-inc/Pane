@@ -91,10 +91,8 @@ The latter changes the same **Start pinned** setting as **More options**.
 For plain Claude and Codex, pick the model beside the send arrow, in the same
 menu a chat's composer has; it isn't remembered for the next Session. A profile
 or a launch command of your own sets the model instead, and the page says so.
-With more than one [account](ACCOUNTS.md#which-account-to-use) for that agent, the
-page also shows which one it will use, what is left of it, and a better one when
-it is nearly out.
-**Run on** and **More options** sit below the message, followed by the
+**Run on**, the [account](ACCOUNTS.md#what-is-left) with what is left of it, and
+**More options** sit below the message, followed by the
 three most recent Sessions. Click a Session to open it.
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
