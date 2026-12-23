@@ -54,7 +54,7 @@ import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
 import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
-import { ApprovalConversation } from './ApprovalConversation';
+import { AddComment, ApprovalConversation } from './ApprovalConversation';
 import { QuestionBlock } from './ApprovalOptions';
 import { ReplyBox } from './ReplyBox';
 import { isHardToUndo, isSubmission, openWords, submitsAnswer, wordsReader } from '../../../../shared/approvalTalk';
@@ -577,6 +577,10 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
   };
   const [showSent, setShowSent] = useState(false);
   const replyBox = useRef<HTMLTextAreaElement>(null);
+  // The note's box opens in the bar, wherever the comment box was.
+  useEffect(() => {
+    if (closing) replyBox.current?.focus();
+  }, [closing]);
   // The tab the asker says the person must act in (a worker's --act-in): the card's main action.
   const actIn = mainTabLink(item.links);
   const actInTab = actIn && tabs.find((candidate) => candidate.kind === 'link' && candidate.link === actIn);
@@ -645,6 +649,17 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
         Submit
       </button>
     </Tooltip>
+  );
+
+  // Under the options, where the talk ends. Without options, typing is the answer: the box stays open.
+  const commentWords = questions.length > 0 ? 'Add a comment' : 'Ask or comment';
+  const commentBox = composing && talks && !closing && (
+    <AddComment onOpen={() => replyBox.current?.focus()}>
+      <ReplyBox card={item.id} box="reply" label={commentWords} placeholder={commentWords} boxRef={replyBox} attach={attach} canAttach={canAttach} comments rests={questions.length > 0}
+        onSend={() => { const submit = submitNext.current; submitNext.current = false; void say(submit); }}
+        canSend={!sending && !attach.copying && !item.unreachable && (going.trim() !== '' || reply.dictating)} sendTip={<KeyTip label={`Comment: ${item.source.agent} replies and the card stays`} keys="↩" />}
+        testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-comment" />
+    </AddComment>
   );
 
   return (
@@ -720,7 +735,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
             )}
           </>
         )}
-        {!ended && <ApprovalConversation item={item} now={now} saying={saying && (item.talk?.length ?? 0) <= saying.after ? saying.text : undefined} />}
+        {!ended && <ApprovalConversation item={item} now={now} saying={saying && (item.talk?.length ?? 0) <= saying.after ? saying.text : undefined} add={commentBox || undefined} />}
       </div>
       {sent}
       {ended && line && <div className="shrink-0 border-t border-border-primary px-5 pb-1 pt-3"><ReplyNotice item={item} /></div>}
@@ -738,12 +753,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
             // Close turns the reply box itself into the close's note (optional), tinted so it reads as closing.
             <ReplyBox card={item.id} box="reply" label="Note before closing" placeholder="Add a note before closing (optional)" boxRef={replyBox} closing
               onSend={() => void closeWithNote()} canSend onCancel={() => setClosing(false)} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-close-send" />
-          ) : talks ? (
-            <ReplyBox card={item.id} box="reply" label="Ask or comment" placeholder="Ask or comment" boxRef={replyBox} attach={attach} canAttach={canAttach} comments
-              onSend={() => { const submit = submitNext.current; submitNext.current = false; void say(submit); }}
-              canSend={!sending && !attach.copying && !item.unreachable && (going.trim() !== '' || reply.dictating)} sendTip={<KeyTip label={`Comment: ${item.source.agent} replies and the card stays`} keys="↩" />}
-              testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-comment" />
-          ) : (
+          ) : !talks && (
             <ReplyBox card={item.id} box="reply" label="Reply" placeholder={questions.length > 0 ? 'Comment, or ask about it' : 'Reply, or ask about it'} boxRef={replyBox} attach={attach} canAttach={canAttach}
               onSend={() => void send()} canSend={!sendDisabled} sendTip={sendTip} testId="approval-composer" fieldTestId={APPROVAL_REPLY_BOX_ID} sendTestId="approval-send" />
           ))}
@@ -752,7 +762,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
           )}
           {waiting && closing && !composing && <ItemCloseForm item={item} onCommand={(command) => { void closeItem(command); }} onCancel={() => setClosing(false)} className="mt-2" />}
           {waiting && !closing && (
-            <div className="mt-2 flex items-center gap-3">
+            <div className={cn('flex items-center gap-3', !(composing && talks) && 'mt-2')}>
               <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
                 {!hasAnswer && item.agentPrompt ? 'A permission prompt takes one of its options.' : !hasAnswer && item.optionsOnly ? 'This question takes one of its options.'
                   : talks && saysWords && picked && isHardToUndo(item) ? `${wordsReader(item)} answers your comment before acting on “${picked}”.`
@@ -761,7 +771,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
                       : 'Reply in your own words: an answer, or a question about it.'}
               </p>
               {!item.agentPrompt && (
-                <button type="button" onClick={() => { setClosing(true); replyBox.current?.focus(); }} className="shrink-0 text-[12.5px] text-text-tertiary hover:text-text-primary" data-testid="approval-close-item">Close…</button>
+                <button type="button" onClick={() => setClosing(true)} className="shrink-0 text-[12.5px] text-text-tertiary hover:text-text-primary" data-testid="approval-close-item">Close…</button>
               )}
               {composing ? talks && submitButton : sendButton}
             </div>

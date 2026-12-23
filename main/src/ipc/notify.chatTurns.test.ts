@@ -164,6 +164,8 @@ async function startPane({ archiveCleanup = false } = {}) {
     archivePane: () => commands.invoke('sessions:delete', [created.internalSession.id]),
     /** The tabs end after `archivePane` returns, on the archive route that has an archiveCleanupManager. */
     archived: () => archiveCleanupManager?.stop(),
+    /** The tab's agent asks from its shell, as `runpane notify` does: Pane works out who it is. */
+    shellAsk: (title: string) => { void commands.invoke('runpane:notify', [{ ui: 'ask', title, context: 'Nothing else waits.', caller: { paneId: created.internalSession.id, panelId } }]); },
     /** The tab's agent asks with a `notify` call that is still open; `resume` is its next `--resume`. */
     call: (id: string) => notify.queue.ask({ question: { ui: 'ask', title: `${id}: go on?` }, source, id }),
     resume: (id: string) => notify.queue.ask({ resume: id, source }),
@@ -246,6 +248,12 @@ describe('Answers that wait for a chat tab as its turn ends', () => {
       expect((await pane.states()).slice(before)).toEqual(turnsOf(turns));
       expect(Date.parse((await pane.record()).agentRepliedAt!)).toBeGreaterThanOrEqual(lastEnded);
     });
+  });
+
+  it("a card the Session's chat asks from its shell names the chat's agent", { timeout: 60_000 }, async () => {
+    const pane = await startPane();
+    pane.shellAsk('Q-1: go on?');
+    await expect.poll(() => pane.queue().snapshot().items.map(item => item.source.agent), POLL).toEqual(['Claude']);
   });
 
   it('a last reply that ends after the person opened the Session makes it unread', { timeout: 60_000 }, async () => {

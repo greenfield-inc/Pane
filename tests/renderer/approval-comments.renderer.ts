@@ -143,3 +143,69 @@ test("an older computer's card keeps its one Send", async ({ page }) => {
   await box(page).press('ControlOrMeta+Enter');
   await expect.poll(async () => (await commands(page))[0]?.type).toBe('answer');
 });
+
+test('Add a comment sits under the last options and opens in place; Submit and Close stay in the bar', async ({ page }) => {
+  await open(page, /Two looks/);
+  const add = page.getByTestId('approval-add-comment');
+  const bar = page.getByTestId('approval-reply');
+  await expect(box(page)).toHaveAttribute('placeholder', 'Add a comment');
+  await expect(page.getByTestId('approval-comment')).toBeHidden();
+  const [options, line] = [await page.getByRole('radiogroup').last().boundingBox(), await add.boundingBox()];
+  expect(line!.y).toBeCloseTo(options!.y + options!.height, 0);
+  await expect(bar.getByRole('textbox')).toHaveCount(0);
+  await expect(bar.getByRole('button')).toHaveText(['Close…', 'Submit']);
+  await box(page).click();
+  await expect(page.getByTestId('approval-comment')).toBeVisible();
+  await expect(add.getByTestId('approval-person')).toHaveText('MR');
+  await box(page).fill('Why not the grid?');
+  // Words keep the box open when the focus leaves it.
+  await page.getByTestId('approval-title').click();
+  await expect(page.getByTestId('approval-comment')).toBeVisible();
+  // Close takes the words along as its note, in the bar, and Cancel brings them back.
+  await page.getByTestId('approval-close-item').click();
+  await expect(bar.getByRole('textbox')).toBeFocused();
+  await expect(bar.getByRole('textbox')).toHaveValue('Why not the grid?');
+  await expect(add).toHaveCount(0);
+  await page.getByTestId('approval-close-cancel').click();
+  await expect(add.getByRole('textbox')).toHaveValue('Why not the grid?');
+});
+
+test('the keyboard goes from the options to the comment box, then to Close and Submit', async ({ page }) => {
+  await open(page, /Two looks/);
+  await commented(page, 'Why not the grid?');
+  await page.getByRole('radio', { name: /Plain color/ }).click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(box(page)).toBeFocused();
+  await expect(box(page)).toHaveAccessibleName('Add a comment');
+  await page.keyboard.type('And for two designs?');
+  for (let at = 0; at < 6 && !await page.getByTestId('approval-comment').evaluate((button) => button === document.activeElement); at += 1) await page.keyboard.press('Tab');
+  await expect(page.getByTestId('approval-comment')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('approval-close-item')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('approval-submit')).toBeFocused();
+});
+
+test('with no git name the person is an icon', async ({ page }) => {
+  await open(page, /Two looks/, 'git=none');
+  await commented(page, 'Why not the grid?');
+  await expect(page.getByTestId('approval-said').getByTestId('approval-person')).toHaveText('');
+  await expect(page.getByTestId('approval-said').getByTestId('approval-person').locator('svg')).toBeVisible();
+});
+
+test('a long talk folds all but its last six messages', async ({ page }) => {
+  await open(page, /Two looks/);
+  await page.evaluate(() => {
+    for (let at = 1; at <= 5; at += 1) {
+      window.approvalTalkTest.say('looks', { text: `Question ${at}`, state: 'delivered' });
+      window.approvalTalkTest.say('looks', { text: `Answer ${at}`, by: 'the Checkout redesign orchestrator' });
+    }
+  });
+  const talk = page.getByTestId('approval-conversation');
+  await expect(page.getByTestId('approval-conversation-earlier')).toHaveText('Show 4 earlier comments');
+  await expect(talk).toContainText('Question 3');
+  await expect(talk).not.toContainText('Answer 2');
+  await page.getByTestId('approval-conversation-earlier').click();
+  await expect(talk).toContainText('Question 1');
+});

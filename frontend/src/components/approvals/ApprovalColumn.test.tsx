@@ -151,14 +151,14 @@ describe('ApprovalColumn', () => {
     expect(older).not.toContain('data-testid="approval-said"');
   });
 
-  it('a card nobody replied to or changed has no conversation; ten versions show the latest and offer the rest', () => {
+  it('a card nobody replied to or changed has no conversation; ten versions show the last six and offer the rest', () => {
     expect(show(q20)).not.toContain('approval-conversation');
     const revisionAt = (at: number) => ({ asked: `Question ${at}`, whatChanged: [`Answer ${at}`], by: 'doozy-overhaul', at });
     const versions = Array.from({ length: 9 }, (_, at) => ({ version: at + 1, title: q20.title, at, revision: at ? revisionAt(at) : undefined }));
     const visible = text(show({ ...q20, version: 10, versions, revision: { asked: '', whatChanged: ['Answer 9'], by: 'doozy-overhaul', at: 9 } }));
-    expect(visible).toContain('Show 8 earlier updates');
-    expect(visible).toContain('Answer 9');
-    expect(visible).not.toContain('Answer 8');
+    expect(visible).toContain('Show 3 earlier comments');
+    expect(visible).toContain('Answer 4');
+    expect(visible).not.toContain('Answer 3');
   });
 
   it('Sent to the agent, for a built-in question', () => {

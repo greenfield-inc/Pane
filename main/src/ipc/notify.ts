@@ -378,7 +378,8 @@ const notifySharedStateSchema = boundary.object({
   hidden: boundary.array(boundary.string),
 });
 const windowSizeSchema = boundary.object({ width: boundary.number, height: boundary.number });
-const panelAgentSchema = boundary.object({ agentType: boundary.optional(boundary.string) });
+/** A terminal tab saves its agent as `agentType`, a chat tab as `agent`. */
+const panelAgentSchema = boundary.object({ agentType: boundary.optional(boundary.string), agent: boundary.optional(boundary.string) });
 
 /** What Notify reads from the app's services: the config, Panes by id, and the main window. */
 type NotifyServices = Pick<AppServices, 'configManager' | 'getMainWindow' | 'workspaceWatchLeases'> & Partial<Pick<AppServices, 'todoService'>> & {
@@ -511,7 +512,8 @@ export function registerNotifyHandlers(ipcMain: IpcMain, services: NotifyService
       const pane = paneId ? services.sessionManager.getSession(paneId) : undefined;
       // The same ownership rule as `runpane report` and locks: the panel must belong to the Pane.
       if (!pane || pane.archived || (panel && panel.sessionId !== pane.id)) return undefined;
-      const agentType = decodeOptionalBoundary(panel?.state.customState, panelAgentSchema)?.agentType;
+      const saved = decodeOptionalBoundary(panel?.state.customState, panelAgentSchema);
+      const agentType = saved?.agentType ?? (panel?.type === 'chat' ? saved?.agent : undefined);
       return { paneId: pane.id, panelId: panel?.id, name: pane.name, agentType };
     },
     openLink: async (paneId, link) => {
