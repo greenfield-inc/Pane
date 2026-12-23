@@ -69,6 +69,7 @@ export class GitStatusManager extends EventEmitter {
   // Callers of a debounced refresh; a later call restarts the timer, so every
   // waiter gathered before it fires is settled by that one refresh.
   private refreshWaiters: Map<string, Array<(status: GitStatus | null) => void>> = new Map();
+  private runningRefreshes: Map<string, Promise<GitStatus | null>> = new Map();
   private readonly DEBOUNCE_MS = 2000; // 2 seconds debounce to batch rapid changes
   private gitLogger: GitStatusLogger;
   private fileWatcher: GitFileWatcher;
@@ -337,7 +338,7 @@ export class GitStatusManager extends EventEmitter {
       const comparisonBranch = await this.worktreeManager.getSessionComparisonBranch(session, ctx);
       const { ahead, behind } = await this.dependencies.fastGetAheadBehind(session.worktreePath, comparisonBranch, ctx.commandRunner.wslContext);
       if (ahead !== cached.status.ahead || behind !== cached.status.behind) {
-        // Not refreshSessionGitStatus: its quick check skips ahead/behind on a dirty tree.
+        // Not refreshSessionGitStatus: the change is already known, so nothing is left to debounce.
         const status = await this.fetchGitStatus(session.id);
         if (status) this.emitThrottled(session.id, 'updated', this.updateCache(session.id, status));
         return;
@@ -562,16 +563,22 @@ export class GitStatusManager extends EventEmitter {
       this.refreshWaiters.set(sessionId, waiters);
 
       const timer = setTimeout(async () => {
+        // One scan per Pane at a time: a second would throw away the first one's result.
+        await this.runningRefreshes.get(sessionId);
+        // While it waited, a later request took its callers over, or it was cancelled.
+        if (this.refreshDebounceTimers.get(sessionId) !== timer) return;
         this.refreshDebounceTimers.delete(sessionId);
         this.refreshWaiters.delete(sessionId);
         this.gitLogger.logDebounce(sessionId, 'complete');
 
-        let status: GitStatus | null = null;
-        try {
-          status = await this.runDebouncedRefresh(sessionId, isUserInitiated);
-        } catch (error) {
-          this.logger?.error(`[GitStatus] Debounced refresh failed for session ${sessionId}:`, error instanceof Error ? error : new Error(String(error)));
-        }
+        const refresh = this.runDebouncedRefresh(sessionId, isUserInitiated)
+          .catch((error) => {
+            this.logger?.error(`[GitStatus] Debounced refresh failed for session ${sessionId}:`, error instanceof Error ? error : new Error(String(error)));
+            return null;
+          })
+          .finally(() => this.runningRefreshes.delete(sessionId));
+        this.runningRefreshes.set(sessionId, refresh);
+        const status = await refresh;
         waiters.forEach(settle => settle(status));
       }, this.DEBOUNCE_MS);
 
@@ -971,6 +978,8 @@ export class GitStatusManager extends EventEmitter {
     if (isHomeDirectory(worktreePath)) return true;
     const cached = this.cache[sessionId];
     if (!cached) return true;
+    // Two dirty trees can differ in files, line counts or conflicts, so only two clean ones can skip the refresh.
+    if (cached.status.hasUncommittedChanges || cached.status.hasUntrackedFiles) return true;
     
     try {
       const ctx = this.sessionManager.getProjectContext(sessionId);
@@ -978,15 +987,7 @@ export class GitStatusManager extends EventEmitter {
       // Quick check using plumbing commands
       const quickStatus = await this.dependencies.fastCheckWorkingDirectory(worktreePath, ctx?.commandRunner.wslContext);
 
-      // Compare with cached status
-      const cachedHasChanges = cached.status.hasUncommittedChanges || cached.status.hasUntrackedFiles;
-      const currentHasChanges = quickStatus.hasModified || quickStatus.hasStaged || quickStatus.hasUntracked;
-
-      // Two dirty trees can differ in files, line counts or conflicts, so only
-      // two clean ones can skip the refresh.
-      if (cachedHasChanges || currentHasChanges) {
-        return true;
-      }
+      if (quickStatus.hasModified || quickStatus.hasStaged || quickStatus.hasUntracked) return true;
 
       // Both are clean: check if ahead/behind changed
       if (ctx) {
