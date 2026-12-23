@@ -98,10 +98,11 @@ for (const scenario of [
         readyState = 0;
         constructor() {
           super();
-          queueMicrotask(() => {
+          // As in a real socket, the answer comes in a later task, never while the caller still holds the new socket.
+          setTimeout(() => {
             this.readyState = failure === 'socket' ? 3 : 1;
             this.dispatchEvent(new Event(failure === 'socket' ? 'error' : 'open'));
-          });
+          }, 0);
         }
         close() { this.readyState = 3; }
       }
