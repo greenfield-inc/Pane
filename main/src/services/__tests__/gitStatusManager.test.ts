@@ -201,6 +201,52 @@ describe('GitStatusManager', () => {
       }
     });
 
+    it('waits for a slow refresh instead of discarding its result', async () => {
+      vi.useFakeTimers();
+      try {
+        let finishScan = () => {};
+        fastCheckWorkingDirectory.mockReturnValueOnce(new Promise(resolve => {
+          finishScan = () => resolve({ ...cleanIndexStatus, hasModified: true });
+        }));
+        fastGetDiffStats.mockResolvedValueOnce({ additions: 2, deletions: 1, filesChanged: 1 });
+        const slow = gitStatusManager.refreshSessionGitStatus('test-session');
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        const next = gitStatusManager.refreshSessionGitStatus('test-session');
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(fastCheckWorkingDirectory).toHaveBeenCalledTimes(1);
+
+        fastCheckWorkingDirectory.mockResolvedValue({ ...cleanIndexStatus, hasModified: true });
+        fastGetDiffStats.mockResolvedValue({ additions: 9, deletions: 3, filesChanged: 2 });
+        finishScan();
+        expect(await slow).toMatchObject({ state: 'modified', additions: 2 });
+        expect(await next).toMatchObject({ state: 'modified', additions: 9 });
+      } finally {
+        gitStatusManager.stopPolling();
+        vi.useRealTimers();
+      }
+    });
+
+    it('updates counts and conflicts while the worktree stays dirty', async () => {
+      vi.useFakeTimers();
+      try {
+        fastCheckWorkingDirectory.mockResolvedValue({ ...cleanIndexStatus, hasModified: true });
+        fastGetDiffStats.mockResolvedValue({ additions: 2, deletions: 1, filesChanged: 1 });
+        const initial = gitStatusManager.refreshSessionGitStatus('test-session');
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await initial).toMatchObject({ state: 'modified', additions: 2 });
+
+        fastCheckWorkingDirectory.mockResolvedValue({ ...cleanIndexStatus, hasModified: true, hasConflicts: true });
+        fastGetDiffStats.mockResolvedValue({ additions: 9, deletions: 3, filesChanged: 2 });
+        const updated = gitStatusManager.refreshSessionGitStatus('test-session');
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await updated).toMatchObject({ state: 'conflict', additions: 9, deletions: 3, filesChanged: 2 });
+      } finally {
+        gitStatusManager.stopPolling();
+        vi.useRealTimers();
+      }
+    });
+
     it('returns clean state when no changes, no ahead/behind, no untracked', async () => {
       vi.mocked(fastCheckWorkingDirectory).mockResolvedValue(cleanIndexStatus);
       vi.mocked(fastGetAheadBehind).mockResolvedValue({ ahead: 0, behind: 0 });
