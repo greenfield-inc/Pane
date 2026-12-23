@@ -40,7 +40,7 @@ const layout = {
 
 type MockOptions = NonNullable<Parameters<typeof installElectronApiMock>[1]>;
 
-async function openFixture(page: Page, { approvals = false, initialConfig }: { approvals?: boolean; initialConfig?: MockOptions['initialConfig'] } = {}): Promise<void> {
+async function openFixture(page: Page, { approvals = false, initialConfig, mock }: { approvals?: boolean; initialConfig?: MockOptions['initialConfig']; mock?: MockOptions } = {}): Promise<void> {
   const options: MockOptions = {
     initialProjects: [project], initialSessions: sessions, initialPanels: panels, initialLayout: layout,
     activeProjectId: project.id,
@@ -51,14 +51,16 @@ async function openFixture(page: Page, { approvals = false, initialConfig }: { a
     options.windowControlsOverlayEnabled = true;
   }
   if (initialConfig) options.initialConfig = initialConfig;
+  Object.assign(options, mock);
   await installElectronApiMock(page, options);
   await page.addInitScript(() => localStorage.setItem('pane-detail-panel-visible', 'true'));
   await gotoApp(page);
   await page.getByRole('button', { name: 'Expand project Nav fixture', exact: true }).click();
   await page.getByRole('button', { name: 'auth-refactor', exact: true }).click();
   await expect(page.locator('[data-panel-group-id="g-right"]')).toBeVisible();
-  // A terminal that finishes opening focuses itself; let both settle first.
-  await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea')).toHaveCount(2);
+  // A terminal that finishes opening focuses itself; let them all settle first.
+  const inSplits = (options.initialPanels ?? []).filter(({ id }) => id !== 'dock');
+  await expect(page.locator('[data-panel-group-id] .xterm-helper-textarea')).toHaveCount(inSplits.length);
   await expect(page.getByRole('status', { name: 'Loading terminal' })).toHaveCount(0);
 }
 
@@ -334,6 +336,42 @@ test('the Approvals key goes to Approvals, names where back goes, and returns to
   await expect(page.getByRole('button', { name: 'auth-refactor', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-right' });
   await expect(page.locator('[data-panel-group-id="g-right"]').getByRole('tab', { name: 'Beta', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('going back from an approval of the Pane you were in shows the tab you had in front, not the agent that asked', async ({ page }) => {
+  const [asked] = notifyFixture().items;
+  await openFixture(page, {
+    approvals: true,
+    mock: {
+      // Gamma is in front; Alpha, behind it, asks.
+      initialPanels: [terminal('dock', 'Terminal', 0), terminal('alpha', 'Alpha', 1), terminal('beta', 'Beta', 2), terminal('gamma', 'Gamma', 3, true)],
+      initialLayout: { ...layout, root: { ...layout.root, children: [{ type: 'group', id: 'g-left', panelIds: ['alpha', 'gamma'], activePanelId: 'gamma' }, layout.root.children[1]] } },
+      notifySnapshot: { ...notifyFixture(), items: [{ ...asked, source: { paneId: 'nav-a', panelId: 'alpha', name: 'auth-refactor', agent: 'Claude' } }] },
+    },
+  });
+  const left = page.locator('[data-panel-group-id="g-left"]');
+  const terminalIn = (split: string) => page.locator(`[data-panel-group-id="${split}"] [role="tabpanel"]:not([aria-hidden="true"]) .xterm-helper-textarea`);
+  const question = page.getByRole('heading', { name: 'Which session store should the refactor use?' });
+  await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  // You only read the question, from the other split.
+  await terminalIn('g-right').focus();
+  await pressApprovalsKey(page);
+  await expect(question).toBeVisible();
+  await pressApprovalsKey(page);
+  await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+  await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-right' });
+  await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
+
+  // The approval's own tab shows the Pane, with the agent that asked in front.
+  await terminalIn('g-left').focus();
+  await pressApprovalsKey(page);
+  await page.getByRole('tab', { name: 'auth-refactor\'s tab', exact: true }).click();
+  await expect(left.getByRole('tab', { name: 'Alpha', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await pressApprovalsKey(page);
+  await expect(page.getByTestId('approvals-queue')).toHaveCount(0);
+  await expect(left.getByRole('tab', { name: 'Gamma', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => focusPlace(page)).toMatchObject({ group: 'g-left' });
 });
 
 test('Esc leaves Approvals for where you were, but not while an answer is being typed', async ({ page }) => {

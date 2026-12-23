@@ -248,7 +248,7 @@ test('Legacy GitHub review preference stays local and opens the PR in Browser', 
 });
 
 declare global {
-  interface Window { __gitRefreshReads: { graph: number; diff: number } }
+  interface Window { __gitRefreshReads: { graph: number; diff: number }; __diffLines: number }
 }
 
 for (const view of ['graph', 'diff'] as const) {
@@ -300,3 +300,50 @@ for (const view of ['graph', 'diff'] as const) {
     await page.screenshot({ path: testInfo.outputPath(`${view}-scoped-refresh.png`) });
   });
 }
+
+test('an open diff stays where it was read to while an agent changes files, and after a look at another tab', async ({ page }) => {
+  const logs = {
+    id: 'review-logs', sessionId: 'review-session', type: 'logs', title: 'Logs',
+    state: { isActive: false, hasBeenViewed: true, customState: { isRunning: false } },
+    metadata: { createdAt: new Date(0).toISOString(), lastActiveAt: new Date(0).toISOString(), position: 3 },
+  };
+  await openSession(page, baseGitStatus, { withLocalChanges: true, initialPanels: [...panels, logs] }, async browser => {
+    await browser.addInitScript(() => {
+      window.__diffLines = 300;
+      const getFileDiff = window.electronAPI.sessions.getFileDiff;
+      window.electronAPI.sessions.getFileDiff = async (...args) => {
+        const answer = await getFileDiff(...args);
+        const added = Array.from({ length: window.__diffLines }, (_, line) => `+const line${line} = ${line};`);
+        return answer.data ? { ...answer, data: { ...answer.data, status: 'changed' as const, patch: ['--- a/src/review.ts', '+++ b/src/review.ts', `@@ -0,0 +1,${added.length} @@`, ...added, ''].join('\n') } } : answer;
+      };
+    });
+  });
+  await page.getByRole('tab', { name: 'Changes', exact: true }).click();
+  await page.getByRole('option', { name: 'Open diff for src/review.ts, Modified, +8 −3', exact: true }).click();
+  const line = (number: number) => page.getByText(`const line${number} = ${number};`, { exact: true });
+  // The syntax colors arrive a moment after the text and draw its lines again.
+  await expect(() => line(200).scrollIntoViewIfNeeded({ timeout: 1_000 })).toPass();
+  await expect(line(0)).not.toBeInViewport();
+
+  await page.evaluate(() => {
+    window.__diffLines = 320;
+    window.dispatchEvent(new CustomEvent('git-status-updated', { detail: { sessionId: 'review-session', gitStatus: { state: 'modified', filesChanged: 2 } } }));
+  });
+  await expect(line(319)).toBeAttached();
+  await expect(line(200)).toBeInViewport();
+
+  // Read to its end, a diff that gets shorter stays at its end.
+  await line(319).scrollIntoViewIfNeeded();
+  await page.evaluate(() => {
+    window.__diffLines = 310;
+    window.dispatchEvent(new CustomEvent('git-status-updated', { detail: { sessionId: 'review-session', gitStatus: { state: 'modified', filesChanged: 1 } } }));
+  });
+  await expect(line(319)).toHaveCount(0);
+  await expect(line(309)).toBeInViewport();
+  await line(200).scrollIntoViewIfNeeded();
+
+  await page.getByRole('tab', { name: 'Logs', exact: true }).click();
+  await expect(line(200)).toHaveCount(0);
+  await page.getByRole('tab', { name: 'review.ts (All changes)', exact: true }).click();
+  await expect(line(200)).toBeInViewport();
+});
