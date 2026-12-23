@@ -90,8 +90,8 @@ export interface SessionInboxEnded {
   how: 'acked' | 'moved-on';
   /** The D-n the orchestrator recorded, with `inbox ack --decision`. */
   decision?: string;
-  /** `moved-on`: the question the item asked, when it asked one. */
-  question?: string;
+  /** `moved-on`: the report the item was made from. */
+  report?: RunpaneInboxItem['report'];
   /** `moved-on`: the worker's newer item in the same Session, which its card may carry over to. */
   next?: RunpaneInboxItem;
 }
@@ -374,11 +374,10 @@ export class SessionInbox {
   }
 }
 
-/** A worker's newer item replaced this one: says what it asked, and what replaced it if it is still held. */
+/** A worker's newer item replaced this one: says what it reported, and what replaced it if it is still held. */
 function movedOnFrom(item: RunpaneInboxItem, next: RunpaneInboxItem | undefined, kept: Set<string>): SessionInboxEnded {
   const ended: SessionInboxEnded = { id: item.id, how: 'moved-on' };
-  const question = item.report?.question?.trim();
-  if (question) ended.question = question;
+  if (item.report) ended.report = structuredClone(item.report);
   if (next && kept.has(next.id)) ended.next = structuredClone(next);
   return ended;
 }

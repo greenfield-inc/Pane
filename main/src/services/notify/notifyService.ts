@@ -4,6 +4,7 @@ import { raiseWindow } from '../../utils/windowActivation';
 import type { LinksOpenIn } from '../../../../shared/types/browser';
 import path from 'path';
 import { pathToFileURL } from 'url';
+import { isDeepStrictEqual } from 'util';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import {
@@ -40,8 +41,9 @@ import type { RunpaneInboxItem } from '../../../../shared/types/runpaneOrchestra
 import type { ApprovalStore } from '../approvals/approvalStore';
 import type { JsonStoreImportOutcome } from '../../database/jsonStoreImport';
 import type { SessionInboxEnded } from '../sessionInbox';
-import { workerCard } from './workerContext';
+import { workerCard, workerReportCard } from './workerContext';
 import { leadingQn } from '../../../../shared/leadingQn';
+import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import { agentConfig } from '../../../../shared/agents';
 import { todosEnabled } from '../todos/todosFeature';
 
@@ -393,7 +395,7 @@ export class NotifyService {
     if (reports.length) this.deps.inbox?.takeIn?.(reports);
   }
 
-  private workerQuestionEnded({ id, how, decision, question, next }: SessionInboxEnded): void {
+  private workerQuestionEnded({ id, how, decision, report, next }: SessionInboxEnded): void {
     if (decision) this.queue.recordDecision(id, decision);
     if (how === 'acked') {
       // An ack records what the relay returned; a card the worker since reopened stays open.
@@ -402,9 +404,9 @@ export class NotifyService {
     }
     const nextQuestion = next?.kind === 'report' && next.report?.state === 'blocked' ? next.report.question?.trim() : undefined;
     // The same question again (#1353): its card, and the call relaying it, carry over to the newer report.
-    if (next && question && nextQuestion && sameWorkerQuestion(question, nextQuestion) && this.queue.carryWorkerQuestion(id, next.id)) return;
+    if (next?.report && report && nextQuestion && sameWorkerQuestion(report, next.report) && this.queue.carryWorkerQuestion(id, next.id)) return;
     if (next && nextQuestion) {
-      // A different question gets its own card, which the relaying call can take up.
+      // A different question, or other choices, gets its own card, which the relaying call can take up.
       this.queue.endWorkerQuestion(id, 'the worker asked a new question', { next: `Relay its new question with \`runpane notify --relays ${next.id}\`.` });
       return;
     }
@@ -1091,10 +1093,22 @@ function workerReportId(item: NotifyItem): string {
   return item.reportId ?? item.id;
 }
 
-/** A worker re-asking its question: the same Q-n, or the same words. */
-export function sameWorkerQuestion(before: string, after: string): boolean {
-  const qn = leadingQn(before);
-  if (qn) return leadingQn(after) === qn;
+/** A worker re-asking its question: the same Q-n, or the same words, with the same buttons. */
+export function sameWorkerQuestion(before: TerminalAgentReport, after: TerminalAgentReport): boolean {
+  const asked = before.question?.trim();
+  if (!asked || !after.question) return false;
+  const qn = leadingQn(asked);
   const words = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
-  return words(before) === words(after);
+  if (qn ? leadingQn(after.question) !== qn : words(asked) !== words(after.question)) return false;
+  const buttons = reportButtons(before);
+  return buttons !== undefined && isDeepStrictEqual(buttons, reportButtons(after));
+}
+
+/** The choices and questions a report puts on its card. Undefined when its status file was cut short before them. */
+function reportButtons({ summary, summaryTruncated, question = '', choices, questions }: TerminalAgentReport): Pick<TerminalAgentReport, 'choices' | 'questions'> | undefined {
+  if (questions?.length) return { choices: undefined, questions };
+  if (choices?.length) return { choices, questions: undefined };
+  const card = workerReportCard(summary, question);
+  if (summaryTruncated && summary?.trimStart().startsWith('{') && !card.choices && !card.questions) return undefined;
+  return { choices: card.choices, questions: card.questions };
 }

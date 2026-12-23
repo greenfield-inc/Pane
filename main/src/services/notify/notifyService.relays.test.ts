@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigManager } from '../configManager';
 import type { AppConfig } from '../../types/config';
 import type { NotifySource } from '../../../../shared/types/notify';
+import type { TerminalAgentReport } from '../../../../shared/types/panels';
 import type { RunpaneWorkspaceEntry } from '../../../../shared/types/runpaneOrchestration';
 import { ApprovalStore } from '../approvals/approvalStore';
 import { SessionInbox } from '../sessionInbox';
@@ -133,6 +134,20 @@ describe('NotifyService relayed worker questions', () => {
     expect(cards.map(card => [card.id, card.title, card.reportId])).toEqual([[second.id, 'Q-4: Which currency?', undefined]]);
   });
 
+  it('shows the new choices when the worker asks the same question with other ones', async () => {
+    const service = start();
+    const first = report({ state: 'blocked', question: 'Q-7: Which region?', choices: [{ label: 'us-east' }, { label: 'us-west' }] });
+    const relayed = service.queue.ask({ question: { ui: 'options', title: 'Q-7: Which region for the backup?', choices: [{ label: 'us-east' }, { label: 'us-west' }] }, relays: first.id, source: orchestrator });
+
+    // Asked again unchanged: the relayed card stays.
+    const second = report({ state: 'blocked', question: 'Q-7: Which region?', choices: [{ label: 'us-east' }, { label: 'us-west' }] });
+    expect(waiting(service).map(card => [card.id, card.reportId])).toEqual([[first.id, second.id]]);
+
+    const third = report({ state: 'blocked', question: 'Q-7: Which region?', choices: [{ label: 'us-east' }, { label: 'eu-west' }] });
+    expect(waiting(service).map(card => [card.id, card.choices?.map(choice => choice.label)])).toEqual([[third.id, ['us-east', 'eu-west']]]);
+    expect(await relayed).toEqual({ unavailable: 'Closed: the worker asked a new question.', next: `Relay its new question with \`runpane notify --relays ${third.id}\`.` });
+  });
+
   it('moves a carried card with its newer report when its Session moves, once on each machine', async () => {
     const source = start();
     const first = report({ state: 'blocked', question: 'Q-3: Which invoice field?' });
@@ -175,11 +190,22 @@ describe('NotifyService relayed worker questions', () => {
 });
 
 describe('sameWorkerQuestion', () => {
+  const asks = (question: string, extra: Partial<TerminalAgentReport> = {}): TerminalAgentReport => ({ state: 'blocked', reportedAt: '2026-12-23T10:00:00.000Z', question, ...extra });
+  const same = (before: string, after: string) => sameWorkerQuestion(asks(before), asks(after));
+
   it('matches the same Q-n, or the same words when there is none', () => {
-    expect(sameWorkerQuestion('Q-3: Which field?', 'Q-3: Which field, id or number?')).toBe(true);
-    expect(sameWorkerQuestion('Q-3: Which field?', 'Q-4: Which field?')).toBe(false);
-    expect(sameWorkerQuestion('Q-3: Which field?', 'Which field?')).toBe(false);
-    expect(sameWorkerQuestion('Which  field?', 'which field? ')).toBe(true);
-    expect(sameWorkerQuestion('Which field?', 'Which currency?')).toBe(false);
+    expect(same('Q-3: Which field?', 'Q-3: Which field, id or number?')).toBe(true);
+    expect(same('Q-3: Which field?', 'Q-4: Which field?')).toBe(false);
+    expect(same('Q-3: Which field?', 'Which field?')).toBe(false);
+    expect(same('Which  field?', 'which field? ')).toBe(true);
+    expect(same('Which field?', 'Which currency?')).toBe(false);
+  });
+
+  it('takes choices from the status file too, and never guesses when that was cut short before them', () => {
+    const status = (options: string[], step: string) => ({ summary: JSON.stringify({ step, needs_you: { questions: [{ q: 'Which region?', options }] } }) });
+    expect(sameWorkerQuestion(asks('Q-7: Which region?', status(['us-east', 'us-west'], 'one')), asks('Q-7: Which region?', status(['us-east', 'us-west'], 'two')))).toBe(true);
+    expect(sameWorkerQuestion(asks('Q-7: Which region?', status(['us-east', 'us-west'], 'one')), asks('Q-7: Which region?', status(['us-east', 'eu-west'], 'one')))).toBe(false);
+    const cut = { summary: '{"step":"one","log":"… [summary truncated]', summaryTruncated: true } as const;
+    expect(sameWorkerQuestion(asks('Q-7: Which region?', cut), asks('Q-7: Which region?', cut))).toBe(false);
   });
 });
