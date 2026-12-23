@@ -966,7 +966,8 @@ archives `forcePaneIds` as chosen, and returns the same `archivedPaneIds`,
 
 `sessions:delete`, which archives one Pane, checks first for work Restore can't
 bring back though the files look clean: changes in a git submodule,
-or commits in one that are on no remote (its history goes with the worktree), a rebase in progress, another git worktree inside it with uncommitted changes, or
+or commits in one that are on no remote (its history goes with the worktree), a rebase in progress, another git worktree inside it with uncommitted changes, an edit
+to a file git was told to skip, or
 commits that are on no branch. It then archives nothing and answers with the
 code `ERR_ARCHIVE_WOULD_LOSE_WORK` and the reason, also when git can't answer. The
 desktop and the phone show the reason and offer **Archive anyway**, which sends the
@@ -1024,6 +1025,10 @@ pass:
   A missing one offers **Clone**, to the same place under your home folder;
 - no branch there has commits this machine doesn't have, and none is checked
   out in another folder there;
+- no Pane has work a move can't carry: changes in a git submodule or commits in one
+  that are on no remote, an edit to a file git was told to skip (`skip-worktree` or
+  `assume-unchanged`), or a merge, rebase, cherry-pick or revert in progress. Pane
+  checks this again once the tabs have stopped;
 - each agent the tabs use is installed there, with a warning naming both
   versions when it is older there. Agent Farm profiles must be installed there
   (a different version warns), and **Trust** runs `agent-farm workspace trust`

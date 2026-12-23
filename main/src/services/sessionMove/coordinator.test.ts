@@ -378,6 +378,7 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     git(repo, 'config', 'core.autocrlf', 'false');
     fs.writeFileSync(path.join(repo, '.gitignore'), '.env\n');
     fs.writeFileSync(path.join(repo, 'work'), 'base');
+    fs.writeFileSync(path.join(repo, 'settings.yml'), 'shared');
     git(repo, 'add', '.');
     git(repo, 'commit', '-qm', 'base');
     panes = new Map();
@@ -457,6 +458,21 @@ describe('what a move leaves on this machine', { timeout: 30_000 }, () => {
     expect((await move())?.stayedHere).toEqual([expect.stringContaining('Pane “late” was opened after the move packed the Session')]);
     expect(archived).toEqual(['api']);
     expect(heldTabs()).not.toContain('late-agent');
+  });
+
+  it.each([
+    ['an edit to a file git was told to skip', (worktree: string) => { git(worktree, 'update-index', '--skip-worktree', 'settings.yml'); fs.writeFileSync(path.join(worktree, 'settings.yml'), 'mine'); }, 'settings.yml was edited, but git was told to skip it'],
+    ['a merge in progress', (worktree: string) => { git(repo, 'commit', '-q', '--allow-empty', '-m', 'main moved'); git(worktree, 'commit', '-q', '--allow-empty', '-m', 'mine'); git(worktree, 'merge', '-q', '--no-commit', '--no-ff', git(repo, 'rev-parse', 'HEAD')); }, 'A merge is in progress in it.'],
+    ['a commit in a submodule that is on no remote', (worktree: string) => { git(worktree, 'init', '-q', 'lib'); git(path.join(worktree, 'lib'), 'commit', '-q', '--allow-empty', '-m', 'only here'); git(worktree, 'add', 'lib'); }, 'The git submodule lib in it has commits that are on no remote.'],
+  ])('refuses to go, changing nothing, while a Pane has %s', async (_name, prepare, reason) => {
+    prepare(path.join(root, 'api'));
+    const coordinator = startPane();
+    await coordinator.start({ sessionId: 'session', target: 'studio' });
+    await vi.waitFor(async () => { expect((await coordinator.status({ sessionId: 'session' }))?.phase).toBe('failed'); }, { timeout: 20_000 });
+    expect((await coordinator.status({ sessionId: 'session' }))?.error).toMatchObject({ message: expect.stringContaining('Pane “api” has work a move can\'t carry'), next: expect.stringContaining(reason) });
+    expect(asked).not.toContain(SESSION_MOVE_TARGET_CHANNELS.write);
+    expect(archived).toEqual([]);
+    expect(heldTabs()).toEqual([]);
   });
 
   it('takes nothing out of a worktree the person added themselves', async () => {

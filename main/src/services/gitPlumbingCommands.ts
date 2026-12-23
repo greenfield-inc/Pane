@@ -235,6 +235,35 @@ async function submoduleWork(cwd: string, runner: GitRunner): Promise<string | u
   return undefined;
 }
 
+/**
+ * A file git was told to skip (skip-worktree or assume-unchanged) that was edited all the same, or
+ * undefined. Status, `git add` and a snapshot leave such edits out without a word.
+ */
+async function hiddenEdit(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const { stdout } = await runner.execFile('git', ['ls-files', '-v', '--stage', '-z'], cwd, { silent: true, timeout: 30_000 });
+  for (const entry of stdout.split('\0')) {
+    const flagged = /^[Sa-z] 100\d+ ([0-9a-f]+) 0\t([\s\S]+)$/.exec(entry);
+    // A sparse checkout flags the files it leaves out: nothing there to lose.
+    if (!flagged || !await directoryExists(`${cwd}/${flagged[2]}`, runner.wslContext)) continue;
+    const content = await runner.execFile('git', ['hash-object', '--', flagged[2]], cwd, { silent: true, timeout: 30_000 });
+    if (content.stdout.trim() !== flagged[1]) return flagged[2];
+  }
+  return undefined;
+}
+
+const OPERATIONS = { 'rebase-merge': 'rebase', 'rebase-apply': 'rebase', MERGE_HEAD: 'merge', CHERRY_PICK_HEAD: 'cherry-pick', REVERT_HEAD: 'revert' } as const;
+
+/** Work in this worktree that a move to another computer can't carry, as a sentence with what to do, or undefined. Rejects when git can't answer. */
+export async function workMoveLeavesOut(cwd: string, runner: GitRunner): Promise<string | undefined> {
+  const submodule = await submoduleWork(cwd, runner);
+  if (submodule) return `${submodule} Commit it there and push it.`;
+  for (const [name, operation] of Object.entries(OPERATIONS)) {
+    if (await directoryExists(await ownGitPath(cwd, name, runner), runner.wslContext)) return `A ${operation} is in progress in it. Finish or abort it.`;
+  }
+  const hidden = await hiddenEdit(cwd, runner);
+  return hidden && `${hidden} was edited, but git was told to skip it (skip-worktree or assume-unchanged). Undo the edit, or let git see it: git update-index --no-skip-worktree --no-assume-unchanged ${hidden}`;
+}
+
 /** Every worktree git has a record of in this repository, as git writes their paths. */
 async function listWorktreePaths(cwd: string, runner: Pick<CommandRunner, 'execFile'>): Promise<string[]> {
   const { stdout } = await runner.execFile('git', ['worktree', 'list', '--porcelain', '-z'], cwd, { silent: true, timeout: 30_000 });
@@ -258,6 +287,8 @@ export async function workOnlyHere(cwd: string, runner: GitRunner): Promise<stri
     if (!inside.startsWith(`${top}/`) || !await directoryExists(inside, runner.wslContext)) continue;
     if (await run(['status', '--porcelain', '--untracked-files=normal'], inside)) return `Another git worktree inside it, ${inside.slice(top.length + 1)}, has uncommitted changes.`;
   }
+  const hidden = await hiddenEdit(cwd, runner);
+  if (hidden) return `${hidden} was edited, but git was told to skip it, so it doesn't count as a change.`;
   // On a branch, the branch holds the commit.
   if (await run(['branch', '--show-current'])) return undefined;
   return await run(['for-each-ref', '--count=1', '--contains', 'HEAD']) ? undefined : 'Its latest commits are on no branch, so Restore can\'t bring them back.';
