@@ -95,7 +95,7 @@ describe('installWebviewSessionPermissions', () => {
 });
 
 describe('installAppSessionPermissions', () => {
-  it('allows media only for Pane\'s own app origin and denies dangerous permissions everywhere', () => {
+  it('allows the microphone and notifications only for Pane\'s own app origin and denies dangerous permissions everywhere', () => {
     const distRoot = path.resolve('/app/frontend/dist');
     const prodPolicy = { isDevelopment: false, devPort: 4521, allowedRoots: [distRoot] };
     const { ses, request, check, device } = fakeSession();
@@ -108,6 +108,10 @@ describe('installAppSessionPermissions', () => {
     expect(check('media', 'file://', appPage)).toBe(true);
     expect(request('media', { requestingUrl: 'https://evil.example/' }, untrustedPage)).toBe(false);
     expect(check('media', 'https://evil.example', untrustedPage)).toBe(false);
+    expect(request('notifications', { requestingUrl: appPage.getURL() }, appPage)).toBe(true);
+    expect(check('notifications', 'file://', appPage)).toBe(true);
+    expect(request('notifications', { requestingUrl: 'https://evil.example/' }, untrustedPage)).toBe(false);
+    expect(check('notifications', 'https://evil.example', untrustedPage)).toBe(false);
     expect(request('clipboard-read', {}, appPage)).toBe(false);
     expect(request('geolocation', {}, appPage)).toBe(false);
     expect(device()).toBe(false);

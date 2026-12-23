@@ -25,11 +25,11 @@ const SAFE_WEBVIEW_PERMISSIONS = new Set<string>([
   'pointerLock',
 ]);
 
-/** Extra permissions Pane's own renderer window needs (voice dictation uses getUserMedia). */
+/** Extra permissions Pane's own window needs: dictation uses the microphone, and its alerts are web notifications. */
 const SAFE_APP_RENDERER_PERMISSIONS = new Set<string>([
   ...SAFE_WEBVIEW_PERMISSIONS,
   'media',
-  'audioCapture',
+  'notifications',
 ]);
 
 export interface AppOriginPolicy {
@@ -134,8 +134,8 @@ export function installWebviewSessionPermissions(
 }
 
 /**
- * Installs deny-by-default permission handlers on Pane's default session while allowing
- * microphone (`media`) strictly for Pane's own app origin (for voice dictation).
+ * Installs deny-by-default permission handlers on Pane's default session, allowing the
+ * microphone and notifications only for Pane's own app origin.
  */
 export function installAppSessionPermissions(
   ses: PermissionSessionLike,

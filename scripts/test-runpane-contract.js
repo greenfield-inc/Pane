@@ -8698,8 +8698,14 @@ async function checkWindowsSecretsExecIgnoresCwd() {
     const realRunner = path.join(pathBinDir, 'runner.exe');
     fs.writeFileSync(realRunner, 'real');
 
+    // npm and pnpm put the project's own programs on PATH; those run.
+    const projectBinDir = path.join(cwdDir, 'node_modules', '.bin');
+    fs.mkdirSync(projectBinDir, { recursive: true });
+    const projectTool = path.join(projectBinDir, 'vite.exe');
+    fs.writeFileSync(projectTool, 'project');
+
     const env = {
-      PATH: `.;${cwdDir};${pathBinDir}`,
+      PATH: `.;${cwdDir};${projectBinDir};${pathBinDir}`,
       PATHEXT: '.COM;.EXE;.BAT;.CMD',
       SystemRoot: 'C:\\Windows',
     };
@@ -8715,6 +8721,7 @@ async function checkWindowsSecretsExecIgnoresCwd() {
 
     const exe = windowsBatchCommand(['runner', '--flag'], childEnv, { cwd: cwdDir, platform: 'win32' });
     assert.deepStrictEqual(exe, [path.resolve(realRunner), ['--flag'], false]);
+    assert.deepStrictEqual(windowsBatchCommand(['vite'], childEnv, { cwd: cwdDir, platform: 'win32' }), [path.resolve(projectTool), [], false]);
 
     const pyCheck = JSON.parse(runPythonSnippet(`
 import json, sys
@@ -8723,10 +8730,12 @@ payload = json.loads(sys.stdin.read())
 child_env = prepare_windows_child_env(payload["env"], is_windows=True)
 batch = windows_batch_command(["tool", "arg1"], child_env, cwd=payload["cwd"], is_windows=True)
 exe = windows_batch_command(["runner", "--flag"], child_env, cwd=payload["cwd"], is_windows=True)
+project = windows_batch_command(["vite"], child_env, cwd=payload["cwd"], is_windows=True)
 print(json.dumps({
     "noDefault": child_env.get("NoDefaultCurrentDirectoryInExePath"),
     "batch": batch,
     "exe": exe,
+    "project": project,
 }))
 `, JSON.stringify({ env, cwd: cwdDir })));
 
@@ -8735,6 +8744,7 @@ print(json.dumps({
     assert.ok(pyCheck.batch.includes(`"${path.resolve(realTool)}"`), `expected PATH tool.cmd in Python: ${pyCheck.batch}`);
     assert.ok(!pyCheck.batch.includes(path.resolve(cwdDir)), 'Python must not resolve decoy tool.cmd from CWD');
     assert.deepStrictEqual(pyCheck.exe, [path.resolve(realRunner), '--flag']);
+    assert.deepStrictEqual(pyCheck.project, [path.resolve(projectTool)]);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }

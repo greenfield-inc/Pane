@@ -338,13 +338,10 @@ function normalizedFolderKey(folder: string): string {
   return path.resolve(folder).replace(/[\\/]+$/, '').toLowerCase();
 }
 
-function isSameOrInsideFolder(candidate: string, cwdKey: string): boolean {
-  return candidate === cwdKey || candidate.startsWith(`${cwdKey}/`) || candidate.startsWith(`${cwdKey}\\`);
-}
-
 /**
- * On Windows, resolve bare program names strictly from absolute PATH entries outside CWD
- * (falling back to System32/Windows), never searching CWD ahead of PATH, and invoke .cmd/.bat
+ * On Windows, resolve bare program names from absolute PATH entries other than CWD (then
+ * System32/Windows), so a file in the project folder never stands in for a program. A folder below
+ * CWD that is on PATH (`node_modules\.bin`, `.venv\Scripts`) is searched. Invoke .cmd/.bat
  * shims via full `%SystemRoot%\System32\cmd.exe` with literal argument quoting.
  * Keep the cmd quoting rules aligned with `quoteShellWord(word, 'cmd')` in
  * `main/src/services/agentChat/hostCommand.ts`.
@@ -378,10 +375,10 @@ export function windowsBatchCommand(
       .split(';')
       .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1'))
       .filter((entry) => isAbsoluteSearchFolder(entry, process.platform))
-      .filter((entry) => !isSameOrInsideFolder(normalizedFolderKey(entry), cwdKey));
+      .filter((entry) => normalizedFolderKey(entry) !== cwdKey);
     const fallbackDirs = [path.win32.join(sysRoot, 'System32'), sysRoot]
       .filter((entry) => isAbsoluteSearchFolder(entry, process.platform))
-      .filter((entry) => !isSameOrInsideFolder(normalizedFolderKey(entry), cwdKey));
+      .filter((entry) => normalizedFolderKey(entry) !== cwdKey);
     const directories = [...pathEntries, ...fallbackDirs];
     found = directories
       .flatMap((directory) => names.map((candidate) => path.resolve(directory, candidate)))

@@ -328,10 +328,6 @@ def _normalized_folder_key(folder: str) -> str:
     return os.path.abspath(folder).rstrip("/\\").lower()
 
 
-def _is_same_or_inside(candidate: str, cwd_key: str) -> bool:
-    return candidate == cwd_key or candidate.startswith(cwd_key + "/") or candidate.startswith(cwd_key + "\\")
-
-
 def windows_batch_command(
     command: List[str],
     env: Optional[Mapping[str, str]] = None,
@@ -339,8 +335,9 @@ def windows_batch_command(
     cwd: Optional[str] = None,
     is_windows: bool = WINDOWS,
 ) -> Optional[Union[str, List[str]]]:
-    """On Windows, resolve bare program names strictly from absolute PATH entries outside CWD
-    (falling back to System32/Windows), never searching CWD ahead of PATH, and invoke .cmd/.bat
+    """On Windows, resolve bare program names from absolute PATH entries other than CWD (then
+    System32/Windows), so a file in the project folder never stands in for a program. A folder below
+    CWD that is on PATH (`node_modules\\.bin`, `.venv\\Scripts`) is searched. Invoke .cmd/.bat
     shims via full `%SystemRoot%\\System32\\cmd.exe` with literal argument quoting.
 
     Keep the cmd quoting rules aligned with quoteShellWord(word, 'cmd') in
@@ -374,11 +371,11 @@ def windows_batch_command(
                 cleaned = cleaned[1:-1]
             if not _is_absolute_search_folder(cleaned, WINDOWS):
                 continue
-            if _is_same_or_inside(_normalized_folder_key(cleaned), cwd_key):
+            if _normalized_folder_key(cleaned) == cwd_key:
                 continue
             directories.append(cleaned)
         for fallback in (ntpath.join(sys_root, "System32"), sys_root):
-            if _is_absolute_search_folder(fallback, WINDOWS) and not _is_same_or_inside(_normalized_folder_key(fallback), cwd_key):
+            if _is_absolute_search_folder(fallback, WINDOWS) and _normalized_folder_key(fallback) != cwd_key:
                 directories.append(fallback)
         for directory in directories:
             for candidate_name in names:
