@@ -1806,8 +1806,8 @@ export const SessionView = memo(() => {
         onClick: hook.handleGitStashPop,
         disabled: hook.isMerging || activeSession.status === 'running' || activeSession.status === 'initializing' || !hook.hasStash,
         variant: 'default' as const,
-        description: hook.hasStash ? 'Apply and remove most recent stash' : 'No stash to pop',
-        disabledReason: busyReason ?? (hook.hasStash ? undefined : 'No stash to pop'),
+        description: hook.hasStash ? 'Apply and remove the newest stash made on this branch' : 'No stash made on this branch',
+        disabledReason: busyReason ?? (hook.hasStash ? undefined : 'No stash made on this branch'),
       },
       // --- Commit & push ---
       {
