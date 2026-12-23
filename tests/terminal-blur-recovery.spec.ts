@@ -504,6 +504,24 @@ test('session remount retains full recovery', async ({ page }) => {
   expect(await maskAppearances(page, panel)).not.toEqual([]);
 });
 
+test('a terminal left scrolled up comes back to the same lines from another Pane', async ({ page }) => {
+  const { panel } = await bootFixture(page);
+  await xtermEvaluate(panel, terminal => { terminal.scrollLines(-Math.min(20, terminal.buffer.active.baseY)); });
+  const before = await readSnapshot(panel);
+  expect(before.viewportY).toBeLessThan(before.baseY);
+  await page.getByRole('button', { name: otherSession.name, exact: true }).click();
+  const other = page.getByRole('tabpanel', { name: otherPanel.title });
+  await expect(other.getByTestId('terminal-activation-mask')).toHaveCount(0);
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await expect(panel.locator('.xterm-screen')).toBeVisible();
+  await expect(panel.getByTestId('terminal-activation-mask')).toHaveCount(0);
+  await expect.poll(async () => (await readSnapshot(panel)).viewportY).toBe(before.viewportY);
+  // It stays there, and the pill back to the end shows.
+  await page.waitForTimeout(600);
+  expect((await readSnapshot(panel)).viewportY).toBe(before.viewportY);
+  await expect(panel.getByTitle('Jump to bottom')).toBeVisible();
+});
+
 for (const alternateScreen of [false, true]) {
   test(`Windows hot activation (${alternateScreen ? 'alternate' : 'normal'}) waits for backstop resize then only lingers once`, async ({ page }) => {
     const { panel } = await bootFixture(page, 'performance', false, false, 'win32');

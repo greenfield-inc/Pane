@@ -61,6 +61,7 @@ import { TerminalSizeOwnerLine } from '../terminal/TerminalSizeOwnerLine';
 import { onTerminalReflow } from '../../utils/terminalReflow';
 import { createMaskOwnership } from '../../utils/maskOwnership';
 import { markTerminalRevealed, wasTerminalRevealed } from '../../utils/revealedTerminals';
+import { forgetTerminalPlace, keepTerminalPlace, lineOfPlace, terminalPlace } from '../../utils/terminalPlaces';
 import { TerminalSkeleton } from './TerminalSkeleton';
 import { noteTerminalCell } from '../../utils/terminalCellSize';
 import { REVEAL_MS, useSkeletonHold } from '../ui/Skeleton';
@@ -231,6 +232,8 @@ function waitForNextPaint(): Promise<void> {
  * UNMOUNT (session switch / panel close): serialize a final snapshot, then
  * dispose WebGL, addons, and the xterm instance. Remounts restore from
  * `terminal:getState` (capped payload) and replay once into a fresh xterm.
+ * One left scrolled up is put back on the rows it showed as that replay ends,
+ * under the same mask (terminalPlaces.ts).
  * This differs intentionally from terminal clients that retain every renderer
  * and its DOM node for every session: Pane bounds renderer memory, listeners,
  * WebGL resources, and duplicate output parsing to the mounted top-level Pane
@@ -967,7 +970,16 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
           wasNearBottom: isNearBottomRef.current || distanceFromBottom <= NEAR_BOTTOM_THRESHOLD_ROWS,
         };
       })();
+      // Set only for the first replay of a terminal that was left scrolled up and taken away.
+      const left = terminalPlace(panel.id);
       const restoreScrollPosition = () => {
+        forgetTerminalPlace(panel.id);
+        if (left && terminal.buffer.active.type === 'normal') {
+          terminal.scrollToLine(lineOfPlace(terminal, left));
+          isNearBottomRef.current = false;
+          setShowScrollDown(true);
+          return;
+        }
         if (scrollSnapshot.wasNearBottom) {
           terminal.scrollToBottom();
           isNearBottomRef.current = true;
@@ -2009,6 +2021,9 @@ const TerminalPanel: React.FC<TerminalPanelProps> = React.memo(({ panel, isActiv
         try { paneLinksAddonRef.current.dispose(); } catch { /* ignore */ }
         paneLinksAddonRef.current = null;
       }
+
+      // A few rows short of the end is at the end, here as everywhere else.
+      if (xtermRef.current && !isNearBottomRef.current) keepTerminalPlace(panel.id, xtermRef.current);
 
       // Save serialized terminal snapshot before disposing
       if (serializeAddonRef.current && xtermRef.current && !isReadOnlyHost()) {
