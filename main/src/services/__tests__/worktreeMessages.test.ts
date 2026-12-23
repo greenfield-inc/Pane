@@ -66,7 +66,7 @@ describe('worktree Git messages', () => {
       await writeFile(join(worktree, 'example.txt'), 'feature\n');
       await manager.gitStageAllAndCommit(worktree, 'Feature change', runner);
       await manager.squashAndMergeWorktreeToMain(
-        repo, worktree, 'main', 'Squash `printf injected` $HOME\n\nRequested body', runner,
+        repo, worktree, 'main', undefined, 'Squash `printf injected` $HOME\n\nRequested body', runner,
       );
       const { stdout } = await runner.execFile('git', ['log', '-1', '--format=%B', 'main'], repo);
       expect(stdout.trimEnd()).toBe(
