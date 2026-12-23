@@ -40,8 +40,8 @@ describe('NotifyRound', () => {
   });
 
   it('offers no note on a profile update, which no agent reads', () => {
-    expect(render(item)).toContain('>Note<');
-    expect(render({ ...item, profileUpdate: {} })).not.toContain('>Note<');
+    expect(render(item)).toContain('>Note <');
+    expect(render({ ...item, profileUpdate: {} })).not.toContain('>Note <');
   });
 
   it('an approval starts with neither Approve nor Deny', () => {
