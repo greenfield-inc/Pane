@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { JsonObject } from '../shared/validation/boundaryDecoder';
 import { gotoApp, installElectronApiMock } from './electronApiMock';
+import { THEME_CLASSES } from '../shared/types/appearance';
 import type { ComputerRoute, RemoteComputer } from '../shared/types/remoteComputers';
 
 type SettingsMock = {
@@ -36,6 +37,41 @@ async function bootSettings(page: Page, options: Parameters<typeof installElectr
 }
 
 test.describe('Settings', () => {
+  test('a segmented control outlines its picked side in every theme, and hovering the other side never fills it', async ({ page }) => {
+    await bootSettings(page);
+    await page.getByRole('button', { name: 'Appearance', exact: true }).click();
+    const mode = page.getByRole('radiogroup', { name: 'Appearance mode' });
+    await mode.getByRole('radio', { name: 'Fixed' }).hover();
+    const faint = await mode.evaluate((group, themes) => {
+      const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const picked = group.querySelector('[aria-checked="true"]');
+      const other = group.querySelector('[aria-checked="false"]:hover');
+      if (!context || !picked || !other) throw new Error('The control has no picked side, or no hovered one');
+      const luminance = (color: string) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(channel => {
+          const value = channel / 255;
+          return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const style = document.createElement('style');
+      style.textContent = '* { transition: none !important; }';
+      document.head.append(style);
+      return themes.flatMap(([theme, classes]) => {
+        document.documentElement.className = classes.join(' ');
+        const outline = /(?:rgba?|color)\([^)]*\)(?= 0px 0px 0px 1px inset)/.exec(getComputedStyle(picked).boxShadow)?.[0];
+        if (!outline) return [`${theme}: no outline`];
+        const [low, high] = [luminance(getComputedStyle(group).backgroundColor), luminance(outline)].sort((a, b) => a - b);
+        const contrast = (high + 0.05) / (low + 0.05);
+        const filled = getComputedStyle(other).backgroundColor !== 'rgba(0, 0, 0, 0)';
+        return [...(contrast < 2.9 ? [`${theme}: outline ${contrast.toFixed(2)}`] : []), ...(filled ? [`${theme}: the hovered side is filled`] : [])];
+      });
+    }, Object.entries(THEME_CLASSES));
+    expect(faint).toEqual([]);
+  });
+
   test('pairs system palettes, preserves fixed selection, follows the OS, and rolls back failures', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await bootSettings(page);
