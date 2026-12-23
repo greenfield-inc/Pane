@@ -1,5 +1,4 @@
 import { validateCustomCommandResume, customResumeAgentType, isAgentFarmLaunchCommand, isStandardCustomResume, type CustomCommandResume } from '../../../shared/types/customCommandResume';
-import path from 'path';
 import { validateWSLAvailable } from '../utils/wslUtils';
 import { sessionRuntimePath } from './sessionRuntime';
 import { findClaudeSessionTranscript } from './claudeSessionTranscript';
