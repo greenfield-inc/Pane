@@ -134,6 +134,7 @@ export function useSetPanePaused() {
 /**
  * `sessions:delete` archives: it stops the agents, removes the worktree and
  * keeps the history. The row leaves the list at once; a failure brings it back.
+ * `checked` archives although that deletes work git can't bring back (ARCHIVE_WOULD_LOSE_WORK).
  */
 export function useArchivePane() {
   return useOptimisticRemoval('sessions:delete', PANES, [PANES, ARCHIVED, WORKSPACE]);
@@ -151,10 +152,10 @@ export function useDeleteArchivedPane() {
 function useOptimisticRemoval(channel: string, list: string, invalidates: string[]) {
   const queryClient = useQueryClient();
   const queryKey = useDaemonQueryKey(list);
-  const mutation = useInvokeMutation<[paneId: string]>(channel, { invalidates });
-  return async (paneId: string) => {
+  const mutation = useInvokeMutation<[paneId: string, options?: { checked: boolean }]>(channel, { invalidates });
+  return async (paneId: string, options?: { checked: boolean }) => {
     await queryClient.cancelQueries({ queryKey });
     queryClient.setQueryData<ProjectWithPanes[]>(queryKey, projects => projects && removePane(projects, paneId));
-    await mutation.mutateAsync([paneId]);
+    await mutation.mutateAsync(options ? [paneId, options] : [paneId]);
   };
 }

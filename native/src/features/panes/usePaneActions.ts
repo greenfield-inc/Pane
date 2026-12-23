@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Alert } from 'react-native';
 
+import { ARCHIVE_WOULD_LOSE_WORK } from '@shared/constants/archiveCheck';
 import type { NotifySharedState } from '@shared/types/notify';
 import type { TodosSnapshot } from '@shared/types/todos';
 
@@ -59,9 +60,16 @@ export function usePaneActions() {
       toggleFavorite(paneId).catch(fail('Couldn’t update pinned panes'));
     },
     archivePane(pane: { id: string; name: string }) {
+      const run = (checked: boolean) => archive(pane.id, checked ? { checked } : undefined).catch((error: Error) => {
+        if (checked || !('code' in error) || error.code !== ARCHIVE_WOULD_LOSE_WORK) return fail('Couldn’t archive the pane')(error);
+        Alert.alert(`Archive “${pane.name}” anyway?`, error.message, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Archive anyway', style: 'destructive', onPress: () => void run(true) },
+        ]);
+      });
       Alert.alert(`Archive “${pane.name}”?`, 'Its agents stop and its worktree is removed. You can still find it under Archived.', [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Archive', style: 'destructive', onPress: () => archive(pane.id).catch(fail('Couldn’t archive the pane')) },
+        { text: 'Archive', style: 'destructive', onPress: () => void run(false) },
       ]);
     },
     setPanePaused(paneId: string, paused: boolean) {

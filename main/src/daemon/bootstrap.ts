@@ -85,9 +85,9 @@ import type { FinishedPane } from '../services/machineHealth/finishedPanes';
 import { stopProcessIdentities } from '../services/archiveProcessTracker';
 import type { LevelChange } from '../services/machineHealth/machineHealthService';
 import { paneInactiveSince } from '../services/paneInactivity';
-import { findPrStatusForPane } from '../ipc/runpane';
+import { findPrStatusForPane, paneUnsentInput } from '../ipc/runpane';
 import { protectionOf } from '../services/machineHealth/paneProtections';
-import { fastCheckWorkingDirectory, hasUntrackedWork } from '../services/gitPlumbingCommands';
+import { fastCheckWorkingDirectory, forgetWorktree, hasUntrackedWork, workOnlyHere } from '../services/gitPlumbingCommands';
 import { withArchiveRepositoryLock } from '../services/archiveRepositoryLock';
 import { PaneError } from '../../../shared/paneError';
 import { appScratchDirectory, appScratchRoot } from '../services/archiveRetention';
@@ -939,11 +939,12 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
     void orchestrationSessionManager.wake({ sessionId }, 'question').catch(() => undefined);
   });
   autoPauser.sync();
-  /** True only when the OS confirms the folder is not there; any other failure cannot tell. */
-  const folderGone = (folder: string) => fs.promises.access(folder).then(
+  const missing = (folder: string) => fs.promises.access(folder).then(
     () => false,
     error => error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'),
   );
+  /** True only when the OS confirms the folder is not there. Without the folder around it (an unplugged drive), Pane can't tell. */
+  const folderGone = async (folder: string) => await missing(folder) && !await missing(path.dirname(folder));
   const paneProtection = (paneId: string) => protectionOf(paneId, {
     pinned: id => !!databaseService.getSession(id)?.is_favorite,
     focusedPaneId: () => (options.getMainWindow()?.isFocused() ? gitStatusManager.getActiveSessionId() ?? undefined : undefined),
@@ -960,6 +961,13 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       const status = await fastCheckWorkingDirectory(session.worktree_path, ctx.commandRunner.wslContext);
       if (status.hasModified || status.hasStaged || status.hasConflicts) return true;
       return status.hasUntracked && await hasUntrackedWork(session.worktree_path, ctx.commandRunner);
+    },
+    hasUnsentInput: async id => (await paneUnsentInput(id)).length > 0,
+    workOnlyHere: async id => {
+      const session = databaseService.getSession(id);
+      const ctx = sessionManager.getProjectContext(id);
+      if (!session?.worktree_path || !ctx) throw new Error('No worktree');
+      return await folderGone(ctx.pathResolver.toFileSystem(session.worktree_path)) ? undefined : workOnlyHere(session.worktree_path, ctx.commandRunner);
     },
   });
   const machineCleanup = new CleanupEngine({
@@ -987,8 +995,8 @@ export async function createPaneDaemonHost(options: PaneDaemonHostOptions): Prom
       if (!ctx) throw new PaneError('ERR_MACHINE_CLEANUP_NO_PROJECT', 'Pane no longer has this Pane\'s project, so it cannot update git\'s worktree records. Nothing was moved.', 'Remove the folder with git worktree remove from its repository.');
       await withArchiveRepositoryLock(ctx.project.path, ctx.commandRunner, async () => {
         await move();
-        await ctx.commandRunner.execFile('git', ['worktree', 'prune'], ctx.project.path, { silent: true, timeout: 30_000 })
-          .catch(error => logger.warn(`[MachineHealth] git worktree prune failed in ${ctx.project.path}; git drops the record on its next gc.`, error instanceof Error ? error : undefined));
+        await forgetWorktree(item.path, ctx.project.path, ctx.commandRunner)
+          .catch(error => logger.warn(`[MachineHealth] git kept its record of ${item.path} in ${ctx.project.path}; it drops the record on its next gc.`, error instanceof Error ? error : undefined));
       });
     },
     log: message => logger.info(message),

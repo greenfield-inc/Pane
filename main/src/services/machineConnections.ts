@@ -136,7 +136,7 @@ const commandSchemas = {
   notify: boundary.object({ command: boundary.jsonObject }),
   'answer-permission': boundary.object({ requestId: boundary.nonEmptyString, response: boundary.jsonObject }),
   pin: boundary.object({ target: itemSchema, pinned: boundary.boolean }),
-  archive: boundary.object({ target: itemSchema }),
+  archive: boundary.object({ target: itemSchema, checked: boundary.optional(boundary.boolean) }),
   pause: boundary.object({ target: itemSchema }),
   resume: boundary.object({ target: itemSchema }),
   rename: boundary.object({ target: itemSchema, name: boundary.nonEmptyString }),
@@ -676,9 +676,9 @@ function toInvocation(command: PaneCommandValue): Invocation {
           : { channel: `runpane:sessions:${type}`, args: [{ sessionId: target.id }] };
       }
       case 'archive': {
-        const { target } = decodeBoundary(command, commandSchemas.archive);
+        const { target, checked } = decodeBoundary(command, commandSchemas.archive);
         return target.kind === 'pane'
-          ? { channel: 'sessions:delete', args: [target.id] }
+          ? { channel: 'sessions:delete', args: checked ? [target.id, { checked }] : [target.id] }
           : { channel: 'orchestration-sessions:update', args: [{ sessionId: target.id }, { archived: true }] };
       }
       case 'rename': {

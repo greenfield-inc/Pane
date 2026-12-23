@@ -9387,7 +9387,7 @@ describe('runpane IPC handlers', () => {
       expect(sessionsDelete).not.toHaveBeenCalled();
 
       expect(await registry.invoke('runpane:panes:archive', [{ paneId: session.id, force: true }])).toMatchObject({ ok: true, archived: true, forced: true });
-      expect(sessionsDelete).toHaveBeenCalledWith(session.id);
+      expect(sessionsDelete).toHaveBeenCalledWith(session.id, { checked: true });
     });
 
     it('keeps a Pane whose idle agent holds a draft that panels close refuses to lose, in the sweep too', async () => {
@@ -9531,7 +9531,7 @@ describe('runpane IPC handlers', () => {
         force: true,
       }]);
 
-      expect(sessionsDelete).toHaveBeenCalledWith(session.id);
+      expect(sessionsDelete).toHaveBeenCalledWith(session.id, { checked: true });
       expect(result).toMatchObject({
         ok: true,
         forced: true,
