@@ -46,8 +46,8 @@ the others, it asks. Codex keeps its trusted folders in `config.toml`, which is 
 
 1. The Session's account, chosen in New Session or from **Account** in its menu, for its orchestrator, every other tab in the
    Session and every agent in its Panes.
-   The title bar shows it while it differs from this computer's default. (Linux has no title bar; the
-   Session's menu names it.)
+   With two or more accounts for the Session's agent, the title bar always shows the one in use. (Linux has
+   no title bar; the Session's menu names it.)
 2. Otherwise this computer's default for that vendor: the ticked one in Settings → Accounts. Click another
    to change it; a notice says so, with **Undo**.
 
@@ -78,7 +78,7 @@ another account by itself.
 
 The numbers come from the tools (`claude auth status`, `claude -p /usage`, `codex login status` and Codex's
 own usage answer), asked when New Session, the Account menu or the Settings page opens, and at most every five
-minutes for usage. The title bar also shows a Session's default account while that is low or blocked. It asks
+minutes for usage. With one account, the title bar shows it only while it is low or blocked. It asks
 again only about the accounts it already shows, while the window is visible.
 
 With one account, New Session shows only what is left, with nothing to choose.

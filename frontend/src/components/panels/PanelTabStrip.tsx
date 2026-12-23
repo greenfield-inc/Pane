@@ -401,7 +401,7 @@ export const PanelTabStrip: React.FC<PanelTabStripProps> = React.memo(({
               if (!isPermanent && !isDiffPanel) { event.stopPropagation(); startRename(panel); }
             }}
             onKeyDown={(event) => handleTabKeyDown(event, index)}
-            className="absolute inset-0 z-0 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-focus-ring-subtle"
+            className="absolute inset-0 z-0"
           />
         ) : null;
 

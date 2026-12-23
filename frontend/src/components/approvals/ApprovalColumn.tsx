@@ -416,7 +416,7 @@ function FileChips({ item, files, active, onPick, menuFor }: { item: NotifyItem;
         return (
           <TabMenu key={file.key} label={file.label} items={menuFor(file)}>
             <button type="button" role="tab" aria-selected={selected} onClick={() => onPick(file.key)} data-link-url={'url' in file.link && !isTabLink(file.link) ? file.link.url : undefined} data-link-panel={isTabLink(file.link) ? file.link.panel : undefined}
-              className={cn(chip, selected ? 'border-interactive font-semibold text-text-primary ring-1 ring-interactive' : quiet)} data-testid="approval-reference">
+              className={cn(chip, selected ? 'border-transparent bg-surface-selected font-semibold text-text-primary' : quiet)} data-testid="approval-reference">
               <Icon className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
               <span className="truncate">{file.label}</span>
             </button>

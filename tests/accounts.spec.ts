@@ -127,6 +127,16 @@ test('a Session uses another account, and the title bar says so until it goes ba
   await expect(notice).toHaveCount(0);
 });
 
+test('with two or more accounts the title bar names the default in use, with what is left when that is known', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' }));
+  await open(page, [account('claude', 'work', 'work', true), account('claude', 'side', 'side project')]);
+  await page.getByTestId('orchestration-session-shop').click();
+  const chip = page.getByTestId('session-account-chip');
+  await expect(chip).toHaveText('work·62% left');
+  await page.evaluate(() => window.electronAPI.accounts.setDefault('claude/side'));
+  await expect(chip).toHaveText('side project');
+});
+
 const createInput = (page: Page) => page.evaluate(() => {
   // SAFETY: installSessionsFixture adds this control before the app loads.
   const mockWindow = window as typeof window & { __paneTestElectronMock: { getOrchestrationCreateInputs: () => JsonObject[] } };

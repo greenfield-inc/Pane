@@ -475,7 +475,9 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
 .chat-commands li.chat-command-group { display:block; padding:0; cursor:default; }
 .chat-command-heading { padding:4px 10px; color:var(--chat-muted-foreground); font-size:12px; font-weight:600; }
 .chat-command-machine { display:flex; align-items:center; gap:5px; margin-left:auto; color:var(--chat-muted-foreground); font-size:11px; }
-.session-goal .chat-commands { top:calc(100% + 4px); bottom:auto; }
+.chat-commands-frame { position:absolute; pointer-events:none; color:var(--chat-foreground); font-size:var(--chat-message-font-size); line-height:var(--chat-message-line-height); }
+.chat-commands-frame .chat-commands { pointer-events:auto; max-height:min(18rem,45vh,var(--composer-room)); }
+.chat-commands-frame[data-below] .chat-commands { --composer-offset:-4px; top:calc(100% + 6px); bottom:auto; transform-origin:top left; }
 .session-goal .session-goal-text { margin:0; vertical-align:top; }
 .session-goal .chat-input-highlight { position:absolute; inset:0 auto auto 0; border-color:transparent; overflow:hidden; white-space:pre-wrap; overflow-wrap:break-word; pointer-events:none; background:transparent; color:transparent; }
 .session-goal:has(.chat-input-highlight) textarea { position:relative; background:transparent; }

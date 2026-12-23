@@ -10,7 +10,7 @@ import { readTriggerWhen, triggerWhenWords, type TriggerWhen, type TriggerWhenPr
 import { useConfigStore } from '../../stores/configStore';
 import { cn } from '../../utils/cn';
 import { isImeComposing } from '../../utils/ime';
-import { ChatComposerMenu } from '../chatTab/ChatComposerMenu';
+import { DialogComposerMenu } from '../chatTab/ChatComposerMenu';
 import { ComposerHighlight } from '../chatTab/ComposerHighlight';
 import { menuCommands } from '../chatTab/chatCommands';
 import { useComposerMenu } from '../chatTab/useComposerMenu';
@@ -146,7 +146,7 @@ export function TriggerForm({ session, place, trigger, zone, onBack, onDone, onC
               onSelect={event => composer.caretMoved(event.currentTarget)}
               onBlur={() => composer.dismiss()}
               onKeyDown={onMessageKey} />
-            {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
+            {composer.menu && <DialogComposerMenu input={messageRef} id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
           </div>
         </div>
 

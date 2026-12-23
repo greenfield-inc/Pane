@@ -121,6 +121,20 @@ html[data-controller-mode][data-controller-mode] .xterm:focus-within {
   --tw-ring-shadow: 0 0 #0000 !important;
 }
 
+/* A tab never gets a box around it: keyboard focus is a soft fill and a line along
+   its top in the text's color, in every row of tabs, over any ring the tab asks for.
+   The clear outline is what Windows' high contrast colors in. */
+[role="tab"]:focus-visible {
+  outline: 2px solid transparent !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  background-image:
+    linear-gradient(var(--color-text-primary), var(--color-text-primary)),
+    linear-gradient(color-mix(in srgb, var(--color-text-primary) 10%, transparent) 0 0);
+  background-size: 100% 2px, 100% 100%;
+  background-repeat: no-repeat;
+}
+
 /* Light surfaces read crisper with the platform's default (subpixel) smoothing. */
 body.light,
 body.light-rounded,

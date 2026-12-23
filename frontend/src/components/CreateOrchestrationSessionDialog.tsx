@@ -20,7 +20,7 @@ import { SessionModelMenu } from './createNew/SessionModelMenu';
 import { modelMenu } from '../../../shared/newSession/modelPick';
 import './agentChat/agentChat.css';
 
-import { ChatComposerMenu } from './chatTab/ChatComposerMenu';
+import { DialogComposerMenu } from './chatTab/ChatComposerMenu';
 import { ComposerHighlight } from './chatTab/ComposerHighlight';
 import { preventComposerMenuEscape, useComposerMenu } from './chatTab/useComposerMenu';
 import './chatTab/chatTab.css';
@@ -236,7 +236,7 @@ export function OrchestrationSessionForm({ isOpen, onClose, onCreate, header, on
                 onSelect={event => composer.caretMoved(event.currentTarget)}
                 onBlur={() => composer.dismiss()}
                 onKeyDown={event => { if (!isImeComposing(event)) composer.keyDown(event); }} />
-              {composer.menu && <ChatComposerMenu id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
+              {composer.menu && <DialogComposerMenu input={goalInput} id={composer.listId} menu={composer.menu} active={composer.active} onHover={composer.hover} onPick={composer.pick} />}
             </div>
           </div>
           <fieldset className="space-y-2">

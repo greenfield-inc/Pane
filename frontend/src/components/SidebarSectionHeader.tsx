@@ -11,7 +11,7 @@ interface SidebarSectionHeaderProps {
   onToggle: () => void;
   /** The id of the list it folds. */
   controls?: string;
-  /** The section's +. Without one its place stays empty, so every caret is in one column. */
+  /** The section's +, shown on hover and keyboard focus. Without one its place stays empty, so every caret is in one column. */
   add?: { label: string; testId: string; onClick: () => void };
   /** Where it sticks, for a header that stays in view. */
   className?: string;
@@ -22,7 +22,7 @@ interface SidebarSectionHeaderProps {
 export function SidebarSectionHeader({ label, count, status, expanded, onToggle, controls, add, className, testId }: SidebarSectionHeaderProps) {
   const Caret = expanded ? ChevronDown : ChevronRight;
   return (
-    <div data-testid={testId} className={cn('mt-3 flex h-9 w-full shrink-0 items-center gap-2 bg-surface-secondary pl-4 pr-3', className)}>
+    <div data-testid={testId} className={cn('group/header mt-3 flex h-9 w-full shrink-0 items-center gap-2 bg-surface-secondary pl-4 pr-3', className)}>
       <button
         type="button"
         data-sidebar-item
@@ -43,7 +43,7 @@ export function SidebarSectionHeader({ label, count, status, expanded, onToggle,
           aria-label={add.label}
           title={add.label}
           onClick={add.onClick}
-          className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive"
+          className="needs-full-access inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-text-tertiary opacity-0 transition-opacity hover:bg-surface-hover hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-interactive focus-visible:opacity-100 group-hover/header:opacity-100"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
