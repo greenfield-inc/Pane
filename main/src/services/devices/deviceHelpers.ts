@@ -229,6 +229,19 @@ export interface AgentDeviceTarget {
   id: string;
 }
 
+/**
+ * Stops the daemon agent-device keeps running between commands. agent-device does it, not Pane: it
+ * signals the process its record names only when that is still the daemon, so a record left by a crash
+ * never stops another program that has the process number now.
+ */
+export async function stopAgentDeviceDaemon(script: string, options: { node: NodeRunner; stateDir: string }): Promise<void> {
+  await execFileAsync(options.node.executable, [script, 'daemon', 'stop', '--state-dir', options.stateDir], {
+    env: { ...process.env, ...options.node.env, AGENT_DEVICE_CLAIMS_DIR: path.join(options.stateDir, 'claims') },
+    timeout: 10_000,
+    windowsHide: true,
+  });
+}
+
 /** Runs one agent-device command against one device, with its state in Pane's folder. */
 export async function runAgentDevice(
   script: string,
