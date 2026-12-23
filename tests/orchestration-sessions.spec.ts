@@ -671,31 +671,28 @@ test('Sessions stay collapsed until you open one, and this computer remembers it
   await gotoApp(page);
   await dismissStartupDialogs(page);
   const pinnedAlpha = page.locator('#orchestration-session-panes-pinned-alpha');
-  const listedAlpha = page.locator('#orchestration-session-panes-sessions-alpha');
   const pinnedToggle = page.locator('[aria-controls="orchestration-session-panes-pinned-alpha"]');
   const listedToggle = (name: string) => page.locator(`[aria-controls="orchestration-session-panes-sessions-${name.toLowerCase()}"]`);
 
-  // Collapsed in both lists until opened.
+  // Collapsed, pinned or not, until opened.
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'false', { timeout: 10_000 });
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'false');
   await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: /^(Alpha|Beta|Charlie) worker$/ })).toHaveCount(0);
 
-  // Opening Alpha under Pinned opens it under Sessions too, and collapsing it there closes both.
+  // A pinned Session opens and collapses in place.
   await pinnedToggle.click();
   await expect(pinnedAlpha.getByText('Alpha worker')).toBeVisible();
-  await expect(listedAlpha.getByText('Alpha worker')).toBeVisible();
-  await listedToggle('Alpha').click();
+  await pinnedToggle.click();
   await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('button', { name: 'Alpha worker', exact: true })).toHaveCount(0);
 
   // Open Alpha by mouse and Beta by keyboard; a reload keeps both, and Charlie stays collapsed.
-  await listedToggle('Alpha').click();
+  await pinnedToggle.click();
   await listedToggle('Beta').press('Enter');
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'true');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await dismissStartupDialogs(page);
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
+  await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'true', { timeout: 10_000 });
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'true');
   await expect(listedToggle('Charlie')).toHaveAttribute('aria-expanded', 'false');
 
@@ -726,12 +723,12 @@ test('Sessions stay collapsed until you open one, and this computer remembers it
     mock.emitRemoteDaemonResyncRequested({ hostChanged: true });
   }, profileId);
   await switchHost('host-b');
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'false');
+  await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'false');
   await listedToggle('Charlie').click();
   await expect(listedToggle('Charlie')).toHaveAttribute('aria-expanded', 'true');
   await switchHost(null);
-  await expect(listedToggle('Alpha')).toHaveAttribute('aria-expanded', 'true');
+  await expect(pinnedToggle).toHaveAttribute('aria-expanded', 'true');
   await expect(listedToggle('Beta')).toHaveAttribute('aria-expanded', 'true');
   await expect(listedToggle('Charlie')).toHaveAttribute('aria-expanded', 'false');
 });
