@@ -33,6 +33,17 @@ describe('NotifyRound', () => {
     expect(markup).not.toContain('data-testid="notify-round-jk"');
   });
 
+  it('shows all a profile update can do, unlike a long context elsewhere', () => {
+    const context = ['New or changed:', '• one', '• two', '• three', '• four'].join('\n');
+    expect(render({ ...item, context, profileUpdate: { accept: 'Accept 1.1.0' } })).toMatch(/overflow-y-auto[^>]*>New or changed:\n• one\n• two\n• three\n• four</);
+    expect(render({ ...item, context })).not.toMatch(/overflow-y-auto[^>]*>New/);
+  });
+
+  it('offers no note on a profile update, which no agent reads', () => {
+    expect(render(item)).toContain('>Note <');
+    expect(render({ ...item, profileUpdate: {} })).not.toContain('>Note <');
+  });
+
   it('an approval starts with neither Approve nor Deny', () => {
     const markup = render({ ...item, ui: 'approve', choices: undefined });
     expect(markup).not.toContain('aria-selected="true"');

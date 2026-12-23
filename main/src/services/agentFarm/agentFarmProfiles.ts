@@ -5,6 +5,7 @@ import { PANE_PROFILE_PLUGIN, plainProfileAgents } from '../../../../shared/agen
 import type { AgentFarmProfileEntry, AgentFarmProfileVariant } from '../../../../shared/types/agentFarmProfiles';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
 import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../../shared/validation/boundaryDecoder';
+import { visibleText } from '../../../../shared/visibleText';
 import { hashDirectory } from '../skillCacheManager';
 
 /**
@@ -187,6 +188,34 @@ export function parseProfileListJson(stdout: string): AgentFarmListedProfile[] {
     const installed = { ...entry, plugin: entry.plugin, version: entry.version };
     return [installed.sources?.title === 'default' ? { ...installed, title: undefined } : installed];
   });
+}
+
+const galleryReceiptSchema = boundary.object({ gallery: boundary.object({ profile: boundary.string }) });
+
+/** `@publisher/name` of a plugin installed from the gallery; undefined for any other. */
+export async function galleryProfileOf(configRoot: string, plugin: string): Promise<string | undefined> {
+  try { return decodeOptionalBoundary(JSON.parse(await fs.readFile(path.join(configRoot, '.plugins', `${plugin}.json`), 'utf8')), galleryReceiptSchema)?.gallery.profile; }
+  catch { return undefined; }
+}
+
+/** Whether a plugin here, switched off or not, came from the gallery. */
+export async function isGalleryPlugin(configRoot: string, plugin: string): Promise<boolean> {
+  return await fs.stat(path.join(configRoot, '.plugins', `${plugin}.off`)).then(() => true, () => false) || await galleryProfileOf(configRoot, plugin) !== undefined;
+}
+
+/**
+ * A gallery profile's title and picture are a stranger's, and could pass for one of yours: it goes by its
+ * name and initials unless you gave it your own, and its description is shown with hidden characters written out.
+ */
+export async function withGalleryNames(configRoot: string, profiles: AgentFarmListedProfile[]): Promise<AgentFarmListedProfile[]> {
+  const theirs = new Set<string>();
+  for (const plugin of new Set(profiles.map(profile => profile.plugin))) if (await galleryProfileOf(configRoot, plugin)) theirs.add(plugin);
+  return profiles.map(profile => (theirs.has(profile.plugin) ? {
+    ...profile,
+    title: profile.sources?.title === 'plugin' ? undefined : profile.title,
+    photo: profile.sources?.photo === 'plugin' ? undefined : profile.photo,
+    description: profile.description && visibleText(profile.description),
+  } : profile));
 }
 
 /** The default variant's agent, harness and model of a listed profile (a single-agent profile's own). */

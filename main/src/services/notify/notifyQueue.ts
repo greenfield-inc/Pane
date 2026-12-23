@@ -578,6 +578,17 @@ export class NotifyQueue extends EventEmitter {
       && candidate.source.paneId === paneId && candidate.source.panelId === panelId)?.id;
   }
 
+  /** Refuses an answer that lets a profile update do more (`profileUpdate.accept`), for a sender not proven to be the person at a Pane window. */
+  refuseGuarded(command: NotifyRemoteCommand): void {
+    const item = this.find(command.id);
+    if (!item?.profileUpdate?.accept || !('answer' in command)) return;
+    let result: NotifyResult;
+    try { result = toResult(item, command.answer); }
+    catch { return; } // Not one of its choices: refused where it is answered.
+    if (!('answer' in result) || result.answer !== item.profileUpdate.accept) return;
+    throw new PaneError('ERR_NOTIFY_NEEDS_WINDOW', 'A profile update that can do more is accepted only in a Pane window. Nothing was changed.', `Accept it in Pane on ${item.machine ?? this.machine()}, or on another computer of yours once its Pane is up to date.`);
+  }
+
   /**
    * A command from another screen or a phone (`notify:remote-command`). `device` is the server's
    * name for the sender, and `teammate` the login of a sender who is not this computer's owner.
@@ -2396,6 +2407,10 @@ export class NotifyQueue extends EventEmitter {
       return;
     }
     const result = toResult(entry.item, answer);
+    // Pane asks this one itself, so nobody could answer the words before the pick is acted on.
+    if ('note' in result && result.note && 'answer' in result && result.answer === entry.item.profileUpdate?.accept) {
+      throw new PaneError('ERR_NOTIFY_INVALID', 'No agent reads a note on a profile update, so nothing was installed.', `Clear the note, then choose ${result.answer} again.`);
+    }
     const before = { ...entry.item };
     // A built-in question in a chat tab: the paused turn resumes with the person's words (J12).
     if ('picks' in answer && typed && entry.item.replyIsAnswer) {

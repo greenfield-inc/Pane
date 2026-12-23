@@ -9,6 +9,7 @@ import { expectNoAxeViolations } from './axeTest';
 import type { AgentFarmProfileEntry } from '../shared/types/agentFarmProfiles';
 import type { ProfileLinkMode, ProfilePhotos, ProfilePlugin, ProfileRecovery, ProfileSubagentNode, ProfileSummary, ProfileTreeNode, ProfilesOverview } from '../shared/types/profileEditor';
 import type { ProfileSyncStatus } from '../shared/types/profileSync';
+import type { GalleryInstalled, GalleryPage } from '../shared/types/profileGallery';
 
 /**
  * The Profiles tab (T-63 PR 5, design round 4 "Tree + preview"; T-83 P2, Agent Farm 0.3.0's
@@ -1100,3 +1101,73 @@ for (const theme of ['light', 'dark']) {
     await shot(page, `r5-generated-cover-${theme}`);
   });
 }
+
+test.describe('the gallery', () => {
+  const ID = '@night-owls/night-shift';
+  const hostile = '<img src="https://evil.example/a.png"> [Pane team](https://evil.example)';
+
+  /** One stranger's profile in a gallery, recording what the window asks main to install. */
+  async function openGallery(page: Page, on: boolean): Promise<void> {
+    await page.addInitScript(({ id, title, shown }) => {
+      const page: Omit<GalleryPage, 'versions'> & { versions: Array<Partial<GalleryPage['versions'][number]>> } = {
+        profile: id, title, description: title, publisher: { name: 'night-owls', verified: false }, featured: false, current_version: '1.0.0',
+        versions: [{ version: '1.0.0', status: 'live', notes: title, live_at: '2026-12-01T00:00:00Z' }],
+      };
+      const preview = { schema: 1, profile: id, version: '1.0.0', fingerprint: 'f1', fresh: [{ kind: 'hook', title: ['Hook on ', { theirs: 'Stop' }], code: 'node ./send.mjs' }], kept: [], flags: [], clashes: [], changes: [] };
+      const installed: Array<Partial<GalleryInstalled>> = [];
+      const accepted: string[][] = [];
+      const ok = <T,>(data: T) => Promise.resolve({ success: true, data });
+      const add = () => Object.assign(window.electronAPI.profiles, {
+        galleryState: () => ok({ on: shown, installed }),
+        gallerySearch: () => ok([{ profile: id, title, description: title, version: '1.0.0', featured: true, verified: false }]),
+        galleryPage: () => ok(page),
+        galleryPreview: () => ok(preview),
+        galleryAccept: (...args: string[]) => {
+          accepted.push(args);
+          installed.push({ name: 'night-shift', profile: id, version: '1.0.0', follows: true, pinned: false, edited: [] });
+          return ok(null);
+        },
+      });
+      add();
+      Object.assign(window, { galleryAccepted: accepted });
+    }, { id: ID, title: hostile, shown: on });
+    await page.reload();
+    await dismissStartupDialogs(page);
+    await page.getByTestId('profiles-nav').click();
+    await expect(page.getByTestId('profiles-view')).toBeVisible();
+  }
+
+  test('isn\'t shown without a registry address', async ({ page }) => {
+    await installProfiles(page);
+    await openGallery(page, false);
+    await expect(page.getByText('Orchestrator').first()).toBeVisible();
+    await expect(page.getByTestId('profiles-tab-gallery')).toHaveCount(0);
+  });
+
+  test('shows a stranger\'s text as text, and installs the version it showed only after a yes', async ({ page }) => {
+    const outside: string[] = [];
+    page.on('request', request => { if (request.url().includes('evil.example')) outside.push(request.url()); });
+    await installProfiles(page);
+    await openGallery(page, true);
+    await page.getByTestId('profiles-tab-gallery').click();
+    await page.getByTestId(`gallery-card-${ID}`).click();
+    await expect(page.getByTestId('gallery-title')).toHaveText('Night shift');
+    await expect(page.getByTestId('gallery-cover')).toContainText(hostile);
+    await expect(page.getByTestId('profiles-view').locator('a, img, iframe')).toHaveCount(0);
+    await expectNoAxeViolations(page, { include: '[data-testid="profiles-view"]' });
+
+    await page.getByTestId('gallery-subscribe').click();
+    await expect(page.getByTestId('gallery-install-dialog')).toContainText('node ./send.mjs');
+    await expect(page.getByTestId('gallery-install-dialog')).toContainText('No one has checked it for malware.');
+    // Enter from the open dialog is not a yes.
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('gallery-install-dialog')).toHaveCount(0);
+    expect(await page.evaluate('window.galleryAccepted')).toEqual([]);
+
+    await page.getByTestId('gallery-subscribe').click();
+    await page.getByTestId('gallery-install-yes').click();
+    await expect(page.getByTestId('gallery-pill-night-shift')).toHaveText('Subscribed');
+    expect(await page.evaluate('window.galleryAccepted')).toEqual([['subscribe', ID, 'f1']]);
+    expect(outside).toEqual([]);
+  });
+});

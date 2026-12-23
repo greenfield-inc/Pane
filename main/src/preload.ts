@@ -380,6 +380,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     parseYaml: (source: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:parse-yaml', source),
     dismissRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:dismiss-recovery', id),
     openRecovery: (id: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:open-recovery', id),
+    /** The gallery, when a registry is set: browsing, and installing exactly the version `galleryPreview` showed. */
+    galleryState: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-state'),
+    gallerySearch: (query: string, offset: number): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-search', query, offset),
+    galleryPage: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-page', profile),
+    galleryPreview: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-preview', profile),
+    galleryAccept: (command: string, profile: string, fingerprint: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-accept', command, profile, fingerprint),
+    galleryChange: (change: string, profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-change', change, profile),
+    galleryMerge: (profile: string): Promise<IPCResponse> => ipcRenderer.invoke('profiles:gallery-merge', profile),
     syncStatus: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-status'),
     syncNow: (): Promise<IPCResponse> => ipcRenderer.invoke('profiles:sync-now'),
     /** Each computer's sync state, whenever a sync starts or ends (T-63 PR 6). */

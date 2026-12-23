@@ -16,8 +16,12 @@ import { findNode } from '../components/profiles/profilePreview';
 import { profileSyncStatusSchema, type ProfileSyncStatus } from '../../../shared/types/profileSync';
 import { boundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 
-/** Where the Profiles tab is: the list, or a profile's files with one file open. */
-type ProfilesPlace = { level: 'list' } | { level: 'profile'; plugin: string; profile: string; file: string };
+/** Where the Profiles tab is: the list, a profile's files with one file open, the gallery, or a profile in it (`from` is where its back arrow goes). */
+type ProfilesPlace =
+  | { level: 'list' }
+  | { level: 'profile'; plugin: string; profile: string; file: string }
+  | { level: 'gallery' }
+  | { level: 'gallery-profile'; id: string; from: ProfilesPlace };
 
 interface ProfilesState {
   overview: ProfilesOverview | null;
@@ -29,6 +33,8 @@ interface ProfilesState {
   place: ProfilesPlace;
   /** New profile's dialog is open: from the list page's button or the sidebar's New profile row (round 5). */
   creating: boolean;
+  openGallery: () => void;
+  openGalleryProfile: (id: string) => void;
   setCreating: (creating: boolean) => void;
   /** Saved file contents read so far, by `plugin/path`. */
   saved: Record<string, string>;
@@ -121,7 +127,7 @@ function api() {
 }
 
 /** The data of a `profiles:*` answer, decoded; throws its error, which already says what to do. */
-async function answer<T>(call: Promise<{ success: boolean; data?: unknown; error?: string }>, schema: BoundarySchema<T>): Promise<T> {
+export async function answer<T>(call: Promise<{ success: boolean; data?: unknown; error?: string }>, schema: BoundarySchema<T>): Promise<T> {
   const response = await call;
   if (!response.success) throw new Error(response.error ?? 'Pane couldn\'t change its profiles.');
   const data = decodeOptionalBoundary(response.data, schema);
@@ -130,7 +136,7 @@ async function answer<T>(call: Promise<{ success: boolean; data?: unknown; error
 }
 
 /** A `profiles:*` answer that carries no data. */
-const nothing: BoundarySchema<null> = { decode: () => null };
+export const nothing: BoundarySchema<null> = { decode: () => null };
 
 /** One refresh at a time: a slow read is never overtaken by the next poll. */
 let refreshing = false;
@@ -216,7 +222,9 @@ export const useProfilesStore = create<ProfilesState>((set, get) => {
       const place = get().place;
       if (place.level === 'profile') set({ place: { ...place, file } });
     },
-    back: () => set({ place: { level: 'list' } }),
+    openGallery: () => set({ place: { level: 'gallery' } }),
+    openGalleryProfile: id => set(state => ({ place: { level: 'gallery-profile', id, from: state.place } })),
+    back: () => set(state => ({ place: state.place.level === 'gallery-profile' ? state.place.from : { level: 'list' } })),
     readFile: async (plugin, file) => {
       const content = await answer(api().read(plugin, file), boundary.string);
       const key = fileKey(plugin, file);

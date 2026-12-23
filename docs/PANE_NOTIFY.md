@@ -919,6 +919,11 @@ the agent:
   credentials (`PANE_APNS_*` or the shared ones for iPhone, FCM for Android;
   see [NATIVE_MOBILE.md](NATIVE_MOBILE.md)); without them nothing is sent and
   the question still waits on every screen.
+- **A gallery profile's update that can do more**
+  ([the profile gallery](CHAT_TABS.md#the-profile-gallery)) is accepted only in a Pane
+  window. Accept from anywhere else is refused with `ERR_NOTIFY_NEEDS_WINDOW`. It
+  counts as hard to undo and takes no comments, since Pane asks it itself: an Accept with a
+  note installs nothing until the note is cleared and Accept is chosen again.
 - **A headless host** (`runpane install daemon`, remote setup, workspace
   hosts) has no screen of its own: it creates no round window, tray icon or
   shortcut, and its questions show on every desktop that has it saved and on

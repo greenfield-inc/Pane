@@ -591,7 +591,9 @@ export class NotifyService {
   }
 
   /** The `notify:remote-command` daemon command: another screen or a phone acts on this machine's question. */
-  async runRemote(command: NotifyRemoteCommand, device: string, teammate: string | null): Promise<void> {
+  async runRemote(command: NotifyRemoteCommand, device: string, teammate: string | null, ownerDevice = false): Promise<void> {
+    // Checked before it is passed on too: the next machine would take this one for the sender.
+    if (!(ownerDevice && command.type === 'answer' && command.inWindow)) this.queue.refuseGuarded(command);
     if (command.type === 'open-link') {
       await this.openLink(command.id, command.index, command.paneId);
       return;
@@ -643,6 +645,8 @@ export class NotifyService {
         return;
       }
       machineCommand = { ...command, id: target.id, after };
+    } else if (command.type === 'answer' && this.queue.find(command.id)?.profileUpdate) {
+      machineCommand = { ...command, id: target.id, inWindow: true };
     } else {
       machineCommand = { ...command, id: target.id };
     }

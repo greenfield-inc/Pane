@@ -260,6 +260,11 @@ export interface NotifyQuestion {
    */
   optionsOnly?: boolean;
   /**
+   * Set by Pane on its card for a profile update that waits (galleryCards.ts). `accept` is the choice that
+   * lets the update do more: only a Pane window can pick it, on this computer or another of the owner's.
+   */
+  profileUpdate?: { accept?: string };
+  /**
    * To-dos (D-408): the to-do this question is about, from `--todo T-n` or set by Pane for a review,
    * a stuck card or a requester question. Approvals labels the card with it, and the to-do reads
    * Waiting on you while it waits.
@@ -832,6 +837,8 @@ export interface NotifyAnswerCommand {
   id: string;
   answer: NotifyAnswer;
   version?: number;
+  /** Set by the Pane window that sends an answer on to another computer; absent from a phone's or an agent's. */
+  inWindow?: boolean;
 }
 
 /**
