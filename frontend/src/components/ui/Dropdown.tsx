@@ -44,8 +44,8 @@ export interface DropdownProps {
   // Items
   items: DropdownItem[];
   selectedId?: string;
-  /** How the selected item is marked: a dot (default) or a check. */
-  selectedMark?: 'dot' | 'check';
+  /** How the selected item is marked: a dot (default) or a check, at its end or before its label. */
+  selectedMark?: 'dot' | 'check' | 'check-first';
   /** A small label above the items. */
   header?: ReactNode;
   
@@ -475,6 +475,9 @@ export function Dropdown({
                         item.trailing !== undefined && 'pr-14',
                       )}
                     >
+                      {selectedMark === 'check-first' && (
+                        <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center">{isSelected && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
+                      )}
                       {item.leading ? (
                         <div className={cn('flex flex-shrink-0 items-center', item.disabled && 'opacity-50')}>{item.leading}</div>
                       ) : (Icon && (
@@ -489,7 +492,7 @@ export function Dropdown({
                         )}
                       </div>
                       {item.shortcut && <Kbd variant="inline" className="shrink-0 pl-3">{formatKeyDisplay(item.shortcut)}</Kbd>}
-                      {isSelected && selectedMark === 'check' ? (
+                      {selectedMark === 'check-first' ? null : isSelected && selectedMark === 'check' ? (
                         <div className="flex items-center justify-center w-5 h-5 flex-shrink-0">
                           <Check className="w-3.5 h-3.5 text-interactive" aria-hidden="true" />
                         </div>

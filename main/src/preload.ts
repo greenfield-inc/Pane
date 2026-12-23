@@ -632,6 +632,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     typeInSignIn: (run: string, data: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in-type', run, data),
     stopSignIn: (run: string, keep = false): Promise<IPCResponse> => invokeIpc('accounts:sign-in-stop', { run, keep }),
     forTab: (panelId: string): Promise<IPCResponse> => invokeIpc('accounts:for-tab', { panelId }),
+    leftBehind: (id: AccountId, sessionId?: string): Promise<IPCResponse> => invokeIpc('accounts:left-behind', sessionId ? { id, sessionId } : { id }),
   },
 
   // Token usage, cost and rate-limit reporting

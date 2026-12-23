@@ -11,7 +11,7 @@ import { resetPaneRuntimeForTests, setPaneRuntime, type PtyHandleLike, type PtyH
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { panelManager as panelManagerMock } from '../test/setup';
 import type { AppConfig } from '../types/config';
-import { accountEnv, accountFolder, accountShellPrefix, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
+import { accountEnv, accountFolder, accountShellPrefix, accountsLeftBehind, carryOverClaudeAnswers, forgetAccountStatus, listAccounts, prepareAccountFolder, readAccountStatus, readClaudeStatus, readClaudeUsage, readCodexStatus, requireTabAccount, signedOutAccount } from './agentAccounts';
 import { agentUsageService } from './agentUsageService';
 import { ArchiveProcessTracker } from './archiveProcessTracker';
 import { AgentChatLauncher, type ChatAgentEnv } from './chatTabs/launch';
@@ -129,6 +129,33 @@ describe.skipIf(process.platform === 'win32')('the account an agent starts on', 
     if (!spawned) throw new Error('no PTY was spawned');
     return spawned.env;
   }
+
+  it('names the running agents a switch leaves on their account: only that Session\'s, or only those on the default', async () => {
+    const claude = { initialCommand: 'claude', agentType: 'claude' as const };
+    saveSession({ id: 'one', paneId: 'pane-one' });
+    saveSession({ id: 'two', paneId: 'pane-two', accounts: { claude: WORK } });
+    await startTerminal('pane-one', claude);
+    await startTerminal('pane-two', claude);
+    await startTerminal('pane-one', { initialCommand: 'codex', agentType: 'codex' });
+    await startTerminal('pane-one', {});
+    const panes = ['pane-one', 'pane-two', 'pane-one', 'pane-one'];
+    const running = managers.flatMap((manager, index) => {
+      panelManagerMock.getPanel.mockReturnValue({ sessionId: panes[index], state: { customState: {} } });
+      return manager.runningAccounts();
+    });
+    expect(running.map(agent => [agent.paneId, agent.id])).toEqual([['pane-one', 'claude/main'], ['pane-two', WORK], ['pane-one', 'codex/main']]);
+
+    config = { ...config, agentAccountDefaults: { claude: SIDE } };
+    // Session two chose its own account, so the default's change leaves it alone.
+    expect(accountsLeftBehind(SIDE, undefined, running)).toEqual(['claude/main']);
+    config = { ...config, agentAccountDefaults: {} };
+    expect(accountsLeftBehind('claude/main', undefined, running)).toEqual([]);
+    sessions = [];
+    saveSession({ id: 'one', paneId: 'pane-one' });
+    saveSession({ id: 'two', paneId: 'pane-two', accounts: { claude: SIDE } });
+    expect(accountsLeftBehind(SIDE, 'two', running)).toEqual([WORK]);
+    expect(accountsLeftBehind(SIDE, 'one', running)).toEqual([]);
+  });
 
   it('changes nothing for someone who added no account', async () => {
     config = { ...config, agentAccounts: undefined };

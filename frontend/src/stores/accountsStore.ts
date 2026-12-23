@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { accountTitle, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
+import { accountTitle, isAccountId, originalAccount, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../shared/types/agentAccounts';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
 import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
 import { ipcErrorMessage } from '../utils/ipcErrorMessage';
@@ -12,6 +12,15 @@ import { useOrchestrationSessionStore } from './orchestrationSessionStore';
 import { usePanelStore } from './panelStore';
 import { useSessionStore } from './sessionStore';
 
+/** A switch the person just made, while its notice shows. */
+interface AccountSwitch {
+  /** A new switch starts the notice's time over. */
+  key: number;
+  message: string;
+  detail?: string;
+  undo: () => void;
+}
+
 interface AccountsState {
   /** The accounts on the computer this window shows. */
   accounts: AgentAccount[];
@@ -22,9 +31,10 @@ interface AccountsState {
   /** The account the sign-in dialog is open for, and the last one it was cancelled for. */
   signingIn: AccountId | null;
   cancelled: AccountId | null;
+  switched: AccountSwitch | null;
   load: () => Promise<void>;
-  /** Asks the tools again, all or one vendor's. Only a page or menu that shows the answers calls it. */
-  loadStatuses: (vendor?: AccountVendor) => Promise<void>;
+  /** Asks the tools again, about every account or those `asks` names. Only what shows the answers calls it. */
+  loadStatuses: (asks?: (account: AgentAccount) => boolean) => Promise<void>;
 }
 
 /** An IPC answer's data, or its error thrown in words. */
@@ -47,6 +57,11 @@ export async function orShowFailure(title: string, action: Promise<object | void
 /** Counts the computers the window has shown: account ids are the same on each, so a late answer from the last one must not land here. */
 let computer = 0;
 
+/** When each account's tool was last asked. */
+const askedAt = new Map<AccountId, number>();
+/** Just over the time main keeps an answer, so asking again gets a new one before the last is too old to show. */
+const ASK_AGAIN_MS = 5.5 * 60_000;
+
 export const useAccountsStore = create<AccountsState>((set, get) => ({
   accounts: [],
   loaded: false,
@@ -54,6 +69,7 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
   error: null,
   signingIn: null,
   cancelled: null,
+  switched: null,
   load: async () => {
     const asked = computer;
     try {
@@ -64,9 +80,10 @@ export const useAccountsStore = create<AccountsState>((set, get) => ({
       set({ accounts: [], loaded: true, error: ipcErrorMessage(error, 'Pane could not read the accounts.') });
     }
   },
-  loadStatuses: async vendor => {
+  loadStatuses: async asks => {
     const asked = computer;
-    await Promise.all(get().accounts.filter(account => !account.removed && (!vendor || account.vendor === vendor)).map(async ({ id }) => {
+    await Promise.all(get().accounts.filter(account => !account.removed && (!asks || asks(account))).map(async ({ id }) => {
+      askedAt.set(id, Date.now());
       let status: AgentAccountStatus;
       try {
         status = await accountsAnswer(window.electronAPI?.accounts?.status(id));
@@ -83,10 +100,45 @@ export function useAccountsRefresh(): void {
   const hostId = useConfigStore(state => state.config ? getActiveRemoteHostId(state.config.remoteDaemon) : undefined);
   useEffect(() => {
     computer += 1;
-    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, signingIn: null, cancelled: null });
+    askedAt.clear();
+    useAccountsStore.setState({ accounts: [], loaded: false, statuses: {}, signingIn: null, cancelled: null, switched: null });
     void useAccountsStore.getState().load();
     return window.electronAPI?.events?.onAccountsChanged?.(() => void useAccountsStore.getState().load());
   }, [hostId]);
+}
+
+/** Keeps the numbers of accounts on screen for long, as in the title bar, from growing too old to show. */
+export function useFreshStatuses(ids: readonly AccountId[]): void {
+  const shown = ids.join();
+  useEffect(() => {
+    if (!shown) return;
+    const ask = () => {
+      const due = shown.split(',').filter(isAccountId).filter(id => Date.now() - (askedAt.get(id) ?? 0) > ASK_AGAIN_MS);
+      if (due.length > 0 && !document.hidden) void useAccountsStore.getState().loadStatuses(account => due.includes(account.id));
+    };
+    ask();
+    const timer = window.setInterval(ask, 60_000);
+    document.addEventListener('visibilitychange', ask);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', ask); };
+  }, [shown]);
+}
+
+/**
+ * Says what a switch to `to` changed: always for the computer's default, and for a Session only while
+ * agents of it still run on another account.
+ */
+export async function announceAccountSwitch(to: AgentAccount, undo: () => void, sessionId?: string): Promise<void> {
+  const asked = computer;
+  // An older Pane on the computer doesn't say.
+  const left = await accountsAnswer(window.electronAPI?.accounts?.leftBehind(to.id, sessionId)).catch((): AccountId[] => []);
+  if (asked !== computer) return;
+  if (sessionId && left.length === 0) { useAccountsStore.setState({ switched: null }); return; }
+  const name = new Set(left).size === 1 ? useAccountsStore.getState().accounts.find(account => account.id === left[0])?.name : undefined;
+  const one = left.length === 1;
+  useAccountsStore.setState({ switched: {
+    key: Date.now(), undo, message: `New agents use ${to.name}`,
+    ...(left.length > 0 && { detail: `${left.length} running ${one ? 'agent stays' : 'agents stay'} on ${name ?? (one ? 'its account' : 'their accounts')} until you restart ${one ? 'it' : 'them'}.` }),
+  } });
 }
 
 /** "this Mac" for the Mac the person sits at. */
