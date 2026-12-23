@@ -119,7 +119,8 @@ export function weekdayOf(word: string): number | null {
   return index < 0 ? null : index;
 }
 
-function monthOf(word: string): number | null {
+/** The month a word such as `dec` names, 1 for January, or null. */
+export function monthOf(word: string): number | null {
   if (word.length < 3) return null;
   const index = MONTH_NAMES.findIndex(name => name.startsWith(word));
   return index < 0 ? null : index + 1;

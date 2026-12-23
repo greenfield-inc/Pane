@@ -53,6 +53,11 @@ describe('Session Groups on the phone', () => {
     expect(sessionClock({ triggers: [soon, failed] }, now)).toMatchObject({ kind: 'trigger', failed: true });
   });
 
+  it('leaves out a trigger that stopped by itself', () => {
+    const stopped = { id: 't1', name: 'Supplier file', prompt: 'Look.', cron: '0 9 * * *', enabled: false, countedTo: '2026-12-15T00:00:00Z', runs: [], stopped: { at: '2026-12-16T09:00:00Z', by: 'limit' as const } };
+    expect(sessionClock({ triggers: [stopped] }, Date.parse('2026-12-17T00:00:00Z'))).toBeNull();
+  });
+
   it('says paused only when every trigger is and Claude does not check back', () => {
     const now = Date.parse('2026-12-16T10:00:00Z');
     const on = { id: 't', name: 'Morning brief', prompt: 'Go', cron: '0 11 * * *', enabled: true, countedTo: '2026-12-16T09:00:00Z', nextRunAt: '2026-12-16T11:00:00Z', runs: [] };

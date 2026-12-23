@@ -310,6 +310,7 @@ import {
   type WorkspaceIdleSchedule,
 } from '../services/workspaceIdleTracker';
 import { agentConfig, agentLabel, agentTerminalCommand, configuredAgent, configuredAgentSchema, isAgentSessionId, isConfiguredAgent, typesStartingMessage } from '../../../shared/agents';
+import { triggerStopsText } from '../../../shared/utils/triggerStops';
 import { paneScratchUsage } from '../services/paneScratch';
 import { archiveRetentionDays } from '../services/archiveExpiry';
 import { activeTodoService } from '../services/todos/todosFeature';
@@ -375,6 +376,7 @@ const RUNPANE_CHANNELS = [
   'runpane:sessions:send-later',
   'runpane:sessions:add-trigger',
   'runpane:sessions:remove-trigger',
+  'runpane:sessions:stop-trigger',
   'runpane:panels:last-message',
   'runpane:report',
   'runpane:panels:conversation',
@@ -1893,7 +1895,7 @@ export function registerRunpaneHandlers(
     const reading = input.when === undefined ? undefined : readRunpaneWhen(services, input.when, input.zone, '--at');
     const { session: record, trigger } = await manager.saveTrigger(runpaneTimerSession(manager, input), {
       name: input.name, prompt: input.message, cron: input.cron, at: reading && new Date(reading.at).toISOString(),
-      compact: input.compact === true, compactMessage: input.compactMessage, enabled: true, why: input.why,
+      compact: input.compact === true, compactMessage: input.compactMessage, limit: input.limit, until: input.until, enabled: true, why: input.why,
     }, input.callerPanelId ? 'agent' : 'user');
     const next = trigger.nextRunAt ? runpaneWhenText(Date.parse(trigger.nextRunAt), input.zone) : undefined;
     return {
@@ -1901,20 +1903,39 @@ export function registerRunpaneHandlers(
       ...(trigger.nextRunAt && { at: trigger.nextRunAt }), ...(reading && { reading: reading.label }),
       message: reading
         ? `Will send the message to Session ${record.name} at ${next}, once.`
-        : `Added the trigger ${trigger.name} to Session ${record.name}${next ? `. It runs next at ${next}` : ''}.`,
+        : `Added the trigger ${trigger.name} to Session ${record.name}${next ? `. It runs next at ${next}` : ''}.${trigger.limit !== undefined || trigger.until !== undefined ? ` ${triggerStopsText(trigger, agentLabel(record.agent))}.` : ''}`,
       nextCommand: `runpane sessions remove-trigger --session ${record.id} --trigger ${trigger.id}`,
     };
   });
   commandRegistry.register('runpane:sessions:add-trigger', addTrigger('sessions:add-trigger'));
   commandRegistry.register('runpane:sessions:send-later', addTrigger('sessions:send-later'));
 
+  /** The trigger `--trigger` names, by id or name, in the Session a command is for. */
+  const namedTrigger = async (request: PaneCommandValue) => {
+    const input = decodeBoundary(request, runpaneNamedTriggerSchema);
+    const manager = requireOrchestrationSessionManager(services);
+    const selector = runpaneTimerSession(manager, input);
+    const wanted = input.trigger.trim().toLowerCase();
+    const trigger = (await manager.get(selector)).triggers?.find(item => item.id === input.trigger || item.name.toLowerCase() === wanted);
+    return { input, manager, selector, trigger };
+  };
+
+  // How an agent says a trigger is done. It reaches the triggers remove-trigger does.
+  commandRegistry.register('runpane:sessions:stop-trigger', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
+    return withRunpaneAction(services, 'sessions:stop-trigger', {}, async () => {
+      const { input, manager, selector, trigger } = await namedTrigger(request);
+      const record = await manager.stopTrigger(selector, trigger?.id ?? input.trigger, input.callerPanelId ? 'agent' : 'user', input.why);
+      return {
+        ok: true, sessionId: record.id, sessionName: record.name, triggerId: trigger?.id,
+        message: `Stopped the trigger ${trigger?.name ?? input.trigger} in Session ${record.name}. It won't run again unless it is started again in Pane.`,
+        nextCommand: `runpane sessions get --session ${record.id}`,
+      };
+    });
+  });
+
   commandRegistry.register('runpane:sessions:remove-trigger', async (request: PaneCommandValue): Promise<RunpaneSessionTimerResult> => {
     return withRunpaneAction(services, 'sessions:remove-trigger', {}, async () => {
-      const input = decodeBoundary(request, runpaneRemoveTriggerSchema);
-      const manager = requireOrchestrationSessionManager(services);
-      const selector = runpaneTimerSession(manager, input);
-      const wanted = input.trigger.trim().toLowerCase();
-      const trigger = (await manager.get(selector)).triggers?.find(item => item.id === input.trigger || item.name.toLowerCase() === wanted);
+      const { input, manager, selector, trigger } = await namedTrigger(request);
       const record = await manager.deleteTrigger(selector, trigger?.id ?? input.trigger, 'agent');
       return {
         ok: true, sessionId: record.id, sessionName: record.name, triggerId: trigger?.id,
@@ -8387,12 +8408,15 @@ const runpaneAddTriggerSchema = boundary.object({
   message: boundary.optional(boundary.string),
   compact: boundary.optional(boundary.boolean),
   compactMessage: boundary.optional(boundary.string),
+  limit: boundary.optional(boundary.number),
+  until: boundary.optional(boundary.string),
 });
-const runpaneRemoveTriggerSchema = boundary.object({
+const runpaneNamedTriggerSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),
   callerPanelId: boundary.optional(boundary.nonEmptyString),
   callerPaneId: boundary.optional(boundary.nonEmptyString),
   trigger: boundary.nonEmptyString,
+  why: boundary.optional(boundary.string),
 });
 const runpaneSessionTimerSchema = boundary.object({
   sessionId: boundary.optional(boundary.nonEmptyString),

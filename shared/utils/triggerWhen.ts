@@ -1,5 +1,6 @@
 import { WEEKDAYS, cronFromSchedule, scheduleFromCron, type LoopSchedule } from './loopSchedule';
 import { DEFAULT_MORNING_MINUTES, readSessionWhen, weekdayOf, type SessionWhenOptions } from './sessionWhen';
+import { NUMBER_WORDS } from './triggerStops';
 
 /**
  * The When box of a trigger: the Snooze time reader (sessionWhen.ts) for once, plus the words for a
@@ -29,7 +30,6 @@ type Part = typeof PARTS[number];
 /** The days a schedule repeats on, before its time is known. */
 type Days = Partial<LoopSchedule> & Pick<LoopSchedule, 'repeat'>;
 
-const NUMBER_WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 const HOUR_MS = 60 * 60_000;
 /** Before this, a time at "night" is after midnight. */
 const SMALL_HOURS_END = 5 * 60;

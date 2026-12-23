@@ -205,12 +205,13 @@ FLAG_OWNERS = {
     "--await-reply": ("panels submit",),
     "--no-attachments": ("todos review",),
     "--person-said": ("todos done",),
-    "--until": ("todos snooze", "sessions snooze"),
+    "--until": ("todos snooze", "sessions snooze", "sessions add-trigger"),
+    "--times": ("sessions add-trigger",),
     "--at": ("sessions send-later", "sessions add-trigger"),
-    "--why": ("sessions send-later", "sessions add-trigger"),
+    "--why": ("sessions send-later", "sessions add-trigger", "sessions stop-trigger"),
     "--compact": ("sessions add-trigger",),
     "--compact-message": ("sessions add-trigger",),
-    "--trigger": ("sessions remove-trigger",),
+    "--trigger": ("sessions remove-trigger", "sessions stop-trigger"),
     "--description": ("groups create", "groups edit"),
     "--icon": ("groups create", "groups edit"),
     "--color": ("groups create", "groups edit"),
@@ -229,7 +230,7 @@ HEAD_PATTERN = re.compile(r"[0-9a-fA-F]{7,40}")
 GROUP_VALUE_FLAGS = {
     "--at": "at", "--why": "why", "--description": "description", "--icon": "icon", "--color": "color",
     "--instructions-file": "instructionsFile", "--before": "before", "--position": "position",
-    "--compact-message": "compactMessage", "--trigger": "trigger",
+    "--compact-message": "compactMessage", "--trigger": "trigger", "--times": "times",
 }
 
 
@@ -2052,6 +2053,7 @@ COMMAND_HANDLERS: Dict[str, Callable[[ParsedArgs, WrapperTelemetryContext], int]
     "sessions send-later": lambda parsed, context: run_session_timer(parsed),
     "sessions add-trigger": lambda parsed, context: run_session_timer(parsed),
     "sessions remove-trigger": lambda parsed, context: run_session_timer(parsed),
+    "sessions stop-trigger": lambda parsed, context: run_session_timer(parsed),
     "groups list": lambda parsed, context: run_groups(parsed),
     "groups show": lambda parsed, context: run_groups(parsed),
     "groups create": lambda parsed, context: run_groups(parsed),

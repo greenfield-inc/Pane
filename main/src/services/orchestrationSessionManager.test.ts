@@ -1,5 +1,5 @@
 import { SessionTimers } from './sessionTimers';
-import { takeDue } from './sessionTriggers';
+import { stoppedTrigger, takeDue } from './sessionTriggers';
 import { triggerUnseen } from '../../../shared/types/sessionTrigger';
 
 const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
@@ -3673,6 +3673,29 @@ describe('OrchestrationSessionManager', () => {
     const { trigger: own } = await fixture.manager.saveTrigger(selector, { prompt: 'Mine.', at: hoursFromNow(5), compact: false, enabled: true }, 'user');
     expect(own.setBy?.by).toBe('person');
     expect(triggerUnseen(own)).toBe(false);
+  });
+
+  it('stops a trigger when its agent says it is done, across a restart, and takes the word during the last run too', async () => {
+    const fixture = createFixture();
+    const named = await fixture.manager.create({ name: 'Supplier files' });
+    const selector = { sessionId: named.session.id };
+    const input = { prompt: 'Is the file here?', cron: '0 9 * * *', compact: false, enabled: true, limit: 1, until: 'the file is here' };
+    const { trigger } = await fixture.manager.saveTrigger(selector, { ...input, name: 'supplier-file' }, 'agent');
+    expect(trigger).toMatchObject({ limit: 1, until: 'the file is here', setBy: { by: 'agent', stops: true } });
+    // Its one allowed run went out.
+    await fixture.manager.advanceTrigger(named.session.id, trigger.id, current => stoppedTrigger({ ...current, sentRuns: 1 }, { at: '2026-12-24T17:00:00.000Z', by: 'limit' }));
+
+    const restarted = new OrchestrationSessionManager(fixture.configManager, fixture.sessionManager, fixture.skillCacheManager, fixture.paneChatManager, undefined, fixture.store);
+    const now = () => Date.parse(trigger.countedTo) + 400 * 86_400_000;
+    const read = async () => (await restarted.get(selector)).triggers![0];
+    expect(await read()).toMatchObject({ enabled: false, sentRuns: 1, stopped: { by: 'limit' } });
+    expect(takeDue(await read(), now(), 'Mac')).toBeNull();
+
+    await restarted.stopTrigger(selector, trigger.id, 'agent', 'It has 212 prices');
+    expect((await read()).stopped).toEqual({ at: '2026-12-24T17:00:00.000Z', by: 'agent', agent: 'Claude', said: 'It has 212 prices' });
+    await expect(restarted.stopTrigger(selector, 'another', 'agent')).rejects.toMatchObject({ code: 'ERR_TRIGGER_GONE' });
+    const { trigger: once } = await restarted.saveTrigger(selector, { prompt: 'Later.', at: hoursFromNow(3), compact: false, enabled: true }, 'user');
+    await expect(restarted.stopTrigger(selector, once.id, 'agent')).rejects.toMatchObject({ code: 'ERR_TRIGGER_ONCE' });
   });
 
   it('keeps a Session\'s triggers across a restart, and leaves them paused after it is archived and restored', async () => {

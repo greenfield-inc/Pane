@@ -18,7 +18,7 @@ import { getAppDirectory } from '../utils/appDirectory';
 import { panelManager } from './panelManager';
 import { decodeChatPanelState } from './chatTabs/state';
 import { getChatTabManager } from './chatTabs';
-import { computedTrigger, pausedTrigger, savedTrigger, type SessionWithTriggers } from './sessionTriggers';
+import { computedTrigger, pausedTrigger, savedTrigger, stoppedTrigger, type SessionWithTriggers } from './sessionTriggers';
 import { TRIGGER_SENT_KEPT, triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerSent, type SessionTriggerSetBy } from '../../../shared/types/sessionTrigger';
 import { agentFarmLaunchProfile, agentFarmRunProfile, sessionChatLaunch, withoutPaneProfile } from './chatTabs/launch';
 import { agentFarmConfigRoot, createPaneSessionSnapshot, explainPaneAgentFarmLaunch, listPaneAgentFarmProfiles, paneAgentFarmHarness, panePluginProblem } from './agentFarm/bundledAgentFarm';
@@ -428,7 +428,7 @@ export class OrchestrationSessionManager extends EventEmitter {
       if (input.id && !previous) throw triggerGone(current.name);
       const why = input.why?.replace(/\s+/g, ' ').trim();
       const setBy: SessionTriggerSetBy = source === 'agent'
-        ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }) }
+        ? { by: 'agent', at: new Date().toISOString(), agent: agentConfig(current.agent)?.label ?? 'The agent', ...(why && { why }), ...((input.limit || input.until) && { stops: true }) }
         : { by: 'person', at: new Date().toISOString() };
       const trigger = savedTrigger(id, input, previous, current, Date.now(), setBy);
       const next = { ...current, triggers: previous ? triggers.map(item => item.id === id ? trigger : item) : [...triggers, trigger] };
@@ -447,6 +447,26 @@ export class OrchestrationSessionManager extends EventEmitter {
       const { triggers = [], ...rest } = current;
       const left = triggers.filter(item => item.id !== id);
       return { next: left.length > 0 ? { ...rest, triggers: left } : rest, message: `Deleted trigger ${trigger.name}.`, source };
+    });
+  }
+
+  /**
+   * The Session's agent (or a person, on the command line) says a repeating trigger is done. One its limit just
+   * stopped takes the word too: the agent says so during that last run.
+   */
+  async stopTrigger(selector: OrchestrationSessionSelector, id: string, source: 'user' | 'agent', why?: string): Promise<OrchestrationSessionRecord> {
+    return this.changeTimers(selector, current => {
+      const trigger = current.triggers?.find(item => item.id === id);
+      if (!trigger) throw triggerGone(current.name);
+      if (trigger.cron === undefined) throw new PaneError('ERR_TRIGGER_ONCE', `The trigger ${trigger.name} runs once, so there is nothing to stop. Nothing was changed.`, 'To cancel it, delete it with `runpane sessions remove-trigger`.');
+      if (trigger.stopped && trigger.stopped.by !== 'limit') return null;
+      const said = why?.replace(/\s+/g, ' ').trim();
+      const stopped = {
+        at: trigger.stopped?.at ?? new Date().toISOString(),
+        ...(source === 'agent' ? { by: 'agent' as const, agent: agentConfig(current.agent)?.label ?? 'The agent' } : { by: 'person' as const }),
+        ...(said && { said }),
+      };
+      return { next: { ...current, triggers: current.triggers?.map(item => item.id === id ? stoppedTrigger(item, stopped) : item) }, message: `Stopped trigger ${trigger.name}.`, source };
     });
   }
 

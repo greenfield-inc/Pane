@@ -45,7 +45,7 @@ describe('orchestration-sessions:runtimes', () => {
 });
 
 describe('orchestration-sessions:preview-schedule', () => {
-  it('says which time zone the runs are in, for a dialog on another computer', async () => {
+  it('says which time zone the runs are in and that triggers can stop, for a dialog on another computer', async () => {
     const registry = new PaneCommandRegistry();
     registerOrchestrationSessionHandlers(
       // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
@@ -58,7 +58,7 @@ describe('orchestration-sessions:preview-schedule', () => {
 
     const result = await registry.invokeRemote('orchestration-sessions:preview-schedule', ['0 9 * * *']);
 
-    expect(result).toEqual({ success: true, data: expect.objectContaining({ ok: true, zone: 'Asia/Tokyo' }) });
+    expect(result).toEqual({ success: true, data: expect.objectContaining({ ok: true, zone: 'Asia/Tokyo', stops: true }) });
     vi.unstubAllEnvs();
   });
 });

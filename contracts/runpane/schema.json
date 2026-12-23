@@ -1213,6 +1213,7 @@
         "sessions send-later",
         "sessions add-trigger",
         "sessions remove-trigger",
+        "sessions stop-trigger",
         "groups",
         "groups list",
         "groups show",
@@ -1756,6 +1757,9 @@
           "$ref": "#/$defs/helpLines"
         },
         "sessions remove-trigger": {
+          "$ref": "#/$defs/helpLines"
+        },
+        "sessions stop-trigger": {
           "$ref": "#/$defs/helpLines"
         },
         "groups": {

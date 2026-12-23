@@ -6,6 +6,9 @@
 
 import { agentConfig } from '../agents';
 
+/** The daemon feature of a Pane whose triggers can stop by themselves; an older one would drop the limit. */
+export const TRIGGER_STOPS_FEATURE = 'trigger-stops';
+
 /** Runs kept per trigger, newest first. */
 export const TRIGGER_KEPT_RUNS = 10;
 export const TRIGGER_NAME_MAX_LENGTH = 80;
@@ -32,6 +35,13 @@ export interface SessionTriggerInput {
   compact: boolean;
   /** Added after `/compact`: how to compact. */
   compactMessage?: string;
+  /**
+   * Stops by itself after this many sent runs, or when the agent says `until` is so (shared/utils/triggerStops.ts);
+   * a repeating trigger's only. Null removes one. Left out, a saved trigger keeps its own: a client from
+   * before these doesn't know of them.
+   */
+  limit?: number | null;
+  until?: string | null;
   enabled: boolean;
 }
 
@@ -42,6 +52,8 @@ export interface SessionTriggerSetBy {
   /** The agent's name, as the chat shows it: "Claude". */
   agent?: string;
   why?: string;
+  /** The agent also set when it stops, and nobody changed that since. */
+  stops?: true;
   /** The person pointed at it or opened the Session since. */
   seen?: true;
 }
@@ -85,10 +97,25 @@ export interface SessionTriggerWaiting {
   compactedAt?: string;
 }
 
-export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'name'> {
+/** Why a trigger stopped by itself: its last allowed run was sent, or the agent (or a person, on the command line) said it's done. */
+export interface SessionTriggerStopped {
+  at: string;
+  by: 'limit' | 'agent' | 'person';
+  agent?: string;
+  /** What the agent said: "the chart is on all 12 product pages". */
+  said?: string;
+}
+
+export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'name' | 'limit' | 'until'> {
   id: string;
   name: string;
   compact?: true;
+  limit?: number;
+  until?: string;
+  /** Scheduled runs that were sent since it was set or started again. Skipped and failed runs and Run now don't count. */
+  sentRuns?: number;
+  /** It stopped by itself and is off (`enabled: false`) until it is started again, which counts from 0. */
+  stopped?: SessionTriggerStopped;
   /** Older triggers, from before anyone but the person could set one, have none. */
   setBy?: SessionTriggerSetBy;
   /** Scheduled times up to this one are dealt with. ISO 8601. */
@@ -100,6 +127,11 @@ export interface SessionTrigger extends Omit<SessionTriggerInput, 'compact' | 'n
   nextRunAt?: string;
   /** The schedule in words: "Daily at 3:00 AM". Computed when read, never stored. */
   scheduleText?: string;
+}
+
+/** The triggers still in use: a stopped one stays in the list but not on the bolt. */
+export function activeTriggers<T extends Pick<SessionTrigger, 'stopped'>>(triggers: readonly T[] = []): T[] {
+  return triggers.filter(trigger => !trigger.stopped);
 }
 
 /** True when the trigger's last finished run failed and no new one is on its way (a once trigger given a new time has one). */

@@ -696,6 +696,11 @@ test('a linked computer that can\'t preview a schedule still takes the trigger, 
   await expect(dialog.getByTestId('trigger-when-reading')).toContainText('Every weekday at 9:00 AM');
   await expect(dialog.getByTestId('trigger-when-reading')).not.toContainText(/next|registered/);
   await expect(schedule).toBeEnabled();
+  // It would drop a limit, so one is refused here rather than lost.
+  await dialog.getByLabel('When').fill('weekdays at 9am, 4 times');
+  await expect(dialog.getByRole('alert')).toContainText('Update Pane there first.');
+  await expect(schedule).toBeDisabled();
+  await dialog.getByLabel('When').fill('weekdays at 9am');
   await schedule.click();
   await expect(dialog.getByRole('alert')).toHaveText('Triggers are full on this computer.');
 });

@@ -11750,3 +11750,24 @@ describe('runpane loops', () => {
     }
   });
 });
+
+describe('runpane sessions add-trigger and stop-trigger', () => {
+  it('passes the limit on, and stops by name as the agent whose tab it runs in, or as a person', async () => {
+    const trigger = { id: 't1', name: 'Supplier file', limit: 4, until: 'the file is here' };
+    const record = { id: 's1', name: 'Docs', agent: 'claude', triggers: [trigger] };
+    const saveTrigger = vi.fn(async () => ({ session: record, trigger }));
+    const stopTrigger = vi.fn(async () => record);
+    // SAFETY: These commands call only the manager methods supplied here.
+    const manager = { get: vi.fn(async () => record), todoSessionOfPanel: () => ({ sessionId: 's1' }), saveTrigger, stopTrigger } as never;
+    const registry = createRegistry(createServices({ orchestrationSessionManager: manager }));
+
+    await expect(registry.invoke('runpane:sessions:add-trigger', [{ callerPanelId: 'p1', name: 'Supplier file', cron: '0 9 * * *', message: 'Look.', limit: 4, until: 'the file is here' }]))
+      .resolves.toMatchObject({ message: expect.stringContaining('Stops when Claude says “the file is here”, or after 4 runs.') });
+    expect(saveTrigger).toHaveBeenCalledWith({ sessionId: 's1' }, expect.objectContaining({ limit: 4, until: 'the file is here' }), 'agent');
+
+    await registry.invoke('runpane:sessions:stop-trigger', [{ callerPanelId: 'p1', trigger: 'supplier FILE', why: 'It is here' }]);
+    expect(stopTrigger).toHaveBeenLastCalledWith({ sessionId: 's1' }, 't1', 'agent', 'It is here');
+    await registry.invoke('runpane:sessions:stop-trigger', [{ sessionId: 's1', trigger: 't1' }]);
+    expect(stopTrigger).toHaveBeenLastCalledWith({ sessionId: 's1' }, 't1', 'user', undefined);
+  });
+});

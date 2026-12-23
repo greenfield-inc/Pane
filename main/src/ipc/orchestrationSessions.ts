@@ -128,6 +128,8 @@ const saveTriggerSchema = boundary.object({
   at: boundary.optional(boundary.string),
   compact: boundary.boolean,
   compactMessage: boundary.optional(boundary.string),
+  limit: boundary.optional(boundary.nullable(boundary.number)),
+  until: boundary.optional(boundary.nullable(boundary.string)),
   enabled: boundary.boolean,
 });
 const triggerIdSchema = boundary.object({ id: boundary.nonEmptyString });
@@ -288,9 +290,9 @@ export function registerOrchestrationSessionHandlers(
   });
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:save-trigger');
 
-  // A repeating trigger's next runs and the time zone they are in, for the trigger dialog.
+  // A repeating trigger's next runs, the time zone they are in, and that this Pane's triggers can stop, for the trigger dialog.
   commandRegistry.register('orchestration-sessions:preview-schedule', async (cron: PaneCommandValue) =>
-    invokeSafely(async () => ({ ...previewLoopSchedule(decodeBoundary(cron, boundary.string), Date.now()), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })));
+    invokeSafely(async () => ({ ...previewLoopSchedule(decodeBoundary(cron, boundary.string), Date.now()), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, stops: true })));
   commandRegistry.bindChannel(ipcMain, 'orchestration-sessions:preview-schedule');
 
   commandRegistry.register('orchestration-sessions:delete-trigger', async (value: PaneCommandValue, request?: PaneCommandValue) => {

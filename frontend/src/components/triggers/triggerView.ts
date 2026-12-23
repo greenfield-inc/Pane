@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import type { LoopSchedulePreview } from '../../../../shared/types/loop';
-import type { SessionTrigger, SessionTriggerInput, SessionTriggerRunStatus, SessionTriggerSent } from '../../../../shared/types/sessionTrigger';
+import { triggerNameFrom, type SessionTrigger, type SessionTriggerInput, type SessionTriggerRunStatus, type SessionTriggerSent, type SessionTriggerStopped } from '../../../../shared/types/sessionTrigger';
 import { describeCron } from '../../../../shared/utils/loopSchedule';
 import { sessionWhenExact, sessionWhenPast } from '../../../../shared/utils/sessionWhen';
+import { triggerStoppedText } from '../../../../shared/utils/triggerStops';
 import type { TriggerWhen } from '../../../../shared/utils/triggerWhen';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import { LOCAL_MACHINE_ID, type SessionTimerCall } from '../../../../shared/types/machineConnections';
@@ -24,6 +25,8 @@ export interface TriggerPlace {
 
 /** In place of a trigger's id: the form for a new one. */
 export const NEW_TRIGGER = 'new';
+/** One trigger, among what can fill the main area (stores/expandedTabStore.ts). */
+export const TRIGGER_EXPAND_ID = 'trigger';
 
 /** The trigger dialog: the Session's list (`triggerId: null`), a new trigger, or one opened to change. */
 interface TriggerSheetRequest extends TriggerPlace {
@@ -46,18 +49,41 @@ export function openTriggers(session: OrchestrationSessionSummary, machineId?: s
   useTriggerSheet.getState().open({ sessionId: session.id, machineId, triggerId: triggerCount(session) > 0 ? null : NEW_TRIGGER });
 }
 
-/** New Trigger's unsent message for each Session. It is also the `draftOwner` of the references picked in it. */
-const drafts = new Map<string, { prompt: string }>();
-const draftKey = (place: TriggerPlace) => `${place.machineId ?? windowMachineId()}:${place.sessionId}`;
+/** What is typed for a trigger and not saved. */
+export interface TriggerDraft {
+  name: string;
+  prompt: string;
+  /** The When box, once typed in, and which reading of it was picked. */
+  when: string | null;
+  alternate: number;
+  compact: boolean;
+  compactMessage: string;
+  /** What to keep is shown in the form's place. */
+  keeping: boolean;
+}
 
-export function newTriggerDraft(place: TriggerPlace): { prompt: string } {
-  const kept = drafts.get(draftKey(place)) ?? { prompt: '' };
-  drafts.set(draftKey(place), kept);
+/**
+ * Drafts by Session and trigger, kept outside the form so expanding and going back lose nothing. A new
+ * trigger's stays until it is scheduled; another's until the form is left. Each is also the `draftOwner` of
+ * the references picked in it.
+ */
+const drafts = new Map<string, TriggerDraft>();
+const draftKey = (place: TriggerPlace, triggerId: string) => `${place.machineId ?? windowMachineId()}:${place.sessionId}:${triggerId}`;
+
+export function triggerDraft(place: TriggerPlace, trigger: SessionTrigger | undefined): TriggerDraft {
+  const key = draftKey(place, trigger?.id ?? NEW_TRIGGER);
+  // A once trigger named from its message shows no name of its own.
+  const named = trigger && (trigger.cron !== undefined || trigger.name !== triggerNameFrom(trigger.prompt));
+  const kept = drafts.get(key) ?? {
+    name: named ? trigger.name : '', prompt: trigger?.prompt ?? '', when: null, alternate: 0,
+    compact: trigger?.compact === true, compactMessage: trigger?.compactMessage ?? '', keeping: false,
+  };
+  drafts.set(key, kept);
   return kept;
 }
 
-export function forgetNewTriggerDraft(place: TriggerPlace): void {
-  drafts.delete(draftKey(place));
+export function forgetTriggerDraft(place: TriggerPlace, triggerId: string): void {
+  drafts.delete(draftKey(place, triggerId));
 }
 
 const isHere = (place: TriggerPlace) => !place.machineId || place.machineId === LOCAL_MACHINE_ID;
@@ -114,9 +140,22 @@ export const saveTrigger = (place: TriggerPlace, input: SessionTriggerInput & { 
 export const deleteTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'delete-trigger', request: { id } });
 export const runTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'run-trigger', request: { id } });
 export const seeTrigger = (place: TriggerPlace, id: string) => sessionTimerCall(place, { action: 'see-trigger', request: { id } });
+/** Pauses or resumes a trigger. Turning on one that stopped by itself starts it again, from no runs. */
 export const setTriggerOn = (place: TriggerPlace, trigger: SessionTrigger, enabled: boolean) => saveTrigger(place, {
   id: trigger.id, name: trigger.name, prompt: trigger.prompt, cron: trigger.cron, at: trigger.at, compact: trigger.compact === true, compactMessage: trigger.compactMessage, enabled,
 });
+
+/** "Stopped yesterday at 5:01 PM, after 3 runs. Claude said it’s done: the chart is live." */
+export function stoppedText(trigger: SessionTrigger & { stopped: SessionTriggerStopped }, agent: string, now: number, zone?: string): string {
+  const at = Date.parse(trigger.stopped.at);
+  const past = sessionWhenPast(at, now, zone);
+  const clock = new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone });
+  return `Stopped ${past.startsWith('at ') ? past : `${past} at ${clock}`}, ${triggerStoppedText(trigger, agent)}`;
+}
+
+export function isStopped(trigger: SessionTrigger): trigger is SessionTrigger & { stopped: SessionTriggerStopped } {
+  return trigger.stopped !== undefined;
+}
 
 /** The Session's triggers with a run to come: the ones archiving it stops. */
 export function scheduledTriggers(session: Pick<OrchestrationSessionSummary, 'triggers'> | undefined): SessionTrigger[] {
@@ -221,15 +260,17 @@ export function useSchedulePreview({ sessionId, machineId }: TriggerPlace, cron:
   return answer?.cron === cron ? answer.preview : null;
 }
 
-/** The time zone of the computer that runs the Session: null until it answers, undefined when it doesn't say (an older Pane, or offline). */
-export function useHostZone({ sessionId, machineId }: TriggerPlace): string | null | undefined {
-  const [zone, setZone] = useState<string | null | undefined>(null);
+/** The computer that runs the Session: its time zone, undefined when it doesn't say (an older Pane, or offline), and whether its triggers can stop by themselves. Null until it answers. */
+export interface TriggerHostFacts { zone?: string; stops: boolean }
+
+export function useTriggerHost({ sessionId, machineId }: TriggerPlace): TriggerHostFacts | null {
+  const [host, setHost] = useState<TriggerHostFacts | null>(null);
   useEffect(() => {
     let cancelled = false;
-    void previewSchedule({ sessionId, machineId }, '0 9 * * *').then(preview => { if (!cancelled) setZone(preview?.zone); });
+    void previewSchedule({ sessionId, machineId }, '0 9 * * *').then(preview => { if (!cancelled) setHost({ zone: preview?.zone, stops: preview?.stops === true }); });
     return () => { cancelled = true; };
   }, [sessionId, machineId]);
-  return zone;
+  return host;
 }
 
 /** Says whose clock the times are on when it isn't this computer's, or null. */
