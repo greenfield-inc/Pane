@@ -2015,7 +2015,7 @@ export class PaneRemoteHttpApiServer {
         'Sign in to Tailscale as this computer\'s owner, or keep your notes on your own computer.',
       );
     }
-    if (invokeRequest.channel.startsWith('notify:switch:') || invokeRequest.channel.startsWith('experimental:switches:')) return this.notifySwitchArgs(args, auth, request);
+    if (invokeRequest.channel.startsWith('notify:switch:') || invokeRequest.channel.startsWith('experimental:switches:') || invokeRequest.channel.startsWith('accounts:names:')) return this.notifySwitchArgs(args, auth, request);
     // Secret leases take the same owner-only, paired-device gate as key sharing.
     if (invokeRequest.channel === GLASSES_COMMANDS.createPairingSecret) {
       // Server-owned: the paired device the glasses will go with, or none for the owner's own Tailscale login.

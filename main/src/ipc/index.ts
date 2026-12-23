@@ -60,6 +60,7 @@ import { panelManager } from '../services/panelManager';
 import { terminalPanelManager } from '../services/terminalPanelManager';
 import path from 'path';
 import { registerSharedCredentialHandlers } from './sharedCredentials';
+import { registerAgentAccountHandlers } from './agentAccounts';
 import { registerPaneSecretHandlers } from './paneSecrets';
 import { registerCustomThemeHandlers } from './customTheme';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
@@ -129,6 +130,7 @@ export function registerIpcHandlers(services: AppServices): PaneCommandRegistry 
   registerConfigHandlers(ipcMain, services, commandRegistry);
   registerMobilePushHandlers(ipcMain, services, commandRegistry);
   registerSharedCredentialHandlers(services, commandRegistry);
+  registerAgentAccountHandlers(ipcMain, services, commandRegistry);
   registerPaneSecretHandlers(ipcMain, commandRegistry);
   registerDeviceHandlers(ipcMain, services, commandRegistry);
   registerBrowserHandlers(services, commandRegistry, electronBrowserHost(services.getMainWindow, commandRegistry, services.sessionManager));

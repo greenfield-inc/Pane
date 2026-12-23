@@ -9,6 +9,7 @@ import { AppearanceSettings } from './settings/categories/AppearanceSettings';
 import { TerminalSettings } from './settings/categories/TerminalSettings';
 import { LinksSettings } from './settings/categories/LinksSettings';
 import { AIAgentsSettings } from './settings/categories/AIAgentsSettings';
+import { AccountsSettings } from './settings/categories/AccountsSettings';
 import { AgentsSettings } from './settings/categories/AgentsSettings';
 import { WorktreesGitSettings } from './settings/categories/WorktreesGitSettings';
 import { MachineHealthSettings } from './settings/categories/MachineHealthSettings';
@@ -200,6 +201,8 @@ export function Settings({ isOpen, onClose, category, onCategoryChange, openRequ
         return <AIAgentsSettings persistence={persistence} {...sharedDirtyProps} />;
       case 'agents':
         return <AgentsSettings />;
+      case 'accounts':
+        return <AccountsSettings />;
       case 'usage':
         return <UsageView key={usageTab} initialTab={usageTab} />;
       case 'worktrees-git':

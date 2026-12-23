@@ -177,7 +177,7 @@ async function openSettings(page: Page, options: Parameters<typeof installElectr
 
 // Usage & Limits is a regular Settings category: the full usage dashboard,
 // including the provider limits Codex writes into its transcripts.
-const SETTINGS_CATEGORY_COUNT = 20;
+const SETTINGS_CATEGORY_COUNT = 21;
 
 async function capture(page: Page, testInfo: TestInfo, filename: string): Promise<void> {
   const path = testInfo.outputPath(filename);

@@ -25,6 +25,7 @@ import {
   type OrchestrationSessionStoreData,
   type SessionLaterMessage,
 } from '../../../shared/types/orchestrationSession';
+import { accountChoicesSchema } from '../../../shared/types/agentAccounts';
 import { triggerNameFrom, type SessionTrigger } from '../../../shared/types/sessionTrigger';
 import { getPaneChatPanelId, type PaneChatAgent } from '../../../shared/types/paneChat';
 import { CONFIGURED_AGENT_IDS, agentLabel, configuredAgentSchema, type ConfiguredAgentId } from '../../../shared/agents';
@@ -171,6 +172,7 @@ const sessionSchema = boundary.object({
   archived: boundary.optional(boundary.boolean),
   archivedAt: boundary.optional(boundary.string),
   isPinned: boundary.optional(boundary.boolean),
+  accounts: boundary.optional(accountChoicesSchema),
   snooze: boundary.optional(snoozeSchema),
   triggers: boundary.optional(boundary.array(triggerSchema)),
   triggerSent: boundary.optional(boundary.array(triggerSentSchema)),
@@ -521,6 +523,7 @@ function sanitizeSession(value: JsonValue, index: number, problems: string[]): O
     const carried = later.map(item => laterAsTrigger(decodeBoundary(item, laterSchema)));
     if (carried.length > 0) fields.triggers = [...(Array.isArray(fields.triggers) ? fields.triggers : []), ...carried];
   }
+  if (fields.accounts !== undefined && !decodes(fields.accounts, accountChoicesSchema, `${label} accounts`, problems)) delete fields.accounts;
   if (fields.groupId !== undefined && !decodes(fields.groupId, boundary.nonEmptyString, `${label} group`, problems)) delete fields.groupId;
   // A snapshot path that can't be read is dropped: the Session runs as one from before T-110 until its next Reload.
   if (fields.agentFarmSnapshot !== undefined && !decodes(fields.agentFarmSnapshot, SNAPSHOT_PATH, `${label} Agent Farm snapshot`, problems)) delete fields.agentFarmSnapshot;

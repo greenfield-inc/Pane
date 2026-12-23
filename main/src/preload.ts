@@ -2,6 +2,7 @@ import type { DeviceInput } from '../../shared/types/devices';
 import type { PaneSecretEdit, PaneSecretWebsite, SecretLeaseStartRequest } from '../../shared/types/paneSecrets';
 import type { SessionTriggerInput } from '../../shared/types/sessionTrigger';
 import type { SessionGroupInput } from '../../shared/types/sessionGroups';
+import type { AccountId, AccountVendor } from '../../shared/types/agentAccounts';
 import type { TodoAction, TodoCreateInput } from '../../shared/types/todos';
 import type { TestNotificationResult } from '../../shared/types/notifications';
 import type { SetupFile, SetupSectionId } from '../../shared/types/setupTransfer';
@@ -601,6 +602,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     assign: (sessionIds: string[], group: string | null): Promise<IPCResponse> => invokeIpc('session-groups:assign', { sessionIds, group }),
   },
 
+  // Claude and ChatGPT accounts: names, defaults and what each vendor's tool says; never a login.
+  accounts: {
+    list: (): Promise<IPCResponse> => invokeIpc('accounts:list'),
+    status: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:status', { id }),
+    add: (vendor: AccountVendor, name: string): Promise<IPCResponse> => invokeIpc('accounts:add', { vendor, name }),
+    rename: (id: AccountId, name: string): Promise<IPCResponse> => invokeIpc('accounts:rename', { id, name }),
+    remove: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:remove', { id }),
+    setDefault: (id: AccountId): Promise<IPCResponse> => invokeIpc('accounts:set-default', { id }),
+    signIn: (id: AccountId, paneId?: string): Promise<IPCResponse> => invokeIpc('accounts:sign-in', paneId ? { id, paneId } : { id }),
+  },
+
   // Token usage, cost and rate-limit reporting
   usage: {
     getReport: (request?: { fromMs?: number; toMs?: number; bucket?: 'hour' | 'day' }): Promise<IPCResponse> => invokeIpc('usage:get-report', request),
@@ -987,6 +999,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onPaneOpenLink: on<[target: PaneLinkTarget]>('pane:open-link'),
     onRemoteSettingsChanged: onSignal('remote:settings-changed'),
     onSessionGroupsChanged: onSignal('session-groups:changed'),
+    onAccountsChanged: onSignal('accounts:changed'),
     onTodosChanged: onSignal('todos:changed'),
     onAgentMessagesChanged: onSignal('agent-messages:changed'),
     onPaneFocusRequested: on<[data: RunpanePaneFocusRequestedEvent]>('pane:focus-requested'),

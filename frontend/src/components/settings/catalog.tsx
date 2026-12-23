@@ -19,6 +19,7 @@ import {
   Shield,
   SlidersHorizontal,
   Terminal,
+  CircleUser,
   HardDrive,
 } from 'lucide-react';
 import type { SettingsCategoryId, SettingsSettingId } from '../../types/settings';
@@ -107,6 +108,14 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategoryDefinition[] = [
     icon: Boxes,
     settingIds: ['chat-agents'],
     aliases: ['agents', 'acp', 'install', 'chat agents', 'capabilities', 'full access', ...CONFIGURED_AGENT_IDS.map(id => agentLabel(id).toLowerCase())],
+  },
+  {
+    id: 'accounts',
+    label: 'Accounts',
+    description: 'Your Claude and ChatGPT accounts on this computer.',
+    icon: CircleUser,
+    settingIds: ['accounts'],
+    aliases: ['accounts', 'login', 'sign in', 'subscription', 'plan', 'chatgpt', 'default account'],
   },
   {
     id: 'notify',

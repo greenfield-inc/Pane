@@ -191,6 +191,8 @@ export function readOnlyRefusal(what: string) {
 const HIDDEN_FIELDS: ReadonlySet<string> = new Set([
   'system_prompt', 'run_script', 'build_script', 'archive_script', 'open_ide_command',
   'launchCommand', 'toolCommand', 'launch', 'initialInput', 'openingPrompt', 'customResume', 'profile', 'orchestrationProfile',
+  // The names of the owner's Claude and ChatGPT accounts.
+  'accounts',
   // A Session Group's instructions, given to every agent started in it.
   'instructions',
 ]);
