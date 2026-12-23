@@ -1,8 +1,8 @@
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X, Zap } from 'lucide-react';
+import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X } from 'lucide-react';
 import { TriggerMark, TriggerMenuItem } from '../triggers/TriggerMark';
-import { sessionTimerCall, useTriggerSheet } from '../triggers/triggerView';
+import { sessionTimerCall } from '../triggers/triggerView';
 import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
@@ -209,12 +209,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
             <span className="flex items-center gap-2"><Moon className="h-4 w-4" />Snooze…</span>
           </PopoverButton>
         ))}
-        {session && (
-          <PopoverButton role="menuitem" onClick={() => { useTriggerSheet.getState().open({ machineId, sessionId: session.session.id, triggerId: null, editing: true }); onClose(); }}>
-            <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
-          </PopoverButton>
-        )}
-        {session && <TriggerMenuItem session={listedSession ?? session.session} machineId={machineId} onClose={onClose} />}
+        {session && <TriggerMenuItem session={listedSession ?? session.session} machineId={machineId} onClose={() => { opener.current?.focus(); onClose(); }} />}
         <PopoverButton role="menuitem" onClick={() => { if (menu) onRename(menu); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename {noun}…</span>
         </PopoverButton>

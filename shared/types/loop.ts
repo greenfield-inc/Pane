@@ -3,10 +3,14 @@
  * is a five-field cron in the host's local time zone that runs at most once an hour.
  */
 
-/** What a cron means, for the repeat picker. */
-export type LoopSchedulePreview =
+/** What a cron means, for the trigger dialog. */
+export type LoopSchedulePreview = {
+  /** The IANA time zone schedules run in: the host's. An older host doesn't say. */
+  zone?: string;
+} & (
   | { ok: true; scheduleText: string; nextRunAtMs: number; /** The next three runs, soonest first. */ nextRunsAtMs: number[] }
-  | { ok: false; error: string };
+  | { ok: false; error: string }
+);
 
 /** What the one-time dialog says about loops that became Session triggers (docs/LOOPS.md). */
 export interface MovedLoopsNotice {

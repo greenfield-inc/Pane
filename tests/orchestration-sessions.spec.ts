@@ -3504,7 +3504,7 @@ test('Move to machine… sits between Rename and Archive in the Session menu, by
   await row.click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Session actions for Alpha' });
   // Chat tabs are off in this fixture, so Switch to chat says so and offers to turn them on (D-337).
-  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'New Trigger…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Triggers…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
   await page.keyboard.press('Escape');
 
   await row.focus();
@@ -3531,11 +3531,11 @@ test('Move to machine… sits between Rename and Archive in the Session menu, by
 
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
   await page.getByTestId('compact-orchestration-session-alpha').click({ button: 'right' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'New Trigger…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Triggers…', 'Rename Session…', 'Switch to chat…Chat tabs are off on this machine', 'Turn on chat tabs', 'Move to machine…', 'Archive Session']);
   await page.screenshot({ path: 'tmp/verify/session-move-host/01b-menu-rail.png' });
 });
 
-test('Tab stops once on a Session\'s trigger, on the bolt that shows, and New Trigger… opens its sheet', async ({ page }) => {
+test('Tab stops once on a Session\'s trigger, on the bolt that shows, and Enter opens the list', async ({ page }) => {
   const at = '2026-09-16T12:00:00.000Z';
   const triggers = [{ id: 't1', name: 'weekly-notes', prompt: 'Draft the notes.', cron: '0 9 * * 1-5', enabled: true, countedTo: at, runs: [], nextRunAt: '2099-01-05T09:00:00.000Z', scheduleText: 'Every weekday at 9:00 AM' }];
   await installSessionsFixture(page, [
@@ -3553,7 +3553,10 @@ test('Tab stops once on a Session\'s trigger, on the bolt that shows, and New Tr
     const box = bolt.getBoundingClientRect();
     return bolt.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   })).toBe(true);
-  await expect(page.getByTestId('session-trigger-card')).toContainText('weekly-notes');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('trigger-list')).toContainText('weekly-notes');
+  await page.keyboard.press('Escape');
+  await expect(focused).toHaveAttribute('data-testid', 'session-trigger');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Actions for Alpha' })).toBeFocused();
 
@@ -3564,13 +3567,6 @@ test('Tab stops once on a Session\'s trigger, on the bolt that shows, and New Tr
   await expect(snoozed.getByTestId('session-trigger')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(snoozed.locator('[data-testid="session-trigger"]:focus')).toHaveCount(0);
-
-  await row.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'New Trigger…' }).click();
-  const sheet = page.getByRole('dialog', { name: 'New Trigger' });
-  // It opens on Once, in the When box.
-  await expect(sheet.getByLabel('When')).toBeFocused();
-  await expect(sheet.getByRole('button', { name: 'Schedule' })).toBeVisible();
 });
 
 for (const profilesOn of [false, true]) {
@@ -3637,39 +3633,139 @@ for (const profilesOn of [false, true]) {
   });
 }
 
-test('the Session menu\'s Triggers item shows the bolt\'s card and opens its trigger', async ({ page }) => {
+type TriggerCallsWindow = Window & typeof globalThis & { triggerCalls: Array<[string, JsonObject]> };
+
+/** The triggers the app saved, turned on or off, ran or deleted, as its main process would get them. */
+async function recordTriggerCalls(page: Page) {
+  await page.addInitScript(() => {
+    const calls: Array<[string, JsonObject]> = [];
+    const record = (name: string) => (_selector: JsonObject, input: JsonObject) => { calls.push([name, input]); return Promise.resolve({ success: true }); };
+    const byId = (name: string) => (selector: JsonObject, id: string) => record(name)(selector, { id });
+    Object.assign(window, { triggerCalls: calls });
+    Object.assign(window.electronAPI.orchestrationSessions, {
+      saveTrigger: record('save'), deleteTrigger: byId('delete'), runTrigger: byId('run'), seeTrigger: byId('see'),
+      previewSchedule: () => Promise.resolve({ success: true, data: { ok: true, scheduleText: '', nextRunAtMs: Date.now() + 3_600_000, nextRunsAtMs: [Date.now() + 3_600_000], zone: Intl.DateTimeFormat().resolvedOptions().timeZone } }),
+    });
+  });
+  // SAFETY: the init script above sets triggerCalls before the app loads.
+  return () => page.evaluate(() => (window as TriggerCallsWindow).triggerCalls);
+}
+
+test('Triggers… lists a Session\'s triggers: pause, run, a failure, the agent\'s own and its check-back', async ({ page }) => {
   const at = '2026-09-16T12:00:00.000Z';
-  await installSessionsFixture(page, [
-    { ...sessionFixture('alpha', 'Alpha', '', '', at), triggers: [triggerFixture('t1', 'weekly-notes')], checkBack: { at: '2099-01-05T09:00:00.000Z', reason: 'CI run' } },
-    sessionFixture('bravo', 'Bravo', '', '', at),
-  ]);
+  await installSessionsFixture(page, [{
+    ...sessionFixture('alpha', 'Alpha', '', '', at),
+    triggers: [
+      triggerFixture('t1', 'Morning check'),
+      triggerFixture('t2', 'Weekly summary', { cron: '0 8 * * 1', enabled: false, nextRunAt: undefined, runs: [{ at, status: 'failed', detail: 'Claude needs you to sign in again.' }] }),
+      triggerFixture('t3', 'Look at the build', { cron: undefined, at: '2099-01-05T09:00:00.000Z', setBy: { by: 'agent', at, agent: 'Claude', why: 'The build takes an hour.' } }),
+      triggerFixture('t4', 'From the command line', { cron: '0 9 1 * 1' }),
+    ],
+    checkBack: { at: '2099-01-05T09:00:00.000Z', reason: 'CI run' },
+  }]);
+  const calls = await recordTriggerCalls(page);
   await gotoApp(page);
   await dismissStartupDialogs(page);
   const row = page.getByTestId('orchestration-session-alpha');
-  await row.hover();
-  await page.getByRole('button', { name: 'Actions for Alpha' }).click();
-  const item = page.getByRole('menuitem', { name: 'Triggers', exact: true });
-  await item.hover();
-  const card = page.getByTestId('session-trigger-card');
-  await expect(card).toContainText('weekly-notes');
-  await expect(card).toContainText('CI run');
-  // The card is part of the menu: pressing in it keeps both open, and Edit… leaves only the dialog.
-  await card.getByRole('button', { name: 'Edit…' }).click();
-  await expect(page.getByRole('dialog', { name: 'Edit Trigger' })).toBeVisible();
+  await row.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  const list = page.getByRole('dialog', { name: 'Triggers' });
+  const rows = list.getByTestId('trigger-row');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(0)).toContainText('Every weekday at 9:00 AM');
+  await expect(rows.nth(1)).toContainText('Weekly on Monday at 8:00 AM · paused');
+  await expect(rows.nth(1)).toContainText('Claude needs you to sign in again.');
+  await expect(rows.nth(2)).toContainText('Claude scheduled this');
+  await expect(rows.nth(2)).toContainText('The build takes an hour.');
+  // No cron in the app.
+  await expect(rows.nth(3)).toContainText('Custom schedule');
+  await expect(list.getByTestId('trigger-check-back')).toContainText('CI run');
 
-  await row.focus();
-  await page.keyboard.press('Shift+F10');
-  await item.focus();
+  // Run now shows on hover and on keyboard focus.
+  const run = list.getByRole('button', { name: 'Run now: Morning check' });
+  await rows.nth(2).hover();
+  await expect(run).toHaveCSS('opacity', '0');
+  await rows.nth(0).hover();
+  await expect(run).toHaveCSS('opacity', '1');
+  await rows.nth(2).hover();
+  await rows.nth(0).getByRole('button', { name: /^Morning check/ }).focus();
+  await page.keyboard.press('Tab');
+  await expect(run).toBeFocused();
+  await expect(run).toHaveCSS('opacity', '1');
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('trigger-view')).toBeVisible();
-  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
+  await list.getByRole('button', { name: 'Run again: Weekly summary' }).click();
+  expect((await calls()).filter(([name]) => name !== 'see')).toEqual([
+    ['run', { id: 't1' }], ['save', expect.objectContaining({ id: 't1', cron: '0 9 * * 1-5', enabled: false })], ['run', { id: 't2' }],
+  ]);
+  // Opening the list is seeing what the agent set.
+  expect(await calls()).toContainEqual(['see', { id: 't3' }]);
   await page.keyboard.press('Escape');
+  await expect(row).toBeFocused();
+});
 
+test('changing a trigger\'s message keeps its schedule, whichever kind it is', async ({ page }) => {
+  const at = '2099-01-05T09:00:30.000Z';
+  const crons = ['15 * * * *', '30 9 * * *', '0 9 * * 1-5', '0 17 * * 1,3,5', '0 8 * * 1', '0 9 31 * *', '0 9 1 * 1'];
+  await installSessionsFixture(page, [{
+    ...sessionFixture('alpha', 'Alpha', '', '', '2026-09-16T12:00:00.000Z'),
+    triggers: [...crons.map((cron, index) => triggerFixture(`t${index}`, `Trigger ${index}`, { cron })), triggerFixture('once', 'Only once', { cron: undefined, at })],
+  }]);
+  const calls = await recordTriggerCalls(page);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
+  await page.getByTestId('orchestration-session-alpha').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  for (const [index, cron] of [...crons, undefined].entries()) {
+    const name = cron ? `Trigger ${index}` : 'Only once';
+    await page.getByTestId('trigger-row').nth(index).getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    await page.getByTestId('trigger-message').fill('Something else.');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Triggers' })).toBeVisible();
+    // Focus is back on its row.
+    await expect(page.getByTestId('trigger-row').nth(index).getByRole('button', { name: new RegExp(`^${name}`) })).toBeFocused();
+    const saved = (await calls()).at(-1)?.[1];
+    expect(saved).toMatchObject({ prompt: 'Something else.', ...(cron ? { cron } : { at }) });
+    expect(Object.keys(saved ?? {})).not.toContain(cron ? 'at' : 'cron');
+  }
+});
+
+test('a Session with no triggers opens on a new one, and When says what it understood or why it can\'t', async ({ page }) => {
+  await installSessionsFixture(page, [sessionFixture('bravo', 'Bravo', '', '', '2026-09-16T12:00:00.000Z')]);
+  const calls = await recordTriggerCalls(page);
+  await gotoApp(page);
+  await dismissStartupDialogs(page);
   await page.getByTestId('orchestration-session-bravo').click({ button: 'right' });
-  await expect(page.getByRole('menuitem', { name: 'New Trigger…' })).toBeVisible();
-  await expect(item).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const form = page.getByRole('dialog', { name: 'New trigger' });
+  await expect(form.getByTestId('trigger-message')).toBeFocused();
+  await expect(form.getByRole('button', { name: 'Back to Triggers' })).toHaveCount(0);
+  const schedule = form.getByRole('button', { name: 'Schedule', exact: true });
+  await expect(schedule).toBeDisabled();
+  await page.keyboard.type('Post the numbers.');
+  // Enter with no time goes to the When box.
+  await page.keyboard.press('Enter');
+  const when = form.getByLabel('When');
+  await expect(when).toBeFocused();
+  const reading = form.getByTestId('trigger-when-reading');
+  await form.getByRole('button', { name: 'mondays at 8' }).click();
+  await expect(reading).toContainText('Weekly on Monday at 8:00 AM · next');
+  await when.fill('every 10 minutes');
+  await expect(reading).toContainText('at most once an hour');
+  await expect(schedule).toBeDisabled();
+  await when.fill('when things are quiet');
+  await expect(reading).toContainText('Pane can’t read that as a time.');
+  await page.keyboard.press('Enter');
+  expect(await calls()).toEqual([]);
+  await when.fill('weekdays at 9');
+  await reading.getByRole('button', { name: 'or at 9:00 PM' }).click();
+  await expect(reading).toContainText('Every weekday at 9:00 PM');
+  await when.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Triggers' })).toBeVisible();
+  expect(await calls()).toEqual([['save', { name: 'Post the numbers', prompt: 'Post the numbers.', cron: '0 21 * * 1-5', enabled: true, compact: false }]]);
 });
 
 test('Move to machine… lists only machines that can take the Session, and Hand off with a note asks its agent', async ({ page }) => {
@@ -4927,7 +5023,7 @@ for (const theme of ['light', 'night-owl']) {
     await row.click({ button: 'right' });
     const menu = page.getByRole('menu', { name: 'Session actions for Session profiles plan' });
     // Switch to chat carries a note under it (here, that the mock can't preview); only the item's start matters.
-    await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'New Trigger…', 'Rename Session…', /^Switch to chat…/, 'Move to machine…', 'Archive Session']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Pin Session', 'Pause Session', 'Snooze…H', 'Triggers…', 'Rename Session…', /^Switch to chat…/, 'Move to machine…', 'Archive Session']);
     await expect(page.getByTestId('session-switch-profile')).toHaveCount(0);
     await expect(page.getByTestId('session-reload-profile')).toHaveCount(0);
     // main's 192px menu.

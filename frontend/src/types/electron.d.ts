@@ -124,6 +124,7 @@ interface MachineReadAnswers {
   'orchestration-sessions:list': IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
   'panels:agent-statuses': IPCResponse<PanelAgentStatusEvent[]>;
   'orchestration-sessions:activity-list': IPCResponse<SessionActivity[]>;
+  'orchestration-sessions:preview-schedule': IPCResponse<LoopSchedulePreview>;
   'permission:getPending': IPCResponse<PanePermissionRequest[]>;
   'notify:remote-snapshot': NotifySharedState | null;
   'todos:snapshot': IPCResponse<TodosSnapshot>;

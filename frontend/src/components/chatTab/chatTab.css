@@ -503,4 +503,4 @@ a.chat-status-item:hover,button.chat-status-item:hover,.chat-status-item[aria-ex
   --chat-muted-foreground:var(--color-text-secondary);
   --chat-border:var(--color-border-primary);
 }
-.session-goal:has(.chat-input-highlight) { background:var(--color-bg-primary); border-radius:var(--radius-input); }
+.session-goal:has(.chat-input-highlight) { background:var(--color-field); border-radius:var(--input-radius); }

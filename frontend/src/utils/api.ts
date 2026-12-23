@@ -125,7 +125,7 @@ export class API {
       'overview',
       'archivePreview',
       'archive',
-      // A repeating trigger's cron in words and its next runs, or why it is refused.
+      // A repeating trigger's next runs and their time zone, or why its schedule is refused.
       'previewSchedule',
     ),
     /** Read-only (T-87). A preload without it reads the view the way `open` does. */

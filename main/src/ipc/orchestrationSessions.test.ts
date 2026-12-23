@@ -44,6 +44,25 @@ describe('orchestration-sessions:runtimes', () => {
   });
 });
 
+describe('orchestration-sessions:preview-schedule', () => {
+  it('says which time zone the runs are in, for a dialog on another computer', async () => {
+    const registry = new PaneCommandRegistry();
+    registerOrchestrationSessionHandlers(
+      // SAFETY: The handlers only call ipcMain.handle, and this test invokes the registry directly.
+      { handle: () => undefined } as IpcMain,
+      // SAFETY: The preview channel reads no service.
+      {} as AppServices,
+      registry,
+    );
+    vi.stubEnv('TZ', 'Asia/Tokyo');
+
+    const result = await registry.invokeRemote('orchestration-sessions:preview-schedule', ['0 9 * * *']);
+
+    expect(result).toEqual({ success: true, data: expect.objectContaining({ ok: true, zone: 'Asia/Tokyo' }) });
+    vi.unstubAllEnvs();
+  });
+});
+
 describe('orchestration-sessions:reorder', () => {
   function registerWith(reorder: (sessionIds: string[]) => Promise<object>): PaneCommandRegistry {
     const registry = new PaneCommandRegistry();
