@@ -21,10 +21,10 @@ async function openPane(page: Page, mainRepo: boolean): Promise<void> {
   });
   await page.goto('/');
   if (mainRepo) {
-    await page.getByRole('button', { name: 'Repository actions for Panel parity fixture', exact: true }).click();
+    await page.getByRole('button', { name: 'Project actions for Panel parity fixture', exact: true }).click();
     await page.getByText('Open session on main', { exact: true }).click();
   } else {
-    await page.getByRole('button', { name: 'Expand repository Panel parity fixture', exact: true }).click();
+    await page.getByRole('button', { name: 'Expand project Panel parity fixture', exact: true }).click();
     await page.getByRole('button', { name: 'Parity pane', exact: true }).click();
   }
   await expect(page.getByRole('tab', { name: 'First', exact: true })).toHaveAttribute('aria-selected', 'true');
