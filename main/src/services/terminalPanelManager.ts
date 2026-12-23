@@ -3570,6 +3570,8 @@ export class TerminalPanelManager extends EventEmitter {
     const terminal = this.terminals.get(panelId);
     if (!terminal || terminal.destroying || !terminal.lastStatusScan) return false;
     const { detection, screen } = terminal.lastStatusScan;
+    // A composer read may already show a new turn that the status poll has yet to see.
+    if (terminal.screenEmulator?.state !== screen) return false;
     return terminalRestsWithBackgroundWork({ screenText: screen.screenText, agentType: terminal.agentType, detection, screenChangedAt: terminal.screenChangedAt }, now);
   }
 

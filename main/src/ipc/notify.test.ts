@@ -7,7 +7,7 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import { PaneCommandRegistry } from '../daemon/commandRegistry';
 import { remotePaneClientController } from '../daemon/client/remotePaneClient';
-import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText } from './notify';
+import { followSavedMachines, registerNotifyHandlers, type NotifyMachines, tabTakesText, typeIntoLocalTab } from './notify';
 import { PaneError } from '../../../shared/paneError';
 import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
 import { ConfigManager } from '../services/configManager';
@@ -1405,5 +1405,42 @@ describe('tabTakesText', () => {
     expect(tabTakesText(undefined, true)).toBe(false);
     // A shell, a nested shell, ssh or a REPL in the foreground: an agent frame on screen proves nothing.
     expect(tabTakesText('idle', false)).toBe(false);
+  });
+});
+
+describe('typeIntoLocalTab', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('delivers at a prompt with a background watch, but waits during a turn and checks the foreground agent', async () => {
+    const registry = new PaneCommandRegistry();
+    const submit = vi.fn(() => ({ ok: true }));
+    registry.register('runpane:panels:submit', submit);
+    vi.spyOn(panelManager, 'getPanel').mockReturnValue({
+      id: 'tab', sessionId: 'pane', type: 'terminal', title: 'Claude',
+      state: { isActive: true }, metadata: { createdAt: '', lastActiveAt: '', position: 0 },
+    });
+    vi.spyOn(terminalPanelManager, 'getAgentStatus').mockReturnValue('working');
+    const rests = vi.spyOn(terminalPanelManager, 'restsWithBackgroundWork').mockReturnValue(false);
+    const foreground = vi.spyOn(terminalPanelManager, 'readForegroundAgent').mockResolvedValue(true);
+    const screen = vi.spyOn(terminalPanelManager, 'getTerminalSnapshot');
+    const prompt = (draft: string) => screen.mockReturnValue({
+      initialized: true, scrollbackBuffer: '', alternateScreenBuffer: '', isAlternateScreen: true,
+      agentType: 'claude', activityStatus: 'active', lastActivityTime: '',
+      screenText: `────\n❯ ${draft}\n────\n  1 shell · ↓ to manage`,
+    });
+    const send = () => typeIntoLocalTab(registry, 'tab', 'reply');
+
+    expect(await send()).toBe('busy');
+    expect(foreground).not.toHaveBeenCalled();
+    rests.mockReturnValue(true);
+    prompt('');
+    foreground.mockResolvedValueOnce(false);
+    expect(await send()).toBe('busy');
+    prompt('unsent');
+    expect(await send()).toBe('busy');
+    expect(submit).not.toHaveBeenCalled();
+    prompt('');
+    expect(await send()).toBe('delivered');
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 });

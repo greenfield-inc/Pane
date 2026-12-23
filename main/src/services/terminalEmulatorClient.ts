@@ -1,4 +1,5 @@
 import {
+  sameState,
   startTerminalEmulatorHost,
   type EmulatorHost,
   type EmulatorQuery,
@@ -278,7 +279,9 @@ export class RemoteTerminalEmulator {
 
   async refresh(): Promise<ScreenState> {
     const state = await (this.final ?? this.host.readState(this.id));
-    if (state) this.cached = state;
+    // The status poll uses screen identity to date the last change. Reading the composer on
+    // every delivery retry must not keep an unchanged screen active.
+    if (state && !sameState(this.cached, state)) this.cached = state;
     return this.cached;
   }
 

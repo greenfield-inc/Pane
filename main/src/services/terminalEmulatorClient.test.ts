@@ -4,6 +4,16 @@ import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
 import { TerminalEmulatorHostConnection } from './terminalEmulatorClient';
 
 describe('RemoteTerminalEmulator', () => {
+  it('keeps the same screen when a reply retry reads an unchanged prompt', async () => {
+    const emulator = inProcessEmulatorHost().createEmulator(20, 3);
+    emulator.write('prompt\x1b]7501;state=working\x1b\\');
+    const prompt = await emulator.refresh();
+    expect(await emulator.refresh()).toBe(prompt);
+    emulator.write('\x1b]7501;state=blocked\x1b\\');
+    expect((await emulator.refresh()).programStatus?.state).toBe('blocked');
+    emulator.dispose();
+  });
+
   it('pushes screen changes so synchronous reads catch up without a refresh', async () => {
     const emulator = inProcessEmulatorHost().createEmulator(20, 3);
     emulator.write('\x1b]0;agent title\x07\x1b[?1049h\x1b[Hworking\x1b]7501;state=working:app=cargo\x1b\\');
