@@ -1,6 +1,34 @@
 # Dependency patches
 
-pnpm applies these through `pnpm.patchedDependencies` in the root `package.json`.
+pnpm applies these through `patchedDependencies` in `pnpm-workspace.yaml`.
+
+## @xterm/addon-search
+
+Find in a terminal searches a soft-wrapped line (a long log line, minified
+JSON) as one string. Unpatched, every wrapped row of that line walked back to
+its first row, recursively, and re-read every earlier row's cells to place the
+search start. A 500,000-character line (2,500 rows) took about 625 million
+cell reads per keystroke for a query with no match, seconds of frozen UI, and
+overflowed the stack. The patch, in both `lib/` bundles:
+
+1. Skips soft-wrapped continuation rows in the forward search loops (`find`
+   and `findNextWithSelection`), because the search from the line's first row
+   already covered them. Whole-word search keeps the old path, since it stops
+   at the first non-whole-word hit in a line.
+2. Takes a wrapped row's string offset from the line cache's row offsets
+   instead of re-walking the cells of every earlier row.
+3. Walks back to a wrapped line's first row in a loop instead of one
+   recursive call per row.
+4. Lower-cases a line once per search instead of once per match: highlighting
+   calls `find` for each of up to 1,000 matches, and each call lower-cased the
+   whole joined line (about 100 ms per keystroke on that 500,000-character
+   line).
+
+`frontend/src/components/terminal/searchAddonWrappedLines.test.ts` runs the
+patched addon over such a line. When bumping the addon, run that test against
+the new version unpatched first; if it passes, drop the patch. Otherwise
+regenerate it with `pnpm patch @xterm/addon-search@<version>` and reapply the
+four edits.
 
 ## @xterm/addon-webgl
 
@@ -25,3 +53,63 @@ Measure with `scripts/benchmark-webgl-atlas.js`. After bumping the addon,
 check whether upstream now clamps the texture size (search the bundle for
 `Math.min(4096`); if not, regenerate with `pnpm patch @xterm/addon-webgl@<version>`,
 reapply the two edits above, and `pnpm patch-commit <dir>`.
+
+## @xterm/xterm
+
+Find in a terminal (`@xterm/addon-search`) adds a decoration per match, each
+tied to a marker on its buffer line. When the line goes away first (the
+activation refresh's `terminal.reset()`, Cmd+K, `clear`, or scrollback
+trimming), the marker's line becomes -1 before the decoration is disposed.
+`SortedList.delete` looks decorations up by that line, misses, and the
+decoration service never drops it, so its highlight stays painted on screen
+for the life of the terminal.
+
+The patch, in both `lib/` bundles:
+
+1. Renames `SortedList.delete` to `_deleteByKey` and makes `delete` fall back
+   to finding the value by identity when the keyed lookup misses.
+2. Makes `buffer.getLine(y)` return undefined for a row outside the buffer,
+   as its typings say. It read the circular list's backing array without a
+   bounds check, so after `clear` it returned stale rows from earlier output,
+   and the search addon joined a stale soft-wrapped row onto the last line
+   (find showed "0 of N" after wrapping past the last match).
+   `frontend/src/components/terminal/xtermBufferBounds.test.ts` covers it.
+3. Describes a Ctrl, Alt or Meta shortcut by the key's US position when the
+   keyboard layout types a letter of a non-Latin script there (Russian,
+   Greek, Hebrew), in the two encoders that read the typed character. Every
+   other key is left as xterm sends it: a Latin-script letter (German ü,
+   French é, Spanish ñ, Turkish ı) and a symbol (Swedish §, French ²,
+   Spanish ¡). The test is the one Pane's own key policy uses,
+   `/^(?!\p{Script=Latin})\p{L}$/u` (`layoutKey` in
+   `shared/utils/keyboardChords.ts`). xterm's classic encoder
+   already goes by position, so Ctrl+C interrupted on a Russian layout only
+   while neither of these was on; Pane turns win32-input-mode on for every
+   Windows terminal, and agents turn the kitty protocol on.
+   - Kitty protocol (`KittyKeyboard`, new `_paneBaseKey`): without "report
+     alternate keys", Ctrl+С on the C key is sent as `CSI 99;5u`, as on a US
+     layout, instead of `CSI 1089;5u`. With it, the layout's key is kept and
+     the base-layout key the protocol defines is added: `CSI 1089::99;5u`.
+     A program that asks for alternate keys must read that third sub-field
+     to see the position; one that ignores it still sees "Ctrl plus с".
+     AltGr (Ctrl+Alt) and plain typing are left alone.
+   - win32-input-mode (`Win32InputMode._getUnicodeChar`): Ctrl with a
+     non-Latin letter sends what a US layout sends for the position: the
+     control character for a letter key (3 for the C key), the US character
+     for a punctuation key (91 for the "[" key, where Russian types the
+     letter х), instead of the typed letter's code point.
+4. Drops a mouse report whose position is not a number
+   (`MouseStateService.restrictMouseEvent`). A touch scroll that keeps
+   gliding after the finger lifts raises wheel events with no coordinates,
+   and with mouse reporting on the program received `NaN;NaNM` as typed text.
+   The glide's reports are dropped, not given a position, so a program that
+   reads the mouse stops scrolling when the finger lifts.
+
+`frontend/src/components/terminal/xtermLayoutKeys.test.ts` covers 3 and 4.
+
+When bumping `@xterm/xterm`, first check whether upstream fixed each:
+`SortedList.delete` (or `DecorationService`'s dispose path),
+`BufferApiView.getLine`, the key code in `KittyKeyboard._getKeyCode` and
+`Win32InputMode._getUnicodeChar` for a non-ASCII `ev.key`, and the position
+of the gesture events `touch.ts` makes in `_inertia`. Run the three tests
+named above against the new version unpatched; drop the edits that pass.
+Regenerate the rest the same way as the WebGL patch.

@@ -2,6 +2,7 @@ import { HOME_GIT_SCAN_WARNING, isHomeDirectory } from '../utils/gitScanSafety';
 import { EventEmitter } from 'events';
 import { watch as chokidarWatch, type FSWatcher } from 'chokidar';
 import path from 'path';
+import { linuxToUNCPath } from '../utils/wslUtils';
 import type { Stats } from 'fs';
 // node:fs recursive watcher — aliased so it doesn't collide with chokidar's
 // imported `watch`/`FSWatcher`. Used for the darwin/win32 native path.
@@ -40,6 +41,7 @@ const IGNORED_FILE_PATTERNS: RegExp[] = [
   /~$/,
   /^\.#/,
   /^#.+#$/,
+  /^\.pane-save-/, // a save in progress (services/textFiles)
 ];
 
 // The four ways a session's worktree can be watched. `native` is the
@@ -86,6 +88,8 @@ export class GitFileWatcher extends EventEmitter {
   private pendingStarts = new Map<string, symbol>();
   private gitignoreRequests = new Map<string, Promise<Set<string>>>();
   private refreshDebounceTimers: Map<string, NodeJS.Timeout> = new Map();
+  /** Files that changed since the last `files-changed`; null when some have no known name. */
+  private changedFiles = new Map<string, Set<string> | null>();
   private readonly DEBOUNCE_MS = 1500; // 1.5 second debounce for file changes
 
   // Gitignore-derived ignored-dir set, cached per watchPath on the INSTANCE
@@ -95,11 +99,14 @@ export class GitFileWatcher extends EventEmitter {
   private static readonly GITIGNORE_CACHE_TTL_MS = 5 * 60_000;
   private static readonly POLL_INTERVAL_MS = 5_000;
   private static readonly SELF_HEAL_INTERVAL_MS = 60_000;
+  private static readonly FILES_CHANGED_MS = 100;
+  private static readonly MAX_NAMED_FILES = 100;
 
   constructor(
     private logger?: Logger,
     private commandRunner?: CommandRunner,
-    private pathResolver?: PathResolver
+    private pathResolver?: PathResolver,
+    private spawnProcess: typeof spawn = spawn
   ) {
     super();
     this.setMaxListeners(100);
@@ -322,20 +329,33 @@ export class GitFileWatcher extends EventEmitter {
           fi
         done
       fi
+      # The git dir is watched with its large folders (objects, refs, logs, annex...) excluded, so
+      # Pane sees its index, HEAD and FETCH_HEAD, even before they exist: inside the worktree as
+      # ./.git, or by its own path for a linked worktree. Other git-dir folders (rebase-merge,
+      # sequencer) stay watched; their events are ignored. Excludes name only paths below the git
+      # dir, since some inotify-tools versions also drop matching events.
       gitdir="$(git rev-parse --absolute-git-dir 2>/dev/null || true)"
       watch_args=(.)
-      if [ -n "$gitdir" ]; then
-        [ -e "$gitdir/index" ] && watch_args+=("$gitdir/index")
-        [ -e "$gitdir/HEAD" ] && watch_args+=("$gitdir/HEAD")
+      gitsubdirs='(objects|refs|logs|hooks|info|modules|lfs|annex|rr-cache|branches|reftable|fsmonitor--daemon)'
+      exclude="(^|/)(node_modules|\\.next|\\.nuxt|\\.turbo|\\.cache|\\.parcel-cache|\\.venv|venv|__pycache__|\\.svelte-kit)(/|$)|(^|/)\\.git/$gitsubdirs(/|$)"
+      if [ "$gitdir" = "$PWD/.git" ]; then
+        exclude="$exclude|(^|/)\\.git/worktrees(/|$)"
+      elif [ -n "$gitdir" ]; then
+        watch_args+=("$gitdir")
+        exclude="$exclude|^$(printf '%s' "$gitdir" | sed 's/[][\\.*^$+?(){}|/]/\\\\&/g')/$gitsubdirs(/|$)"
       fi
       exec inotifywait -m -r -q \
         -e modify,create,delete,move,attrib \
         --format '%w%f' \
-        --exclude '(^|/)(node_modules|\\.git|\\.next|\\.nuxt|\\.turbo|\\.cache|\\.parcel-cache|\\.venv|venv|__pycache__|\\.svelte-kit)(/|$)' \
+        --exclude "$exclude" \
         "\${watch_args[@]}"
     `;
 
-    const child = spawn('wsl.exe', ['-d', distro, '--', 'bash', '-lc', script, 'pane-wsl-watch', worktreePath], {
+    // `--exec`, not `--`: with `--` wsl.exe re-parses the joined command line
+    // through the distro's default shell, which expands "$1" and "$(…)" inside
+    // the double-quoted script before our bash sees it. The watcher then ran
+    // in Pane's own cwd instead of the worktree and never reported a change.
+    const child = this.spawnProcess('wsl.exe', ['-d', distro, '--exec', 'bash', '-lc', script, 'pane-wsl-watch', worktreePath], {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -347,9 +367,22 @@ export class GitFileWatcher extends EventEmitter {
       const lines = stdoutBuffer.split('\n');
       stdoutBuffer = lines.pop() ?? '';
       for (const line of lines) {
-        if (line.trim()) {
-          this.handleFileChange(sessionId, line.trim(), 'change');
+        const changed = line.trim();
+        if (!changed) continue;
+        if (changed === '__PANE_WSL_POLL__') {
+          this.handleFileChange(sessionId, '', 'change');
+          continue;
         }
+        // Absolute paths and ./.git/ are the git dir: only its index, HEAD and FETCH_HEAD matter.
+        if (changed.startsWith('/') || changed.startsWith('./.git/')) {
+          const name = changed.slice(changed.lastIndexOf('/') + 1);
+          const absolute = changed.startsWith('/') ? changed : path.posix.join(worktreePath, changed);
+          // This worktree's own `git fetch`, as a Windows path Pane can read.
+          if (name === 'FETCH_HEAD') this.emit('fetched', sessionId, linuxToUNCPath(absolute, distro));
+          else if (name === 'index' || name === 'HEAD') this.handleFileChange(sessionId, changed, 'change');
+          continue;
+        }
+        this.handleFileChange(sessionId, changed, 'change');
       }
     });
 
@@ -371,12 +404,15 @@ export class GitFileWatcher extends EventEmitter {
     });
 
     child.on('exit', (code, signal) => {
-      const session = this.watchedSessions.get(sessionId);
-      if (session?.wslWatcher === child) {
-        this.watchedSessions.delete(sessionId);
-      }
-      if (code !== 0 && signal !== 'SIGTERM') {
-        this.logger?.warn(`[GitFileWatcher] WSL native watcher exited for ${sessionId} with code=${code} signal=${signal ?? 'none'}`);
+      // stopWatching removes the record before killing, so a record that still
+      // owns this child means the watcher died on its own: keep the session
+      // live by polling from Windows instead of silently dropping it.
+      if (this.watchedSessions.get(sessionId)?.wslWatcher === child) {
+        void this.transitionToPolling(
+          sessionId,
+          worktreePath,
+          new Error(`WSL native watcher exited with code=${code} signal=${signal ?? 'none'}`),
+        );
       }
     });
 
@@ -445,9 +481,10 @@ export class GitFileWatcher extends EventEmitter {
   /**
    * Handle a file change event
    */
-  private handleFileChange(sessionId: string, _filename: string, _eventType: string): void {
+  private handleFileChange(sessionId: string, filename: string, _eventType: string): void {
     const session = this.watchedSessions.get(sessionId);
     if (!session) return;
+    if (!/(^|[\\/])\.git[\\/]/u.test(filename)) this.noteChangedFile(sessionId, filename || null);
 
     // Update last modified time
     session.lastModified = Date.now();
@@ -455,6 +492,21 @@ export class GitFileWatcher extends EventEmitter {
 
     // Debounce the refresh to batch rapid changes
     this.scheduleRefreshCheck(sessionId);
+  }
+
+  /** Open editors hear about a changed file sooner than a git status would tell them, and by name. */
+  private noteChangedFile(sessionId: string, filename: string | null): void {
+    const waiting = this.changedFiles.get(sessionId);
+    if (waiting === undefined) {
+      setTimeout(() => {
+        const paths = this.changedFiles.get(sessionId);
+        this.changedFiles.delete(sessionId);
+        this.emit('files-changed', sessionId, paths ? [...paths] : null);
+      }, GitFileWatcher.FILES_CHANGED_MS).unref();
+    }
+    const names = waiting === undefined ? new Set<string>() : waiting;
+    if (filename === null || !names || names.size === GitFileWatcher.MAX_NAMED_FILES) this.changedFiles.set(sessionId, null);
+    else this.changedFiles.set(sessionId, names.add(filename.replace(/\\/gu, '/').replace(/^\.\//u, '')));
   }
 
   /**
@@ -620,6 +672,7 @@ export class GitFileWatcher extends EventEmitter {
       );
       if (this.watchedSessions.get(sessionId) !== session) return;
       if (session.lastStatusSnapshot !== undefined && snapshot !== session.lastStatusSnapshot) {
+        this.noteChangedFile(sessionId, null);
         this.emit('needs-refresh', sessionId);
       }
       session.lastStatusSnapshot = snapshot;
@@ -733,21 +786,37 @@ export class GitFileWatcher extends EventEmitter {
           ? commonDirRaw
           : path.resolve(watchPath, commonDirRaw)
         : undefined;
+      const fetchHead = path.join(gitDir, 'FETCH_HEAD');
+      const packedRefs = commonDir ? path.join(commonDir, 'packed-refs') : undefined;
+      const refsHeads = commonDir ? path.join(commonDir, 'refs', 'heads') : undefined;
+      // The git dir itself is watched, filtered to these entries, so a FETCH_HEAD that a
+      // worktree's first `git fetch` creates is seen too (chokidar misses a file target
+      // that does not exist yet). refs/remotes changes are not watched.
+      const kept = new Set([gitDir, path.join(gitDir, 'index'), path.join(gitDir, 'HEAD'), fetchHead, ...(packedRefs ? [packedRefs] : []), ...(commonDir ? [path.join(commonDir, 'refs')] : [])]);
+      const ignored = (candidate: string): boolean => {
+        const resolved = path.resolve(candidate);
+        if (!isInside(gitDir, resolved) || kept.has(resolved)) return false;
+        return !(refsHeads && (resolved === refsHeads || isInside(refsHeads, resolved)));
+      };
       const targets = new Set<string>([
-        path.join(gitDir, 'index'),
-        path.join(gitDir, 'HEAD'),
+        gitDir,
         // small dir + single file; chokidar handle cost is trivial here
-        ...(commonDir
-          ? [path.join(commonDir, 'packed-refs'), path.join(commonDir, 'refs', 'heads')]
-          : []), // degrade to index/HEAD-only, as today
+        ...(packedRefs && refsHeads ? [packedRefs, refsHeads] : []), // degrade to the git dir only, as today
       ]);
       const gitWatcher = chokidarWatch([...targets], {
         ignoreInitial: true,
         persistent: true,
         followSymlinks: false,
         usePolling: false,
+        ignored,
       });
-      gitWatcher.on('all', () => {
+      gitWatcher.on('all', (_event, changedPath) => {
+        const changed = path.resolve(changedPath);
+        if (changed === gitDir) return;
+        if (changed === path.resolve(fetchHead)) {
+          if (this.watchedSessions.has(sessionId)) this.emit('fetched', sessionId, fetchHead);
+          return;
+        }
         // intentional: bypass any ignore checks, always trigger on
         // git index/HEAD/refs changes
         this.handleFileChange(sessionId, '.git/index', 'change');
@@ -835,4 +904,10 @@ export class GitFileWatcher extends EventEmitter {
       sessionsNeedingRefresh,
     };
   }
+}
+
+/** Whether `child` is strictly inside the directory `parent`. */
+function isInside(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative);
 }

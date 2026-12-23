@@ -32,7 +32,7 @@ function session(id: string, name: string, extra: Partial<OrchestrationSessionRe
     name,
     agent: 'claude',
     internalSessionId: `__orchestration_session_${id}__`,
-    panelIds: { claude: `${id}-claude`, codex: `${id}-codex`, cursor: `${id}-cursor` },
+    panelIds: { claude: `${id}-claude`, codex: `${id}-codex`, cursor: `${id}-cursor`, opencode: `${id}-opencode`, pi: `${id}-pi`, agy: `${id}-agy` },
     goal: '',
     context: '',
     decisions: [],
@@ -70,7 +70,7 @@ function input(overrides: Partial<SidebarInput> = {}): SidebarInput {
     sessions,
     archivedProjects: undefined,
     expanded: DEFAULT_EXPANSION,
-    collapsedSessions: new Set(),
+    openSessions: ['o1'],
     query: '',
     lookup: { status: () => 'unknown', agent: () => undefined },
     ...overrides,
@@ -83,10 +83,11 @@ function shape(items: SidebarItem[]): string[] {
     switch (item.type) {
       case 'section': return `# ${item.title}${item.expanded ? '' : ' (collapsed)'}${item.count ? ` ${item.count}` : ''}`;
       case 'repo': return `## ${item.title}`;
-      case 'session': return `session ${item.label}${item.paneCount ? ` (${item.paneCount})` : ''}${item.nestedExpanded ? '' : ' >'}`;
+      case 'session': return `session ${item.label}${item.paneCount ? ` (${item.paneCount})` : ''}${item.nestedExpanded || item.paneCount === 0 ? '' : ' >'}`;
       case 'pane': return `${item.nested ? '  ' : ''}${item.label}`;
       case 'archived': return `restore ${item.label}${item.detail ? ` · ${item.detail}` : ''}`;
       case 'note': return `note: ${item.text}`;
+      case 'loading': return 'loading';
     }
   });
 }
@@ -147,18 +148,15 @@ describe('buildSidebar', () => {
     ]);
   });
 
-  it('hides one Session’s nested panes without touching its other placement', () => {
-    const items = buildSidebar(input({ collapsedSessions: new Set(['sessions:o1']), expanded: { ...DEFAULT_EXPANSION, repositories: false } }));
-    expect(shape(items).slice(0, 9)).toEqual([
+  it('collapses a Session nobody opened under Pinned and under Sessions, keeping its pane count', () => {
+    const items = buildSidebar(input({ openSessions: [], expanded: { ...DEFAULT_EXPANSION, repositories: false } }));
+    expect(shape(items).slice(0, 6)).toEqual([
       '# Pinned',
-      'session Ship sidebar (2)',
-      '  fix-login',
-      '  login-copy',
+      'session Ship sidebar (2) >',
       'pane/terminal-speed',
       'doozy/push-alerts',
       '# Sessions',
       'session Ship sidebar (2) >',
-      'session Triage',
     ]);
   });
 
@@ -185,7 +183,7 @@ describe('buildSidebar', () => {
       '# Sessions (collapsed)',
       '# Repositories (collapsed)',
       '# Archived',
-      'note: Loading archived panes…',
+      'loading',
     ]);
     expect(shape(buildSidebar(input({ expanded, archivedProjects })))).toEqual([
       '# Pinned (collapsed)',
@@ -197,6 +195,17 @@ describe('buildSidebar', () => {
       'restore old-spike · pane',
     ]);
     expect(shape(buildSidebar(input({ expanded, sessions: [], archivedProjects: [] })))).toContain('note: No archived panes');
+  });
+
+  it('offers archived retry after a failed load, without reporting empty or hiding cached rows', () => {
+    const expanded = { pinned: false, sessions: false, repositories: false, archived: true };
+    const failed = buildSidebar(input({ expanded, archivedError: 'Archive request failed', archivedProjects: undefined }));
+    expect(failed.find(item => item.key === 'archived-error')).toMatchObject({ text: 'Archive request failed', danger: true, retry: 'archived' });
+    expect(failed.some(item => item.key === 'archived-loading' || item.key === 'archived-empty')).toBe(false);
+    const cached = buildSidebar(input({ expanded, archivedError: 'Archive request failed', archivedProjects }));
+    expect(cached.some(item => item.key === 'archived-error')).toBe(true);
+    expect(cached.find(item => item.type === 'archived' && item.label === 'old-spike')).toMatchObject({ kind: 'pane', detail: 'pane' });
+    expect(buildSidebar(input({ expanded: DEFAULT_EXPANSION, archivedError: 'Archive request failed' })).some(item => item.key === 'archived-error')).toBe(false);
   });
 
   it('matches every search word against Sessions and panes, and returns nothing when nothing matches', () => {
@@ -220,6 +229,17 @@ describe('buildSidebar', () => {
       '# Archived (collapsed)',
     ]);
     expect(buildSidebar(input({ query: 'nothing-like-this' }))).toEqual([]);
+  });
+
+  it('searches the archive once it is open, and leaves it out when nothing there matches', () => {
+    const expanded = { pinned: true, sessions: true, repositories: true, archived: true };
+    expect(shape(buildSidebar(input({ expanded, archivedProjects, query: 'spike' })))).toEqual([
+      '# Archived 1',
+      'restore old-spike · pane',
+    ]);
+    expect(shape(buildSidebar(input({ expanded, archivedProjects, query: 'login' })))).not.toContain('# Archived');
+    expect(shape(buildSidebar(input({ expanded, query: 'spike' })))).toEqual(['# Archived', 'loading']);
+    expect(buildSidebar(input({ expanded, archivedProjects, query: 'nothing-like-this' }))).toEqual([]);
   });
 
   it('carries each pane’s live status, agent and project', () => {

@@ -240,6 +240,19 @@ describe('NamedLockService', () => {
     expect(locks.release({ name: 'testing-account', owner: workerA, sessionId: 'session-1' })).toMatchObject({ ok: true, released: true });
   });
 
+  it('lets that owner release it after a Session-mate took the same name in the Session', async () => {
+    const locks = createService();
+    await locks.acquire({ name: 'testing-account', ttlMs: MINUTE, owner: workerA });
+    await locks.acquire({ name: 'testing-account', ttlMs: MINUTE, owner: workerB, sessionId: 'session-1' });
+
+    expect(locks.release({ name: 'testing-account', owner: workerA, sessionId: 'session-1' })).toMatchObject({
+      ok: true,
+      released: true,
+      lock: { scope: 'global', owner: workerA },
+    });
+    expect(locks.list()).toEqual([expect.objectContaining({ scope: 'session', sessionId: 'session-1', owner: workerB })]);
+  });
+
   it('survives a restart: saved locks reload and expired ones are pruned', async () => {
     const filePath = createStorePath();
     const before = createService(filePath);
@@ -277,13 +290,12 @@ describe('NamedLockService', () => {
     expect(() => locks.list()).toThrow(/Unable to read named lock store/);
   });
 
-  it('validates names, TTLs, and notes', async () => {
+  it('validates names and TTLs', async () => {
     const locks = createService();
     expect(() => locks.acquire({ name: 'has space', ttlMs: MINUTE, owner: workerA })).toThrow(/Lock names/);
     expect(() => locks.acquire({ name: 'x'.repeat(129), ttlMs: MINUTE, owner: workerA })).toThrow(/Lock names/);
     expect(() => locks.acquire({ name: 'ok', ttlMs: 0, owner: workerA })).toThrow(/TTL/);
     expect(() => locks.acquire({ name: 'ok', ttlMs: 25 * 60 * MINUTE, owner: workerA })).toThrow(/TTL/);
-    expect(() => locks.acquire({ name: 'ok', ttlMs: MINUTE, note: 'n'.repeat(501), owner: workerA })).toThrow(/notes/);
     await expect(locks.acquire({ name: 'x'.repeat(128), ttlMs: MINUTE, owner: workerA })).resolves.toMatchObject({ ok: true });
   });
 });

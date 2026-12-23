@@ -6,7 +6,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { isMac } from '../utils/platformUtils';
 import { LiveRegion } from './ui/LiveRegion';
+import { DiscordIcon, DISCORD_INVITE_URL } from './DiscordIcon';
 import type { UpdateCapabilities } from '../../../shared/types/updater';
+import { reportActionFailure } from '../stores/errorStore';
 
 interface UpdateDialogProps {
   isOpen: boolean;
@@ -21,14 +23,17 @@ interface UpdateDialogProps {
   };
 }
 
-type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
+export type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
 
-interface DownloadProgress {
+export interface DownloadProgress {
   bytesPerSecond: number;
   percent: number;
   transferred: number;
   total: number;
 }
+
+const isUpdateBusyState = (updateState: UpdateState) =>
+  updateState === 'checking' || updateState === 'available' || updateState === 'downloading' || updateState === 'installing';
 
 export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps) {
   const [updateState, setUpdateState] = useState<UpdateState>('idle');
@@ -148,7 +153,6 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
   useEffect(() => {
     if (!isOpen || !window.electronAPI?.events) return;
 
-    // Set up auto-updater event listeners
     const cleanupFns: Array<() => void> = [];
 
     cleanupFns.push(
@@ -297,9 +301,71 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
     }
   };
 
+  if (!isOpen) return null;
+
+  const isUpdateBusy = isUpdateBusyState(updateState);
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      size="lg"
+      showCloseButton={false}
+      closeOnEscape={!isUpdateBusy}
+      closeOnOverlayClick={!isUpdateBusy}
+    >
+      <UpdateDialogContent
+        onClose={onClose}
+        versionInfo={versionInfo}
+        updateState={updateState}
+        downloadProgress={downloadProgress}
+        error={error}
+        message={message}
+        isPackaged={isPackaged}
+        canUseSeamlessUpdater={canUseSeamlessUpdater}
+        isResolvingUpdateMode={isResolvingUpdateMode}
+        onStartUpdate={handleStartUpdate}
+        onCopyUpdateCommand={handleCopyUpdateCommand}
+        onOpenTerminalWithCommand={handleOpenTerminalWithCommand}
+        onInstallDownloadedUpdate={installDownloadedUpdate}
+      />
+    </Modal>
+  );
+}
+
+export interface UpdateDialogContentProps extends Omit<UpdateDialogProps, 'isOpen'> {
+  updateState: UpdateState;
+  downloadProgress: DownloadProgress | null;
+  error: string | null;
+  message: string | null;
+  isPackaged: boolean;
+  canUseSeamlessUpdater: boolean;
+  isResolvingUpdateMode: boolean;
+  onStartUpdate: () => void | Promise<void>;
+  onCopyUpdateCommand: () => void | Promise<void>;
+  onOpenTerminalWithCommand: () => void | Promise<void>;
+  onInstallDownloadedUpdate: () => void | Promise<void>;
+}
+
+/** The dialog's header, body and footer for one update state, so each state can be rendered on its own. */
+export function UpdateDialogContent({
+  onClose,
+  versionInfo,
+  updateState,
+  downloadProgress,
+  error,
+  message,
+  isPackaged,
+  canUseSeamlessUpdater,
+  isResolvingUpdateMode,
+  onStartUpdate: handleStartUpdate,
+  onCopyUpdateCommand: handleCopyUpdateCommand,
+  onOpenTerminalWithCommand: handleOpenTerminalWithCommand,
+  onInstallDownloadedUpdate: installDownloadedUpdate,
+}: UpdateDialogContentProps) {
   const openDmgDownload = () => {
     if (versionInfo?.downloadUrl) {
-      window.electronAPI.openExternal(versionInfo.downloadUrl);
+      void reportActionFailure('Could not open the download', window.electronAPI.openExternal(versionInfo.downloadUrl));
     }
   };
 
@@ -314,7 +380,7 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
   const formatSpeed = (bytesPerSecond: number) => {
     return formatBytes(bytesPerSecond) + '/s';
   };
-  const isUpdateBusy = updateState === 'checking' || updateState === 'available' || updateState === 'downloading' || updateState === 'installing';
+  const isUpdateBusy = isUpdateBusyState(updateState);
   const progressMilestone = downloadProgress ? Math.floor(downloadProgress.percent / 10) * 10 : 0;
   const statusAnnouncement = message ?? ({
     idle: '',
@@ -356,16 +422,6 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
           >
             Download DMG
           </Button>
-          {versionInfo?.releaseUrl && (
-            <Button
-              onClick={() => window.electronAPI.openExternal(versionInfo.releaseUrl!)}
-              variant="secondary"
-              size="sm"
-              icon={<ExternalLink className="w-4 h-4" />}
-            >
-              View on GitHub
-            </Button>
-          )}
         </div>
       </div>
 
@@ -385,17 +441,8 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
     </div>
   );
 
-  if (!isOpen) return null;
-
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      size="lg"
-      showCloseButton={false}
-      closeOnEscape={!isUpdateBusy}
-      closeOnOverlayClick={!isUpdateBusy}
-    >
+    <>
       <LiveRegion>{statusAnnouncement}</LiveRegion>
       <ModalHeader
         title="Software Update"
@@ -417,7 +464,6 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
             </div>
           )}
 
-          {/* Update State UI */}
           <div className="space-y-4">
             {updateState === 'idle' && versionInfo?.hasUpdate && (
               <div className="bg-surface-secondary rounded-lg p-4">
@@ -443,7 +489,9 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
                 ) : (
                   <Button
                     onClick={() => versionInfo.releaseUrl && window.electronAPI.openExternal(versionInfo.releaseUrl)}
-                    variant="primary"
+                    variant="secondary"
+                    className="border border-border-primary"
+                    icon={<ExternalLink className="w-4 h-4" />}
                   >
                     View Release
                   </Button>
@@ -508,7 +556,7 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
                 <div className="flex items-start gap-3">
                   <CheckCircle className="w-5 h-5 text-status-success mt-0.5" />
                   <div className="flex-1">
-                    <h3 className="text-lg font-medium text-status-success mb-2">Update Downloaded</h3>
+                    <h3 className="text-lg font-medium text-text-primary mb-2">Update Downloaded</h3>
                     {isMac() && !canUseSeamlessUpdater ? (
                       <div className="space-y-4">
                         <p className="text-text-secondary">
@@ -554,17 +602,16 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
 
             {updateState === 'error' && error && (
               <div className="space-y-4">
-                {/* Manual Download Box */}
                 {isMac() ? (
                   <div className="bg-interactive/10 border border-interactive/30 rounded-lg p-4">
-                    <h3 className="text-lg font-medium text-interactive mb-3">Manual Update Available</h3>
+                    <h3 className="text-lg font-medium text-text-primary mb-3">Manual Update Available</h3>
                     {renderMacUpdateActions()}
                   </div>
                 ) : versionInfo?.releaseUrl && (
                   <div className="bg-interactive/10 border border-interactive/30 rounded-lg p-4">
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="text-lg font-medium text-interactive mb-1">Manual Update Available</h3>
+                        <h3 className="text-lg font-medium text-text-primary mb-1">Manual Update Available</h3>
                         <p className="text-sm text-text-secondary">
                           Automatic update failed, but you can download the latest version manually.
                         </p>
@@ -580,12 +627,11 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
                   </div>
                 )}
 
-                {/* Error Details */}
               <div role="alert" className="bg-status-error/10 border border-status-error/30 rounded-lg p-4">
                   <div className="flex items-start gap-3">
                     <AlertCircle className="w-5 h-5 text-status-error mt-0.5" />
                     <div className="flex-1">
-                      <h3 className="text-lg font-medium text-status-error mb-2">Update Error</h3>
+                      <h3 className="text-lg font-medium text-text-primary mb-2">Update Error</h3>
                       <p className="text-text-secondary mb-2">{error}</p>
                       <div className="space-y-3">
                         {isMac() ? (
@@ -632,7 +678,7 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
             )}
 
             {message && (
-              <div className="bg-status-success/10 border border-status-success/30 rounded-lg p-3 text-sm text-status-success">
+              <div className="bg-status-success/10 border border-status-success/30 rounded-lg p-3 text-sm text-text-primary">
                 {message}
               </div>
             )}
@@ -645,7 +691,6 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
             )}
           </div>
 
-          {/* Release Notes */}
           {versionInfo?.releaseNotes && (
             <div className="mt-6">
               <h3 className="text-lg font-medium text-text-primary mb-3">Release Notes</h3>
@@ -686,18 +731,29 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
               </div>
             </div>
           )}
+
+          <div className="flex items-center gap-3 rounded-lg border border-border-primary bg-surface-secondary px-4 py-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-discord text-discord-foreground">
+              <DiscordIcon className="w-4 h-4" />
+            </div>
+            <p className="flex-1 text-sm text-text-primary">Chat with the team and other Pane users.</p>
+            <Button variant="primary" onClick={() => window.electronAPI.openExternal(DISCORD_INVITE_URL)}>
+              Join Discord
+            </Button>
+          </div>
       </ModalBody>
 
       <ModalFooter>
         <div className="flex justify-between items-center w-full">
-          <div className="text-sm text-text-tertiary">
+          <div>
             {versionInfo?.releaseUrl && (
-              <button
+              <Button
                 onClick={() => window.electronAPI.openExternal(versionInfo.releaseUrl!)}
-                className="hover:text-text-secondary underline transition-colors"
+                variant="secondary"
+                icon={<ExternalLink className="w-4 h-4" />}
               >
                 View on GitHub
-              </button>
+              </Button>
             )}
           </div>
           <Button
@@ -709,6 +765,6 @@ export function UpdateDialog({ isOpen, onClose, versionInfo }: UpdateDialogProps
           </Button>
         </div>
       </ModalFooter>
-    </Modal>
+    </>
   );
 }

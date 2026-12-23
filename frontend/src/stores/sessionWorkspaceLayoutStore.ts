@@ -7,6 +7,7 @@ import {
 import {
   createSessionWorkspaceLayout,
   reconcileSessionWorkspaceLayout,
+  showSessionInLayout,
 } from '../utils/sessionWorkspaceLayout';
 import { useConfigStore } from './configStore';
 
@@ -38,14 +39,21 @@ interface SessionWorkspaceLayoutState {
    * Resolves with the layout only on the call that actually hydrated this host,
    * so the caller can align the Session selection to it exactly once.
    */
-  hydrate: (liveSessionIds: readonly string[], fallbackSessionId?: string) => Promise<SessionWorkspaceLayout | null>;
+  hydrate: (liveSessionIds: readonly string[], fallbackSessionId?: string, preferFallback?: boolean) => Promise<SessionWorkspaceLayout | null>;
   /** Replace the layout after a user gesture and remember it. */
   apply: (layout: SessionWorkspaceLayout) => void;
   /** Fit the layout to a changed Session list. */
   reconcile: (liveSessionIds: readonly string[], fallbackSessionId?: string) => void;
   /** Forget everything, for a host switch or a sign-out. */
   reset: () => void;
+  /** A host restore names the host before its config is read: its layout as last shown is drawn now, and hydrate replaces it (D-658). */
+  showKept: (hostId: string | null) => void;
 }
+
+/** Each host's layout as the window last showed it (null for this computer), drawn at once when the window comes back (D-658). */
+const keptLayouts = new Map<string | null, SessionWorkspaceLayout>();
+/** A kept layout on screen only until the host's own read lands: never the base that read keeps. */
+let keptShown: SessionWorkspaceLayout | null = null;
 
 function activeHostId(): HostId {
   const config = useConfigStore.getState().config;
@@ -114,7 +122,7 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
   hostId: undefined,
   loaded: false,
 
-  hydrate: async (liveSessionIds, fallbackSessionId) => {
+  hydrate: async (liveSessionIds, fallbackSessionId, preferFallback = false) => {
     const hostId = activeHostId();
     const current = get();
     if (hostId === undefined) {
@@ -125,13 +133,21 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
       return null;
     }
     if (current.loaded && current.hostId === hostId) return null;
+    // Shown as last left while the host's stored layout is read; the read below replaces it.
+    const kept = keptLayouts.get(hostId);
+    if (!current.layout && kept) {
+      keptShown = reconcileSessionWorkspaceLayout(kept, liveSessionIds).layout;
+      if (keptShown) set({ layout: keptShown });
+    }
 
     const generation = ++hydrateGeneration;
     const stored = await readStoredLayout(hostId);
-    if (generation !== hydrateGeneration) return null;
+    if (generation !== hydrateGeneration || activeHostId() !== hostId) return null;
 
     // A stored layout wins; failing that, keep whatever is already on screen.
-    const base = stored ?? get().layout;
+    const onScreen = get().layout;
+    const base = stored ?? (onScreen === keptShown ? null : onScreen);
+    keptShown = null;
     const reconciled = base ? reconcileSessionWorkspaceLayout(base, liveSessionIds).layout : null;
 
     if (stored && !reconciled) {
@@ -147,7 +163,10 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
       return null;
     }
 
-    const layout = reconciled ?? fallbackLayout(liveSessionIds, fallbackSessionId);
+    let layout = reconciled ?? fallbackLayout(liveSessionIds, fallbackSessionId);
+    if (layout && preferFallback && fallbackSessionId && liveSessionIds.includes(fallbackSessionId)) {
+      layout = showSessionInLayout(layout, fallbackSessionId);
+    }
     set({ layout, hostId, loaded: true });
     // Only write back a layout the host did not already have in this shape.
     if (layout && JSON.stringify(layout) !== JSON.stringify(stored)) scheduleWrite(hostId, layout);
@@ -157,6 +176,7 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
   apply: (layout) => {
     const { layout: current, hostId } = get();
     if (current && JSON.stringify(current) === JSON.stringify(layout)) return;
+    hydrateGeneration += 1;
     set({ layout, loaded: true });
     scheduleWrite(hostId, layout);
   },
@@ -172,8 +192,17 @@ export const useSessionWorkspaceLayoutStore = create<SessionWorkspaceLayoutState
   },
 
   reset: () => {
+    const { layout, hostId, loaded } = get();
+    if (layout && loaded && hostId !== undefined) keptLayouts.set(hostId, layout);
     hydrateGeneration += 1;
     cancelPendingWrite();
     set({ layout: null, hostId: undefined, loaded: false });
+  },
+
+  showKept: (hostId) => {
+    const kept = keptLayouts.get(hostId);
+    if (!kept || get().layout) return;
+    keptShown = kept;
+    set({ layout: kept });
   },
 }));

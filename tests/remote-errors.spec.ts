@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { dropRemoteConnection, openConnectedRemotePwa } from './remotePwaMock';
+import { dropRemoteConnection, emitRemoteHostEvent, openConnectedRemotePwa } from './remotePwaMock';
 
 test('remote terminal creation errors survive healthy connection heartbeats', async ({ page }, testInfo) => {
   await openConnectedRemotePwa(page);
@@ -53,7 +53,7 @@ test('action errors survive background refreshes and clear on a successful termi
   await page.getByRole('menuitem', { name: /Terminal Start a shell/ }).click();
   const error = page.getByText('Terminal creation denied.', { exact: false });
   await expect(error).toBeVisible();
-  await page.evaluate(() => window.__paneRemoteEvent?.('session:updated'));
+  await emitRemoteHostEvent(page, 'session:updated');
   await expect(page.getByText('Background update applied', { exact: true })).toBeVisible();
   await expect(error).toBeVisible();
   await page.getByText('server-side funnel events', { exact: true }).click();

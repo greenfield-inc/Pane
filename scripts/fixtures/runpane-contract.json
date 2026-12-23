@@ -83,21 +83,18 @@
       "--from",
       "earliest",
       "--follow",
-      "--format",
-      "lines",
       "--heartbeat",
-      "60",
+      "60s",
       "--idle-after",
       "600000",
-      "--settle",
+      "--ready-settle",
       "180000",
       "--blocked-settle",
       "30000",
       "--min-interval",
       "600000",
-      "--idle-backoff",
-      "--all-managed",
-      "--agents-only",
+      "--expire-after",
+      "10800000",
       "--exclude-pane",
       "pane-old",
       "--kinds",
@@ -376,6 +373,14 @@
       "--json"
     ],
     [
+      "panels",
+      "close",
+      "--panel",
+      "panel-1",
+      "--yes",
+      "--json"
+    ],
+    [
       "sessions",
       "list",
       "--json"
@@ -512,27 +517,23 @@
     [
       "watch",
       "--follow",
-      "--quiet",
       "--json",
       "--pane-dir",
       "/tmp/pane"
     ],
     [
       "watch",
-      "--follow",
-      "--no-control-lines",
-      "--all-managed"
+      "--follow"
     ],
     [
       "watch",
       "--session",
       "__orchestration_session_1b4e28ba-2fa1-11d2-883f-0016d3cca427__",
       "--follow",
-      "--quiet",
       "--json",
       "--kinds",
       "agent.ready,agent.blocked,pane.associated,pane.detached,pr.conflicted,pr.checks,pr.merged",
-      "--settle",
+      "--ready-settle",
       "180000"
     ],
     [
@@ -600,7 +601,7 @@
       "--name",
       "farm",
       "--tool-command",
-      "agent-farm run free-range",
+      "agent-farm run greenfield/orchestrator",
       "--agent",
       "claude",
       "--prompt",
@@ -669,12 +670,59 @@
     ],
     [
       "panels",
+      "resume",
+      "--all-stopped",
+      "--wait-ready",
+      "--concurrency",
+      "2",
+      "--yes",
+      "--json"
+    ],
+    [
+      "panels",
+      "resume",
+      "--panel",
+      "panel-1",
+      "--wait-ready",
+      "--ready-timeout-ms",
+      "45000",
+      "--yes",
+      "--json"
+    ],
+    [
+      "panels",
       "last-message",
       "--panel",
       "panel-1",
       "--limit",
       "5000",
       "--json"
+    ],
+    [
+      "panels",
+      "conversation",
+      "--conversation",
+      "0b6c5f0e-8d1a-4f43-9a51-2f7d0c1e9b44",
+      "--source",
+      "resume",
+      "--panel",
+      "panel-1",
+      "--pane",
+      "session-1",
+      "--json"
+    ],
+    [
+      "panels",
+      "conversation",
+      "--conversation=abc",
+      "--source=compact",
+      "--pane-dir",
+      "/tmp/pane"
+    ],
+    [
+      "panels",
+      "conversation",
+      "--hook"
     ],
     [
       "panes",
@@ -821,6 +869,797 @@
       "--tab",
       "--yes",
       "--json"
+    ],
+    [
+      "panels",
+      "submit",
+      "--panel",
+      "panel-1",
+      "--text",
+      "correction",
+      "--interrupt",
+      "--yes",
+      "--json"
+    ],
+    [
+      "repos",
+      "get",
+      "--repo",
+      "Pane",
+      "--json"
+    ],
+    [
+      "repos",
+      "update",
+      "--repo",
+      "Pane",
+      "--build-script",
+      "pnpm install",
+      "--run-script",
+      "pnpm dev",
+      "--worktree-folder",
+      "../wt",
+      "--clear",
+      "archive-script,system-prompt",
+      "--yes",
+      "--dry-run",
+      "--json"
+    ],
+    [
+      "watch",
+      "--as",
+      "orch",
+      "--until-event",
+      "--json",
+      "--kinds",
+      "agent.report,agent.blocked,panel.exited,pane.gone",
+      "--timeout-ms",
+      "600000"
+    ],
+    [
+      "pr",
+      "watch",
+      "--pane",
+      "worker",
+      "--url",
+      "https://github.com/acme/app/pull/7"
+    ],
+    [
+      "pr",
+      "unwatch",
+      "--pane",
+      "worker",
+      "--url",
+      "https://github.com/acme/app/pull/7"
+    ],
+    [
+      "pr",
+      "list",
+      "--pane",
+      "worker"
+    ],
+    [
+      "watch",
+      "--follow",
+      "--ready-settle",
+      "5s",
+      "--expire-after",
+      "0"
+    ],
+    [
+      "watch",
+      "--until-event",
+      "--timeout-ms",
+      "30s"
+    ],
+    [
+      "watch",
+      "--timeout-ms",
+      "off"
+    ],
+    [
+      "watch",
+      "--since",
+      "42",
+      "--epoch",
+      "test-epoch",
+      "--until-event",
+      "--json"
+    ],
+    [
+      "watch",
+      "--follow",
+      "--ready-settle",
+      "5s",
+      "--expire-after",
+      "off"
+    ],
+    [
+      "watch",
+      "--follow",
+      "--ready-settle",
+      "5s",
+      "--blocked-settle",
+      "2s",
+      "--min-interval",
+      "1m",
+      "--idle-after",
+      "20m",
+      "--expire-after",
+      "off",
+      "--heartbeat",
+      "30s"
+    ],
+    [
+      "watch",
+      "--follow",
+      "--since",
+      "42",
+      "--epoch",
+      "test-epoch"
+    ],
+    [
+      "panels",
+      "submit",
+      "--panel",
+      "panel-1",
+      "--text",
+      "go",
+      "--expect-report",
+      "--yes",
+      "--json"
+    ],
+    [
+      "panels",
+      "create",
+      "--pane",
+      "pane-1",
+      "--agent",
+      "claude",
+      "--expect-report",
+      "--yes"
+    ],
+    [
+      "panes",
+      "create",
+      "--repo",
+      "active",
+      "--name",
+      "feat",
+      "--agent",
+      "codex",
+      "--expect-report",
+      "--yes"
+    ],
+    [
+      "inbox",
+      "--session",
+      "Release",
+      "--json"
+    ],
+    [
+      "inbox",
+      "ack",
+      "in-1a2b3c4d",
+      "in-5e6f7a8b",
+      "--session",
+      "Release",
+      "--json"
+    ],
+    [
+      "inbox",
+      "ack",
+      "--all",
+      "--session",
+      "Release"
+    ],
+    [
+      "panels",
+      "submit",
+      "--panel",
+      "panel-1",
+      "--text",
+      "fyi",
+      "--no-expect-report",
+      "--yes"
+    ],
+    [
+      "panels",
+      "submit",
+      "--panel",
+      "panel-1",
+      "--input-file",
+      "prompt.md",
+      "--as-file-pointer",
+      "--wait",
+      "--yes"
+    ],
+    [
+      "panels",
+      "submit",
+      "--panel",
+      "panel-1",
+      "--text",
+      "Red",
+      "--wait",
+      "--timeout",
+      "30m",
+      "--yes",
+      "--json"
+    ],
+    [
+      "panes",
+      "create",
+      "--repo",
+      "active",
+      "--name",
+      "feat",
+      "--agent",
+      "claude",
+      "--prompt-file",
+      "task.md",
+      "--wait",
+      "--yes"
+    ],
+    [
+      "lock",
+      "acquire",
+      "--name",
+      "deploy",
+      "--wait",
+      "5000"
+    ],
+    [
+      "notify",
+      "--ui",
+      "options",
+      "--title",
+      "Ship it?",
+      "--context",
+      "Tests pass.",
+      "--choices=[{\"label\":\"Yes\",\"recommended\":true},{\"label\":\"No\"}]",
+      "--json"
+    ],
+    [
+      "notify",
+      "--ui=approve",
+      "--title=Drop the table?",
+      "--detail=DROP TABLE t;",
+      "--detail-label=Show the SQL",
+      "--pane-dir",
+      "/tmp/pane"
+    ],
+    [
+      "notify",
+      "--ui",
+      "ask",
+      "--title",
+      "Which branch?",
+      "--suggestions=[\"main\"]"
+    ],
+    [
+      "notify",
+      "--ui",
+      "info",
+      "--title",
+      "Done",
+      "--action={\"label\":\"Open\",\"url\":\"https://example.com\"}"
+    ],
+    [
+      "notify",
+      "--ui",
+      "approve",
+      "--title",
+      "Ship the notes?",
+      "--links=[{\"label\":\"Notes\",\"path\":\"docs/RELEASE.md\"},{\"label\":\"PR\",\"url\":\"https://example.com/pr/1\"}]"
+    ],
+    [
+      "notify",
+      "--resume",
+      "n-1",
+      "--json"
+    ],
+    [
+      "secrets",
+      "list",
+      "--project",
+      "stripe",
+      "--json"
+    ],
+    [
+      "secrets",
+      "set",
+      "--project",
+      "stripe",
+      "--name",
+      "STRIPE_SECRET_KEY",
+      "--yes"
+    ],
+    [
+      "secrets",
+      "delete",
+      "--project",
+      "stripe",
+      "--name",
+      "STRIPE_SECRET_KEY",
+      "--yes",
+      "--json"
+    ],
+    [
+      "secrets",
+      "exec",
+      "--project",
+      "stripe",
+      "--only",
+      "A,B",
+      "--env",
+      "KEY=STRIPE_SECRET_KEY",
+      "--env=TOKEN=GH_TOKEN",
+      "--file",
+      "CERT",
+      "--",
+      "node",
+      "-e",
+      "run()",
+      "--json"
+    ],
+    [
+      "secrets",
+      "exec",
+      "--project",
+      "qa",
+      "sh",
+      "-c",
+      "echo ok"
+    ],
+    [
+      "secrets",
+      "request",
+      "--project",
+      "stripe",
+      "--name",
+      "STRIPE_SECRET_KEY",
+      "--title",
+      "Stripe test key",
+      "--reason",
+      "- for the webhook tests",
+      "--json"
+    ],
+    [
+      "secrets",
+      "lease",
+      "--project",
+      "stripe",
+      "STRIPE_SECRET_KEY",
+      "--reason",
+      "- for the webhook tests",
+      "WEBHOOK_SECRET",
+      "--json"
+    ],
+    [
+      "secrets",
+      "lease",
+      "end",
+      "--id",
+      "3f9a2c1b7d4e8f06",
+      "--yes",
+      "--json"
+    ],
+    [
+      "repos",
+      "update",
+      "--repo",
+      "Pane",
+      "--env",
+      "[{\"key\":\"API_URL\",\"source\":\"plain\",\"value\":\"x\"}]",
+      "--env-remove",
+      "OLD,STALE",
+      "--yes",
+      "--json"
+    ],
+    [
+      "panels",
+      "close",
+      "--panel",
+      "panel-1",
+      "--dry-run",
+      "--json"
+    ],
+    [
+      "panels",
+      "close",
+      "--panel",
+      "panel-1",
+      "--source",
+      "agent",
+      "--yes",
+      "--json",
+      "--pane-dir",
+      "/tmp/pane"
+    ],
+    [
+      "panels",
+      "close",
+      "--panel",
+      "panel-1",
+      "--force",
+      "--yes",
+      "--json"
+    ],
+    [
+      "panes",
+      "archive",
+      "--session",
+      "session-a",
+      "--merged",
+      "--closed",
+      "--dry-run",
+      "--json"
+    ],
+    [
+      "inbox",
+      "ack",
+      "in-1a2b3c4d",
+      "--decision",
+      "D-147",
+      "--json"
+    ],
+    [
+      "notify",
+      "--relays",
+      "in-1a2b3c4d",
+      "--ui",
+      "ask",
+      "--title",
+      "Q-39: Run it?"
+    ],
+    [
+      "notify",
+      "--took",
+      "Q-20",
+      "answer",
+      "--json"
+    ],
+    [
+      "notify",
+      "--close",
+      "Q-20",
+      "--json"
+    ],
+    [
+      "notify",
+      "--took=n-1",
+      "question",
+      "--status",
+      "Checking the logs",
+      "--json"
+    ],
+    [
+      "notify",
+      "--took",
+      "Q-20",
+      "--took-as",
+      "answer"
+    ],
+    [
+      "notify",
+      "--update",
+      "Q-20",
+      "--asked",
+      "Can it be undone?",
+      "--what-changed",
+      "- Added: it can be undone",
+      "--questions",
+      "[{\"title\":\"A\",\"choices\":[{\"label\":\"x\"}]},{\"title\":\"B\",\"choices\":[{\"label\":\"y\"}]}]",
+      "--json"
+    ],
+    [
+      "link",
+      "https://runpane.net/pair#s=secret&c=k7xq2m4n8p3r5t6v&n=parsa-devbox",
+      "--yes",
+      "--json"
+    ],
+    [
+      "machine",
+      "health",
+      "--json"
+    ],
+    [
+      "machine",
+      "cleanup",
+      "--kind",
+      "update-snapshot",
+      "--yes",
+      "--json"
+    ],
+    [
+      "todos",
+      "create",
+      "Keyboard sheet",
+      "--summary",
+      "Every shortcut",
+      "--done-when",
+      "Sheet opens",
+      "--done-when",
+      "Approvals work",
+      "--parent",
+      "T-11",
+      "--repo",
+      "pane",
+      "--agent",
+      "claude",
+      "--attach",
+      "plan.html",
+      "--attach",
+      "https://example.com/x",
+      "--no-start",
+      "--json"
+    ],
+    [
+      "todos",
+      "create",
+      "--repo",
+      "pane",
+      "Fix",
+      "the",
+      "focus",
+      "ring"
+    ],
+    [
+      "todos",
+      "create",
+      "--done-when=[\"one\",\"two\"]",
+      "--attach=[\"a.html\",\"b.png\"]",
+      "Two lines"
+    ],
+    [
+      "todos",
+      "create",
+      "--",
+      "-x flag title"
+    ],
+    [
+      "todos",
+      "comment",
+      "T-12",
+      "- did the sheet\n- next: approvals",
+      "--json"
+    ],
+    [
+      "todos",
+      "update",
+      "T-12",
+      "--title",
+      "New title",
+      "--summary",
+      "New",
+      "--done-when",
+      "One",
+      "--check",
+      "1,3",
+      "--check",
+      "2",
+      "--uncheck",
+      "4",
+      "--json"
+    ],
+    [
+      "todos",
+      "attach",
+      "T-12",
+      "docs/plan.html",
+      "--kind",
+      "plan",
+      "--label",
+      "Plan",
+      "--note",
+      "Read section 2",
+      "--json"
+    ],
+    [
+      "todos",
+      "detach",
+      "12",
+      "3",
+      "--json"
+    ],
+    [
+      "todos",
+      "show",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "list",
+      "--all",
+      "--json"
+    ],
+    [
+      "todos",
+      "assign",
+      "T-12",
+      "--panel",
+      "panel-1",
+      "--json"
+    ],
+    [
+      "todos",
+      "ask",
+      "T-12",
+      "Should it list chat shortcuts?",
+      "--json"
+    ],
+    [
+      "todos",
+      "comment",
+      "T-12",
+      "Sheet done.",
+      "--escalate",
+      "--json"
+    ],
+    [
+      "todos",
+      "review",
+      "T-12",
+      "--summary",
+      "Ready",
+      "--no-attachments",
+      "A config change only",
+      "--json"
+    ],
+    [
+      "todos",
+      "done",
+      "T-12",
+      "--person-said",
+      "ship it",
+      "--json"
+    ],
+    [
+      "todos",
+      "drop",
+      "T-12",
+      "--reason",
+      "Covered by T-11",
+      "--json"
+    ],
+    [
+      "todos",
+      "archive",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "start",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "stop",
+      "T-12",
+      "--pane-dir",
+      "/tmp/pane",
+      "--json"
+    ],
+    [
+      "todos",
+      "snooze",
+      "T-12",
+      "--until",
+      "tomorrow 14:30",
+      "--note",
+      "Check Sentry",
+      "--remind-me",
+      "--json"
+    ],
+    [
+      "todos",
+      "snooze",
+      "12",
+      "--until=in 2h",
+      "--json"
+    ],
+    [
+      "todos",
+      "wake",
+      "T-12",
+      "--json"
+    ],
+    [
+      "todos",
+      "list",
+      "--status",
+      "snoozed",
+      "--json"
+    ],
+    [
+      "notify",
+      "--ui",
+      "ask",
+      "--title",
+      "Which?",
+      "--todo",
+      "T-12",
+      "--json"
+    ],
+    [
+      "report",
+      "--state",
+      "ready",
+      "--summary",
+      "Done",
+      "--todo",
+      "T-12",
+      "--json"
+    ],
+    [
+      "agents",
+      "start",
+      "--pane",
+      "pane-1",
+      "--agent",
+      "codex",
+      "--prompt",
+      "Review it",
+      "--todo",
+      "T-12",
+      "--yes",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "Sales Follow Ups",
+      "--profile",
+      "tyler/sales",
+      "--json"
+    ],
+    [
+      "sessions",
+      "switch-profile",
+      "--session",
+      "s1",
+      "--profile",
+      "greenfield/orchestrator",
+      "--variant",
+      "fast",
+      "--agent",
+      "claude",
+      "--new-conversation",
+      "--expect-revision",
+      "7"
+    ],
+    [
+      "sessions",
+      "reload-profile",
+      "--session",
+      "s1",
+      "--json"
+    ],
+    [
+      "run",
+      "--wait",
+      "--timeout",
+      "10m",
+      "--pane",
+      "pane-1",
+      "--json",
+      "--",
+      "make",
+      "build",
+      "--wait"
+    ],
+    [
+      "run",
+      "--wait",
+      "--title",
+      "Tests",
+      "pnpm",
+      "test"
     ]
   ],
   "help": {
@@ -833,6 +1672,7 @@
       "runpane agent-context",
       "runpane repos list",
       "runpane repos add",
+      "runpane repos rename",
       "runpane panes list",
       "runpane panes create",
       "runpane panes archive",
