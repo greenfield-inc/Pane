@@ -11,7 +11,7 @@ function trigger(fields: Partial<SessionTrigger> = {}): SessionTrigger {
   return { id: 't1', name: 'Morning brief', prompt: 'Write the brief.', cron: '30 7 * * *', enabled: true, countedTo: iso(at(14, 8)), runs: [], ...fields };
 }
 
-function setupRunner(triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude', start = at(15, 7, 30)) {
+function setupRunner(triggers: SessionTrigger[], answers: Array<TriggerSend | Promise<TriggerSend>>, agent = 'claude', start = at(15, 7, 30)) {
   let now = start;
   const session: SessionWithTriggers = { id: 's1', name: 'Docs', agent, triggers };
   const sent: string[] = [];
@@ -26,7 +26,7 @@ function setupRunner(triggers: SessionTrigger[], answers: TriggerSend[], agent =
       if (note) notes.push(note);
     },
     send: async (_sessionId, text) => {
-      const answer = answers.shift() ?? { state: 'sent' };
+      const answer = await (answers.shift() ?? { state: 'sent' });
       if (answer.state === 'sent') sent.push(text);
       return answer;
     },
@@ -184,7 +184,7 @@ describe('savedTrigger', () => {
 });
 
 describe('SessionTriggerRunner', () => {
-  const setup = (triggers: SessionTrigger[], answers: TriggerSend[], agent = 'claude') => setupRunner(triggers, answers, agent);
+  const setup = (triggers: SessionTrigger[], answers: Array<TriggerSend | Promise<TriggerSend>>, agent = 'claude') => setupRunner(triggers, answers, agent);
 
   it('waits for a busy agent, then sends once', async () => {
     const { runner, session, sent, pass } = setup([trigger()], [{ state: 'busy' }, { state: 'busy' }]);
@@ -217,6 +217,19 @@ describe('SessionTriggerRunner', () => {
     expect(session.triggers[0].runs).toMatchObject([{ status: 'ok', detail: 'Compacted, then sent' }]);
     await pass(5_000);
     expect(sent).toEqual([expected, 'Write the brief.', 'Other.']);
+  });
+
+  it('is not sent when the person pauses it while Pane tries a busy agent', async () => {
+    let answer!: (result: TriggerSend) => void;
+    const { session, sent, pass } = setup([trigger()], [new Promise<TriggerSend>(resolve => { answer = resolve; })]);
+    const trying = pass();
+    await expect.poll(() => session.triggers[0].waiting).toBeDefined();
+    session.triggers = session.triggers.map(pausedTrigger);
+    answer({ state: 'busy' });
+    await trying;
+    await pass(30_000);
+    expect(sent).toEqual([]);
+    expect(session.triggers[0].waiting).toBeUndefined();
   });
 
   it('does not compact an agent that has no /compact', async () => {

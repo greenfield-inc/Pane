@@ -64,6 +64,23 @@ describe('terminalRestsWithBackgroundWork', () => {
     expect(terminalRestsWithBackgroundWork(input, 15_000)).toBe(true);
   });
 
+  it('recognizes a finished Claude turn with a watch before the first retry', () => {
+    const prompt = screen('⏵⏵ auto mode on · 1 shell · ↓ to manage')
+      .replace('done 7:23 PM', 'done 7:23 PM · 1 shell still running');
+    expect(terminalRestsWithBackgroundWork({ ...input, screenText: prompt }, 500)).toBe(true);
+    for (const hint of ['◐ medium · /effort', 'ctrl+y to paste deleted text']) {
+      const screenText = prompt.replace(rule, `    ${hint}\n${rule}`);
+      expect(terminalRestsWithBackgroundWork({ ...input, screenText }, 500)).toBe(true);
+    }
+    const mismatch = prompt.replace('1 shell · ↓', '2 shells · ↓');
+    expect(terminalRestsWithBackgroundWork({ ...input, screenText: mismatch }, 500)).toBe(false);
+    const nextTurn = prompt.replace('1 shell still running', '1 shell still running\n\n❯ Another request\n✶ Working… (3s)');
+    expect(terminalRestsWithBackgroundWork({ ...input, screenText: nextTurn }, 500)).toBe(false);
+    const busy = prompt.replace('↓ to manage', 'esc to interrupt · ↓ to manage');
+    expect(terminalRestsWithBackgroundWork({ ...input, screenText: busy }, 500)).toBe(false);
+    expect(terminalRestsWithBackgroundWork({ ...input, screenText: busy }, 60_000)).toBe(false);
+  });
+
   it('is not at rest with nothing in the background, or while it asks something', () => {
     expect(terminalRestsWithBackgroundWork({ ...input, screenText: screen('⏵⏵ bypass permissions on') }, 60_000)).toBe(false);
     expect(terminalRestsWithBackgroundWork({ ...input, detection: detection({ state: 'blocked', visibleBlocker: true }) }, 60_000)).toBe(false);

@@ -114,10 +114,10 @@ afterEach(() => {
 describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
   it('adds --switch-profile or --reload to the first resume after a switch or Reload, and only then', () => {
     const resumed: TerminalPanelState = { agentSessionId: 'launch-1', customResumeStarted: true };
-    expect(access.resolveCliLaunchCommand('lead', NEW, { ...resumed, pendingRelaunch: relaunch() }).commandToRun).toBe(`${NEW} --resume "launch-1" --switch-profile`);
-    expect(access.resolveCliLaunchCommand('lead', OLD, { ...resumed, pendingRelaunch: relaunch({ initialCommand: OLD, resumeFlag: 'reload' }) }).commandToRun).toBe(`${OLD} --resume "launch-1" --reload`);
+    expect(access.resolveCliLaunchCommand('lead', NEW, { ...resumed, pendingRelaunch: relaunch() }).commandToRun).toBe(`${NEW} --resume launch-1 --switch-profile`);
+    expect(access.resolveCliLaunchCommand('lead', OLD, { ...resumed, pendingRelaunch: relaunch({ initialCommand: OLD, resumeFlag: 'reload' }) }).commandToRun).toBe(`${OLD} --resume launch-1 --reload`);
     // Once Agent Farm printed the new launch ID, that ID resumes without the flag.
-    expect(access.resolveCliLaunchCommand('lead', NEW, { agentSessionId: 'launch-2', customResumeStarted: true }).commandToRun).toBe(`${NEW} --resume "launch-2"`);
+    expect(access.resolveCliLaunchCommand('lead', NEW, { agentSessionId: 'launch-2', customResumeStarted: true }).commandToRun).toBe(`${NEW} --resume launch-2`);
   });
 
   // Review #1886: with no launch to resume, the new profile would start a new conversation and call it kept.
@@ -157,7 +157,7 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
     });
     expect(restart).not.toHaveBeenCalled();
     // After a quit, the start resolves through what was saved.
-    expect(access.resolveCliLaunchCommand('lead', NEW, stateOf(panel)).commandToRun).toBe(`${NEW} --resume "launch-1" --switch-profile`);
+    expect(access.resolveCliLaunchCommand('lead', NEW, stateOf(panel)).commandToRun).toBe(`${NEW} --resume launch-1 --switch-profile`);
     // (That start never wrote its command here.)
     access.relaunchLaunching.delete('lead');
     // A Reload before the switch applied stays a switch, and still goes back to what ran before both.
@@ -223,7 +223,7 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
       const saved = writes.find(state => state?.agentSessionId === 'launch-2');
       expect(saved?.pendingRelaunch).toBeUndefined();
       // Reopened from that write alone: the new launch resumes without the flag.
-      expect(access.resolveCliLaunchCommand('lead', NEW, stateOf(panel)).commandToRun).toBe(`${NEW} --resume "launch-2"`);
+      expect(access.resolveCliLaunchCommand('lead', NEW, stateOf(panel)).commandToRun).toBe(`${NEW} --resume launch-2`);
     });
 
     it('settles a Reload, which resumes the same launch ID, in the write that sees it', async () => {
@@ -299,7 +299,7 @@ describe('a terminal lead\'s relaunch (T-171 PR B)', () => {
       vi.spyOn(manager, 'hasLaunchCommandExited').mockResolvedValue(false);
       const rerun = vi.spyOn(manager, 'relaunchInShell').mockResolvedValue();
       access.watchRelaunch(fixture.terminal);
-      fixture.data(`${NEW} --resume "launch-1" --switch-profile\r\nerror: --switch-profile found no saved conversation for launch-1, so there is nothing to continue as tyler/sales. Start a new session instead: agent-farm run tyler/sales\r\n% `);
+      fixture.data(`${NEW} --resume launch-1 --switch-profile\r\nerror: --switch-profile found no saved conversation for launch-1, so there is nothing to continue as tyler/sales. Start a new session instead: agent-farm run tyler/sales\r\n% `);
       await vi.waitFor(() => expect(seen).toHaveLength(1));
       expect(seen[0]).toMatchObject({ panelId: 'lead', relaunch: { initialCommand: NEW, rollback: { failed: 'Switch to Tyler sales' } }, reason: expect.stringMatching(/^--switch-profile found no saved conversation for launch-1/) });
       expect(stateOf(panel)).toMatchObject({ initialCommand: OLD, agentFarmSnapshot: '/sessions/s/.agent-farm/snapshots/d1', agentSessionId: 'launch-1' });

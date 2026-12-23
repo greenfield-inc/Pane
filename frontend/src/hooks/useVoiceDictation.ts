@@ -202,12 +202,12 @@ export function useVoiceDictation({
     try {
       const selectedMimeType = selectRecordingMimeType();
       const stream = await openMicrophone();
+      mediaStreamRef.current = stream;
       const options: MediaRecorderOptions = { audioBitsPerSecond: RECORDED_BITS_PER_SECOND };
       if (selectedMimeType) options.mimeType = selectedMimeType;
       const recorder = new MediaRecorder(stream, options);
 
       chunksRef.current = [];
-      mediaStreamRef.current = stream;
       mediaRecorderRef.current = recorder;
       recordingMimeTypeRef.current = normalizeMimeType(recorder.mimeType || selectedMimeType || 'audio/webm');
       recordingStartedAtRef.current = Date.now();

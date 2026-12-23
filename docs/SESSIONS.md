@@ -557,7 +557,14 @@ Choose a session ID source and provide first-launch and resume templates:
   `PANE_AGENT_SESSION_ID=your-session-id` line (or `AGENT_FARM_SESSION_ID=…`). IDs may contain letters, digits,
   periods, underscores, colons, and hyphens (up to 256 characters).
 
-`{command}` expands to the saved command; `{sessionId}` expands to the quoted ID.
+`{command}` expands to the saved command; `{sessionId}` expands to the ID as one
+literal word for the terminal's own shell: bare when it holds only letters,
+digits, `.`, `_` and `-` (every UUID), otherwise quoted for that shell
+(PowerShell, cmd, fish or POSIX). The same rule applies to the ids Pane puts
+after Claude's `--resume` and `--session-id`, Codex's `resume` and a configured
+session flag such as Pi's `--session-id`. If the shell can't pass the ID
+literally (cmd with `%`, `!` or `"`, PowerShell with `"`), Pane doesn't launch
+and says why in the terminal.
 Leave the ID placeholder unquoted. For a launcher that forwards native arguments
 through `--`, Claude templates could be `{command} -- --session-id {sessionId}`
 and `{command} -- --resume {sessionId}`. Codex could use `{command}` initially
@@ -1223,8 +1230,9 @@ window closed, and they move with the Session:
 - **The agent is stopped or the Session is paused:** Pane starts it, sends the
   message, and pauses a paused Session again afterwards.
 - **The Session is snoozed:** the run goes out and the Session stays snoozed.
-- **The Session is archived:** its triggers are paused, and stay paused if you
-  restore it.
+- **The Session is archived:** its triggers are paused. Undo on the desktop,
+  right after the archive, resumes them; a repeating run that was waiting for
+  its agent is skipped. A Session restored any other way keeps them paused.
 - **The computer was asleep or Pane was closed:** a one-time trigger goes out
   when it is back. For a repeating one, the latest run missed goes out if it is
   less than half an interval late; older ones are skipped.

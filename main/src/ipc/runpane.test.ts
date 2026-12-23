@@ -868,7 +868,7 @@ describe('runpane IPC handlers', () => {
       const worktreePath = path.join(path.dirname(repoPath), 'create-adopt-worktree');
       execFileSync('git', ['worktree', 'add', '-b', 'create-adopt', worktreePath], { cwd: repoPath, stdio: 'ignore' });
       const services = adoptionServices(repoPath, worktreePath);
-      const adoptedPanel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: 'thread-1' } } };
+      const adoptedPanel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: '019a0000-0000-7000-8000-000000000001' } } };
       vi.mocked(panelManager.createPanel).mockResolvedValue(adoptedPanel);
       vi.mocked(panelManager.getPanel).mockReturnValue(adoptedPanel);
       terminalPanelStore.getPanel.mockReturnValue(adoptedPanel);
@@ -876,16 +876,16 @@ describe('runpane IPC handlers', () => {
 
       const result = await createRegistry(services).invoke('runpane:panes:adopt', [{
         repo: { id: project.id },
-        panes: [{ path: worktreePath, name: 'Adopted', tool: { agent: 'codex' }, resume: 'thread-1', launch }],
+        panes: [{ path: worktreePath, name: 'Adopted', tool: { agent: 'codex' }, resume: '019a0000-0000-7000-8000-000000000001', launch }],
       }]);
 
       expect(result, JSON.stringify(result)).toMatchObject({ ok: true, items: [{ ok: true, sessionId: session.id }] });
       expect(panelManager.createPanel).toHaveBeenCalledTimes(1);
       expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
-        initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: 'thread-1', initialCommand: launch ? 'codex --yolo' : undefined, resumeDirectory: worktreePath }),
+        initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: '019a0000-0000-7000-8000-000000000001', initialCommand: launch ? 'codex --yolo' : undefined, resumeDirectory: worktreePath }),
       }));
       if (!launch) {
-        expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, 'codex --yolo resume "thread-1"');
+        expect(terminalPanelManager.writeToTerminal).toHaveBeenCalledWith(terminalPanel.id, "codex --yolo resume 019a0000-0000-7000-8000-000000000001");
       }
       expect(services.sessionManager.emitSessionCreated).toHaveBeenCalledWith(
         expect.objectContaining({ status: 'stopped' }),
@@ -1056,6 +1056,31 @@ describe('runpane IPC handlers', () => {
         expect(terminalPanelManager.initializeTerminal).not.toHaveBeenCalled();
       },
     );
+
+    // The id goes onto the agent's launch line, so anything outside its UUID shape is refused (#1124).
+    it.each([
+      ['claude', 'x$(Remove-Item -Recurse ~)'],
+      ['claude', '0b6f2a8e-3d6c-4f0a-9a43-6c2a3f0e9d11"; calc; "'],
+      ['codex', 'thread-1'],
+      ['codex', '`whoami`'],
+      ['codex', "it's"],
+    ] as const)('rejects a %s resume %j outside its id shape before dry-run output or mutation', async (agent, resume) => {
+      const { repoPath, worktreePath } = createAdoptWorktree(`invalid-${agent}-${resume.length}`);
+      const services = adoptionServices(repoPath, worktreePath);
+
+      const result = await createRegistry(services).invoke('runpane:panes:adopt', [{
+        repo: { id: project.id },
+        dryRun: true,
+        panes: [{ path: worktreePath, name: 'Invalid', tool: { agent }, resume }],
+      }]);
+
+      expect(result).toMatchObject({
+        ok: false,
+        items: [{ ok: false, error: { message: expect.stringMatching(/(Claude|Codex) --resume must be a session id matching \^\[0-9A-Fa-f\]\{8\}-/) } }],
+      });
+      expect(services.sessionManager.createSession).not.toHaveBeenCalled();
+      expect(panelManager.createPanel).not.toHaveBeenCalled();
+    });
 
     it.each([
       ['dry-run', true, 123],
@@ -1318,7 +1343,7 @@ describe('runpane IPC handlers', () => {
           path: worktreePath,
           name: 'Adopted',
           tool: { agent: 'codex', initialInput: 'Continue with step 2' },
-          resume: 'thread-1',
+          resume: '019a0000-0000-7000-8000-000000000001',
           launch: true,
         }],
       }]);
@@ -1330,7 +1355,7 @@ describe('runpane IPC handlers', () => {
         resumeDirectory: expect.any(String),
         initialInput: 'Continue with step 2',
         initialInputSubmitStrategy: 'codex-ctrl-enter',
-        agentSessionId: 'thread-1',
+        agentSessionId: '019a0000-0000-7000-8000-000000000001',
         hasClaudeSessionId: false,
       });
       expect(initialState).not.toHaveProperty('initialInputMode');
@@ -3291,16 +3316,39 @@ describe('runpane IPC handlers', () => {
     }));
   });
 
+  it.each([
+    ['claude', 'x$(Write-Output pwned)'],
+    ['codex', 'thread-1'],
+  ] as const)('refuses to open a %s tab resuming %j, which is not in its id shape', async (agent, resume) => {
+    await expect(createRegistry(createServices()).invoke('runpane:panels:create', [{
+      paneId: session.id, tool: { agent }, resume, noFocus: true,
+    }])).rejects.toMatchObject({ code: 'ERR_RESUME_ID', next: expect.stringContaining('leave out --resume') });
+    expect(panelManager.createPanel).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty resume id with a next step', async () => {
+    await expect(createRegistry(createServices()).invoke('runpane:panels:create', [{
+      paneId: session.id, tool: { agent: 'claude' }, resume: '  ', noFocus: true,
+    }])).rejects.toMatchObject({ code: 'ERR_RESUME_ID', next: expect.stringContaining('leave out --resume') });
+  });
+
+  it('refuses a Pane whose Codex resume id is not in its id shape', async () => {
+    await expect(createRegistry(createServices()).invoke('runpane:panes:create', [{
+      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: '$(id)' }],
+    }])).rejects.toMatchObject({ code: 'ERR_RESUME_ID', message: expect.stringMatching(/Codex --resume must be a session id matching/) });
+    expect(panelManager.createPanel).not.toHaveBeenCalled();
+  });
+
   it('creates a Pane whose agent resumes a native session id', async () => {
-    const panel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: 'thread-7' } } };
+    const panel = { ...terminalPanel, state: { ...terminalPanel.state, customState: { agentType: 'codex' as const, agentSessionId: '019a0000-0000-7000-8000-000000000007' } } };
     vi.mocked(panelManager.createPanel).mockResolvedValue(panel);
     vi.mocked(panelManager.getPanel).mockReturnValue(panel);
     await createRegistry(createServices()).invoke('runpane:panes:create', [{
-      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: 'thread-7' }],
+      repo: { id: project.id }, panes: [{ name: 'handoff-feature', tool: { agent: 'codex' }, resume: '019a0000-0000-7000-8000-000000000007' }],
     }]);
     expect(panelManager.createPanel).toHaveBeenCalledWith(expect.objectContaining({
       // The resumed conversation recorded another folder; the terminal pins it with --cd so Codex does not ask which to use.
-      initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: 'thread-7', initialCommand: 'codex --yolo', resumeDirectory: expect.any(String) }),
+      initialState: expect.objectContaining({ agentType: 'codex', agentSessionId: '019a0000-0000-7000-8000-000000000007', initialCommand: 'codex --yolo', resumeDirectory: expect.any(String) }),
     }));
   });
 
@@ -3796,6 +3844,25 @@ describe('runpane IPC handlers', () => {
       expect(awaited).toMatchObject({ messageId: 'M-4' });
       await messages.reply({ to: 4, body: 'Yes', callerPanelId: terminalPanel.id });
       await expect(messages.waitForReply(4, 10)).resolves.toMatchObject({ text: 'Yes' });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('records a message between agents that Pane could not type as undelivered, with the reason', async () => {
+    vi.mocked(terminalPanelManager.getTerminalSnapshot).mockReturnValue(terminalSnapshot(' Allow deploy?\n\n → Yes\n   No', 'idle', 'pi'));
+    const db = new Database(':memory:');
+    const messages = new AgentMessageService(new AgentMessageStore(db), {
+      panel: panelId => ({ panelId, paneId: session.id, sessionId: null, name: panelId, orchestrator: false, agent: true }),
+      orchestratorPanel: () => null, isPanelDown: async () => false, resumePanel: async () => true,
+      isMidTurn: () => false, hasUnsentText: async () => false, typeIntoTab: async () => 'delivered', log: () => undefined,
+    });
+    try {
+      const registry = createRegistry(createServices({ agentMessageService: messages }));
+      const sent = await registry.invokeConnected('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Is the API frozen?', expectReport: false }], new AbortController().signal, { panelId: 'agent-tab' });
+      expect(sent).toMatchObject({ ok: false, messageId: 'M-1' });
+      expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
+      expect(messages.show(1).message).toMatchObject({ state: 'undelivered', undeliveredReason: expect.stringMatching(/\S/u) });
     } finally {
       db.close();
     }
@@ -10592,6 +10659,48 @@ describe('runpane IPC handlers', () => {
         expect(result).toMatchObject({ archived: 0, items: [{ paneId: 'pane-racing', outcome: 'skipped', skipped: { code: 'uncommitted-changes' }, safetyCheck: { hasUntrackedFiles: true } }] });
       }, 15000);
 
+      it('revalidates safety inside the repository lock and skips a Pane that became unsafe after Phase 1', async () => {
+        const { pane } = createRemoteRepo();
+        const first = pane('pane-first');
+        const second = pane('pane-second');
+        const lateDraft = path.join(second.worktreePath, 'late-draft.txt');
+        const { services } = createBulkServices([first, second], [first.id, second.id]);
+        const registry = createRegistry(services);
+        const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+        const sessionsDelete = registerSessionsDeleteStub(registry, services, {
+          onArchive: (paneId) => {
+            // While pane-first is being deleted inside the repo lock, unsaved work lands in pane-second
+            // (which already passed Phase 1 as clean).
+            if (paneId === first.id) {
+              fs.writeFileSync(lateDraft, 'written after phase 1 pre-check');
+            }
+          },
+        });
+
+        const result = await registry.invoke('runpane:panes:archive', [{ sessionId: 'refactor', merged: true }]);
+
+        expect(sessionsDelete).toHaveBeenCalledTimes(1);
+        expect(sessionsDelete).toHaveBeenCalledWith(first.id);
+        expect(fs.existsSync(lateDraft)).toBe(true);
+        expect(result).toMatchObject({
+          ok: true,
+          archived: 1,
+          skipped: 1,
+          items: [
+            { paneId: first.id, outcome: 'archived' },
+            {
+              paneId: second.id,
+              outcome: 'skipped',
+              skipped: { code: 'uncommitted-changes' },
+              safetyCheck: { hasUntrackedFiles: true },
+            },
+          ],
+        });
+        // Revalidation inside Phase 2 must reuse fetchedRemotes instead of fetching again.
+        const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+        expect(fetchCalls).toHaveLength(1);
+      }, 15000);
+
       it('keeps a detached worktree whose HEAD is the stored start commit but on no remote or base branch', async () => {
         const { repoPath, git, pane } = createRemoteRepo();
         const detached = pane('pane-detached', worktreePath => {
@@ -10771,6 +10880,17 @@ describe('runpane IPC handlers', () => {
           expect(sessionsDelete).not.toHaveBeenCalled();
           expect(panes).toBeUndefined();
         });
+
+        it('deduplicates git fetch per (repo, remote) across panes in previewOrchestrationSessionArchive', async () => {
+          const { services } = createSessionPanes();
+          const execSpy = vi.spyOn(CommandRunner.prototype, 'execAsync');
+
+          const preview = await previewOrchestrationSessionArchive(services, { sessionId: 'refactor' });
+
+          expect(preview.panes).toHaveLength(3);
+          const fetchCalls = execSpy.mock.calls.filter(([cmd]) => cmd.startsWith('git fetch '));
+          expect(fetchCalls).toHaveLength(1);
+        }, gitSteps(40));
       });
 
       it('stops the Session\'s own agent tabs before the archive returns, so Undo right after finds them stopped', async () => {

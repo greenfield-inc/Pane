@@ -18,7 +18,8 @@ import { PowerSaveManager } from './powerSaveManager';
 import { databaseService } from './database';
 import { panelManager as panelManagerMock } from '../test/setup';
 import { inProcessEmulatorHost } from '../test/inProcessEmulatorHost';
-import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager } from './terminalPanelManager';
+import { SessionManager } from './sessionManager';
+import { MAX_RESTORE_PAYLOAD_SIZE, TerminalPanelManager, terminalPanelManager } from './terminalPanelManager';
 import { OrchestrationSessionStore } from './orchestrationSessionStore';
 import { getAppDirectory } from '../utils/appDirectory';
 import { sessionWorkspacePath } from './sessionWorkspace';
@@ -1350,8 +1351,8 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
   });
 
   it.each([
-    { agentType: 'claude', initialCommand: 'claude --dangerously-skip-permissions', agentSessionId: '22222222-2222-4222-8222-222222222222', expected: 'claude --dangerously-skip-permissions --resume "22222222-2222-4222-8222-222222222222"' },
-    { agentType: 'codex', initialCommand: 'codex --yolo', agentSessionId: 'thread-1', expected: 'codex --yolo resume "thread-1"' },
+    { agentType: 'claude', initialCommand: 'claude --dangerously-skip-permissions', agentSessionId: '22222222-2222-4222-8222-222222222222', expected: 'claude --dangerously-skip-permissions --resume 22222222-2222-4222-8222-222222222222' },
+    { agentType: 'codex', initialCommand: 'codex --yolo', agentSessionId: 'thread-1', expected: 'codex --yolo resume thread-1' },
     { agentType: 'cursor', initialCommand: 'cursor-agent --force --trust', agentSessionId: 'chat-1', expected: 'cursor-agent --force --trust --resume "chat-1"' },
   ] as const)('launches and stages an adopted $agentType conversation through the same resolver', async ({ expected, ...identity }) => {
     vi.useFakeTimers();
@@ -1369,6 +1370,26 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       vi.clearAllTimers();
       vi.useRealTimers();
     }
+  });
+
+  it('Resume after a restart reopens a Claude tab on its own conversation', async () => {
+    vi.useFakeTimers();
+    databaseService.createSession({ id: 'interrupted', name: 'interrupted', initial_prompt: '', worktree_name: 'interrupted', worktree_path: tempDir, project_id: null, tool_type: 'none' });
+    databaseService.updateSession('interrupted', { status: 'interrupted' });
+    databaseService.createPanel({
+      id: 'interrupted-claude', sessionId: 'interrupted', type: 'terminal', title: 'Claude',
+      state: { isActive: false, customState: { agentType: 'claude', initialCommand: 'claude', agentSessionId: '22222222-2222-4222-8222-222222222222', hasClaudeSessionId: true, wasInterrupted: true } },
+    });
+    panelManagerMock.getPanel.mockImplementation((panelId: string) => databaseService.getPanel(panelId));
+    const manager = new TerminalPanelManager(inProcessEmulatorHost);
+    managers.push(manager);
+    vi.spyOn(terminalPanelManager, 'initializeTerminal').mockImplementation((panel, cwd) => manager.initializeTerminal(panel, cwd));
+
+    expect(await new SessionManager(databaseService).resumeInterruptedSessions(['interrupted'])).toEqual({ failedSessionIds: [] });
+    const shell = ptyHost.latest();
+    shell.emit('$ ');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(shell.written).toContain('claude --resume 22222222-2222-4222-8222-222222222222\r');
   });
 
   describe('a panel held by an update', () => {
@@ -1555,7 +1576,7 @@ function emitOpenCodeIdleFrame(handle: FakePtyHandle, transparent = false): void
       const { handle } = await startTerminal(panel);
       handle.emit('$ ');
       await vi.advanceTimersByTimeAsync(500);
-      expect(handle.written).toContain('claude --dangerously-skip-permissions --resume "session\\$1"\r');
+      expect(handle.written).toContain('claude --dangerously-skip-permissions --resume \'session$1\'\r');
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
