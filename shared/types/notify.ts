@@ -843,7 +843,8 @@ export interface NotifyAnswerCommand {
 
 /**
  * The person's words on a card that `takesComments`. A comment leaves the card with them. With `submit`
- * the picks go too: alone they are the answer, and with words the card waits on the agent.
+ * the picks go too, and the card waits on the agent: they come without words only over a comment still
+ * open, and are refused as changed once none is. Picks that are the answer go as `NotifyAnswerCommand`.
  */
 export interface NotifyCommentCommand {
   type: 'comment';

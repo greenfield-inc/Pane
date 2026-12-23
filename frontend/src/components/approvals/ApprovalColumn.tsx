@@ -49,7 +49,7 @@ import {
   askedBy, cardTabs, headerTabs, replyLine,
   type CardChip, type CardTab, type HeaderTab, type LinkCardTab, type ReplyLine,
 } from './approvalCard';
-import { carriedDraft, canSendReply, pickedAnswer, questionsOf, sendingWords, standingPicks } from '../../../../shared/approvalReply';
+import { carriedDraft, canSendReply, joined, pickedAnswer, questionsOf, sendingWords, standingPicks } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
@@ -57,8 +57,8 @@ import { noteSwitchIntent, type ApprovalDone } from './approvalMotion';
 import { AddComment, ApprovalConversation } from './ApprovalConversation';
 import { QuestionBlock } from './ApprovalOptions';
 import { ReplyBox } from './ReplyBox';
-import { isHardToUndo, isSubmission, openWords, submitsAnswer, wordsReader } from '../../../../shared/approvalTalk';
-import { useApprovalReply } from './useApprovalReply';
+import { answersFirst, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
+import { noteSaid, useApprovalReply, wordsGoing } from './useApprovalReply';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
 
@@ -297,7 +297,7 @@ function SentBefore({ item, left, onUndo }: { item: NotifyItem; left: number; on
   return (
     <div className="relative z-[4] flex shrink-0 items-center gap-2 border-t border-border-primary bg-surface-tertiary px-5 py-1.5 text-[12.5px] text-text-secondary" role="status" data-testid="approval-sent-before">
       <Check className="h-3.5 w-3.5 shrink-0 text-status-success" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">{isSubmission(item) && item.state === 'waiting' ? `Submitted. Waiting on ${wordsReader(item)}; the card comes back when it replies` : <>Sent{item.answerSummary ? ` “${item.answerSummary}”` : ''} to {item.source.name}</>}</span>
+      <span className="min-w-0 flex-1 truncate">{isSubmission(item) && item.state === 'waiting' ? submittedLine(item) : <>Sent{item.answerSummary ? ` “${item.answerSummary}”` : ''} to {item.source.name}</>}</span>
       {item.state === 'sent' && <button type="button" className="shrink-0 font-medium text-interactive hover:underline" onClick={onUndo} data-testid="approval-sent-undo">Undo</button>}
       <span className="shrink-0 tabular-nums text-text-tertiary" data-testid="approval-left">{left} left</span>
     </div>
@@ -506,7 +506,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
   const submitNext = useRef(false);
   // Where the card takes comments: Comment leaves it here, and Submit sends the picks and the box and moves on.
   const say = async (submit: boolean) => {
-    if (attach.copying || sending) return;
+    if (attach.copying || sending || (submit && wordsGoing(item))) return;
     if (reply.finishDictation()) {
       submitNext.current = submit;
       return;
@@ -515,10 +515,9 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     const going = standingPicks(item, carriedDraft(item, sent));
     const attached = attach.attachments;
     const typed = replyWithAttachments(sent.text, attached);
-    const picks = questions.map((_, at) => going[at] ?? '');
-    if (submit ? !typed.trim() && !picks.some(Boolean) && openWords(item).length === 0 : !typed.trim()) return;
-    const answer = submit && submitsAnswer(item, typed) ? pickedAnswer(item, going) : null;
-    const command: NotifyCommand = answer ? notifyAnswerCommand(item, answer) : { type: 'comment', id: item.id, text: typed, version: item.version ?? 1, ...(submit && { submit: true, picks }) };
+    const command: NotifyCommand | null = submit ? submitCommand(item, going, typed)
+      : typed.trim() ? { type: 'comment', id: item.id, text: typed, version: item.version ?? 1 } : null;
+    if (!command) return;
     setSending(true);
     // The words show in the card at once; the box gets them back if they are refused.
     if (typed.trim() && !submit) {
@@ -533,12 +532,13 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     }
     if (!accepted) {
       setSaying(undefined);
-      if (!submit && !approvalDraft(item.id).text) setBoxText(item.id, 'reply', sent.text);
+      if (!submit) setBoxText(item.id, 'reply', joined(sent.text, approvalDraft(item.id).text));
       return;
     }
     attach.clear(attached);
+    if (command.type === 'comment' && command.text) noteSaid(item);
     if (!submit) return;
-    if (answer) {
+    if (command.type === 'answer') {
       if (!reply.clear(sent)) return;
     } else {
       // The card comes back with its picks as they were.
@@ -630,9 +630,8 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
   const sendDisabled = sending || attach.copying || !hasAnswer || !!item.unreachable;
   const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
   const open = openWords(item).length > 0;
-  const saysWords = going.trim() !== '' || open;
-  const submitDisabled = sending || attach.copying || !!item.unreachable || !(hasAnswer || open);
-  const picked = picks.find(Boolean);
+  const submitDisabled = sending || wordsGoing(item) || attach.copying || !!item.unreachable || !(hasAnswer || open);
+  const first = answersFirst(item, picks, going);
   // Without a reply box, the row below has a Send button of its own.
   const sendButton = (
     <Tooltip content={sendTip} side="top">
@@ -765,7 +764,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
             <div className={cn('flex items-center gap-3', !(composing && talks) && 'mt-2')}>
               <p className="min-w-0 flex-1 text-[12.5px] text-text-tertiary" role="status" data-testid="approval-reply-hint">
                 {!hasAnswer && item.agentPrompt ? 'A permission prompt takes one of its options.' : !hasAnswer && item.optionsOnly ? 'This question takes one of its options.'
-                  : talks && saysWords && picked && isHardToUndo(item) ? `${wordsReader(item)} answers your comment before acting on “${picked}”.`
+                  : first ? first
                   : hasAnswer || (talks && open) ? <>{sendKeys ? <><Kbd size="xs">{formatKeyDisplay(sendKeys)}</Kbd> {talks ? 'submits' : 'sends'}</> : talks ? 'Submits' : 'Sends'} {sendingWords(item, picks, talks && open ? 'open' : going) ?? 'your comment'}</>
                     : questions.length > 0 ? <><Kbd size="xs">1</Kbd>–<Kbd size="xs">9</Kbd> picks</>
                       : 'Reply in your own words: an answer, or a question about it.'}

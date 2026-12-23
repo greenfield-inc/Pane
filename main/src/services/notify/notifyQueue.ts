@@ -624,7 +624,7 @@ export class NotifyQueue extends EventEmitter {
         throw new PaneError('ERR_NOTIFY_INVALID', `${error.message} Nothing was sent.`, 'Answer with one of the question\'s choices, or the kind of answer it asks for.');
       };
       try {
-        const saving = command.type === 'comment' ? this.comment(command, device) : this.answer(command.id, command.answer, device);
+        const saving = command.type === 'comment' ? this.comment(command) : this.answer(command.id, command.answer, device);
         return saving?.catch(invalidAnswer);
       } catch (error) {
         invalidAnswer(error instanceof Error ? error : new Error(String(error)));
@@ -1096,9 +1096,9 @@ export class NotifyQueue extends EventEmitter {
 
   /**
    * The person's words on a card that stays open. A comment leaves it with them; a submission leaves
-   * it with the agent, or is a plain answer when it is picks alone with nothing left unanswered.
+   * it with the agent.
    */
-  private comment(command: NotifyCommentCommand, device?: string): void | Promise<void> {
+  private comment(command: NotifyCommentCommand): void {
     const entry = this.entries.get(command.id);
     if (!entry || entry.item.state !== 'waiting') return;
     const { item } = entry;
@@ -1109,7 +1109,8 @@ export class NotifyQueue extends EventEmitter {
     }
     if (command.submit) {
       this.refuseEarlierVersion(command);
-      if (submitsAnswer(item, text)) return this.answer(command.id, { picks }, device);
+      // Picks alone come this way only from a screen that saw a comment open: its answer may change the pick.
+      if (submitsAnswer(item, text)) throw new PaneError(NOTIFY_CHANGED_CODE, 'This question changed: your comment is no longer waiting for an answer. Nothing was sent.', 'Read the latest reply, then submit again.');
       this.checkPicks(item, picks, true);
     } else if (!text) return;
     const said: NotifyTalkEntry = { id: randomUUID(), text, at: Date.now(), state: 'sending' };

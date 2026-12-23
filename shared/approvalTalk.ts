@@ -1,6 +1,7 @@
 import { sentenceStart } from './approvalStatus';
+import { pickedAnswer, questionsOf } from './approvalReply';
 import { leadingQn } from './leadingQn';
-import { isTodosOwnCard, type NotifyItem, type NotifyReply, type NotifyTalkEntry } from './types/notify';
+import { isTodosOwnCard, notifyAnswerCommand, type NotifyAnswerCommand, type NotifyCommentCommand, type NotifyItem, type NotifyReply, type NotifyTalkEntry } from './types/notify';
 
 /**
  * Comment and Submit on an approval: a comment leaves the card with the person, and a submission with
@@ -20,6 +21,11 @@ export function unansweredWords(item: NotifyItem): NotifyTalkEntry[] {
   return (item.talk ?? []).filter(said => said.by === undefined && said.ended !== 'answered');
 }
 
+/** How many times the person has spoken on this card: a screen that sent words waits for one more before it takes a pick as the answer. */
+export function timesSaid(item: NotifyItem): number {
+  return (item.talk ?? []).filter(said => said.by === undefined).length;
+}
+
 /** Those the agent may still answer in this turn: not the ones it read and left. */
 export function openWords(item: NotifyItem): NotifyTalkEntry[] {
   return unansweredWords(item).filter(said => said.ended === undefined);
@@ -30,6 +36,19 @@ export function submitsAnswer(item: NotifyItem, text: string): boolean {
   return !text.trim() && openWords(item).length === 0;
 }
 
+/**
+ * What Submit sends: an answer, or words its agent answers before it acts on the picks. A machine too
+ * old for comments gets both as its one answer. Null with nothing to send.
+ */
+export function submitCommand(item: NotifyItem, picks: readonly string[], text = ''): NotifyAnswerCommand | NotifyCommentCommand | null {
+  if (item.state !== 'waiting') return null;
+  if (item.takesComments && !submitsAnswer(item, text)) {
+    return { type: 'comment', id: item.id, text: text.trim(), picks: questionsOf(item).map((_, at) => picks[at] ?? ''), submit: true, version: item.version ?? 1 };
+  }
+  const answer = pickedAnswer(item, picks, text);
+  return answer && notifyAnswerCommand(item, answer);
+}
+
 const HARD_TO_UNDO = /\b(merg(?:e|es|ed|ing)|releas(?:e|es|ed|ing)|publish\w*|deploy\w*|migrat\w+|pay(?:s|ing|ments?)?|paid|refund\w*|buy(?:ing)?|purchas\w+|delet\w+|force[- ]push\w*)\b/iu;
 
 /** The asker marked it, or its title or an option names something that can't be taken back. */
@@ -38,6 +57,18 @@ export function isHardToUndo(item: Pick<NotifyItem, 'hardToUndo' | 'title' | 'ch
   const questions = item.questions ?? [];
   const labels = [...item.choices ?? [], ...questions.flatMap(question => question.choices)].map(choice => choice.label);
   return [item.title, ...questions.map(question => question.title), ...labels].some(text => HARD_TO_UNDO.test(text));
+}
+
+/** Said beside Submit when a hard-to-undo pick goes with words: it isn't a yes until they are answered. Null otherwise. */
+export function answersFirst(item: NotifyItem, picks: readonly string[], text: string): string | null {
+  const picked = picks.find(Boolean);
+  if (!item.takesComments || !picked || submitsAnswer(item, text) || !isHardToUndo(item)) return null;
+  return `${wordsReader(item)} answers your comment before acting on “${picked}”.`;
+}
+
+/** What the person hears once a submission with words is in. */
+export function submittedLine(item: NotifyItem): string {
+  return `Submitted. Waiting on ${wordsReader(item)}; the card comes back when it replies`;
 }
 
 /** The words of several comments as one text. */

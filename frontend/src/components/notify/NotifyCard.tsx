@@ -578,10 +578,10 @@ function QuestionCard({
   // anything typed a reply, P1), once a dictation's words are in.
   const sendReply = () => {
     if (reply.finishDictation()) return;
-    const { answer, sent } = reply.read();
-    if (!answer) return;
+    const { command, sent } = reply.read();
+    if (!command) return;
     // A refused answer keeps the words; only what was sent is cleared.
-    void Promise.resolve(sendAnswer(answer)).then((accepted) => { if (accepted !== false) reply.clear(sent); });
+    void Promise.resolve(onCommand(command)).then((accepted) => { if (accepted !== false) reply.clearAfter(command, sent); });
   };
   // A lease card's Start lease waits on 1Password in main: busy until the item changes state, error or
   // attempt count (leaseAttempt rises on each finished attempt, so the same error twice still ends it).

@@ -8,7 +8,7 @@ import { useDaemon } from '@/daemon';
 import { Focusable } from '@/features/controller/Focusable';
 import { AgentPromptActions } from '@/features/notify/AgentPromptActions';
 import { ReplyStatusLines } from '@/features/notify/QuestionForm';
-import { useApprovalReply } from '@/features/notify/replyDrafts';
+import { carried, useApprovalReply } from '@/features/notify/replyDrafts';
 import { RowTouch } from '@/features/panes/RowTouch';
 import { UploadReceipts } from '@/features/upload/UploadReceipts';
 import { monoFontFamily, useTheme } from '@/theme';
@@ -16,7 +16,7 @@ import { Icon, pressedOpacity, Text } from '@/ui';
 
 import { answersInPlace, approvalCount, LEFT_LINE, placedQuestions, recommendedPicks, sendState, stillToAnswer, takesReply, type PlacedQuestion } from './answerInPlace';
 import { useAnsweringState } from './Answering';
-import { ApprovalConversation } from './ApprovalConversation';
+import { AddComment, ApprovalConversation } from './ApprovalConversation';
 import { CloseWithMessage, TrashButton, useClosing } from './CloseWithMessage';
 import { isWithAgent } from './approvals';
 import { OptionRow } from './OptionRow';
@@ -82,7 +82,7 @@ export function AnswerCard({ item, sessionId, inChat = false }: { item: NotifyIt
             <Icon ios="chevron.right" android="chevron_right" size={13} color={colors.accentText} />
           </Pressable>
         ) : null}
-        {inPlace ? null : <ApprovalConversation item={item} />}
+        {inPlace ? null : <ApprovalConversation item={item} latest />}
         {item.readyAgain ? null : <ReplyStatusLines item={item} />}
       </View>
       {body}
@@ -120,7 +120,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   /** Sends the draft as it is now, dictated words included, or says which question it still lacks. */
   const deliver = () => {
     const { sent } = reply.read();
-    const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, sent), sent));
+    const left = stillToAnswer(item, placedQuestions(item, standingPicks(item, carried(item, sent)), sent), sent.text);
     if (!left) return answer.send();
     // The question itself says so, above its options; a toast would cover some of them.
     AccessibilityInfo.announceForAccessibility(left.message);
@@ -138,6 +138,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
   const questions = placedQuestions(item, reply.picks, reply.draft);
   const { line, ready } = sendState(item, reply.picks, reply.text, uploads.copying);
   const replies = item.ui === 'ask' || takesReply(item);
+  const write = () => setTarget({ itemId: item.id, at: Math.max(0, questions.length - 1), box: 'reply' });
   const typed = item.ui === 'ask' && item.suggestions?.includes(reply.text) ? '' : reply.text.trim();
   const dictating = voice.phase !== 'idle';
   const typing = (box: string) => target?.itemId === item.id && target.box === box;
@@ -169,12 +170,12 @@ function AnswerForm({ item }: { item: NotifyItem }) {
           {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{LEFT_LINE}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
-              <OptionRow key={option.label} testID={`answer-option-${question.at}-${index}`} approval={item.id} choice={option} on={option.on} last={index === question.options.length - 1} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />
+              <OptionRow key={option.label} testID={`answer-option-${question.at}-${index}`} approval={item.id} choice={option} on={option.on} last={index === question.options.length - 1} disabled={answer.sending} onPress={() => pick(question, option.label, option.on)} />
             ))}
           </View>
         </View>
       ))}
-      {replies ? (
+      {replies && !item.takesComments ? (
         <View style={[styles.reply, rule]}>
           <OptionRow
             testID={`answer-reply-${item.id}`}
@@ -183,18 +184,20 @@ function AnswerForm({ item }: { item: NotifyItem }) {
             own
             on={Boolean(typed) || typing('reply')}
             last
-            disabled={answer.busy}
-            onPress={() => setTarget({ itemId: item.id, at: Math.max(0, questions.length - 1), box: 'reply' })}
+            disabled={answer.sending}
+            onPress={write}
           />
         </View>
       ) : null}
-      <View style={styles.conversation}><ApprovalConversation item={item} /></View>
+      <View style={styles.conversation}>
+        <ApprovalConversation item={item} add={replies && item.takesComments ? <AddComment testID={`answer-comment-${item.id}`} item={item} draft={typed} open={typing('reply')} disabled={answer.sending} onPress={write} /> : undefined} />
+      </View>
       <View style={styles.send}>
         <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />
         {live ? (
           <PillButton
             testID={`answer-send-${item.id}`}
-            title="Send"
+            title={item.takesComments ? 'Submit' : 'Send'}
             under={line}
             primary={ready && reply.canSend}
             quiet={!ready}

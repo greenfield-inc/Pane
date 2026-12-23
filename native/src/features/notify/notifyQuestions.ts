@@ -1,4 +1,5 @@
 import { approvalStatus } from '@shared/approvalStatus';
+import { isSubmission } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyItem, NotifySharedState, NotifyUi } from '@shared/types/notify';
 
 /** The desktop card's kind labels (frontend/src/components/notify/notifyFormat.ts). */
@@ -44,6 +45,8 @@ export function replyStateLine(item: NotifyItem): { text: string; tone: ReplyTon
 }
 
 export function replyStatus(item: NotifyItem): ReplyStatus | null {
+  // A submission's place is in the talk, beside its words.
+  if (item.state === 'waiting' && isSubmission(item)) return null;
   const line = replyStateLine(item);
   const reply = item.reply;
   if (!line || !reply || (item.state === 'waiting' && item.readyAgain !== undefined)) return line;

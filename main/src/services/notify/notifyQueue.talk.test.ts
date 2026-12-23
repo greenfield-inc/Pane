@@ -41,6 +41,7 @@ describe('NotifyQueue: comment, or submit and move on', () => {
   };
   const comment = (queue: NotifyQueue, text: string) => queue.run({ type: 'comment', id: 'c1', text, version: card(queue).version ?? 1 });
   const submit = (queue: NotifyQueue, text: string, picks: string[] = ['']) => queue.run({ type: 'comment', id: 'c1', text, picks, submit: true, version: card(queue).version ?? 1 });
+  const pickAlone = (queue: NotifyQueue, picks: string[]) => queue.run({ type: 'answer', id: 'c1', answer: { picks }, version: card(queue).version ?? 1 });
   const settle = () => vi.advanceTimersByTimeAsync(3_000);
   const reply = (queue: NotifyQueue, whatChanged: string, more = {}) => queue.update({ panelId: 'orch' }, 'Q-20', { asked: '', whatChanged, ...more });
   /** The agent's turn ends: at rest now, and still at rest 20 seconds on. */
@@ -119,7 +120,7 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       comment(queue, 'Why not the list?');
       await settle();
       await reply(queue, 'Names wrap.');
-      submit(queue, '', ['Grid']);
+      pickAlone(queue, ['Grid']);
       await settle();
       expect(typed.at(-1)).toEqual(['orch', 'answer: Q-20 → Grid (by you)']);
       expect(card(queue).state).toBe('answered');
@@ -137,7 +138,7 @@ describe('NotifyQueue: comment, or submit and move on', () => {
   describe('Submit', () => {
     it('with picks alone is the answer, exactly as today', async () => {
       const queue = posted();
-      submit(queue, '', ['List']);
+      pickAlone(queue, ['List']);
       await settle();
       expect(typed).toEqual([['orch', 'answer: Q-20 → List (by you)']]);
       expect(card(queue).talk).toBeUndefined();
@@ -198,9 +199,21 @@ describe('NotifyQueue: comment, or submit and move on', () => {
       expect(card(queue).state).toBe('waiting');
       await queue.update({ panelId: 'orch' }, 'Q-31', { asked: '', whatChanged: 'Yes, all of them.' });
       expect(approvalHolder(card(queue))).toBe('you');
-      submit(queue, '', ['Merge it']);
+      pickAlone(queue, ['Merge it']);
       await settle();
       expect(typed.at(-1)).toEqual(['orch', 'answer: Q-31 → Merge it (by you)']);
+    });
+
+    it('refuses a submission whose comment was answered while it was on its way', async () => {
+      const queue = posted(merge);
+      comment(queue, 'Did the tests pass?');
+      await settle();
+      await queue.update({ panelId: 'orch' }, 'Q-31', { asked: '', whatChanged: 'No. Do not merge.' });
+      const before = typed.length;
+      expect(() => submit(queue, '', ['Merge it'])).toThrow(expect.objectContaining({ code: 'ERR_NOTIFY_CHANGED' }));
+      await settle();
+      expect(card(queue).state).toBe('waiting');
+      expect(typed).toHaveLength(before);
     });
 
     it('comes back when the turn ends without an answer, with the words kept', async () => {

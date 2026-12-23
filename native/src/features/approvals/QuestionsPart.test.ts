@@ -22,7 +22,7 @@ vi.mock('@/features/composer/composerDrafts', async () => {
   return { composerDraftStore: new DraftStore({ read: key => saved.get(key) ?? '', write: (key, text) => void saved.set(key, text) }) };
 });
 vi.mock('./OptionPicture', () => ({ OptionPicture: 'OptionPicture' }));
-vi.mock('./ApprovalConversation', () => ({ ApprovalConversation: 'ApprovalConversation' }));
+vi.mock('./ApprovalConversation', () => ({ AddComment: 'AddComment', ApprovalConversation: ({ add }: { add?: unknown }) => add ?? null }));
 vi.mock('./Answering', () => ({ useAnsweringState: () => ({ live: true, target: null, setTarget: () => undefined, wanted: phone.wanted, bringIntoView: (itemId: string, at: number) => { phone.wanted = { itemId, at }; } }) }));
 vi.mock('./approvalLinks', () => ({}));
 vi.mock('./ReplyUploads', () => ({}));
@@ -36,7 +36,7 @@ function Page({ item, closing = false }: { item: NotifyItem; closing?: boolean }
   const reply = useApprovalReply(item);
   return [
     createElement(QuestionsPart, { key: 'part', item, reply, uploads: { receipts: [] } as never, at: 0, busy: false, beside: false, onAt: () => undefined, closing }),
-    createElement(QuestionsFooter, { key: 'footer', item, reply, copying: [], answer: { busy: false, undoing: false, send: () => { phone.sent += 1; }, sendPicks: () => undefined, undo: () => undefined }, at: 0, onAt: () => undefined }),
+    createElement(QuestionsFooter, { key: 'footer', item, reply, copying: [], answer: { sending: false, busy: false, undoing: false, send: () => { phone.sent += 1; }, sendPicks: () => undefined, comment: () => undefined, undo: () => undefined }, at: 0, onAt: () => undefined }),
   ];
 }
 const find = (item: NotifyItem, testID: string) => draw(createElement(Page, { item })).find(element => element.props.testID === testID);
@@ -75,4 +75,26 @@ it('offers a reply to dictate into only where the approval has a reply box', () 
   expect(dictatesReply({ ...asking, optionsOnly: true })).toBe(false);
   expect(dictatesReply({ ...asking, ui: 'secret' })).toBe(false);
   expect(dictatesReply({ ...asking, state: 'answered' })).toBe(false);
+});
+
+it('comments under the options and submits where the computer takes comments, and keeps the one Send where it does not', () => {
+  const asking: NotifyItem = { id: 'q-t', ui: 'options', title: 'Merge it?', state: 'waiting', createdAt: 1, source: { name: 'lead', agent: 'Claude' }, choices: [{ label: 'Merge' }, { label: 'Wait' }] };
+  const talks: NotifyItem = { ...asking, takesComments: true };
+  const shows = (item: NotifyItem) => [find(item, 'notify-reply-row') !== undefined, find(item, 'approval-add-comment') !== undefined, find(item, 'notify-reply-send')?.props.accessibilityLabel];
+  expect(shows(asking)).toEqual([true, false, 'Send']);
+  expect(shows(talks)).toEqual([false, true, 'Submit, Pick one first']);
+  press(talks, 'notify-choice-0');
+  setBoxText('approval/host-1/q-t', 'reply', 'Is CI green?');
+  expect(shows(asking)[2]).toBe('Send, Sends “Merge” and your comment');
+  expect(shows(talks)[2]).toBe('Submit, Claude answers your comment before acting on “Merge”.');
+  setBoxText('approval/host-1/q-t', 'reply', '');
+  expect(shows(talks)[2]).toBe('Submit, Submits “Merge”');
+  // A comment sent and not answered holds the pick back too.
+  expect(shows({ ...talks, talk: [{ id: 't1', text: 'Is CI green?', at: 1 }] })[2]).toMatch(/^Submit, Claude answers your comment before/);
+});
+
+it('puts Add a comment under the last question only, and a comment answers none of them', () => {
+  const several: NotifyItem = { id: 'q-s', ui: 'options', title: 'Two things', state: 'waiting', createdAt: 1, takesComments: true, source: { name: 'lead', agent: 'Claude' }, talk: [{ id: 't1', text: 'Why two?', at: 1 }], questions: [{ title: 'Which look?', choices: [{ label: 'Bar' }, { label: 'Column' }] }, { title: 'Ship it?', choices: [{ label: 'Yes' }, { label: 'No' }] }] };
+  expect(find(several, 'approval-add-comment')).toBeUndefined();
+  expect(find(several, 'question-next')).toBeDefined();
 });

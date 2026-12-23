@@ -52,7 +52,7 @@ export function NotifyRound({ snapshot, startId, onCommand }: NotifyRoundProps) 
       position={position}
       total={snapshot.queue.length}
       onCommand={(command) => {
-        if (command.type === 'answer' || command.type === 'skip') setPinnedId(undefined);
+        if (command.type === 'answer' || command.type === 'comment' || command.type === 'skip') setPinnedId(undefined);
         return onCommand(command);
       }}
     />
@@ -152,10 +152,10 @@ function RoundPanel({ item, position, total, onCommand }: RoundPanelProps) {
       return;
     }
     if (reply.finishDictation()) return;
-    const { answer, sent } = reply.read();
-    if (!answer) return;
+    const { command, sent } = reply.read();
+    if (!command) return;
     // A refused answer keeps the words; only what was sent is cleared.
-    void Promise.resolve(onCommand(notifyAnswerCommand(item, answer))).then((accepted) => { if (accepted !== false) reply.clear(sent); });
+    void Promise.resolve(onCommand(command)).then((accepted) => { if (accepted !== false) reply.clearAfter(command, sent); });
   };
   // Read the latest state from the key handler without re-binding it each render.
   const sendRef = useRef(send);

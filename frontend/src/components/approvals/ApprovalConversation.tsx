@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronsUpDown, CircleAlert, Clock, LoaderCircle, MessageSquare, Pencil, Plus, User } from 'lucide-react';
 import type { NotifyItem, NotifyTalkEntry } from '../../../../shared/types/notify';
-import { approvalTimeline, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
+import { approvalTimeline, foldedTalk, submittedNote, type ApprovalRound, type VersionChange } from '../../../../shared/approvalConversation';
 import { isSubmission, speakerName, talkLine, type TalkLine } from '../../../../shared/approvalTalk';
 import { cn } from '../../utils/cn';
 import { initialsOf } from '../../utils/initials';
@@ -11,9 +11,6 @@ import { relativeAge } from '../notify/notifyFormat';
 import { getCliBrandIcon } from '../ui/brandIconRegistry';
 import '../agentChat/agentChat.css';
 import './approvalTalk.css';
-
-/** A longer talk folds the messages before these. */
-const SHOWN_MESSAGES = 6;
 
 /**
  * Under an approval's options, on one line that starts at them: what the person said, what the agent
@@ -37,15 +34,14 @@ export function ApprovalConversation({ item, now, saying, add }: { item: NotifyI
   const pending = item.state === 'waiting' && !isSubmission(item) ? item.reply : undefined;
   const status = saying ? { text: `Sending to ${item.source.agent}`, moving: true, tone: 'muted' as const } : talkLine(item);
   if (timeline.length === 0 && !pending?.text && !saying && !add) return null;
-  const messages = (entries: typeof timeline) => entries.reduce((total, entry) => total + ('round' in entry && entry.round.said ? 2 : 1), 0);
-  const hidden = showAll ? 0 : Math.max(0, timeline.findIndex((_, at) => at === timeline.length - 1 || messages(timeline.slice(at)) <= SHOWN_MESSAGES));
-  const earlier = messages(timeline.slice(0, hidden));
+  const fold = foldedTalk(timeline);
+  const hidden = showAll ? 0 : fold.from;
   return (
     <section aria-label="Conversation" className={cn(item.ui === 'ask' && 'mt-3')} data-testid="approval-conversation">
       {hidden > 0 && (
         <TalkRow small mark={<ChevronsUpDown className="h-4 w-4" />}>
           <button type="button" onClick={() => setShowAll(true)} className="text-[14px] leading-[22px] text-interactive-on-tint hover:underline" data-testid="approval-conversation-earlier">
-            Show {earlier} earlier {earlier === 1 ? 'comment' : 'comments'}
+            Show {fold.earlier} earlier {fold.earlier === 1 ? 'comment' : 'comments'}
           </button>
         </TalkRow>
       )}
@@ -110,8 +106,7 @@ function You({ at, children, note }: { at?: string; children: ReactNode; note?: 
 function Said({ said, item, now }: { said: NotifyTalkEntry; item: NotifyItem; now: number }) {
   const at = relativeAge(said.at, now);
   if (said.by) return <Answer item={item} by={said.by} at={at}><p className="whitespace-pre-wrap">{said.text}</p></Answer>;
-  const picks = said.picks?.filter(Boolean) ?? [];
-  return <You at={at} note={said.submitted && (picks.length > 0 ? `Submitted with ${picks.map(pick => `“${pick}”`).join(' and ')}` : 'Submitted')}>{said.text}</You>;
+  return <You at={at} note={submittedNote(said)}>{said.text}</You>;
 }
 
 /** The agent's place in the talk while the person's words wait on it. */

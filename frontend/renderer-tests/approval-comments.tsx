@@ -24,7 +24,9 @@ const api = {
   events: new Proxy({}, { get: () => () => () => undefined }),
   notify: { run: async (command: NotifyCommand) => {
     commands.push(command);
-    if (refuse) throw new Error('studio-mac is offline. Nothing was sent.');
+    if (!refuse) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    throw new Error('studio-mac is offline. Nothing was sent.');
   } },
 };
 // SAFETY: the fixture implements the Electron methods this screen calls; any other resolves a benign empty reply.
