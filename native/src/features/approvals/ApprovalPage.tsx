@@ -184,7 +184,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   let footer: ReactNode = null;
   if (closing) footer = answering ? <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View> : <View style={styles.closing}><CloseWithMessage item={item} /></View>;
   else if (part === 'questions') {
-    if (answering) footer = <View style={styles.composer}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
+    if (answering) footer = <View style={[styles.composer, writes && styles.joined]}><AnswerComposer key={answering.target.box} item={item} target={answering.target} onDone={answering.done} /></View>;
     else if (steps && !reading) footer = <QuestionsFooter item={item} reply={reply} copying={uploads.copying} answer={answer} at={at} onAt={setQuestionAt} close={close} />;
     else if (!waiting || reading || item.relay || item.agentPrompt?.inTerminal) footer = <OnwardFooter walk={walk} onStep={onStep} onLeave={onLeave} leaveTitle={leaveTitle} close={close} />;
   }
@@ -263,6 +263,7 @@ const styles = StyleSheet.create({
   clearsClose: { paddingBottom: 76 },
   // The talk's line runs on to the box under it.
   toBox: { paddingBottom: 0 },
+  joined: { paddingTop: 0 },
   head: { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 12 },
   origin: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },

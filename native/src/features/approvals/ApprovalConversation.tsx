@@ -55,10 +55,12 @@ export function ApprovalConversation({ item, latest = false, add }: { item: Noti
   );
 }
 
+/** A border's own colour is lost against a dark page. */
+const useLineColor = () => withAlpha(useTheme().colors.textMuted, 0.4);
+
 /** The line where nothing hangs on it: from the options, and on to the box a comment is typed in. */
 function Lead() {
-  const { colors } = useTheme();
-  return <View style={[styles.lead, { backgroundColor: colors.border }]} />;
+  return <View style={[styles.lead, { backgroundColor: useLineColor() }]} />;
 }
 
 /** The end of the talk: opens the box for a comment, or while that is open under it (`open`), leads to it. */
@@ -76,12 +78,12 @@ export function AddComment({ item, draft, open, disabled, onPress, testID }: { i
 }
 
 function TalkRow({ mark, small = false, children }: { mark: ReactNode; small?: boolean; children: ReactNode }) {
-  const { colors } = useTheme();
+  const line = useLineColor();
   return (
     <View style={styles.row}>
       <View style={styles.rail}>
         <View style={[styles.mark, small && styles.small]}>{mark}</View>
-        <View style={[styles.line, { backgroundColor: colors.border }]} />
+        <View style={[styles.line, { backgroundColor: line }]} />
       </View>
       <View style={[styles.words, small && styles.smallWords]}>{children}</View>
     </View>
