@@ -16,6 +16,8 @@ import { PanelTabStrip } from './panels/PanelTabStrip';
 import { SplitLayout } from './panels/SplitLayout';
 import type { PanelTabPresentationResolver } from '../types/panelComponents';
 import { SessionAddToolMenu, type SessionToolSpec } from './SessionAddToolMenu';
+import { SessionEmptySide } from './SessionEmptySide';
+import type { OrchestrationSessionRecord } from '../../../shared/types/orchestrationSession';
 import { SessionStageSkeleton, SessionWorkspaceSkeleton } from './SessionWorkspaceSkeleton';
 import { useOuterPanelResize } from '../hooks/useOuterPanelResize';
 import { OuterResizeSeparator } from './ui/OuterResizeSeparator';
@@ -99,11 +101,6 @@ function launchesCommand(panel: ToolPanel): boolean {
   return !!commandOf(panel) || !!state?.initialCommand?.trim() || !!state?.isCliPanel || !!state?.agentType;
 }
 
-/** The empty right split a Session draws while another Session's split is held. */
-const HELD_PLACEHOLDER = (
-  <div data-testid="held-split-placeholder" className="flex h-full items-center justify-center text-xs text-text-tertiary">Nothing open here</div>
-);
-
 /** The narrowest an approval gets in a split of its own beside the chat. */
 const APPROVAL_SPLIT_MIN_PX = 360;
 
@@ -153,6 +150,7 @@ function isStagePanel(panel: ToolPanel, agentPanelIds: ReadonlySet<string>, inLa
 }
 
 export function SessionWorkspacePanels({
+  session,
   agentPanel,
   agentPanelIds,
   overviewContent,
@@ -169,6 +167,7 @@ export function SessionWorkspacePanels({
   tileMaximized = false,
   onToggleTileMaximize,
 }: {
+  session: Pick<OrchestrationSessionRecord, 'id' | 'agent'>;
   agentPanel: ToolPanel; agentPanelIds: string[];
   /**
    * The sidebar's Overview: the Session's live board. Given the call that brings the stage back from
@@ -570,6 +569,12 @@ export function SessionWorkspacePanels({
     </>
   ), [loaded, addTool, placeholderId]);
 
+  // The empty right split a Session draws while another Session's split is held.
+  const emptySide = useMemo(
+    () => <SessionEmptySide sessionId={session.id} agent={session.agent} onAdd={tool => addTool(tool, placeholderId)} />,
+    [session.id, session.agent, addTool, placeholderId],
+  );
+
   // The sidebar's To-dos open in the split's To-dos tab, put back beside the conversation if it was moved away.
   const showTodosTab = useCallback(() => {
     const current = usePanelStore.getState().layouts[sessionId];
@@ -884,7 +889,7 @@ export function SessionWorkspacePanels({
               hidden={hidden} onToggleMaximize={toggleMaximize}
               isMainRepo={false} onSizesChange={resizeSplit} onPanelSelect={selectPanel} onPanelClose={handleClose}
               onFocusGroup={focusGroup} alwaysShowClose keepPermanentTabsInGroups
-              renderAddTool={renderGroupAddTool} emptyState={HELD_PLACEHOLDER}
+              renderAddTool={renderGroupAddTool} emptyState={emptySide}
               isTabDragging={draggedPanelId !== null} draggedPanelId={draggedPanelId} dropZones={dropZones}
               onDropZoneChange={handleDropZoneChange} onDropTab={handleDropTab} onDragStart={setDraggedPanelId}
               onDragEnd={endTabDrag} onStripDrop={handleStripDrop}
