@@ -3,7 +3,7 @@ import http from 'http';
 import os from 'os';
 import path from 'path';
 import type { AddressInfo } from 'net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { PaneCommandRegistry } from './commandRegistry';
 import { PaneWorkspaceHostController } from './workspaceHost';
 import { PhonePreviewHost } from './phonePreviews';
@@ -150,6 +150,7 @@ describe('phone previews', () => {
     const crashedTargets = Object.values(await serveTargets(tailscale)).filter(target => target.endsWith('/5173'));
     expect(crashedTargets).toHaveLength(1);
     cleanups.pop(); // Killed with kill -9: no shutdown.
+    onTestFinished(() => crashed.workspace.shutdown()); // Its timer would fire in a later test file.
 
     const relaunched = await startHost(tailscale);
     const afterLaunch = Object.values(await serveTargets(tailscale));
