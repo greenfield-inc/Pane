@@ -61,6 +61,9 @@ for (const surface of ['strip&details', 'round']) {
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect.poll(() => page.evaluate(() => window.notifyKeysTest.commands())).toEqual([{ type: 'comment', id: 'q21', text: 'Is CI green?', picks: ['Merge'], submit: true, version: 1 }]);
     await expect(note).toHaveValue('');
+    // The card on screen is still the one before the words, with its pick.
+    await page.keyboard.press('ControlOrMeta+Enter');
+    expect(await page.evaluate(() => window.notifyKeysTest.commands())).toHaveLength(1);
   });
 }
 

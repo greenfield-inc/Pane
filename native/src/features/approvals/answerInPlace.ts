@@ -1,4 +1,4 @@
-import { boxText, withBoxText, pickedAnswer, questionsOf, sendingWords, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, joined, withBoxText, pickedAnswer, questionsOf, sendingWords, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import { answersFirst, openWords } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyChoice, NotifyItem } from '@shared/types/notify';
 
@@ -21,11 +21,6 @@ function asksSeveral(item: NotifyItem): boolean {
 
 /** What was typed on an open question before a suggestion took its place. */
 const TYPED_BEFORE = 'typed before';
-
-/** Two texts as one, losing neither. */
-export function joined(first = '', second = ''): string {
-  return first === second || !second.trim() ? first : !first.trim() ? second : `${first}\n${second}`;
-}
 
 /**
  * Words or a file put in `box` by `add`. `aside`: a suggestion was tapped after they were started, so

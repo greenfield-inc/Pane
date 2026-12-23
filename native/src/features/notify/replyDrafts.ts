@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react';
 
-import { boxText, carriedDraft, isEmptyDraft, notedAnswer, parseStoredDraft, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
+import { boxText, carriedDraft, isEmptyDraft, joined, notedAnswer, parseStoredDraft, sameDraft, standingPicks, storedDraft, withBoxText, withPick, type ApprovalDraft, type ReplyBoxName } from '@shared/approvalReply';
 import { submitCommand } from '@shared/approvalTalk';
 import type { NotifyAnswer, NotifyItem } from '@shared/types/notify';
 
 import { useDaemon } from '@/daemon';
-import { draftAnswer, joined, withLanded, withSuggestion } from '@/features/approvals/answerInPlace';
+import { draftAnswer, withLanded, withSuggestion } from '@/features/approvals/answerInPlace';
 import { composerDraftStore } from '@/features/composer/composerDrafts';
 
 /**

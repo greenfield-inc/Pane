@@ -49,7 +49,7 @@ import {
   askedBy, cardTabs, headerTabs, replyLine,
   type CardChip, type CardTab, type HeaderTab, type LinkCardTab, type ReplyLine,
 } from './approvalCard';
-import { carriedDraft, canSendReply, pickedAnswer, questionsOf, sendingWords, standingPicks } from '../../../../shared/approvalReply';
+import { carriedDraft, canSendReply, joined, pickedAnswer, questionsOf, sendingWords, standingPicks } from '../../../../shared/approvalReply';
 import { approvalDraft, setBoxText } from '../../stores/approvalDrafts';
 import { APPROVAL_COLUMN_ID, APPROVAL_REPLY_BOX_ID, approvalStepProps } from './approvalDom';
 import { ApprovalCardMotion } from './ApprovalCardMotion';
@@ -58,7 +58,7 @@ import { AddComment, ApprovalConversation } from './ApprovalConversation';
 import { QuestionBlock } from './ApprovalOptions';
 import { ReplyBox } from './ReplyBox';
 import { answersFirst, isSubmission, openWords, submitCommand, submittedLine, wordsReader } from '../../../../shared/approvalTalk';
-import { useApprovalReply } from './useApprovalReply';
+import { noteSaid, useApprovalReply, wordsGoing } from './useApprovalReply';
 import { useReplyDrop } from './useReplyDrop';
 import { replyAttachTarget, replyWithAttachments, useReplyAttachments } from './replyAttachments';
 
@@ -506,7 +506,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
   const submitNext = useRef(false);
   // Where the card takes comments: Comment leaves it here, and Submit sends the picks and the box and moves on.
   const say = async (submit: boolean) => {
-    if (attach.copying || sending) return;
+    if (attach.copying || sending || (submit && wordsGoing(item))) return;
     if (reply.finishDictation()) {
       submitNext.current = submit;
       return;
@@ -532,10 +532,11 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
     }
     if (!accepted) {
       setSaying(undefined);
-      if (!submit && !approvalDraft(item.id).text) setBoxText(item.id, 'reply', sent.text);
+      if (!submit) setBoxText(item.id, 'reply', joined(sent.text, approvalDraft(item.id).text));
       return;
     }
     attach.clear(attached);
+    if (command.type === 'comment' && command.text) noteSaid(item);
     if (!submit) return;
     if (command.type === 'answer') {
       if (!reply.clear(sent)) return;
@@ -629,7 +630,7 @@ function QuestionsTab({ item, onDone, tabs, onOpenTab, sent }: {
   const sendDisabled = sending || attach.copying || !hasAnswer || !!item.unreachable;
   const sendTip = <KeyTip label={attach.copying ? 'Send, once the files are copied' : 'Send'} keys={sendKeys ? formatKeyDisplay(sendKeys) : ''} />;
   const open = openWords(item).length > 0;
-  const submitDisabled = sending || attach.copying || !!item.unreachable || !(hasAnswer || open);
+  const submitDisabled = sending || wordsGoing(item) || attach.copying || !!item.unreachable || !(hasAnswer || open);
   const first = answersFirst(item, picks, going);
   // Without a reply box, the row below has a Send button of its own.
   const sendButton = (

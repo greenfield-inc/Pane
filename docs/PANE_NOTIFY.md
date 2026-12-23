@@ -686,6 +686,9 @@ column has **Add a comment** under the last options, which opens a box with
   line says not to act on the pick, and `--took` is refused
   (`ERR_NOTIFY_REPLY_FIRST`) until the words are answered. The person then
   submits again.
+- A pick waits until the card shows the comment sent before it. A submission
+  without words whose comment is no longer open when it arrives is refused as
+  changed (`ERR_NOTIFY_CHANGED`), and the card stays waiting.
 - `--took` finishes the card only when the submission was the last thing the
   person said. With more said since, the card stays open for that.
 - When the agent's turn ends (at rest for 20 seconds after it read the words)

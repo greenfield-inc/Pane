@@ -32,13 +32,27 @@ test('Return comments: the words show at once, the card stays, and the picks sta
   expect(await commands(page)).toEqual([{ type: 'comment', id: 'looks', text: 'Why not the grid?', version: 1 }]);
 });
 
-test('a refused comment goes back into the box', async ({ page }) => {
+test('a refused comment goes back into the box, before what was typed since', async ({ page }) => {
   await open(page, /Two looks/);
   await page.evaluate(() => window.approvalTalkTest.refuse(true));
   await box(page).fill('Why not the grid?');
   await box(page).press('Enter');
-  await expect(box(page)).toHaveValue('Why not the grid?');
+  await expect(box(page)).toHaveValue('');
+  await box(page).fill('Or the list?');
+  await expect(box(page)).toHaveValue('Why not the grid?\nOr the list?');
   await expect(page.getByTestId('approval-said')).toHaveCount(0);
+});
+
+test('Submit waits until the card shows the comment that went before it', async ({ page }) => {
+  await open(page, /Merge #824/);
+  await page.getByRole('radio', { name: /Merge it/ }).click();
+  await box(page).fill('Is CI green?');
+  await box(page).press('Enter');
+  await expect(page.getByTestId('approval-said')).toContainText('Is CI green?');
+  await expect(page.getByTestId('approval-submit')).toBeDisabled();
+  await page.evaluate(() => window.approvalTalkTest.say('merge', { text: 'Is CI green?', state: 'delivered' }));
+  await page.getByTestId('approval-submit').click();
+  await expect.poll(async () => (await commands(page))[1]).toMatchObject({ type: 'comment', submit: true, picks: ['Merge it'] });
 });
 
 test('the reply comes in place: a pick stays unless its own option changed', async ({ page }) => {

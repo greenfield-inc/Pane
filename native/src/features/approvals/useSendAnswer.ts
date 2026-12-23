@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 
-import { standingPicks, type ApprovalDraft } from '@shared/approvalReply';
-import { submitCommand, submittedLine } from '@shared/approvalTalk';
+import { joined, standingPicks, type ApprovalDraft } from '@shared/approvalReply';
+import { submitCommand, submittedLine, timesSaid } from '@shared/approvalTalk';
 import { RemoteUnconfirmedResultError } from '@shared/remoteClient';
 import type { NotifyAnswerCommand, NotifyCommentCommand, NotifyItem } from '@shared/types/notify';
 import type { RemotePaneConnectionProfile } from '@shared/types/remoteDaemon';
@@ -13,7 +13,7 @@ import { toastFailure } from '@/ui';
 import { dismissToast, showToast } from '@/ui/toast';
 
 import { answeredLine } from './approvalRules';
-import { useCommentsGoing } from './commentsGoing';
+import { commentGoing, useCommentGoing, useCommentsGoing } from './commentsGoing';
 import { answerTaken, answerUndone, undoLeft, WORTH_OFFERING_MS } from './undoTime';
 
 /** How long “Couldn’t undo” stays. The answer stands and nothing is left to do, so unlike other failures it closes by itself, off the list under it. */
@@ -60,6 +60,7 @@ export function useSendAnswer(item: NotifyItem, reply: Pick<ApprovalReply, 'card
   const deliver = (going: NotifyAnswerCommand | NotifyCommentCommand, sent: ApprovalDraft) => {
     command.mutateAsync([going]).then(() => {
       if (going.type === 'comment') {
+        if (going.text) useCommentsGoing.setState({ [item.id]: { text: going.text, after: timesSaid(item) } });
         // The card comes back with its picks as they were.
         if (!machine) clearWords(sent);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -78,34 +79,40 @@ export function useSendAnswer(item: NotifyItem, reply: Pick<ApprovalReply, 'card
       else toastFailure('Your answer wasn’t sent', error);
     });
   };
-  const busy = command.isPending || taking.isPending;
+  const sending = command.isPending || taking.isPending;
+  // A pick sent while the person's words are on their way could reach the computer first, and be the answer.
+  const busy = useCommentGoing(item) !== undefined || sending;
+  const waits = () => sending || commentGoing(item) !== undefined;
   return {
+    /** An answer or its Undo is on its way. */
+    sending,
+    /** That, or a comment is: nothing more goes until the card shows it. */
     busy,
     /** Sends what the draft holds now. */
     send: () => {
       const { sent } = reply.read();
       const going = submitCommand(item, standingPicks(item, carried(item, sent)), sent.text);
-      if (going && !busy) deliver(going, sent);
+      if (going && !waits()) deliver(going, sent);
     },
     /** Sends these picks instead, with `text` as the reply; Undo brings back what the draft held. */
     sendPicks: (picks: string[], text = '') => {
       const going = submitCommand(item, picks, text);
-      if (going && !busy) deliver(going, reply.read().sent);
+      if (going && !waits()) deliver(going, reply.read().sent);
     },
     /** Sends what the reply box holds as a comment. It shows in the talk at once; the box gets it back if it is refused. */
     comment: () => {
       const { sent } = reply.read();
       const text = sent.text.trim();
-      if (!text) return;
+      if (!text || waits()) return;
       clearWords(sent);
-      useCommentsGoing.setState({ [item.id]: { text, after: item.talk?.length ?? 0 } });
+      useCommentsGoing.setState({ [item.id]: { text, after: timesSaid(item) } });
       command.mutateAsync([{ type: 'comment', id: item.id, text, version: item.version ?? 1 }])
         .then(() => void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success), (error: unknown) => {
-          if (!draftOf(reply.card).text) setBoxText(reply.card, 'reply', sent.text);
+          setBoxText(reply.card, 'reply', joined(sent.text, draftOf(reply.card).text));
+          useCommentsGoing.setState({ [item.id]: undefined });
           if (error instanceof RemoteUnconfirmedResultError) toastFailure('Pane couldn’t confirm your comment arrived. The approval shows it once it has', undefined);
           else toastFailure('Your comment wasn’t sent', error);
-        })
-        .finally(() => useCommentsGoing.setState({ [item.id]: undefined }));
+        });
     },
     undo,
     undoing: taking.isPending,

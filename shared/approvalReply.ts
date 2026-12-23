@@ -145,6 +145,11 @@ export function pickedAnswer(item: NotifyItem, picks: readonly string[], text = 
   return { picks: all };
 }
 
+/** Two texts as one, losing neither. */
+export function joined(first = '', second = ''): string {
+  return first === second || !second.trim() ? first : !first.trim() ? second : `${first}\n${second}`;
+}
+
 /** "Send 2 of 3 answers" while picks alone leave some of several questions unanswered; null otherwise. */
 export function partialSendLabel(item: NotifyItem, picks: readonly string[], text = ''): string | null {
   const answer = pickedAnswer(item, picks, text);

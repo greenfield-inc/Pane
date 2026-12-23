@@ -36,7 +36,7 @@ function Page({ item, closing = false }: { item: NotifyItem; closing?: boolean }
   const reply = useApprovalReply(item);
   return [
     createElement(QuestionsPart, { key: 'part', item, reply, uploads: { receipts: [] } as never, at: 0, busy: false, beside: false, onAt: () => undefined, closing }),
-    createElement(QuestionsFooter, { key: 'footer', item, reply, copying: [], answer: { busy: false, undoing: false, send: () => { phone.sent += 1; }, sendPicks: () => undefined, comment: () => undefined, undo: () => undefined }, at: 0, onAt: () => undefined }),
+    createElement(QuestionsFooter, { key: 'footer', item, reply, copying: [], answer: { sending: false, busy: false, undoing: false, send: () => { phone.sent += 1; }, sendPicks: () => undefined, comment: () => undefined, undo: () => undefined }, at: 0, onAt: () => undefined }),
   ];
 }
 const find = (item: NotifyItem, testID: string) => draw(createElement(Page, { item })).find(element => element.props.testID === testID);

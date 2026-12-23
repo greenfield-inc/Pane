@@ -170,7 +170,7 @@ function AnswerForm({ item }: { item: NotifyItem }) {
           {!question.answered && wanted?.itemId === item.id && wanted.at === question.at ? <Text testID={`answer-left-${question.at}`} variant="footnote" tone="accent" style={styles.bold}>{LEFT_LINE}</Text> : null}
           <View accessibilityRole="radiogroup" accessibilityLabel={question.title ?? item.title} style={styles.options}>
             {question.options.map((option, index) => (
-              <OptionRow key={option.label} testID={`answer-option-${question.at}-${index}`} approval={item.id} choice={option} on={option.on} last={index === question.options.length - 1} disabled={answer.busy} onPress={() => pick(question, option.label, option.on)} />
+              <OptionRow key={option.label} testID={`answer-option-${question.at}-${index}`} approval={item.id} choice={option} on={option.on} last={index === question.options.length - 1} disabled={answer.sending} onPress={() => pick(question, option.label, option.on)} />
             ))}
           </View>
         </View>
@@ -184,13 +184,13 @@ function AnswerForm({ item }: { item: NotifyItem }) {
             own
             on={Boolean(typed) || typing('reply')}
             last
-            disabled={answer.busy}
+            disabled={answer.sending}
             onPress={write}
           />
         </View>
       ) : null}
       <View style={styles.conversation}>
-        <ApprovalConversation item={item} add={replies && item.takesComments ? <AddComment testID={`answer-comment-${item.id}`} item={item} draft={typed} open={typing('reply')} disabled={answer.busy} onPress={write} /> : undefined} />
+        <ApprovalConversation item={item} add={replies && item.takesComments ? <AddComment testID={`answer-comment-${item.id}`} item={item} draft={typed} open={typing('reply')} disabled={answer.sending} onPress={write} /> : undefined} />
       </View>
       <View style={styles.send}>
         <UploadReceipts receipts={receipts} onCancel={uploads.cancel} onRetry={uploads.retry} />

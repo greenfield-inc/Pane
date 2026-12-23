@@ -40,7 +40,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
   const { profile } = useDaemon();
   const reply = useApprovalReply(item);
   const text = boxText(reply.draft, target.box);
-  const { comment } = useSendAnswer(item, reply);
+  const { comment, busy } = useSendAnswer(item, reply);
   const voice = useReplyVoice(reply.card, target.box, target.at);
   const setAnchor = useRecordingAnchor(reply.card, target.box);
   const knob = useRef<View>(null);
@@ -93,7 +93,7 @@ export function AnswerComposer({ item, target, onDone }: { item: NotifyItem; tar
     comment();
     onDone();
   };
-  const canSay = Boolean(text.trim()) && uploads.copying.length === 0;
+  const canSay = !busy && Boolean(text.trim()) && uploads.copying.length === 0;
   const placeholder = closing ? `Your message to ${item.source.agent}` : !comments ? 'Your answer' : item.ui === 'ask' ? 'Ask or comment' : 'Add a comment';
   const ripple = { color: chat.border, borderless: true, radius: 22 };
   return (

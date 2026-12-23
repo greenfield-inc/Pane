@@ -166,7 +166,7 @@ export function ApprovalPage({ item, shared, walk, beside, part, onPart: setPart
   if (part === 'files') body = <FilesPart item={item} onOpen={link => openApprovalLink(item, link, { shared, machine: profile.label, beside })} />;
   else if (part === 'activity') body = <ActivityPart item={shownItem} now={now} machine={profile.label} />;
   else if (!waiting) body = <SentPart item={item} />;
-  else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.busy} beside={beside} onAt={setQuestionAt} closing={closing} />;
+  else if (steps) body = <QuestionsPart item={item} reply={reply} uploads={uploads} at={at} busy={answer.sending} beside={beside} onAt={setQuestionAt} closing={closing} />;
   else if (item.ui === 'secret' || item.lease) {
     body = (
       <View style={styles.form}>

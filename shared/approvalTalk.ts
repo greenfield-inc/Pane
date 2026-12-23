@@ -21,6 +21,11 @@ export function unansweredWords(item: NotifyItem): NotifyTalkEntry[] {
   return (item.talk ?? []).filter(said => said.by === undefined && said.ended !== 'answered');
 }
 
+/** How many times the person has spoken on this card: a screen that sent words waits for one more before it takes a pick as the answer. */
+export function timesSaid(item: NotifyItem): number {
+  return (item.talk ?? []).filter(said => said.by === undefined).length;
+}
+
 /** Those the agent may still answer in this turn: not the ones it read and left. */
 export function openWords(item: NotifyItem): NotifyTalkEntry[] {
   return unansweredWords(item).filter(said => said.ended === undefined);

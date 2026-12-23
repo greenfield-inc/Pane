@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { TextInput, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 
 /** Room left under the box, so its border and the option around it show too. */
 const GAP = 16;
@@ -15,9 +16,10 @@ export function useFocusedBoxInView(toEnd = false) {
   const innerViewRef = useRef<View>(null!);
   const offset = useRef(0);
   const height = useRef(0);
+  const animated = !useReducedMotion();
   const reveal = () => {
     if (toEnd) {
-      ref.current?.scrollToEnd({ animated: true });
+      ref.current?.scrollToEnd({ animated });
       return;
     }
     const content = innerViewRef.current;
@@ -25,7 +27,7 @@ export function useFocusedBoxInView(toEnd = false) {
     // Another card's box isn't inside this content: the measure fails and nothing moves.
     TextInput.State.currentlyFocusedInput()?.measureLayout(content, (_x, top, _width, boxHeight) => {
       const least = top + boxHeight + GAP - height.current;
-      if (least > offset.current) ref.current?.scrollTo({ y: least, animated: true });
+      if (least > offset.current) ref.current?.scrollTo({ y: least, animated });
     }, () => undefined);
   };
   return {

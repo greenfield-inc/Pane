@@ -1,12 +1,25 @@
 import { create } from 'zustand';
 
+import { timesSaid } from '@shared/approvalTalk';
 import type { NotifyItem } from '@shared/types/notify';
 
-/** Comments sent and not yet in their approval's talk, by approval, so the words show there at once. `after`: how many entries the talk had. */
-export const useCommentsGoing = create<Record<string, { text: string; after: number } | undefined>>(() => ({}));
+interface Going {
+  text: string;
+  /** `timesSaid` when it went. */
+  after: number;
+}
 
-/** The comment on its way to `item`, until its talk has it. */
+/** Words sent and not yet in their approval's talk, by approval, so they show there at once and no pick goes ahead of them. */
+export const useCommentsGoing = create<Record<string, Going | undefined>>(() => ({}));
+
+const waiting = (item: NotifyItem, going: Going | undefined) => (going && timesSaid(item) <= going.after ? going.text : undefined);
+
+/** The words on their way to `item`, until its talk has them. */
 export function useCommentGoing(item: NotifyItem): string | undefined {
-  const going = useCommentsGoing(state => state[item.id]);
-  return going && (item.talk?.length ?? 0) <= going.after ? going.text : undefined;
+  return waiting(item, useCommentsGoing(state => state[item.id]));
+}
+
+/** The same at the moment of a tap, which a component's last render may not have yet. */
+export function commentGoing(item: NotifyItem): string | undefined {
+  return waiting(item, useCommentsGoing.getState()[item.id]);
 }

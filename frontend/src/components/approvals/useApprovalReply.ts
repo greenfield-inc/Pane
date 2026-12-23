@@ -1,10 +1,16 @@
 import { canSendReply, carriedDraft, notedAnswer, partialSendLabel, standingPicks, withPick, type ApprovalDraft, type ReplyBoxName } from '../../../../shared/approvalReply';
-import { submitCommand } from '../../../../shared/approvalTalk';
+import { submitCommand, timesSaid } from '../../../../shared/approvalTalk';
 import { notifyAnswerCommand, type NotifyAnswerCommand, type NotifyCommentCommand, type NotifyItem } from '../../../../shared/types/notify';
 import { approvalDraft, clearSentDraft, setApprovalDraft, setBoxText, useApprovalDrafts } from '../../stores/approvalDrafts';
 import { useDictationStore } from '../../stores/dictationStore';
 
 const NOTHING: ApprovalDraft = { picks: [], text: '' };
+
+/** `timesSaid` on each card when words last went from it. */
+const saidAt = new Map<string, number>();
+export const noteSaid = (item: NotifyItem) => { saidAt.set(item.id, timesSaid(item)); };
+/** Words went and the card doesn't show them yet, so a pick sent now would go as if nothing had been said. */
+export const wordsGoing = (item: NotifyItem) => timesSaid(item) <= (saidAt.get(item.id) ?? -1);
 
 export interface ApprovalReply {
   /** The draft's key: the card's id, or its own for an Override, which starts a new answer. */
@@ -48,7 +54,7 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     },
     dictating,
     partial: override ? null : partialSendLabel(item, picks, draft.text),
-    canSend: dictating || (override ? notedAnswer(item, picks, draft.text) !== null : canSendReply(item, picks, draft.text)),
+    canSend: dictating || (override ? notedAnswer(item, picks, draft.text) !== null : !wordsGoing(item) && canSendReply(item, picks, draft.text)),
     finishDictation: () => {
       const { finishAndSend, ...dictation } = useDictationStore.getState();
       const box = dictatingBox(card, dictation);
@@ -57,13 +63,17 @@ export function useApprovalReply(item: NotifyItem, override = false): ApprovalRe
     read: () => {
       const sent = approvalDraft(card);
       const going = standingPicks(item, carriedDraft(item, sent));
-      if (!override) return { command: submitCommand(item, going, sent.text), sent };
+      if (!override) return { command: wordsGoing(item) ? null : submitCommand(item, going, sent.text), sent };
       const answer = notedAnswer(item, going, sent.text);
       return { command: answer && notifyAnswerCommand(item, answer), sent };
     },
     clearAfter: (command, sent) => {
-      if (command.type === 'answer') clearSentDraft(card, sent);
-      else if (approvalDraft(card).text === sent.text) setBoxText(card, 'reply', '');
+      if (command.type === 'answer') {
+        clearSentDraft(card, sent);
+        return;
+      }
+      if (command.text) noteSaid(item);
+      if (approvalDraft(card).text === sent.text) setBoxText(card, 'reply', '');
     },
     clear: (sent) => clearSentDraft(card, sent),
   };
