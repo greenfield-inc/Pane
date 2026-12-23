@@ -7,7 +7,9 @@ import { registerFileHandlers } from './file';
 import { registerConfigHandlers } from './config';
 import { registerGitHandlers } from './git';
 import { registerPanelHandlers } from './panels';
+import { panelManager } from '../services/panelManager';
 import { registerPaneChatHandlers } from './paneChat';
+import { registerSshHostHandlers } from './sshHosts';
 import { registerOrchestrationSessionHandlers } from './orchestrationSessions';
 import { registerPermissionHandlers } from './permissions';
 import { registerProjectHandlers } from './project';
@@ -16,14 +18,22 @@ import { registerScriptHandlers } from './script';
 import { registerSessionHandlers } from './session';
 import { registerVoiceHandlers } from './voice';
 import { registerUsageHandlers } from './usage';
+import { registerMissionControlHandlers } from './missionControl';
 import type { AppServices } from './types';
 import { isDaemonOwnedChannel } from '../../../shared/types/daemon';
+import { PaneError, paneErrorText, toPaneDaemonError } from '../../../shared/paneError';
 
 const USAGE_CHANNELS = [
   'usage:get-report',
+  'usage:get-leaderboard-snapshot',
   'usage:get-status',
   'usage:rescan',
 ] as const;
+const MISSION_CONTROL_CHANNELS = [
+  'mission-control:list-agents',
+  'mission-control:snapshots',
+] as const;
+
 const PROJECT_CHANNELS = [
   'projects:get-all',
   'projects:get-active',
@@ -40,10 +50,13 @@ const PROJECT_CHANNELS = [
   'projects:detect-config',
   'projects:resolve-run-script',
   'projects:run-script',
+  'projects:get-env-vars',
+  'projects:set-env-vars',
 ] as const;
 
 const CONFIG_CHANNELS = [
   'remote:pwa-affordances',
+  'remote:settings:update',
   'terminal:get-shell-settings',
   'terminal:set-preferred-shell',
 ] as const;
@@ -63,6 +76,7 @@ const PROMPT_CHANNELS = [
 const PANE_CHAT_CHANNELS = [
   'pane-chat:get-or-create',
   'pane-chat:set-agent',
+  'pane-chat:intro-offer',
 ] as const;
 const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:runtimes',
@@ -71,11 +85,28 @@ const ORCHESTRATION_SESSION_CHANNELS = [
   'orchestration-sessions:select',
   'orchestration-sessions:create',
   'orchestration-sessions:get',
+  'orchestration-sessions:peek',
+  'orchestration-sessions:open',
   'orchestration-sessions:update',
+  'orchestration-sessions:snooze',
+  'orchestration-sessions:wake',
+  'orchestration-sessions:save-trigger',
+  'orchestration-sessions:preview-schedule',
+  'orchestration-sessions:delete-trigger',
+  'orchestration-sessions:run-trigger',
+  'orchestration-sessions:see-trigger',
+  'orchestration-sessions:archive-preview',
+  'orchestration-sessions:archive',
+  'orchestration-sessions:reorder',
   'orchestration-sessions:set-agent',
+  'orchestration-sessions:switch-profile',
+  'orchestration-sessions:reload-profile',
   'orchestration-sessions:associate',
   'orchestration-sessions:detach',
+  'orchestration-sessions:activity-list',
   'orchestration-sessions:overview',
+  'orchestration-sessions:files',
+  'orchestration-sessions:snapshots',
 ] as const;
 
 const PERMISSION_CHANNELS = [
@@ -88,9 +119,12 @@ const FILE_CHANNELS = [
   'file:read-binary',
   'file:exists',
   'file:write',
+  'file:close-kept',
   'file:write-binary',
   'file:getPath',
   'git:commit',
+  'git:identity',
+  'git:set-identity',
   'git:revert',
   'git:restore',
   'file:readAtRevision',
@@ -109,6 +143,7 @@ const FILE_CHANNELS = [
 
 const PANEL_CHANNELS = [
   'panels:read-browser-file',
+  'panels:open-html-file',
   'panels:create',
   'panels:delete',
   'panels:update',
@@ -125,6 +160,7 @@ const PANEL_CHANNELS = [
   'panels:get-layout',
   'panels:set-layout',
   'terminal:input',
+  'terminal:reply',
   'terminal:resize',
   'terminal:getState',
   'terminal:saveState',
@@ -138,6 +174,11 @@ const PANEL_CHANNELS = [
   'terminal:paste-image',
   'terminal:save-scrollback',
   'terminal:paste-file',
+  'terminal:upload-start',
+  'terminal:upload-chunk',
+  'terminal:upload-commit',
+  'terminal:upload-cancel',
+  'terminal:upload-exists',
 ] as const;
 
 const SCRIPT_CHANNELS = [
@@ -177,6 +218,9 @@ const SESSION_CHANNELS = [
   'sessions:rename',
   'sessions:toggle-favorite',
   'sessions:reorder',
+  'sessions:reorder-in-project',
+  'sessions:sort-panes',
+  'sessions:get-pane-order',
   'sessions:save-images',
   'sessions:save-large-text',
   'sessions:restore',
@@ -184,7 +228,11 @@ const SESSION_CHANNELS = [
   'sessions:get-resumable',
   'sessions:resume-interrupted',
   'sessions:dismiss-interrupted',
+  'sessions:get-logs',
+  'sessions:clear-logs',
   'archive:get-progress',
+  'archive:retry-cleanup',
+  'archive:dismiss-completed',
   'panels:get-output',
   'panels:get-conversation-messages',
   'panels:get-json-messages',
@@ -269,7 +317,6 @@ function createServicesStub(overrides: Partial<AppServices> = {}): AppServices {
     gitDiffManager: {},
     analyticsManager: {},
     taskQueue: {},
-    cliManagerFactory: {},
     claudeCodeManager: {},
     worktreeNameGenerator: {},
     archiveProgressManager: {},
@@ -297,6 +344,7 @@ describe('daemon registry IPC bindings', () => {
     // SAFETY: This test fixture intentionally supplies the minimal structural substitute exercised by the unit.
     registerConfigHandlers(ipcMain, createServicesStub({
       configManager: {
+        on: vi.fn(),
         getConfig: () => ({
           anthropicApiKey: 'secret-api-key',
           terminalShortcuts: [{
@@ -354,6 +402,11 @@ describe('daemon registry IPC bindings', () => {
       },
       // Cursor depends on the host platform, so only the agents every host runs are pinned.
       sessionAgents: { agents: expect.arrayContaining(['claude', 'codex']), defaultAgent: 'codex' },
+      chatTabsEnabled: false,
+      os: expect.stringMatching(/^(macOS|Windows|Linux)$/),
+      resumePausedOnOpen: false,
+      pinnedProfiles: [],
+      defaultSessionPinned: false,
     });
   });
 
@@ -382,6 +435,16 @@ describe('daemon registry IPC bindings', () => {
     expect(ipcMain.boundChannels.sort()).toEqual([...USAGE_CHANNELS].sort());
   });
 
+  it('binds daemon-owned missionControl channels through the shared registry', () => {
+    const registry = new PaneCommandRegistry();
+    const ipcMain = createIpcMainStub();
+
+    registerMissionControlHandlers(ipcMain, createServicesStub(), registry);
+
+    expect(registry.listChannels()).toEqual([...MISSION_CONTROL_CHANNELS].sort());
+    expect(ipcMain.boundChannels.sort()).toEqual([...MISSION_CONTROL_CHANNELS].sort());
+  });
+
   it('binds daemon-owned prompt channels through the shared registry', () => {
     const registry = new PaneCommandRegistry();
     const ipcMain = createIpcMainStub();
@@ -402,6 +465,18 @@ describe('daemon registry IPC bindings', () => {
     expect(ipcMain.boundChannels.sort()).toEqual([...PANE_CHAT_CHANNELS].sort());
   });
 
+  it('binds SSH host channels as daemon-owned, so a remote Pane lists and opens its own hosts', () => {
+    const channels = ['ssh-hosts:list', 'ssh-hosts:open'];
+    const registry = new PaneCommandRegistry();
+    const ipcMain = createIpcMainStub();
+
+    registerSshHostHandlers(ipcMain, createServicesStub(), registry);
+
+    expect(channels.every(isDaemonOwnedChannel)).toBe(true);
+    expect(registry.listChannels()).toEqual(channels);
+    expect(ipcMain.boundChannels.sort()).toEqual(channels);
+  });
+
   it('binds daemon-owned orchestration Session channels through the shared registry', () => {
     // Discovery must run on the same host that launches the Session agent.
     expect(isDaemonOwnedChannel('orchestration-sessions:runtimes')).toBe(true);
@@ -412,6 +487,106 @@ describe('daemon registry IPC bindings', () => {
 
     expect(registry.listChannels()).toEqual([...ORCHESTRATION_SESSION_CHANNELS].sort());
     expect(ipcMain.boundChannels.sort()).toEqual([...ORCHESTRATION_SESSION_CHANNELS].sort());
+  });
+
+  it('keeps actionable Session refusal text and the existing IPC failure shape', async () => {
+    const registry = new PaneCommandRegistry();
+    const failure = new PaneError('ERR_SESSION_OPENCODE_LAUNCH',
+      'OpenCode Session launch was refused: "OpenCode launch command has an unmatched quote". No OpenCode terminal launch was started; saved conversation identity was kept.',
+      'Use a direct `opencode --auto` Session launch without wrappers or custom resume settings.');
+    const getView = vi.fn(async () => { throw failure; });
+    registerOrchestrationSessionHandlers(createIpcMainStub(), createServicesStub({
+      // SAFETY: The get channel only reaches this getView refusal stub.
+      orchestrationSessionManager: { getView } as never,
+    }), registry);
+    expect(toPaneDaemonError(failure, 'ERR_INTERNAL')).toEqual({
+      code: failure.code, message: failure.message, next: failure.next,
+    });
+    await expect(registry.invoke('orchestration-sessions:get', [{ sessionId: 'session-1' }]))
+      .resolves.toEqual({ success: false, error: paneErrorText(failure) });
+    getView.mockRejectedValueOnce(new Error('plain cause')).mockRejectedValueOnce('non-error');
+    await expect(registry.invoke('orchestration-sessions:get', [{ sessionId: 'session-1' }]))
+      .resolves.toEqual({ success: false, error: 'plain cause' });
+    await expect(registry.invoke('orchestration-sessions:get', [{ sessionId: 'session-1' }]))
+      .resolves.toEqual({ success: false, error: 'Sessions operation failed' });
+  });
+
+  it('tells a phone app too old for chat tabs to update instead of sending it a chat orchestrator (D-203)', async () => {
+    const registry = new PaneCommandRegistry();
+    const view = (type: 'chat' | 'terminal') => ({ session: { id: 'session-1' }, agent: 'claude', panel: { id: 'p1', type } });
+    const getView = vi.fn(async () => view('chat'));
+    registerOrchestrationSessionHandlers(createIpcMainStub(), createServicesStub({
+      // SAFETY: The get channel only reaches this getView stub.
+      orchestrationSessionManager: { getView } as never,
+    }), registry);
+    // Apps released before chat tabs send no options, and crash on a tab kind they do not know.
+    const old = await registry.invoke('orchestration-sessions:get', [{ sessionId: 'session-1' }]);
+    expect(old).toMatchObject({ success: false });
+    expect(JSON.stringify(old)).toContain('This Session runs as a chat');
+    expect(JSON.stringify(old)).toContain('Update Pane on your phone');
+    await expect(registry.invoke('orchestration-sessions:get', [{ sessionId: 'session-1' }, { chatTabs: true }]))
+      .resolves.toEqual({ success: true, data: view('chat') });
+    getView.mockResolvedValueOnce(view('terminal'));
+    await expect(registry.invoke('orchestration-sessions:get', [{ sessionId: 'session-1' }]))
+      .resolves.toEqual({ success: true, data: view('terminal') });
+  });
+
+  it('accepts OpenCode in both Session set-agent forms', async () => {
+    const registry = new PaneCommandRegistry();
+    const setAgent = vi.fn(async () => ({ agent: 'opencode' }));
+    // SAFETY: Only setAgent is reached; the stub exposes the decoded selection.
+    registerOrchestrationSessionHandlers(createIpcMainStub(), createServicesStub({
+      orchestrationSessionManager: { setAgent } as never,
+    }), registry);
+
+    await expect(registry.invoke('orchestration-sessions:set-agent', [{ sessionId: 'session-1', agent: 'opencode' }]))
+      .resolves.toMatchObject({ success: true, data: { agent: 'opencode' } });
+    await expect(registry.invoke('orchestration-sessions:set-agent', [{ name: 'Coordinator' }, 'opencode']))
+      .resolves.toMatchObject({ success: true, data: { agent: 'opencode' } });
+    expect(setAgent).toHaveBeenNthCalledWith(1, { sessionId: 'session-1', name: undefined }, 'opencode');
+    expect(setAgent).toHaveBeenNthCalledWith(2, { sessionId: undefined, name: 'Coordinator' }, 'opencode');
+  });
+
+  it('accepts OpenCode in Session create and update', async () => {
+    const registry = new PaneCommandRegistry();
+    const create = vi.fn(async () => ({ agent: 'opencode' }));
+    const update = vi.fn(async () => ({ agent: 'opencode' }));
+    // SAFETY: Only create/update are reached; the stubs expose the decoded agent.
+    registerOrchestrationSessionHandlers(createIpcMainStub(), createServicesStub({
+      orchestrationSessionManager: { create, update } as never,
+    }), registry);
+
+    await expect(registry.invoke('orchestration-sessions:create', [{ name: 'Coordinator', agent: 'opencode' }]))
+      .resolves.toMatchObject({ success: true, data: { agent: 'opencode' } });
+    await expect(registry.invoke('orchestration-sessions:update', [{ sessionId: 'session-1' }, { agent: 'opencode' }]))
+      .resolves.toMatchObject({ success: true, data: { agent: 'opencode' } });
+    expect(create.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ name: 'Coordinator', agent: 'opencode' }));
+    expect(update).toHaveBeenCalledWith({ sessionId: 'session-1' }, expect.objectContaining({ agent: 'opencode' }));
+  });
+
+  it('rejects unknown Session agents before calling the manager', async () => {
+    const registry = new PaneCommandRegistry();
+    const create = vi.fn();
+    const update = vi.fn();
+    const setAgent = vi.fn();
+    // SAFETY: Invalid agents must be rejected before any manager method is reached.
+    registerOrchestrationSessionHandlers(createIpcMainStub(), createServicesStub({
+      orchestrationSessionManager: { create, update, setAgent } as never,
+    }), registry);
+
+    for (const agent of ['aider', 'constructor', 'toString', '__proto__']) {
+      await expect(registry.invoke('orchestration-sessions:create', [{ name: 'Invalid', agent }]))
+        .resolves.toMatchObject({ success: false, error: expect.stringContaining('expected one of') });
+      await expect(registry.invoke('orchestration-sessions:update', [{ sessionId: 'session-1' }, { agent }]))
+        .resolves.toMatchObject({ success: false, error: expect.stringContaining('expected one of') });
+      await expect(registry.invoke('orchestration-sessions:set-agent', [{ sessionId: 'session-1', agent }]))
+        .rejects.toThrow('expected one of');
+      await expect(registry.invoke('orchestration-sessions:set-agent', [{ sessionId: 'session-1' }, agent]))
+        .rejects.toThrow('expected one of');
+    }
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(setAgent).not.toHaveBeenCalled();
   });
 
   it('binds daemon-owned permission channels through the shared registry', () => {
@@ -479,10 +654,32 @@ describe('daemon registry IPC bindings', () => {
     expect(
       ipcMain.boundChannels.filter(
         channel => channel !== 'terminal:clipboard-paste-image' && channel !== 'browser-panel:register-webview'
-          && channel !== 'browser-panel:prepare-file',
+          && channel !== 'browser-panel:prepare-file' && channel !== 'browser-panel:offer-live' && channel !== 'browser-panel:mounts-tabs' && channel !== 'browser-data:clear',
       ).sort(),
     ).toEqual([...PANEL_CHANNELS].sort());
     expect(registry.has('terminal:clipboard-paste-image')).toBe(false);
+  });
+
+  it('creates no chat tab through panels:create, which skips the Chat tabs setting', async () => {
+    const registry = new PaneCommandRegistry();
+    registerPanelHandlers(createIpcMainStub(), createServicesStub(), registry);
+    const createPanel = vi.spyOn(panelManager, 'createPanel');
+
+    await expect(registry.invoke('panels:create', [{ sessionId: 'pane-1', type: 'chat', initialState: { customState: { agent: 'claude', launch: { kind: 'agent' }, cwd: '/any/dir', status: 'starting' } } }]))
+      .resolves.toEqual({ success: false, error: expect.stringContaining('Next: Call chat-tab:create') });
+    expect(createPanel).not.toHaveBeenCalled();
+    createPanel.mockRestore();
+  });
+
+  it('clears browser data on the machine showing the browser, never on a remote host', () => {
+    const registry = new PaneCommandRegistry();
+    const ipcMain = createIpcMainStub();
+
+    registerPanelHandlers(ipcMain, createServicesStub(), registry);
+
+    expect(ipcMain.boundChannels).toContain('browser-data:clear');
+    expect(registry.has('browser-data:clear')).toBe(false);
+    expect(isDaemonOwnedChannel('browser-data:clear')).toBe(false);
   });
 
   it('keeps local IDE launching outside the daemon registry surface', () => {

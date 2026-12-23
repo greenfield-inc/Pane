@@ -1,3 +1,4 @@
+import { resolvePaneDirEnv } from '../utils/env';
 import { runRemoteSetupCommand, type RemoteSetupCommandRunner } from './remote-setup-command';
 import fs from 'fs/promises';
 import net from 'net';
@@ -8,7 +9,9 @@ import {
   encodePaneRemoteConnection,
   normalizeRemoteDaemonConfig,
   type PaneRemoteConnectionImportPayload,
+  type RemoteHostSetupProgress,
   type RemoteHostSetupRequest,
+  type RemoteHostSetupStep,
   type RemoteHostSetupServiceResult,
   type RemoteHostSetupResult,
   type RemoteDaemonConfig,
@@ -24,11 +27,18 @@ import {
   getTailscaleServeSetupInstructions,
   getTailscaleSetupInstructions,
   installTailscaleCommandOrThrow,
+  isIpv4Address,
+  readTailnetIdentity,
+  readTailscaleServeHandlers,
+  tailscaleNotInstalledIssue,
+  tailscaleServeFailureFix,
+  tailscaleStatusFailureIssue,
   resolveTailscaleCommand,
   resolveTailscaleCommandAsync,
   runCommand as runTailscaleCommand,
   runTailscaleServeInteractive,
   type ResolvedCommand,
+  type TailscaleIssue,
   type TailscaleSetupDependencies,
 } from './tailscaleSetup';
 import {
@@ -52,6 +62,7 @@ export interface SetupRemoteHostOptions extends Omit<RemoteHostSetupRequest, 'da
   serviceDependencies?: RemoteDaemonServiceDependencies;
   tailscaleDependencies?: TailscaleSetupDependencies;
   asyncCommandRunner?: RemoteSetupCommandRunner;
+  onProgress?: (progress: RemoteHostSetupProgress) => void;
 }
 
 interface RemoteHostConfigDocument {
@@ -71,19 +82,50 @@ interface TunnelSelection {
 const DEFAULT_REMOTE_PANE_DIR = '.pane_remote';
 const DEFAULT_TUNNEL_PREFERENCE: RemoteSetupTunnelPreference = 'tailscale';
 
+type RunSetupStep = <T>(step: RemoteHostSetupStep, work: () => T | Promise<T>) => Promise<T>;
+
+const failedSetupSteps = new WeakMap<Error, RemoteHostSetupStep>();
+
+/** The setup step that threw `error`, or undefined when it came from outside every step. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Callers pass whatever a failed setup threw.
+export function getFailedRemoteHostSetupStep(error: unknown): RemoteHostSetupStep | undefined {
+  return error instanceof Error ? failedSetupSteps.get(error) : undefined;
+}
+
+function createSetupStepRunner(onProgress: SetupRemoteHostOptions['onProgress']): RunSetupStep {
+  return async (step, work) => {
+    onProgress?.({ step, status: 'running' });
+    try {
+      const value = await work();
+      onProgress?.({ step, status: 'passed' });
+      return value;
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      failedSetupSteps.set(failure, step);
+      onProgress?.({ step, status: 'failed', detail: failure.message });
+      throw failure;
+    }
+  };
+}
+
 export async function setupRemoteHost(options: SetupRemoteHostOptions = {}): Promise<SetupRemoteHostResult> {
   const serviceDependencies = options.asyncCommandRunner
     ? { ...options.serviceDependencies, asyncCommandRunner: options.asyncCommandRunner }
     : options.serviceDependencies;
-  const paneDir = path.resolve(options.paneDir ?? process.env.PANE_DIR ?? path.join(os.homedir(), DEFAULT_REMOTE_PANE_DIR));
-  if (!options.printOnly && options.installService !== false) {
-    await assertRemoteDaemonServiceCanBeInstalled(serviceDependencies);
+  const paneDir = path.resolve(options.paneDir ?? resolvePaneDirEnv() ?? path.join(os.homedir(), DEFAULT_REMOTE_PANE_DIR));
+  // Steps that don't apply to this run (no service install, a non-Tailscale tunnel) report nothing.
+  const step = createSetupStepRunner(options.onProgress);
+  const installsService = !options.printOnly && options.installService !== false;
+  if (installsService) {
+    await step('service', () => assertRemoteDaemonServiceCanBeInstalled(serviceDependencies));
   }
   const configPath = path.join(paneDir, 'config.json');
-  const preferredListenPort = normalizePort(options.listenPort ?? DEFAULT_REMOTE_DAEMON_HOST_CONFIG.listenPort);
-  const listenPort = options.autoSelectListenPort === true
-    ? await findAvailableLoopbackPort(preferredListenPort)
-    : preferredListenPort;
+  const listenPort = await step('port', async () => {
+    const preferredListenPort = normalizePort(options.listenPort ?? DEFAULT_REMOTE_DAEMON_HOST_CONFIG.listenPort);
+    return options.autoSelectListenPort === true
+      ? findAvailableLoopbackPort(preferredListenPort)
+      : preferredListenPort;
+  });
   const label = normalizeLabel(options.label);
   const channel = options.channel ?? 'stable';
   const manualDaemonCommand = buildManualRemoteDaemonCommand(paneDir, serviceDependencies);
@@ -96,16 +138,18 @@ export async function setupRemoteHost(options: SetupRemoteHostOptions = {}): Pro
     manualBaseUrl: options.baseUrl,
     tailscaleDependencies: options.tailscaleDependencies,
     asyncCommandRunner: options.asyncCommandRunner,
+    step,
   });
-  const pair = createRemoteDaemonConnectionPair({
-    label,
-    baseUrl: tunnelSelection.baseUrl,
-  });
-  const importPayload = createPaneRemoteConnectionImportPayload(pair, tunnelSelection.tunnel);
-  const connectionCode = encodePaneRemoteConnection(importPayload);
-
-  let wroteConfig = false;
-  if (!options.printOnly) {
+  const { connectionCode, wroteConfig } = await step('code', async () => {
+    const pair = createRemoteDaemonConnectionPair({
+      label,
+      baseUrl: tunnelSelection.baseUrl,
+    });
+    const importPayload = createPaneRemoteConnectionImportPayload(pair, tunnelSelection.tunnel);
+    const code = encodePaneRemoteConnection(importPayload);
+    if (options.printOnly) {
+      return { connectionCode: code, wroteConfig: false };
+    }
     const existingConfig = options.existingConfig
       ? decodeBoundary(options.existingConfig, boundary.jsonObject)
       : await readConfigFile(configPath);
@@ -124,19 +168,19 @@ export async function setupRemoteHost(options: SetupRemoteHostOptions = {}): Pro
     } else {
       await writeConfigFileAtomically(paneDir, configPath, nextConfig);
     }
-    wroteConfig = true;
-  }
+    return { connectionCode: code, wroteConfig: true };
+  });
 
-  const service = options.printOnly || options.installService === false
-    ? {
+  const service = installsService
+    ? await step('daemon', () => installRemoteDaemonService(paneDir, serviceDependencies))
+    : {
         strategy: options.printOnly ? 'skipped' : 'manual',
         installed: false,
         started: false,
         message: options.printOnly
           ? 'Print-only mode did not write config or install a daemon service.'
           : 'Service installation disabled; use the manual daemon command.',
-      } satisfies RemoteHostSetupServiceResult
-    : await installRemoteDaemonService(paneDir, serviceDependencies);
+      } satisfies RemoteHostSetupServiceResult;
 
   const result: SetupRemoteHostResult = {
     paneDir,
@@ -197,7 +241,7 @@ export function formatSetupRemoteHostResult(result: SetupRemoteHostResult): stri
     lines.push('');
   }
 
-  lines.push('Paste the full pane-remote:// code into Settings > Remote Pane in desktop Pane, or into https://runpane.com/app/.');
+  lines.push('Paste the full pane-remote:// code into Settings > Remote Access > Tailscale > Paste a connection code in desktop Pane, or into https://runpane.com/app/.');
   return lines.join('\n');
 }
 
@@ -215,27 +259,91 @@ function createRemoteHostAccess(
   return access;
 }
 
+export type TailscaleServeAccessResult =
+  | { ok: true; access: RemoteDaemonHostAccess; tailnet: string; reapplied: boolean }
+  | { ok: false; issue: TailscaleIssue };
+
+/**
+ * Remote daemon access on the tailnet this machine is on now. Only the TLS-terminated
+ * `:443 -> 127.0.0.1:<listenPort>` forward counts, never the Workspaces `:8443` proxy.
+ * Serve config belongs to one tailnet profile, so `reapply` re-creates a forward that a
+ * tailnet switch dropped.
+ */
 export async function readConfiguredTailscaleServeAccess(
   listenPort: number,
-  run: RemoteSetupCommandRunner = runRemoteSetupCommand,
-): Promise<RemoteDaemonHostAccess | null> {
-  const tailscaleCli = await resolveTailscaleCommandAsync(run);
+  options: { run?: RemoteSetupCommandRunner; reapply?: boolean; pathExists?: (candidate: string) => boolean } = {},
+): Promise<TailscaleServeAccessResult> {
+  const run = options.run ?? runRemoteSetupCommand;
+  const tailscaleCli = await resolveTailscaleCommandAsync(run, options.pathExists);
   if (!tailscaleCli) {
-    return null;
+    return { ok: false, issue: tailscaleNotInstalledIssue() };
+  }
+  const tailscale = (args: string[]) => run(tailscaleCli.command, args, { env: tailscaleCli.env });
+
+  const status = await tailscale(['status', '--json']);
+  if (!status.ok) {
+    return { ok: false, issue: tailscaleStatusFailureIssue(firstNonEmpty(status.stderr, status.stdout), tailscaleCli) };
+  }
+  const identity = readTailnetIdentity(status.stdout);
+  if (!identity.ok) {
+    return { ok: false, issue: identity.issue };
   }
 
-  const serveStatus = await run(tailscaleCli.command, ['serve', 'status'], { env: tailscaleCli.env });
-  if (!serveStatus.ok) {
-    return null;
-  }
-
-  const serveUrl = extractFirstHttpsUrl([serveStatus.stdout, serveStatus.stderr].join('\n'));
-  if (!serveUrl) {
-    return null;
-  }
-
+  const tailnet = identity.tailnetName;
+  const thisPane = `this Pane (127.0.0.1:${listenPort})`;
   const tailscaleCommand = buildTailscaleServeCommand(tailscaleCli, listenPort);
-  const tailscaleIp = await readTailscaleIpv4(tailscaleCli, undefined, run);
+  const readHandlers = async () => readTailscaleServeHandlers((await tailscale(['serve', 'status', '--json'])).stdout);
+  const handlers = await readHandlers();
+  let reapplied = false;
+  let confirmed = handlers.hasTlsTerminatedForward(listenPort);
+  const otherTarget = confirmed ? null : handlers.port443Target();
+  if (otherTarget) {
+    // Another Pane data directory, or something outside Pane, owns :443; taking it over would break that.
+    return {
+      ok: false,
+      issue: {
+        summary: `Port 443 on tailnet ${tailnet} already forwards to ${otherTarget}, not to ${thisPane}, so Pane left it alone.`,
+        fix: `if another Pane or app on this machine still uses it, keep it and share that Pane's code instead; to move it to this Pane, run "${tailscaleCommand}", then try again.`,
+        command: tailscaleCommand,
+      },
+    };
+  }
+  if (!confirmed && options.reapply) {
+    const serve = await tailscale(['serve', '--bg', '--tls-terminated-tcp=443', String(listenPort)]);
+    if (!serve.ok) {
+      const output = firstNonEmpty(serve.stderr, serve.stdout, 'no output');
+      return {
+        ok: false,
+        issue: {
+          summary: `Tailscale Serve couldn't forward port 443 to this Pane on tailnet ${tailnet}, so other devices can't connect. Tailscale said: ${firstLine(output)}.`,
+          ...tailscaleServeFailureFix(output, tailscaleCommand),
+        },
+      };
+    }
+    reapplied = true;
+    confirmed = (await readHandlers()).hasTlsTerminatedForward(listenPort);
+    if (!confirmed) {
+      const statusCommand = `${tailscaleCli.displayCommand} serve status`;
+      return {
+        ok: false,
+        issue: {
+          summary: `Pane ran "${tailscaleCommand}", but Tailscale still doesn't list a port 443 forward to ${thisPane} on tailnet ${tailnet}.`,
+          fix: `run "${statusCommand}" to see what Tailscale has, compare it with "${tailscaleCommand}", then try again.`,
+          command: statusCommand,
+        },
+      };
+    }
+  }
+  if (!confirmed) {
+    return {
+      ok: false,
+      issue: {
+        summary: `Nothing on tailnet ${tailnet} forwards port 443 to ${thisPane} yet, so a connection code wouldn't connect.`,
+        fix: `run "${tailscaleCommand}" on this machine, or run remote setup again, then try again.`,
+        command: tailscaleCommand,
+      },
+    };
+  }
 
   const tunnel: NonNullable<PaneRemoteConnectionImportPayload['tunnel']> = {
     kind: 'tailscale',
@@ -243,14 +351,20 @@ export async function readConfiguredTailscaleServeAccess(
     command: tailscaleCommand,
     note: 'Tailscale Serve is configured for this tailnet. Keep Pane running on this host when using current data mode. If another device cannot connect immediately, wait a few minutes for Tailscale Serve to finish provisioning, then retry.',
   };
-  if (tailscaleIp) {
-    tunnel.tailscaleIp = tailscaleIp;
+  if (identity.tailscaleIp) {
+    tunnel.tailscaleIp = identity.tailscaleIp;
   }
-  return createRemoteHostAccess(serveUrl, tunnel);
+  return {
+    ok: true,
+    access: createRemoteHostAccess(`https://${identity.dnsName}`, tunnel),
+    tailnet: identity.tailnetName,
+    reapplied,
+  };
 }
 
-function buildNextRemoteDaemonConfig<Value>(
-  value: Value,
+function buildNextRemoteDaemonConfig(
+  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Saved config is normalized before host setup reads or updates its fields.
+  value: unknown,
   client: RemoteDaemonConfig['host']['clients'][number],
   listenPort: number,
   access: RemoteDaemonHostAccess,
@@ -312,6 +426,7 @@ async function selectTunnel(options: {
   manualBaseUrl?: string;
   tailscaleDependencies?: TailscaleSetupDependencies;
   asyncCommandRunner?: RemoteSetupCommandRunner;
+  step: RunSetupStep;
 }): Promise<TunnelSelection> {
   const sshCommand = buildSshForwardCommand(options.listenPort);
   const fallbackCommands = [sshCommand, buildTailscaleServeCommand(null, options.listenPort)];
@@ -330,7 +445,9 @@ async function selectTunnel(options: {
   }
 
   if (options.preferTunnel === 'manual') {
-    throw new Error('Manual HTTPS remote setup requires a base URL. Use an HTTPS tunnel or choose SSH Tunnel for local forwarding.');
+    return options.step('https', () => {
+      throw new Error('Manual HTTPS remote setup requires a base URL. Use an HTTPS tunnel or choose SSH Tunnel for local forwarding.');
+    });
   }
 
   if (options.preferTunnel === 'ssh') {
@@ -347,20 +464,15 @@ async function selectTunnel(options: {
   }
 
   if (options.preferTunnel === 'tailscale' || options.preferTunnel === 'auto') {
-    const initialTailscaleCli = options.asyncCommandRunner
-      ? await resolveTailscaleCommandAsync(options.asyncCommandRunner)
-      : resolveTailscaleCommand(options.tailscaleDependencies);
-    const tailscaleCommand = buildTailscaleServeCommand(initialTailscaleCli, options.listenPort);
     return selectTailscaleTunnel({
       listenPort: options.listenPort,
       exposeTailscale: options.exposeTailscale,
       printOnly: options.printOnly,
       interactiveTailscaleSetup: options.interactiveTailscaleSetup,
-      tailscaleCli: initialTailscaleCli,
-      tailscaleCommand,
-      fallbackCommands: [sshCommand, tailscaleCommand],
+      sshCommand,
       tailscaleDependencies: options.tailscaleDependencies,
       asyncCommandRunner: options.asyncCommandRunner,
+      step: options.step,
     });
   }
 
@@ -372,24 +484,44 @@ async function selectTailscaleTunnel(options: {
   exposeTailscale: boolean;
   printOnly: boolean;
   interactiveTailscaleSetup: boolean;
-  tailscaleCli: ResolvedCommand | null;
-  tailscaleCommand: string;
+  sshCommand: string;
+  tailscaleDependencies?: TailscaleSetupDependencies;
+  asyncCommandRunner?: RemoteSetupCommandRunner;
+  step: RunSetupStep;
+}): Promise<TunnelSelection> {
+  const { tailscaleCli, fallbackCommands } = await options.step('tailscale', async () => {
+    const initialTailscaleCli = options.asyncCommandRunner
+      ? await resolveTailscaleCommandAsync(options.asyncCommandRunner)
+      : resolveTailscaleCommand(options.tailscaleDependencies);
+    const initialFallbackCommands = [options.sshCommand, buildTailscaleServeCommand(initialTailscaleCli, options.listenPort)];
+    if (!options.exposeTailscale) {
+      throw new Error(`Tailscale is required for cross-device remote setup. Remove --no-tailscale-serve or choose SSH Tunnel under advanced options.\n\n${getTailscaleSetupInstructions()}`);
+    }
+
+    if (options.printOnly) {
+      throw new Error('Tailscale setup cannot run in print-only mode because Pane must configure Tailscale Serve before it can create a cross-device connection code.');
+    }
+
+    if (!initialTailscaleCli && options.asyncCommandRunner) {
+      throw new Error('Tailscale is not installed. Install it from https://tailscale.com/download and sign in, or use the remote setup terminal, then try again.');
+    }
+    return {
+      tailscaleCli: initialTailscaleCli ?? installTailscaleCommandOrThrow(options.tailscaleDependencies),
+      fallbackCommands: initialFallbackCommands,
+    };
+  });
+  return options.step('https', () => serveTailscaleTunnel({ ...options, tailscaleCli, fallbackCommands }));
+}
+
+async function serveTailscaleTunnel(options: {
+  listenPort: number;
+  interactiveTailscaleSetup: boolean;
+  tailscaleCli: ResolvedCommand;
   fallbackCommands: string[];
   tailscaleDependencies?: TailscaleSetupDependencies;
   asyncCommandRunner?: RemoteSetupCommandRunner;
 }): Promise<TunnelSelection> {
-  if (!options.exposeTailscale) {
-    throw new Error(`Tailscale is required for cross-device remote setup. Remove --no-tailscale-serve or choose SSH Tunnel under advanced options.\n\n${getTailscaleSetupInstructions()}`);
-  }
-
-  if (options.printOnly) {
-    throw new Error('Tailscale setup cannot run in print-only mode because Pane must configure Tailscale Serve before it can create a cross-device connection code.');
-  }
-
-  if (!options.tailscaleCli && options.asyncCommandRunner) {
-    throw new Error('Tailscale is not installed. Install it from https://tailscale.com/download and sign in, or use the remote setup terminal, then try again.');
-  }
-  const tailscaleCli = options.tailscaleCli ?? installTailscaleCommandOrThrow(options.tailscaleDependencies);
+  const tailscaleCli = options.tailscaleCli;
   const asyncRun = options.asyncCommandRunner;
   const run = asyncRun
     ? (args: string[]) => asyncRun(tailscaleCli.command, args, { env: tailscaleCli.env })
@@ -407,7 +539,7 @@ async function selectTailscaleTunnel(options: {
   }
 
   const serveStatus = await run(['serve', 'status']);
-  const serveUrl = extractFirstHttpsUrl([
+  const serveUrl = extractRemoteDaemonServeUrl([
     tailscaleServe.stdout,
     tailscaleServe.stderr,
     serveStatus.ok ? serveStatus.stdout : '',
@@ -523,13 +655,21 @@ function isLoopbackPortAvailable(port: number): Promise<boolean> {
   });
 }
 
-function extractFirstHttpsUrl(output: string): string | null {
-  const httpsMatch = output.match(/https:\/\/[^\s|"'<>]+/);
-  if (httpsMatch) {
-    return httpsMatch[0].replace(/[),.]+$/g, '');
+/** The remote daemon's URL in `tailscale serve` output: the :443 forward, never another port such as Workspaces' 8443. */
+function extractRemoteDaemonServeUrl(output: string): string | null {
+  const tlsForwardMatch = output.match(/tcp:\/\/([^/\s|"'<>:]+):443\s+\(TLS terminated\)/);
+  if (tlsForwardMatch) {
+    return `https://${tlsForwardMatch[1]}`;
   }
 
-  const tailscaleTcpMatch = output.match(/tcp:\/\/([^/\s|"'<>:]+)(?::443)?(?:\s+\(TLS terminated\))?/);
+  for (const httpsMatch of output.matchAll(/https:\/\/[^\s|"'<>]+/g)) {
+    const url = httpsMatch[0].replace(/[),.]+$/g, '');
+    if (!/^https:\/\/[^/]+:(?!443(?:\/|$))\d+/.test(url)) {
+      return url;
+    }
+  }
+
+  const tailscaleTcpMatch = output.match(/tcp:\/\/([^/\s|"'<>:]+)(?::443)?(?:\s+\(TLS terminated\))?(?=[\s|"'<>]|$)/);
   if (!tailscaleTcpMatch) {
     return null;
   }
@@ -556,18 +696,6 @@ async function readTailscaleIpv4(
     ?? null;
 }
 
-function isIpv4Address(value: string): boolean {
-  const parts = value.split('.');
-  return parts.length === 4 && parts.every((part) => {
-    if (!/^\d{1,3}$/.test(part)) {
-      return false;
-    }
-
-    const numericPart = Number(part);
-    return numericPart >= 0 && numericPart <= 255;
-  });
-}
-
 function upsertById<T extends { id: string }>(items: T[], nextItem: T): T[] {
   const existingIndex = items.findIndex((item) => item.id === nextItem.id);
   if (existingIndex === -1) {
@@ -577,7 +705,8 @@ function upsertById<T extends { id: string }>(items: T[], nextItem: T): T[] {
   return items.map((item, index) => (index === existingIndex ? nextItem : item));
 }
 
-function isRecord<Value>(value: Value): value is Value & JsonObject {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Setup parses external command JSON before reading its fields.
+function isRecord(value: unknown): value is JsonObject {
   try {
     decodeBoundary(value, boundary.jsonObject);
     return true;
@@ -586,7 +715,8 @@ function isRecord<Value>(value: Value): value is Value & JsonObject {
   }
 }
 
-function isNodeErrorWithCode<ErrorValue>(error: ErrorValue, code: string): boolean {
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Caught OS errors are decoded before inspecting their error code.
+function isNodeErrorWithCode(error: unknown, code: string): boolean {
   if (!(error instanceof Error)) {
     return false;
   }
@@ -598,6 +728,10 @@ function isNodeErrorWithCode<ErrorValue>(error: ErrorValue, code: string): boole
   }
 }
 
+
+function firstLine(text: string): string {
+  return text.trim().split(/\r?\n/)[0]?.trim() ?? '';
+}
 
 function firstNonEmpty(...values: string[]): string {
   return values.find((value) => value.trim().length > 0)?.trim() ?? '';

@@ -1,10 +1,15 @@
+import { remoteFailureKind, reportUnknownRemoteDelivery } from './utils/remoteFailure';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrowserFallback } from './components/BrowserFallback';
-import './index.css';
+import { ipcErrorCode, stripIpcWrapper } from './utils/ipcErrorMessage';
+import { READ_ONLY_ACCESS_CODE } from '../../shared/types/accessLevel';
+import { showActionError } from './stores/errorStore';
+import { startCaretRest } from './services/caretRest';
+import { startLaunchOutlineFallback } from './utils/launchOutline';
 import './styles/markdown-preview.css';
 import './styles/notebook-preview.css';
 
@@ -45,13 +50,28 @@ function reportRendererFatal(payload: {
 export function mountDesktopRenderer(): void {
   if (mounted) return;
   mounted = true;
+  startCaretRest();
+  startLaunchOutlineFallback();
 
   // Global error handlers catch failures outside React error boundaries.
   window.addEventListener('unhandledrejection', (event) => {
+    const remoteMessage = event.reason instanceof Error ? event.reason.message : String(event.reason);
+    if (remoteFailureKind(remoteMessage)) {
+      reportUnknownRemoteDelivery(remoteMessage);
+      event.preventDefault();
+      return;
+    }
     if (REMOTE_HOST_UNREACHABLE.test(getErrorMessage(event.reason))) {
       // The remote host dropped (sleep, a network change). The connection
       // status reports it and the client reconnects; this is not a crash.
       console.warn('Remote host unreachable:', event.reason);
+      event.preventDefault();
+      return;
+    }
+    if (ipcErrorCode(event.reason) === READ_ONLY_ACCESS_CODE) {
+      // Right after a click or key the person asked for it, so the host's reason shows; a background call nobody asked for doesn't.
+      if (navigator.userActivation?.isActive) showActionError('Read only', event.reason);
+      else console.warn('Refused by a read-only computer:', event.reason);
       event.preventDefault();
       return;
     }
@@ -63,7 +83,7 @@ export function mountDesktopRenderer(): void {
       url: window.location.href,
     });
     event.preventDefault();
-    alert('An unexpected error occurred. The application may need to be restarted.\n\nError: ' + (event.reason?.message || String(event.reason)));
+    alert(`Something went wrong: ${stripIpcWrapper(getErrorMessage(event.reason))}\n\nPane is still running. If something looks wrong, restart Pane.`);
   });
 
   window.addEventListener('error', (event) => {

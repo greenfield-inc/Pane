@@ -1,4 +1,7 @@
 name: Build & Release
+# Manual runs name their publish and sign choices, so a dry run's history
+# (and scripts/ci-timings.mjs) shows whether it signed.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Build & Release {0} (publish={1}, sign={2})', inputs.release_tag, inputs.publish, inputs.sign) || format('Build & Release {0}', github.ref_name) }}
 
 on:
   push:
@@ -14,49 +17,89 @@ on:
         description: 'Existing vX.Y.Z tag to recover (required when publishing manually)'
         type: string
         required: true
+      sign:
+        description: 'Sign and notarize the macOS app (turn off for a dry run)'
+        type: boolean
+        default: true
 
 env:
   RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+  PUBLISH: ${{ github.ref_type == 'tag' || inputs.publish == true }}
+  # Tag and branch pushes always sign; only a manual dry run can turn it off.
+  # A publishing run always signs (its build jobs refuse sign=false).
+  SIGN: ${{ github.event_name != 'workflow_dispatch' || inputs.sign == true || inputs.publish == true }}
+  # Manual dry runs keep their artifacts for a day, long enough to check them.
+  ARTIFACT_DAYS: ${{ github.event_name == 'workflow_dispatch' && inputs.publish != true && 1 || 30 }}
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
         include:
+          # Each macOS arch builds, signs and notarizes in its own job and never
+          # publishes; the publish job merges latest-mac.yml and uploads.
           - os: macos-latest
-            release_cmd: release:mac
-            ci_cmd: build:mac:ci
+            artifact: macos-arm64
+            release_cmd: build:mac:arm64
+            ci_cmd: build:mac:arm64
             artifact_path: |
               dist-electron/*.dmg
               dist-electron/*.zip
+              dist-electron/*.blockmap
+              dist-electron/latest-mac.yml
+          - os: macos-latest
+            artifact: macos-x64
+            release_cmd: build:mac:x64
+            ci_cmd: build:mac:x64
+            artifact_path: |
+              dist-electron/*.dmg
+              dist-electron/*.zip
+              dist-electron/*.blockmap
               dist-electron/latest-mac.yml
           - os: ubuntu-latest
-            release_cmd: release:linux
-            ci_cmd: build:linux:ci
+            artifact: ubuntu-latest
+            release_cmd: release:linux:x64
+            ci_cmd: build:linux:x64
             artifact_path: |
               dist-electron/*.deb
               dist-electron/*.AppImage
               dist-electron/latest-linux.yml
+          - os: ubuntu-24.04-arm
+            artifact: ubuntu-24.04-arm
+            release_cmd: release:linux:arm64
+            ci_cmd: build:linux:arm64
+            artifact_path: |
+              dist-electron/*.deb
+              dist-electron/*.AppImage
               dist-electron/latest-linux-arm64.yml
 
+    name: build (${{ matrix.artifact }})
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
 
     steps:
+    - name: Refuse to publish an unsigned release
+      if: inputs.publish == true && inputs.sign == false
+      run: |
+        echo "::error::publish=true needs sign=true: a published macOS release must be signed and notarized. Run again with sign checked, or with publish unchecked for a dry run."
+        exit 1
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: '3.11'
     - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+    # macOS skips both caches: no workflow on main saves a macOS pnpm store or
+    # Electron cache, so a tag run never restores one, and saving the store
+    # cost 63-85 s per release. Electron's macOS cache is not ~/.cache anyway.
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
-        node-version: '22.18.0'
-        cache: 'pnpm'
+        node-version: '22.23.4'
+        cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
 
     - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      if: runner.os != 'macOS'
       with:
         path: |
           ~/.cache/electron
@@ -64,7 +107,22 @@ jobs:
         key: ${{ runner.os }}-electron-${{ hashFiles('**/pnpm-lock.yaml') }}
         restore-keys: ${{ runner.os }}-electron-
 
-    - run: pnpm install
+    # Ubuntu 26.04's GCC defaults to -march=x86-64-v3 (AVX2, BMI2), so native
+    # modules built from source crash with SIGILL on older x86-64 CPUs (#1226).
+    - name: Target the generic x86-64 baseline for native modules
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        echo 'CFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+        echo 'CXXFLAGS=-march=x86-64 -mtune=generic' >> "$GITHUB_ENV"
+
+    # On macOS, electron-builder rebuilds the native modules for each target
+    # arch while packaging (npmRebuild), so the install-time rebuild for the
+    # host arch is skipped there.
+    # afterPack builds the pane-direct helper (direct/) for each packaged arch.
+    - name: Set up Rust
+      run: rustup toolchain install stable --profile minimal && rustup default stable
+
+    - run: pnpm install ${{ runner.os == 'macOS' && '--ignore-scripts' || '' }}
 
     - name: Patch electron-builder temporary keychain password handling
       if: runner.os == 'macOS'
@@ -79,7 +137,12 @@ jobs:
 
     - name: Build and optionally publish
       run: |
-        if [[ "${{ github.ref_type }}" == "tag" ]] || [[ "${{ inputs.publish }}" == "true" ]]; then
+        # electron-builder signs whenever CSC_LINK is set, even to an empty
+        # string, so a dry run without signing removes the variables.
+        if [[ "$SIGN" != "true" ]]; then
+          unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD
+        fi
+        if [[ "$PUBLISH" == "true" ]]; then
           echo "Release build — publishing to GitHub Releases"
           pnpm run ${{ matrix.release_cmd }}
         else
@@ -93,8 +156,8 @@ jobs:
         APPLE_ID: ${{ secrets.APPLE_ID }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-        CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
-        CSC_DISABLE: ${{ runner.os != 'macOS' || secrets.CSC_LINK == '' || secrets.CSC_KEY_PASSWORD == '' || secrets.APPLE_ID == '' || secrets.APPLE_TEAM_ID == '' || secrets.APPLE_APP_SPECIFIC_PASSWORD == '' }}
+        CSC_IDENTITY_AUTO_DISCOVERY: ${{ env.SIGN == 'true' && runner.os == 'macOS' && secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+        CSC_DISABLE: ${{ env.SIGN != 'true' || runner.os != 'macOS' || secrets.CSC_LINK == '' || secrets.CSC_KEY_PASSWORD == '' || secrets.APPLE_ID == '' || secrets.APPLE_TEAM_ID == '' || secrets.APPLE_APP_SPECIFIC_PASSWORD == '' }}
 
     - run: ls -la dist-electron/
 
@@ -112,64 +175,243 @@ jobs:
 
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
       with:
-        name: pane-${{ matrix.os }}-${{ env.RELEASE_TAG }}
+        name: pane-${{ matrix.artifact }}-${{ env.RELEASE_TAG }}
         path: ${{ matrix.artifact_path }}
         if-no-files-found: error
-        retention-days: 30
+        retention-days: ${{ env.ARTIFACT_DAYS }}
 
-  publish-release:
-    if: github.ref_type == 'tag' || inputs.publish == true
-    needs: [publish-windows]
+  # One job after every build: merges the macOS and Windows updater files,
+  # computes the checksums, then uploads and publishes. Dry runs stop after the
+  # merge and checksums and keep them as an artifact to check.
+  publish:
+    needs: [build, build-windows, build-relay]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: '22.23.4'
+    # The merge scripts need js-yaml. Installing only the root package from the
+    # lockfile, without install scripts, keeps every version pinned and runs
+    # no package code in a job that can write the release.
+    - name: Install the root package for the merge scripts
+      run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: pane-windows-x64-${{ env.RELEASE_TAG }}
+        path: windows-artifacts/x64
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: pane-windows-arm64-${{ env.RELEASE_TAG }}
+        path: windows-artifacts/arm64
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: pane-macos-arm64-${{ env.RELEASE_TAG }}
+        path: mac-artifacts/arm64
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: pane-macos-x64-${{ env.RELEASE_TAG }}
+        path: mac-artifacts/x64
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        pattern: pane-ubuntu-*-${{ env.RELEASE_TAG }}
+        path: release-files
+        merge-multiple: true
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        pattern: pane-relay-*-${{ env.RELEASE_TAG }}
+        path: relay-bin
+        merge-multiple: true
+
+    # `runpane relay` downloads pane-relay-<platform> from the release when npm
+    # has no @pane/relay-* package, and checks it against pane-relay-sha256.txt.
+    - name: Name the relay binaries for the release and list their SHA-256
+      run: |
+        mkdir -p relay-release
+        for dir in relay-bin/*/; do
+          platform="$(basename "$dir")"
+          for binary in "$dir"pane-relay*; do
+            cp "$binary" "relay-release/pane-relay-${platform}${binary##*pane-relay}"
+          done
+        done
+        cd relay-release
+        sha256sum pane-relay-* > pane-relay-sha256.txt
+        cat pane-relay-sha256.txt
+        test "$(wc -l < pane-relay-sha256.txt)" -eq 6
+        # The guide downloads compose.yaml from the latest release, pinned to that release's image.
+        sed "s/:-latest}/:-${RELEASE_TAG#v}}/" ../relay/compose.yaml > compose.yaml
+        grep -q "pane-relay:\${PANE_RELAY_VERSION:-${RELEASE_TAG#v}}" compose.yaml
+
+    - name: Merge macOS updater metadata
+      run: |
+        mkdir -p mac-release
+        for arch in arm64 x64; do
+          cp mac-artifacts/$arch/*-macOS-$arch.{zip,dmg,zip.blockmap,dmg.blockmap} mac-release/
+        done
+        node scripts/merge-mac-latest.js \
+          mac-artifacts/arm64/latest-mac.yml \
+          mac-artifacts/x64/latest-mac.yml \
+          mac-release/latest-mac.yml
+        cp mac-release/* release-files/
+
+    - name: Merge Windows updater metadata
+      run: |
+        mkdir -p windows-release
+        cp windows-artifacts/x64/*-Windows-x64.exe windows-release/
+        cp windows-artifacts/x64/*-Windows-x64.exe.blockmap windows-release/
+        cp windows-artifacts/arm64/*-Windows-arm64.exe windows-release/
+        cp windows-artifacts/arm64/*-Windows-arm64.exe.blockmap windows-release/
+        node scripts/merge-windows-latest.js \
+          windows-artifacts/x64/latest.yml \
+          windows-artifacts/arm64/latest.yml \
+          windows-release/latest.yml
+        cp windows-release/* release-files/
+        ls -la release-files
+
+    # The same installers the release carries, so the sums match its assets.
+    - name: Compute SHA256
+      run: |
+        mkdir -p checksums
+        cd release-files
+        mapfile -t installers < <(printf '%s\n' *.exe *.dmg *.zip *.deb *.AppImage | sort)
+        sha256sum "${installers[@]}" > ../checksums/SHA256SUMS.txt
+        cat ../checksums/SHA256SUMS.txt
+        python3 - <<'PY'
+        import hashlib, json, os, pathlib
+        names = sorted(p.name for p in pathlib.Path('.').iterdir()
+                       if p.is_file() and p.suffix in {'.exe', '.dmg', '.zip', '.deb', '.AppImage'})
+        artifacts = [{"name": n, "sha256": hashlib.sha256(pathlib.Path(n).read_bytes()).hexdigest()}
+                     for n in names]
+        pathlib.Path('../checksums/continuity.json').write_text(json.dumps({
+            "protocol": 1, "version": os.environ['RELEASE_TAG'].removeprefix('v'),
+            "artifacts": artifacts,
+        }, indent=2) + '\n')
+        PY
+
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: release-metadata-${{ env.RELEASE_TAG }}
+        path: |
+          checksums/*
+          release-files/*.yml
+          relay-release/pane-relay-sha256.txt
+          relay-release/compose.yaml
+        if-no-files-found: error
+        retention-days: ${{ env.ARTIFACT_DAYS }}
+
+    - name: Upload macOS, Windows and relay assets and checksums
+      if: env.PUBLISH == 'true'
+      run: |
+        gh release upload "$RELEASE_TAG" mac-release/* windows-release/* checksums/SHA256SUMS.txt checksums/continuity.json relay-release/* \
+          --repo "${{ github.repository }}" --clobber
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
     - name: Publish GitHub Release
+      if: env.PUBLISH == 'true'
       run: bash scripts/publish-github-release.sh "${{ github.repository }}" "$RELEASE_TAG"
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  checksums:
-    if: github.ref_type == 'tag' || inputs.publish == true
-    needs: [publish-release]
+  # pane-relay for each platform runpane's npm package ships it on, one
+  # @pane/relay-<platform>-<arch> package each (scripts/runpane-relay-packages.js).
+  # Runs on every build, so the release branch check catches a broken cross build.
+  build-relay:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: darwin-arm64, os: macos-latest }
+          - { platform: darwin-x64, os: macos-latest }
+          - { platform: linux-x64, os: ubuntu-latest }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm }
+          - { platform: win32-x64, os: windows-2022 }
+          - { platform: win32-arm64, os: windows-2022 }
+    name: build-relay (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: '22.23.4'
+    - name: Set up Rust
+      run: rustup toolchain install stable --profile minimal && rustup default stable
+    # Linux binaries link musl statically, so they run on any distribution.
+    - name: Install musl
+      if: runner.os == 'Linux'
+      run: sudo apt-get update && sudo apt-get install -y musl-tools
+    - run: node scripts/runpane-relay-packages.js build ${{ matrix.platform }} relay-bin
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: pane-relay-${{ matrix.platform }}-${{ env.RELEASE_TAG }}
+        path: relay-bin
+        if-no-files-found: error
+        retention-days: ${{ env.ARTIFACT_DAYS }}
+
+  # ghcr.io/greenfield-inc/pane-relay for linux/amd64 and linux/arm64, tagged with
+  # the version and latest, from the static Linux binaries build-relay made.
+  # Every build checks the image starts; only a publishing run pushes it.
+  relay-image:
+    needs: build-relay
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/pane-relay
     steps:
-    - name: Download release assets
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        pattern: pane-relay-linux-*-${{ env.RELEASE_TAG }}
+        path: relay-bin
+        merge-multiple: true
+    - name: Lay out the binaries by Docker architecture
+      run: |
+        mkdir -p relay-image/amd64 relay-image/arm64
+        cp relay-bin/linux-x64/pane-relay relay-image/amd64/
+        cp relay-bin/linux-arm64/pane-relay relay-image/arm64/
+    - name: Check that the amd64 image answers /healthz
+      run: |
+        docker build -f relay/release.Dockerfile -t pane-relay:check relay-image
+        docker run -d --name relay-check -p 8443:8443 pane-relay:check --dev --listen 0.0.0.0:8443
+        for _ in $(seq 30); do
+          if curl -fsSk https://127.0.0.1:8443/healthz; then exit 0; fi
+          sleep 1
+        done
+        docker logs relay-check
+        exit 1
+    - name: Push both architectures
+      if: env.PUBLISH == 'true'
+      run: |
+        version="${RELEASE_TAG#v}"
+        tags=(-t "$IMAGE:$version")
+        # Only a tag push is the newest release; a recovery run of an older tag leaves latest alone.
+        if [ "$GITHUB_REF_TYPE" = tag ]; then tags+=(-t "$IMAGE:latest"); fi
+        echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        docker buildx create --use
+        docker buildx build --platform linux/amd64,linux/arm64 -f relay/release.Dockerfile \
+          "${tags[@]}" --push relay-image
+        docker buildx imagetools inspect "$IMAGE:$version"
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        VERSION="${RELEASE_TAG#v}"
-        mkdir -p assets && cd assets
-        gh release download "v${VERSION}" --repo "${{ github.repository }}" \
-          --pattern '*.exe' --pattern '*.dmg' --pattern '*.zip' \
-          --pattern '*.deb' --pattern '*.AppImage'
-
-    - name: Compute SHA256
-      run: |
-        cd assets
-        sha256sum * > ../SHA256SUMS.txt
-        cat ../SHA256SUMS.txt
-
-    - name: Upload SHA256SUMS.txt to release
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        VERSION="${RELEASE_TAG#v}"
-        gh release upload "v${VERSION}" SHA256SUMS.txt \
-          --repo "${{ github.repository }}" --clobber
 
   validate-runpane-packages:
     if: github.ref_type == 'tag' || inputs.publish == true
+    needs: build-relay
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
-        node-version: '22.18.0'
+        node-version: '22.23.4'
         cache: 'pnpm'
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
@@ -179,11 +421,26 @@ jobs:
     - run: pnpm --filter runpane build
     - run: pnpm run test:runpane-contract
     - run: pnpm run test:runpane-mcp
+    - run: pnpm run test:runpane-workspace
+    - run: pnpm run test:runpane-handoff
+    - run: pnpm run test:runpane-managed-cli
+    - run: pnpm run test:runpane-telemetry
     - run: pnpm run test:runpane-package-smoke
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        pattern: pane-relay-*-${{ env.RELEASE_TAG }}
+        path: relay-bin
+        merge-multiple: true
+    - name: Check that every relay package packs its binary, without publishing
+      run: node scripts/runpane-relay-packages.js stage relay-bin "$RUNNER_TEMP/relay-npm"
+    - name: Run runpane relay on this release's Linux binary
+      run: node --test scripts/test-runpane-relay.js
+      env:
+        PANE_RELAY_BIN: ${{ github.workspace }}/relay-bin/linux-x64/pane-relay
 
   publish-npm:
     if: github.ref_type == 'tag' || inputs.publish == true
-    needs: [checksums, validate-runpane-packages]
+    needs: [publish, validate-runpane-packages]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -195,12 +452,39 @@ jobs:
     - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
-        node-version: '22.18.0'
+        node-version: '22.23.4'
         cache: 'pnpm'
     - name: Ensure npm supports trusted publishing
       run: npm install -g npm@^11.5.1
-    - run: pnpm install
+    - run: pnpm install --filter runpane --ignore-scripts
     - run: pnpm --filter runpane build
+    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        pattern: pane-relay-*-${{ env.RELEASE_TAG }}
+        path: relay-bin
+        merge-multiple: true
+    # The relay packages go first, so runpane never names a version npm lacks.
+    # A recovery run skips the ones this version already published.
+    - name: Publish the relay packages to npm
+      run: |
+        node scripts/runpane-relay-packages.js stage relay-bin "$RUNNER_TEMP/relay-npm"
+        if [[ -n "$NPM_TOKEN" ]]; then
+          echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > ~/.npmrc
+        fi
+        for dir in "$RUNNER_TEMP"/relay-npm/*/; do
+          id="$(cd "$dir" && node -p "const p = require('./package.json'); p.name + '@' + p.version")"
+          if npm view "$id" version >/dev/null 2>&1; then
+            echo "$id is already on npm"
+            continue
+          fi
+          # A package npm refuses (no @pane organisation or trusted publisher yet) must not stop
+          # runpane itself from publishing: pin lists only what npm has.
+          if ! (cd "$dir" && npm publish --provenance --access public); then
+            echo "::warning::$id did not publish; see RUNBOOK.md for the npm setup the relay packages need."
+          fi
+        done
+    - name: List the relay packages as runpane's optional dependencies
+      run: node scripts/runpane-relay-packages.js pin
     - name: Publish runpane to npm with token fallback
       if: ${{ env.NPM_TOKEN != '' }}
       working-directory: packages/runpane
@@ -214,7 +498,7 @@ jobs:
 
   publish-pypi:
     if: github.ref_type == 'tag' || inputs.publish == true
-    needs: [checksums, validate-runpane-packages]
+    needs: [publish, validate-runpane-packages]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -253,12 +537,17 @@ jobs:
     runs-on: windows-2022
     permissions:
       contents: read
+    # windows-2022 runners with a ReFS D: drive resolve a hard-linked package
+    # file to its pnpm store entry, and tsc then fails with TS6231. Copies have
+    # one name (see .github/actions/setup-pnpm/action.yml).
+    env:
+      npm_config_package_import_method: copy
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
-        node-version: '22.18.0'
+        node-version: '22.23.4'
         cache: 'pnpm'
     - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
@@ -267,6 +556,16 @@ jobs:
           ~/AppData/Local/electron-builder/Cache
         key: windows-${{ matrix.arch }}-electron-${{ hashFiles('**/pnpm-lock.yaml') }}
         restore-keys: windows-${{ matrix.arch }}-electron-
+    # afterPack builds the pane-direct helper (direct/) for each packaged arch.
+    - name: Set up Rust
+      run: rustup toolchain install stable --profile minimal && rustup default stable
+
+    - name: Show the install method and the drive's file system
+      shell: bash
+      run: |
+        echo "package-import-method: $(pnpm config get package-import-method)"
+        fsutil fsinfo volumeinfo "${GITHUB_WORKSPACE:0:2}" | grep -i "File System Name" || true
+
     - run: pnpm install
 
     - name: Build Windows artifact
@@ -284,54 +583,7 @@ jobs:
           dist-electron/*-Windows-${{ matrix.arch }}.exe.blockmap
           dist-electron/latest.yml
         if-no-files-found: error
-        retention-days: 30
-
-  publish-windows:
-    if: github.ref_type == 'tag' || inputs.publish == true
-    needs: [build, build-windows]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-    - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
-    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-      with:
-        node-version: '22.18.0'
-        cache: 'pnpm'
-    - run: pnpm install --ignore-scripts
-
-    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-      with:
-        name: pane-windows-x64-${{ env.RELEASE_TAG }}
-        path: windows-artifacts/x64
-
-    - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-      with:
-        name: pane-windows-arm64-${{ env.RELEASE_TAG }}
-        path: windows-artifacts/arm64
-
-    - name: Merge Windows updater metadata
-      run: |
-        mkdir -p windows-release
-        cp windows-artifacts/x64/*-Windows-x64.exe windows-release/
-        cp windows-artifacts/x64/*-Windows-x64.exe.blockmap windows-release/
-        cp windows-artifacts/arm64/*-Windows-arm64.exe windows-release/
-        cp windows-artifacts/arm64/*-Windows-arm64.exe.blockmap windows-release/
-        node scripts/merge-windows-latest.js \
-          windows-artifacts/x64/latest.yml \
-          windows-artifacts/arm64/latest.yml \
-          windows-release/latest.yml
-        ls -la windows-release
-
-    - name: Upload Windows release assets
-      run: |
-        VERSION="$(node -p "require('./package.json').version")"
-        TAG="$RELEASE_TAG"
-        gh release upload "${TAG}" windows-release/* \
-          --repo "${{ github.repository }}" --clobber
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        retention-days: ${{ env.ARTIFACT_DAYS }}
 
   # Renders the Homebrew cask and winget manifests from this run's macOS and
   # Windows artifacts. Runs on dry runs too, so the rendered files can be
@@ -345,8 +597,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
       with:
-        name: pane-macos-latest-${{ env.RELEASE_TAG }}
+        pattern: pane-macos-*-${{ env.RELEASE_TAG }}
         path: release-files
+        merge-multiple: true
     - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
       with:
         pattern: pane-windows-*-${{ env.RELEASE_TAG }}
@@ -361,6 +614,7 @@ jobs:
         HOMEBREW_NO_AUTO_UPDATE: '1'
       run: |
         brew tap-new --no-git local/pane
+        brew trust --tap local/pane
         tap="$(brew --repository local/pane)"
         mkdir -p "$tap/Casks"
         cp rendered/homebrew/Casks/pane.rb "$tap/Casks/"
@@ -375,7 +629,7 @@ jobs:
 
   homebrew:
     if: github.ref_type == 'tag' || inputs.publish == true
-    needs: [packaging, checksums]
+    needs: [packaging, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -389,7 +643,9 @@ jobs:
         TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       run: |
         if [ -z "$TAP_TOKEN" ]; then
-          echo "::notice::Skipping the Homebrew tap update: HOMEBREW_TAP_TOKEN is not set."
+          # Not a failure: the release's other channels publish independently.
+          echo "::warning title=Homebrew cask not published::HOMEBREW_TAP_TOKEN is not set, so greenfield-inc/homebrew-tap did not get $RELEASE_TAG. See Package-manager distribution in RUNBOOK.md."
+          echo "**Homebrew cask not published:** \`HOMEBREW_TAP_TOKEN\` is not set, so \`greenfield-inc/homebrew-tap\` did not get $RELEASE_TAG. See Package-manager distribution in RUNBOOK.md." >> "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
         git clone "https://x-access-token:$TAP_TOKEN@github.com/greenfield-inc/homebrew-tap.git" tap
@@ -407,7 +663,7 @@ jobs:
 
   notify-website:
     if: github.ref_type == 'tag' || inputs.publish == true
-    needs: [checksums]
+    needs: [publish]
     runs-on: ubuntu-latest
     steps:
       - name: Dispatch to runpane-website

@@ -11,6 +11,7 @@ import {
   type UsageReportRequest,
   type UsageTotals,
 } from '../../../../shared/types/usage';
+import type { LeaderboardDailyBucket, LeaderboardUsage } from '../../../../shared/types/leaderboard';
 import { estimateCostUsd } from './modelPricing';
 import { ROLLUP_BUCKET_MS } from './usageRollup';
 
@@ -24,6 +25,7 @@ interface TokenRow {
   output_tokens: number;
   cache_read_tokens: number;
   cache_creation_tokens: number;
+  cache_creation_1h_tokens: number;
   message_count: number;
 }
 
@@ -78,6 +80,10 @@ interface ResolvedReportRange {
   bucket: 'hour' | 'day';
 }
 
+function providerOf(row: TokenRow): UsageProvider {
+  return row.provider === 'codex' ? 'codex' : 'claude';
+}
+
 function emptyTotals(): UsageTotals {
   return {
     inputTokens: 0,
@@ -113,6 +119,7 @@ function foldCostSummary(rows: TokenRow[]): FoldedCostSummary {
       outputTokens: row.output_tokens,
       cacheReadTokens: row.cache_read_tokens,
       cacheCreationTokens: row.cache_creation_tokens,
+      cacheCreation1hTokens: row.cache_creation_1h_tokens,
     });
     totals.estimatedCostUsd += estimate.costUsd;
     totals.cacheSavingsUsd += estimate.cacheSavingsUsd;
@@ -135,7 +142,7 @@ function foldPaneSlice(rows: TokenRow[]) {
   const byModel = rows
     .map(row => ({
       model: row.model,
-      provider: row.provider === 'codex' ? 'codex' as const : 'claude' as const,
+      provider: providerOf(row),
       ...foldTotals([row]),
     }))
     .sort((a, b) => b.estimatedCostUsd - a.estimatedCostUsd);
@@ -172,6 +179,7 @@ const AGGREGATE_COLUMNS = `
   SUM(output_tokens)         AS output_tokens,
   SUM(cache_read_tokens)     AS cache_read_tokens,
   SUM(cache_creation_tokens) AS cache_creation_tokens,
+  SUM(cache_creation_1h_tokens) AS cache_creation_1h_tokens,
   SUM(message_count)         AS message_count
 `;
 
@@ -180,7 +188,7 @@ export class UsageAggregator {
 
   /**
    * Per-model rollup for a time range. Buckets by model *and* provider so a
-   * model id shared across providers stays distinguishable.
+   * model id shared across providers stays distinguishable. Costliest first.
    */
   getByModel(fromMs: number, toMs: number, providers?: UsageProvider[]): UsageByModel[] {
     const source = this.source(fromMs, toMs, providers);
@@ -189,14 +197,13 @@ export class UsageAggregator {
       SELECT ${AGGREGATE_COLUMNS}
       FROM (${source.sql})
       GROUP BY model, provider
-      ORDER BY SUM(input_tokens + output_tokens) DESC
     `).all(...source.params) as TokenRow[];
 
     return rows.map(row => ({
       model: row.model,
-      provider: row.provider === 'codex' ? 'codex' : 'claude',
+      provider: providerOf(row),
       ...foldTotals([row]),
-    }));
+    })).sort((a, b) => b.estimatedCostUsd - a.estimatedCostUsd || b.totalTokens - a.totalTokens);
   }
 
   /**
@@ -257,6 +264,7 @@ export class UsageAggregator {
           output_tokens: row.output_tokens,
           cache_read_tokens: row.cache_read_tokens,
           cache_creation_tokens: row.cache_creation_tokens,
+          cache_creation_1h_tokens: row.cache_creation_1h_tokens,
           message_count: row.message_count,
         });
         return;
@@ -265,6 +273,7 @@ export class UsageAggregator {
       sum.output_tokens += row.output_tokens;
       sum.cache_read_tokens += row.cache_read_tokens;
       sum.cache_creation_tokens += row.cache_creation_tokens;
+      sum.cache_creation_1h_tokens += row.cache_creation_1h_tokens;
       sum.message_count += row.message_count;
     };
 
@@ -282,7 +291,8 @@ export class UsageAggregator {
       // SAFETY: The fixed projection aliases every SourceRow field used below.
       const eventRows = this.db.prepare(`
         SELECT timestamp_ms, cwd, usage_events.model, usage_events.provider, input_tokens,
-          output_tokens, cache_read_tokens, cache_creation_tokens, 1 AS message_count
+          output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens,
+          1 AS message_count
         FROM json_each(?) AS split
         JOIN usage_events
           ON timestamp_ms >= split.value ->> 0
@@ -424,6 +434,46 @@ export class UsageAggregator {
   }
 
   /**
+   * The last `windowDays` UTC days, today included, for the leaderboard. Totals,
+   * models and days all cover that one range, so they add up to each other.
+   */
+  getLeaderboardUsage(nowMs: number, windowDays: number): LeaderboardUsage {
+    const fromMs = (Math.floor(nowMs / DAY_MS) - windowDays + 1) * DAY_MS;
+    const source = this.source(fromMs, nowMs);
+    // SAFETY: The fixed projection aliases every column required by BucketRow.
+    const rows = this.db.prepare(`
+      SELECT (timestamp_ms / ${DAY_MS}) * ${DAY_MS} AS bucket_start_ms, ${AGGREGATE_COLUMNS}
+      FROM (${source.sql})
+      GROUP BY bucket_start_ms, model, provider
+      ORDER BY bucket_start_ms, SUM(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) DESC
+    `).all(...source.params) as BucketRow[];
+
+    const daily: LeaderboardDailyBucket[] = [];
+    for (const row of rows) {
+      const date = new Date(row.bucket_start_ms).toISOString().slice(0, 10);
+      if (daily.at(-1)?.date !== date) daily.push({ date, models: [] });
+      daily.at(-1)!.models.push({
+        model: row.model,
+        provider: providerOf(row),
+        inputTokens: row.input_tokens,
+        outputTokens: row.output_tokens,
+        cacheReadTokens: row.cache_read_tokens,
+        cacheCreationTokens: row.cache_creation_tokens,
+        cacheCreation1hTokens: row.cache_creation_1h_tokens,
+        messageCount: row.message_count,
+      });
+    }
+    return {
+      totals: {
+        ...foldTotals(rows),
+        cacheCreation1hTokens: rows.reduce((sum, row) => sum + row.cache_creation_1h_tokens, 0),
+      },
+      byModel: this.getByModel(fromMs, nowMs),
+      daily,
+    };
+  }
+
+  /**
    * Every event in [fromMs, toMs] that passes the provider filter, with the
    * columns of SourceRow. Whole hours come from usage_hourly with the hour
    * start as their timestamp. Raw events cover the partial hours
@@ -449,13 +499,13 @@ export class UsageAggregator {
     return {
       sql: `
         SELECT hour_ms AS timestamp_ms, first_ms, last_ms, cwd, model, provider, input_tokens,
-          output_tokens, cache_read_tokens, cache_creation_tokens, message_count
+          output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, message_count
         FROM usage_hourly
         WHERE hour_ms >= ? AND hour_ms < ?
           AND hour_ms NOT IN (SELECT value FROM json_each(?)) ${clause}
         UNION ALL
         SELECT timestamp_ms, timestamp_ms, timestamp_ms, COALESCE(cwd, ''), model, provider,
-          input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, 1
+          input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cache_creation_1h_tokens, 1
         FROM json_each(?) AS raw_window
         JOIN usage_events
           ON timestamp_ms >= raw_window.value ->> 0 AND timestamp_ms < raw_window.value ->> 1

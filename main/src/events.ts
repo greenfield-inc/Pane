@@ -1,7 +1,7 @@
 import { getPaneEventSink } from './core/runtime';
 import type { AppServices } from './ipc/types';
 import type { VersionInfo } from './services/versionChecker';
-import { addSessionLog } from './ipc/logs';
+import { addSessionLog } from './services/session-logs';
 import { panelManager } from './services/panelManager';
 import { terminalPanelManager } from './services/terminalPanelManager';
 import {
@@ -11,11 +11,10 @@ import {
 } from './utils/sessionValidation';
 import type { GitCommit } from './services/gitDiffManager';
 import type { Project } from './database/models';
-import type { GitStatus } from './types/session';
-import { resourceMonitorService } from './services/resourceMonitorService';
-import type { ResourceSnapshot } from '../../shared/types/resourceMonitor';
+import type { GitStatus } from '../../shared/types/session';
 import type { PaneEventArgument } from './core/eventSink';
 import type { AgentState } from '../../shared/types/agentStatus';
+import type { SessionActivity } from '../../shared/types/orchestrationSession';
 
 function isArchivedSessionOutputValidation(validation: { error?: string; sessionId?: string }): boolean {
   return Boolean(
@@ -51,12 +50,27 @@ export function setupEventListeners(services: AppServices): void {
   orchestrationSessionManager?.on('changed', (change: { sessionId: string; kind: string; selectionChanged?: boolean; sessionName?: string; paneIds?: string[] }) => {
     sendRendererEvent('orchestration-sessions:changed', change);
   });
-  orchestrationSessionManager?.on('overview-updated', (change: { panelId: string; state: string }) => {
+  // Pausing or resuming tabs can change whether their Pane and its Session read as paused.
+  terminalPanelManager.on('pause-changed', (change: { paneIds: string[] }) => {
+    for (const paneId of change.paneIds) sessionManager.publishPausedChange(paneId);
+    orchestrationSessionManager?.notifyPausedChange(change.paneIds);
+  });
+  // Each Session's working/idle activity, decided here once for every client (sessionActivity.ts).
+  orchestrationSessionManager?.liveActivity.on('changed', (activity: SessionActivity) => {
+    sendRendererEvent('orchestration-sessions:activity', activity);
+  });
+  orchestrationSessionManager?.on('overview-updated', (change: { sessionId: string; panelId?: string; state?: string }) => {
     sendRendererEvent('orchestration-sessions:overview-updated', change);
   });
-  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState }) => {
-    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state).catch(error => {
+  // A chat tab's idle carries whether its turn ended with text, and that text; a terminal tab's transcript is read on the host.
+  terminalPanelManager.on('agent-status', (change: { panelId: string; state: AgentState; turnEndedWithText?: boolean; turnText?: string; turnCutOff?: boolean }) => {
+    void orchestrationSessionManager?.notifyLiveActivity(change.panelId, change.state, change).catch(error => {
       console.error('[Sessions] Failed to persist live activity:', error);
+    });
+  });
+  terminalPanelManager.on('conversation-changed', (panelId: string) => {
+    void orchestrationSessionManager?.forgetLatestMessage(panelId).catch(error => {
+      console.error('[Sessions] Failed to drop the latest message of a conversation that was left:', error);
     });
   });
 
@@ -140,11 +154,6 @@ export function setupEventListeners(services: AppServices): void {
     panelManager.setAnalyticsManager(analyticsManager);
     terminalPanelManager.setAnalyticsManager(analyticsManager);
   }
-
-  // Bridge resource monitor events to renderer
-  resourceMonitorService.on('resource-update', (snapshot: ResourceSnapshot) => {
-    sendRendererEvent('resource-monitor:update', snapshot);
-  });
 
 
 
@@ -237,6 +246,11 @@ export function setupEventListeners(services: AppServices): void {
   sessionManager.on('project:updated', (project: Project) => {
     console.log(`[Main] Project updated: ${project.id}`);
     sendRendererEvent('project:updated', project);
+  });
+
+  // Fires on every project create or delete: dialogs, onboarding, runpane CLI, MCP.
+  sessionManager.on('project:list-changed', () => {
+    sendRendererEvent('project:list-changed');
   });
 
   // Listen to claudeCodeManager events
@@ -421,6 +435,11 @@ export function setupEventListeners(services: AppServices): void {
   // Only broadcast for active sessions or recent updates to reduce EventEmitter load
   gitStatusManager.on('git-status-updated', (sessionId: string, gitStatus: GitStatus) => {
     sendRendererEvent('git-status-updated', { sessionId, gitStatus });
+  });
+
+  // A watched Pane's files changed on disk; `paths` is null when which ones isn't known. Open editors read theirs again.
+  gitStatusManager.on('files-changed', (sessionId: string, paths: string[] | null) => {
+    sendRendererEvent('session:files-changed', { sessionId, paths });
   });
 
   // Listen for git status loading events

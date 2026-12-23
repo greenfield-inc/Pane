@@ -7,6 +7,7 @@ import {
   type RemoteDaemonConfig,
   type RemoteDaemonHostConfig,
   type RemoteDaemonHostRuntimeState,
+  type RemoteHostSetupProgress,
   type RemoteHostSetupRequest,
   type RemoteHostSetupResult,
   type RemotePaneConnectionProfile,
@@ -20,6 +21,7 @@ import { panelApi } from '../../services/panelApi';
 import { useConfigStore } from '../../stores/configStore';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { useSessionStore } from '../../stores/sessionStore';
+import type { RemoteAccessSubviewId } from '../../types/settings';
 
 interface RemoteHostSetupValues {
   dataMode: RemoteSetupDataDirectoryMode;
@@ -61,6 +63,8 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [setupResult, setSetupResult] = useState<RemoteHostSetupResult | null>(null);
+  /** Set Up Host's steps in the order they ran, each at its latest status. */
+  const [setupSteps, setSetupSteps] = useState<RemoteHostSetupProgress[]>([]);
 
   const [setupDraft, setSetupDraft] = useState<RemoteHostSetupDraft>({ values: DEFAULT_HOST_SETUP_DRAFT, touched: {} });
   const [setupBaseline, setSetupBaseline] = useState(DEFAULT_HOST_SETUP_DRAFT);
@@ -84,7 +88,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
   const activeProjectId = useNavigationStore((state) => state.activeProjectId);
   const navigateToSessions = useNavigationStore((state) => state.navigateToSessions);
   const activeSessionProjectId = useSessionStore((state) => {
-    const activeSession = state.sessions.find((session) => session.id === state.activeSessionId) ?? state.activeMainRepoSession;
+    const activeSession = state.sessions.find((session) => session.id === state.activeSessionId);
     return activeSession?.projectId ?? null;
   });
   const setActiveSession = useSessionStore((state) => state.setActiveSession);
@@ -127,18 +131,41 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     }
   }, [refresh]);
 
+  // While a connect started here runs, the id of the check it replaces; a newer check closes Settings so its card shows.
+  const checkBeforeConnect = useRef<number | null | undefined>(undefined);
+
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
     setResult(null);
     void reload();
-    const unsubscribeConnection = window.electronAPI.remoteDaemon.onConnectionStateChanged(setConnectionState);
+    const unsubscribeConnection = window.electronAPI.remoteDaemon.onConnectionStateChanged((state) => {
+      setConnectionState(state);
+      if (checkBeforeConnect.current === undefined || !state.check || state.check.id === checkBeforeConnect.current) return;
+      checkBeforeConnect.current = undefined;
+      closeSettings();
+    });
     const unsubscribeHost = window.electronAPI.remoteDaemon.onHostStateChanged(setHostState);
+    // Phones and linked computers change the device list too (a removed phone, a new link); main announces every config change.
+    const unsubscribeConfig = window.electronAPI.events.onConfigUpdated(() => {
+      void refresh().catch((loadError) => setError(loadError instanceof Error ? loadError.message : 'Failed to load Remote Pane'));
+    });
     return () => {
       unsubscribeConnection();
       unsubscribeHost();
+      unsubscribeConfig();
     };
-  }, [isOpen, reload]);
+  }, [closeSettings, isOpen, refresh, reload]);
+
+  /** Runs a connect; once main publishes its checklist, Settings closes. Errors before that stay inline. */
+  const showChecklist = useCallback(async <T,>(connect: () => Promise<T>): Promise<T> => {
+    checkBeforeConnect.current = connectionState.check?.id ?? null;
+    try {
+      return await connect();
+    } finally {
+      checkBeforeConnect.current = undefined;
+    }
+  }, [connectionState.check?.id]);
 
   const runRemoteRequest = useCallback(async <T,>(action: () => Promise<T>): Promise<RemoteActionOutcome<T>> => {
     setBusy(true);
@@ -173,11 +200,21 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
   });
 
   const setupHost = async () => {
+    setSetupSteps([]);
+    let stepFailed = false;
+    const unsubscribe = API.remoteDaemon.onSetupProgress((progress) => {
+      stepFailed ||= progress.status === 'failed';
+      setSetupSteps((steps) => (steps.some((step) => step.step === progress.step)
+        ? steps.map((step) => (step.step === progress.step ? progress : step))
+        : [...steps, progress]));
+    });
     const outcome = await runRemoteRequest(async () => {
       const response = await API.remoteDaemon.setupHost(buildSetupRequest());
       if (!response.success || !response.data) throw new Error(response.error || 'Failed to set up this machine');
       return response.data;
-    });
+    }).finally(unsubscribe);
+    // The failed step shows the error with its fix.
+    if (!outcome.success && stepFailed) setError(null);
     if (!outcome.success) return false;
     setSetupResult(outcome.value);
     const nextDraft = { ...setupDraft.values, label: '', listenPort: outcome.value.listenPort };
@@ -259,7 +296,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
 
   const importConnection = async () => {
     const outcome = await runRemoteRequest(async () => {
-      const response = await API.remoteDaemon.importConnectionCode(connectionCode, { connect: true });
+      const response = await showChecklist(() => API.remoteDaemon.importConnectionCode(connectionCode, { connect: true }));
       if (!response.success || !response.data) throw new Error(response.error || 'Failed to import connection code');
       return response.data;
     });
@@ -272,8 +309,8 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
   };
 
   const useProfile = (profileId: string) => runRemoteAction(async () => {
-    const response = await API.remoteDaemon.updateClientState({ activeProfileId: profileId, mode: 'remote' });
-    if (!response.success) throw new Error(response.error || 'Failed to connect to profile');
+    const response = await showChecklist(() => API.remoteDaemon.updateClientState({ activeProfileId: profileId, mode: 'remote' }));
+    if (!response.success) throw new Error(response.error || 'Failed to connect to the saved connection');
     return 'Remote runtime connected.';
   });
 
@@ -283,10 +320,11 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     return 'Using local runtime.';
   });
 
-  const deleteProfile = (profileId: string) => runRemoteAction(async () => {
-    const response = await API.remoteDaemon.deleteConnectionProfile(profileId);
-    if (!response.success) throw new Error(response.error || 'Failed to delete profile');
-    return 'Remote profile deleted.';
+  /** Removes a saved computer, every route with it, from this computer's list. */
+  const forgetComputer = (computerId: string) => runRemoteAction(async () => {
+    const response = await API.remoteDaemon.deleteConnectionProfile(computerId);
+    if (!response.success) throw new Error(response.error || 'Pane could not forget this computer. Nothing changed; try again.');
+    return 'Computer forgotten.';
   });
 
   const saveHostConfig = () => runRemoteAction(async () => {
@@ -304,7 +342,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     if (!outcome.success) return false;
     setCreatedToken(outcome.value.token ?? null);
     setPairLabel('');
-    setResult('Paired profile created.');
+    setResult('Device paired.');
     return true;
   };
 
@@ -318,12 +356,12 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     };
     const outcome = await runRemoteRequest(async () => {
       const response = await API.remoteDaemon.upsertConnectionProfile(profile);
-      if (!response.success) throw new Error(response.error || 'Failed to save remote profile');
+      if (!response.success) throw new Error(response.error || 'Failed to save connection');
     });
     if (!outcome.success) return false;
     setProfileLabel('');
     setProfileToken('');
-    setResult('Remote profile saved.');
+    setResult('Connection saved.');
     return true;
   };
 
@@ -343,14 +381,10 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     || (pairUrlDraft.touched && pairBaseUrl !== configuredBaseUrl)
     || (profileUrlDraft.touched && profileBaseUrl !== configuredBaseUrl);
 
-  const resetSubviewDraft = (subview: 'host-setup' | 'connections' | 'advanced-host') => {
+  const resetSubviewDraft = (subview: RemoteAccessSubviewId) => {
     if (subview === 'host-setup') {
       setSetupDraft({ values: setupBaseline, touched: {} });
       setSetupResult(null);
-      return;
-    }
-    if (subview === 'connections') {
-      setConnectionCode('');
       return;
     }
     const baseUrl = formatRemoteBaseUrl(config.host.config.listenHost, config.host.config.listenPort);
@@ -374,6 +408,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     error,
     result,
     setupResult,
+    setupSteps,
     setupDataMode,
     setSetupDataMode: (value: RemoteSetupDataDirectoryMode) => updateSetupField('dataMode', value),
     setupLabel,
@@ -408,6 +443,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     reload,
     setupHost,
     openSetupTerminal,
+    showChecklist,
     copyText,
     createHostCode,
     stopHost,
@@ -417,7 +453,7 @@ export function useRemoteAccessSettings(isOpen: boolean, closeSettings: () => vo
     importConnection,
     useProfile,
     useLocal,
-    deleteProfile,
+    forgetComputer,
     saveHostConfig,
     createPair,
     saveProfile,

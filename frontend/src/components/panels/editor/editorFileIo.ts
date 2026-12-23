@@ -1,8 +1,10 @@
 /**
- * IPC reads for a center editor tab: file bodies (text or a blob URL for
- * images/PDFs) and the per-file git status badge.
+ * IPC reads for a center editor tab: text bodies, streamed read-only previews, or a binary notice and the git status badge.
  */
-import { fileExtension, IMAGE_EXTENSIONS, PDF_EXTENSIONS } from './fileKinds';
+import { OpenTextFile } from '../../../services/openTextFile';
+import { useConfigStore } from '../../../stores/configStore';
+import { getActiveRemoteHostId } from '../../../../../shared/types/remoteDaemon';
+import { filePreviewKind, type FilePreviewKind } from '../../../../../shared/utils/filePreview';
 
 export interface FileItem {
   name: string;
@@ -13,38 +15,33 @@ export interface FileItem {
 export type GitFileStatus = 'clean' | 'modified' | 'untracked';
 
 export type EditorFileContent =
-  | { kind: 'text'; content: string }
-  | { kind: 'binary'; blobUrl: string }
+  | { kind: 'text'; text: OpenTextFile }
+  | { kind: 'media'; mediaKind: 'video' | 'audio' }
+  | { kind: 'unsupported' }
+  | { kind: 'preview'; previewKind: FilePreviewKind }
   | { kind: 'error'; message: string };
 
-export function isBinaryPath(filePath: string): boolean {
-  const ext = fileExtension(filePath);
-  return IMAGE_EXTENSIONS.has(ext) || PDF_EXTENSIONS.has(ext);
-}
+/** After this long without typing, the text is saved. */
+const AUTOSAVE_MS = 1000;
 
-function binaryMimeType(ext: string): string {
-  if (!IMAGE_EXTENSIONS.has(ext)) return 'application/pdf';
-  if (ext === 'jpg') return 'image/jpeg';
-  if (ext === 'ico') return 'image/x-icon';
-  return `image/${ext}`;
-}
-
-export async function readEditorFile(sessionId: string, filePath: string): Promise<EditorFileContent> {
-  if (isBinaryPath(filePath)) {
-    const result = await window.electronAPI.invoke('file:read-binary', { sessionId, filePath });
-    if (!result.success || !result.contentBase64) {
-      return { kind: 'error', message: result.error || 'Failed to load binary file' };
-    }
-    const byteChars = atob(result.contentBase64);
-    const byteArray = new Uint8Array(byteChars.length);
-    for (let i = 0; i < byteChars.length; i++) byteArray[i] = byteChars.charCodeAt(i);
-    const blob = new Blob([byteArray], { type: binaryMimeType(fileExtension(filePath)) });
-    return { kind: 'binary', blobUrl: URL.createObjectURL(blob) };
-  }
-
-  const result = await window.electronAPI.invoke('file:read', { sessionId, filePath });
-  if (!result.success) return { kind: 'error', message: result.error };
-  return { kind: 'text', content: result.content };
+export async function readEditorFile(sessionId: string, filePath: string, machine: () => string | null = () => null): Promise<EditorFileContent> {
+  const previewKind = filePreviewKind(filePath);
+  if (previewKind === 'video' || previewKind === 'audio') return { kind: 'media', mediaKind: previewKind };
+  if (previewKind) return { kind: 'preview', previewKind };
+  const config = useConfigStore.getState().config;
+  const computer = (config && getActiveRemoteHostId(config.remoteDaemon)) ?? '';
+  const opened = await OpenTextFile.open({
+    host: {
+      read: writer => window.electronAPI.invoke('file:read', { sessionId, filePath, writer }),
+      write: request => window.electronAPI.invoke('file:write', { sessionId, filePath, ...request }),
+      closeKept: async id => { await window.electronAPI.invoke('file:close-kept', { sessionId, id }); },
+    },
+    draftKey: `${computer}:${sessionId}:${filePath}`,
+    autosaveMs: AUTOSAVE_MS,
+    machine,
+  });
+  if (opened instanceof OpenTextFile) return { kind: 'text', text: opened };
+  return opened.binary ? { kind: 'unsupported' } : { kind: 'error', message: opened.error ?? 'Could not read the file' };
 }
 
 export async function fetchGitFileStatus(sessionId: string, filePath: string): Promise<GitFileStatus | null> {

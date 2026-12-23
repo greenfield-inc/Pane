@@ -1,33 +1,34 @@
+import { isReadOnlyHost, useReadOnlyHost } from '../../stores/readOnlyHostStore';
 import React, { useCallback, memo, useState, useRef, useEffect, useMemo } from 'react';
-import { Plus, X, Terminal, GitBranch, FileCode, FileDiff, FileText, BarChart3, PanelRight, FolderTree, TerminalSquare, Play, Globe, Pencil } from 'lucide-react';
+import { Plus, X, Terminal, PanelRight, FolderTree, TerminalSquare, Play, Globe, Pencil, Sprout, Boxes } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { cn } from '../../utils/cn';
 import { useHotkey } from '../../hooks/useHotkey';
 import { PanelTabBarProps, PanelCreateOptions } from '../../types/panelComponents';
 import { ToolPanel, ToolPanelType, PANEL_CAPABILITIES } from '../../../../shared/types/panels';
 import { useSession } from '../../contexts/SessionContext';
-import { useConfigStore } from '../../stores/configStore';
+import { isChatTabsEnabled, isNotesEnabled, useConfigStore } from '../../stores/configStore';
+import { showActionError } from '../../stores/errorStore';
+
 import { formatKeyDisplay } from '../../utils/hotkeyUtils';
 import { useHotkeyStore } from '../../stores/hotkeyStore';
 import { Tooltip } from '../ui/Tooltip';
 import { useTitleBarSlotStore } from '../../stores/titleBarSlotStore';
-import { editorPanelState } from '../../services/openFileInEditor';
 import { Kbd } from '../ui/Kbd';
-import { CLI_BRAND_ICONS, getCliBrandIcon } from '../ui/brandIconRegistry';
+import { agentIcon, getCliBrandIcon } from '../ui/brandIconRegistry';
+import { refreshChatAgents, useChatAgents } from '../../stores/chatAgentsStore';
+import { menuChatAgents } from '../../../../shared/chatAgentMenu';
+import { requestOpenSettings } from '../../utils/openSettings';
 import { visibleAgentPresets } from '../../utils/agentPresets';
 import { PanelTabStrip } from './PanelTabStrip';
+import { getPanelIcon } from './panelIcon';
 import { PromoteChatButton } from './PromoteChatButton';
+import { focusChatSoon } from '../../services/regionFocus';
+import { SwitchToChatPaletteEntry } from './SwitchToChat';
 import { CustomCommandForm } from './CustomCommandForm';
+import { AgentFarmProfileDialog } from '../chatTab/AgentFarmProfileDialog';
 import type { WorktreeFileSyncEntry } from '../../../../shared/types/worktreeFileSync';
-
-const ADD_TOOL_MENU_WIDTH = 280;
-const ADD_TOOL_MENU_VIEWPORT_MARGIN = 8;
-const MAX_CUSTOM_COMMAND_LABEL_LENGTH = 18;
-
-function truncateCustomCommandLabel(label: string): string {
-  if (label.length <= MAX_CUSTOM_COMMAND_LABEL_LENGTH) return label;
-  return `${label.slice(0, MAX_CUSTOM_COMMAND_LABEL_LENGTH - 3)}...`;
-}
+import { ADD_TOOL_MENU_VIEWPORT_MARGIN, placeAddToolMenu, truncateCustomCommandLabel } from './addToolMenuLayout';
 
 // Build prompt for setting up intelligent dev command — adapts based on Worktree File Sync config
 function buildSetupRunScriptPrompt(fileSyncEntries?: WorktreeFileSyncEntry[]): string {
@@ -35,7 +36,7 @@ function buildSetupRunScriptPrompt(fileSyncEntries?: WorktreeFileSyncEntry[]): s
   const envEnabled = fileSyncEntries?.some(e => e.path.startsWith('.env') && e.enabled) ?? true;
 
   const depsStep = nodeModulesEnabled
-    ? '3. Dependencies are pre-installed by Pane (node_modules is copied and install runs automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
+    ? '3. Dependencies are pre-installed by Pane (it runs the install automatically in new worktrees). Just verify freshness — if the lock file has changed since node_modules was last updated, re-run the appropriate install command'
     : '3. Auto-detects if deps need installing (package.json mtime > node_modules mtime)';
 
   const envNote = envEnabled
@@ -65,35 +66,6 @@ Analyze this project's actual framework and structure first, then create the com
 IMPORTANT: After creating the script, TEST THE RESTART PATH — run 'node scripts/pane-run-script.js', then kill it ungracefully (Ctrl+C or kill the terminal), then run it again. It must reclaim the same port without EADDRINUSE or lock file errors. A single happy-path run proves nothing. Then commit and merge to main so all future worktrees have it.`;
 }
 
-function getPanelIcon(type: ToolPanelType, panel?: ToolPanel) {
-  // Check for brand-specific terminal panels by title
-  if (type === 'terminal' && panel) {
-    const title = panel.title.toLowerCase();
-    for (const [keyword, IconComponent] of Object.entries(CLI_BRAND_ICONS)) {
-      if (title.includes(keyword)) {
-        return <IconComponent className="w-4 h-4" />;
-      }
-    }
-  }
-  switch (type) {
-    case 'terminal':
-      return <Terminal className="w-4 h-4" />;
-    case 'diff':
-      return <GitBranch className="w-4 h-4" />;
-    case 'explorer':
-      return <FolderTree className="w-4 h-4" />;
-    case 'editor':
-      return panel && editorPanelState(panel)?.diff ? <FileDiff className="w-4 h-4" /> : <FileText className="w-4 h-4" />;
-    case 'logs':
-      return <FileCode className="w-4 h-4" />;
-    case 'dashboard':
-      return <BarChart3 className="w-4 h-4" />;
-    case 'browser':
-      return <Globe className="w-4 h-4" />;
-    default:
-      return null;
-  }
-}
 
 export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   panels,
@@ -128,7 +100,13 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   const session = sessionContext?.session;
   const [resolvedRunScript, setResolvedRunScript] = useState<{ command: string; source: string } | null>(null);
   const { config, fetchConfig, updateConfig } = useConfigStore();
+  const chatTabs = isChatTabsEnabled(config);
+  const chatAgents = menuChatAgents(useChatAgents(chatTabs ? window.electronAPI.chatTab : undefined));
   const [showDropdown, setShowDropdown] = useState(false);
+  // Read the catalog again each time the menu opens, so an agent installed meanwhile is offered.
+  useEffect(() => { if (showDropdown && chatTabs) void refreshChatAgents(window.electronAPI.chatTab); }, [showDropdown, chatTabs]);
+  const readOnly = useReadOnlyHost();
+  const [profileDialogOpen, setProfileDialogOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const addToolButtonRef = useRef<HTMLButtonElement>(null);
   const dropdownMenuRef = useRef<HTMLDivElement>(null);
@@ -199,24 +177,19 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     const updatePosition = () => {
       if (!dropdownRef.current) return;
       const rect = externalAnchorRef.current ?? dropdownRef.current.getBoundingClientRect();
-      const width = Math.min(
-        ADD_TOOL_MENU_WIDTH,
-        window.innerWidth - (ADD_TOOL_MENU_VIEWPORT_MARGIN * 2),
-      );
-      const left = Math.max(
-        ADD_TOOL_MENU_VIEWPORT_MARGIN,
-        Math.min(
-          rect.left,
-          window.innerWidth - width - ADD_TOOL_MENU_VIEWPORT_MARGIN,
-        ),
-      );
+      const { left, minWidth, maxWidth } = placeAddToolMenu({
+        anchorLeft: rect.left,
+        viewportWidth: window.innerWidth,
+        menuWidth: dropdownMenuRef.current?.getBoundingClientRect().width ?? 0,
+      });
       setDropdownStyle({
         position: 'fixed',
         top: rect.bottom + 4,
         left,
         zIndex: 10000,
-        width,
-        maxWidth: `calc(100vw - ${ADD_TOOL_MENU_VIEWPORT_MARGIN * 2}px)`,
+        // The menu is as wide as its widest row (w-max) within these bounds.
+        minWidth,
+        maxWidth,
         maxHeight: Math.max(0, window.innerHeight - rect.bottom - 4 - ADD_TOOL_MENU_VIEWPORT_MARGIN),
         overflowY: 'auto',
         // Pinned under the button's left edge, so that corner is where the menu
@@ -228,9 +201,14 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
     updatePosition();
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
+    // The menu's width follows its rows (the custom command form, a renamed
+    // command), so it is placed again whenever that width changes.
+    const resizeObserver = new ResizeObserver(updatePosition);
+    if (dropdownMenuRef.current) resizeObserver.observe(dropdownMenuRef.current);
     return () => {
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
+      resizeObserver.disconnect();
     };
   }, [showDropdown]);
 
@@ -280,6 +258,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   useEffect(() => {
     const handleOpenRequest = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
+      if (isReadOnlyHost()) return;
       externalAnchorRef.current = event.detail?.rect ?? null;
       setShowDropdown(true);
     };
@@ -344,7 +323,6 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   useHotkey({
     id: 'open-add-tool',
     label: 'Open Add Tool menu',
-    keys: 'mod+t',
     category: 'tabs',
     action: () => setShowDropdown(true),
   });
@@ -389,7 +367,6 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   useHotkey({
     id: 'run-dev-server',
     label: 'Run Dev Server',
-    keys: 'mod+shift+d',
     category: 'tools',
     action: handleRunDevServer,
     enabled: () => !!session,
@@ -400,6 +377,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
   const availablePanelTypes = (Object.keys(PANEL_CAPABILITIES) as ToolPanelType[])
     .filter(type => {
       const capabilities = PANEL_CAPABILITIES[type];
+      if (type === 'notes' && !isNotesEnabled(config)) return false;
 
       // Filter based on context
       if (context === 'project' && !capabilities.canAppearInProjects) return false;
@@ -408,8 +386,8 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
       // Exclude permanent panels
       if (capabilities.permanent) return false;
 
-      // Logs is created by running scripts; editor tabs by opening files
-      if (type === 'logs' || type === 'editor') return false;
+      // Logs is created by running scripts, editor tabs by opening files, device tabs by device_open
+      if (type === 'logs' || type === 'editor' || type === 'device') return false;
 
       // Enforce singleton panels
       if (capabilities.singleton) {
@@ -444,7 +422,8 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
 
   const rightActions = (
         <div className="flex items-center gap-1 flex-shrink-0 ml-auto">
-          {activePanel && <PromoteChatButton key={activePanel.id} panel={activePanel} paneName={session?.name} />}
+          {!readOnly && activePanel && <SwitchToChatPaletteEntry key={`switch-${activePanel.id}`} panel={activePanel} view="pane" />}
+          {!readOnly && activePanel && <PromoteChatButton key={activePanel.id} panel={activePanel} paneName={session?.name} />}
           {/* Run Dev Server button */}
           {session && (
             <Tooltip content={
@@ -463,7 +442,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               <button
                 type="button"
                 aria-label={resolvedRunScript ? `Run ${resolvedRunScript.command}` : 'Set up run script'}
-                className="inline-flex items-center justify-center h-[var(--panel-tab-height)] px-2.5 rounded text-text-tertiary hover:text-status-success hover:bg-surface-hover transition-colors flex-shrink-0"
+                className="needs-full-access inline-flex items-center justify-center h-[var(--panel-tab-height)] px-2.5 rounded text-text-tertiary hover:text-status-success hover:bg-surface-hover transition-colors flex-shrink-0"
                 onClick={handleRunDevServer}
               >
                 <Play aria-hidden="true" className="w-4 h-4" />
@@ -554,6 +533,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
           onPanelClose={handlePanelClose}
           isPrimary
           isFocused={primaryGroupFocused ?? true}
+          quietFocus
           showShortcutHints={!tabsInGroups}
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
@@ -565,12 +545,20 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
 
         {/* Add Panel dropdown button - outside overflow container so dropdown isn't clipped */}
         <div className="relative h-[var(--panel-tab-height)] flex items-center flex-shrink-0" ref={dropdownRef}>
-          <Tooltip content={hotkeyDisplay('open-add-tool') ? <Kbd>{hotkeyDisplay('open-add-tool')}</Kbd> : undefined} side="bottom">
+          <Tooltip
+            content={(
+              <span className="flex items-center gap-2">
+                <span>Add tool</span>
+                {hotkeyDisplay('open-add-tool') && <Kbd size="xs" variant="muted">{hotkeyDisplay('open-add-tool')}</Kbd>}
+              </span>
+            )}
+            side="bottom"
+          >
             <button
               ref={addToolButtonRef}
               type="button"
               className={cn(
-                "inline-flex items-center justify-center h-7 w-7 ml-0.5 text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle",
+                "needs-full-access inline-flex items-center justify-center h-7 w-7 ml-0.5 text-text-tertiary hover:text-text-primary hover:bg-surface-hover rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring-subtle",
                 tabsInGroups && "hidden",
               )}
               onClick={() => setShowDropdown(!showDropdown)}
@@ -589,11 +577,15 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
           </Tooltip>
 
           {showDropdown && (() => {
-            // Track ref index for keyboard navigation
+            // Keyboard navigation follows render order, so each item takes its index while rendering.
             let refIndex = 0;
-            const menuItemClass = "flex items-center gap-2 w-full h-7 px-2.5 text-[13px] text-text-secondary hover:bg-surface-hover hover:text-text-primary focus:bg-surface-hover focus:text-text-primary focus:outline-none text-left";
-            const separator = <hr className="my-1 border-t border-border-primary" />;
-            const otherPanelTypes = availablePanelTypes.filter(t => t !== 'terminal' && t !== 'explorer' && t !== 'browser');
+            const itemRef = () => {
+              const index = refIndex++;
+              return (el: HTMLButtonElement | null) => { dropdownItemsRef.current[index] = el; };
+            };
+            const menuItemClass = "flex items-center gap-2 w-full h-7 px-2.5 rounded text-[13px] text-text-secondary hover:bg-bg-hover hover:text-text-primary focus:bg-bg-hover focus:text-text-primary focus:outline-none text-left";
+            const separator = <hr className="pane-glass-divider my-1 border-t border-border-primary" />;
+            const otherPanelTypes = availablePanelTypes.filter(t => t !== 'terminal' && t !== 'chat' && t !== 'explorer' && t !== 'browser');
             const groupLabel = (label: string) => (
               <div role="presentation" className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-text-muted">{label}</div>
             );
@@ -602,16 +594,83 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
             return createPortal(
             <div
               ref={dropdownMenuRef}
-              className="min-w-[228px] py-1 bg-surface-primary border border-border-primary rounded-md shadow-dropdown z-50"
+              className="pane-glass w-max p-1 z-50"
               style={dropdownStyle}
               role="menu"
               onKeyDown={handleDropdownKeyDown}
+              // Focus follows the pointer, so the hovered item is the only one lit.
+              onMouseMove={event => {
+                const item = event.target instanceof Element ? event.target.closest('button') : null;
+                const index = item ? dropdownItemsRef.current.indexOf(item) : -1;
+                if (index >= 0 && index !== focusedDropdownIndex) setFocusedDropdownIndex(index);
+              }}
             >
+              {/* Chat tabs (D-15): agents open as chats first; terminal agents and a shell follow under "In a terminal". */}
+              {chatTabs && session && (
+                <>
+                  {groupLabel('New tab')}
+                  {chatAgents.map(agent => (
+                    <button
+                      key={`chat-${agent.id}`}
+                      type="button"
+                      ref={itemRef()}
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => {
+                        setShowDropdown(false);
+                        // The new chat's message box takes focus once it shows, as Enter on a chat tab does.
+                        void window.electronAPI.chatTab.create({ sessionId: session.id, agent: agent.id })
+                          .then(({ panelId }) => focusChatSoon(panelId))
+                          .catch(error => showActionError(`Could not open a ${agent.label} chat`, error));
+                      }}
+                    >
+                      {agentIcon(agent, 'w-3.5 h-3.5 flex-shrink-0')}
+                      <span className="truncate">{agent.label}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    ref={itemRef()}
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => { setShowDropdown(false); setProfileDialogOpen(true); }}
+                  >
+                    <Sprout className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">Profile…</span>
+                  </button>
+                  <button
+                    type="button"
+                    ref={itemRef()}
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => { setShowDropdown(false); requestOpenSettings({ category: 'agents' }); }}
+                  >
+                    <Boxes className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span className="truncate">More agents…</span>
+                  </button>
+                  {separator}
+                  {groupLabel('In a terminal')}
+                  {availablePanelTypes.includes('terminal') && agentPresets.map(preset => (
+                    <button
+                      key={`terminal-${preset.id}`}
+                      type="button"
+                      ref={itemRef()}
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => handleAddPanel('terminal', { initialCommand: preset.command, title: preset.title })}
+                    >
+                      <Terminal className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span className="truncate">{preset.title} in Terminal</span>
+                      {shortcut(preset.hotkeyId)}
+                    </button>
+                  ))}
+                </>
+              )}
               {/* Terminal - plain terminal */}
               {availablePanelTypes.includes('terminal') && (
                 <button
                   type="button"
-                  ref={(el) => { dropdownItemsRef.current[refIndex++] = el; }}
+                  ref={itemRef()}
                   role="menuitem"
                   className={menuItemClass}
                   onClick={() => handleAddPanel('terminal')}
@@ -621,11 +680,12 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                   {shortcut('add-tool-terminal')}
                 </button>
               )}
-              {/* Explorer */}
+              {/* Explorer and Browser are not terminals: with chat tabs they sit apart from "In a terminal". */}
+              {chatTabs && session && (availablePanelTypes.includes('explorer') || availablePanelTypes.includes('browser')) && separator}
               {availablePanelTypes.includes('explorer') && (
                 <button
                   type="button"
-                  ref={(el) => { dropdownItemsRef.current[refIndex++] = el; }}
+                  ref={itemRef()}
                   role="menuitem"
                   className={menuItemClass}
                   onClick={() => {
@@ -641,7 +701,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               {availablePanelTypes.includes('browser') && (
                 <button
                   type="button"
-                  ref={(el) => { dropdownItemsRef.current[refIndex++] = el; }}
+                  ref={itemRef()}
                   role="menuitem"
                   className={menuItemClass}
                   onClick={() => handleAddPanel('browser')}
@@ -650,18 +710,18 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                   <span className="truncate">Browser</span>
                 </button>
               )}
-              {availablePanelTypes.includes('terminal') && agentPresets.length > 0 && (
+              {!chatTabs && availablePanelTypes.includes('terminal') && agentPresets.length > 0 && (
                 <>
                   {separator}
                   {groupLabel('Presets')}
                 </>
               )}
               {/* Built-in agents */}
-              {availablePanelTypes.includes('terminal') && agentPresets.map(preset => (
+              {!chatTabs && availablePanelTypes.includes('terminal') && agentPresets.map(preset => (
                 <button
                   key={preset.id}
                   type="button"
-                  ref={(el) => { dropdownItemsRef.current[refIndex++] = el; }}
+                  ref={itemRef()}
                   role="menuitem"
                   className={menuItemClass}
                   onClick={() => handleAddPanel('terminal', {
@@ -677,7 +737,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               {availablePanelTypes.includes('terminal') && separator}
               {/* Saved custom commands */}
               {availablePanelTypes.includes('terminal') && customCommands.map((cmd, index) => {
-                const currentRefIndex = refIndex++;
+                const itemRefCallback = itemRef();
                 const shortcutDisplay = hotkeyDisplay(`add-tool-custom-${index}`);
                 const displayName = truncateCustomCommandLabel(cmd.name);
                 return (
@@ -693,7 +753,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                     side="bottom"
                   >
                     <button
-                      ref={(el) => { dropdownItemsRef.current[currentRefIndex] = el; }}
+                      ref={itemRefCallback}
                       type="button"
                       role="menuitem"
                       className={cn(menuItemClass, 'min-w-0 flex-1')}
@@ -729,7 +789,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                       setShowCustomInput(true);
                     }}
                     aria-label={`Rename ${cmd.name} shortcut`}
-                    title="Rename profile"
+                    title="Rename command"
                   >
                     <Pencil className="w-3 h-3" />
                   </button>
@@ -772,7 +832,7 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
                 ) : (
                   <button
                     type="button"
-                    ref={(el) => { dropdownItemsRef.current[refIndex++] = el; }}
+                    ref={itemRef()}
                     role="menuitem"
                     className={menuItemClass}
                     onClick={() => { setEditingCustomIndex(null); setShowCustomInput(true); }}
@@ -785,17 +845,16 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
               {/* Other panel types (terminal, explorer and browser are listed above) */}
               {otherPanelTypes.length > 0 && separator}
               {otherPanelTypes.map((type) => {
-                const currentRefIndex = refIndex++;
                 return (
                 <button
                   key={type}
                   type="button"
-                  ref={(el) => { dropdownItemsRef.current[currentRefIndex] = el; }}
+                  ref={itemRef()}
                   role="menuitem"
                   className={menuItemClass}
                   onClick={() => handleAddPanel(type)}
                 >
-                  {getPanelIcon(type)}
+                  {getPanelIcon(type, undefined, 'w-3.5 h-3.5 flex-shrink-0')}
                   <span className="capitalize">{type}</span>
                 </button>
               );})}
@@ -810,6 +869,12 @@ export const PanelTabBar: React.FC<PanelTabBarProps> = memo(({
         {controlsOnTitlePlane && trailingSlot ? createPortal(rightActions, trailingSlot) : rightActions}
       </div>
     </div>
+    {profileDialogOpen && session && (
+      <AgentFarmProfileDialog
+        onClose={() => setProfileDialogOpen(false)}
+        onCreate={async launch => { await window.electronAPI.chatTab.create({ sessionId: session.id, launch }); }}
+      />
+    )}
 
     </>
   );

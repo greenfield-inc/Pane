@@ -1,28 +1,70 @@
 import { IpcMain } from 'electron';
 import { execFile } from 'child_process';
 import type { AppServices } from './types';
-import type { AppConfig, UpdateConfigRequest } from '../types/config';
-import type { PaneCommandRegistry, PaneCommandValue } from '../daemon/commandRegistry';
-import type { RemotePwaAffordances, RemotePwaSessionAgents } from '../../../shared/types/remoteDaemon';
+import type { AppConfig } from '../types/config';
+import type { UpdateConfigRequest } from '../../../shared/types/config';
+import { glassesPaneCaller, readOnlyPaneCaller, type PaneCommandRegistry, type PaneCommandValue } from '../daemon/commandRegistry';
+import type { RemotePwaAffordances, RemotePwaSessionAgents, RemoteSettingsPatch } from '../../../shared/types/remoteDaemon';
+import { SHORTCUT_LETTER, sharedShortcutLetter } from '../../../shared/utils/terminalShortcuts';
 import type { VoiceTranscriptionMode } from '../../../shared/types/voiceTranscription';
 import { ShellDetector } from '../utils/shellDetector';
+import { machineOs } from '../services/workspaceMachine';
+import { analyticsDisabledByEnvironment, type ConfigManager } from '../services/configManager';
 import { syncAutoStartOnBoot } from '../utils/autoStart';
 import { applyManagedAgentsMdSetting } from '../services/agentContextManager';
 import { syncPaneMcpForApp } from '../services/paneMcpRegistration';
 import { isPaneHomeSkillEnabled, syncPaneHomeSkill } from '../services/paneHomeSkill';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { boundary, decodeBoundary, type BoundarySchema } from '../../../shared/validation/boundaryDecoder';
 import { AppearanceValidationError } from '../../../shared/types/appearance';
 import { agentPresetsForPlatform } from '../../../shared/constants/agentLaunchPresets';
 import { normalizePaneChatAgent, type PaneChatAgent } from '../../../shared/types/paneChat';
+import { getPaneEventSink } from '../core/runtime';
+import { checkDeepgramKey } from '../services/voiceTranscriptionService';
+import { PaneError, paneErrorText } from '../../../shared/paneError';
+import { VOICE_KEY_FIELDS, voiceKeyProblem, type VoiceKeyField } from '../../../shared/voice/voiceKeys';
+import { isConfiguredAgent } from '../../../shared/agents';
+
+/** The config the renderer sees: analytics off whenever main has it off (the environment, an unread config.json), so it sends nothing. */
+function rendererConfig(config: AppConfig, configManager: ConfigManager): AppConfig {
+  const disabledByEnvironment = analyticsDisabledByEnvironment();
+  if (configManager.isAnalyticsEnabled() || (!disabledByEnvironment && config.analytics?.enabled === false)) return config;
+  return { ...config, analytics: { ...config.analytics, enabled: false, ...(disabledByEnvironment && { disabledByEnvironment: true }) } };
+}
+
+/**
+ * The affordances with what the desktop's New Session page reads from the same config: the profiles
+ * pinned in the Profiles tab and whether a new Session starts pinned. Older hosts omit both, and
+ * this one omits them for glasses and read-only devices.
+ */
+type HostAffordances = RemotePwaAffordances & Pick<AppConfig, 'pinnedProfiles' | 'defaultSessionPinned'>;
 
 export function registerConfigHandlers(
   ipcMain: IpcMain,
   { app, configManager, claudeCodeManager, databaseService, getMainWindow, sessionManager }: AppServices,
   commandRegistry?: PaneCommandRegistry,
 ): void {
+  // The renderer follows config edits made outside it (keyboard overrides from a
+  // hand-edited config.json, a second window), not only its own updates.
+  configManager.on('config-updated', (config: AppConfig) => {
+    getMainWindow()?.webContents.send('config:updated', rendererConfig(config, configManager));
+  });
+
   if (commandRegistry) {
-    commandRegistry.register('remote:pwa-affordances', (): RemotePwaAffordances => {
+    const buildAffordances = (): HostAffordances => {
       const config = configManager.getConfig();
+      // A read-only device can use none of these, and a shortcut or command can hold anything the owner typed.
+      if (readOnlyPaneCaller()) {
+        const configured = { cleanup: false, recorded: false, streaming: false, fal: false, deepgram: false, openRouter: false };
+        return {
+          terminalShortcuts: [],
+          customCommands: [],
+          voiceTranscription: { ...buildRemotePwaVoiceAffordance(config), availableModes: [], configured },
+          sessionAgents: buildRemotePwaSessionAgents(undefined),
+          chatTabsEnabled: config.chatTabsEnabled === true,
+          os: machineOs(process.platform),
+          resumePausedOnOpen: false,
+        };
+      }
       return {
         terminalShortcuts: (config.terminalShortcuts ?? []).map(shortcut => ({
           id: shortcut.id,
@@ -37,9 +79,32 @@ export function registerConfigHandlers(
         })),
         voiceTranscription: buildRemotePwaVoiceAffordance(config),
         sessionAgents: buildRemotePwaSessionAgents(config.defaultOrchestratorAgent),
+        chatTabsEnabled: config.chatTabsEnabled === true,
+        os: machineOs(process.platform),
+        resumePausedOnOpen: config.resumePausedOnOpen === true,
+        ...(!glassesPaneCaller() && {
+          pinnedProfiles: config.pinnedProfiles ?? [],
+          defaultSessionPinned: config.defaultSessionPinned === true,
+        }),
+        ...(!glassesPaneCaller() && process.platform === 'darwin' && config.remoteScreenEnabled === true && { remoteScreen: true }),
       };
-    });
+    };
+    commandRegistry.register('remote:pwa-affordances', buildAffordances);
     commandRegistry.bindChannel(ipcMain, 'remote:pwa-affordances');
+
+    // The settings a paired phone may write: the shortcut list and voice keys. Key sharing has its own commands.
+    commandRegistry.register('remote:settings:update', async (patch: PaneCommandValue): Promise<HostAffordances> => {
+      const unknown = Object.keys(decodeBoundary(patch, boundary.jsonObject)).filter(field => !(field in remoteSettingsFields));
+      if (unknown.length > 0) throw new Error(`remote:settings:update does not accept ${unknown.join(', ')}`);
+      const decoded: RemoteSettingsPatch = decodeBoundary(patch, boundary.object(remoteSettingsFields));
+      const taken = sharedShortcutLetter(decoded.terminalShortcuts ?? []);
+      if (taken) throw new Error(`Two enabled shortcuts use the letter ${taken}`);
+      assertVoiceKeys(decoded);
+      await configManager.updateConfig(decoded);
+      notifySettingsChanged();
+      return buildAffordances();
+    });
+    commandRegistry.bindChannel(ipcMain, 'remote:settings:update');
 
     // Terminals spawn on the active host, so a remote client reads and sets the host's shell.
     commandRegistry.register('terminal:get-shell-settings', () => ({
@@ -58,7 +123,7 @@ export function registerConfigHandlers(
     try {
       // Always reload from disk to pick up external changes (e.g., from setup scripts)
       const config = await configManager.reloadFromDisk();
-      return { success: true, data: config };
+      return { success: true, data: rendererConfig(config, configManager) };
     } catch (error) {
       console.error('Failed to get config:', error);
       return { success: false, error: 'Failed to get config' };
@@ -79,6 +144,7 @@ export function registerConfigHandlers(
           && updates.agentContext.mcpToolsets.join(',') !== (oldConfig.agentContext?.mcpToolsets ?? []).join(','));
       const homeSkillChanged = updates.agentContext?.homeSkill !== undefined
         && updates.agentContext.homeSkill !== isPaneHomeSkillEnabled(oldConfig);
+      assertVoiceKeys(updates);
 
       let updatedConfig = await configManager.updateConfig(
         managedAgentsMdChanged && updates.agentContext?.managedAgentsMd === false
@@ -142,15 +208,22 @@ export function registerConfigHandlers(
         }
       }
 
-      return { success: true, data: updatedConfig };
+      notifySettingsChanged();
+      return { success: true, data: rendererConfig(updatedConfig, configManager) };
     } catch (error) {
       console.error('Failed to update config:', error);
       if (error instanceof AppearanceValidationError) {
         return { success: false, error: error.message };
       }
+      if (error instanceof PaneError) {
+        return { success: false, error: paneErrorText(error) };
+      }
       return { success: false, error: 'Failed to update config' };
     }
   });
+
+  // Desktop Settings only, so a paired device can't make this host send keys to Deepgram.
+  ipcMain.handle('config:check-deepgram-key', async (_event, key: string) => checkDeepgramKey(key));
 
   ipcMain.handle('config:get-session-preferences', async () => {
     try {
@@ -188,7 +261,7 @@ export function registerConfigHandlers(
 
         const enumerateWindowsFonts = (): void => {
           const psCommand = `[System.Reflection.Assembly]::LoadWithPartialName('System.Drawing') | Out-Null; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }`;
-          execFile('powershell.exe', ['-NoProfile', '-Command', psCommand], { timeout: 10000 }, (psError, psStdout) => {
+          execFile('powershell.exe', ['-NoProfile', '-Command', psCommand], { timeout: 10000, windowsHide: true }, (psError, psStdout) => {
             if (psError) {
               console.warn('[Config] PowerShell font enumeration failed:', psError.message);
               resolve([]);
@@ -272,8 +345,44 @@ export function registerConfigHandlers(
   });
 }
 
+/** Refuses a voice key that can't be one, such as pasted prose, before anything is saved. */
+function assertVoiceKeys(patch: Partial<Record<VoiceKeyField, string>>): void {
+  for (const field of VOICE_KEY_FIELDS) {
+    const value = patch[field];
+    const problem = value === undefined ? null : voiceKeyProblem(field, value);
+    if (problem) throw new PaneError('ERR_VOICE_KEY_INVALID', `${problem.message} No settings were saved.`, problem.next);
+  }
+}
+
+/** Tells phones and desktop to refetch `remote:pwa-affordances`. Carries no values, so no key ever rides an event. */
+function notifySettingsChanged(): void {
+  getPaneEventSink().send('remote:settings-changed');
+}
+
+const shortcutLetter: BoundarySchema<string> = {
+  decode(current) {
+    const value = boundary.string.decode(current);
+    return SHORTCUT_LETTER.test(value) ? value : current.fail('expected one letter from a to z');
+  },
+};
+
+const remoteSettingsFields = {
+  terminalShortcuts: boundary.optional(boundary.array(boundary.object({
+    id: boundary.nonEmptyString,
+    label: boundary.string,
+    key: shortcutLetter,
+    text: boundary.string,
+    enabled: boundary.boolean,
+  }))),
+  deepgramApiKey: boundary.optional(boundary.nonEmptyString),
+  openRouterApiKey: boundary.optional(boundary.nonEmptyString),
+  falApiKey: boundary.optional(boundary.nonEmptyString),
+};
+
 function buildRemotePwaSessionAgents(configuredAgent: PaneChatAgent | undefined): RemotePwaSessionAgents {
-  const agents = agentPresetsForPlatform(process.platform).map(preset => preset.id);
+  const agents = agentPresetsForPlatform(process.platform)
+    .map(preset => preset.id)
+    .filter(isConfiguredAgent);
   const preferred = normalizePaneChatAgent(configuredAgent);
   return { agents, defaultAgent: agents.includes(preferred) ? preferred : agents[0] ?? preferred };
 }
@@ -282,8 +391,9 @@ function buildRemotePwaVoiceAffordance(config: AppConfig): RemotePwaAffordances[
   const fal = hasConfiguredValue(config.falApiKey, process.env.FAL_KEY);
   const deepgram = hasConfiguredValue(config.deepgramApiKey, process.env.DEEPGRAM_API_KEY);
   const openRouter = hasConfiguredValue(config.openRouterApiKey, process.env.OPENROUTER_API_KEY);
-  const recorded = fal && openRouter;
-  const streaming = deepgram && openRouter;
+  // OpenRouter only cleans up the text; each mode works without it.
+  const recorded = fal;
+  const streaming = deepgram;
   const availableModes: VoiceTranscriptionMode[] = [];
 
   if (streaming) {

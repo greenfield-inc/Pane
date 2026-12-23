@@ -1,25 +1,49 @@
+import { SESSION_INSTRUCTION_MODES } from '../../../shared/types/sessionProfile';
 import { validateCustomCommandResume } from '../../../shared/types/customCommandResume';
 import { EventEmitter } from 'events';
-import type { AnalyticsIdentity, AppConfig } from '../types/config';
+import type { AppConfig } from '../types/config';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import { DEFAULT_PANE_CHAT_AGENT, normalizePaneChatAgent } from '../../../shared/types/paneChat';
-import { createDefaultRemoteDaemonConfig, normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
+import { DEFAULT_TERMINAL_FONT_SIZE } from '../../../shared/types/appearance';
+import { DEFAULT_AUTO_PAUSE_HOURS, DEFAULT_CHAT_RELEASE_MINUTES } from '../../../shared/types/autoPause';
+import { DEFAULT_BACKGROUND_ACTIVITY } from '../../../shared/types/backgroundActivity';
+import { DEFAULT_PORT_PROBES_ENABLED, parsePortRanges } from '../../../shared/types/portProbes';
+import { createDefaultRemoteDaemonConfig, needsComputersConversion, normalizeRemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
+import { customLinkSchema, type CustomLink } from '../../../shared/types/customLinks';
 import type { WorktreeFileSyncEntry } from '../../../shared/types/worktreeFileSync';
 import { DEFAULT_WORKTREE_FILE_SYNC_ENTRIES } from '../../../shared/types/worktreeFileSync';
 import fs from 'fs/promises';
 import { watch, type FSWatcher } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { isDeepStrictEqual } from 'util';
 import { HOME_GIT_SCAN_WARNING, isHomeDirectory } from '../utils/gitScanSafety';
 import { getAppDirectory } from '../utils/appDirectory';
+import { PaneError } from '../../../shared/paneError';
+import { CustomThemeManager } from './customThemeManager';
+import { CUSTOM_THEME_FILE } from '../../../shared/types/customTheme';
 import { clearShellPathCache } from '../utils/shellPath';
-import { boundary, decodeBoundary } from '../../../shared/validation/boundaryDecoder';
+import { restampCardsOn, restampExperimentalSwitches, restampHealthNotifications, restampNotifySwitch, restampSharedCredentials } from './sharedCredentials';
+import {
+  boundary,
+  decodeBoundary,
+  decodeOptionalBoundary,
+  type JsonValue,
+} from '../../../shared/validation/boundaryDecoder';
+import {
+  type KeyboardShortcutOverrides,
+  collectActiveBindings,
+  findChordConflicts,
+  normalizeKeyboardShortcutOverrides,
+} from '../../../shared/utils/keyboardBindings';
+import { keyPlatformFor } from '../../../shared/utils/keyboardChords';
+import { MACHINE_COLOR_NAMES } from '../../../shared/utils/machineColor';
+import type { MachineMarkOverride, MachineMarkOverrides } from '../../../shared/utils/machineMarks';
 import {
   AppearanceValidationError,
   DEFAULT_APPEARANCE,
-  isLightTheme,
-  isTheme,
+  isThemeChoice,
   normalizeAppearance,
-  type AppearanceConfig,
 } from '../../../shared/types/appearance';
 
 const DEFAULT_POSTHOG_API_KEY = 'phc_wir25CCsjr2NsZGEdlWNdvwcNG1XDjhxc9RyL5KDCf1';
@@ -27,6 +51,11 @@ const LEGACY_POSTHOG_HOST = 'https://us.i.posthog.com';
 const DEFAULT_POSTHOG_HOST = 'https://runpane.com/api/c';
 /** Bump when agentContext defaults change for existing configs (2: repo AGENTS.md off). */
 export const AGENT_CONTEXT_DEFAULTS_VERSION = 2;
+
+/** DO_NOT_TRACK=1 or a non-empty RUNPANE_TELEMETRY_DISABLED turns off all analytics, whatever config.json says. */
+export function analyticsDisabledByEnvironment(): boolean {
+  return process.env.DO_NOT_TRACK === '1' || Boolean(process.env.RUNPANE_TELEMETRY_DISABLED);
+}
 
 function defaultAnalyticsConfig(): NonNullable<AppConfig['analytics']> {
   return {
@@ -36,19 +65,126 @@ function defaultAnalyticsConfig(): NonNullable<AppConfig['analytics']> {
   };
 }
 
+const machineMarksSchema = boundary.record(boundary.object({
+  letters: boundary.optional(boundary.string),
+  color: boundary.optional(boundary.enumeration(...MACHINE_COLOR_NAMES)),
+}));
+
+/** customLinks as Settings › Links can show them: hand-edited entries missing a field are dropped and logged. */
+function decodeCustomLinks(saved: CustomLink[]): CustomLink[] {
+  const entries: readonly unknown[] = Array.isArray(saved) ? saved : [saved];
+  const links = entries.flatMap((entry) => decodeOptionalBoundary(entry, customLinkSchema) ?? []);
+  const dropped = entries.length - links.length;
+  if (dropped > 0) {
+    console.warn(`[ConfigManager] customLinks: ignored ${dropped} malformed entries in config.json. Each needs enabled, id, label, pattern and urlTemplate; add them again in Settings › Links.`);
+  }
+  return links;
+}
+
+/** Machine marks as saved: only the known parts, and no entry left with nothing in it. */
+function decodeMachineMarks(update: MachineMarkOverrides): MachineMarkOverrides {
+  const marks: MachineMarkOverrides = {};
+  for (const [key, { letters, color }] of Object.entries(decodeBoundary(update, machineMarksSchema))) {
+    const mark: MachineMarkOverride = {};
+    if (letters) mark.letters = letters;
+    if (color) mark.color = color;
+    if (mark.letters || mark.color) marks[key] = mark;
+  }
+  return marks;
+}
+
+const MAX_COMMIT_ATTEMPTS = 5;
+const WATCH_DEBOUNCE_MS = 150;
+const INVALID_CONFIG_RETRY_MS = 2_000;
+
+type DiskRead = { kind: 'missing' } | { kind: 'invalid'; reason: string } | { kind: 'ok'; text: string };
+type ConfigKey = keyof AppConfig;
+
+/** The updates whose value differs from `known`: what the caller is changing. */
+function pickChanged(known: AppConfig, updates: Partial<AppConfig>): Partial<AppConfig> {
+  const changed: Partial<AppConfig> = {};
+  // SAFETY: Object.keys of a Partial<AppConfig> are AppConfig keys.
+  for (const key of Object.keys(updates) as ConfigKey[]) {
+    if (!isDeepStrictEqual(updates[key], known[key])) Object.assign(changed, { [key]: updates[key] });
+  }
+  return changed;
+}
+
+/** `current` with the override ids that `update` sets or removes relative to `known`. */
+function mergeChangedOverrides(
+  known: KeyboardShortcutOverrides | undefined,
+  current: KeyboardShortcutOverrides | undefined,
+  update: KeyboardShortcutOverrides | undefined,
+): KeyboardShortcutOverrides | undefined {
+  const updateIds = decodeOptionalBoundary(update, boundary.jsonObject);
+  if (!updateIds || !update) return update;
+  const knownIds = { ...decodeOptionalBoundary(known, boundary.jsonObject) };
+  const merged = { ...decodeOptionalBoundary(current, boundary.jsonObject) };
+  for (const [id, value] of Object.entries(updateIds)) {
+    if (!isDeepStrictEqual(value, knownIds[id])) merged[id] = value;
+  }
+  for (const id of Object.keys(knownIds)) {
+    if (!(id in updateIds)) delete merged[id];
+  }
+  // SAFETY: every value came from one of the three override maps; the map is normalized again at runtime and kept verbatim like a hand edit.
+  return merged as KeyboardShortcutOverrides;
+}
+
+/**
+ * The keymap notice (D-236) for a config.json without `keymapNotice`. Only a
+ * config the Pane app saved before the VS Code keymap gets it: every save by
+ * the app since v0.0.1 carries `sessionCreationPreferences`. A file made
+ * before Pane's first launch, such as the one remote host setup writes, has no
+ * old keys to be told about.
+ */
+function keymapNoticeForUnmarkedConfig(loaded: Partial<AppConfig>): 'pending' | 'seen' {
+  return loaded.sessionCreationPreferences === undefined ? 'seen' : 'pending';
+}
+
+/**
+ * Profiles goes on once for every install, whatever its config.json said (D-718). The marker is
+ * saved in the same write, so turning Profiles off afterwards sticks.
+ */
+const PROFILES_TURNED_ON = { sessionProfilesEnabled: true, profilesTurnedOnOnce: true } satisfies Partial<AppConfig>;
+
+const cliOnlyConfigSchema = boundary.object({ analytics: boundary.object({ installId: boundary.string }) });
+
+/**
+ * The install id from a config.json holding only what the runpane CLI writes before Pane's first
+ * start, `{ analytics: { installId } }`. Pane saves every setting, so such a file is a fresh install.
+ */
+function cliOnlyInstallId(text: string): string | undefined {
+  const saved: unknown = JSON.parse(text);
+  const installId = decodeOptionalBoundary(saved, cliOnlyConfigSchema)?.analytics.installId;
+  return installId && isDeepStrictEqual(saved, { analytics: { installId } }) ? installId : undefined;
+}
+
 export class ConfigManager extends EventEmitter {
+  private lastLoggedShortcutDiagnostics = '';
   private config: AppConfig;
   private configPath: string;
   private configDir: string;
   private fileWatcher: FSWatcher | null = null;
+  /** custom-theme.json, which lives beside config.json and rides the same folder watch. */
+  readonly customTheme: CustomThemeManager;
   private lastConfigJson: string = '';
   private saveConfigQueue: Promise<void> = Promise.resolve();
+  private hasReadConfigFile = false;
+  /** config.json exists but Pane has never read it, so its analytics settings are unknown. */
+  private configUnreadSinceLaunch = false;
+  private diskCheckTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Keys changed in memory while config.json did not parse; saved once it does. */
+  private pendingKeys = new Set<ConfigKey>();
+  /** Pane's copy before the first change held back while config.json did not parse. */
+  private heldBase: AppConfig | null = null;
 
   constructor(defaultGitPath?: string) {
     super();
     this.configDir = getAppDirectory();
     this.configPath = path.join(this.configDir, 'config.json');
+    this.customTheme = new CustomThemeManager(this.configDir, this);
     this.config = {
+      machineId: randomUUID(),
       gitRepoPath: defaultGitPath || '',
       usePtyHost: process.platform === 'win32',
       verbose: false,
@@ -58,24 +194,36 @@ export class ConfigManager extends EventEmitter {
       deepgramApiKey: undefined,
       voiceTranscriptionMode: 'streaming',
       systemPromptAppend: undefined,
-      runScript: undefined,
-      theme: 'light-rounded',
-      appearanceMode: 'system',
-      systemLightTheme: 'light-rounded',
-      systemDarkTheme: 'dark',
+      ...DEFAULT_APPEARANCE,
       highContrast: false,
+      reduceTransparency: false,
       terminalFontFamily: 'Geist Mono',
-      terminalFontSize: 14,
+      terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
       terminalPowerMode: 'performance',
       defaultPermissionMode: 'ignore',
       defaultModel: 'sonnet',
       defaultOrchestratorAgent: DEFAULT_PANE_CHAT_AGENT,
+      // A fresh install opens agents as chat tabs (D-329).
+      chatTabsEnabled: true,
+      notesEnabled: false,
+      sessionGroupsEnabled: false,
+      remoteScreenEnabled: false,
+      todosEnabled: false,
+      // Startup turns it on (PROFILES_TURNED_ON); off here, so a config.json Pane can't read leaves it off.
+      sessionProfilesEnabled: false,
       autoStartOnBoot: true,
       keepAwakeWhileSessionsActive: true,
-      stravuApiKey: undefined,
-      stravuServerUrl: '', // Stravu integration disabled
+      keepAwakeWhilePluggedIn: true,
+      keepAwakeOnBattery: false,
+      backgroundActivity: DEFAULT_BACKGROUND_ACTIVITY,
+      portProbesEnabled: DEFAULT_PORT_PROBES_ENABLED,
+      portProbeExcludedPorts: '',
+      resumePausedOnOpen: false,
+      autoPauseEnabled: true,
+      autoPauseAfterHours: DEFAULT_AUTO_PAUSE_HOURS,
+      chatIdleReleaseMinutes: DEFAULT_CHAT_RELEASE_MINUTES,
       notifications: {
-        playSound: true,
+        playSound: false,
         enabled: true
       },
       sessionCreationPreferences: {
@@ -102,6 +250,9 @@ export class ConfigManager extends EventEmitter {
       remoteDaemon: createDefaultRemoteDaemonConfig(),
       keyboardShortcutsEnabled: true,
       commandPaletteShortcutEnabled: true,
+      arrowKeysOpenSessions: true,
+      // A fresh install starts on the VS Code keymap, so it has nothing to be told.
+      keymapNotice: 'seen',
       terminalShortcuts: [
         {
           id: 'default-root-cause',
@@ -111,24 +262,24 @@ export class ConfigManager extends EventEmitter {
           enabled: true
         },
         {
-          id: 'default-codex-review',
-          label: 'Codex review loop',
+          id: 'default-plan-first',
+          label: 'Plan before editing',
+          key: 'p',
+          text: 'Before you change any code, explain your plan in a few short steps and wait for my go-ahead.',
+          enabled: true
+        },
+        {
+          id: 'default-review-diff',
+          label: 'Review your own diff',
           key: 'r',
-          text: "Prepare a PR once done with changes, then run in a subagent 'codex review --base main' and wait for it to respond. Read its response and make the fixes it suggests. Continue in a loop until it says there are no longer any issues.",
+          text: "Before you say you're done, review your own diff. Fix any bugs, leftover debug code, or missed edge cases.",
           enabled: true
         },
         {
-          id: 'default-rebase-merge-release',
-          label: 'Rebase, merge & release',
-          key: 'd',
-          text: 'Rebase main and merge the PR to main, then bump a release patch.',
-          enabled: true
-        },
-        {
-          id: 'default-review-and-release',
-          label: 'Review and release loop',
-          key: 's',
-          text: "Prepare a PR once done with changes, then run in a subagent 'codex review --base main' and wait for it to respond. Read its response and make the fixes it suggests. Continue in a loop until it says there are no longer any issues. Once there are no issues, rebase main and merge the PR to main, then bump a release patch.",
+          id: 'default-show-it-works',
+          label: 'Show it works',
+          key: 't',
+          text: 'Show me it works: run the relevant tests or the app and share the real output.',
           enabled: true
         }
       ],
@@ -137,134 +288,244 @@ export class ConfigManager extends EventEmitter {
   }
 
   async initialize(): Promise<void> {
-    await this.enqueueConfigWrite(() => this.initializeFromDisk());
+    const { restamped } = await this.enqueueConfigWrite(() => this.initializeFromDisk(true));
+    // Lets key sharing pick up a key edited by hand.
+    if (restamped) this.emit('config-updated', this.config);
+    this.customTheme.loadSync();
+    await this.customTheme.deselectIfSelected();
   }
 
-  private async initializeFromDisk(): Promise<void> {
-    // Ensure the config directory exists
+  /**
+   * Reads config.json and loads it if it changed since Pane last saw it. Only
+   * startup persists a migration here: a reload writes nothing, so it can never
+   * race an outside edit, and its migration is saved with the next update.
+   */
+  private async initializeFromDisk(persistMigration: boolean): Promise<{ changed: boolean; restamped: boolean }> {
+    const unchanged = { changed: false, restamped: false };
     await fs.mkdir(this.configDir, { recursive: true });
-    
-    try {
-      const data = await fs.readFile(this.configPath, 'utf-8');
-      // SAFETY: initialize immediately normalizes boundary-sensitive fields before assigning the parsed config.
-      const loadedConfig = JSON.parse(data) as AppConfig;
-      const normalizedAppearance = normalizeAppearance(loadedConfig);
-      for (const diagnostic of normalizedAppearance.diagnostics) {
-        console.error(`[ConfigManager] appearance: ${diagnostic}`);
+    for (let attempt = 0; ; attempt++) {
+      const disk = await this.readConfigFile();
+      const installId = persistMigration && disk.kind === 'ok' ? cliOnlyInstallId(disk.text) : undefined;
+      if (disk.kind === 'missing' || installId) {
+        // A fresh install — create with defaults, keeping the CLI's install id
+        if (persistMigration) this.config = { ...this.config, ...PROFILES_TURNED_ON };
+        if (installId) this.config.analytics = { ...this.config.analytics!, installId };
+        if (await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
+        return unchanged;
       }
-      
-      // Migrate legacy notification fields from older config files.
-      // notifyWhenBackgrounded -> enabled (if enabled is not explicitly set)
-      // notifyWhenViewingOtherPanel is dropped silently.
-      const incomingNotifications = decodeBoundary(
-        loadedConfig.notifications,
-        boundary.optional(boundary.object({
-          playSound: boundary.optional(boundary.boolean),
-          enabled: boundary.optional(boundary.boolean),
-          notifyWhenBackgrounded: boundary.optional(boundary.boolean),
-          notifyWhenViewingOtherPanel: boundary.optional(boundary.boolean),
-        })),
-      );
-      const migratedNotifications = incomingNotifications
-        ? {
-            playSound: incomingNotifications.playSound ?? this.config.notifications!.playSound,
-            enabled: incomingNotifications.enabled ?? incomingNotifications.notifyWhenBackgrounded ?? this.config.notifications!.enabled,
-          }
-        : this.config.notifications!;
-
-      // Merge loaded config with defaults, ensuring nested settings exist
-      this.config = {
-        ...this.config,
-        ...loadedConfig,
-        ...normalizedAppearance.appearance,
-        notifications: migratedNotifications,
-        sessionCreationPreferences: {
-          ...this.config.sessionCreationPreferences,
-          ...loadedConfig.sessionCreationPreferences,
-          selectedTools: {
-            ...this.config.sessionCreationPreferences?.selectedTools,
-            ...loadedConfig.sessionCreationPreferences?.selectedTools
-          },
-          claudeConfig: {
-            ...this.config.sessionCreationPreferences?.claudeConfig,
-            ...loadedConfig.sessionCreationPreferences?.claudeConfig
-          }
-        },
-        analytics: {
-          ...this.config.analytics!,
-          ...loadedConfig.analytics
-        },
-        agentContext: {
-          ...this.config.agentContext!,
-          ...loadedConfig.agentContext
-        },
-        defaultOrchestratorAgent: normalizePaneChatAgent(
-          loadedConfig.defaultOrchestratorAgent ?? this.config.defaultOrchestratorAgent,
-        ),
-        remoteDaemon: normalizeRemoteDaemonConfig(loadedConfig.remoteDaemon),
-        // Use !== undefined to distinguish "user cleared all entries" (empty array → preserve)
-        // from "field absent in config file" (→ use defaults)
-        worktreeFileSync: loadedConfig.worktreeFileSync !== undefined
-          ? loadedConfig.worktreeFileSync
-          : DEFAULT_WORKTREE_FILE_SYNC_ENTRIES
-      };
-
-      let shouldPersistMigration = normalizedAppearance.migrated;
-      if (loadedConfig.agentContext?.registerMcp === undefined) {
-        this.config.agentContext = { ...this.config.agentContext, registerMcp: true };
-        shouldPersistMigration = true;
-        console.log('[ConfigManager] Pane now registers its MCP server with Claude Code, Codex, and Cursor.');
-      }
-      if ((loadedConfig.agentContext?.defaultsVersion ?? 0) < AGENT_CONTEXT_DEFAULTS_VERSION) {
-        // Version 2 stopped editing repositories by default. Configs saved under
-        // the old default carry managedAgentsMd: true without the user choosing
-        // it, so turn it off once; the caller then removes Pane's section from
-        // repos exactly as the settings toggle does. A later opt-in sticks.
-        this.config.agentContext = {
-          ...this.config.agentContext,
-          managedAgentsMd: false,
-          defaultsVersion: AGENT_CONTEXT_DEFAULTS_VERSION,
-          cleanupPending: true,
-        };
-        shouldPersistMigration = true;
-      }
-      if (this.config.analytics?.posthogHost === LEGACY_POSTHOG_HOST) {
-        this.config.analytics.posthogHost = DEFAULT_POSTHOG_HOST;
-        shouldPersistMigration = true;
-      }
-      if (shouldPersistMigration) {
-        await this.writeConfigToDisk(this.config);
-      }
-    } catch (error: unknown) {
-      let errorCode: string | undefined;
-      try {
-        errorCode = decodeBoundary(error, boundary.object({
-          code: boundary.optional(boundary.string),
-        })).code;
-      } catch {
-        errorCode = undefined;
-      }
-      const isNotFound = errorCode === 'ENOENT';
-      if (isNotFound) {
-        // Config file doesn't exist — create with defaults
-        await this.writeConfigToDisk(this.config);
-      } else {
-        // Config exists but is corrupted — log and keep defaults in memory
+      if (disk.kind === 'invalid') {
         // Do NOT overwrite the file (user might want to recover it)
-        console.error('[ConfigManager] Failed to parse config file, using defaults:', error);
+        this.logInvalidConfig(disk.reason);
+        this.configUnreadSinceLaunch = true;
+        return unchanged;
       }
+      if (this.hasReadConfigFile && disk.text === this.lastConfigJson) return unchanged;
+      const loaded = this.tryLoadConfigText(disk.text, persistMigration);
+      if (!loaded) {
+        this.configUnreadSinceLaunch = true;
+        return unchanged;
+      }
+      const { persist, emit } = loaded;
+      if (persistMigration && persist && await this.commitConfig(this.config, disk) === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
+      return { changed: true, restamped: emit };
     }
   }
 
-  private async writeConfigToDisk(config: AppConfig): Promise<void> {
+  /** loadConfigText, logging instead of throwing when the file cannot be decoded. */
+  private tryLoadConfigText(data: string, startup = false) {
+    try {
+      return this.loadConfigText(data, startup);
+    } catch (error) {
+      this.logInvalidConfig(error instanceof Error ? error.message : 'could not be decoded');
+      return null;
+    }
+  }
+
+  /** Normalizes config.json's text onto the in-memory config. Throws when a field cannot be decoded. */
+  private loadConfigText(data: string, startup: boolean) {
+    const lastRead = this.hasReadConfigFile ? this.config : null;
+    // SAFETY: initialize immediately normalizes boundary-sensitive fields before assigning the parsed config.
+    const loadedConfig = JSON.parse(data) as AppConfig;
+    // Drop keys from the removed Stravu integration so they leave the file on the next save.
+    for (const legacyKey of ['stravuApiKey', 'stravuServerUrl']) {
+      Reflect.deleteProperty(loadedConfig, legacyKey);
+    }
+    const normalizedAppearance = normalizeAppearance(loadedConfig);
+    for (const diagnostic of normalizedAppearance.diagnostics) {
+      console.error(`[ConfigManager] appearance: ${diagnostic}`);
+    }
+    
+    // Migrate legacy notification fields from older config files.
+    // notifyWhenBackgrounded -> enabled (if enabled is not explicitly set)
+    // notifyWhenViewingOtherPanel is dropped silently.
+    const incomingNotifications = decodeBoundary(
+      loadedConfig.notifications,
+      boundary.optional(boundary.object({
+        playSound: boundary.optional(boundary.boolean),
+        enabled: boundary.optional(boundary.boolean),
+        notifyWhenBackgrounded: boundary.optional(boundary.boolean),
+        notifyWhenViewingOtherPanel: boundary.optional(boundary.boolean),
+      })),
+    );
+    const migratedNotifications = incomingNotifications
+      ? {
+          playSound: incomingNotifications.playSound ?? this.config.notifications!.playSound,
+          enabled: incomingNotifications.enabled ?? incomingNotifications.notifyWhenBackgrounded ?? this.config.notifications!.enabled,
+        }
+      : this.config.notifications!;
+
+    // Merge loaded config with defaults, ensuring nested settings exist
+    this.config = {
+      ...this.config,
+      ...loadedConfig,
+      ...normalizedAppearance.appearance,
+      notifications: migratedNotifications,
+      sessionCreationPreferences: {
+        ...this.config.sessionCreationPreferences,
+        ...loadedConfig.sessionCreationPreferences,
+        selectedTools: {
+          ...this.config.sessionCreationPreferences?.selectedTools,
+          ...loadedConfig.sessionCreationPreferences?.selectedTools
+        },
+        claudeConfig: {
+          ...this.config.sessionCreationPreferences?.claudeConfig,
+          ...loadedConfig.sessionCreationPreferences?.claudeConfig
+        }
+      },
+      analytics: {
+        ...this.config.analytics!,
+        ...loadedConfig.analytics
+      },
+      agentContext: {
+        ...this.config.agentContext!,
+        ...loadedConfig.agentContext
+      },
+      defaultSessionInstructionMode: SESSION_INSTRUCTION_MODES.find(mode => mode === loadedConfig.defaultSessionInstructionMode),
+      defaultOrchestratorAgent: normalizePaneChatAgent(
+        loadedConfig.defaultOrchestratorAgent ?? this.config.defaultOrchestratorAgent,
+      ),
+      // A config saved without the key had chat tabs off; only a fresh install starts with them on (D-329).
+      chatTabsEnabled: loadedConfig.chatTabsEnabled ?? false,
+      keymapNotice: loadedConfig.keymapNotice ?? keymapNoticeForUnmarkedConfig(loadedConfig),
+      remoteDaemon: normalizeRemoteDaemonConfig(loadedConfig.remoteDaemon),
+      ...(loadedConfig.customLinks !== undefined && { customLinks: decodeCustomLinks(loadedConfig.customLinks) }),
+      // Use !== undefined to distinguish "user cleared all entries" (empty array → preserve)
+      // from "field absent in config file" (→ use defaults)
+      worktreeFileSync: loadedConfig.worktreeFileSync !== undefined
+        ? loadedConfig.worktreeFileSync
+        : DEFAULT_WORKTREE_FILE_SYNC_ENTRIES
+    };
+
+    let shouldPersistMigration = normalizedAppearance.migrated;
+    // While Pane runs, a file that lost the marker (an old copy put back) doesn't turn Profiles on again.
+    if ((startup ? loadedConfig : this.config).profilesTurnedOnOnce !== true) {
+      Object.assign(this.config, PROFILES_TURNED_ON);
+      shouldPersistMigration = true;
+    }
+    if (loadedConfig.agentContext?.registerMcp === undefined) {
+      this.config.agentContext = { ...this.config.agentContext, registerMcp: true };
+      shouldPersistMigration = true;
+      console.log('[ConfigManager] Pane now registers its MCP server with Claude Code, Codex, and Cursor.');
+    }
+    if ((loadedConfig.agentContext?.defaultsVersion ?? 0) < AGENT_CONTEXT_DEFAULTS_VERSION) {
+      // Version 2 stopped editing repositories by default. Configs saved under
+      // the old default carry managedAgentsMd: true without the user choosing
+      // it, so turn it off once; the caller then removes Pane's section from
+      // repos exactly as the settings toggle does. A later opt-in sticks.
+      this.config.agentContext = {
+        ...this.config.agentContext,
+        managedAgentsMd: false,
+        defaultsVersion: AGENT_CONTEXT_DEFAULTS_VERSION,
+        cleanupPending: true,
+      };
+      shouldPersistMigration = true;
+    }
+    if (this.config.analytics?.posthogHost === LEGACY_POSTHOG_HOST) {
+      this.config.analytics.posthogHost = DEFAULT_POSTHOG_HOST;
+      shouldPersistMigration = true;
+    }
+    const restamped = restampSharedCredentials(this.config, 'untimed');
+    if (restamped) {
+      this.config.sharedCredentials = restamped;
+      shouldPersistMigration = true;
+    }
+    // A switch that changed on disk since the last read here was edited by hand.
+    const switchRestamped = lastRead ? restampNotifySwitch(lastRead, this.config) : null;
+    if (switchRestamped !== null) {
+      this.config.notifyEnabledChangedAt = switchRestamped;
+      shouldPersistMigration = true;
+    }
+    const cardsOnRestamped = lastRead ? restampCardsOn(lastRead, this.config) : null;
+    if (cardsOnRestamped !== null) {
+      this.config.notifyCardsOnChangedAt = cardsOnRestamped;
+      shouldPersistMigration = true;
+    }
+    const healthRestamped = lastRead ? restampHealthNotifications(lastRead, this.config) : null;
+    if (healthRestamped !== null) {
+      this.config.machineHealthNotificationsChangedAt = healthRestamped;
+      shouldPersistMigration = true;
+    }
+    // A config from before install ids keeps the id this run created (the defaults' or the last read's).
+    if (!loadedConfig.machineId) shouldPersistMigration = true;
+    // A config from before computers (D-51) saves its converted computers; the old entries stay beside them.
+    if (needsComputersConversion(loadedConfig.remoteDaemon)) shouldPersistMigration = true;
+    if (!this.applyKeyboardShortcutOverrides(loadedConfig.keyboardShortcutOverrides)) {
+      delete this.config.keyboardShortcutOverrides;
+    }
+    this.hasReadConfigFile = true;
+    this.lastConfigJson = data;
+    return { persist: shouldPersistMigration, emit: restamped !== null || switchRestamped !== null || cardsOnRestamped !== null };
+  }
+
+  private async readConfigFile(): Promise<DiskRead> {
+    let text: string;
+    try {
+      text = await fs.readFile(this.configPath, 'utf-8');
+    } catch (error) {
+      const { code, message } = decodeBoundary(error, boundary.object({
+        code: boundary.optional(boundary.string),
+        message: boundary.optional(boundary.string),
+      }));
+      if (code === 'ENOENT') return { kind: 'missing' };
+      return { kind: 'invalid', reason: message ?? 'unreadable' };
+    }
+    try {
+      JSON.parse(text);
+    } catch (error) {
+      return { kind: 'invalid', reason: error instanceof Error ? error.message : 'not JSON' };
+    }
+    return { kind: 'ok', text };
+  }
+
+  private logInvalidConfig(reason: string): void {
+    console.error(
+      `[ConfigManager] ${this.configPath} could not be read or is not valid JSON, so Pane is not saving over it. ` +
+      'Settings changed meanwhile stay in memory and are saved once the file parses again.',
+      reason,
+    );
+  }
+
+  /**
+   * Atomically replaces config.json with `config`, unless the file changed since
+   * `basis` was read: then nothing is written and the caller re-reads and retries.
+   */
+  private async commitConfig(config: AppConfig, basis: DiskRead): Promise<'written' | 'conflict'> {
     const configJson = JSON.stringify(config, null, 2);
     await fs.mkdir(this.configDir, { recursive: true });
     const tmpPath = `${this.configPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-
     try {
       await fs.writeFile(tmpPath, configJson);
+      const now = await this.readConfigFile();
+      const unchanged = now.kind === basis.kind && (now.kind !== 'ok' || (basis.kind === 'ok' && now.text === basis.text));
+      if (!unchanged) {
+        await fs.unlink(tmpPath).catch(() => {});
+        return 'conflict';
+      }
       await fs.rename(tmpPath, this.configPath);
+      // What Pane wrote is what it has read: the watcher and the next write skip reloading it.
       this.lastConfigJson = configJson;
+      this.hasReadConfigFile = true;
+      return 'written';
     } catch (error) {
       await fs.unlink(tmpPath).catch(() => {});
       throw error;
@@ -277,85 +538,49 @@ export class ConfigManager extends EventEmitter {
     return queuedWrite;
   }
 
-  private async saveConfig(): Promise<void> {
-    await this.enqueueConfigWrite(() => this.writeConfigToDisk(this.config));
-  }
-
   getConfig(): AppConfig {
     return this.config;
   }
 
   /**
    * Reload config from disk. Use this when external processes (like setup scripts)
-   * may have modified the config file.
+   * may have modified the config file. Emits 'config-updated' when it changed.
    */
   async reloadFromDisk(): Promise<AppConfig> {
-    await this.initialize();
-    console.log('[ConfigManager] Reloaded config from disk');
+    const { changed } = await this.enqueueConfigWrite(() => this.initializeFromDisk(false));
+    if (changed) {
+      console.log('[ConfigManager] Reloaded config from disk');
+      this.emit('config-updated', this.config);
+    }
     return this.config;
   }
 
   /**
-   * Start watching config file for external changes (e.g., from setup scripts).
-   * Emits 'config-updated' when the file changes.
+   * Watch config.json for outside edits (by hand, a script, another agent):
+   * each settles for a moment, then reloads and emits 'config-updated'. Pane's
+   * own writes are recognised by their content and ignored.
    */
   startWatching(): void {
-    if (this.fileWatcher) return; // Already watching
-
+    if (this.fileWatcher) return;
+    const fileName = path.basename(this.configPath);
     try {
-      this.lastConfigJson = JSON.stringify(this.config);
-
-      const handleFileChange = async () => {
-        try {
-          // Small delay to let the file finish writing
-          await new Promise(resolve => setTimeout(resolve, 100));
-
-          const data = await fs.readFile(this.configPath, 'utf-8');
-
-          // Only emit if content actually changed
-          if (data !== this.lastConfigJson) {
-            this.lastConfigJson = data;
-            await this.initialize();
-            console.log('[ConfigManager] Config file changed externally, reloaded');
-            this.emit('config-updated', this.config);
-          }
-        } catch (err) {
-          console.error('[ConfigManager] Error reloading config after file change:', err);
-        }
-      };
-
-      const setupWatcher = () => {
-        if (this.fileWatcher) {
-          this.fileWatcher.close();
-        }
-
-        this.fileWatcher = watch(this.configPath, { persistent: false }, async (eventType) => {
-          // Handle both 'change' and 'rename' events
-          // 'rename' occurs when using atomic writes (tmp + mv pattern)
-          if (eventType === 'change' || eventType === 'rename') {
-            await handleFileChange();
-
-            // On rename, the watched inode may have changed, so reattach the watcher
-            if (eventType === 'rename') {
-              console.log('[ConfigManager] Config file renamed/replaced, reattaching watcher');
-              // Small delay before reattaching to let filesystem settle
-              setTimeout(() => setupWatcher(), 200);
-            }
-          }
-        });
-      };
-
-      setupWatcher();
+      // The directory, not the file: an atomic replace (tmp + rename) swaps the file's inode.
+      this.fileWatcher = watch(this.configDir, { persistent: false }, (_eventType, changed) => {
+        if (changed === null || changed === CUSTOM_THEME_FILE) this.customTheme.scheduleReload();
+        if (changed !== null && changed !== fileName) return;
+        this.scheduleDiskCheck(WATCH_DEBOUNCE_MS);
+      });
+      this.fileWatcher.on('error', (error) => console.error('[ConfigManager] Config file watcher failed:', error));
       console.log('[ConfigManager] Watching config file for external changes');
     } catch (err) {
       console.error('[ConfigManager] Failed to start file watcher:', err);
     }
   }
 
-  /**
-   * Stop watching config file.
-   */
   stopWatching(): void {
+    this.customTheme.dispose();
+    if (this.diskCheckTimer) clearTimeout(this.diskCheckTimer);
+    this.diskCheckTimer = null;
     if (this.fileWatcher) {
       this.fileWatcher.close();
       this.fileWatcher = null;
@@ -363,80 +588,242 @@ export class ConfigManager extends EventEmitter {
     }
   }
 
+  /** Reloads after an outside edit, and saves settings held back while the file did not parse. */
+  private scheduleDiskCheck(delayMs: number): void {
+    if (this.diskCheckTimer) clearTimeout(this.diskCheckTimer);
+    this.diskCheckTimer = setTimeout(() => {
+      this.diskCheckTimer = null;
+      void this.checkDisk();
+    }, delayMs);
+    this.diskCheckTimer.unref?.();
+  }
+
+  private async checkDisk(): Promise<void> {
+    try {
+      if (this.pendingKeys.size > 0) {
+        await this.updateConfigWith(() => ({}));
+        return;
+      }
+      if ((await this.enqueueConfigWrite(() => this.initializeFromDisk(false))).changed) {
+        console.log('[ConfigManager] Config file changed externally, reloaded');
+        this.emit('config-updated', this.config);
+      }
+    } catch (err) {
+      console.error('[ConfigManager] Error reloading config after file change:', err);
+    }
+  }
+
   async updateConfig(updates: Partial<AppConfig>): Promise<AppConfig> {
     if (updates.defaultSessionResume) validateCustomCommandResume(updates.defaultSessionResume);
+    // Throws a PaneError naming the entry Settings cannot read, before anything is saved.
+    if (updates.portProbeExcludedPorts !== undefined) parsePortRanges(updates.portProbeExcludedPorts);
     for (const command of updates.customCommands ?? []) {
       if (command.resume) validateCustomCommandResume(command.resume);
     }
     return this.updateConfigWith(() => updates);
   }
 
-  async updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>): Promise<AppConfig> {
+  /**
+   * Applies `update` to config.json as it is on disk now, not to Pane's last
+   * copy: the file is re-read first, only the keys `update` changes are
+   * applied, and the write is retried if the file changes before it lands.
+   * Edits made outside Pane to other keys survive. If the file does not parse,
+   * it is left alone: the change is kept in memory and saved once it does, or,
+   * with `durable`, refused, for a caller that acts on the change being on disk.
+   */
+  async updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>, { durable = false }: { durable?: boolean } = {}): Promise<AppConfig> {
     return this.enqueueConfigWrite(async () => {
-      const updates = update(this.getConfig());
-      const analytics = updates.analytics !== undefined
-        ? { ...defaultAnalyticsConfig(), ...this.config.analytics, ...updates.analytics }
-        : this.config.analytics;
-      const agentContext = updates.agentContext !== undefined
-        ? { ...this.config.agentContext, ...updates.agentContext }
-        : this.config.agentContext;
-      const next: AppConfig = {
-        ...this.config,
-        ...updates,
-        analytics,
-        agentContext,
-        defaultOrchestratorAgent: 'defaultOrchestratorAgent' in updates
-          ? normalizePaneChatAgent(updates.defaultOrchestratorAgent)
-          : this.config.defaultOrchestratorAgent,
-        remoteDaemon: 'remoteDaemon' in updates
-          ? normalizeRemoteDaemonConfig(updates.remoteDaemon)
-          : this.config.remoteDaemon,
-      };
-
-      if (updates.agentContext !== undefined) {
-        decodeBoundary(updates.agentContext, boundary.object({
-          managedAgentsMd: boundary.optional(boundary.boolean),
-          homeSkill: boundary.optional(boundary.boolean),
-          defaultsVersion: boundary.optional(boundary.number),
-        }));
+      const known = this.config;
+      let reloaded = false;
+      try {
+        for (let attempt = 0; ; attempt++) {
+          const disk = await this.readConfigFile();
+          if (disk.kind === 'ok' && (!this.hasReadConfigFile || disk.text !== this.lastConfigJson)) {
+            if (!this.tryLoadConfigText(disk.text)) {
+              if (durable) throw this.configUnsaved();
+              return this.holdUpdate(known, update(this.config));
+            }
+            reloaded = true;
+          }
+          if (disk.kind === 'invalid') {
+            this.logInvalidConfig(disk.reason);
+            if (durable) throw this.configUnsaved();
+            return this.holdUpdate(known, update(this.config));
+          }
+          // Held changes apply against the copy they changed, so a fixed file still holding the old value doesn't undo them.
+          const current = this.heldBase ? this.applyUpdates(this.heldBase, this.config, this.pendingUpdates(known)) : this.config;
+          const updates = update(current);
+          const next = this.applyUpdates(known, current, updates);
+          const result = await this.commitConfig(next, disk);
+          if (result === 'conflict' && attempt < MAX_COMMIT_ATTEMPTS) continue;
+          if (result === 'conflict') {
+            throw new Error(`[ConfigManager] ${this.configPath} kept changing while Pane saved; nothing was written`);
+          }
+          this.pendingKeys.clear();
+          this.heldBase = null;
+          this.config = next;
+          if ('additionalPaths' in updates) {
+            clearShellPathCache();
+            console.log('[ConfigManager] Additional paths updated, cleared PATH cache');
+          }
+          this.emit('config-updated', this.config);
+          return this.getConfig();
+        }
+      } catch (error) {
+        // The save failed, but an outside edit it loaded is already Pane's copy: say so.
+        if (reloaded) this.emit('config-updated', this.config);
+        throw error;
       }
-      this.validateAppearanceUpdate(updates, next);
-      await this.writeConfigToDisk(next);
-      this.config = next;
-
-      if ('additionalPaths' in updates) {
-        clearShellPathCache();
-        console.log('[ConfigManager] Additional paths updated, cleared PATH cache');
-      }
-      this.emit('config-updated', this.config);
-      return this.getConfig();
     });
   }
 
-  private validateAppearanceUpdate(updates: Partial<AppConfig>, next: AppConfig): void {
+  private configUnsaved(): PaneError {
+    return new PaneError('CONFIG_INVALID', `Pane can't read its settings file, ${this.configPath}, so it can't save to it. Nothing was changed.`, 'Fix the file so it is valid JSON, then try again.');
+  }
+
+  /** The file does not parse: apply the change in memory only, and save it once the file is fixed. */
+  private holdUpdate(known: AppConfig, rawUpdates: Partial<AppConfig>): AppConfig {
+    // Before the file was ever read, an analytics write builds on defaults, not the person's settings: drop it.
+    const updates = this.hasReadConfigFile ? rawUpdates : { ...rawUpdates, analytics: known.analytics };
+    // SAFETY: Object.keys of a Partial<AppConfig> are AppConfig keys.
+    const changedKeys = Object.keys(pickChanged(known, updates)) as ConfigKey[];
+    if (changedKeys.length > 0) {
+      this.heldBase ??= known;
+      for (const key of changedKeys) this.pendingKeys.add(key);
+      this.config = this.applyUpdates(known, known, updates);
+      this.emit('config-updated', this.config);
+    }
+    if (this.pendingKeys.size > 0) this.scheduleDiskCheck(INVALID_CONFIG_RETRY_MS);
+    return this.getConfig();
+  }
+
+  /** Settings held back while the file did not parse, as updates against the file now. */
+  private pendingUpdates(known: AppConfig): Partial<AppConfig> {
+    const held: Partial<AppConfig> = {};
+    for (const key of this.pendingKeys) Object.assign(held, { [key]: known[key] });
+    return held;
+  }
+
+  /**
+   * `current` (config.json as just read) with the keys in `updates` that differ
+   * from `known` (Pane's copy the caller saw) applied. Partial objects (notify,
+   * analytics, agentContext) merge field by field; the shortcut override map
+   * applies only the ids that changed from `known`, so an id another writer
+   * added survives a save of a map that predates it, and an id removed from
+   * `known` is still removed.
+   */
+  private applyUpdates(known: AppConfig, current: AppConfig, rawUpdates: Partial<AppConfig>): AppConfig {
+    const updates = pickChanged(known, rawUpdates);
+    const analytics = updates.analytics !== undefined
+      ? { ...defaultAnalyticsConfig(), ...current.analytics, ...updates.analytics }
+      : current.analytics;
+    const agentContext = updates.agentContext !== undefined
+      ? { ...current.agentContext, ...updates.agentContext }
+      : current.agentContext;
+    // Notify settings arrive one field at a time from Settings and the tray menu.
+    const notify = updates.notify !== undefined ? { ...current.notify, ...updates.notify } : current.notify;
+    // So do machine health settings, from Settings and the Resources page.
+    const machineHealth = updates.machineHealth !== undefined ? { ...current.machineHealth, ...updates.machineHealth } : current.machineHealth;
+    const next: AppConfig = {
+      ...current,
+      ...updates,
+      analytics,
+      agentContext,
+      notify,
+      machineHealth,
+      defaultSessionInstructionMode: 'defaultSessionInstructionMode' in updates
+        ? SESSION_INSTRUCTION_MODES.find(mode => mode === updates.defaultSessionInstructionMode)
+        : current.defaultSessionInstructionMode,
+      defaultOrchestratorAgent: 'defaultOrchestratorAgent' in updates
+        ? normalizePaneChatAgent(updates.defaultOrchestratorAgent)
+        : current.defaultOrchestratorAgent,
+      remoteDaemon: 'remoteDaemon' in updates
+        ? normalizeRemoteDaemonConfig(updates.remoteDaemon)
+        : current.remoteDaemon,
+    };
+    if ('keyboardShortcutOverrides' in updates) {
+      next.keyboardShortcutOverrides = mergeChangedOverrides(
+        known.keyboardShortcutOverrides,
+        current.keyboardShortcutOverrides,
+        updates.keyboardShortcutOverrides,
+      );
+    }
+
+    if (updates.machineMarks !== undefined) next.machineMarks = decodeMachineMarks(updates.machineMarks);
+    if (updates.agentContext !== undefined) {
+      decodeBoundary(updates.agentContext, boundary.object({
+        managedAgentsMd: boundary.optional(boundary.boolean),
+        homeSkill: boundary.optional(boundary.boolean),
+        defaultsVersion: boundary.optional(boundary.number),
+      }));
+    }
+    next.sharedCredentials = restampSharedCredentials(next, 'now') ?? next.sharedCredentials;
+    // A value from another machine arrives with that machine's time; anything else is the person, here.
+    if (!('notifyEnabledChangedAt' in rawUpdates)) {
+      next.notifyEnabledChangedAt = restampNotifySwitch(current, next) ?? next.notifyEnabledChangedAt;
+    }
+    if (!('notifyCardsOnChangedAt' in rawUpdates)) {
+      next.notifyCardsOnChangedAt = restampCardsOn(current, next) ?? next.notifyCardsOnChangedAt;
+    }
+    if (!('machineHealthNotificationsChangedAt' in rawUpdates)) {
+      next.machineHealthNotificationsChangedAt = restampHealthNotifications(current, next) ?? next.machineHealthNotificationsChangedAt;
+    }
+    if (!('experimentalSwitchesChangedAt' in rawUpdates)) {
+      next.experimentalSwitchesChangedAt = restampExperimentalSwitches(current, next) ?? next.experimentalSwitchesChangedAt;
+    }
+    this.validateAppearanceUpdate(updates);
+    if (!this.applyKeyboardShortcutOverrides(next.keyboardShortcutOverrides, next)) {
+      delete next.keyboardShortcutOverrides;
+    }
+    return next;
+  }
+
+  /**
+   * Logs anything malformed or conflicting in the override map (once per
+   * distinct message set) and says whether the map stays in config: any
+   * non-empty object is kept verbatim, so unknown ids and malformed values from
+   * hand edits or newer versions survive a downgrade and are only ignored at
+   * runtime; `{}` and non-objects are dropped.
+   */
+  private applyKeyboardShortcutOverrides(rawOverrides: JsonValue | undefined, config: AppConfig = this.config): boolean {
+    const normalized = normalizeKeyboardShortcutOverrides(rawOverrides);
+    const messages = normalized.diagnostics.map(message =>
+      `[ConfigManager] keyboardShortcutOverrides: ${message}`
+    );
+    const conflicts = findChordConflicts(collectActiveBindings({
+      overrides: rawOverrides,
+      terminalShortcuts: config.terminalShortcuts,
+      customCommands: config.customCommands,
+      keyPlatform: keyPlatformFor(process.platform),
+      // No platform gate: a Windows host can open a WSL project where
+      // platform-limited commands (Cursor) are active.
+    }));
+    for (const conflict of conflicts) {
+      messages.push(
+        `[ConfigManager] keyboardShortcutOverrides conflict: ${conflict.chord} is bound to ${conflict.ids.join(' and ')}`
+      );
+    }
+    const diagnosticKey = messages.join('\n');
+    if (diagnosticKey !== this.lastLoggedShortcutDiagnostics) {
+      this.lastLoggedShortcutDiagnostics = diagnosticKey;
+      for (const message of messages) console.warn(message);
+    }
+    const parsed = decodeOptionalBoundary(rawOverrides, boundary.jsonObject);
+    return parsed !== undefined && Object.keys(parsed).length > 0;
+  }
+
+  private validateAppearanceUpdate(updates: Partial<AppConfig>): void {
     if ('appearanceMode' in updates && updates.appearanceMode !== 'system' && updates.appearanceMode !== 'fixed') {
       throw new AppearanceValidationError('appearanceMode must be system or fixed');
     }
-    if ('theme' in updates && !isTheme(updates.theme)) {
+    if ('theme' in updates && !isThemeChoice(updates.theme)) {
       throw new AppearanceValidationError('theme must be a valid palette');
     }
-    if ('systemLightTheme' in updates && (!isTheme(updates.systemLightTheme) || !isLightTheme(updates.systemLightTheme))) {
-      throw new AppearanceValidationError('systemLightTheme must be a light palette');
+    if ('systemLightTheme' in updates && !isThemeChoice(updates.systemLightTheme)) {
+      throw new AppearanceValidationError('systemLightTheme must be a valid palette');
     }
-    if ('systemDarkTheme' in updates && (!isTheme(updates.systemDarkTheme) || isLightTheme(updates.systemDarkTheme))) {
-      throw new AppearanceValidationError('systemDarkTheme must be a dark palette');
-    }
-    const appearance: AppearanceConfig = {
-      appearanceMode: next.appearanceMode ?? DEFAULT_APPEARANCE.appearanceMode,
-      theme: next.theme ?? DEFAULT_APPEARANCE.theme,
-      systemLightTheme: next.systemLightTheme ?? DEFAULT_APPEARANCE.systemLightTheme,
-      systemDarkTheme: next.systemDarkTheme ?? DEFAULT_APPEARANCE.systemDarkTheme,
-    };
-    if (!isLightTheme(appearance.systemLightTheme)) {
-      throw new AppearanceValidationError('systemLightTheme must be a light palette');
-    }
-    if (isLightTheme(appearance.systemDarkTheme)) {
-      throw new AppearanceValidationError('systemDarkTheme must be a dark palette');
+    if ('systemDarkTheme' in updates && !isThemeChoice(updates.systemDarkTheme)) {
+      throw new AppearanceValidationError('systemDarkTheme must be a valid palette');
     }
   }
 
@@ -467,24 +854,10 @@ export class ConfigManager extends EventEmitter {
     return path.join(this.configDir, 'sessions.db');
   }
 
-  getAnthropicApiKey(): string | undefined {
-    return this.config.anthropicApiKey;
-  }
+
 
   getSystemPromptAppend(): string | undefined {
     return this.config.systemPromptAppend;
-  }
-
-  getRunScript(): string[] | undefined {
-    return this.config.runScript;
-  }
-
-  getStravuApiKey(): string | undefined {
-    return this.config.stravuApiKey;
-  }
-
-  getStravuServerUrl(): string {
-    return this.config.stravuServerUrl || ''; // Stravu integration disabled
   }
 
   getDefaultModel(): string {
@@ -512,47 +885,48 @@ export class ConfigManager extends EventEmitter {
     return this.config.analytics || defaultAnalyticsConfig();
   }
 
+  /** Off while the environment opts out, or while a config.json that may hold analytics off has never been read. */
   isAnalyticsEnabled(): boolean {
-    return this.config.analytics?.enabled ?? true;
+    const unread = this.configUnreadSinceLaunch && !this.hasReadConfigFile;
+    return !analyticsDisabledByEnvironment() && !unread && (this.config.analytics?.enabled ?? true);
   }
 
   getAnalyticsDistinctId(): string | undefined {
     return this.config.analytics?.distinctId;
   }
 
-  private ensureAnalyticsConfig(): NonNullable<AppConfig['analytics']> {
-    if (!this.config.analytics) {
-      this.config.analytics = defaultAnalyticsConfig();
-    }
-    return this.config.analytics;
-  }
-
   async getOrCreateAnalyticsInstallId(): Promise<string> {
-    const analytics = this.ensureAnalyticsConfig();
-    if (!analytics.installId) {
-      analytics.installId = `install_${randomUUID()}`;
-      await this.saveConfig();
-    }
-    return analytics.installId;
+    const existing = this.config.analytics?.installId;
+    if (existing) return existing;
+    const created = `install_${randomUUID()}`;
+    const config = await this.updateConfigWith(current => (
+      current.analytics?.installId ? {} : { analytics: { ...current.analytics!, installId: created } }
+    ));
+    return config.analytics?.installId ?? created;
   }
 
   async setAnalyticsDistinctId(distinctId: string): Promise<void> {
-    const analytics = this.ensureAnalyticsConfig();
-    analytics.distinctId = distinctId;
-    await this.saveConfig();
+    await this.updateConfigWith(current => ({ analytics: { ...current.analytics!, distinctId } }));
   }
 
+  /**
+   * A lookup that found nothing keeps the stored GitHub name and email hash: `gh`
+   * fails while offline, and losing them would move the leaderboard entry to another name.
+   */
   async setAnalyticsIdentity(identity: AnalyticsIdentity): Promise<void> {
-    const analytics = this.ensureAnalyticsConfig();
-    analytics.distinctId = identity.distinctId;
-    analytics.identitySource = identity.identitySource;
-    analytics.installId = identity.installId ?? analytics.installId;
-    analytics.githubUsername = identity.githubUsername;
-    analytics.githubEmail = identity.githubEmail;
-    analytics.gitEmail = identity.gitEmail;
-    analytics.gitEmailHash = identity.gitEmailHash;
-    analytics.gitUserName = identity.gitUserName;
-    await this.saveConfig();
+    await this.updateConfigWith(current => ({
+      analytics: {
+        ...current.analytics!,
+        distinctId: identity.distinctId,
+        identitySource: identity.identitySource,
+        installId: identity.installId ?? current.analytics?.installId,
+        githubUsername: identity.githubUsername || current.analytics?.githubUsername,
+        githubEmail: identity.githubEmail,
+        gitEmail: identity.gitEmail,
+        gitEmailHash: identity.gitEmailHash || current.analytics?.gitEmailHash,
+        gitUserName: identity.gitUserName,
+      },
+    }));
   }
 
   /**

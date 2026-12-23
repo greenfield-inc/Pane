@@ -1,19 +1,21 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
 import { API } from '../utils/api';
-import type { CreateSessionRequest } from '../types/session';
+import type { CreateSessionRequest } from '../../../shared/types/session';
 import type { Project } from '../types/project';
 import { useErrorStore } from '../stores/errorStore';
-import { GitBranch, ChevronRight, ChevronDown, X, Search, Check, GitFork, Pin } from 'lucide-react';
+import { GitBranch, ChevronRight, ChevronDown, X, Search, Check, GitFork, MessageSquare, Pin } from 'lucide-react';
 import { Toggle } from './ui/Toggle';
 import { Modal, ModalHeader, ModalBody, ModalFooter } from './ui/Modal';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
+import { Bone, Skeleton, SkeletonSwap, TextBone, LoadingStatus } from './ui/Skeleton';
 import { useSessionPreferencesStore, type SessionCreationPreferences } from '../stores/sessionPreferencesStore';
 import { useSessionStore } from '../stores/sessionStore';
-import { areKeyboardShortcutsEnabled, useConfigStore } from '../stores/configStore';
-import { generatePaneName, sanitizePaneName } from '../utils/paneName';
+import { useNavigationStore } from '../stores/navigationStore';
+import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { areKeyboardShortcutsEnabled, isProfilesEnabled, useConfigStore } from '../stores/configStore';
+import { generatePaneName, sanitizePaneName } from '../../../shared/utils/paneName';
 
-// Interface for branch information
 interface BranchInfo {
   name: string;
   isCurrent: boolean;
@@ -22,6 +24,10 @@ interface BranchInfo {
 }
 
 interface CreateSessionDialogProps {
+  onSubmittingChange?: (submitting: boolean) => void;
+  header?: React.ReactNode;
+  repositoryPicker?: React.ReactNode;
+  onBranchDropdownOpenChange?: (open: boolean) => void;
   isOpen: boolean;
   onClose: () => void;
   projectName?: string;
@@ -31,9 +37,45 @@ interface CreateSessionDialogProps {
   initialFolderId?: string; // Folder to create the new session in
   // Callback called after session is successfully created (for "Discard and Retry" to archive old session)
   onSessionCreated?: () => void;
+  /** The machine the Pane is created on, named on the Create button when New offers several. */
+  machineName?: string;
+  /**
+   * Another machine's branch list and create. Panes made there start at the repository level
+   * and join no Session, since this desktop's folders and Sessions are on its own machine.
+   */
+  otherMachine?: {
+    listBranches: (projectId: number) => Promise<{ success: boolean; data?: BranchInfo[] }>;
+    create: (request: CreateSessionRequest) => Promise<{ success: boolean; error?: string; details?: string; command?: string }>;
+  };
+  /**
+   * Create New (T-63, Profiles on): the form is split over two screens and has no Advanced toggle.
+   * false shows the repository, branch and name; true shows only the advanced options.
+   */
+  optionsScreen?: boolean;
+  /** Create New's footer in place of Cancel and Create; its submit button targets `formId`. */
+  renderFooter?: (state: CreatePaneFooterState) => React.ReactNode;
 }
 
-export function CreateSessionDialog({
+/** What Create New's footer needs to submit the Pane form. */
+export interface CreatePaneFooterState {
+  formId: string;
+  submitting: boolean;
+  /** Why Create can't run yet, or undefined when it can. */
+  blocked?: string;
+}
+
+export function CreateSessionDialog(props: CreateSessionDialogProps) {
+  const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
+  return <Modal isOpen={props.isOpen} onClose={props.onClose} size="lg" closeOnOverlayClick={false} closeOnEscape={!branchDropdownOpen}>
+    <CreatePaneForm {...props} onBranchDropdownOpenChange={setBranchDropdownOpen} />
+  </Modal>;
+}
+
+export function CreatePaneForm({
+  onSubmittingChange,
+  header,
+  repositoryPicker,
+  onBranchDropdownOpenChange,
   isOpen,
   onClose,
   projectName,
@@ -41,8 +83,17 @@ export function CreateSessionDialog({
   initialSessionName,
   initialBaseBranch,
   initialFolderId,
-  onSessionCreated
+  onSessionCreated,
+  machineName,
+  otherMachine,
+  optionsScreen,
+  renderFooter,
 }: CreateSessionDialogProps) {
+  // Create New splits the form over two screens; the classic form shows everything at once.
+  const split = optionsScreen !== undefined;
+  const showMain = !split || !optionsScreen;
+  // Create New's screens drop the classic form's dividers between sections.
+  const sectionClass = split ? 'px-6 pt-4 last:pb-5' : 'pane-glass-divider px-6 pt-6 pb-5 border-b border-border-primary';
   const branchListboxId = useId();
   const advancedOptionsId = useId();
   const [sessionName, setSessionName] = useState<string>(initialSessionName || '');
@@ -61,13 +112,21 @@ export function CreateSessionDialog({
   const [isLoadingBranches, setIsLoadingBranches] = useState(false);
   const [useWorktree, setUseWorktree] = useState(true);
   const [startPinned, setStartPinned] = useState(false);
+  const [addToSession, setAddToSession] = useState(true);
+  const openSession = useOrchestrationSessionStore(state => state.sessions.find(session => session.id === state.selectedSessionId && session.archived !== true));
+  const sessionViewShowing = useNavigationStore(state => state.activeView === 'pane-chat');
+  const targetSession = sessionViewShowing && !otherMachine ? openSession : undefined;
+  // A Pane that joins a Session is listed under it, so it cannot start pinned.
+  const joiningSession = addToSession && targetSession !== undefined;
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSessionOptions, setShowSessionOptions] = useState(false);
   const [branchSearch, setBranchSearch] = useState('');
   const [isBranchDropdownOpen, setIsBranchDropdownOpen] = useState(false);
   const [highlightedBranchIndex, setHighlightedBranchIndex] = useState(0);
-  const [userEditedName, setUserEditedName] = useState(false);
-  const userEditedNameRef = useRef(false);
+  const setBranchDropdownOpen = useCallback((open: boolean) => {
+    setIsBranchDropdownOpen(open);
+    onBranchDropdownOpenChange?.(open);
+  }, [onBranchDropdownOpenChange]);
   const branchDropdownRef = useRef<HTMLDivElement>(null);
   const branchInputRef = useRef<HTMLInputElement>(null);
   const branchListRef = useRef<HTMLDivElement>(null);
@@ -75,25 +134,23 @@ export function CreateSessionDialog({
   const { preferences, loadPreferences, updatePreferences } = useSessionPreferencesStore();
   const existingSessions = useSessionStore(state => state.sessions);
   const keyboardShortcutsEnabled = useConfigStore((state) => areKeyboardShortcutsEnabled(state.config));
+  // With Profiles on (T-63), New Pane shows no hotkey hint, like Create New.
+  const profiles = useConfigStore((state) => isProfilesEnabled(state.config));
 
-  // Load session creation preferences when dialog opens
   useEffect(() => {
     if (isOpen) {
       loadPreferences();
-      // Only clear session name if there's no initialSessionName
       if (!initialSessionName) {
         setSessionName('');
       } else {
         setSessionName(initialSessionName);
       }
       setSessionCount(1);
-      setUserEditedName(!!initialSessionName);
-      userEditedNameRef.current = !!initialSessionName;
+      setAddToSession(true);
       setFormData(prev => ({ ...prev, count: 1, baseBranch: initialBaseBranch }));
     }
   }, [isOpen, loadPreferences, initialSessionName, initialBaseBranch]);
 
-  // Apply loaded preferences to state
   useEffect(() => {
     if (preferences) {
       setShowAdvanced(preferences.showAdvanced);
@@ -102,7 +159,6 @@ export function CreateSessionDialog({
     }
   }, [preferences]);
 
-  // Save preferences when certain settings change
   const savePreferences = useCallback(async (updates: Partial<SessionCreationPreferences>) => {
     await updatePreferences(updates);
   }, [updatePreferences]);
@@ -111,32 +167,29 @@ export function CreateSessionDialog({
     if (!isOpen || !projectId) return;
 
     let cancelled = false;
+    // Only branch-derived fields belong to this repository. Keep the user's
+    // worktree/count/pinning choices and any name they have typed.
+    setBranches([]);
     setBranchesProjectId(null);
     setIsLoadingBranches(true);
-    // First get the project to get its path
-    API.projects.getAll().then(projectsResponse => {
+    setFormData(current => ({ ...current, baseBranch: initialBaseBranch }));
+    setBranchDropdownOpen(false);
+    setBranchSearch('');
+    setHighlightedBranchIndex(0);
+    const branchList = otherMachine ? otherMachine.listBranches(projectId) : API.projects.getAll().then(projectsResponse => {
       if (!projectsResponse.success || !projectsResponse.data) {
         throw new Error('Failed to fetch projects');
       }
-      const project = projectsResponse.data.find((p: Project) => p.id === projectId);
-      if (!project) {
+      if (!projectsResponse.data.some((p: Project) => p.id === projectId)) {
         throw new Error('Project not found');
       }
-
-      return Promise.all([
-        API.projects.listBranches(projectId.toString()),
-        // Get the main branch for this project using its path
-        API.projects.detectBranch(project.path)
-      ]);
-    }).then(([branchesResponse, mainBranchResponse]) => {
+      return API.projects.listBranches(projectId.toString());
+    });
+    branchList.then(branchesResponse => {
       if (cancelled) return;
       if (branchesResponse.success && branchesResponse.data) {
         setBranches(branchesResponse.data);
         setBranchesProjectId(projectId);
-      }
-
-      if (mainBranchResponse.success && mainBranchResponse.data) {
-        // Main branch detected but not currently used in UI
       }
     }).catch((err: Error) => {
       if (!cancelled) console.error('Failed to fetch branches:', err);
@@ -147,7 +200,7 @@ export function CreateSessionDialog({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, projectId]);
+  }, [isOpen, projectId, initialBaseBranch, setBranchDropdownOpen, otherMachine]);
 
   useEffect(() => {
     if (!isOpen || branchesProjectId !== projectId || formData.baseBranch || branches.length === 0) return;
@@ -160,13 +213,8 @@ export function CreateSessionDialog({
     if (!defaultBranch) return;
 
     setFormData((current) => ({ ...current, baseBranch: defaultBranch.name }));
-    if (!initialSessionName && !userEditedNameRef.current) {
-      const existingNames = new Set(existingSessions.map((session) => session.name));
-      setSessionName(generatePaneName(defaultBranch.name, existingNames, branches));
-    }
-  }, [branches, branchesProjectId, existingSessions, formData.baseBranch, initialSessionName, isOpen, projectId]);
+  }, [branches, branchesProjectId, formData.baseBranch, isOpen, projectId]);
 
-  // Filtered branches based on search term
   const filteredBranches = useMemo(() => {
     if (!branchSearch.trim()) return branches;
     const search = branchSearch.toLowerCase();
@@ -180,30 +228,27 @@ export function CreateSessionDialog({
     return [...remote, ...local];
   }, [filteredBranches]);
 
-  // Click outside handler for branch dropdown
   useEffect(() => {
     if (!isBranchDropdownOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
       // SAFETY: The registered DOM/custom-event source establishes this target and detail shape.
       if (branchDropdownRef.current && !branchDropdownRef.current.contains(e.target as Node)) {
-        setIsBranchDropdownOpen(false);
+        setBranchDropdownOpen(false);
         setBranchSearch('');
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isBranchDropdownOpen]);
+  }, [isBranchDropdownOpen, setBranchDropdownOpen]);
 
-  // Reset branch search state when dialog closes
   useEffect(() => {
     if (!isOpen) {
-      setIsBranchDropdownOpen(false);
+      setBranchDropdownOpen(false);
       setBranchSearch('');
       setHighlightedBranchIndex(0);
     }
-  }, [isOpen]);
+  }, [isOpen, setBranchDropdownOpen]);
 
-  // Scroll highlighted item into view
   useEffect(() => {
     if (!isBranchDropdownOpen || !branchListRef.current) return;
     const items = branchListRef.current.querySelectorAll('[data-branch-item]');
@@ -213,30 +258,27 @@ export function CreateSessionDialog({
     }
   }, [highlightedBranchIndex, isBranchDropdownOpen]);
 
-  const generateSessionName = useCallback((branchName: string): string => {
-    return generatePaneName(branchName, new Set(existingSessions.map(s => s.name)), branches);
-  }, [branches, existingSessions]);
+  // Shown as the name placeholder and used when the name field is left empty.
+  const suggestedName = useMemo(() => (
+    formData.baseBranch
+      ? generatePaneName(formData.baseBranch, new Set(existingSessions.map(s => s.name)), branches)
+      : ''
+  ), [branches, existingSessions, formData.baseBranch]);
+  const nameToSubmit = sessionName.trim() || suggestedName;
 
   const selectBranch = useCallback((branchName: string) => {
     setFormData(prev => ({ ...prev, baseBranch: branchName }));
     savePreferences({ baseBranch: branchName });
-    setIsBranchDropdownOpen(false);
+    setBranchDropdownOpen(false);
     setBranchSearch('');
     setHighlightedBranchIndex(0);
-
-    // Auto-populate session name if user hasn't manually edited it
-    if (!userEditedName) {
-      const autoName = generateSessionName(branchName);
-      setSessionName(autoName);
-      setFormData(prev => ({ ...prev, baseBranch: branchName, worktreeTemplate: autoName }));
-    }
-  }, [savePreferences, userEditedName, generateSessionName]);
+  }, [savePreferences, setBranchDropdownOpen]);
 
   const handleBranchKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (!isBranchDropdownOpen) {
       if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        setIsBranchDropdownOpen(true);
+        setBranchDropdownOpen(true);
         return;
       }
       return;
@@ -262,14 +304,13 @@ export function CreateSessionDialog({
       case 'Escape':
         e.preventDefault();
         e.stopPropagation();
-        setIsBranchDropdownOpen(false);
+        setBranchDropdownOpen(false);
         setBranchSearch('');
         setHighlightedBranchIndex(0);
         break;
     }
-  }, [isBranchDropdownOpen, flatFilteredBranches, highlightedBranchIndex, selectBranch]);
+  }, [isBranchDropdownOpen, flatFilteredBranches, highlightedBranchIndex, selectBranch, setBranchDropdownOpen]);
 
-  // Add keyboard shortcut handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isOpen) return;
@@ -308,10 +349,9 @@ export function CreateSessionDialog({
     e.preventDefault();
 
     // Block submission while branches are still loading
-    if (isLoadingBranches) return;
+    if (isSubmitting || isLoadingBranches) return;
 
-    // Session name is always required
-    if (!sessionName.trim()) {
+    if (!nameToSubmit) {
       showError({
         title: 'Pane Name Required',
         error: 'Please provide a pane name.'
@@ -319,8 +359,7 @@ export function CreateSessionDialog({
       return;
     }
 
-    // Sanitize the session name before submission
-    const cleanedName = sanitizePaneName(sessionName);
+    const cleanedName = sanitizePaneName(nameToSubmit);
     if (!cleanedName.trim()) {
       showError({
         title: 'Invalid Pane Name',
@@ -330,12 +369,13 @@ export function CreateSessionDialog({
     }
 
     setIsSubmitting(true);
+    onSubmittingChange?.(true);
 
     try {
       // Determine if we need to create a folder
       // Create folder when: multiple sessions (sessionCount > 1)
       // But NOT if we already have an initialFolderId (from "Discard and Retry")
-      const shouldCreateFolder = !initialFolderId && sessionCount > 1;
+      const shouldCreateFolder = !initialFolderId && sessionCount > 1 && !otherMachine;
 
       // Use initialFolderId if provided, otherwise create folder if needed
       let folderId: string | undefined = initialFolderId;
@@ -351,7 +391,7 @@ export function CreateSessionDialog({
         }
       }
 
-      const response = await API.sessions.create({
+      const response = await (otherMachine?.create ?? API.sessions.create)({
         prompt: '',
         worktreeTemplate: cleanedName,
         count: sessionCount,
@@ -361,7 +401,8 @@ export function CreateSessionDialog({
         folderId,
         isMainRepo: !useWorktree,
         baseBranch: formData.baseBranch,
-        startPinned
+        startPinned: joiningSession ? undefined : startPinned,
+        associateSessionId: joiningSession ? targetSession.id : undefined
       });
 
       if (!response.success) {
@@ -391,208 +432,208 @@ export function CreateSessionDialog({
       });
     } finally {
       setIsSubmitting(false);
+      onSubmittingChange?.(false);
     }
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={() => {
-          onClose();
-      }}
-      size="lg"
-      closeOnOverlayClick={false}
-      closeOnEscape={!isBranchDropdownOpen}
-    >
-      <ModalHeader title={`New Pane${projectName ? ` in ${projectName}` : ''}`} />
+    <>
+      {header ?? <ModalHeader title={`New Pane${projectName ? ` in ${projectName}` : ''}`} />}
 
       <ModalBody className="p-0">
         <div className="flex-1 overflow-y-auto">
           <form id="create-session-form" onSubmit={handleSubmit}>
+            {showMain && repositoryPicker}
             {/* 1. Base Branch (select first, auto-populates session name) */}
-            {isLoadingBranches && branches.length === 0 ? (
-              <div className="px-6 pt-6 pb-5 border-b border-border-primary animate-pulse">
-                <div className="flex items-center gap-2 mb-2">
-                  <div className="w-4 h-4 bg-surface-tertiary rounded" />
-                  <div className="w-24 h-4 bg-surface-tertiary rounded" />
-                </div>
-                <div className="w-full h-9 bg-surface-tertiary rounded-md" />
-                <div className="w-64 h-3 bg-surface-tertiary rounded mt-2" />
-              </div>
-            ) : branches.length > 0 ? (
-              <div className="px-6 pt-6 pb-5 border-b border-border-primary">
-                <div className="flex items-center gap-2 mb-2">
-                  <GitBranch className="w-4 h-4 text-text-tertiary" />
-                  <label htmlFor="baseBranch" className="text-sm font-medium text-text-primary">
-                    Base Branch
-                  </label>
-                </div>
-                <div ref={branchDropdownRef} className="relative">
-                  <div
-                    className={`flex items-center w-full border rounded-md bg-surface-secondary ${
-                      isBranchDropdownOpen
-                        ? 'border-interactive ring-2 ring-interactive'
-                        : 'border-border-primary'
-                    } ${isLoadingBranches ? 'opacity-50 pointer-events-none' : ''}`}
-                  >
-                    <Search className="w-4 h-4 text-text-tertiary ml-3 shrink-0" />
-                    <input
-                      ref={branchInputRef}
-                      id="baseBranch"
-                      type="text"
-                      role="combobox"
-                      aria-autocomplete="list"
-                      aria-expanded={isBranchDropdownOpen}
-                      aria-controls={branchListboxId}
-                      aria-activedescendant={isBranchDropdownOpen && flatFilteredBranches[highlightedBranchIndex]
-                        ? `${branchListboxId}-option-${highlightedBranchIndex}`
-                        : undefined}
-                      value={isBranchDropdownOpen ? branchSearch : (formData.baseBranch || '')}
-                      onChange={(e) => {
-                        setBranchSearch(e.target.value);
-                        setHighlightedBranchIndex(0);
-                        if (!isBranchDropdownOpen) {
-                          setIsBranchDropdownOpen(true);
-                        }
-                      }}
-                      onFocus={() => {
-                        setIsBranchDropdownOpen(true);
-                        setBranchSearch('');
-                        setHighlightedBranchIndex(0);
-                      }}
-                      onKeyDown={handleBranchKeyDown}
-                      placeholder={isBranchDropdownOpen ? 'Search branches...' : 'Select a branch'}
-                      className="w-full px-2 py-2 bg-transparent text-text-primary text-sm focus:outline-none"
-                      autoComplete="off"
-                      disabled={isLoadingBranches}
-                    />
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label={isBranchDropdownOpen ? 'Close branch options' : 'Open branch options'}
-                      onClick={() => {
-                        setIsBranchDropdownOpen(!isBranchDropdownOpen);
-                        if (!isBranchDropdownOpen) {
+            {showMain && <SkeletonSwap loading={isLoadingBranches && branches.length === 0} skeleton={
+              <>
+                <LoadingStatus label="Loading branches" />
+                <Skeleton className={sectionClass}>
+                  <div className="flex items-center gap-2 mb-2 text-sm font-medium leading-5">
+                    <Bone className="w-4 h-4" />
+                    <TextBone text="Base Branch" />
+                  </div>
+                  <div className="flex h-[38px] items-center gap-2 rounded-md border border-border-primary px-3">
+                    <Bone className="w-4 h-4 shrink-0" />
+                    <Bone className="h-3.5 w-28" />
+                  </div>
+                  <p className="mt-2 text-xs"><TextBone text="Remote branches will automatically track the remote for git pull/push." /></p>
+                </Skeleton>
+              </>
+            }>
+              {branches.length > 0 && (
+                <div className={sectionClass}>
+                  <div className="flex items-center gap-2 mb-2">
+                    <GitBranch className="w-4 h-4 text-text-tertiary" />
+                    <label htmlFor="baseBranch" className="text-sm font-medium text-text-primary">
+                      Base Branch
+                    </label>
+                  </div>
+                  <div ref={branchDropdownRef} className="relative">
+                    <div
+                      className={`flex items-center w-full border rounded-md bg-bg-primary ${
+                        isBranchDropdownOpen
+                          ? 'border-interactive ring-2 ring-interactive'
+                          : 'border-border-primary'
+                      } ${isLoadingBranches ? 'opacity-50 pointer-events-none' : ''}`}
+                    >
+                      <Search className="w-4 h-4 text-text-tertiary ml-3 shrink-0" />
+                      <input
+                        ref={branchInputRef}
+                        id="baseBranch"
+                        type="text"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={isBranchDropdownOpen}
+                        aria-controls={branchListboxId}
+                        aria-activedescendant={isBranchDropdownOpen && flatFilteredBranches[highlightedBranchIndex]
+                          ? `${branchListboxId}-option-${highlightedBranchIndex}`
+                          : undefined}
+                        value={isBranchDropdownOpen ? branchSearch : (formData.baseBranch || '')}
+                        onChange={(e) => {
+                          setBranchSearch(e.target.value);
+                          setHighlightedBranchIndex(0);
+                          if (!isBranchDropdownOpen) {
+                            setBranchDropdownOpen(true);
+                          }
+                        }}
+                        onFocus={() => {
+                          setBranchDropdownOpen(true);
                           setBranchSearch('');
                           setHighlightedBranchIndex(0);
-                          branchInputRef.current?.focus();
-                        }
-                      }}
-                      className="px-2 py-2 text-text-tertiary hover:text-text-primary shrink-0"
-                    >
-                      <ChevronDown className={`w-4 h-4 transition-transform ${isBranchDropdownOpen ? 'rotate-180' : ''}`} />
-                    </button>
-                  </div>
-
-                  {isBranchDropdownOpen && (
-                    <div
-                      id={branchListboxId}
-                      ref={branchListRef}
-                      role="listbox"
-                      aria-label="Branches"
-                      className="absolute z-50 mt-1 w-full max-h-60 overflow-y-auto rounded-md border border-border-primary bg-surface-secondary shadow-lg"
-                    >
-                      {flatFilteredBranches.length === 0 ? (
-                        <div className="px-3 py-2 text-sm text-text-tertiary">
-                          No branches match &ldquo;{branchSearch}&rdquo;
-                        </div>
-                      ) : (
-                        <>
-                          {/* Remote branches group */}
-                          {filteredBranches.some(b => b.isRemote) && (
-                            <>
-                              <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
-                                Remote Branches
-                              </div>
-                              {filteredBranches.filter(b => b.isRemote).map(branch => {
-                                const flatIndex = flatFilteredBranches.indexOf(branch);
-                                return (
-                                  <div
-                                    id={`${branchListboxId}-option-${flatIndex}`}
-                                    key={branch.name}
-                                    data-branch-item
-                                    role="option"
-                                    aria-selected={formData.baseBranch === branch.name}
-                                    className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
-                                      flatIndex === highlightedBranchIndex
-                                        ? 'bg-interactive/10 text-text-primary'
-                                        : 'text-text-secondary hover:bg-surface-hover'
-                                    }`}
-                                    onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      selectBranch(branch.name);
-                                    }}
-                                  >
-                                    <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
-                                    <span className="truncate flex-1">{branch.name}</span>
-                                    {formData.baseBranch === branch.name && (
-                                      <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </>
-                          )}
-
-                          {/* Local branches group */}
-                          {filteredBranches.some(b => !b.isRemote) && (
-                            <>
-                              <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
-                                Local Branches
-                              </div>
-                              {filteredBranches.filter(b => !b.isRemote).map(branch => {
-                                const flatIndex = flatFilteredBranches.indexOf(branch);
-                                return (
-                                  <div
-                                    id={`${branchListboxId}-option-${flatIndex}`}
-                                    key={branch.name}
-                                    data-branch-item
-                                    role="option"
-                                    aria-selected={formData.baseBranch === branch.name}
-                                    className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
-                                      flatIndex === highlightedBranchIndex
-                                        ? 'bg-interactive/10 text-text-primary'
-                                        : 'text-text-secondary hover:bg-surface-hover'
-                                    }`}
-                                    onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
-                                    onMouseDown={(e) => {
-                                      e.preventDefault();
-                                      selectBranch(branch.name);
-                                    }}
-                                  >
-                                    <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
-                                    <span className="truncate flex-1">
-                                      {branch.name}
-                                      {branch.isCurrent && (
-                                        <span className="ml-1.5 text-xs text-text-tertiary">(current)</span>
-                                      )}
-                                      {branch.hasWorktree && (
-                                        <span className="ml-1.5 text-xs text-text-tertiary">(has worktree)</span>
-                                      )}
-                                    </span>
-                                    {formData.baseBranch === branch.name && (
-                                      <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </>
-                          )}
-                        </>
-                      )}
+                        }}
+                        onKeyDown={handleBranchKeyDown}
+                        placeholder={isBranchDropdownOpen ? 'Search branches...' : 'Select a branch'}
+                        className="w-full px-2 py-2 bg-transparent text-text-primary text-sm focus:outline-none"
+                        autoComplete="off"
+                        disabled={isLoadingBranches}
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={isBranchDropdownOpen ? 'Close branch options' : 'Open branch options'}
+                        onClick={() => {
+                          setBranchDropdownOpen(!isBranchDropdownOpen);
+                          if (!isBranchDropdownOpen) {
+                            setBranchSearch('');
+                            setHighlightedBranchIndex(0);
+                            branchInputRef.current?.focus();
+                          }
+                        }}
+                        className="px-2 py-2 text-text-tertiary hover:text-text-primary shrink-0"
+                      >
+                        <ChevronDown className={`w-4 h-4 transition-transform ${isBranchDropdownOpen ? 'rotate-180' : ''}`} />
+                      </button>
                     </div>
-                  )}
-                </div>
-                <p className="text-xs text-text-tertiary mt-2">
-                  Remote branches will automatically track the remote for git pull/push.
-                </p>
-              </div>
-            ) : null}
 
-            {/* 2. Pane Name (auto-populated from branch, editable) */}
-            <div className="px-6 pt-6 pb-5 border-b border-border-primary">
-              <label className="block text-sm font-medium text-text-primary mb-2">
+                    {isBranchDropdownOpen && (
+                      <div
+                        id={branchListboxId}
+                        ref={branchListRef}
+                        role="listbox"
+                        aria-label="Branches"
+                        className="pane-glass absolute z-50 mt-1 w-full max-h-60 overflow-y-auto"
+                      >
+                        {flatFilteredBranches.length === 0 ? (
+                          <div className="px-3 py-2 text-sm text-text-tertiary">
+                            No branches match &ldquo;{branchSearch}&rdquo;
+                          </div>
+                        ) : (
+                          <>
+                            {filteredBranches.some(b => b.isRemote) && (
+                              <>
+                                <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
+                                  Remote Branches
+                                </div>
+                                {filteredBranches.filter(b => b.isRemote).map(branch => {
+                                  const flatIndex = flatFilteredBranches.indexOf(branch);
+                                  return (
+                                    <div
+                                      id={`${branchListboxId}-option-${flatIndex}`}
+                                      key={branch.name}
+                                      data-branch-item
+                                      role="option"
+                                      aria-selected={formData.baseBranch === branch.name}
+                                      className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
+                                        flatIndex === highlightedBranchIndex
+                                          ? 'bg-interactive/10 text-text-primary'
+                                          : 'text-text-secondary hover:bg-surface-hover'
+                                      }`}
+                                      onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        selectBranch(branch.name);
+                                      }}
+                                    >
+                                      <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
+                                      <span className="truncate flex-1">{branch.name}</span>
+                                      {formData.baseBranch === branch.name && (
+                                        <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </>
+                            )}
+
+                            {filteredBranches.some(b => !b.isRemote) && (
+                              <>
+                                <div role="presentation" className="px-3 py-1.5 text-xs font-semibold text-text-tertiary uppercase tracking-wider bg-surface-primary sticky top-0">
+                                  Local Branches
+                                </div>
+                                {filteredBranches.filter(b => !b.isRemote).map(branch => {
+                                  const flatIndex = flatFilteredBranches.indexOf(branch);
+                                  return (
+                                    <div
+                                      id={`${branchListboxId}-option-${flatIndex}`}
+                                      key={branch.name}
+                                      data-branch-item
+                                      role="option"
+                                      aria-selected={formData.baseBranch === branch.name}
+                                      className={`flex items-center gap-2 px-3 py-1.5 text-sm cursor-default ${
+                                        flatIndex === highlightedBranchIndex
+                                          ? 'bg-interactive/10 text-text-primary'
+                                          : 'text-text-secondary hover:bg-surface-hover'
+                                      }`}
+                                      onMouseEnter={() => setHighlightedBranchIndex(flatIndex)}
+                                      onMouseDown={(e) => {
+                                        e.preventDefault();
+                                        selectBranch(branch.name);
+                                      }}
+                                    >
+                                      <GitBranch className="w-3.5 h-3.5 shrink-0 text-text-tertiary" />
+                                      <span className="truncate flex-1">
+                                        {branch.name}
+                                        {branch.isCurrent && (
+                                          <span className="ml-1.5 text-xs text-text-tertiary">(current)</span>
+                                        )}
+                                        {branch.hasWorktree && (
+                                          <span className="ml-1.5 text-xs text-text-tertiary">(has worktree)</span>
+                                        )}
+                                      </span>
+                                      {formData.baseBranch === branch.name && (
+                                        <Check className="w-3.5 h-3.5 shrink-0 text-interactive" />
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-text-tertiary mt-2">
+                    Remote branches will automatically track the remote for git pull/push.
+                  </p>
+                </div>
+              )}
+            </SkeletonSwap>}
+
+            {/* 2. Pane Name (empty uses the name suggested from the branch) */}
+            {showMain && <div className={sectionClass}>
+              <label htmlFor="worktreeTemplate" className="block text-sm font-medium text-text-primary mb-2">
                 Pane Name
               </label>
               <Input
@@ -603,19 +644,34 @@ export function CreateSessionDialog({
                   const value = sanitizePaneName(e.target.value, { trim: false });
                   setSessionName(value);
                   setFormData({ ...formData, worktreeTemplate: value });
-                  setUserEditedName(true);
-                  userEditedNameRef.current = true;
                 }}
-                placeholder="Enter a name for your pane"
+                placeholder={suggestedName || 'Enter a name for your pane'}
                 className="w-full"
               />
-              <p className="text-xs text-text-tertiary mt-2">
-                Auto-filled from branch. Edit to customize.
-              </p>
-            </div>
+              {suggestedName && (
+                <p className="text-xs text-text-tertiary mt-2">
+                  Leave empty to use {suggestedName}.
+                </p>
+              )}
+              {targetSession && (
+                <div className="mt-3 flex items-center gap-4 rounded-lg border border-border-primary px-5 py-4">
+                  <MessageSquare className="w-4 h-4 text-text-tertiary shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="truncate text-sm font-medium text-text-primary">Add to {targetSession.name}</div>
+                    <div className="text-xs text-text-secondary mt-0.5">List this pane under the Session.</div>
+                  </div>
+                  <Toggle
+                    checked={addToSession}
+                    aria-label={`Add to ${targetSession.name}`}
+                    onChange={setAddToSession}
+                    size="sm"
+                  />
+                </div>
+              )}
+            </div>}
 
             {/* 3. Advanced Options Toggle */}
-            <div className="px-6 py-4">
+            {!split && <div className="px-6 py-4">
               <Button
                 type="button"
                 onClick={() => {
@@ -632,21 +688,23 @@ export function CreateSessionDialog({
                 {showAdvanced ? <ChevronDown className="w-4 h-4 mr-1" /> : <ChevronRight className="w-4 h-4 mr-1" />}
                 Advanced
               </Button>
-            </div>
+            </div>}
 
-            {/* Advanced Options - Collapsible */}
-            {showAdvanced && (
-              <div id={advancedOptionsId} className="px-6 pb-6 border-t border-border-primary pt-5">
+            {/* Advanced Options - Collapsible; Create New shows them as their own screen */}
+            {(split ? optionsScreen : showAdvanced) && (
+              <div id={advancedOptionsId} className={split ? 'px-6 py-5' : 'px-6 pb-6 border-t border-border-primary pt-5'}>
                 <div className="rounded-lg border border-border-primary overflow-hidden divide-y divide-border-primary">
-                  {/* Start Pinned Toggle */}
                   <div className="flex items-center gap-4 px-5 py-4">
                     <Pin className="w-4 h-4 text-text-tertiary shrink-0" />
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-medium text-text-primary">Start pinned</div>
-                      <div className="text-xs text-text-secondary mt-0.5">Show this pane in the pinned section immediately.</div>
+                      <div className="text-xs text-text-secondary mt-0.5">
+                        {joiningSession ? 'Panes in a Session are listed under it.' : 'Show this pane in the pinned section immediately.'}
+                      </div>
                     </div>
                     <Toggle
-                      checked={startPinned}
+                      checked={startPinned && !joiningSession}
+                      disabled={joiningSession}
                       aria-label="Start pinned"
                       onChange={(checked) => {
                         setStartPinned(checked);
@@ -656,7 +714,6 @@ export function CreateSessionDialog({
                     />
                   </div>
 
-                  {/* Worktree Toggle */}
                   <div className="flex items-center gap-4 px-5 py-4">
                     <GitFork className="w-4 h-4 text-text-tertiary shrink-0" />
                     <div className="flex-1 min-w-0">
@@ -678,7 +735,6 @@ export function CreateSessionDialog({
                     />
                   </div>
 
-                  {/* Number of Panes */}
                   {useWorktree && (
                     <div className="flex items-center gap-4 px-5 py-4">
                       <div className="flex-1 min-w-0">
@@ -690,7 +746,7 @@ export function CreateSessionDialog({
                               variant="ghost"
                               size="sm"
                               onClick={() => setShowSessionOptions(true)}
-                              className="text-text-tertiary hover:text-text-primary p-0.5"
+                              className="text-text-tertiary enabled:hover:text-text-primary p-0.5"
                               title="Create multiple panes"
                             >
                               <ChevronRight className="w-3.5 h-3.5" />
@@ -725,7 +781,7 @@ export function CreateSessionDialog({
                               setSessionCount(1);
                               setFormData(prev => ({ ...prev, count: 1 }));
                             }}
-                            className="text-text-tertiary hover:text-text-primary p-0.5"
+                            className="text-text-tertiary enabled:hover:text-text-primary p-0.5"
                             title="Reset to 1"
                           >
                             <X className="w-3 h-3" />
@@ -741,36 +797,33 @@ export function CreateSessionDialog({
         </div>
       </ModalBody>
 
-      <ModalFooter className="flex items-center justify-between">
-        <div className="text-xs text-text-tertiary">
-          <span className="font-medium">Tip:</span> Press {navigator.platform.includes('Mac') ? 'Cmd' : 'Ctrl'}+Enter to create
-        </div>
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            onClick={() => {
-                      onClose();
-            }}
-            variant="ghost"
-            disabled={isSubmitting}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="create-session-form"
-            disabled={isSubmitting || isLoadingBranches || !sessionName.trim()}
-            loading={isSubmitting}
-            title={
-              isSubmitting ? 'Creating pane...' :
-              !sessionName.trim() ? 'Please enter a pane name' :
-              undefined
-            }
-          >
-            {isSubmitting ? 'Creating...' : <>{`Create${sessionCount > 1 ? ` ${sessionCount} Panes` : ''}`} <span className="opacity-60">↵</span></>}
-          </Button>
-        </div>
-      </ModalFooter>
-    </Modal>
+      {renderFooter ? renderFooter({
+        formId: 'create-session-form',
+        submitting: isSubmitting,
+        blocked: isLoadingBranches ? 'Loading branches' : !nameToSubmit ? 'Please enter a pane name' : undefined,
+      }) : <ModalFooter>
+        <Button
+          type="button"
+          onClick={onClose}
+          variant="ghost"
+          disabled={isSubmitting}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          form="create-session-form"
+          disabled={isSubmitting || isLoadingBranches || !nameToSubmit}
+          loading={isSubmitting}
+          title={
+            isSubmitting ? 'Creating pane...' :
+            !nameToSubmit ? 'Please enter a pane name' :
+            undefined
+          }
+        >
+          {isSubmitting ? 'Creating...' : <>{`Create${sessionCount > 1 ? ` ${sessionCount} Panes` : machineName ? ' Pane' : ''}${machineName ? ` on ${machineName}` : ''}`}{!profiles && <span className="ml-1.5 opacity-60">↵</span>}</>}
+        </Button>
+      </ModalFooter>}
+    </>
   );
 }

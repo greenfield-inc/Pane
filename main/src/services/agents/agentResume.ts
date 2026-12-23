@@ -1,18 +1,24 @@
 import { TerminalPanelState } from '../../../../shared/types/panels';
+import { effectiveCustomResume } from '../../../../shared/types/customCommandResume';
 import { CliAgentType } from './agentIdentity';
+import { readPanelLoggedSessionIdSync, usesPanelSessionIdLog } from './chosenSessionLaunch';
+import { isValidOpenCodeSessionId } from './opencodeLaunch';
+import { isAgentSessionId } from '../../../../shared/agents';
 
 /**
  * The resume id surfaced to the resume-sessions dialog. Claude's panel id was
  * its --session-id at launch; Codex and Cursor own their ids, so an uncaptured
  * id falls back to each CLI's own recovery entry point ('interactive' picker /
- * 'latest' chat).
+ * 'latest' chat). OpenCode resumes only a captured, validated session id, and
+ * another agent with a session flag only an id of the form its config gives.
+ * Custom resumes, including recognized Agent Farm commands, need a recorded id.
  */
 export function resolveResumeId(
   agentType: CliAgentType | undefined,
   panelId: string,
-  state: Pick<TerminalPanelState, 'agentSessionId' | 'customResume'>,
+  state: Pick<TerminalPanelState, 'agentSessionId' | 'customResume' | 'initialCommand' | 'launchMode' | 'preserveLaunchCommand' | 'sshHost'>,
 ): string | undefined {
-  if (state.customResume) return state.agentSessionId;
+  if (effectiveCustomResume(state)) return state.agentSessionId;
   switch (agentType) {
     case 'claude':
       return state.agentSessionId ?? panelId;
@@ -20,7 +26,17 @@ export function resolveResumeId(
       return state.agentSessionId ?? 'interactive';
     case 'cursor':
       return state.agentSessionId ?? 'latest';
-    default:
-      return undefined;
+    case 'opencode':
+      return state.agentSessionId && isValidOpenCodeSessionId(state.agentSessionId)
+        ? state.agentSessionId
+        : undefined;
+    default: {
+      const direct = !state.sshHost && state.launchMode !== 'wrapped' && !state.preserveLaunchCommand;
+      const logged = agentType && direct && state.initialCommand !== undefined && usesPanelSessionIdLog(state.initialCommand, agentType)
+        ? readPanelLoggedSessionIdSync(agentType, panelId)
+        : undefined;
+      const candidate = logged ?? state.agentSessionId;
+      return isAgentSessionId(agentType, candidate) ? candidate : undefined;
+    }
   }
 }

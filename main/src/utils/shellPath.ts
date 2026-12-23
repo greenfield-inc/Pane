@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import { ShellDetector } from './shellDetector';
 import { promisify } from 'util';
 import { createRequire } from 'node:module';
+import { windowsCommandShell } from './windowsProgram';
 
 const loadShellDependency = createRequire(__filename);
 const execAsync = promisify(exec);
@@ -44,6 +45,8 @@ try {
 }
 
 let cachedPath: string | null = null;
+let pendingWarmup: Promise<void> | undefined;
+let pathGeneration = 0;
 
 /**
  * Get the path separator for the current platform
@@ -72,9 +75,9 @@ function getProbePlan(): ShellPathProbePlan {
   if (process.platform === 'win32') {
     console.log('Getting Windows PATH using cmd.exe');
     return {
-      probes: [{ command: 'echo %PATH%', options: { timeout: 5000, shell: 'cmd.exe' } }],
+      probes: [{ command: 'echo %PATH%', options: { timeout: 5000, shell: windowsCommandShell() } }],
       // Also try to get PATH from PowerShell for more complete results
-      merge: { command: 'powershell -Command "$env:PATH"', options: { timeout: 5000 } },
+      merge: { command: 'powershell -Command "$env:PATH"', options: { timeout: 5000, shell: windowsCommandShell() } },
     };
   }
 
@@ -255,12 +258,23 @@ export function getShellPath(): string {
  */
 export async function warmShellPath(): Promise<void> {
   if (cachedPath) return;
-  logDetectionStart();
+  if (pendingWarmup) return pendingWarmup;
+  const generation = pathGeneration;
+  const warmup = (async () => {
+    logDetectionStart();
+    try {
+      const shellPath = await probeShellPath(getProbePlan());
+      // Cache invalidation while probing must not restore the old PATH.
+      if (generation === pathGeneration && !cachedPath) cacheShellPath(shellPath);
+    } catch (error) {
+      console.error('[ShellPath] Background PATH probe failed:', error);
+    }
+  })();
+  pendingWarmup = warmup;
   try {
-    const shellPath = await probeShellPath(getProbePlan());
-    if (!cachedPath) cacheShellPath(shellPath);
-  } catch (error) {
-    console.error('[ShellPath] Background PATH probe failed:', error);
+    await warmup;
+  } finally {
+    if (pendingWarmup === warmup) pendingWarmup = undefined;
   }
 }
 
@@ -464,8 +478,25 @@ function fallbackShellPath(): string {
  * Clear the cached PATH (useful for development/testing and config changes)
  */
 export function clearShellPathCache(): void {
+  pathGeneration++;
+  pendingWarmup = undefined;
   cachedPath = null;
   console.log('[ShellPath] PATH cache cleared - will be rebuilt on next access');
+}
+
+// The extensions hostCommand can start: a .bat or .cmd through cmd.exe, a .com or .exe directly.
+// PATHEXT also lists .vbs, .js, .wsf and .msc, which need another host to run.
+const LAUNCHABLE_WINDOWS_EXTENSIONS = ['.com', '.exe', '.bat', '.cmd'];
+
+/**
+ * The file names to try for `executable` in each Windows PATH folder: the launchable PATHEXT
+ * extensions in PATHEXT's order, then the bare name.
+ */
+export function windowsExecutableNames(executable: string, pathext: string | undefined): string[] {
+  const extensions = [...new Set((pathext ?? '').split(';').map(ext => ext.trim().toLowerCase()))]
+    .filter(ext => LAUNCHABLE_WINDOWS_EXTENSIONS.includes(ext));
+  const tried = extensions.length > 0 ? extensions : LAUNCHABLE_WINDOWS_EXTENSIONS;
+  return [...tried.map(ext => `${executable}${ext}`), executable];
 }
 
 /**
@@ -480,9 +511,10 @@ export function findExecutableInPath(executable: string): string | null {
   
   console.log(`[ShellPath] Searching in ${paths.length} PATH directories`);
   
-  // On Windows, executables might have .exe, .cmd, or .bat extensions
-  const executableNames = isWindows 
-    ? [executable, `${executable}.exe`, `${executable}.cmd`, `${executable}.bat`]
+  // On Windows, try the launchable PATHEXT extensions before the bare name, as cmd.exe does: npm
+  // installs an extensionless sh script beside npm.cmd, and Node cannot start that script.
+  const executableNames = isWindows
+    ? windowsExecutableNames(executable, process.env.PATHEXT)
     : [executable];
   
   let searchedPaths = 0;
@@ -491,17 +523,11 @@ export function findExecutableInPath(executable: string): string | null {
       const fullPath = path.join(dir, execName);
       searchedPaths++;
       try {
-        if (isWindows) {
-          // On Windows, check if file exists
-          fs.accessSync(fullPath, fs.constants.F_OK);
-          console.log(`[ShellPath] Found executable at: ${fullPath}`);
-          return fullPath;
-        } else {
-          // On Unix, check if the executable exists and is executable
-          execSync(`test -x "${fullPath}"`, { stdio: 'ignore' });
-          console.log(`[ShellPath] Found executable at: ${fullPath}`);
-          return fullPath;
-        }
+        // A file check: a `test -x` shell per PATH directory blocked the main process
+        // on every agent start. Windows has no execute bit.
+        fs.accessSync(fullPath, isWindows ? fs.constants.F_OK : fs.constants.X_OK);
+        console.log(`[ShellPath] Found executable at: ${fullPath}`);
+        return fullPath;
       } catch {
         // Not found in this directory
       }
