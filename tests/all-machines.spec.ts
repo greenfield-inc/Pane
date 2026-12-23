@@ -638,12 +638,86 @@ for (const profilesOn of [false, true]) {
         expect(await layoutBox(bolt)).toEqual(slot);
       }
     }
-    // The bolt's card is on the row's menu too.
     await sessionRows(page).filter({ hasText: 'Loose ends' }).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Triggers', exact: true }).hover();
-    await expect(page.getByTestId('session-trigger-card')).toContainText('weekly-notes');
+    await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+    await expect(page.getByTestId('trigger-list')).toContainText('weekly-notes');
   });
 }
+
+test('a linked computer\'s triggers list, save there and read times in its time zone', async ({ page }) => {
+  const nextRun = Date.parse('2099-01-05T00:00:00Z');
+  const remote = { ...reads.build,
+    'orchestration-sessions:list': { success: true, data: { sessions: [{ ...session('s1', 'Backup rotation', ['b2']), triggers: [triggerFixture('t1', 'weekly-notes')] }] } },
+    'orchestration-sessions:preview-schedule': { success: true, data: { ok: true, scheduleText: '', nextRunAtMs: nextRun, nextRunsAtMs: [nextRun], zone: 'Asia/Tokyo' } },
+  };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines, reads: { ...reads, build: remote } } } });
+  await sessionRows(page).filter({ hasText: 'Backup rotation' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Times are in Tokyo time, where this Session runs.');
+  await dialog.getByRole('button', { name: 'New trigger' }).click();
+  await dialog.getByTestId('trigger-message').fill('Rotate the backups.');
+  await dialog.getByLabel('When').fill('jan 5 at 9am');
+  await expect(dialog).toContainText('January 5 at 9:00 AM');
+  await dialog.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(dialog.getByTestId('trigger-list')).toBeVisible();
+  const runs = await page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ machineId: string; command: MachineCommand }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns();
+  });
+  // 9:00 AM in Tokyo is midnight UTC.
+  expect(runs.at(-1)).toMatchObject({ machineId: 'build', command: { type: 'session-timer', action: 'save-trigger', sessionId: 's1', request: { at: expect.stringMatching(/-01-05T00:00:00\.000Z$/) } } });
+});
+
+test('a linked computer that can\'t preview a schedule still takes the trigger, and its refusal shows', async ({ page }) => {
+  const older = { ...reads.build,
+    'orchestration-sessions:list': { success: true, data: { sessions: [{ ...session('s1', 'Backup rotation', ['b2']), triggers: [triggerFixture('t1', 'weekly-notes')] }] } },
+    'orchestration-sessions:preview-schedule': { success: false, error: 'No Pane daemon command registered for channel: orchestration-sessions:preview-schedule' },
+  };
+  await openAllMachines(page, 'light', { extra: {
+    machineConnections: { machines, reads: { ...reads, build: older } },
+    machineRunAnswers: { build: { 'session-timer': { success: false, error: 'Triggers are full on this computer.' } } },
+  } });
+  await sessionRows(page).filter({ hasText: 'Backup rotation' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Triggers…' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'New trigger' }).click();
+  await dialog.getByTestId('trigger-message').fill('Rotate the backups.');
+  await dialog.getByLabel('When').fill('weekdays at 9am');
+  const schedule = dialog.getByRole('button', { name: 'Schedule', exact: true });
+  await expect(schedule).toBeEnabled();
+  // Past the moment the preview is asked: still no next runs, no error, and still open to save.
+  await expect.poll(() => page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineReads: () => Array<{ channel: string }> } };
+    return mockWindow.__paneTestElectronMock.getMachineReads().filter(({ channel }) => channel === 'orchestration-sessions:preview-schedule').length;
+  })).toBeGreaterThanOrEqual(2);
+  await expect(dialog.getByTestId('trigger-when-reading')).toContainText('Every weekday at 9:00 AM');
+  await expect(dialog.getByTestId('trigger-when-reading')).not.toContainText(/next|registered/);
+  await expect(schedule).toBeEnabled();
+  await schedule.click();
+  await expect(dialog.getByRole('alert')).toHaveText('Triggers are full on this computer.');
+});
+
+test('a read-only linked computer\'s triggers can be read, and Enter sends nothing', async ({ page }) => {
+  const watched = machines.map(machine => machine.id === 'build' ? { ...machine, access: 'read' as const } : machine);
+  const build = { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [{ ...session('s1', 'Backup rotation', ['b2']), triggers: [triggerFixture('t1', 'weekly-notes')] }] } } };
+  await openAllMachines(page, 'light', { extra: { machineConnections: { machines: watched, reads: { ...reads, build } } } });
+  await sessionRows(page).filter({ hasText: 'Backup rotation' }).getByTestId('session-trigger').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('switch')).toBeHidden();
+  await dialog.getByRole('button', { name: /^weekly-notes/ }).click();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeHidden();
+  await dialog.getByLabel('When').fill('jan 5 at 9am');
+  await dialog.getByLabel('When').press('Enter');
+  await expect(dialog.getByTestId('trigger-form')).toBeVisible();
+  expect(await page.evaluate(() => {
+    // SAFETY: installElectronApiMock installs this controller before the app loads.
+    const mockWindow = window as typeof window & { __paneTestElectronMock: { getMachineRuns: () => Array<{ command: MachineCommand }> } };
+    return mockWindow.__paneTestElectronMock.getMachineRuns().filter(({ command }) => command.type === 'session-timer' && command.action === 'save-trigger');
+  })).toEqual([]);
+});
 
 test('on hover, a row\'s actions button sits after its changed-profile dot, never over it (T-63)', async ({ page }) => {
   const changed = { ...reads, build: { ...reads.build, 'orchestration-sessions:list': { success: true, data: { sessions: [

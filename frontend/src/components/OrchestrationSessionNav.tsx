@@ -2,7 +2,7 @@ import { isReadOnlyHost, useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CreateOrchestrationSessionDialog, type SessionCreateRequest } from './CreateOrchestrationSessionDialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { isProfilesEnabled, shownHostId, useConfigStore } from '../stores/configStore';
-import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal, Zap } from 'lucide-react';
+import { Archive, ArrowRightLeft, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pin, PinOff, Play, Plus, Pencil, RefreshCw, Sun, Terminal } from 'lucide-react';
 import { SessionApprovalsCount } from './approvals/ApprovalsCount';
 import { SessionApprovalsCountButton } from './approvals/SessionApprovals';
 import { openApprovalsFromCount } from './approvals/useSessionApprovals';
@@ -12,7 +12,6 @@ import { snoozedOrchestrationSessions, visibleOrchestrationSessions } from './or
 import { useChosenGroupId, useSessionGroupsStore } from '../stores/sessionGroupsStore';
 import { EmptyGroupNote } from './sessionGroups/EmptyGroupNote';
 import { TriggerMark, TriggerMenuItem } from './triggers/TriggerMark';
-import { useTriggerSheet } from './triggers/triggerView';
 import { useSnoozeBox } from './sessionSnooze/SnoozeBox';
 import { SnoozedSection } from './sessionSnooze/SnoozedSection';
 import { SidebarSectionHeader } from './SidebarSectionHeader';
@@ -839,10 +838,6 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
     if (profiles && menuSessionId) void useOrchestrationSessionStore.getState().refresh().catch(() => undefined);
   }, [profiles, menuSessionId]);
 
-  // As for New Trigger…, the dialog gives focus back to the row.
-  const returnFocusTo = menu?.returnFocusTo;
-  const closeForTrigger = useCallback(() => { returnFocusTo?.focus(); onClose(); }, [returnFocusTo, onClose]);
-
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       // TerminalPopover's document listener closes the menu.
@@ -903,15 +898,7 @@ function SessionContextMenu({ menu, onClose, onArchive, onPin, onMoveToHost, onS
             <span className="flex w-full items-center gap-2"><Moon className="h-4 w-4" />Snooze…<kbd className="ml-auto text-[11px] text-text-tertiary">H</kbd></span>
           </PopoverButton>
         )}
-        <PopoverButton role="menuitem" onClick={() => {
-          // The sheet gives focus back to whatever had it: the row, not this closing item.
-          menu?.returnFocusTo?.focus();
-          if (menu) useTriggerSheet.getState().open({ sessionId: menu.sessionId, triggerId: null, editing: true });
-          onClose();
-        }}>
-          <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
-        </PopoverButton>
-        {menuSession && <TriggerMenuItem session={menuSession} onClose={closeForTrigger} />}
+        {menuSession && <TriggerMenuItem session={menuSession} onClose={() => { menu?.returnFocusTo?.focus(); onClose(); }} />}
         <PopoverButton role="menuitem" onClick={() => {
           if (!menu) return;
           setRenaming(menu); setName(menu.sessionName); setError(null); onClose();

@@ -75,7 +75,9 @@ function offsetAt(at: number, zone: string | undefined): number {
 /** The instant a wall time in `zone` names; a time a clock change skips resolves to the hour after. */
 function instantOf(wall: Wall, zone: string | undefined): number {
   const asUtc = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute);
-  return asUtc - offsetAt(asUtc - offsetAt(asUtc, zone), zone);
+  const guess = asUtc - offsetAt(asUtc, zone);
+  const instant = asUtc - offsetAt(guess, zone);
+  return partsOf(instant, zone).hour === wall.hour ? instant : Math.max(guess, instant);
 }
 
 /** The calendar date `days` after today's in the zone (noon UTC, so no clock change moves it). */
@@ -106,9 +108,10 @@ function readClock(text: string): { minutes: number; meridiem: boolean } | null 
   return { minutes: hour * 60 + minute, meridiem: Boolean(meridiem) };
 }
 
-const WEEKDAY_ALIASES = new Map([['tues', 2], ['thur', 4], ['thurs', 4]]);
+const WEEKDAY_ALIASES = new Map([['tues', 2], ['weds', 3], ['thur', 4], ['thurs', 4]]);
 
-function weekdayOf(word: string): number | null {
+/** The day a word such as `fri` or `tuesday` names, 0 for Sunday, or null. */
+export function weekdayOf(word: string): number | null {
   if (word.length < 2) return null;
   const alias = WEEKDAY_ALIASES.get(word);
   if (alias !== undefined) return alias;

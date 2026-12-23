@@ -1070,8 +1070,8 @@ html[data-dock-crossfade]::view-transition-new(root) {
   to { opacity: 1; }
 }
 
-/* Controls that change the shown computer, while it gives read-only access (readOnlyHostStore). */
-html[data-host-access='read'] .needs-full-access {
+/* Controls that change a computer that gives read-only access: the shown one (readOnlyHostStore), or a linked one's dialog. */
+[data-host-access='read'] .needs-full-access {
   display: none !important;
 }
 
