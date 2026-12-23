@@ -17,6 +17,7 @@ beforeEach(async () => {
   repo = await mkdtemp(join(tmpdir(), 'pane-git-messages-'));
   runner = new CommandRunner({ path: repo });
   await runner.execFile('git', ['init', '--initial-branch=main'], repo);
+  await runner.execFile('git', ['config', 'core.autocrlf', 'false'], repo);
   await runner.execFile('git', ['config', 'user.name', 'Test User'], repo);
   await runner.execFile('git', ['config', 'user.email', 'test@example.com'], repo);
   await runner.execFile('git', ['config', 'commit.gpgsign', 'false'], repo);
