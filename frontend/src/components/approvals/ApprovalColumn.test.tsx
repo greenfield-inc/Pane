@@ -51,7 +51,7 @@ describe('ApprovalColumn', () => {
     const visible = text(show(q20, ['a', 'q20', 'b'], 'Back to doozy-overhaul'));
     expect(visible).toContain('2 of 3');
     expect(visible).toContain('Back to doozy-overhaul');
-    expect(visible).toMatch(/Decide Explainer PR #2480 doozy-overhaul's tab/);
+    expect(visible).toMatch(/Decide Explainer PR #2480 Go to Pane Back to/);
     expect(visible).toContain('1 May I turn the switch on?');
     expect(visible).toContain('2 One train?');
     expect(visible).toContain('Recommended');

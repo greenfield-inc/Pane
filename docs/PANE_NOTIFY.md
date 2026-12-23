@@ -388,11 +388,10 @@ asker stopped waiting").
   list stays compact rows, each with a chip for "Reading your reply…" or
   "Updated · ready again". The selected item opens
   in **the approval column** beside the list (see below); its pager follows
-  the list as grouped. The column's last tab is the chat where it was asked,
-  live: an orchestrator's item shows the Session's orchestrator tab, so you
-  can ask it about the item in its own composer; a worker's prompt or a
-  standalone item shows the asking Pane's tabs, with **Open in Pane** (or
-  **Open on <machine>** for another machine's item). Below about 1,100px wide,
+  the list as grouped. **Go to Session** in the column's header opens the
+  Session an orchestrator's item came from; **Go to Pane** opens a worker's or
+  a standalone item's Pane, on the tab that asked. Another machine's opens on
+  that machine. Below about 1,100px wide,
   the list stacks above the column. After a pick, the column shows "Sent:
   …" with **Undo** for 3 seconds; the item then moves to **Done today**,
   which lists the last 24 hours, updates (`ui info`) included. **Archive**
@@ -429,8 +428,9 @@ asker stopped waiting").
   network, the same on the Mac and from another machine, and with scripts off
   in the web app and on the phone; see [Pages and pictures](#pages-and-pictures)),
   the linked files (in the document viewer), URLs (in the
-  in-app browser) and other approvals (in place, with Back), and the chat where
-  it was asked, left out when you're already in it. Two or more links share a **Files** tab with their
+  in-app browser) and other approvals (in place, with Back). Beside them,
+  **Go to Session** or **Go to Pane** opens where it was asked, left out when
+  you're already in it. Two or more links share a **Files** tab with their
   count, which lists them in a row over the open one. In a **Session**, the
   column lays over the Session's right split view without resizing it, and ✕
   ("Back to <tab>") shows the split again as it was; with no split open it
@@ -671,7 +671,9 @@ comments, words are never the answer by themselves: see below.
 
 **Comment, or submit and move on.** On a card its agent can answer in words, the
 column has **Add a comment** under the last options, which opens a box with
-**Comment** (or ↩), and **Submit** (or ⌘↩) in the bar at the bottom:
+**Comment** (or ↩), and **Submit** (or ⌘↩) in the bar at the bottom. Submit
+always takes what is typed along, so Comment is never needed first; with words
+in the box it reads **Submit with comment**:
 
 - A comment is typed as `comment: Q-20 → "…" [not an answer; reply: runpane
   notify --update Q-20 --what-changed "…"] (by you)`, or returned by the open

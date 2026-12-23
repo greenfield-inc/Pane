@@ -4,7 +4,8 @@ import { viewLive } from '../../../../shared/utils/streamChoice';
 import { usePanelStore } from '../../stores/panelStore';
 import type { MachineSnapshot } from '../../utils/allMachinesTree';
 import { openOnMachine, type MachineOpenOutcome, type MachineTarget } from '../../utils/machineRowActions';
-import { openPaneTarget } from '../terminal/openPaneLink';
+import { openPaneTarget, openSessionTab } from '../terminal/openPaneLink';
+import type { ApprovalPlace } from './approvalGroups';
 
 /** Where a card's tab link opens: in the column, live, or on the machine that holds its Pane. */
 export type TabLinkPlace = { kind: 'here' } | { kind: 'machine'; machineId: string };
@@ -49,7 +50,7 @@ const ACTIVATE_WITHIN_MS = 30_000;
  * Brings the tab forward once its Pane's tabs are loaded. A machine switch clears every activation
  * request while it restores the new host, so the request is made only after that, when the tab is there.
  */
-function activateWhenLoaded(link: NotifyTabLink, within = ACTIVATE_WITHIN_MS): void {
+function activateWhenLoaded(link: Pick<NotifyTabLink, 'pane' | 'panel'>, within = ACTIVATE_WITHIN_MS): void {
   const loaded = () => usePanelStore.getState().panels[link.pane]?.some((panel) => panel.id === link.panel) === true;
   const activate = () => usePanelStore.getState().requestActivation({ sessionId: link.pane, panelId: link.panel });
   if (loaded()) {
@@ -75,4 +76,17 @@ export async function openTabOnMachine(machineId: string, link: NotifyTabLink, t
   const outcome = await open(machineId, target);
   if (outcome.kind === 'opened' || outcome.kind === 'here') activateWhenLoaded(link);
   return outcome;
+}
+
+/** Go to Session, or Go to Pane: the real one an approval came from, on the tab that asked, on its own machine. */
+export async function openApprovalPlace(place: ApprovalPlace, machineId: string, activeMachineId: string, open: typeof openOnMachine = openOnMachine): Promise<void> {
+  const { kind, id, name, paneId, panelId } = place;
+  if (machineId === activeMachineId) {
+    if (await openSessionTab({ paneId, panelId })) return;
+    if (panelId) usePanelStore.getState().requestActivation({ sessionId: paneId, panelId });
+    await open(machineId, { kind, id, name });
+    return;
+  }
+  const outcome = await open(machineId, { kind, id, name });
+  if (outcome.kind === 'opened' && panelId) activateWhenLoaded({ pane: paneId, panel: panelId });
 }

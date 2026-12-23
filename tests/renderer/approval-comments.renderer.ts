@@ -115,7 +115,9 @@ test('Submit with only picks is the answer, as today; words alone need no pick',
   await page.getByTestId('approval-submit').click();
   await expect.poll(() => commands(page)).toEqual([{ type: 'answer', id: 'zoom', answer: { picks: ['On click'] }, version: 1 }]);
   await page.getByTestId('approvals-row').filter({ hasText: /Two looks/ }).click();
+  await expect(page.getByTestId('approval-submit')).toHaveText('Submit');
   await box(page).fill('Could it be both?');
+  await expect(page.getByTestId('approval-submit')).toHaveText('Submit with comment');
   await page.getByTestId('approval-submit').click();
   await expect.poll(async () => (await commands(page))[1]).toMatchObject({ type: 'comment', submit: true, text: 'Could it be both?', picks: ['', ''] });
 });
@@ -125,7 +127,7 @@ test('a merge says the words are answered before the pick is acted on', async ({
   await page.getByRole('radio', { name: /Merge it/ }).click();
   await expect(page.getByTestId('approval-reply-hint')).not.toContainText('before acting');
   await box(page).fill('Does it change any prices?');
-  await expect(page.getByTestId('approval-reply-hint')).toHaveText('Claude answers your comment before acting on “Merge it”.');
+  await expect(page.getByTestId('approval-reply-hint')).toHaveText('Submits your comment. Claude answers it before acting on “Merge it”.');
 });
 
 for (const [kind, words, moving] of [

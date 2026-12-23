@@ -15,9 +15,9 @@
 .reply-box-cancel:hover { background:var(--color-surface-hover); color:var(--color-text-primary); }
 .reply-box-close { background:var(--color-status-warning); color:var(--color-text-on-status-warning); }
 .reply-box-close:hover:not(:disabled) { background:var(--color-status-warning-hover); }
-/* Comment is never blue: Submit is (ApprovalColumn's bar). */
-.reply-box-comment { flex:none; height:30px; padding:0 12px; border:1px solid var(--chat-border); border-radius:9px; font-size:13px; font-weight:500; white-space:nowrap; color:var(--color-text-primary); }
-.reply-box-comment:hover:not(:disabled) { background:var(--color-surface-hover); }
+/* Comment is plain words, so it never reads as a step before Submit (ApprovalColumn's bar), which sends what is typed. */
+.reply-box-comment { flex:none; height:30px; padding:0 12px; border-radius:9px; font-size:13px; font-weight:500; white-space:nowrap; color:var(--color-text-secondary); }
+.reply-box-comment:hover:not(:disabled) { background:var(--color-surface-hover); color:var(--color-text-primary); }
 .reply-box-comment:disabled { color:var(--color-text-tertiary); }
 @media (pointer:coarse) {
   .reply-box-comment { height:38px; margin:3px; border-radius:14px; }

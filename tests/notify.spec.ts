@@ -110,7 +110,7 @@ test.describe('Approvals in the main window', () => {
     await expect(column.getByTestId('approval-title')).toHaveText('Which session store should the refactor use?');
     await expect(column.getByTestId('approval-pager')).toHaveText('1 of 3');
     // Decide first, then Explainer, its files under one tab, and the chat where it was asked (D-224).
-    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', /^Files\s*2$/, "auth-refactor's tab"]);
+    await expect(column.getByTestId('approval-tab')).toHaveText(['Decide', 'Explainer', /^Files\s*2$/]);
     // Nothing starts picked, recommended or not, and Send waits for a pick (D-385).
     await expect(column.locator('[role="radio"][aria-checked="true"]')).toHaveCount(0);
     await expect(column.getByTestId('approval-send')).toBeDisabled();
@@ -226,15 +226,6 @@ test.describe('Approvals in the main window', () => {
     await expect(page.getByTestId('approvals-queue').getByTestId('approvals-row')).toHaveCount(1);
   });
 
-  test('a worker item shows its Pane in the column\'s origin tab', async ({ page }) => {
-    await boot(page);
-    await page.getByTestId('approvals-nav').click();
-    await page.getByTestId('approval-tab').filter({ hasText: "auth-refactor's tab" }).click();
-    const beside = page.getByTestId('approvals-origin');
-    await expect(beside).toContainText('Pane');
-    await expect(beside).toContainText('auth-refactor');
-  });
-
   const remoteApproval = () => {
     const fixture = notifyFixture();
     const [options] = fixture.items;
@@ -324,7 +315,7 @@ test.describe('Approvals in the main window', () => {
     await expect(column.getByTestId('approvals-doc-failed')).toContainText("Couldn't reach qa-mini");
   });
 
-  test("a worker item shows its Pane on the asking tab, not the tab the Pane last showed", async ({ page }) => {
+  test("Go to Pane opens a worker's Pane on the asking tab, not the tab the Pane last showed", async ({ page }) => {
     const tab = (id: string, title: string, active: boolean) => ({
       id, sessionId: 'pane-auth', type: 'logs', title,
       state: { isActive: active, hasBeenViewed: true },
@@ -340,9 +331,9 @@ test.describe('Approvals in the main window', () => {
     await page.getByRole('button', { name: 'Home' }).first().click();
 
     await page.getByTestId('approvals-nav').click();
-    await page.getByTestId('approval-tab').filter({ hasText: "auth-refactor's tab" }).click();
-    const beside = page.getByTestId('approvals-origin');
-    await expect(beside.getByRole('tab', { name: /Asking tab/ })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'Go to Pane' }).click();
+    await expect(page.getByTestId('approval-column')).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: /Asking tab/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('a suggestion fills the one reply box and waits for Send; typed text goes as a reply', async ({ page }) => {

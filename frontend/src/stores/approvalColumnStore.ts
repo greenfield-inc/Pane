@@ -10,7 +10,7 @@ export type ApprovalSurface = `session:${string}` | `todo:${number}` | `session-
 
 interface OpenApproval {
   itemId: string;
-  /** The column's tab: `qa`, `summary`, `origin` or a link's key. */
+  /** The column's tab: `qa`, `summary` or a link's key. */
   tab: string;
   /** Another approval opened in place from a link: Back returns to `itemId`. */
   nested?: string;

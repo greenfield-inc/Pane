@@ -129,7 +129,7 @@ if (surface === 'session') useNavigationStore.setState({ activeView: 'pane-chat'
 createRoot(document.getElementById('root')!).render(
   <ThemeProvider>
     <Hotkeys />
-    {surface === 'screen' ? <div className="flex h-screen"><ApprovalsView paneView={null} /></div> : surface === 'session' ? <SessionChat /> : <Column />}
+    {surface === 'screen' ? <div className="flex h-screen"><ApprovalsView /></div> : surface === 'session' ? <SessionChat /> : <Column />}
     <KeySequenceHint />
   </ThemeProvider>,
 );

@@ -36,10 +36,10 @@ const v2: NotifyItem = {
 describe('the approval card', () => {
   it('two or more files share a Files tab with their count; one keeps its own', () => {
     const names = (item: NotifyItem, more?: number) => headerTabs(cardTabs(item), more).map(tab => (tab.kind === 'files' ? `${tab.label} ${tab.count}` : tab.label));
-    expect(names(q20)).toEqual(['Decide', 'Explainer', 'Files 2', "doozy-overhaul's tab"]);
-    expect(names({ ...q20, links: q20.links?.slice(1) })).toEqual(['Decide', 'Explainer', 'PR #2480', "doozy-overhaul's tab"]);
+    expect(names(q20)).toEqual(['Decide', 'Explainer', 'Files 2']);
+    expect(names({ ...q20, links: q20.links?.slice(1) })).toEqual(['Decide', 'Explainer', 'PR #2480']);
     expect(names({ ...q20, links: q20.links?.slice(1) }, 5)).toContain('Files 6');
-    expect(names({ ...q20, links: undefined })).toEqual(['Decide', 'Explainer', "doozy-overhaul's tab"]);
+    expect(names({ ...q20, links: undefined })).toEqual(['Decide', 'Explainer']);
   });
 
   it('says how a reply was taken', () => {
@@ -125,9 +125,8 @@ describe('the approval card', () => {
     expect(canSendReply({ ...q20, agentPrompt: { yes: 'Yes', no: 'No' } }, [], 'why?')).toBe(false);
   });
 
-  it('J13: tabs are Q&A, Explainer, each reference, then the origin unless you are in it', () => {
-    expect(cardTabs(q20).map(tab => tab.label)).toEqual(['Decide', 'Explainer', 'doozy-overhaul status', 'PR #2480', "doozy-overhaul's tab"]);
-    expect(cardTabs(q20, 'w1').map(tab => tab.kind)).toEqual(['qa', 'summary', 'link', 'link']);
+  it('J13: tabs are Q&A, Explainer, then each reference', () => {
+    expect(cardTabs(q20).map(tab => tab.label)).toEqual(['Decide', 'Explainer', 'doozy-overhaul status', 'PR #2480']);
   });
 
   it('J15: a Session count opens its newest ready-again approval, else its first waiting one', () => {

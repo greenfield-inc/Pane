@@ -4262,7 +4262,7 @@ function sessionApprovalsSnapshot(): NotifySnapshot {
   };
 }
 
-test('T-117: reading a Session beside its approval clears its bold, and a reply that lands there while shown is read too', async ({ page }) => {
+test('T-117: an approval leaves its Session unread; Go to Session opens and reads it, and a reply that lands there is read too', async ({ page }) => {
   const unread = { ...sessionFixture('plans', 'Plan demo', '', '', new Date(0).toISOString()), readState: { clock: 2, viewed: 1, replied: 2 } };
   await installSessionsFixture(page, [unread], [], { notifySnapshot: sessionApprovalsSnapshot() });
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -4281,9 +4281,8 @@ test('T-117: reading a Session beside its approval clears its bold, and a reply 
   await page.getByRole('button', { name: /^Real use: how do you want to use the new build/ }).click();
   await page.waitForTimeout(500);
   expect(await marks()).toEqual([]);
-  // Its Session live beside it, in the origin tab: reading it there reads it.
-  await page.getByTestId('approval-tab').last().click();
-  await expect(page.getByTestId('approvals-origin')).toContainText('Plan demo');
+  await page.getByRole('button', { name: 'Go to Session' }).click();
+  await expect(page.locator('[data-session-tile="plans"]')).toBeVisible();
   await expect.poll(marks).toContain(chatPane);
 
   // SAFETY: installSessionsFixture adds this control before the app loads.
@@ -4802,7 +4801,7 @@ test('T-11: Dismissing the dock\'s first card shows the next one, after either p
   await expect(page.getByTestId('session-approval-card')).toBeFocused();
 });
 
-test('D-289: a worker\'s approval shows its asking tab live in the Session column\'s origin tab', async ({ page }) => {
+test('a worker\'s approval in the Session column goes to its Pane, on the asking tab', async ({ page }) => {
   const now = new Date(0).toISOString();
   const workerTab = { id: 'panel-worker', sessionId: 'pane-worker', type: 'logs', title: 'doozy-overhaul logs', state: { isActive: true, hasBeenViewed: true }, metadata: { createdAt: now, lastActiveAt: now, position: 0 } };
   await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now)], [paneFixture('pane-worker', 'doozy-overhaul')], { notifySnapshot: sessionApprovalsSnapshot(), initialPanels: [workerTab] });
@@ -4813,10 +4812,9 @@ test('D-289: a worker\'s approval shows its asking tab live in the Session colum
   const column = page.getByTestId('approval-column');
   // Q-20 is the newest, so it opens first (T-88).
   await expect(column.getByTestId('approval-title')).toContainText('Q-20');
-  await column.getByTestId('approval-tab').filter({ hasText: "doozy-overhaul's tab" }).click();
-  const origin = column.getByTestId('approval-origin');
-  await expect(origin).toContainText('doozy-overhaul');
-  await expect(origin.getByTestId('approval-origin-tab')).toBeVisible();
+  await column.getByRole('button', { name: 'Go to Pane' }).click();
+  await expect(column).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /doozy-overhaul logs/ })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('F-8: opened cold from the sidebar count, the approval waits for the saved split and lays over it', async ({ page }) => {

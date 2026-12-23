@@ -60,12 +60,11 @@ export function isBeingRead(item: NotifyItem): boolean {
   return item.state === 'waiting' && (item.reply?.state === 'reading' || item.reply?.state === 'question');
 }
 
-/** The column's tabs, in order (D-224): Decide, Explainer, each reference, the chat where it was asked. */
+/** The column's tabs, in order (D-224): Decide, Explainer, each reference. */
 export type CardTab =
   | { kind: 'qa'; key: 'qa'; label: string }
   | { kind: 'summary'; key: 'summary'; label: string }
-  | { kind: 'link'; key: string; label: string; link: NotifyLink; index: number }
-  | { kind: 'origin'; key: 'origin'; label: string };
+  | { kind: 'link'; key: string; label: string; link: NotifyLink; index: number };
 
 export type LinkCardTab = Extract<CardTab, { kind: 'link' }>;
 
@@ -83,22 +82,13 @@ export function headerTabs(tabs: readonly CardTab[], more = 0): HeaderTab[] {
   });
 }
 
-/** `inChat`: the panel the person is already looking at; the origin tab is left out when it's that one. */
-export function cardTabs(item: NotifyItem, inChat?: string): CardTab[] {
+export function cardTabs(item: NotifyItem): CardTab[] {
   const tabs: CardTab[] = [
     { kind: 'qa', key: 'qa', label: 'Decide' },
     { kind: 'summary', key: 'summary', label: 'Explainer' },
   ];
   (item.links ?? []).forEach((link, index) => tabs.push({ kind: 'link', key: `link:${index}:${link.label}`, label: link.label, link, index }));
-  const origin = originPanel(item);
-  if (origin && origin !== inChat) tabs.push({ kind: 'origin', key: 'origin', label: `${item.source.session?.orchestrator ? `${item.source.session.name} orchestrator` : item.source.name}'s tab` });
   return tabs;
-}
-
-/** The tab where it was asked, when it was asked from one. */
-function originPanel(item: NotifyItem): string | undefined {
-  if (item.source.autopilot || item.summaryOf) return undefined;
-  return item.source.panelId;
 }
 
 /**
