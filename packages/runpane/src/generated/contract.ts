@@ -29019,7 +29019,7 @@ const CONTRACT_SECTION_17 = {
           "name": "--model",
           "value": "<model>",
           "required": false,
-          "description": "Model for the receiving agent, such as opus, sonnet, gpt-5, or claude-opus-5-5; overrides the text."
+          "description": "Model for the receiving agent, such as opus, sonnet, gpt-5, or claude-opus-5-6; overrides the text."
         },
         {
           "name": "--effort",
