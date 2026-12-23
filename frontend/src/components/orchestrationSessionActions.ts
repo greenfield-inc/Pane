@@ -3,6 +3,8 @@ import { API } from '../utils/api';
 import { useNavigationStore } from '../stores/navigationStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
+import { scheduledTriggers, setTriggerOn } from './triggers/triggerView';
+import type { SessionTrigger } from '../../../shared/types/sessionTrigger';
 import type {
   OrchestrationSessionArchivedPanes,
   OrchestrationSessionArchivePane,
@@ -15,6 +17,8 @@ interface ArchivedSessionToast {
   sessionId: string;
   sessionName: string;
   wasOpen: boolean;
+  /** The triggers the archive paused; Undo resumes them. */
+  pausedTriggerIds: string[];
   /** The host that archived the Session; Undo is offered only while that host is current. */
   hostRevision: number;
 }
@@ -32,6 +36,8 @@ export type SessionArchiveConfirm = {
   sessionName: string;
   /** Every Pane the archive can take along; `blocked` marks the ones with work in progress. */
   panes: OrchestrationSessionArchivePane[];
+  /** The triggers archiving pauses. */
+  triggers: SessionTrigger[];
   choose: (choice: ArchiveChoice | null) => void;
 };
 
@@ -74,9 +80,11 @@ export async function archiveOrchestrationSession(sessionId: string, sessionName
   if (!preview.success || !preview.data) throw new Error(preview.error ?? 'Could not check the Session\'s Panes');
   if (hostChanged()) return;
   const { panes } = preview.data;
-  const choice = await ask<ArchiveChoice>(choose => ({ kind: 'panes', sessionName, panes, choose }));
+  const triggersNow = () => scheduledTriggers(useOrchestrationSessionStore.getState().sessions.find(session => session.id === sessionId));
+  const choice = await ask<ArchiveChoice>(choose => ({ kind: 'panes', sessionName, panes, triggers: triggersNow(), choose }));
   if (!choice || hostChanged()) return;
   const wasOpen = leaveIfOpen(sessionId);
+  const pausedTriggerIds = triggersNow().map(trigger => trigger.id);
   const response = await API.orchestrationSessions.archive({ sessionId }, {
     archivePaneIds: choice === 'session' ? [] : panes.filter(pane => !pane.blocked).map(pane => pane.paneId),
     forcePaneIds: choice === 'archive' ? panes.filter(pane => pane.blocked).map(pane => pane.paneId) : [],
@@ -85,7 +93,7 @@ export async function archiveOrchestrationSession(sessionId: string, sessionName
   // A host switch during the request leaves nothing on the new host to undo.
   if (hostChanged()) return;
   const { archivedPaneIds, keptPanes, failedPanes } = response.data;
-  setArchivedToast({ sessionId, sessionName, wasOpen, hostRevision: before.hostRevision, panes: { archivedPaneIds, keptPanes, failedPanes } });
+  setArchivedToast({ sessionId, sessionName, wasOpen, pausedTriggerIds, hostRevision: before.hostRevision, panes: { archivedPaneIds, keptPanes, failedPanes } });
   await useOrchestrationSessionStore.getState().refresh();
 }
 
@@ -109,6 +117,17 @@ export async function restoreArchivedPanes(paneIds: string[]): Promise<void> {
   if (failures.length > 0) {
     throw new Error(`The Session is back, but ${failures.length === 1 ? 'a Pane' : `${failures.length} Panes`} could not be restored: ${failures.join('; ')}. Restore them from the repository's Archived list.`);
   }
+}
+
+/** Resumes the triggers a Session archive paused. Throws naming the ones still paused. */
+export async function resumeArchivedTriggers(sessionId: string, triggers: readonly SessionTrigger[]): Promise<void> {
+  const failures: string[] = [];
+  // One at a time: each save rewrites the same Session.
+  for (const trigger of triggers) {
+    const failure = await setTriggerOn({ sessionId }, trigger, true);
+    if (failure) failures.push(`${trigger.name} (${failure})`);
+  }
+  if (failures.length > 0) throw new Error(`The Session is back, but Pane could not resume ${failures.join(', ')}. Resume ${failures.length === 1 ? 'it' : 'them'} from the bolt on the Session's row.`);
 }
 
 /** Pins or unpins a Session. Throws when the host refuses. */

@@ -156,7 +156,7 @@ function machineActionsFor(item: SearchItem, machine: MachineRef): LauncherActio
           id: 'pin', label: item.session.isPinned ? 'Unpin' : 'Pin', icon: item.session.isPinned ? PinOff : Pin,
           run: () => void runOnMachine(machine.id, { type: 'pin', target, pinned: !item.session.isPinned }, 'Could not pin or unpin the Session'),
         },
-        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'session', name: item.session.name }, machine.name, () => runOnMachine(machine.id, { type: 'archive', target }, 'Could not archive the Session')) },
+        { id: 'archive', label: 'Archive', icon: Archive, run: () => confirmMachineArchive({ kind: 'session', session: item.session }, machine.name, () => runOnMachine(machine.id, { type: 'archive', target }, 'Could not archive the Session')) },
       ];
     }
     case 'project':
