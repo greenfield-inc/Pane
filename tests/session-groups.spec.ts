@@ -172,6 +172,34 @@ test('a tile filters every machine\'s Sessions, then opens the page, which renam
   await expect(rows).toHaveCount(3);
 });
 
+test('Control and a number picks the group at that place, in tile order, and 0 picks All', async ({ page }) => {
+  await openGroups(page);
+  const rows = page.getByTestId('all-machines-session-row');
+  const chosen = page.getByTestId('session-group-tiles').getByRole('tab', { selected: true });
+  await page.keyboard.press('Control+Digit1');
+  await expect(rows).toHaveText([/Warehouse price sync/]);
+  await page.keyboard.press('Control+Digit2');
+  await expect(rows).toHaveText([/Support inbox triage/]);
+  // The chosen group's key again leaves its page closed, and a place with no group does nothing.
+  await page.keyboard.press('Control+Digit2');
+  await page.keyboard.press('Control+Digit3');
+  await expect(page.getByTestId('session-group-page')).toHaveCount(0);
+  await expect(chosen).toHaveAccessibleName(/^Support/);
+
+  await page.getByTestId('session-group-tile-support').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Support⌃2');
+
+  // Moving a tile moves the keys with it, and they work while typing.
+  await page.getByTestId('session-group-tile-support').dragTo(page.getByTestId('session-group-tile-platform'));
+  await chosen.click();
+  await page.getByTestId('session-group-page').getByRole('textbox', { name: 'Group name' }).focus();
+  await page.keyboard.press('Control+Digit2');
+  await expect(chosen).toHaveAccessibleName(/^Platform/);
+  await page.keyboard.press('Control+Digit0');
+  await expect(chosen).toHaveAccessibleName('All');
+  await expect(rows).toHaveCount(3);
+});
+
 test('a Session from another machine dropped on a tile joins the group there', async ({ page }) => {
   await openGroups(page);
   await page.getByTestId('all-machines-session-row').filter({ hasText: 'Warehouse price sync' }).dragTo(page.getByTestId('session-group-tile-support'));

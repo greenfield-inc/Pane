@@ -107,7 +107,7 @@ describe('keyboard shortcut catalog', () => {
     const notForwarded = paneCommands.filter(entry => !entry.forwardFromWebview).map(entry => entry.id).sort();
     expect(notForwarded).toEqual(['dictate-hold', 'find-in-tab', 'find-next', 'find-previous', 'send-approval', 'show-keyboard-shortcuts', 'split-down', 'split-right', 'usage-download', 'usage-share']);
     const releasedInTui = KEYBOARD_SHORTCUT_CATALOG
-      .filter(entry => entry.releaseInTui)
+      .filter(entry => entry.releaseInTui === true)
       .map(entry => entry.id)
       .sort();
     expect(releasedInTui).toEqual([
@@ -130,5 +130,8 @@ describe('keyboard shortcut catalog', () => {
       ...Array.from({ length: 9 }, (_, index) => `switch-session-${index + 1}`),
       'toggle-all-machines', 'toggle-detail-panel', 'toggle-terminal', 'zoom-toggle',
     ].sort());
+    // Control+digit and Alt+digit are vim's, tmux's and WeeChat's; only an agent's interface gives them up.
+    expect(KEYBOARD_SHORTCUT_CATALOG.filter(entry => entry.releaseInTui === 'agents').map(entry => entry.id))
+      .toEqual(['switch-group-all', ...Array.from({ length: 9 }, (_, index) => `switch-group-${index + 1}`)]);
   });
 });

@@ -9,8 +9,8 @@
  * Rules on every press:
  * - Inside `[aria-modal="true"]`, only commands with `allowInModal` run.
  * - Typing wins (D-236): in a text field, plain letters, arrows, Space, Enter
- *   and Esc belong to the field; chords with Cmd/Ctrl and function keys still
- *   reach Pane, except the field's own editing keys (select all, undo, redo,
+ *   and Esc belong to the field; chords with Cmd/Ctrl, function keys and, off
+ *   macOS, Alt+digit still reach Pane, except the field's own editing keys (select all, undo, redo,
  *   copy, cut, paste).
  * - A chord bound to two enabled commands runs neither (and warns).
  * - Two-step keys (D-250): the first step arms a pending state, shown by the
@@ -35,6 +35,7 @@ import {
   bindingSteps,
   chordForPlatform,
   chordFromKeyboardEvent,
+  isAltDigitChord,
   isModifierOnlyKey,
   parseChord,
   type KeyPlatform,
@@ -115,6 +116,7 @@ function interceptionInput() {
     overrides: config?.keyboardShortcutOverrides,
     terminalShortcuts: config?.terminalShortcuts,
     customCommands: config?.customCommands,
+    sessionGroupsEnabled: config?.sessionGroupsEnabled,
     keyPlatform: rendererKeyPlatform(),
   };
 }
@@ -276,9 +278,10 @@ export function isBoundChordForEvent(event: KeyboardEventLike): boolean {
     && chord === effectiveCatalogChord('open-command-palette');
 }
 
-export function isTuiReleasableChordForEvent(event: KeyboardEventLike): boolean {
+/** Whether the key leaves a full-screen program, or with `inAgent` an agent's interface, for Pane. */
+export function isTuiReleasableChordForEvent(event: KeyboardEventLike, inAgent = false): boolean {
   const chord = chordForEvent(event);
-  return Boolean(chord && interceptionSets.tuiReleasable.has(chord));
+  return Boolean(chord && (inAgent ? interceptionSets.agentReleasable : interceptionSets.tuiReleasable).has(chord));
 }
 
 // --- Two-step keys ---
@@ -370,7 +373,8 @@ function passesFocusRules(
   if (!xterm && FIELD_EDITING_CHORDS.has(pressed) && !secondStep) return false;
   const hasCommandModifier = /(^|\+)(mod|ctrl)\+/.test(pressed);
   const isFunctionKey = /(^|\+)F\d{1,2}$/.test(pressed);
-  if (hasCommandModifier || isFunctionKey) return true;
+  const isAltDigit = rendererKeyPlatform() === 'other' && isAltDigitChord(pressed);
+  if (hasCommandModifier || isFunctionKey || isAltDigit) return true;
   return Boolean((definition.allowInXterm || interceptionSets.bound.has(pressed)) && xterm);
 }
 

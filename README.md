@@ -396,6 +396,7 @@ Pane's keys follow VS Code, and every one can be changed: press `⌘K ⌘S` (`Ct
 | `⌘N` / `Ctrl+N` | New pane |
 | `⌘⇧W` / `Ctrl+Shift+W` | Archive pane |
 | `⌘1-9` / `Ctrl+1-9` | Switch pane |
+| `⌃1-9` / `Alt+1-9` | With Session Groups on, show the group at that place in the tiles; `⌃0` / `Alt+0` shows All |
 | `⌘,` / `Ctrl+,` | Open settings |
 | `⌘⌥<key>` / `Ctrl+Alt+<key>` | Paste a clipboard shortcut into the active terminal |
 | `⌘⌥` (hold) / `Ctrl+Alt` (hold) | Show all configured shortcuts as an overlay |

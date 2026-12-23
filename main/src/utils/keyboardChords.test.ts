@@ -23,6 +23,7 @@ describe('keyboard chord grammar', () => {
     ['ctrl+mod+]', 'mod+ctrl+]'],
     ['ctrl+`', 'ctrl+`'],
     ['f6', 'F6'],
+    ['alt+1', 'alt+1'],
     ['shift+F6', 'shift+F6'],
     ['mod+k  mod+M', 'mod+k mod+m'],
     ['ctrl+shift+space', 'ctrl+shift+Space'],
@@ -36,6 +37,7 @@ describe('keyboard chord grammar', () => {
     ['a', 'bare-printable'],
     ['shift+a', 'bare-printable'],
     ['alt+a', 'bare-printable'],
+    ['alt+shift+1', 'bare-printable'],
     ['mod+Hyper+a', 'unknown-modifier'],
     ['mod+k mod+s mod+x', 'too-many-steps'],
     ['F6 mod+s', 'bare-first-step'],
@@ -53,6 +55,13 @@ describe('keyboard chord grammar', () => {
   it('treats Control as mod off macOS and ignores the Windows key', () => {
     expect(chordFromKeyboardEvent(domEvent({ key: 'b', code: 'KeyB', metaKey: false, ctrlKey: true }), 'other')).toBe('mod+b');
     expect(chordFromKeyboardEvent(domEvent({ key: 'b', code: 'KeyB' }), 'other')).toBe('');
+  });
+
+  it('names Alt+digit by the key on any layout, and leaves Alt with the number pad to Windows character codes', () => {
+    const alt = { metaKey: false, altKey: true };
+    expect(chordFromKeyboardEvent(domEvent({ ...alt, key: '1', code: 'Digit1' }), 'other')).toBe('alt+1');
+    expect(chordFromKeyboardEvent(domEvent({ ...alt, key: '&', code: 'Digit1' }), 'other')).toBe('alt+1');
+    expect(chordFromKeyboardEvent(domEvent({ ...alt, key: '1', code: 'Numpad1' }), 'other')).toBe('');
   });
 
   it('folds ctrl into mod off macOS', () => {
