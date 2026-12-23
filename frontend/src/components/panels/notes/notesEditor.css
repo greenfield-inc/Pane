@@ -1,0 +1,26 @@
+.notes-surface {
+  container-type: inline-size;
+}
+
+.notes-document {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem clamp(2.5rem, 7cqw, 4rem) 4rem;
+}
+
+.notes-title {
+  font-size: clamp(1.5rem, 4.5cqw, 1.875rem);
+  line-height: 1.25;
+}
+
+.notes-text {
+  font-size: 0.875rem;
+  line-height: 1.65;
+  min-height: 2rem;
+}
+
+@media (hover: none) {
+  .notes-block-add {
+    opacity: 1;
+  }
+}

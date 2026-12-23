@@ -26,7 +26,7 @@ interface PromptMarker {
 export const useSessionView = (
   activeSession: Session | undefined,
 ) => {
-  const { theme } = useTheme();
+  const { theme, themeRevision } = useTheme();
   const activeSessionId = activeSession?.id;
   const activeSessionStatus = activeSession?.status;
   const activeSessionOutputLength = activeSession?.output?.length ?? 0;
@@ -68,7 +68,6 @@ export const useSessionView = (
   const [hasConversationHistory, setHasConversationHistory] = useState(false);
 
   // Archive confirm dialog state (triggered by Ctrl+Shift+W)
-  const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
 
   // Folder archive dialog state
   const [showFolderArchiveDialog, setShowFolderArchiveDialog] = useState(false);
@@ -238,9 +237,7 @@ export const useSessionView = (
     // Performance optimization: Check session status only, not entire state
     let previousStatus = activeSessionStatus;
     const unsubscribe = useSessionStore.subscribe((state) => {
-      const updatedSession = state.activeMainRepoSession?.id === activeSessionId
-        ? state.activeMainRepoSession
-        : state.sessions.find(s => s.id === activeSessionId);
+      const updatedSession = state.sessions.find(s => s.id === activeSessionId);
       
       // Only trigger update if status actually changed
       if (updatedSession && updatedSession.status !== previousStatus) {
@@ -429,9 +426,7 @@ export const useSessionView = (
     // PERFORMANCE: Adaptive reload interval based on output size
     const getMinReloadInterval = () => {
       const sessionState = useSessionStore.getState();
-      const currentSession = sessionState.activeMainRepoSession?.id === activeSessionId
-        ? sessionState.activeMainRepoSession
-        : sessionState.sessions.find(session => session.id === activeSessionId);
+      const currentSession = sessionState.sessions.find(session => session.id === activeSessionId);
       const outputSize = currentSession?.output?.length ?? 0;
       if (outputSize > 2000) return 3000; // 3 seconds for very large outputs
       if (outputSize > 1000) return 2000; // 2 seconds for large outputs  
@@ -623,7 +618,7 @@ export const useSessionView = (
     }, 50); // Small delay to ensure CSS updates have propagated
     
     return () => clearTimeout(timer);
-  }, [theme]);
+  }, [themeRevision]);
 
   useEffect(() => {
     if (!activeSessionStatus) return;
@@ -731,7 +726,6 @@ export const useSessionView = (
   useHotkey({
     id: 'git-commit',
     label: 'Git: Commit',
-    keys: 'mod+shift+k',
     category: 'session',
     action: () => {
       setDialogType('commit');
@@ -745,7 +739,6 @@ export const useSessionView = (
   useHotkey({
     id: 'git-push',
     label: 'Git: Push',
-    keys: 'mod+shift+u',
     category: 'session',
     action: () => handleGitPush(),
     enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo && (activeSession.gitStatus?.ahead ?? 0) > 0,
@@ -755,7 +748,6 @@ export const useSessionView = (
   useHotkey({
     id: 'git-soft-reset',
     label: 'Git: Undo Last Commit',
-    keys: 'mod+alt+z',
     category: 'session',
     action: () => handleGitSoftReset(),
     enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo && (activeSession.gitStatus?.ahead ?? 0) > 0,
@@ -765,7 +757,6 @@ export const useSessionView = (
   useHotkey({
     id: 'git-pull',
     label: 'Git: Pull',
-    keys: 'mod+shift+l',
     category: 'session',
     action: () => handleGitPull(),
     enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo,
@@ -775,7 +766,6 @@ export const useSessionView = (
   useHotkey({
     id: 'git-rebase-from-main',
     label: 'Git: Rebase from Main',
-    keys: 'mod+shift+r',
     category: 'session',
     action: () => handleRebaseMainIntoWorktree(),
     enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo && hasChangesToRebase,
@@ -785,7 +775,6 @@ export const useSessionView = (
   useHotkey({
     id: 'git-merge-to-main',
     label: 'Git: Merge to Main',
-    keys: 'mod+shift+m',
     category: 'session',
     action: () => handleSquashAndRebaseToMain(),
     enabled: () => !!activeSession && !isMerging && !isSessionBusy && !activeSession.isMainRepo &&
@@ -1319,24 +1308,6 @@ export const useSessionView = (
     }
   };
 
-  const handleConfirmArchive = useCallback(async () => {
-    if (!activeSession) return;
-    const sessionId = activeSession.id;
-    useSessionStore.getState().addDeletingSessionId(sessionId);
-    try {
-      const response = await API.sessions.delete(sessionId);
-      if (!response.success) {
-        console.error('[handleConfirmArchive] Archive failed:', response.error);
-        useSessionStore.getState().removeDeletingSessionId(sessionId);
-        return;
-      }
-      await useSessionStore.getState().setActiveSession(null);
-    } catch (error) {
-      console.error('[handleConfirmArchive] Archive error:', error);
-      useSessionStore.getState().removeDeletingSessionId(sessionId);
-    }
-  }, [activeSession]);
-
   const handleArchiveSessionOnly = async () => {
     setShowFolderArchiveDialog(false);
     if (folderArchiveSessionId) {
@@ -1613,9 +1584,6 @@ export const useSessionView = (
     hasConversationHistory,
     compactedContext,
     // Archive confirm dialog (Ctrl+Shift+W)
-    showArchiveConfirm,
-    setShowArchiveConfirm,
-    handleConfirmArchive,
     // Folder archive dialog
     showFolderArchiveDialog,
     folderSessionCount,

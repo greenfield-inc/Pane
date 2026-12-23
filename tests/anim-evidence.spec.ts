@@ -154,11 +154,11 @@ test.describe('animation evidence', () => {
     await capture(
       browser,
       'command-palette-open',
-      'Cmd+Shift+P opens the command palette',
+      'Cmd+Shift+P opens Search',
       async () => {},
       async (page) => {
         await page.keyboard.press('Meta+Shift+P');
-        await expect(page.getByPlaceholder('Search commands...')).toBeVisible();
+        await expect(page.getByRole('combobox', { name: 'Search' })).toBeVisible();
       },
       (page) => boxOf(page, '[role="dialog"]', 48),
     );
@@ -171,7 +171,7 @@ test.describe('animation evidence', () => {
       'Arrow keys move the selection through the command list',
       async (page) => {
         await page.keyboard.press('Meta+Shift+P');
-        await expect(page.getByPlaceholder('Search commands...')).toBeVisible();
+        await expect(page.getByRole('combobox', { name: 'Search' })).toBeVisible();
       },
       async (page) => {
         for (let i = 0; i < 6; i += 1) {
@@ -202,10 +202,10 @@ test.describe('animation evidence', () => {
     await capture(
       browser,
       'sidebar-menu-open',
-      'The sidebar Home menu opening from its footer trigger',
+      'The sidebar More menu opening from its footer trigger',
       async () => {},
       async (page) => {
-        await page.getByRole('button', { name: 'Home menu' }).click();
+        await page.getByRole('button', { name: 'More', exact: true }).click();
         await expect(page.getByRole('menu')).toBeVisible();
       },
       (page) => boxOf(page, '[role="menu"]', 52),
@@ -218,7 +218,7 @@ test.describe('animation evidence', () => {
       'menu-row-highlight',
       'Running the pointer down the menu rows',
       async (page) => {
-        await page.getByRole('button', { name: 'Home menu' }).click();
+        await page.getByRole('button', { name: 'More', exact: true }).click();
         await expect(page.getByRole('menu')).toBeVisible();
       },
       async (page) => {

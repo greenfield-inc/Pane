@@ -10,6 +10,9 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "moduleResolution": "node",
+    "paths": {
+      "@agentclientprotocol/sdk/unstable": ["./node_modules/@agentclientprotocol/sdk/dist/v1/unstable/acp.d.ts"]
+    },
     "allowSyntheticDefaultImports": true,
     "declaration": true,
     "declarationMap": true,
@@ -17,5 +20,5 @@
     "types": ["node"]
   },
   "include": ["src/**/*", "../shared/**/*"],
-  "exclude": ["node_modules", "dist", "src/**/__tests__/**", "src/**/*.test.ts", "src/test/**"]
+  "exclude": ["node_modules", "dist", "src/**/__tests__/**", "src/**/*.test.ts", "src/test/**", "../shared/testing/**"]
 }

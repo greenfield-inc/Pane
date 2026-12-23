@@ -4,6 +4,7 @@ import { useCommittedRef } from './useCommittedRef';
 import { useHotkeyStore } from '../stores/hotkeyStore';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
+import { useAttentionInboxStore } from '../stores/attentionInboxStore';
 import { cycleIndex } from '../utils/arrayUtils';
 import {
   chooseSidebarCycleSessions,
@@ -12,16 +13,15 @@ import {
   getPinnedSessions,
   groupSessionsByProject,
 } from '../utils/sessionOrdering';
+import type { SwitchSessionId } from '../../../shared/constants/keyboardShortcuts';
 import type { Project } from '../types/project';
 
 interface UseSessionNavigationHotkeysOptions {
   projects: Project[];
-  sessionSortAscending: boolean;
 }
 
 export function useSessionNavigationHotkeys({
   projects,
-  sessionSortAscending,
 }: UseSessionNavigationHotkeysOptions): void {
   const sessions = useSessionStore(s => s.sessions);
   const activeSessionId = useSessionStore(s => s.activeSessionId);
@@ -31,8 +31,8 @@ export function useSessionNavigationHotkeys({
   const setSidebarNavigationScope = useNavigationStore(s => s.setSidebarNavigationScope);
 
   const sessionsByProject = useMemo(
-    () => groupSessionsByProject(sessions, sessionSortAscending),
-    [sessions, sessionSortAscending]
+    () => groupSessionsByProject(sessions),
+    [sessions]
   );
 
   const projectById = useMemo(() => createProjectById(projects), [projects]);
@@ -57,12 +57,17 @@ export function useSessionNavigationHotkeys({
     }
   }, [projects, registerProjectIds]);
 
+  const inboxActive = useAttentionInboxStore(s => s.enabled && !s.showAll);
+  const inboxMembers = useAttentionInboxStore(s => s.members);
+
   // Sessions in the exact order ProjectSessionList renders them: projects in
-  // display order, collapsed projects skipped, sessions in display order.
-  // Pinned rows are excluded, matching the list's hotkey numbering.
+  // display order, collapsed projects skipped, sessions in display order; or
+  // the attention inbox rows while it is on. Pinned rows are excluded,
+  // matching the list's hotkey numbering.
   const visibleSessions = useMemo(() => {
+    if (inboxActive) return allActiveSessions.filter(session => inboxMembers.has(session.id));
     return flattenSessionsByProjects(projects, sessionsByProject, expandedProjects);
-  }, [projects, expandedProjects, sessionsByProject]);
+  }, [allActiveSessions, expandedProjects, inboxActive, inboxMembers, projects, sessionsByProject]);
 
   const pinnedSessions = useMemo(() => {
     return getPinnedSessions(sessions, projectById).map(item => item.session);
@@ -120,7 +125,6 @@ export function useSessionNavigationHotkeys({
   useHotkey({
     id: 'cycle-session-next-0',
     label: 'Next Pane',
-    keys: 'mod+Tab',
     category: 'session',
     enabled: () => allActiveSessionsRef.current.length > 1,
     action: () => cycleSession('next'),
@@ -129,7 +133,6 @@ export function useSessionNavigationHotkeys({
   useHotkey({
     id: 'cycle-session-prev-0',
     label: 'Previous Pane',
-    keys: 'mod+shift+Tab',
     category: 'session',
     enabled: () => allActiveSessionsRef.current.length > 1,
     action: () => cycleSession('prev'),
@@ -138,7 +141,6 @@ export function useSessionNavigationHotkeys({
   useHotkey({
     id: 'cycle-sidebar-session-next',
     label: 'Next Pane in Sidebar',
-    keys: 'mod+ArrowDown',
     category: 'session',
     enabled: () => {
       const sessions = chooseSidebarCycleSessions(
@@ -156,7 +158,6 @@ export function useSessionNavigationHotkeys({
   useHotkey({
     id: 'cycle-sidebar-session-prev',
     label: 'Previous Pane in Sidebar',
-    keys: 'mod+ArrowUp',
     category: 'session',
     enabled: () => {
       const sessions = chooseSidebarCycleSessions(
@@ -181,9 +182,10 @@ export function useSessionNavigationHotkeys({
   const sessionLabelKey = visibleSessions.slice(0, 9).map(s => `${s.name}:${s.projectId}`).join('|');
 
   useEffect(() => {
-    const ids: string[] = [];
+    const ids: SwitchSessionId[] = [];
     for (let i = 1; i <= 9; i++) {
-      const id = `switch-session-${i}`;
+      // SAFETY: the loop is bounded to the catalog's 1..9 Pane slots.
+      const id = `switch-session-${i}` as SwitchSessionId;
       ids.push(id);
       const session = visibleSessionsRef.current[i - 1];
       let label = `Switch to pane ${i}`;
@@ -197,8 +199,9 @@ export function useSessionNavigationHotkeys({
       register({
         id,
         label,
-        keys: `mod+${i}`,
         category: 'session',
+        // Empty slots keep their hotkey but stay out of the palette.
+        showInPalette: !!session,
         enabled: () => !!visibleSessionsRef.current[idx],
         action: () => {
           const s = visibleSessionsRef.current[idx];

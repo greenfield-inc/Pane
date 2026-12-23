@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["PaneWidgetsModule"],
+    "appDelegateSubscribers": ["HoldMenuAppDelegateSubscriber", "PaneWidgetsAppDelegate"]
+  },
+  "android": {
+    "modules": ["expo.modules.panewidgets.PaneWidgetsModule"]
+  }
+}

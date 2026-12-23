@@ -4,6 +4,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useTheme } from '@/theme';
 import { Icon, Skeleton, Text } from '@/ui';
+import { Focusable } from '@/features/controller/Focusable';
+import { ConnectionBar } from '@/features/hosts/ConnectionStatus';
+import { useConnectionPresence } from '@/features/hosts/useConnectionPresence';
+import { ScopeRing } from '@/features/controller/FocusScope';
+
+import { RowTouch } from './RowTouch';
 
 /**
  * The PWA's drawer and dialog pieces (frontend/src/remote/components) that the
@@ -11,11 +17,13 @@ import { Icon, Skeleton, Text } from '@/ui';
  */
 
 /** `rounded-md p-2` icon button; `size` is its square footprint. */
-export function IconButton({ label, onPress, testID, disabled, size = 32, children }: {
+export function IconButton({ label, onPress, testID, disabled, expanded, size = 32, children }: {
   label: string;
   onPress: () => void;
   testID?: string;
   disabled?: boolean;
+  /** Set on a button that shows or hides rows. */
+  expanded?: boolean;
   size?: number;
   children: ReactNode;
 }) {
@@ -25,7 +33,7 @@ export function IconButton({ label, onPress, testID, disabled, size = 32, childr
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, expanded }}
       disabled={disabled}
       hitSlop={Math.max(0, (44 - size) / 2)}
       onPress={onPress}
@@ -40,9 +48,10 @@ export function IconButton({ label, onPress, testID, disabled, size = 32, childr
   );
 }
 
-/** The drawer's uppercase `text-xs font-semibold` section label, with an optional icon and "+" button. */
-export function SectionHeader({ title, first, icon, add }: {
+/** The drawer's sentence-case section label, with an optional icon and "+" button. */
+export function SectionHeader({ title, count, first, icon, add }: {
   title: string;
+  count?: number;
   /** The first section sits flush with the top of the list. */
   first?: boolean;
   icon?: ReactNode;
@@ -51,7 +60,10 @@ export function SectionHeader({ title, first, icon, add }: {
   return (
     <View style={[styles.section, !first && styles.sectionGap]}>
       {icon}
-      <Text variant="caption" tone="muted" numberOfLines={1} style={styles.sectionTitle}>{title.toUpperCase()}</Text>
+      <Text variant="caption" tone="muted" numberOfLines={1} style={styles.sectionTitle}>
+        {title}
+        {count ? <Text variant="caption" tone="muted" style={styles.count}>{`  ${count}`}</Text> : null}
+      </Text>
       {add ? (
         <IconButton label={add.label} testID={add.testID} size={22} onPress={add.onPress}>
           <Icon ios="plus" android="add" size={14} />
@@ -89,13 +101,16 @@ export function Notice({ message, danger, action, testID }: {
   );
 }
 
-/** Placeholder rows in the drawer rows' footprint while the list loads. */
-export function LoadingRows() {
+/**
+ * The drawer's rows as a skeleton, for SkeletonSwap: PaneRow's 44 pt rows, or `archived` rows
+ * in ArchivedRow's footprint.
+ */
+export function LoadingRows({ archived = false }: { archived?: boolean }) {
   return (
-    <View accessibilityLabel="Loading panes">
+    <View testID={archived ? 'archived-skeleton' : 'panes-skeleton'} accessible accessibilityLabel={archived ? 'Loading archived panes' : 'Loading panes'}>
       {[0.55, 0.4, 0.5].map(width => (
-        <View key={width} style={styles.loadingRow}>
-          <Skeleton width={8} height={8} radius={4} />
+        <View key={width} style={archived ? styles.archivedBone : styles.paneBone}>
+          {archived ? <Skeleton width={14} height={14} /> : <Skeleton width={8} height={8} radius={4} />}
           <Skeleton width={`${width * 100}%`} height={14} />
         </View>
       ))}
@@ -117,6 +132,7 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
   const inactive = disabled || loading;
   const color = variant === 'primary' ? theme.colors.onAccent : variant === 'danger' ? theme.colors.danger : theme.colors.textSecondary;
   return (
+    <Focusable style={style} enabled={!inactive} onActivate={onPress}>
     <Pressable
       testID={testID}
       accessibilityRole="button"
@@ -132,12 +148,12 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
           borderColor: variant === 'danger' ? theme.colors.border : 'transparent',
           opacity: inactive ? 0.6 : pressed && variant === 'primary' ? 0.85 : 1,
         },
-        style,
       ]}
     >
       {loading ? <ActivityIndicator size="small" color={color} /> : null}
       <Text variant="callout" style={[styles.bold, { color }]}>{title}</Text>
     </Pressable>
+    </Focusable>
   );
 }
 
@@ -145,6 +161,7 @@ export function SheetButton({ title, onPress, variant = 'plain', loading, disabl
  * A PWA dialog as a native sheet: title bar with a close X, body, and a
  * bordered footer. The ScrollView must be the sheet's root view (see
  * src/ui/Sheet.tsx); on Android the footer follows the content to stay on screen.
+ * Its footer holds the answers, so a sideways drag there presses nothing.
  */
 export function DialogSheet({ title, onClose, closeDisabled, footer, children, testID }: {
   title: string;
@@ -155,6 +172,7 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
   testID?: string;
 }) {
   const theme = useTheme();
+  const { notice, retry } = useConnectionPresence();
   const insets = useSafeAreaInsets();
   const divider = { borderColor: theme.colors.border };
   return (
@@ -163,6 +181,7 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
       style={{ backgroundColor: theme.colors.surface }}
       contentContainerStyle={styles.sheet}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets
     >
       <View style={[styles.sheetHeader, divider]}>
@@ -171,8 +190,11 @@ export function DialogSheet({ title, onClose, closeDisabled, footer, children, t
           <Icon ios="xmark" android="close" size={16} />
         </IconButton>
       </View>
+      {/* A sheet covers its screen's bar, so it says for itself why nothing loads or sends. */}
+      <ConnectionBar notice={notice} onRetry={retry} />
       {children}
-      <View style={[styles.sheetFooter, divider, { paddingBottom: Math.max(insets.bottom, 20) }]}>{footer}</View>
+      <RowTouch style={[styles.sheetFooter, divider, { paddingBottom: Math.max(insets.bottom, 20) }]}>{footer}</RowTouch>
+      <ScopeRing />
     </ScrollView>
   );
 }
@@ -188,8 +210,11 @@ const styles = StyleSheet.create({
   // mb-1 px-2 gap-2; sections sit mb-4 apart.
   section: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, minHeight: 22, marginBottom: 4 },
   sectionGap: { marginTop: 12 },
-  sectionTitle: { flex: 1, letterSpacing: 0.3 },
-  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, marginBottom: 4 },
+  sectionTitle: { flex: 1, fontSize: 13, lineHeight: 18, letterSpacing: 0.1 },
+  count: { fontWeight: '500' },
+  // PaneRow's and ArchivedRow's footprints.
+  paneBone: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 14 },
+  archivedBone: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, marginBottom: 4 },
   notice: { borderWidth: 1, padding: 16, gap: 8 },
   sheetButton: { minHeight: 40, paddingHorizontal: 16, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   bold: { fontWeight: '600' },

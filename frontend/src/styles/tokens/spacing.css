@@ -56,11 +56,13 @@
   /* Layout Spacing */
   --sidebar-width: 16rem; /* 256px */
   --header-height: 3.5rem; /* 56px */
+  --view-header-height: 3.125rem; /* 50px: a full-height view's top bar, every theme */
   --section-gap: var(--space-6);
   --container-padding: var(--space-3);
   --detail-panel-width: 17.5rem;     /* 280px */
   --detail-panel-min-width: 12.5rem; /* 200px */
   --detail-panel-max-width: 31.25rem; /* 500px */
+  --settings-control-width: 31.25rem; /* 500px: a settings row's list editor, beside its label */
   --panel-tab-height: 2rem;          /* 32px — every theme */
   --app-frame-padding: 0;
   --app-frame-gap: 0;
@@ -76,6 +78,7 @@
 }
 
 /* Dusk Theme — Compact density (Emdash-inspired) */
+:root.graphite,
 :root.dusk {
   --header-height: 2.5rem;           /* 40px (was 56px) */
   --button-padding-x: var(--space-3);     /* 12px (was 16px) */

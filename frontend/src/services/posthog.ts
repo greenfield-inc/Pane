@@ -1,5 +1,5 @@
-import posthog from 'posthog-js';
-import type { AnalyticsIdentity } from '../types/config';
+import posthog from 'posthog-js/dist/module.no-external';
+import type { AnalyticsIdentity } from '../../../shared/types/config';
 import type { JsonValue } from '../../../shared/validation/boundaryDecoder';
 
 const DEFAULT_API_KEY = 'phc_wir25CCsjr2NsZGEdlWNdvwcNG1XDjhxc9RyL5KDCf1';
@@ -76,6 +76,7 @@ function contextProperties(identity = currentIdentity): Record<string, JsonValue
     app_version: identity.appVersion,
     platform: identity.platform,
     electron_version: identity.electronVersion,
+    ...identity.environment,
     web_attributed: Boolean(identity.webDistinctId || identity.webAttributionPresent),
     web_attribution_present: identity.webAttributionPresent,
     is_first_launch: identity.isFirstLaunch,
@@ -88,6 +89,19 @@ function installDistinctId(identity = currentIdentity): string | undefined {
 
   const distinctId = `install:${identity.installId}`;
   return distinctId === identity.distinctId ? undefined : distinctId;
+}
+
+// PostHog refuses an alias whose person is already identified, so the alias
+// names whichever id is new. After the desktop id changes, the install id's
+// person is identified and only the new desktop id can be the alias.
+function installAlias(identity = currentIdentity): { distinctId: string; alias: string } | undefined {
+  const installIdDistinctId = installDistinctId(identity);
+  if (!installIdDistinctId || !identity?.distinctId) return undefined;
+
+  const desktopIdChanged = Boolean(identity.previousDistinctId && identity.previousDistinctId !== identity.distinctId);
+  return desktopIdChanged
+    ? { distinctId: installIdDistinctId, alias: identity.distinctId }
+    : { distinctId: identity.distinctId, alias: installIdDistinctId };
 }
 
 function identifyUser(config: PostHogConfig): void {
@@ -162,6 +176,11 @@ export function initPostHog(config: PostHogConfig, options: PostHogInitOptions =
   if (needsInit) {
     posthog.init(apiKey, {
       api_host: host,
+      // Keep executable analytics code inside the reviewed, lockfile-pinned bundle.
+      disable_external_dependency_loading: true,
+      // Pane uses no feature flags. This also stops the remote-config request
+      // and the /flags refresh, which send stored identity even when opted out.
+      advanced_disable_flags: true,
       // Restrict autocapture to interactive elements only — prevents capturing
       // sensitive text content (code, prompts) from non-interactive UI areas
       autocapture: {
@@ -176,6 +195,11 @@ export function initPostHog(config: PostHogConfig, options: PostHogInitOptions =
           'select',
         ],
       },
+      mask_all_text: true,
+      mask_all_element_attributes: true,
+      // Error boundaries report sanitized app exceptions through main. Never
+      // capture console errors (which can contain CLI output, code or prompts).
+      capture_exceptions: false,
       capture_pageview: true,
       persistence: 'localStorage',
       opt_out_capturing_by_default: true,
@@ -222,22 +246,23 @@ export function discardPendingEvents(): void {
   pendingEvents = [];
 }
 
+// The web visitor id is always new to the desktop person, so it is the alias.
 export function aliasWebVisitor(webDistinctId?: string, distinctId = currentIdentity?.distinctId): void {
   if (!webDistinctId || !distinctId || webDistinctId === distinctId) return;
 
   try {
-    posthog.alias(distinctId, webDistinctId);
+    posthog.alias(webDistinctId, distinctId);
   } catch (error) {
     console.error('[PostHog] Failed to alias web visitor:', error);
   }
 }
 
 export function aliasInstallIdentity(identity = currentIdentity): void {
-  const installIdDistinctId = installDistinctId(identity);
-  if (!installIdDistinctId || !identity?.distinctId) return;
+  const pair = installAlias(identity);
+  if (!pair) return;
 
   try {
-    posthog.alias(identity.distinctId, installIdDistinctId);
+    posthog.alias(pair.alias, pair.distinctId);
   } catch (error) {
     console.error('[PostHog] Failed to alias install identity:', error);
   }
@@ -248,25 +273,25 @@ export async function aliasWebVisitorDirect(identity = currentIdentity): Promise
 
   await directCapture(
     '$create_alias',
-    { alias: identity.distinctId },
+    { alias: identity.webDistinctId },
     identity,
     {
-      distinctId: identity.webDistinctId,
+      distinctId: identity.distinctId,
       processPersonProfile: true,
     }
   );
 }
 
 export async function aliasInstallIdentityDirect(identity = currentIdentity): Promise<void> {
-  const installIdDistinctId = installDistinctId(identity);
-  if (!installIdDistinctId || !identity?.distinctId) return;
+  const pair = installAlias(identity);
+  if (!pair) return;
 
   await directCapture(
     '$create_alias',
-    { alias: identity.distinctId },
+    { alias: pair.alias },
     identity,
     {
-      distinctId: installIdDistinctId,
+      distinctId: pair.distinctId,
       processPersonProfile: true,
     }
   );

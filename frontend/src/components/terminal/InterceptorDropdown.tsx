@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { cn } from '../../utils/cn';
 import { Kbd } from '../ui/Kbd';
 import type { TerminalSuggestion, PasteMode } from '../../services/terminalInterceptor/types';
-import { LINE_COUNT_PRESETS } from '../../services/terminalInterceptor/types';
+import { AT_TERMINAL_LINE_COUNT_PRESETS as LINE_COUNT_PRESETS } from '../../types/settings';
 import { LiveRegion } from '../ui/LiveRegion';
+import { Bone, Skeleton, SkeletonSwap } from '../ui/Skeleton';
 
 interface InterceptorDropdownProps {
   visible: boolean;
@@ -84,8 +85,7 @@ export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
       ref={containerRef}
       className={cn(
         'fixed z-[10001] min-w-[300px] max-w-[420px]',
-        'bg-surface-primary/95 backdrop-blur-md overflow-hidden',
-        'border border-border-primary rounded-none shadow-dropdown-elevated',
+        'pane-glass overflow-hidden',
         'will-change-[transform,opacity]',
         mounted ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 -translate-y-1 scale-[0.98]',
       )}
@@ -97,13 +97,26 @@ export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
     >
       {/* Filter header — only when filtering */}
       {filterText && (
-        <div className="px-3 py-1.5 text-xs text-text-tertiary border-b border-border-subtle">
+        <div className="pane-glass-divider px-3 py-1.5 text-xs text-text-tertiary border-b border-border-primary">
           <span className="font-mono text-text-secondary">@{filterText}</span>
         </div>
       )}
 
       {/* Terminal entries */}
       <div className="max-h-[220px] overflow-y-auto py-1">
+        <SkeletonSwap loading={terminals.length === 0} skeleton={
+          <Skeleton>
+            {['w-28', 'w-20'].map(title => (
+              <div key={title} className="px-3 py-1.5">
+                <div className="flex h-4 items-center"><Bone className={`h-3 ${title}`} /></div>
+                <div className="mt-0.5 opacity-70">
+                  <div className="flex h-[15px] items-center"><Bone className="h-2.5 w-4/5" /></div>
+                  <div className="flex h-[15px] items-center"><Bone className="h-2.5 w-3/5" /></div>
+                </div>
+              </div>
+            ))}
+          </Skeleton>
+        }>
         {terminals.map((terminal, index) => {
           const isSelected = index === selectedIndex;
           const isNoOutput =
@@ -133,16 +146,14 @@ export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
             </div>
           );
         })}
-        {terminals.length === 0 && (
-          <div className="px-3 py-2 text-[11px] text-text-tertiary italic">Loading...</div>
-        )}
+        </SkeletonSwap>
       </div>
 
       {/* Line count + mode controls */}
-      <div className="px-3 py-2 border-t border-border-subtle flex items-center justify-between">
+      <div className="pane-glass-divider px-3 py-2 border-t border-border-primary flex items-center justify-between">
         {/* Line count */}
         <div className="flex items-center gap-1">
-          <span className="text-[11px] text-text-quaternary mr-0.5">Lines</span>
+          <span className="text-[11px] text-text-muted mr-0.5">Lines</span>
           {LINE_COUNT_PRESETS.map((preset, i) => (
             <span
               key={preset}
@@ -164,7 +175,7 @@ export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
               'text-[11px] px-2 py-0.5 rounded-md transition-all duration-75',
               pasteMode === 'raw'
                 ? 'bg-surface-tertiary text-text-primary font-medium'
-                : 'text-text-quaternary',
+                : 'text-text-muted',
             )}
           >
             Raw
@@ -174,7 +185,7 @@ export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
               'text-[11px] px-2 py-0.5 rounded-md transition-all duration-75',
               pasteMode === 'embed'
                 ? 'bg-surface-tertiary text-text-primary font-medium'
-                : 'text-text-quaternary',
+                : 'text-text-muted',
             )}
           >
             Embed
@@ -183,7 +194,7 @@ export const InterceptorDropdown: React.FC<InterceptorDropdownProps> = ({
       </div>
 
       {/* Footer hints with kbd */}
-      <div className="px-3 py-1.5 border-t border-border-subtle flex items-center justify-center gap-2.5 text-[11px] text-text-quaternary">
+      <div className="pane-glass-divider px-3 py-1.5 border-t border-border-primary flex items-center justify-center gap-2.5 text-[11px] text-text-muted">
         <span className="inline-flex items-center gap-1">
           <Kbd size="xs" variant="muted">↑↓</Kbd>
           <span>select</span>

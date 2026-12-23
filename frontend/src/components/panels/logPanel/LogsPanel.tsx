@@ -36,7 +36,7 @@ const LogsPanel: React.FC<LogsPanelProps> = ({ panel, isActive }) => {
           <div className="flex items-center gap-2">
             {isRunning ? (
               <>
-                <div className="w-2 h-2 bg-status-success rounded-full animate-pulse" />
+                <div className="w-2 h-2 bg-status-success rounded-full animate-attention-pulse" />
                 <span className="text-sm text-text-secondary">Running: {logsState.command}</span>
               </>
             ) : (
@@ -67,7 +67,8 @@ const LogsPanel: React.FC<LogsPanelProps> = ({ panel, isActive }) => {
       {/* In a full refactor, we'd adapt LogsView to work with panel state */}
       <div className="flex-1 overflow-hidden">
         <LogsView 
-          sessionId={panel.sessionId} 
+          panelId={panel.id}
+          sessionId={panel.sessionId}
           isVisible={isActive}
         />
       </div>

@@ -1,16 +1,16 @@
-import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
+import { Pressable, StyleSheet } from 'react-native';
 
 import { AGENT_LAUNCH_PRESETS } from '@shared/constants/agentLaunchPresets';
 
-import { useTheme, type ThemeColors } from '@/theme';
-import { Icon, Text } from '@/ui';
+import { useTheme } from '@/theme';
+import { NewBadge } from '@/features/approvals/NewBadge';
+import { Text } from '@/ui';
 
 import type { PaneListEntry } from './paneList';
-import { IconButton } from './PaneKit';
-import { StatusBadge, statusPresentation } from './StatusBadge';
+import { PausedBadge, StatusBadge, statusPresentation } from './StatusBadge';
+import { SwipeRow, useRowMenu, useSwipeRowAccessibility } from './SwipeRow';
+import { Focusable } from '@/features/controller/Focusable';
 
 export interface PaneRowProps {
   pane: PaneListEntry;
@@ -19,97 +19,58 @@ export interface PaneRowProps {
   onOpen: () => void;
   onTogglePinned: () => void;
   onArchive: () => void;
+  onTogglePaused: () => void;
+  /** Muted text at the row's end, such as its repository under Pinned. */
+  detail?: string;
+  /** What the row sits on, so its swipe actions stay hidden: the page, or a card. */
+  background?: string;
+  /** What waits on you in this Pane that the phone hasn't shown you yet: "+N" at the row's end. */
+  fresh?: number;
 }
 
-/** The PWA drawer's pane row, with the live agent status as a dot and swipe actions as an extra. */
-export function PaneRow({ pane, label, onOpen, onTogglePinned, onArchive }: PaneRowProps) {
+/**
+ * A one-line pane row, 44 pt tall, with the live agent status as a dot; a paused Pane is grayed out with
+ * a pause glyph in the dot's place. Swipe right pins; swipe left pauses or resumes, and archives;
+ * a long press offers the same in a menu.
+ */
+export function PaneRow({ pane, label, onOpen, onTogglePinned, onArchive, onTogglePaused, detail, background, fresh = 0 }: PaneRowProps) {
   const theme = useTheme();
   const [pressed, setPressed] = useState(false);
+  const paused = Boolean(pane.paused);
   const agent = AGENT_LAUNCH_PRESETS.find(preset => preset.id === pane.agent)?.title;
-  const status = [statusPresentation[pane.status].label, agent].filter(Boolean).join(' · ');
-  const pinLabel = pane.isFavorite ? 'Unpin pane' : 'Pin pane';
+  const status = [paused ? 'Paused' : statusPresentation[pane.status].label, agent].filter(Boolean).join(' · ');
+  const actions = { pinned: pane.isFavorite, onTogglePinned, onArchive, pause: { paused, onToggle: onTogglePaused } };
+  const accessibility = useSwipeRowAccessibility(actions);
+  const menu = useRowMenu(label, onOpen, actions);
 
   return (
-    <View style={[styles.outer, { borderRadius: theme.radius.md }]}>
-      <ReanimatedSwipeable
-        friction={2}
-        overshootFriction={8}
-        leftThreshold={48}
-        rightThreshold={48}
-        renderLeftActions={(_progress, _translation, swipe) => (
-          <SwipeAction
-            testID={`pane-swipe-pin-${pane.id}`}
-            label={pane.isFavorite ? 'Unpin' : 'Pin'}
-            color="accent"
-            onPress={() => { swipe.close(); onTogglePinned(); }}
-          />
-        )}
-        renderRightActions={(_progress, _translation, swipe) => (
-          <SwipeAction
-            testID={`pane-swipe-archive-${pane.id}`}
-            label="Archive"
-            color="danger"
-            onPress={() => { swipe.close(); onArchive(); }}
-          />
-        )}
-        onSwipeableWillOpen={() => void Haptics.selectionAsync()}
+    <Focusable onActivate={onOpen}>
+    <SwipeRow testIDPrefix="pane" id={pane.id} {...actions}>
+      <Pressable
+        testID={`pane-row-${pane.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={[label, status, detail, fresh > 0 ? `${fresh} new` : undefined].filter(Boolean).join(', ')}
+        {...accessibility}
+        {...menu}
+        onPress={onOpen}
+        onPressIn={() => setPressed(true)}
+        onPressOut={() => setPressed(false)}
+        style={[styles.open, { backgroundColor: pressed ? theme.colors.selected : background ?? theme.colors.background }]}
       >
-        <View style={[styles.row, { backgroundColor: pressed ? theme.colors.selected : theme.colors.background }]}>
-          <Pressable
-            testID={`pane-row-${pane.id}`}
-            accessibilityRole="button"
-            accessibilityLabel={`${label}, ${status}`}
-            onPress={onOpen}
-            onPressIn={() => setPressed(true)}
-            onPressOut={() => setPressed(false)}
-            style={styles.open}
-          >
-            <StatusBadge status={pane.status} />
-            <Text variant="callout" numberOfLines={1} style={[styles.name, { color: pressed ? theme.colors.text : theme.colors.textSecondary }]}>
-              {label}
-            </Text>
-          </Pressable>
-          <View style={styles.actions}>
-            <IconButton testID={`pane-pin-${pane.id}`} label={pinLabel} onPress={onTogglePinned}>
-              <View style={styles.pinTilt}>
-                <Icon ios="pin" android="keep" size={16} color={pane.isFavorite ? theme.colors.textSecondary : theme.colors.textMuted} />
-              </View>
-            </IconButton>
-            <IconButton testID={`pane-archive-${pane.id}`} label="Archive pane" onPress={onArchive}>
-              <Icon ios="archivebox" android="archive" size={16} />
-            </IconButton>
-          </View>
-        </View>
-      </ReanimatedSwipeable>
-    </View>
-  );
-}
-
-function SwipeAction({ label, color, onPress, testID }: { label: string; color: keyof ThemeColors; onPress: () => void; testID: string }) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={[styles.swipeAction, { backgroundColor: theme.colors[color] }]}
-    >
-      <Text variant="caption" tone="onAccent">{label}</Text>
-    </Pressable>
+        {paused ? <PausedBadge /> : <StatusBadge status={pane.status} />}
+        <Text variant="rowValue" numberOfLines={1} style={[styles.name, { color: pressed ? theme.colors.text : paused ? theme.colors.textMuted : theme.colors.textSecondary }]}>
+          {label}
+        </Text>
+        {detail ? <Text variant="rowDetail" tone="muted" numberOfLines={1} style={styles.detail}>{detail}</Text> : null}
+        <NewBadge count={fresh} testID={`pane-new-${pane.id}`} />
+      </Pressable>
+    </SwipeRow>
+    </Focusable>
   );
 }
 
 const styles = StyleSheet.create({
-  // space-y-1 between rows.
-  outer: { marginBottom: 4, overflow: 'hidden' },
-  // rounded-md px-3 py-3 gap-2; the open target spans the row's full height.
-  row: { flexDirection: 'row', alignItems: 'center', paddingRight: 12, gap: 8 },
-  // PWA row: py-3 around an h-8 icon button = 56.
-  open: { flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingVertical: 12 },
+  open: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 },
   name: { flex: 1 },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  // Lucide's Pin drawn `rotate-45`.
-  pinTilt: { transform: [{ rotate: '45deg' }] },
-  swipeAction: { width: 84, alignItems: 'center', justifyContent: 'center' },
+  detail: { flexShrink: 1, maxWidth: '45%' },
 });
