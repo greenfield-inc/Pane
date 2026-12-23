@@ -2312,7 +2312,7 @@ test('a split open in one Session holds in another, empty, so the chat stays put
   // The other Session has nothing to show on the right: an empty split of the same width.
   await page.getByTestId('orchestration-session-other').click();
   const placeholder = page.getByTestId('held-split-placeholder');
-  await expect(placeholder).toHaveText('Nothing open here');
+  await expect(placeholder).toBeVisible();
   expect(await chatColumn()).toEqual(withSplit);
   // With no tabs its row is as tall as the chat's, so both "+" are on one line.
   const plus = groupStrips.getByRole('button', { name: 'Add tool' });
@@ -2334,6 +2334,65 @@ test('a split open in one Session holds in another, empty, so the chat stays put
   await page.getByTestId('orchestration-session-other').click();
   await expect(page.getByTestId('session-workspace-tabs').getByRole('tab')).toHaveCount(1);
   await expect(placeholder).toHaveCount(0);
+});
+
+/** Shows "Other work" with nothing on its right side, held open by a page in "Plan demo". */
+async function openEmptySide(page: Page, options: Parameters<typeof installSessionsFixture>[3] = {}): Promise<Locator> {
+  const now = new Date(0).toISOString();
+  await installSessionsFixture(page, [sessionFixture('plans', 'Plan demo', '', '', now), sessionFixture('other', 'Other work', '', '', now)], [], {
+    ...options, initialConfig: { todosEnabled: false, ...options.initialConfig },
+  });
+  await gotoApp(page);
+  await page.getByTestId('orchestration-session-plans').click();
+  await openAgentPage(page, 'plans', 'plan-page', 'plan.html');
+  await expect(page.locator('.panel-group-tab-bar')).toHaveCount(2);
+  await page.getByTestId('orchestration-session-other').click();
+  const side = page.getByTestId('held-split-placeholder');
+  await expect(side).toBeVisible();
+  return side;
+}
+
+for (const [tile, tab, command] of [
+  ['Open a browser', 'Browser', undefined],
+  ['Open a terminal', 'Terminal', undefined],
+  ['Start Codex', 'Codex', 'codex'],
+] as const) {
+  test(`the empty right side: "${tile}" opens one ${tab} tab there`, async ({ page }) => {
+    const side = await openEmptySide(page);
+    await side.getByRole('button', { name: tile }).dblclick();
+    const strips = page.locator('.panel-group-tab-bar');
+    await expect.poll(() => tabNames(strips.nth(1))).toEqual([expect.stringContaining(tab)]);
+    await expect(strips.nth(0).getByRole('tab')).toHaveCount(1);
+    await expect(side).toHaveCount(0);
+    const creates = await page.evaluate(() => {
+      // SAFETY: installElectronApiMock adds this control before the app loads.
+      const mockWindow = window as typeof window & { __paneTestElectronMock: { getPanelCreates: () => ToolPanel[] } };
+      return JSON.stringify(mockWindow.__paneTestElectronMock.getPanelCreates());
+    });
+    expect(creates.match(/"id":/g)).toHaveLength(1);
+    if (command) expect(creates).toContain(`"initialCommand":"${command}`);
+  });
+}
+
+test('the empty right side: its approvals tile counts what waits and opens it there', async ({ page }) => {
+  const item = (id: string, title: string): NotifyItem => ({
+    id, ui: 'options', title, state: 'waiting', createdAt: Date.now() - 60_000, choices: [{ label: 'Yes' }, { label: 'No' }],
+    source: { name: 'Other work', agent: 'Claude', session: { id: 'other', name: 'Other work' } },
+  });
+  const side = await openEmptySide(page, {
+    notifySnapshot: {
+      settings: { ...DEFAULT_NOTIFY_SETTINGS }, items: [item('q-banner', 'Which photo goes on the banner?'), item('q-email', 'Send the email?')], queue: ['q-banner', 'q-email'],
+      hidden: [], strip: null, stripSurface: 'pane', pausedUntil: null, shortcutRegistered: true, showOutsideSupported: true,
+      instructionFiles: [], firstRun: false, cardsOn: { kind: 'any' }, thisMachine: { id: '6f1c2a40-0000-4000-8000-00000000mac1', name: 'studio' },
+    },
+  });
+  const tile = side.getByTestId('empty-side-approvals');
+  await expect(tile).toContainText('2Approvals waiting');
+  // The whole tile opens them, not only its button.
+  await tile.click({ position: { x: 10, y: 10 } });
+  const column = page.getByTestId('session-approval-overlay');
+  await expect(column).toBeVisible();
+  await expect(column).toContainText('Which photo goes on the banner?');
 });
 
 /** Opens a Session with a Browser tab beside the conversation and an agent page split to its right. */
