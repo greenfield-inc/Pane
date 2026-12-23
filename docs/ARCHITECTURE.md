@@ -129,10 +129,11 @@ plain terminal can report the command that resumes it after a restart
 The Files inspector's search box (`FileEditor.tsx`) searches the whole
 worktree, not only open folders: it sends `file:search` with `match: 'path'`,
 and `main/src/services/fileSearch.ts` ranks what git lists there, gitignored
-files left out, with `shared/pathSearch.ts`. Space-separated segments must all
+files left out, with `shared/pathSearch.ts`. The search box adds gitignored
+files from the folders the tree has read, such as a root `.env`. Space-separated segments must all
 match somewhere in the relative path, as text or as letters in order
 (`api appset` finds `ProjectA.API/appsettings.json`). Matches in the file name
-rank before path-only ones, earlier and shorter first; at most 100 come back,
+rank before path-only ones, earlier and shorter first; main returns at most 100,
 each shown with its folder. The phone's Files tab and the chat `@` menu use the
 same service with their own matching.
 

@@ -278,8 +278,9 @@ export function HeadlessFileTree({
     }
   }, [sessionId, tree]);
 
-  // Search: the whole worktree's paths, matched in main (gitignored files left out).
-  const [searchResults, setSearchResults] = useState<{ query: string; files: FileItem[] } | null>(null);
+  // Search: the whole worktree's paths, matched in main, which leaves out gitignored files. Those in
+  // folders the tree has read, such as a root .env, are added here.
+  const [searchResults, setSearchResults] = useState<{ query: string; files: FileItem[]; capped: boolean } | null>(null);
   useEffect(() => {
     const query = searchQuery.trim();
     if (!query) {
@@ -295,10 +296,12 @@ export function HeadlessFileTree({
         );
         if (!current) return;
         if (!result.success) setError(`Couldn't search the files: ${result.error ?? 'the search failed'}. Edit the search to try again.`);
-        setSearchResults({
-          query,
-          files: (result.files ?? []).map(file => ({ ...file, name: file.path.slice(file.path.lastIndexOf('/') + 1) })),
-        });
+        const found: FileItem[] = (result.files ?? []).map(file => ({ ...file, name: file.path.slice(file.path.lastIndexOf('/') + 1) }));
+        const segments = pathSearchSegments(query);
+        const paths = new Set(found.map(file => file.path));
+        const listed = [...filesCacheRef.current.values()].flat().filter(file => !paths.has(file.path) && matchPath(file.path, segments));
+        const score = (file: FileItem) => matchPath(file.path, segments)?.score ?? Infinity;
+        setSearchResults({ query, files: [...found, ...listed].sort((a, b) => score(a) - score(b)), capped: found.length === SEARCH_LIMIT });
       } catch (err) {
         if (!current) return;
         console.error('Failed to search files:', err);
@@ -974,8 +977,8 @@ export function HeadlessFileTree({
           {searchResults?.files.length === 0 && (
             <div className="p-4 text-text-secondary text-sm">No matching files</div>
           )}
-          {searchResults?.files.length === SEARCH_LIMIT && (
-            <div className="px-2 py-1 text-xs text-text-tertiary">Showing the first {SEARCH_LIMIT} matches. Type more to narrow them.</div>
+          {searchResults?.capped && (
+            <div className="px-2 py-1 text-xs text-text-tertiary">Showing the best matches. Type more to narrow them.</div>
           )}
         </div>
       )}

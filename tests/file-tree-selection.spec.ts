@@ -81,3 +81,10 @@ test('search finds files in folders never opened, by letters in order, with thei
   await result.click();
   await expect(page.getByLabel('Opened')).toHaveText('plans/cows.html');
 });
+
+test('search still finds a gitignored file in a folder the tree has read', async ({ page }) => {
+  await page.getByTitle(/^Search files/).click();
+  await page.getByPlaceholder('Search files...').fill('env');
+  await page.getByTitle('.env', { exact: true }).click();
+  await expect(page.getByLabel('Opened')).toHaveText('.env');
+});
