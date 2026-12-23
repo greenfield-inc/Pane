@@ -43,7 +43,7 @@ longer shown; its rows stay in the database too.
 ## Doing what a loop did
 
 - **Add one:** `runpane sessions add-trigger --session <id|name> --name <name>
-  --cron "<expr>" --message <text>`, or New Trigger… on a Session's menu.
+  --cron "<expr>" --message <text>`, or Triggers… on a Session's menu.
 - **See, pause, edit or run one now:** the bolt after a Session's name, or
   `runpane sessions get --session <id|name>`.
 - **A run in a fresh worktree:** a project loop's run was a new Pane on its own

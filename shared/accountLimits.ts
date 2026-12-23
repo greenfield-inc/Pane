@@ -1,55 +1,55 @@
-import type { AccountLimit, AgentAccount, AgentAccountStatus } from './types/agentAccounts';
+import type { AccountId, AccountLimit, AgentAccount, AgentAccountStatus } from './types/agentAccounts';
 
 /**
- * Which account to use: when the one in use is nearly out, and which other one has the most left
+ * What Pane shows of an account's limits, and which other account has the most left
  * (docs/ACCOUNTS.md). Pane only suggests; it never switches by itself.
  */
 
-/** Under this much of the week left, an account is nearly out. */
+/** Under this much of the week left, an account is low. */
 const LOW_WEEK_PERCENT = 10;
 /** Pane asks at most every five minutes, so an answer older than this is one it could not refresh. */
 const FRESH_MS = 10 * 60_000;
 
-export type LimitKind = 'fiveHour' | 'week';
 type Status = AgentAccountStatus | undefined;
+export type AccountStatuses = Partial<Record<AccountId, AgentAccountStatus>>;
 
-export const limitHasReset = (limit: AccountLimit, now: number): boolean => limit.resetsAt !== undefined && Date.parse(limit.resetsAt) <= now;
+/** What is left of the week, or blocked: a limit is used up. `until` is absent when Pane couldn't read when it resets. */
+export type AccountUsage = { state: 'left'; percent: number; low: boolean } | { state: 'blocked'; until?: number };
 
-export function limitsAreOld(status: Status, now: number): boolean {
-  return status?.limitsAt === undefined || now - Date.parse(status.limitsAt) > FRESH_MS;
+/** Undefined when Pane doesn't know, and once the numbers are old or have reset since. */
+export function accountUsage(status: Status, now: number): AccountUsage | undefined {
+  if (status?.state !== 'signed-in' || status.limitsAt === undefined || now - Date.parse(status.limitsAt) > FRESH_MS) return undefined;
+  const holds = (limit: AccountLimit | undefined) => limit && !(limit.resetsAt !== undefined && Date.parse(limit.resetsAt) <= now) ? limit : undefined;
+  const week = holds(status.week);
+  const usedUp = [week, holds(status.fiveHour)].filter(limit => limit !== undefined && limit.leftPercent <= 0);
+  if (usedUp.length > 0) {
+    // The account works again once the last of them has reset.
+    const resets = usedUp.map(limit => limit?.resetsAt === undefined ? undefined : Date.parse(limit.resetsAt)).filter(at => at !== undefined);
+    return resets.length === usedUp.length ? { state: 'blocked', until: Math.max(...resets) } : { state: 'blocked' };
+  }
+  return week && { state: 'left', percent: week.leftPercent, low: week.leftPercent < LOW_WEEK_PERCENT };
 }
 
-/** A limit whose number still holds; undefined when the tool gave none, or it has reset since. */
-function knownLimit(status: Status, kind: LimitKind, now: number): AccountLimit | undefined {
-  const limit = status?.state === 'signed-in' ? status[kind] : undefined;
-  return limit && !limitHasReset(limit, now) ? limit : undefined;
-}
+/** Low or blocked: the time to say which other account has the most left. */
+export const isShort = (usage: AccountUsage | undefined): boolean => usage?.state === 'blocked' || usage?.low === true;
 
-/** The limit an account is nearly out of. What is left only falls until the reset, so an old low number still counts when the reset is known. */
-export function shortLimit(status: Status, now: number): { kind: LimitKind; limit: AccountLimit } | undefined {
-  const holds = (limit: AccountLimit | undefined) => limit && (limit.resetsAt !== undefined || !limitsAreOld(status, now)) ? limit : undefined;
-  const week = holds(knownLimit(status, 'week', now));
-  if (week && week.leftPercent < LOW_WEEK_PERCENT) return { kind: 'week', limit: week };
-  const fiveHour = holds(knownLimit(status, 'fiveHour', now));
-  return fiveHour && fiveHour.leftPercent <= 0 ? { kind: 'fiveHour', limit: fiveHour } : undefined;
-}
+/** Whether agents can start on the account, as far as Pane knows. */
+export const canUseAccount = (account: AgentAccount, status: Status): boolean => !account.removed && status?.state !== 'signed-out' && status?.state !== 'other-login';
 
 /**
- * The account to suggest in place of `used`: signed in, of the same vendor, usable now, with the most of
- * its week left. Undefined while `used` is fine, or when no account is known to be better.
+ * The account with the most of its week left, once `used` is low or blocked: of the same vendor and usable
+ * now. Undefined while `used` is fine, or when no account is known to be better.
  */
-export function betterAccount(accounts: readonly AgentAccount[], statuses: Partial<Record<string, AgentAccountStatus>>, used: AgentAccount, now: number): { account: AgentAccount; weekLeft: number } | undefined {
-  const short = shortLimit(statuses[used.id], now);
-  if (!short) return undefined;
-  const floor = short.kind === 'week' ? short.limit.leftPercent : 0;
+export function betterAccount(accounts: readonly AgentAccount[], statuses: AccountStatuses, used: AgentAccount, now: number): AccountId | undefined {
+  const own = accountUsage(statuses[used.id], now);
+  if (!own || !isShort(own)) return undefined;
+  const floor = own.state === 'left' ? own.percent : 0;
   const candidates = accounts.flatMap(account => {
-    const status = statuses[account.id];
-    const week = knownLimit(status, 'week', now);
-    if (account.vendor !== used.vendor || account.id === used.id || account.removed || !week || limitsAreOld(status, now) || week.leftPercent <= floor) return [];
-    const fiveHour = knownLimit(status, 'fiveHour', now);
-    return fiveHour && fiveHour.leftPercent <= 0 ? [] : [{ account, weekLeft: week.leftPercent, fiveHourLeft: fiveHour?.leftPercent ?? 0 }];
+    const usage = accountUsage(statuses[account.id], now);
+    if (account.vendor !== used.vendor || account.id === used.id || account.removed || usage?.state !== 'left' || usage.percent <= floor) return [];
+    return [{ account, percent: usage.percent, fiveHourLeft: statuses[account.id]?.fiveHour?.leftPercent ?? 0 }];
   });
   // Equal weeks: the most of its 5 hours left, then this computer's default, then the list's order.
-  candidates.sort((left, right) => right.weekLeft - left.weekLeft || right.fiveHourLeft - left.fiveHourLeft || Number(right.account.isDefault) - Number(left.account.isDefault));
-  return candidates[0] && { account: candidates[0].account, weekLeft: candidates[0].weekLeft };
+  candidates.sort((left, right) => right.percent - left.percent || right.fiveHourLeft - left.fiveHourLeft || Number(right.account.isDefault) - Number(left.account.isDefault));
+  return candidates[0]?.account.id;
 }

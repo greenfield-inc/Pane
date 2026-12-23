@@ -1,8 +1,8 @@
 import { SessionApprovalsCount } from '../approvals/ApprovalsCount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X, Zap } from 'lucide-react';
+import { Archive, ArrowRightLeft, Check, ChevronDown, ChevronRight, Moon, MoreHorizontal, Pause, Pencil, Pin, Play, Plus, RefreshCw, Sun, X } from 'lucide-react';
 import { TriggerMark, TriggerMenuItem } from '../triggers/TriggerMark';
-import { sessionTimerCall, useTriggerSheet } from '../triggers/triggerView';
+import { sessionTimerCall } from '../triggers/triggerView';
 import { useSnoozeBox } from '../sessionSnooze/SnoozeBox';
 import { PausedGlyph } from '../ui/AgentStatusDot';
 import { SessionActivityIcon, WorkingPaneNames } from '../SessionActivity';
@@ -31,13 +31,12 @@ import { Tooltip } from '../ui/Tooltip';
 import { machineLetter } from '../../../../shared/utils/machineMarks';
 import {
   ApprovalsNavRow,
-  SIDEBAR_SECTION_LABEL,
-  SIDEBAR_SECTION_ROW,
-  SIDEBAR_SECTION_TOGGLE,
   SessionRowContent,
 } from '../ProjectSessionList';
 import { TodosNavRow } from '../todos/TodosNavRow';
 import { ProfilesNavRow } from '../profiles/ProfilesNavRow';
+import { SidebarSectionHeader } from '../SidebarSectionHeader';
+import { SIDEBAR_ROW } from '../sidebarRow';
 import { paneIconColor } from '../../utils/paneIconColor';
 import { offlineStart, useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useAllMachinesTree } from '../../hooks/useAllMachinesTree';
@@ -209,12 +208,7 @@ function RowActionsMenu({ menu, onClose, onRename, onMove, onReviewPermission }:
             <span className="flex items-center gap-2"><Moon className="h-4 w-4" />Snooze…</span>
           </PopoverButton>
         ))}
-        {session && (
-          <PopoverButton role="menuitem" onClick={() => { useTriggerSheet.getState().open({ machineId, sessionId: session.session.id, triggerId: null, editing: true }); onClose(); }}>
-            <span className="flex items-center gap-2"><Zap className="h-4 w-4" />New Trigger…</span>
-          </PopoverButton>
-        )}
-        {session && <TriggerMenuItem session={listedSession ?? session.session} machineId={machineId} onClose={onClose} />}
+        {session && <TriggerMenuItem session={listedSession ?? session.session} machineId={machineId} onClose={() => { opener.current?.focus(); onClose(); }} />}
         <PopoverButton role="menuitem" onClick={() => { if (menu) onRename(menu); onClose(); }}>
           <span className="flex items-center gap-2"><Pencil className="h-4 w-4" />Rename {noun}…</span>
         </PopoverButton>
@@ -475,7 +469,8 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
         {...look}
         className={cn(
           look.className,
-          'group/row relative mx-2 my-[var(--pane-sidebar-row-gap,0px)] flex min-h-[var(--pane-sidebar-row-height,1.75rem)] w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pr-2 transition-colors',
+          SIDEBAR_ROW,
+          'group/row relative gap-1.5 pr-2 transition-colors',
           profiles ? 'pl-2' : 'pl-1',
         )}
       >
@@ -534,7 +529,7 @@ function SessionRow({ row, active, expanded, onToggle, onMenu, renderPane, reord
           </>
         )}
         {dimmed
-          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-[length:var(--pane-sidebar-row-text,13px)] text-text-muted">{session.name}</span>
+          ? <span className="pane-row-fade-end pointer-events-none min-w-0 flex-1 truncate text-text-muted">{session.name}</span>
           : <SessionName name={session.name} session={session} className="pane-row-fade-end pointer-events-none" />}
         {/* Profiles on: the right side reads the changed-profile dot, spinner, the approvals badge (or Pane count), then the machine mark,
             which the row's actions take the place of on hover, so they never cover the dot, the spinner or the badge (T-63, D-526). */}
@@ -592,18 +587,7 @@ function ProjectMachineMarks({ entries }: { entries: ReadonlyArray<{ machine: Ma
 /** The Pinned section is open unless closed: layouts saved before it existed name only the sections they opened. */
 const PINNED_CLOSED = 'section:pinned:closed';
 
-function SectionHeader({ label, expanded, onToggle }: { label: string; expanded: boolean; onToggle: () => void }) {
-  return (
-    <div className={cn(SIDEBAR_SECTION_ROW, 'h-9')}>
-      <button type="button" data-sidebar-item onClick={onToggle} aria-expanded={expanded} className={SIDEBAR_SECTION_TOGGLE}>
-        <span className={cn(SIDEBAR_SECTION_LABEL, 'text-[11px]')}>{label}</span>
-        <span className="flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center opacity-0 transition-opacity group-hover/section:opacity-100 group-focus-visible/section:opacity-100">
-          {expanded ? <ChevronDown className="h-3.5 w-3.5 text-current" /> : <ChevronRight className="h-3.5 w-3.5 text-current" />}
-        </span>
-      </button>
-    </div>
-  );
-}
+const STICKY_HEADER = 'pane-sidebar-projects-header sticky bottom-0 z-30';
 
 /**
  * The sidebar in All machines: today's Sessions and Projects tree with every saved machine's
@@ -744,18 +728,18 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
           {/* Pinned Sessions have their own section above Sessions, so their rows need no pin (D-641). */}
           {pinnedRows.length > 0 && (
             <>
-              <SectionHeader label="Pinned" expanded={pinnedOpen} onToggle={() => toggleOpen(PINNED_CLOSED)} />
+              <SidebarSectionHeader className={STICKY_HEADER} label="Pinned" expanded={pinnedOpen} onToggle={() => toggleOpen(PINNED_CLOSED)} />
               {pinnedOpen && pinnedRows.map((row) => renderListedSession(row, true))}
             </>
           )}
           {restRows.length > 0 && (
             <>
-              <SectionHeader label="Sessions" expanded={isOpen('section:sessions')} onToggle={() => toggleOpen('section:sessions')} />
+              <SidebarSectionHeader className={STICKY_HEADER} label="Sessions" expanded={isOpen('section:sessions')} onToggle={() => toggleOpen('section:sessions')} />
               {isOpen('section:sessions') && restRows.map((row) => renderListedSession(row, false))}
             </>
           )}
 
-          <SectionHeader label="Projects" expanded={isOpen('section:projects')} onToggle={() => toggleOpen('section:projects')} />
+          <SidebarSectionHeader className={STICKY_HEADER} label="Projects" expanded={isOpen('section:projects')} onToggle={() => toggleOpen('section:projects')} />
           {isOpen('section:projects') && tree.projects.map((project) => {
             const expanded = isOpen(`project:${project.key}`);
             const panes = foldAwayRows(project.panes, views, isActivePane);
@@ -768,12 +752,12 @@ export function AllMachinesSidebar({ onNew }: { onNew: () => void }) {
                   onClick={() => toggleOpen(`project:${project.key}`)}
                   aria-expanded={expanded}
                   aria-label={`${expanded ? 'Collapse' : 'Expand'} project ${project.name}`}
-                  className="mx-2 my-[var(--pane-sidebar-row-gap,0px)] flex min-h-[var(--pane-sidebar-row-height,1.75rem)] w-[calc(100%-1rem)] items-center gap-1.5 rounded-md py-0.5 pl-2 pr-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive"
+                  className={cn(SIDEBAR_ROW, "gap-1.5 px-2 text-left transition-colors hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-interactive")}
                 >
                   <span className="flex h-4 w-3 flex-shrink-0 items-center text-text-tertiary">
                     {expanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[length:var(--pane-sidebar-row-text,13px)] font-semibold text-text-primary">{project.name}</span>
+                  <span className="min-w-0 flex-1 truncate font-semibold text-text-primary">{project.name}</span>
                   <ProjectMachineMarks entries={project.entries} />
                 </button>
                 {expanded && panes.listed.map((row) => (

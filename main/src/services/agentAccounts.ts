@@ -251,18 +251,41 @@ export interface TabAccounts {
   env: Record<string, string>;
 }
 
+interface AccountTab { paneId: string; orchestrationSessionId?: string }
+
+const readSessions = () => new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
+
+/** As sessionSnapshotForTab: any tab in the Session's own Pane is its, not only its lead. */
+function sessionOfTab(tab: AccountTab, sessions: ReturnType<typeof readSessions>) {
+  return sessions.find(item => item.id === tab.orchestrationSessionId || item.internalSessionId === tab.paneId)
+    ?? sessions.find(item => item.archived !== true && item.associations.some(association => association.paneId === tab.paneId && !association.machine));
+}
+
+/** A tab whose agent runs now, and the account it started on. */
+export interface RunningAccount extends AccountTab { id: AccountId }
+
+/** Just after a switch to `id`, for one Session or for this computer's default: the account of each running agent that a restart would move to it. */
+export function accountsLeftBehind(id: AccountId, sessionId: string | undefined, running: readonly RunningAccount[]): AccountId[] {
+  const vendor = accountVendor(id);
+  const others = running.filter(agent => agent.id !== id && accountVendor(agent.id) === vendor);
+  if (others.length === 0) return [];
+  const fallback = getRuntimeConfigManager().getConfig().agentAccountDefaults?.[vendor] ?? originalAccount(vendor);
+  const sessions = readSessions();
+  return others.filter(agent => {
+    const session = sessionOfTab(agent, sessions);
+    return (sessionId === undefined || session?.id === sessionId) && (session?.accounts?.[vendor] ?? fallback) === id;
+  }).map(agent => agent.id);
+}
+
 /**
  * The accounts for a tab that starts now: its Session's choice, else this computer's default. Someone
  * with no added account gets nothing, so their agents start exactly as before.
  */
-export function tabAccounts(tab: { paneId: string; orchestrationSessionId?: string }): TabAccounts {
+export function tabAccounts(tab: AccountTab): TabAccounts {
   const config = getRuntimeConfigManager().getConfig();
   const accounts: TabAccounts = { ids: {}, env: {} };
   if (!config.agentAccounts || Object.keys(config.agentAccounts).length === 0) return accounts;
-  const sessions = new OrchestrationSessionStore(path.join(getAppDirectory(), 'orchestration-sessions.json')).read().sessions;
-  // As sessionSnapshotForTab: any tab in the Session's own Pane is its, not only its lead.
-  const session = sessions.find(item => item.id === tab.orchestrationSessionId || item.internalSessionId === tab.paneId)
-    ?? sessions.find(item => item.archived !== true && item.associations.some(association => association.paneId === tab.paneId && !association.machine));
+  const session = sessionOfTab(tab, readSessions());
   for (const vendor of ACCOUNT_VENDORS) {
     const id = session?.accounts?.[vendor] ?? config.agentAccountDefaults?.[vendor];
     if (!id || isOriginalAccount(id)) continue;

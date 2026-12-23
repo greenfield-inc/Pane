@@ -627,12 +627,11 @@ function CreateNewPageContent({ projects, defaultProjectId, machines: entries, o
             onChange={event => { void addImages([...(event.target.files ?? [])]); event.target.value = ''; messageRef.current?.focus(); }} />
         </div>
       </div>
-      <div className="composer-controls flex items-center gap-1 px-1" data-testid="create-new-under-row">
+      <div className="composer-controls flex flex-wrap items-center gap-1 px-1" data-testid="create-new-under-row">
         {runOn}
-        <span className="flex-1" />
-        {moreOptions}
+        {account && <NewSessionAccountField account={account} disabled={busy} onOpenChange={setAccountOpen} />}
+        <span className="ml-auto whitespace-nowrap">{moreOptions}</span>
       </div>
-      {account && <NewSessionAccountField account={account} disabled={busy} onOpenChange={setAccountOpen} />}
       {settings.startPinned && <p className="px-1 text-xs text-text-tertiary">Starts pinned. Change it in More options.</p>}
       {error ? <p role="alert" className="px-1 text-sm text-status-error">{error}</p>
         : createBlocked && <p role="status" data-testid="create-new-blocked" className="px-1 text-sm text-text-secondary">{createBlocked}</p>}

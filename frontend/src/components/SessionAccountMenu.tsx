@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronRight, CircleUser, Settings } from 'lucide-react';
-import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, type AccountId, type AccountVendor } from '../../../shared/types/agentAccounts';
-import { shortLimit } from '../../../shared/accountLimits';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Check, ChevronDown, ChevronRight, CircleUser } from 'lucide-react';
+import { ACCOUNT_VENDOR_INFO, ACCOUNT_VENDORS, type AccountVendor, type AgentAccount } from '../../../shared/types/agentAccounts';
+import { accountUsage, betterAccount, canUseAccount, isShort, type AccountUsage } from '../../../shared/accountLimits';
 import type { OrchestrationSessionSummary } from '../../../shared/types/orchestrationSession';
-import { accountLabel, defaultAccount, orShowFailure, sessionAccount, useAccountsStore, useThisComputer } from '../stores/accountsStore';
+import { announceAccountSwitch, defaultAccount, orShowFailure, sessionAccount, useAccountsStore, useFreshStatuses } from '../stores/accountsStore';
 import { useOrchestrationSessionStore } from '../stores/orchestrationSessionStore';
 import { cn } from '../utils/cn';
 import { requestOpenSettings } from '../utils/openSettings';
-import { AccountLimits, AccountSuggestion } from './accounts/AccountLimits';
+import { AccountRow, usageText } from './accounts/AccountUsage';
 import { useNow } from './notify/useNow';
 import { PopoverButton, TerminalPopover } from './terminal/TerminalPopover';
 import { AccountMark } from './ui/AccountMark';
@@ -62,16 +62,21 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
 }) {
   const { accounts, statuses } = useAccountsStore();
   const now = useNow();
-  const thisComputer = useThisComputer();
   const listRef = useRef<HTMLDivElement>(null);
   const items = () => Array.from(listRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
   useEffect(() => { void useAccountsStore.getState().loadStatuses(); }, []);
   useEffect(() => { if (focus) listRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(); }, [focus]);
 
-  const pick = (vendor: AccountVendor, id: AccountId | null) => {
-    const { [vendor]: _previous, ...others } = session.accounts ?? {};
+  const pick = (vendor: AccountVendor, to: AgentAccount) => {
     onClose();
-    void orShowFailure('Could not change the Session\'s account', useOrchestrationSessionStore.getState().update({ sessionId: session.id }, { accounts: id ? { ...others, [vendor]: id } : others }));
+    const previous = session.accounts ?? {};
+    const { [vendor]: _previous, ...others } = previous;
+    // The default isn't saved as a choice, so the Session follows it when it changes.
+    const chosen = to.id === defaultAccount(accounts, vendor) ? others : { ...others, [vendor]: to.id };
+    const save = (choices: typeof previous) => useOrchestrationSessionStore.getState().update({ sessionId: session.id }, { accounts: choices });
+    void orShowFailure('Could not change the Session\'s account', save(chosen).then(() => announceAccountSwitch(to, () => {
+      void orShowFailure('Could not change the Session\'s account back', save(previous));
+    }, session.id)));
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const list = items();
@@ -84,100 +89,90 @@ function AccountSubmenu({ session, vendors, x, y, flipY, focus, onBack, onClose 
   };
 
   return (
-    <TerminalPopover visible submenu x={x} y={y} flipY={flipY} onClose={onBack} className="w-[340px]">
-      <div ref={listRef} role="menu" aria-label="Account" data-testid="session-account-menu" onKeyDown={handleKeyDown}>
+    <TerminalPopover visible submenu x={x} y={y} flipY={flipY} onClose={onBack} className="w-auto min-w-[19rem]">
+      <div ref={listRef} role="menu" aria-label="Account" data-testid="session-account-menu" className="max-w-[24rem]" onKeyDown={handleKeyDown}>
         {vendors.map(vendor => {
           const { label } = ACCOUNT_VENDOR_INFO[vendor];
-          const fallback = defaultAccount(accounts, vendor);
-          const chosen = session.accounts?.[vendor];
-          const fallbackAccount = accounts.find(account => account.id === fallback);
-          const used = accounts.find(account => account.id === (chosen ?? fallback));
-          // The default is the first row, so choosing it goes back to that.
-          const use = (id: AccountId) => pick(vendor, id === fallback ? null : id);
+          const usedId = session.accounts?.[vendor] ?? defaultAccount(accounts, vendor);
+          const known = accounts.filter(account => account.vendor === vendor && (!account.removed || account.id === usedId));
+          const used = known.find(account => account.id === usedId) ?? { id: usedId, vendor, name: usedId.split('/')[1], isDefault: false, folder: '', removed: true };
+          const better = betterAccount(known, statuses, used, now);
           return (
-            <div key={vendor} role="group" aria-label={`${label} for this Session`}>
-              <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-text-tertiary">{label} for this Session</div>
-              {used && <div className="px-1 pb-1 empty:hidden"><AccountSuggestion accounts={accounts} statuses={statuses} used={used} now={now} onUse={use} inMenu /></div>}
-              <Choice checked={!chosen} title={thisComputer === 'this Mac' ? 'Mac default' : 'Computer default'}
-                note={accountLabel(accounts, vendor, fallback)} detail={fallbackAccount && <AccountLimits account={fallbackAccount} status={statuses[fallback]} where={thisComputer} now={now} />} onPick={() => pick(vendor, null)} />
-              {accounts.filter(account => account.vendor === vendor && !account.removed && (account.id !== fallback || account.id === chosen)).map(account => {
-                const status = statuses[account.id];
-                return <Choice key={account.id} checked={chosen === account.id} title={accountLabel(accounts, vendor, account.id)} detail={<AccountLimits account={account} status={status} where={thisComputer} now={now} />}
-                  unavailable={status?.state === 'signed-out' || status?.state === 'other-login'} onPick={() => pick(vendor, account.id)} />;
+            <div key={vendor} role="group" aria-label={label}>
+              {vendors.length > 1 && <div className="px-3 pb-1 pt-1.5 text-[11px] text-text-tertiary">{label}</div>}
+              {(known.includes(used) ? known : [used, ...known]).map(account => {
+                const usable = canUseAccount(account, statuses[account.id]);
+                return (
+                  // Focusable while it can't be used, so arrow keys reach it and its reason is announced.
+                  <PopoverButton key={account.id} role="menuitemradio" aria-checked={account.id === usedId} aria-disabled={!usable || undefined}
+                    className={cn('flex items-center gap-2', !usable && 'cursor-not-allowed')} onClick={() => { if (!usable) return; if (account.id === usedId) onClose(); else pick(vendor, account); }}>
+                    <span className="flex h-4 w-4 flex-none items-center justify-center">{account.id === usedId && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
+                    <AccountRow account={account} status={statuses[account.id]} best={account.id === better} now={now} />
+                  </PopoverButton>
+                );
               })}
-              {chosen && !accounts.some(account => account.id === chosen && !account.removed)
-                && <Choice checked title={accountLabel(accounts, vendor, chosen)} detail="Removed from Pane. Choose another account." unavailable onPick={() => undefined} />}
             </div>
           );
         })}
         <div role="separator" className="my-1 border-t border-border-primary" />
-        <p className="whitespace-normal px-3 py-1.5 pl-9 text-[12px] leading-snug text-text-tertiary">Its orchestrator and every worker it starts use this account. A running agent keeps its account until you restart it. Pane never switches by itself.</p>
-        <div role="separator" className="my-1 border-t border-border-primary" />
-        <PopoverButton role="menuitem" onClick={() => { onClose(); requestOpenSettings({ category: 'accounts' }); }}>
-          <span className="flex items-center gap-2 pl-6"><Settings className="h-4 w-4" />Manage accounts…</span>
-        </PopoverButton>
+        <PopoverButton role="menuitem" className="pl-9 text-[13px] text-text-secondary" onClick={() => { onClose(); requestOpenSettings({ category: 'accounts' }); }}>Manage accounts…</PopoverButton>
       </div>
     </TerminalPopover>
   );
 }
 
-function Choice({ checked, title, note, detail, unavailable = false, onPick }: { checked: boolean; title: string; note?: string; detail: ReactNode; unavailable?: boolean; onPick: () => void }) {
-  return (
-    <PopoverButton
-      role="menuitemradio"
-      aria-checked={checked}
-      // Focusable while unavailable, so arrow keys reach it and its reason is announced.
-      aria-disabled={unavailable || undefined}
-      className={cn('py-1.5', unavailable && 'cursor-not-allowed')}
-      onClick={() => { if (!unavailable) onPick(); }}
-    >
-      <span className="flex items-center gap-2">
-        <span className="flex h-4 w-4 shrink-0 items-center justify-center">{checked && <Check className="h-3.5 w-3.5 text-interactive" aria-hidden="true" />}</span>
-        <span className="flex min-w-0 flex-1 flex-col leading-tight">
-          <span className={cn('truncate text-[13px]', unavailable && 'text-text-tertiary')}>{title}{note && <span className="text-text-tertiary"> · {note}</span>}</span>
-          <span className="whitespace-normal text-[11px] text-text-tertiary">{detail}</span>
-        </span>
-      </span>
-    </PopoverButton>
-  );
-}
-
 type ChipSession = Pick<OrchestrationSessionSummary, 'accounts' | 'agent' | 'runtime'>;
+
+interface AccountChip {
+  vendor: AccountVendor;
+  name: string;
+  usage: AccountUsage | undefined;
+  now: number;
+  /** The vendor's only account: nothing to name or choose. */
+  alone: boolean;
+}
 
 /**
  * The accounts the title bar shows for a Session: those it uses in place of the computer's defaults, and
- * its own agent's default once that is nearly out. From the last answers; the title bar asks for none.
+ * its own agent's default once that is low or blocked. It asks only about accounts it already shows.
  */
-export function useSessionAccountChips(session: ChipSession | undefined): Array<{ vendor: AccountVendor; id: AccountId; short: ReturnType<typeof shortLimit> }> {
+export function useSessionAccountChips(session: ChipSession | undefined): AccountChip[] {
   const { accounts, statuses } = useAccountsStore();
   const now = useNow();
-  if (!session) return [];
-  return ACCOUNT_VENDORS.flatMap(vendor => {
+  const shown = !session ? [] : ACCOUNT_VENDORS.flatMap(vendor => {
     const chosen = sessionAccount(session, accounts, vendor);
     const id = chosen ?? defaultAccount(accounts, vendor);
-    const short = shortLimit(statuses[id], now);
-    const warnsOnDefault = short && session.agent === vendor && session.runtime !== 'wsl' && accounts.filter(account => account.vendor === vendor).length > 1;
-    return chosen || warnsOnDefault ? [{ vendor, id, short }] : [];
+    const usage = accountUsage(statuses[id], now);
+    if (!chosen && !(isShort(usage) && session.agent === vendor && session.runtime !== 'wsl')) return [];
+    return [{ id, vendor, usage, now, name: accounts.find(account => account.id === id)?.name ?? id.split('/')[1], alone: !chosen && accounts.filter(account => account.vendor === vendor).length === 1 }];
   });
+  useFreshStatuses(shown.map(chip => chip.id));
+  return shown;
 }
 
-/** Title-bar chips for a Session's accounts, amber when one is nearly out; a click opens Account. */
-export function SessionAccountChips({ session, chips }: { session: OrchestrationSessionSummary; chips: ReturnType<typeof useSessionAccountChips> }) {
+/** Title-bar chips for a Session's accounts; a click opens Account, where there is one to choose. */
+export function SessionAccountChips({ session, chips }: { session: OrchestrationSessionSummary; chips: AccountChip[] }) {
   const accounts = useAccountsStore(state => state.accounts);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   return (<>
-    {chips.map(({ vendor, id, short }) => {
-      const label = accountLabel(accounts, vendor, id);
+    {chips.map(({ vendor, name, usage, now, alone }) => {
+      const text = usage && usageText(usage, now, alone);
+      const { label } = ACCOUNT_VENDOR_INFO[vendor];
+      const look = cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-[11px] leading-[18px]',
+        usage?.state === 'blocked' ? 'border-status-error/30 bg-status-error/10 text-status-error-on-tint'
+          : usage?.low ? 'border-status-warning/30 bg-status-warning/10 text-status-warning-on-tint' : 'border-border-primary bg-surface-primary text-text-secondary');
+      const mark = <AccountMark vendor={vendor} size="h-3 w-3" />;
+      const left = text && <span className={cn('tabular-nums', usage?.state === 'left' && usage.low && 'font-medium')}>{text}</span>;
+      if (alone) return <span key={vendor} className={look} data-testid="session-account-chip">{mark}<span className="sr-only">{label} account: </span>{left}</span>;
       return (
-        <button key={vendor} type="button" data-testid="session-account-chip" data-low={short ? '' : undefined} aria-haspopup="menu" aria-expanded={menu !== null}
-          title={`This Session's ${ACCOUNT_VENDOR_INFO[vendor].label} agents use ${label}`}
+        <button key={vendor} type="button" data-testid="session-account-chip" aria-haspopup="menu" aria-expanded={menu !== null}
+          aria-label={`${label} account: ${name}${text ? `, ${text}` : ''}`} title={`This Session's ${label} agents use ${name}`}
           // The open menu closes on a press outside it, which would reopen it here.
           onMouseDown={event => { if (menu) event.stopPropagation(); }}
           onClick={event => { const box = event.currentTarget.getBoundingClientRect(); setMenu(current => current ? null : { x: box.left, y: box.bottom + 4 }); }}
-          className={cn('inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11px] leading-[18px] focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive',
-            short ? 'border-status-warning/30 bg-status-warning/10 text-status-warning-on-tint' : 'border-border-primary bg-surface-primary text-text-secondary hover:text-text-primary')}>
-          <AccountMark vendor={vendor} size="h-3 w-3" /><span className="max-w-40 truncate">{label}</span>
-          {short && <span>· {short.kind === 'week' ? `${short.limit.leftPercent}% of week left` : '5 hours used up'}</span>}
+          className={cn(look, 'focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive', !isShort(usage) && 'hover:text-text-primary')}>
+          {mark}<span className="max-w-40 truncate">{name}</span>
+          {left && <><span aria-hidden="true" className="-mx-0.5">·</span>{left}</>}
           <ChevronDown className="h-3 w-3" aria-hidden="true" />
         </button>
       );

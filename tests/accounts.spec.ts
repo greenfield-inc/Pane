@@ -20,7 +20,7 @@ const PROMPT = `Opening browser to sign in…\r\nIf the browser didn't open, vis
 declare global {
   interface Window {
     /** The mock's running sign-in: a test sets what the tool does next and reads what reached it. */
-    signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; changed: () => void; refusesTab?: boolean };
+    signInMock: { next: Partial<AccountSignIn>; first: Partial<AccountSignIn>; started: string[]; stopped: string[]; typed: string; tabs: string[]; opened: string[]; leftBehind: string[]; changed: () => void; refusesTab?: boolean };
     letItStart?: () => void;
   }
 }
@@ -30,7 +30,7 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
   await page.addInitScript(({ list, statuses }) => {
     let current = list;
     const listeners = new Set<() => void>();
-    const mock: Window['signInMock'] = { next: {}, first: {}, started: [], stopped: [], typed: '', tabs: [], opened: [], changed: () => listeners.forEach(listener => listener()) };
+    const mock: Window['signInMock'] = { next: {}, first: {}, started: [], stopped: [], typed: '', tabs: [], opened: [], leftBehind: [], changed: () => listeners.forEach(listener => listener()) };
     window.signInMock = mock;
     const answer = <T,>(data: T) => Promise.resolve({ success: true, data });
     Object.assign(window.electronAPI, { accounts: {
@@ -61,6 +61,7 @@ async function open(page: Page, accounts: AgentAccount[], theme = 'light-rounded
       },
       typeInSignIn: (_run: string, data: string) => { mock.typed += data; return answer({}); },
       stopSignIn: (run: string, keep?: boolean) => { mock.stopped.push(`${run}${keep ? ' keep' : ''}`); return answer({}); },
+      leftBehind: () => answer(mock.leftBehind),
       forTab: () => mock.refusesTab ? Promise.resolve({ success: false, error: 'Only this computer\'s owner can see its accounts.' }) : answer({ id: 'claude/side' }),
     }, openExternal: (url: string) => { mock.opened.push(url); return answer(true); } });
     const { events } = window.electronAPI;
@@ -94,29 +95,36 @@ test('a Session uses another account, and the title bar says so until it goes ba
   await openMenu(page);
   await page.getByTestId('session-account').click();
   const menu = page.getByTestId('session-account-menu');
-  await expect(menu.getByRole('menuitemradio', { name: /default/ })).toBeFocused();
+  await expect(menu.getByRole('menuitemradio', { name: /personal/ })).toBeFocused();
+  await expect(menu.getByRole('menuitemradio', { name: 'personal 4% left' })).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('menuitemradio', { name: 'work has the most 62% left' })).toBeVisible();
+  await expect(menu.getByRole('menuitemradio', { name: 'side project Not signed in' })).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: /side project/ })).toHaveAttribute('aria-disabled', 'true');
   // Only Claude has a second account, so only Claude is offered.
   await expect(menu).not.toContainText('ChatGPT');
   await menu.getByRole('menuitemradio', { name: /side project/ }).click({ force: true });
   await expect(menu).toBeVisible();
   await menu.getByRole('menuitemradio', { name: /work/ }).click();
-  await expect(page.getByTestId('session-account-chip')).toHaveText('Claude · work');
+  await expect(page.getByTestId('session-account-chip')).toHaveText('work·62% left');
+  // No agent of the Session runs, so there is nothing to say about the switch.
+  await expect(page.getByText('New agents use')).toHaveCount(0);
 
   await openMenu(page);
   await page.getByTestId('session-account').press('ArrowRight');
   await expect(menu.getByRole('menuitemradio', { name: /work/ })).toHaveAttribute('aria-checked', 'true');
-  await menu.getByRole('menuitemradio', { name: /default/ }).click();
+  await menu.getByRole('menuitemradio', { name: /personal/ }).click();
   // The default has 4% of its week left, so the title bar names it too, in amber.
   const chip = page.getByTestId('session-account-chip');
-  await expect(chip).toHaveText('Claude · personal· 4% of week left');
-  await expect(chip).toHaveAttribute('data-low', '');
+  await expect(chip).toHaveText('personal·4% left');
+  await page.evaluate(() => { window.signInMock.leftBehind = ['claude/main', 'claude/main']; });
   await chip.click();
-  await expect(menu).toContainText('personal: 4% of the week left until');
-  await expect(menu).toContainText('A running agent keeps its account until you restart it.');
-  await menu.getByRole('menuitem', { name: 'Use Claude · work' }).click();
-  await expect(chip).toHaveText('Claude · work');
-  await expect(chip).not.toHaveAttribute('data-low', '');
+  await menu.getByRole('menuitemradio', { name: /work/ }).click();
+  await expect(chip).toHaveText('work·62% left');
+  const notice = page.getByRole('status').filter({ hasText: 'New agents use work' });
+  await expect(notice).toContainText('2 running agents stay on personal until you restart them.');
+  await notice.getByRole('button', { name: 'Undo' }).click();
+  await expect(chip).toHaveText('personal·4% left');
+  await expect(notice).toHaveCount(0);
 });
 
 const createInput = (page: Page) => page.evaluate(() => {
@@ -126,31 +134,37 @@ const createInput = (page: Page) => page.evaluate(() => {
 });
 
 for (const profiles of [true, false]) {
-  test(`New Session ${profiles ? 'page' : 'dialog'}: names the default, suggests the account with the most left, and creates on it once tapped`, async ({ page }) => {
+  test(`New Session ${profiles ? 'page' : 'dialog'}: says what is left of the default, marks the account that has the most, and creates on it once tapped`, async ({ page }) => {
     await open(page, [...ORIGINAL, account('claude', 'work', 'work'), account('claude', 'side', 'side project')], 'light-rounded', profiles);
     await page.getByTestId('new-orchestration-session').click();
-    const field = page.getByTestId('new-session-account');
-    const button = page.getByTestId('new-session-account-button');
-    await expect(button).toContainText('Claude · personal');
-    await expect(button).toContainText('The default on this');
-    await expect(button).toContainText('35% left');
-    await expect(field.getByTestId('account-suggestion')).toContainText('personal: 4% of the week left until');
-    await expect(field.getByTestId('account-suggestion')).toContainText('work has the most left to use now (62% of the week).');
+    const button = page.getByRole('button', { name: 'Claude account: personal, 4% left' });
     // Escape closes the list, not New Session.
     await button.click();
     const list = page.getByRole('menu', { name: 'Claude account' });
     await expect(list.getByRole('menuitemradio', { name: /side project/ })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(list).toBeHidden();
-    await field.getByRole('button', { name: 'Use Claude · work' }).click();
-    await expect(button).toContainText('Chosen for this Session');
-    await expect(field.getByTestId('account-suggestion')).toHaveCount(0);
+    await button.click();
+    await list.getByRole('menuitemradio', { name: 'work has the most 62% left' }).click();
+    await expect(page.getByRole('button', { name: 'Claude account: work, 62% left' })).toBeVisible();
     await page.getByRole('button', { name: profiles ? 'Create session' : 'Create Session', exact: true }).click();
     await expect.poll(() => createInput(page)).toMatchObject({ agent: 'claude', accounts: { claude: 'claude/work' } });
   });
 }
 
-test('a linked computer uses its own accounts and limits, and an older Pane there shows them without a choice', async ({ page }) => {
+test('in a narrow window a long account name moves below the computer instead of over it', async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 700 });
+  await open(page, [{ ...ORIGINAL[0], name: 'Harbour Street bakery and cafe, spring' }, account('claude', 'work', 'work')], 'light-rounded', true);
+  await page.getByTestId('new-orchestration-session').click();
+  await expect(page.getByTestId('new-session-account')).toContainText('4% left');
+  const row = page.getByTestId('create-new-under-row');
+  const [run, used, line] = [await row.getByRole('button', { name: 'Run on' }).boundingBox(), await page.getByTestId('new-session-account').boundingBox(), await row.boundingBox()];
+  if (!run || !used || !line) throw new Error('the line is not shown');
+  expect(used.x >= run.x + run.width || used.y >= run.y + run.height).toBe(true);
+  expect(used.x + used.width).toBeLessThanOrEqual(line.x + line.width);
+});
+
+test('a linked computer uses its own accounts and limits, and an older Pane there offers no choice', async ({ page }) => {
   const remote = (id: string) => ({ id, label: id, kind: 'remote' as const, status: 'online' as const, offlineSince: null });
   const reads = (runtimes: JsonObject, status: JsonObject) => ({
     'chat-tab:profiles': { profiles: [] }, 'orchestration-sessions:list': { success: true, data: { sessions: [] } },
@@ -173,20 +187,18 @@ test('a linked computer uses its own accounts and limits, and an older Pane ther
     await page.getByRole('menuitemradio', { name, exact: true }).click();
   };
   await page.getByTestId('new-orchestration-session').click();
-  const button = page.getByTestId('new-session-account-button');
-  await page.getByRole('button', { name: 'Use Claude · work' }).click();
+  const button = page.getByTestId('new-session-account');
+  await button.click();
+  await page.getByRole('menuitemradio', { name: /^work/ }).click();
   await runOn('old-box');
-  await expect(button).toContainText('33% left');
-  await expect(button).toContainText('unknown');
-  await expect(button).toBeDisabled();
-  await expect(page.getByTestId('new-session-account')).toContainText('Update Pane on old-box');
+  // It doesn't say when it asked, so its number isn't trusted.
+  await expect(button).toHaveText('Claude account: studio. Update Pane on old-box to choose another account here.');
+  await expect(page.getByRole('button', { name: /^Claude account/ })).toHaveCount(0);
   await runOn('build-box');
   // What was picked for this computer isn't carried over.
-  await expect(button).toContainText('Claude · studio');
-  await expect(button).toContainText('The default on build-box');
-  await expect(button).toContainText('71% left');
+  await expect(button).toHaveText('studio·48% left');
   await button.click();
-  await page.getByRole('menuitemradio', { name: /Claude · work/ }).click();
+  await page.getByRole('menuitemradio', { name: /^work/ }).click();
   await page.getByTestId('create-new-submit').click();
   await expect.poll(() => page.evaluate(() => {
     // SAFETY: installElectronApiMock installs this controller before the app loads.
@@ -195,11 +207,16 @@ test('a linked computer uses its own accounts and limits, and an older Pane ther
   })).toContainEqual({ machineId: 'build-box', command: { type: 'create-session', input: expect.objectContaining({ accounts: { claude: 'claude/work' } }) } });
 });
 
-test('New Session offers no account with one login per tool, and sends none', async ({ page }) => {
+test('with one login per tool New Session says what is left, offers no choice and sends none', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' }));
   await open(page, ORIGINAL, 'light-rounded', true);
   await page.getByTestId('new-orchestration-session').click();
   await expect(page.getByTestId('create-new-submit')).toBeVisible();
-  await expect(page.getByTestId('new-session-account')).toHaveCount(0);
+  await expect(page.getByTestId('new-session-account')).toHaveText('Claude account: 4% of the week left');
+  await expect(page.getByRole('button', { name: /^Claude account/ })).toHaveCount(0);
+  await page.getByTestId('orchestration-session-shop').click();
+  await expect(page.getByTestId('session-account-chip')).toHaveText('Claude account: 4% of the week left');
+  await page.getByTestId('new-orchestration-session').click();
   await page.getByTestId('create-new-submit').click();
   await expect.poll(() => createInput(page)).toBeTruthy();
   expect(await createInput(page)).not.toHaveProperty('accounts');
@@ -211,11 +228,19 @@ test('Settings lists the accounts, adds one by name and makes another the defaul
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
   const row = page.locator('[data-account="claude/work"]');
   await expect(row).toContainText('62% left');
-  await row.getByRole('button', { name: 'Make default' }).click();
-  await expect(row).toContainText('Default on');
-  await expect(page.locator('[data-account="claude/main"]')).not.toContainText('Default on');
+  const [work, personal] = [row.getByRole('button', { name: 'work' }).first(), page.locator('[data-account="claude/main"]').getByRole('button', { name: 'personal' }).first()];
+  await expect(personal).toHaveAttribute('aria-pressed', 'true');
+  await work.click();
+  await expect(work).toHaveAttribute('aria-pressed', 'true');
+  await expect(personal).toHaveAttribute('aria-pressed', 'false');
+  // Easy to tap by accident, so it says what changed and takes it back.
+  const notice = page.getByRole('status').filter({ hasText: 'New agents use work' });
+  await notice.getByRole('button', { name: 'Undo' }).click();
+  await expect(personal).toHaveAttribute('aria-pressed', 'true');
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => window.signInMock.started)).toEqual([]);
 
-  await page.getByRole('button', { name: 'Add a ChatGPT account' }).click();
+  await page.getByRole('button', { name: 'Add account to ChatGPT' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add a ChatGPT account' });
   await dialog.getByLabel('Name it').fill('Personal');
   await expect(dialog).toContainText('already');
@@ -232,7 +257,7 @@ const SIDE = [...ORIGINAL, account('claude', 'side', 'side project')];
 const signInFromSettings = async (page: Page) => {
   await page.keyboard.press('ControlOrMeta+Comma');
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
-  await page.locator('[data-account="claude/side"]').getByRole('button', { name: /^Sign in on/ }).click();
+  await page.locator('[data-account="claude/side"]').getByRole('button', { name: 'Sign in to side project' }).click();
   return page.getByRole('dialog', { name: /side project|Claude Code/ });
 };
 const next = (page: Page, view: Partial<AccountSignIn>) => page.evaluate(value => { window.signInMock.next = value; }, view);
@@ -261,7 +286,7 @@ test('the sign-in dialog keeps the tool\'s prompt folded, and a pasted code goes
   await next(page, { state: 'done', output: PROMPT, status: { state: 'signed-in', plan: 'Pro', login: { email: 'alex@kite.example' } } });
   await expect(dialog).toContainText('alex@kite.example · Pro plan');
   await dialog.getByRole('button', { name: /default$/ }).click();
-  await expect(page.locator('[data-account="claude/side"]')).toContainText('Default on');
+  await expect(page.locator('[data-account="claude/side"]').getByRole('button', { name: 'side project' }).first()).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('Cancel ends the sign-in and says so on the account', async ({ page }) => {
@@ -302,7 +327,7 @@ test('on a linked computer the prompt is open from the start, and the page opens
   await page.keyboard.press('ControlOrMeta+Comma');
   await page.getByRole('button', { name: 'Accounts', exact: true }).click();
   await next(page, { state: 'waiting', link: LINK, output: PROMPT });
-  await page.locator('[data-account="claude/side"]').getByRole('button', { name: /^Sign in on/ }).click();
+  await page.locator('[data-account="claude/side"]').getByRole('button', { name: 'Sign in to side project' }).click();
   const dialog = page.getByRole('dialog', { name: 'Sign in to Claude Code: side project on studio-mac' });
   await expect(dialog.getByTestId('account-sign-in-terminal')).toContainText('Paste code here');
   expect(await page.evaluate(() => window.signInMock.started)).toEqual(['claude/side elsewhere']);

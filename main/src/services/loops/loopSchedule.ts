@@ -1,6 +1,6 @@
 import { Cron } from 'croner';
 import { LOOP_MIN_INTERVAL_MS, type LoopSchedulePreview } from '../../../../shared/types/loop';
-import { describeSchedule, scheduleFromCron } from '../../../../shared/utils/loopSchedule';
+import { describeCron } from '../../../../shared/utils/loopSchedule';
 
 /**
  * When a repeating trigger runs (once a loop's schedule). Cron in the host's local time zone, read by croner, which
@@ -57,17 +57,4 @@ export function previewLoopSchedule(cron: string, nowMs: number): LoopSchedulePr
     nextRunAtMs: runs[0].getTime(),
     nextRunsAtMs: runs.slice(0, 3).map(run => run.getTime()),
   };
-}
-
-/** A picker shape in the picker's words; an hourly step or anything else as its cron. */
-export function describeCron(cron: string): string {
-  const text = cron.trim().replace(/\s+/g, ' ');
-  const picked = describeSchedule(scheduleFromCron(text));
-  if (picked) return picked;
-  const [minute, hour, day, month, weekday] = text.split(' ');
-  const step = /^\*\/(\d{1,2})$/.exec(hour ?? '');
-  if (step && minute === '0' && day === '*' && month === '*' && weekday === '*') {
-    return step[1] === '1' ? 'Hourly, on the hour' : `Every ${step[1]} hours`;
-  }
-  return `Cron ${text}`;
 }

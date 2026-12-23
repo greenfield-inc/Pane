@@ -91,10 +91,8 @@ The latter changes the same **Start pinned** setting as **More options**.
 For plain Claude and Codex, pick the model beside the send arrow, in the same
 menu a chat's composer has; it isn't remembered for the next Session. A profile
 or a launch command of your own sets the model instead, and the page says so.
-With more than one [account](ACCOUNTS.md#which-account-to-use) for that agent, the
-page also shows which one it will use, what is left of it, and a better one when
-it is nearly out.
-**Run on** and **More options** sit below the message, followed by the
+**Run on**, the [account](ACCOUNTS.md#what-is-left) with what is left of it, and
+**More options** sit below the message, followed by the
 three most recent Sessions. Click a Session to open it.
 
 1. **To** (required): one type-ahead of Claude and Codex on their own, this
@@ -1165,47 +1163,58 @@ now are in a Session's menu for every computer's Sessions.
 ## Triggers
 
 A **trigger** sends a Session's agent a message, as if you had typed it there,
-**once** at a time or **on repeat**. You or the agent can set one. Right-click
-a Session and choose **New Trigger…** (in the Sessions sidebar or **All
-machines**). The dialog opens on **Once**:
+**once** at a time or **on repeat**. You or the agent can set one, and a Session
+can have several. Right-click a Session and choose **Triggers…** (in the
+Sessions sidebar or **All machines**), or click its bolt, for the list. With none
+yet, it opens straight on a new one.
 
-- **Once:** type when (`4h`, `tomorrow`, `fri 2pm`, `dec 24`, read like Snooze;
-  three suggestions sit under the box until you type), then the message, then
-  Enter. The line under the box says exactly when ("Friday, December 18 at
-  2:00 PM · in 2 d").
-- **Repeats:** the message, then **Repeat** (hourly, daily, every weekday,
-  weekly on chosen days, monthly) and **At**, with the next two runs under them.
-  Pane shows schedules in words; there is no cron in the app. A trigger set on
-  the command line with a cron the menu can't show keeps its schedule, shown in
-  words, until you pick another.
+**The list** has a row per trigger: its name, when it runs in words, and a
+switch that pauses it. **Run now** shows when you point at a row or reach it
+with the keyboard. One that didn't run says why, with **Run again**. A trigger
+the agent set says who, when and why, and Claude checking back by itself has a
+row too (when Claude's `ScheduleWakeup` says it will; Pane can't cancel that
+one). Click a row to change or delete its trigger, or choose **New trigger**.
+
+**A trigger** is a **Message** and **When**, typed in your own words. The line
+under the box says what Pane understood and the next runs:
+
+| Type | It runs |
+| --- | --- |
+| `tomorrow 2pm`, `fri 2pm`, `4h`, `dec 24` | Once, read like Snooze |
+| `hourly`, `hourly at :15`, `every 6 hours` | Every hour, or every 2, 3, 4, 6, 8 or 12 |
+| `daily at 9`, `weekdays at 5pm`, `every morning` | Every day, or Monday to Friday |
+| `mondays at 8`, `mon, wed and fri at noon`, `weekends at 10` | On those days (`monday` alone is once) |
+| `1st of the month at 9am` | Every month on that day |
+
+With no time, it is the morning time (**Settings › AI Agents**). An hour with no
+am or pm shows the likelier one and offers the other. "Friday night" at a time
+before 5 AM is Saturday's. Words Pane can't read,
+"every other Monday" and anything more often than once an hour are refused with
+something to try instead. Times are in the time zone of the computer that runs
+the Session; the dialog says so when it isn't yours. There is no cron in the
+app: a trigger set on the command line with a cron the words can't say shows as
+**Custom schedule** with its next runs, and keeps it until you type another.
 
 The message box is the chat's own: `@` for files and Sessions, `/` and `$` for
 skills and commands, so "Run /weekly-report for @docs/plan.md" every Monday
-works. It grows with the text, then scrolls. **Options** adds a name (one-time
-triggers are named from their message) and **Compact the conversation first**
-(Claude and Codex), which sends `/compact`, waits for it, then the message. For
-Claude you can say what the compaction keeps. A Session can have several
-triggers, in a chat tab or a terminal; each run uses the Session's own
-permissions, so anything the agent asks becomes a card as usual. Triggers reach
-only the Session's own agent.
+works. It grows with the text, then scrolls. **Name and compacting** holds the
+name (taken from the message unless you type one) and **Compact the conversation
+first** (Claude and Codex), which sends `/compact`, waits for it, then the
+message. For Claude you can say what the compaction keeps. **Last runs** says how
+each of the last 10 went. Triggers work in a chat tab or a terminal; each run
+uses the Session's own permissions, so anything the agent asks becomes a card as
+usual. Triggers reach only the Session's own agent.
 
-**The bolt** on a Session row stands for everything that will reach the Session
-at a time by itself: its triggers, a Claude check-back (when Claude's
-`ScheduleWakeup` says it will check back; Pane can't cancel that one). It is gray while waiting, amber when a trigger didn't run (for
-example because the agent needs you to sign in again), and solid blue for a
-trigger the agent set, until you point at it. It is slashed while every trigger
-is paused; one that is on, or a Claude check-back, keeps the plain bolt. Hover it
-for what's coming, anything that failed first. Where the row's **…** takes the
-bolt's place on hover, **Triggers** in the row's menu shows the same card:
+A one-time trigger leaves the list once it is sent, and its message in the chat
+has a line under it: "Trigger, scheduled by you on Wednesday". One that didn't
+run stays.
 
-- A one-time trigger shows its time, its message and, when the agent set it,
-  who, when and why, with **Send now**, **Change…** and **Cancel**. Once sent it
-  leaves the row, and its message in the chat has a line under it: "Trigger,
-  scheduled by you on Wednesday". One that didn't run stays, amber, with
-  **Send again**, **Change…** and **Delete**.
-- A repeating trigger shows its schedule, next run, message and last 10 runs,
-  with **Run now**, **Pause** and **Edit…**. Click its name for its message,
-  schedule, compaction and last runs; **Edit** is where you delete it.
+**The bolt** on a Session row stands for everything in its list. It is gray while
+waiting, amber when a trigger didn't run (for example because the agent needs you
+to sign in again), and solid blue for a trigger the agent set, until you open the
+list. It is slashed while every trigger is paused; one that is on, or a Claude
+check-back, keeps the plain bolt. Where the row's **…** takes the bolt's place
+under the pointer, **Triggers…** in the row's menu opens the same list.
 
 The phone shows the bolt and the time on Home, blue for one the agent set until
 you open the Session, or a slashed bolt and **Paused** when every trigger is
@@ -1243,8 +1252,8 @@ runpane sessions remove-trigger --session "Docs sweep" --trigger "weekly-notes"
 **Agents may set triggers by themselves**, once or repeating, to come back to
 something later (a build, a reply, a file that isn't there yet). Run from a
 Session's tab, `add-trigger` is the agent's: it passes `--why`, Pane shows the
-bolt in blue with a card saying who set it, when and why, with **Cancel**, and
-the agent says so in the chat. `runpane sessions get` shows `snooze`,
+bolt in blue, its row in the list says who set it, when and why, and the agent
+says so in the chat. `runpane sessions get` shows `snooze`,
 `triggers` (with who set each), `checkBack` and `groupId`.
 
 ## Session Groups

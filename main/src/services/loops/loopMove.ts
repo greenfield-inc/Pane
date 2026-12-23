@@ -6,7 +6,7 @@ import { NOTIFY_LINKS_MAX, tabLink, type NotifyQuestion, type NotifyResult } fro
 import type { MovedLoopsNotice } from '../../../../shared/types/loop';
 import { agentConfig, DEFAULT_AGENT_ID, isConfiguredAgent } from '../../../../shared/agents';
 import { PaneError, reasonOf } from '../../../../shared/paneError';
-import { describeCron } from './loopSchedule';
+import { describeCron } from '../../../../shared/utils/loopSchedule';
 
 /**
  * Loops became Session triggers (docs/LOOPS.md). On start, each loop not yet moved becomes a

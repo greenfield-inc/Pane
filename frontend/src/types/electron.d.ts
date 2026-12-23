@@ -124,6 +124,7 @@ interface MachineReadAnswers {
   'orchestration-sessions:list': IPCResponse<OrchestrationSessionListResult<OrchestrationSessionSummary>>;
   'panels:agent-statuses': IPCResponse<PanelAgentStatusEvent[]>;
   'orchestration-sessions:activity-list': IPCResponse<SessionActivity[]>;
+  'orchestration-sessions:preview-schedule': IPCResponse<LoopSchedulePreview>;
   'permission:getPending': IPCResponse<PanePermissionRequest[]>;
   'notify:remote-snapshot': NotifySharedState | null;
   'todos:snapshot': IPCResponse<TodosSnapshot>;
@@ -397,6 +398,7 @@ interface ElectronAPI {
     typeInSignIn: (run: string, data: string) => Promise<IPCResponse<object>>;
     stopSignIn: (run: string, keep?: boolean) => Promise<IPCResponse<object>>;
     forTab: (panelId: string) => Promise<IPCResponse<{ id?: AccountId }>>;
+    leftBehind: (id: AccountId, sessionId?: string) => Promise<IPCResponse<AccountId[]>>;
   };
 
   // Token usage, cost and rate-limit reporting

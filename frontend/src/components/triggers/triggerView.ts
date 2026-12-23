@@ -1,11 +1,16 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
-import { agentCompactsWithMessage, type SessionTrigger, type SessionTriggerInput, type SessionTriggerRunStatus, type SessionTriggerSent } from '../../../../shared/types/sessionTrigger';
-import { sessionWhenPast } from '../../../../shared/utils/sessionWhen';
+import type { LoopSchedulePreview } from '../../../../shared/types/loop';
+import type { SessionTrigger, SessionTriggerInput, SessionTriggerRunStatus, SessionTriggerSent } from '../../../../shared/types/sessionTrigger';
+import { describeCron } from '../../../../shared/utils/loopSchedule';
+import { sessionWhenExact, sessionWhenPast } from '../../../../shared/utils/sessionWhen';
+import type { TriggerWhen } from '../../../../shared/utils/triggerWhen';
 import type { OrchestrationSessionSummary } from '../../../../shared/types/orchestrationSession';
 import { LOCAL_MACHINE_ID, type SessionTimerCall } from '../../../../shared/types/machineConnections';
 import { useAllMachinesStore } from '../../stores/allMachinesStore';
 import { useOrchestrationSessionStore } from '../../stores/orchestrationSessionStore';
+import { useReadOnlyHost } from '../../stores/readOnlyHostStore';
+import { API } from '../../utils/api';
 import { ipcErrorMessage } from '../../utils/ipcErrorMessage';
 import { commandOnMachine } from '../../utils/machineRowActions';
 
@@ -16,10 +21,12 @@ export interface TriggerPlace {
   machineId?: string;
 }
 
-/** The trigger dialog: a new trigger (`triggerId: null`), or one shown or edited. */
+/** In place of a trigger's id: the form for a new one. */
+export const NEW_TRIGGER = 'new';
+
+/** The trigger dialog: the Session's list (`triggerId: null`), a new trigger, or one opened to change. */
 interface TriggerSheetRequest extends TriggerPlace {
   triggerId: string | null;
-  editing: boolean;
 }
 
 export const useTriggerSheet = create<{ request: TriggerSheetRequest | null; open: (request: TriggerSheetRequest) => void; close: () => void }>(set => ({
@@ -28,15 +35,32 @@ export const useTriggerSheet = create<{ request: TriggerSheetRequest | null; ope
   close: () => set({ request: null }),
 }));
 
+/** The rows in a Session's list: its triggers, and its Claude checking back. */
+export function triggerCount(session: Pick<OrchestrationSessionSummary, 'triggers' | 'checkBack'>): number {
+  return (session.triggers?.length ?? 0) + (session.checkBack ? 1 : 0);
+}
+
+/** Opens a Session's list, or straight on a new trigger when the list would be empty. */
+export function openTriggers(session: OrchestrationSessionSummary, machineId?: string): void {
+  useTriggerSheet.getState().open({ sessionId: session.id, machineId, triggerId: triggerCount(session) > 0 ? null : NEW_TRIGGER });
+}
+
 const isHere = (place: TriggerPlace) => !place.machineId || place.machineId === LOCAL_MACHINE_ID;
 
-/** The Session as its own computer lists it, for the dialog and the bolt's card. */
+/** The Session as its own computer lists it, for the dialog. */
 export function usePlacedSession(place: TriggerPlace | null): OrchestrationSessionSummary | undefined {
   const here = useOrchestrationSessionStore(state => place && isHere(place) ? state.sessions.find(item => item.id === place.sessionId) : undefined);
   // While All machines shows, its copy of this computer's Sessions is the one that follows each change.
   const mirrored = useAllMachinesStore(state => place ? state.snapshots[isHere(place) ? LOCAL_MACHINE_ID : place.machineId!]?.sessions.find(item => item.id === place.sessionId) : undefined);
   if (!here || !mirrored) return here ?? mirrored;
   return mirrored.revision > here.revision ? mirrored : here;
+}
+
+/** Whether the Session's computer gives read-only access: the one this window shows, or a linked one. */
+export function usePlaceReadOnly(place: TriggerPlace | null): boolean {
+  const shown = useReadOnlyHost();
+  const linked = useAllMachinesStore(state => place !== null && !isHere(place) && state.machines.find(machine => machine.id === place.machineId)?.access === 'read');
+  return shown || linked;
 }
 
 /**
@@ -93,10 +117,92 @@ export function waitingText(trigger: SessionTrigger): string | null {
   return trigger.waiting.late === 'busy' ? 'Due now, waiting for its agent to finish' : 'Sending now';
 }
 
-/** "Compacts the conversation first", with what it's told to keep, or null. */
-export function compactText(trigger: SessionTrigger, session: Pick<OrchestrationSessionSummary, 'agent'>): string | null {
-  if (!trigger.compact) return null;
-  return trigger.compactMessage && agentCompactsWithMessage(session.agent) ? `Compacts the conversation first: “${trigger.compactMessage}”` : 'Compacts the conversation first';
+const zoneHere = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** A cron the words can't say; the app shows no cron. */
+export const CUSTOM_SCHEDULE = 'Custom schedule';
+
+/** "Every weekday at 9:00 AM", "Once, Wednesday, December 23 at 2:00 PM", in the time zone of the Session's computer. */
+export function triggerWhenText(when: TriggerWhen | Pick<SessionTrigger, 'cron' | 'at'>, zone?: string): string {
+  if (when.cron !== undefined) {
+    const words = describeCron(when.cron).replace(' (Monday to Friday)', '');
+    return words.startsWith('Cron ') ? CUSTOM_SCHEDULE : words;
+  }
+  const date = new Date(when.at ?? '').toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone });
+  return `Once, ${date.replace(/, (\d{1,2}:\d{2})/, ' at $1')}`;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** "Didn’t run Mon 8:00 AM. Claude needs you to sign in again." */
+export function didNotRunText(trigger: Pick<SessionTrigger, 'runs'>, now: number, zone?: string): string {
+  const [run] = trigger.runs;
+  const at = Date.parse(run.at);
+  const when = now - at < 6 * DAY_MS ? sessionWhenExact(at, now, zone).replace(/^Today/, 'today')
+    : new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone });
+  return `Didn’t run ${when}. ${run.detail}`;
+}
+
+/** The time, twice a minute. */
+export function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/** A cron's next runs, and the time zone they are in, from the computer that runs the Session. Null when it can't be asked: an older Pane, or offline. */
+async function previewSchedule(place: TriggerPlace, cron: string): Promise<LoopSchedulePreview | null> {
+  try {
+    const response = isHere(place) ? await API.orchestrationSessions.previewSchedule(cron)
+      : (await window.electronAPI.machines.read(place.machineId!, 'orchestration-sessions:preview-schedule', [cron])).data;
+    return response.success ? response.data ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+const PREVIEW_DEBOUNCE_MS = 250;
+
+/** What the Session's computer says of a schedule, asked a moment after it changes; null until it answers, when it can't, and for none. */
+export function useSchedulePreview({ sessionId, machineId }: TriggerPlace, cron: string | null): LoopSchedulePreview | null {
+  const [answer, setAnswer] = useState<{ cron: string; preview: LoopSchedulePreview | null } | null>(null);
+  useEffect(() => {
+    if (cron === null) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const preview = await previewSchedule({ sessionId, machineId }, cron);
+      if (!cancelled) setAnswer({ cron, preview });
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sessionId, machineId, cron]);
+  return answer?.cron === cron ? answer.preview : null;
+}
+
+/** The time zone of the computer that runs the Session: null until it answers, undefined when it doesn't say (an older Pane, or offline). */
+export function useHostZone({ sessionId, machineId }: TriggerPlace): string | null | undefined {
+  const [zone, setZone] = useState<string | null | undefined>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void previewSchedule({ sessionId, machineId }, '0 9 * * *').then(preview => { if (!cancelled) setZone(preview?.zone); });
+    return () => { cancelled = true; };
+  }, [sessionId, machineId]);
+  return zone;
+}
+
+/** Says whose clock the times are on when it isn't this computer's, or null. */
+export function zoneNote(place: TriggerPlace, zone: string | null | undefined, now = Date.now()): string | null {
+  if (zone === null) return null;
+  if (zone === undefined) return isHere(place) ? null : 'Repeating times are on the clock of the computer that runs this Session.';
+  // Two names for one clock, such as New York and Detroit, are the same; half a year on catches different clock changes.
+  const clock = (timeZone: string) => [now, now + 182 * DAY_MS].map(at => new Date(at).toLocaleString('en-US', { timeZone })).join();
+  if (clock(zone) === clock(zoneHere())) return null;
+  return `Times are in ${zone.split('/').at(-1)?.replace(/_/g, ' ')} time, where this Session runs.`;
 }
 
 /** How far a chat turn's start may be from when its trigger sent it: the agent may have been busy. */
@@ -129,13 +235,9 @@ export function useTriggerLines(sent: readonly SessionTriggerSent[] | undefined)
   return useMemo(() => triggerLines(sent), [key]);
 }
 
-const timeFormat: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-
-/** "Oct 27 03:00", or "Mon Oct 27 03:00" with the weekday. */
-export function formatRunTime(ms: number, withWeekday = false): string {
+/** "Mon Oct 27 03:00". */
+export function formatRunTime(ms: number, zone?: string): string {
   const date = new Date(ms);
-  const dayFormat: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
-  if (withWeekday) dayFormat.weekday = 'short';
-  const day = date.toLocaleDateString(undefined, dayFormat);
-  return `${day.replace(/,/g, '')} ${date.toLocaleTimeString(undefined, timeFormat)}`;
+  const day = date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: zone });
+  return `${day.replace(/,/g, '')} ${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: zone })}`;
 }

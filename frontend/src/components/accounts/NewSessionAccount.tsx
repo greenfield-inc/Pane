@@ -1,27 +1,24 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
-import { ACCOUNT_VENDOR_INFO, accountTitle, agentAccountVendor, type AccountChoices, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../../shared/types/agentAccounts';
+import { ChevronDown, CircleUser } from 'lucide-react';
+import { accountUsage, betterAccount, canUseAccount, type AccountStatuses, type AccountUsage } from '../../../../shared/accountLimits';
+import { ACCOUNT_VENDOR_INFO, agentAccountVendor, type AccountChoices, type AccountId, type AccountVendor, type AgentAccount, type AgentAccountStatus } from '../../../../shared/types/agentAccounts';
 import type { SessionRuntimes } from '../../../../shared/types/orchestrationSession';
 import { defaultAccount, useAccountsStore, useThisComputer } from '../../stores/accountsStore';
 import { readAccounts, readAccountStatus } from '../../utils/newOnMachine';
+import { cn } from '../../utils/cn';
 import { useNow } from '../notify/useNow';
-import { AccountMark } from '../ui/AccountMark';
 import { Dropdown } from '../ui/Dropdown';
-import { AccountLimits, AccountSuggestion } from './AccountLimits';
-
-type Statuses = Partial<Record<AccountId, AgentAccountStatus>>;
+import { AccountRow, usageText, usageTone } from './AccountUsage';
 
 interface MachineAccounts {
   accounts: AgentAccount[];
-  statuses: Statuses;
+  statuses: AccountStatuses;
 }
-
-const several = (accounts: readonly AgentAccount[], vendor: AccountVendor | undefined) => accounts.filter(account => account.vendor === vendor).length > 1;
 
 /** Another computer's own accounts and their limits, over its connection; none from a Pane without accounts. */
 function useOtherAccounts(id: string | undefined, name: string | undefined, vendor: AccountVendor | undefined): MachineAccounts {
   const [read, setRead] = useState<{ id: string; accounts: AgentAccount[] } | null>(null);
-  const [answers, setAnswers] = useState<{ id: string; statuses: Statuses } | null>(null);
+  const [answers, setAnswers] = useState<{ id: string; statuses: AccountStatuses } | null>(null);
   useEffect(() => {
     if (!id || !name) return;
     let live = true;
@@ -29,7 +26,7 @@ function useOtherAccounts(id: string | undefined, name: string | undefined, vend
     return () => { live = false; };
   }, [id, name]);
   useEffect(() => {
-    if (!id || !name || read?.id !== id || !several(read.accounts, vendor)) return;
+    if (!id || !name || read?.id !== id) return;
     let live = true;
     for (const account of read.accounts.filter(item => item.vendor === vendor && !item.removed)) {
       const answer = (status: AgentAccountStatus) => {
@@ -44,7 +41,8 @@ function useOtherAccounts(id: string | undefined, name: string | undefined, vend
 
 interface NewSessionAccount extends MachineAccounts {
   used: AgentAccount;
-  isDefault: boolean;
+  usage: AccountUsage | undefined;
+  now: number;
   /** "this Mac", or the other computer's name. */
   where: string;
   /** Whether that computer's Pane takes an account with the create; undefined while it is being asked. */
@@ -56,8 +54,8 @@ interface NewSessionAccount extends MachineAccounts {
 
 /**
  * The account a new Session's agent starts on: the computer's default until the person picks another.
- * Undefined with one account for that agent, so nothing changes for most people. `other` is the machine
- * when it isn't the one the window is on.
+ * Undefined when there is nothing to say: no account for that agent, or only one and Pane doesn't know what
+ * is left of it. `other` is the machine when it isn't the one the window is on.
  */
 export function useNewSessionAccount({ agent, wsl, other, runtimes }: { agent: string; wsl: boolean; other: { id: string; name: string } | undefined; runtimes: SessionRuntimes | null }): NewSessionAccount | undefined {
   // An agent in WSL keeps the login it has there.
@@ -67,55 +65,59 @@ export function useNewSessionAccount({ agent, wsl, other, runtimes }: { agent: s
   const there = useOtherAccounts(other?.id, other?.name, vendor);
   const [picks, setPicks] = useState<{ on: string | undefined; choices: AccountChoices }>({ on: undefined, choices: {} });
   const { accounts, statuses } = other ? there : here;
-  const askHere = !other && several(here.accounts, vendor);
-  useEffect(() => { if (askHere) void useAccountsStore.getState().loadStatuses(vendor); }, [askHere, vendor]);
-  if (!vendor || !several(accounts, vendor)) return undefined;
+  const now = useNow();
+  const askHere = !other && here.loaded;
+  useEffect(() => { if (askHere && vendor) void useAccountsStore.getState().loadStatuses(account => account.vendor === vendor); }, [askHere, vendor]);
   const own = accounts.filter(account => account.vendor === vendor);
+  if (!vendor || own.length === 0) return undefined;
   const fallback = defaultAccount(accounts, vendor);
   const takesChoice = runtimes ? runtimes.accountChoice === true : undefined;
   const picked = takesChoice && picks.on === other?.id ? own.find(account => account.id === picks.choices[vendor] && !account.removed) : undefined;
   const used = picked ?? own.find(account => account.id === fallback) ?? own[0];
-  const isDefault = used.id === fallback;
+  const usage = accountUsage(statuses[used.id], now);
+  if (own.length === 1 && !usage) return undefined;
   return {
-    accounts: own, statuses, used, isDefault, where: other?.name ?? thisComputer, takesChoice,
+    accounts: own, statuses, used, usage, now, where: other?.name ?? thisComputer, takesChoice,
     pick: id => setPicks(current => ({ on: other?.id, choices: { ...(current.on === other?.id ? current.choices : undefined), [vendor]: id } })),
-    choices: isDefault ? undefined : { [vendor]: used.id },
+    choices: used.id === fallback ? undefined : { [vendor]: used.id },
   };
 }
 
-/** New Session's account: which one it will use and why, what is left of it, and a better one when it is nearly out. */
+/** New Session's account, in the line under the message: its name and what is left of it. A list to choose from, unless there is nothing to choose. */
 export function NewSessionAccountField({ account, disabled, onOpenChange }: { account: NewSessionAccount; disabled: boolean; onOpenChange?: (open: boolean) => void }) {
-  const now = useNow();
-  const { accounts, statuses, used, isDefault, where, takesChoice, pick } = account;
-  const { label } = ACCOUNT_VENDOR_INFO[used.vendor];
-  const defaultNote = `default on ${where}`;
+  const { accounts, statuses, used, usage, now, where, takesChoice, pick } = account;
+  const label = `${ACCOUNT_VENDOR_INFO[used.vendor].label} account`;
+  const alone = accounts.length === 1;
+  const text = usage && usageText(usage, now, alone);
+  const inside = (
+    <>
+      <CircleUser className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
+      {!alone && <span className="min-w-0 max-w-48 truncate">{used.name}</span>}
+      {!alone && usage && <span aria-hidden="true" className="-mx-0.5 text-text-tertiary">·</span>}
+      {usage && <span className={cn('flex-none whitespace-nowrap tabular-nums', usageTone(usage))}>{text}</span>}
+    </>
+  );
+  const look = 'inline-flex h-8 min-w-0 max-w-full items-center gap-2 rounded-lg px-2 text-[13px] text-text-secondary';
+  if (alone || takesChoice === false) {
+    const update = alone ? undefined : `Update Pane on ${where} to choose another account here.`;
+    return <span className={look} title={update} data-testid="new-session-account"><span className="sr-only">{label}: </span>{inside}{update && <span className="sr-only">. {update}</span>}</span>;
+  }
+  const better = betterAccount(accounts, statuses, used, now);
   return (
-    <div className="space-y-2" data-testid="new-session-account">
-      <Dropdown position="bottom-left" width="full" menuLabel={`${label} account`} selectedMark="check" menuClassName="new-session-accounts" selectedId={used.id} onOpenChange={onOpenChange}
-        items={accounts.filter(item => !item.removed).map(item => {
-          const state = statuses[item.id]?.state;
-          return {
-            id: item.id,
-            label: <>{accountTitle(item.vendor, item.name)}{item.isDefault && <span className="text-text-tertiary"> · {defaultNote}</span>}</>,
-            description: <AccountLimits account={item} status={statuses[item.id]} where={where} now={now} className="max-w-[20rem] py-0.5" />,
-            disabled: state === 'signed-out' || state === 'other-login',
-            onClick: () => pick(item.id),
-          };
-        })}
-        trigger={
-          <button type="button" disabled={disabled || !takesChoice} aria-label={`${label} account: ${used.name}`} data-testid="new-session-account-button"
-            className="flex w-full items-center gap-3 rounded-lg border border-border-primary bg-surface-primary px-3 py-2 text-left transition-colors enabled:hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive">
-            <AccountMark vendor={used.vendor} size="h-4 w-4" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm text-text-primary">{accountTitle(used.vendor, used.name)}</span>
-              <span className="block truncate text-[11px] text-text-tertiary">{isDefault ? `The ${defaultNote}` : 'Chosen for this Session'}</span>
-            </span>
-            <AccountLimits account={used} status={statuses[used.id]} where={where} now={now} className="w-56 flex-none" />
-            {takesChoice && <ChevronDown className="h-4 w-4 flex-none text-text-tertiary" aria-hidden="true" />}
-          </button>
-        } />
-      {takesChoice === false && <p className="text-xs text-text-tertiary">Update Pane on {where} to choose another account here.</p>}
-      <AccountSuggestion accounts={accounts} statuses={statuses} used={used} now={now} onUse={takesChoice && !disabled ? pick : undefined} />
-    </div>
+    <Dropdown className="composer-picker min-w-0" position="bottom-left" width="auto" menuLabel={label} selectedMark="check-first" menuClassName="new-session-accounts min-w-[min(19rem,calc(100vw-1rem))] max-w-[min(24rem,calc(100vw-1rem))]"
+      itemClassName="py-1.5" selectedId={used.id} onOpenChange={onOpenChange}
+      items={accounts.filter(item => !item.removed).map(item => ({
+        id: item.id,
+        label: <AccountRow account={item} status={statuses[item.id]} best={item.id === better} now={now} />,
+        disabled: !canUseAccount(item, statuses[item.id]),
+        onClick: () => pick(item.id),
+      }))}
+      trigger={
+        <button type="button" disabled={disabled || !takesChoice} aria-label={`${label}: ${used.name}${text ? `, ${text}` : ''}`} title={used.name} data-testid="new-session-account"
+          className={cn(look, 'transition-colors enabled:hover:bg-surface-hover enabled:hover:text-text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-interactive aria-expanded:bg-surface-hover aria-expanded:text-text-primary')}>
+          {inside}
+          <ChevronDown className="composer-chevron h-3.5 w-3.5 flex-none" aria-hidden="true" />
+        </button>
+      } />
   );
 }

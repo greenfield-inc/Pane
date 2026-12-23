@@ -1,11 +1,9 @@
 import { UserCheck } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { SIDEBAR_NAV_ROW } from '../sidebarRow';
 import { useNavigationStore } from '../../stores/navigationStore';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { toggleProfiles } from './profilesNavigation';
-
-/** The sidebar row classes ProjectSessionList's other entries use (Approvals, To-dos). */
-const ROW = 'mx-2 flex w-[calc(100%-1rem)] items-center gap-2 px-2 text-left transition-colors h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary';
 
 /** Whether Profiles shows in the sidebar: desktop only, with the Profiles switch on (D-474). */
 function useProfilesShown(): boolean {
@@ -34,7 +32,7 @@ export function ProfilesNavRow() {
       aria-label="Profiles"
       title="Profiles"
       onClick={toggleProfiles}
-      className={cn(ROW, open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
+      className={cn(SIDEBAR_NAV_ROW, open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary')}
     >
       <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
       <span>Profiles</span>
