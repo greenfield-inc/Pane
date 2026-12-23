@@ -23,7 +23,7 @@ import { FloatTop, SwitchSpace } from '@/features/layout/floating';
 import { DuoTabHead } from '@/features/duo/DuoTabHead';
 import { DUO_LEFT } from '@/features/duo/duoLayout';
 import { closeTabBeside, openTabBeside } from '@/features/duo/duoSteps';
-import { keepDuoSplit, keptDuoSplit, useDuo } from '@/features/duo/duoStore';
+import { useDuo } from '@/features/duo/duoStore';
 import { LandingWidth, useAvoidsKeyboard, useWideLayout } from '@/features/layout/wideLayout';
 import { columnWidth, RAIL_WIDTH } from '@/features/layout/windowRule';
 
@@ -88,7 +88,7 @@ import { controllerLayout } from './controllerLayout';
 import { useControllerShown } from './controllerPreference';
 import { FloatingController } from './FloatingController';
 import { KEYS } from './keys';
-import { followsHost, isOwnTab, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionWorkspacePanels, stripPanels, tabView } from './panels';
+import { followsHost, isOwnTab, overviewSessionId, pickPanel, sessionApprovalsPanel, sessionFilesPanel, sessionFilesTabId, sessionWorkspacePanels, stripPanels, tabView } from './panels';
 import { offerClose, PanelTabs, TAB_TYPES, type LeadingTab, type TabMenuAction } from './PanelTabs';
 import { PausedTerminal } from './PausedTerminal';
 import { RefitVeil } from './RefitVeil';
@@ -96,6 +96,7 @@ import { tabSwitchRefused } from './tabSwitchFailure';
 import { ERR_TERMINAL_SIZE_UNANSWERED } from './terminalSession';
 import { besideOwnTab, closeBeside, expandSide, focusedTab, followOpen, homeColumn, openBeside, pickLeft, selectTab, sidePanelFocus, sidePanelView, splitColumns, splitFits, splitFromLayout, type Column, type SplitState } from './sessionSplit';
 import { useSidePanel } from './sidePanelPreference';
+import { useLastTabs } from './useLastTabs';
 import { TerminalInputBar } from './TerminalInputBar';
 import { KeptScreen, PanelTabsSkeleton, TerminalSkeleton } from './TerminalSkeletons';
 import { TerminalTopBar } from './TerminalTopBar';
@@ -135,22 +136,29 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
 }) {
   // The split lives in the route, so a fold that recreates the app reopens it as it was: `beside` is
   // the right tab ('' for none), `focus` the focused side, `mirrored` the desktop split last shown.
-  const { panelId, beside, focus, mirrored } = useLocalSearchParams<{ panelId?: string; beside?: string; focus?: string; mirrored?: string }>();
+  const route = useLocalSearchParams<{ panelId?: string; beside?: string; focus?: string; mirrored?: string }>();
+  const { mirrored } = route;
   const avoidsKeyboard = useAvoidsKeyboard();
   // This screen's own params: effects below run before the navigator is ready, and while another screen has focus.
   const navigation = useNavigation<{ setParams(params: { panelId?: string; beside?: string; focus?: string; mirrored?: string }): void }>();
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const { client, profile } = useDaemon();
+  // Opened with no tab named (a row on Home, say), it comes back on the tabs this phone last showed here.
+  // One that is gone since shows what a first visit would: a Session's chat, or a Pane's tab in front on the desktop.
+  const screenId = session?.session.id ?? paneId;
+  const [lastTabs] = useState(() => useLastTabs.getState().last[profile.id]?.[screenId]);
+  const kept = leading || route.panelId ? undefined : lastTabs;
+  const { panelId, beside, focus } = kept ? { panelId: kept.left, beside: kept.right ?? '', focus: kept.focus } : route;
   const readOnly = useReadOnlyHost();
   const [terminalPans, setTerminalPans] = useState(false);
-  const { presence } = useConnectionPresence();
+  const { presence, live } = useConnectionPresence();
   const queryClient = useQueryClient();
 
   const pane = useInvokeQuery<{ name: string }>('sessions:get', [paneId], { enabled: !session });
   // Chat tabs are listed only for clients that say they understand them.
   const panelList = useInvokeQuery<ToolPanel[]>('panels:list', panelListArgs(paneId));
-  // A Session opens on its agent chat, wherever the desktop left the workspace.
+  // A Session's first visit opens on its agent chat, wherever the desktop left the workspace.
   const hostActive = useInvokeQuery<ToolPanel | null>('panels:getActive', [paneId], { enabled: !session });
   const affordances = useAffordances();
   const setActive = useInvokeMutation<[string, string]>('panels:set-active');
@@ -235,7 +243,13 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   // Beside the docked Home, Files follows the chat and the Overview in the strip.
   const panels = approvalsTab ? [...workspace, ...(filesTab ? [filesTab] : []), approvalsTab] : filesTab ? workspace.toSpliced(2, 0, filesTab) : workspace;
   const leadingTab = leading && (ownOnly || (panelId ?? leading.tab.id) === leading.tab.id) ? leading.tab : undefined;
-  const panel = leadingTab ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
+  // The tab to show can be missing only because the list that holds it is still being read. Nothing shows
+  // until it is, rather than the chat first and that tab over it a moment later. Offline, the chat shows.
+  const wanted = focusedTab({ left: panelId ?? null, right: beside || null, focus: focus === 'right' ? 'right' : 'left' });
+  const unread = (id: string | null) => id !== null && !panels.some(candidate => candidate.id === id)
+    && (session !== undefined && id === sessionFilesTabId(session.session.id) ? files.unread : panelList.isPending);
+  const unlisted = !leading && live && unread(wanted);
+  const panel = leadingTab || unlisted ? null : pickPanel(panels, panelId ?? null, hostActive.data?.id);
   // A second tab beside the route's one. Two columns show when the content is wide enough;
   // otherwise the focused side's tab shows alone, and the split comes back when there is room.
   const right = leadingTab || !beside ? undefined : panels.find(candidate => candidate.id === beside && candidate.id !== panel?.id);
@@ -269,14 +283,17 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   const columnOf = (tab: ToolPanel | undefined): Column | undefined => (besideView(tab) ? 'right' : wide && !duo && tab ? homeColumn(tabView(tab)) : undefined);
   // The left tab this screen last put in the route; any other `panelId` came from outside (a link, a new tab, View diff).
   const ownLeft = useRef(panelId);
-  // The tab the route named when the screen opened (an alert or a link), which wins over the desktop's split.
-  const namedAtOpen = useRef(panelId);
+  // The tab the route named when the screen opened (an alert or a link), else the one last in use here: it wins over the desktop's split.
+  const namedAtOpen = useRef(kept ? focusedTab(kept) : route.panelId);
+  const keptAtOpen = useRef(kept !== undefined);
   // The side of a tab the person picked in the strip, or a link or alert named, since the panel was
   // expanded: while it is the left one, an expanded screen keeps showing it (`sidePanelFocus`).
-  const pickedSide = useRef<Column | null>(null);
+  const pickedSide = useRef<Column | null>(kept && !duo ? kept.focus : null);
   const applySplit = (next: SplitState, extra?: { mirrored: string }) => {
     if (next.left) ownLeft.current = next.left;
-    navigation.setParams({ ...(next.left && next.left !== panel?.id ? { panelId: next.left } : {}), beside: next.right ?? '', focus: next.focus, ...extra });
+    // Until the desktop's split is known, this is the tab to place in it.
+    namedAtOpen.current = focusedTab(next) ?? undefined;
+    navigation.setParams({ ...(next.left ? { panelId: next.left } : {}), beside: next.right ?? '', focus: next.focus, ...extra });
   };
   // The split as last shown: a screen that names a tab can replace the route's params (a new tab's `dismissTo`).
   const shownRoute = useRef({ beside, focus, mirrored });
@@ -295,6 +312,18 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     shownRoute.current = { beside, focus, mirrored };
   });
+  // The tab on screen stays put until the person or a host announcement moves it,
+  // so the host's active tab changing to one the phone doesn't follow never jumps it.
+  // This runs before the desktop's split is applied below, so that split has the last word.
+  const shownId = panel?.id;
+  const hasLeading = leading !== undefined;
+  const keptUnread = kept !== undefined && (unread(kept.left) || unread(kept.right));
+  useEffect(() => {
+    // A kept tab goes in the route once it is known to be there; what stands in for one that is gone stays put as a first visit's does.
+    if (route.panelId || hasLeading || !shownId || keptUnread) return;
+    ownLeft.current = shownId;
+    navigation.setParams({ panelId: shownId, ...(kept ? { beside: right?.id ?? '', focus: split.focus } : {}) });
+  }, [route.panelId, shownId, hasLeading, keptUnread]);
   // Home folds to its rail when that makes room for both columns.
   const makeRoom = useEffectEvent(() => {
     const layout = useWideLayout.getState();
@@ -306,16 +335,17 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   useEffect(() => {
     if (right || ownBeside) makeRoom();
   }, [right?.id, ownBeside?.id, widthKnown]);
-  // Opening a Session shows the desktop's split, and follows it while open; rearranging here stays here.
+  // Opening a Session shows the desktop's split with the tab last in use here, and follows it while open; rearranging here stays here.
   const mirror = splitFromLayout(hostLayout.data, new Set(panels.map(candidate => candidate.id)));
   const mirrorKey = mirror ? `${mirror.left}|${mirror.right}|${mirror.focus}` : null;
   const followMirror = useEffectEvent(() => {
-    // A Session on a phone opens on its chat, wherever the desktop's split has its focus. The Duo keeps its own split.
-    if (leading || phoneSession || duo || mirrorKey === (mirrored || null)) return;
+    // A Session on a phone keeps its own tab, wherever the desktop's split has its focus. The Duo keeps its own split.
+    if (leading || phoneSession || duo || unlisted || mirrorKey === (mirrored || null)) return;
     const named = mirrored === undefined ? namedAtOpen.current : undefined;
-    namedAtOpen.current = undefined;
-    if (mirror && named) {
-      const next = selectTab(mirror, named, columnOf(panels.find(candidate => candidate.id === named)));
+    const namedTab = panels.find(candidate => candidate.id === named);
+    // A tab the route names may not be listed yet; one kept from the last visit that isn't listed is gone.
+    if (mirror && named && (namedTab || !keptAtOpen.current)) {
+      const next = selectTab(mirror, named, columnOf(namedTab));
       pickedSide.current = next.focus;
       applySplit(next, { mirrored: mirrorKey ?? '' });
     // Expanded, a tab the person picked on the left stays in view through the desktop's change.
@@ -324,7 +354,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
   });
   useEffect(() => {
     followMirror();
-  }, [mirrorKey, phoneSession !== undefined]);
+  }, [mirrorKey, phoneSession !== undefined, unlisted]);
   // The Duo unfolds through an upright window, which takes the desktop's split as a tablet does: on its side it lets that split go.
   const dropMirrored = useEffectEvent(() => {
     if (right && mirrored?.startsWith(`${split.left}|${right.id}|`)) applySplit(closeBeside(split), { mirrored: '' });
@@ -357,13 +387,6 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     const shown = sidePanelFocus(split, sidePanelExpanded, pickedSide.current);
     if (shown.focus !== split.focus) navigation.setParams({ focus: shown.focus });
   }, [sidePanelExpanded, split.left, split.right, split.focus]);
-  // The tab on screen stays put until the person or a host announcement moves it,
-  // so the host's active tab changing to one the phone doesn't follow never jumps it.
-  const shownId = panel?.id;
-  const hasLeading = leading !== undefined;
-  useEffect(() => {
-    if (!panelId && shownId && !hasLeading) navigation.setParams({ panelId: shownId });
-  }, [panelId, shownId, hasLeading]);
   const toggleSidePanel = () => {
     // Expanding from the left tab shows the right one: the side panel is what fills the screen.
     pickedSide.current = null;
@@ -437,31 +460,31 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     if (tab.id === split.left && !split.right) return undefined;
     return { label: 'Open beside', onPress: () => openOnRight(tab) };
   };
-  // On the Duo the sidebar goes away while a tab shows beside the left one (`openTabBeside`), and each
-  // Pane's split is kept while the app runs, so coming back to a Session reopens it.
+  // On the Duo the sidebar goes away while a tab shows beside the left one (`openTabBeside`).
   const duoSplitOn = duo && !leading;
   const hasRight = right !== undefined;
   // It follows the route, this screen coming back into view and unfolding, not the flag itself: leaving
   // the Session from the sidebar clears the flag a moment before this screen loses focus.
   useEffect(() => {
-    // A kept split about to reopen (`restoreKept`) leaves the sidebar where it is.
-    const restoring = beside === undefined && keptDuoSplit(paneId) !== undefined;
+    // A right side about to reopen (`reopenRight`) leaves the sidebar where it is.
+    const restoring = beside === undefined && Boolean(lastTabs?.right);
     const duoState = useDuo.getState();
     if (!duoSplitOn || !focused || panelList.isPending || restoring || hasRight === duoState.tabBeside) return;
     duoState.go(hasRight ? openTabBeside : closeTabBeside);
   }, [duoSplitOn, focused, panelList.isPending, hasRight, beside, paneId]);
-  useEffect(() => {
-    if (!duoSplitOn || beside === undefined || panelList.isPending) return;
-    keepDuoSplit(paneId, panel && right ? { left: panel.id, right: right.id } : null);
-  }, [duoSplitOn, paneId, beside, panelList.isPending, panel?.id, right?.id]);
-  const restoreKept = useEffectEvent(() => {
-    const kept = keptDuoSplit(paneId);
-    // A tab the route named (an alert or a link) keeps the left side.
-    if (kept) applySplit({ left: namedAtOpen.current ?? kept.left, right: kept.right, focus: 'left' });
+  // A tab the route named (an alert or a link) takes the left side, with what last showed on the right beside it.
+  const reopenRight = useEffectEvent(() => {
+    if (panelId && lastTabs?.right) applySplit({ left: panelId, right: lastTabs.right, focus: 'left' });
   });
   useEffect(() => {
-    if (duoSplitOn && beside === undefined) restoreKept();
+    if (duoSplitOn && beside === undefined) reopenRight();
   }, [duoSplitOn, paneId]);
+  // What shows here is what the next visit opens on. What stands in for a tab that is gone, or not listed yet, isn't.
+  const settled = !leading && panel?.id === panelId && (right?.id ?? '') === (beside ?? '');
+  const recordTabs = useLastTabs(state => state.record);
+  useEffect(() => {
+    if (focused && settled && split.left) recordTabs(profile.id, screenId, { left: split.left, right: split.right, focus: split.focus });
+  }, [focused, settled, profile.id, screenId, split.left, split.right, split.focus]);
   // The right side's head on the Duo: X shows the left tab alone, ⇄ swaps the sides, ⤢ fills the window with the right one.
   const closeRight = () => {
     if (sidePanel.expanded) setExpanded(false);
@@ -547,7 +570,7 @@ export function TerminalScreen({ paneId, session, topBar, leading }: {
     paneId,
     title,
     panels,
-    loading: panelList.isPending,
+    loading: panelList.isPending || unlisted,
     resuming: resumePanel.isPending,
     onResume: readOnly ? undefined : resume,
     shortcuts: affordances.data?.terminalShortcuts ?? [],

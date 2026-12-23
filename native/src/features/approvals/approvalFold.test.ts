@@ -102,6 +102,7 @@ vi.mock('@/features/sessions/SessionProfile', () => ({ ProfileButton: () => null
 vi.mock('@/features/sessions/SessionTopBar', () => ({ useSessionTop: () => ({ top: 0, switchSpace: 0 }), SessionTopBar: () => null }));
 // Each place that keeps a Pane as seen: the Ready mark, this phone's own record and its alerts (and the computer's, above).
 vi.mock('@/features/panes/hooks', () => ({ useAgentStatuses: () => ({ data: { unseen: { p1: true }, agentStatus: {} } }), useMarkPaneSeen: () => (id: string) => void phone.seen.push(`ready ${id}`) }));
+vi.mock('@/features/terminal/useLastTabs', () => ({ useLastTabs: Object.assign((read: (state: object) => unknown) => read({ record: () => undefined }), { getState: () => ({ last: {} }) }) }));
 vi.mock('@/features/home/useOpenedOnPhone', () => ({ useOpenedOnPhone: () => (_host: string, id: string) => void phone.seen.push(`opened ${id}`) }));
 vi.mock('@/features/notifications/device', () => ({ clearPaneNotifications: (id: string) => { phone.seen.push(`alerts ${id}`); return Promise.resolve(); } }));
 vi.mock('@/features/composer/useComposerDraft', () => ({ useComposerDraft: () => ({ draft: '', insert: () => undefined }) }));

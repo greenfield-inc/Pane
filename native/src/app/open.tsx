@@ -37,7 +37,7 @@ export default function OpenScreen() {
   // A link that starts the app mounts this screen before the navigator is ready.
   const ready = useNavigatorReady();
   // Which Session a bare Pane is the chat of; a host without Sessions answers with an error, and the Pane opens.
-  // A link naming a tab (`panel=`) opens that tab; an alert's tab is the Session's chat, so an alert opens the Session.
+  // A link naming a tab (`panel=`) opens that tab in its Pane; an alert's tab is the Session's chat, so an alert opens the Session, on that chat.
   const sessions = useSessions();
   const bare = Boolean(paneId && !notifyId && !sessionId && (!panelId || from === 'alert'));
   const chatOf = bare ? sessions.data?.sessions.find(session => session.internalSessionId === paneId)?.id : undefined;
