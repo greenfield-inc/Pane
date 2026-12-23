@@ -4,7 +4,7 @@ import type { ModelPrice } from '../../../../shared/types/usage';
  * Date the bundled price table was last verified. Shown in the UI footer
  * when no live prices are available.
  */
-const BUNDLED_PRICING_AS_OF = '2026-08-10';
+const BUNDLED_PRICING_AS_OF = '2026-12-22';
 
 /**
  * Bundled price table — the offline-last-resort fallback. Prices are USD per
@@ -21,6 +21,8 @@ const BUNDLED_PRICING_AS_OF = '2026-08-10';
 const BUNDLED_PRICES: ModelPrice[] = [
   // --- Anthropic (Claude Code) ---
   // Claude 5 family
+  { model: 'claude-opus-5-6', inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2, cacheWritePerMTok: 5, cacheWrite1hPerMTok: 8 },
+  { model: 'claude-sonnet-5-6', inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1, cacheWritePerMTok: 2.5, cacheWrite1hPerMTok: 4 },
   { model: 'claude-opus-5-5', inputPerMTok: 4, outputPerMTok: 20, cacheReadPerMTok: 0.2, cacheWritePerMTok: 5, cacheWrite1hPerMTok: 8 },
   { model: 'claude-sonnet-5-5', inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1, cacheWritePerMTok: 2.5, cacheWrite1hPerMTok: 4 },
   { model: 'claude-haiku-5-5', inputPerMTok: 0.1, outputPerMTok: 0.5, cacheReadPerMTok: 0.01, cacheWritePerMTok: 0.125, cacheWrite1hPerMTok: 0.2 },
@@ -49,6 +51,7 @@ const BUNDLED_PRICES: ModelPrice[] = [
   { model: 'gpt-5.1-codex', inputPerMTok: 1.25, outputPerMTok: 10, cacheReadPerMTok: 0.125, cacheWritePerMTok: 1.25 },
   { model: 'gpt-5-codex', inputPerMTok: 1.25, outputPerMTok: 10, cacheReadPerMTok: 0.125, cacheWritePerMTok: 1.25 },
   // GPT-6 line
+  { model: 'gpt-6.3-astra', inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.4, cacheWritePerMTok: 10 },
   { model: 'gpt-6.2-astra', inputPerMTok: 8, outputPerMTok: 40, cacheReadPerMTok: 0.4, cacheWritePerMTok: 10 },
   { model: 'gpt-6.2-sol', inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1, cacheWritePerMTok: 2.5 },
   { model: 'gpt-6.1-sol', inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1, cacheWritePerMTok: 2.5 },

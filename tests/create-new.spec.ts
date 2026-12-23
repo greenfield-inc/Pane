@@ -32,7 +32,7 @@ const PROFILES = { profiles: [
 const modelControl = (...options: Array<[string, string]>) => ({ model: { id: 'model', name: 'Model', category: 'model', currentValue: options[1][0], options: options.map(([value, name]) => ({ value, name })) } });
 const MODELS = {
   claude: modelControl(['default', 'Default (recommended)'], ['sonnet', 'Sonnet 5.5'], ['haiku', 'Haiku 5.5']),
-  codex: modelControl(['gpt-6-astra', 'GPT-6 Astra'], ['gpt-6-sol', 'GPT-6 Sol']),
+  codex: modelControl(['gpt-6.3-astra', 'GPT-6.3 Astra'], ['gpt-6-sol', 'GPT-6 Sol']),
 };
 
 const createInputs = (page: Page) => page.evaluate(() => {
@@ -1164,7 +1164,7 @@ test('the model is picked in the composer\'s own menu, by agent, and reaches the
   await expect(shownModel(page)).toHaveText('Sonnet 5.5');
   await to(page).fill('codex');
   await to(page).press('Enter');
-  await expect(shownModel(page)).toHaveText('GPT-6 Astra');
+  await expect(shownModel(page)).toHaveText('GPT-6.3 Astra');
   await to(page).fill('claude');
   await to(page).press('Enter');
   await expect(shownModel(page)).toHaveText('Sonnet 5.5');
@@ -1196,7 +1196,7 @@ test('a linked computer offers its own models, and an older Pane there says to u
   await pickModel(page, 'Sonnet 5.5');
   await pickRunOn(page, 'old-box');
   const label = dialog(page).getByTestId('create-new-model');
-  await expect(label).toHaveText('Opus 5.5');
+  await expect(label).toHaveText('Opus 5.6');
   await label.hover();
   await expect(page.getByRole('tooltip')).toContainText('Update Pane on old-box');
   await pickRunOn(page, 'build-box');

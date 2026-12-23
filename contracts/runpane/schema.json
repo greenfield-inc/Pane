@@ -622,6 +622,9 @@
             }
           }
         },
+        "naming": {
+          "$ref": "#/$defs/agentNaming"
+        },
         "ask": {
           "description": "One read-only headless turn for runpane ask: the executable, these args, the model flag, then the prompt as the last argument. An agent without it is not offered by ask.",
           "type": "object",
@@ -870,6 +873,19 @@
         "chat": {
           "$ref": "#/$defs/agentChat"
         }
+      }
+    },
+    "agentNaming": {
+      "description": "One headless turn that names a new worktree from its prompt, on stdin. The model flag comes from models.flag; if the model is unavailable, the turn runs again on the CLI's default.",
+      "type": "object",
+      "required": ["model", "args", "output"],
+      "additionalProperties": false,
+      "properties": {
+        "model": { "description": "A small model. Prefer an alias that follows the newest one.", "type": "string" },
+        "args": { "description": "Flags that run one turn headless with no tools or writes.", "type": "array", "items": { "type": "string" } },
+        "output": { "description": "result-json: JSON on stdout with the reply in result. last-message-file: the reply is written to the file named after --output-last-message.", "enum": ["result-json", "last-message-file"] },
+        "settings": { "description": "Settings written to a file and passed with the flag.", "type": "object", "required": ["flag", "value"], "additionalProperties": false, "properties": { "flag": { "type": "string" }, "value": { "type": "object" } } },
+        "mcpList": { "description": "Args that list MCP servers as JSON, so each enabled one can be turned off.", "type": "array", "items": { "type": "string" } }
       }
     },
     "agentChat": {
