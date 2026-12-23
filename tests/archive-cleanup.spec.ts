@@ -243,6 +243,8 @@ test('deleting all archived Panes counts them again first and deletes only the o
   await expect(page.locator('body')).toHaveAttribute('data-confirmed', /^Permanently delete all 3 archived panes\?/);
   await expect(page.getByText('Could not delete every archived Pane')).toBeVisible();
   await expect(page.getByText('Session must be archived before permanent deletion')).toBeVisible();
-  await expect(archived.getByRole('button', { name: /^Open archived pane/, includeHidden: true })).toHaveCount(1);
-  await expect(archived.getByRole('button', { name: 'Open archived pane newest feature', includeHidden: true })).toBeVisible();
+  // The error covers the popover, which hides it from roles.
+  const left = (name: string | RegExp) => page.getByTestId('archived-list').getByRole('button', { name, includeHidden: true });
+  await expect(left(/^Open archived pane/)).toHaveCount(1);
+  await expect(left('Open archived pane newest feature')).toBeVisible();
 });
