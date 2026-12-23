@@ -649,6 +649,12 @@ export function registerRunpaneHandlers(
       journal: workspaceJournal,
       filePath: path.join(getAppDirectory(), 'expected-reports.json'),
       panelExists: panelId => panelManager.getPanel(panelId) !== undefined,
+      startingMessageWaits: panelId => {
+        const panel = panelManager.getPanel(panelId);
+        const customState = panel?.state.customState;
+        // A terminal says when its starting message went; a chat tab doesn't, so it would stay reserved for good.
+        return panel?.type === 'terminal' && isRecord(customState) && Boolean(customState.initialInput || customState.initialInputFile) && !customState.initialInputSentAt;
+      },
       lastReportAt: panelId => readPanelAgentReport(panelManager.getPanel(panelId))?.reportedAt,
       lastOutput: panelId => readPanelLastOutput(panelId, sessionManager),
       backgroundWork: readPanelBackgroundWork,

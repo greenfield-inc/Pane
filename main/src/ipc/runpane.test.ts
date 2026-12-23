@@ -8880,6 +8880,22 @@ describe('runpane IPC handlers', () => {
       expect(terminalPanelManager.writeToTerminal).not.toHaveBeenCalled();
     });
 
+    it.each([
+      { left: 'work Pane stopped before typing', takesWork: true, startingMessage: {} },
+      { left: 'a starting message the tab still sends once its agent is ready', takesWork: false, startingMessage: { initialInput: 'Task A', initialInputSentAt: undefined } },
+    ])('after a restart, a report reserved for $left: takes new work $takesWork', async ({ takesWork, startingMessage }) => {
+      stored = { ...structuredClone(terminalPanel), state: { ...terminalPanel.state, customState: { ...terminalPanel.state.customState, ...startingMessage } } };
+      vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
+      const expectations = { [terminalPanel.id]: { since: '2026-01-02T00:00:00.000Z', pending: true } };
+      fs.writeFileSync(path.join(process.env.PANE_DIR!, 'expected-reports.json'), JSON.stringify({ version: 1, expectations }));
+
+      const sent = createRegistry(createServices({ workspaceJournal: new WorkspaceJournal() }))
+        .invoke('runpane:panels:submit', [{ panelId: terminalPanel.id, input: 'Task B', expectReport: true }]);
+
+      if (takesWork) await expect(sent).resolves.toMatchObject({ ok: true, expectedReport: { since: expect.any(String) } });
+      else await expect(sent).rejects.toMatchObject({ code: 'ERR_RUNPANE_REPORT_OUTSTANDING' });
+    });
+
     it('frees a tab whose agent exited to the shell for new work, journalling the report it owed', async () => {
       stored = structuredClone(terminalPanel);
       vi.mocked(terminalPanelManager.getForegroundProcess).mockReturnValue({ name: 'zsh', isShell: true });
