@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import type { ListeningPortsSnapshot } from '@shared/types/listeningPorts';
-import { phonePage, relayPreview, relayPreviewSrc } from '@shared/utils/phonePage';
+import { phonePage, relayPreview, relayPreviewSrc, type RelayPreview } from '@shared/utils/phonePage';
 
 /**
  * What a page tab shows. `web` loads `src` in the page view (and in Safari); `file` loads an HTML
@@ -75,6 +75,24 @@ export function relayBrowserPage(url: string, read: PortsRead, panelId: string, 
     if (listening.kind !== 'web') return { kind: 'not-web', address, host, port: ask.port };
   }
   return ticketUrl ? { kind: 'web', src: relayPreviewSrc(ticketUrl, preview), address } : { kind: 'loading', address, host };
+}
+
+/**
+ * What Open in Safari hands over on a relay computer: a fresh one-time address (`ticketUrl`) for
+ * the page the view shows now (`viewing`, when it is still on the computer's name), else for the tab's
+ * page. The view's own address carries a ticket it already used, and Safari has no cookie yet.
+ */
+export function handOffSrc(ticketUrl: string, preview: RelayPreview, viewing: string | null): string {
+  const fresh = new URL(ticketUrl);
+  let here: URL | null = null;
+  try {
+    here = viewing ? new URL(viewing) : null;
+  } catch {
+    here = null;
+  }
+  if (!here || here.origin !== fresh.origin) return relayPreviewSrc(ticketUrl, preview);
+  fresh.searchParams.forEach((value, key) => here.searchParams.set(key, value));
+  return here.href;
 }
 
 /** The address's host and the rest, so the row can show the path dimmed. A scheme is dropped. */

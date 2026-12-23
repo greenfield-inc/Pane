@@ -172,3 +172,66 @@ test('an Explainer page shows the images, stylesheet and font beside it under th
   }, { srcdoc: served.html, sandbox: SUMMARY_FRAME_SANDBOX });
   expect(inFrame).toEqual({ a: 1, svg: 4, out: 0, background: 'url("data:image/png;base64', font: true, ran: 'no' });
 });
+
+// D-680, the web app (no walled-off page there): a # link in the Explainer stays in the page (it used
+// to load about:blank in the frame and turn it white), a CSS :target lightbox works, and a click on a
+// plain picture opens Pane's image viewer; Esc closes it.
+test('the web app\'s Explainer: # links stay in the page and a picture opens Pane\'s image viewer', async ({ page }) => {
+  const project = { id: 914, name: 'Viewer fixture', path: '/tmp/viewer-fixture', active: true, created_at: new Date(0).toISOString(), updated_at: new Date(0).toISOString() };
+  const session = {
+    id: 'viewer-session', name: 'Viewer pane', worktreePath: project.path, prompt: '', status: 'stopped', createdAt: new Date(0).toISOString(),
+    lastActivity: new Date(0).toISOString(), output: [], jsonMessages: [], isRunning: false, permissionMode: 'ignore', projectId: project.id,
+    displayOrder: 0, isFavorite: false, toolType: 'none', archived: false,
+  };
+  const terminal = {
+    id: 'viewer-terminal', sessionId: session.id, type: 'terminal', title: 'Terminal',
+    state: { isActive: true, hasBeenViewed: true, customState: { isInitialized: true } },
+    metadata: { createdAt: new Date(0).toISOString(), lastActiveAt: new Date(0).toISOString(), position: 0, permanent: true },
+  };
+  const waiting: NotifyItem = { ...item, title: 'Q-1: Check the screens', choices: [{ label: 'Ship it', recommended: true }, { label: 'Wait' }], source: { name: 'worker', agent: 'Claude', paneId: 'viewer-pane', panelId: 'viewer-panel' } };
+  const dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const html = await served('viewer', `<!doctype html><html><head><style>.sl{display:none}.sl:target{display:block}img{display:block}</style></head><body>
+    <h1 id="top">Screens</h1><p><a id="jump" href="#far">Jump to the end</a></p>
+    <img id="shot" src="${dot}" alt="Sign-up screen" width="200" height="120">
+    <a id="thumb" href="#big"><img src="${dot}" alt="Thumbnail" width="80" height="60"></a>
+    <section class="sl" id="big">Big copy</section>
+    <p id="far" style="margin-top:1500px">The end</p></body></html>`);
+  await installElectronApiMock(page, {
+    initialProjects: [project], initialSessions: [session], initialPanels: [terminal], activeProjectId: project.id,
+    notifySnapshot: {
+      settings: { ...DEFAULT_NOTIFY_SETTINGS }, items: [waiting], queue: [waiting.id], hidden: [], strip: null, stripSurface: null,
+      pausedUntil: null, shortcutRegistered: true, showOutsideSupported: true, firstRun: false, instructionFiles: [],
+    },
+    machineConnections: {
+      machines: [{ id: 'local', label: 'This computer', kind: 'local', status: 'online', offlineSince: null }],
+      reads: { local: { 'notify:summary-page': { kind: 'page', path: '/tmp/viewer-fixture/summary.html', html } } },
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await page.getByRole('button', { name: `Expand project ${project.name}`, exact: true }).click();
+  await page.getByRole('button', { name: session.name, exact: true }).click();
+  await page.getByTestId('approvals-nav').click();
+  await page.getByRole('tab', { name: /Explainer/ }).click();
+  const frame = page.frameLocator('[data-testid="approval-summary-frame"]');
+  await expect(frame.locator('h1')).toHaveText('Screens');
+  await expect(page.getByTestId('approval-summary-frame')).toHaveAttribute('data-page', 'scriptless');
+
+  await frame.locator('#jump').click();
+  await expect(frame.locator('#far')).toBeInViewport();
+  await expect(frame.locator('h1')).toHaveText('Screens');
+  await frame.locator('#thumb img').click();
+  await expect(frame.locator('#big')).toBeVisible();
+  await expect(page.getByTestId('approval-image-viewer')).toHaveCount(0);
+
+  await frame.locator('#shot').click();
+  const viewer = page.getByTestId('approval-image-viewer');
+  await expect(viewer).toBeVisible();
+  await expect(page.getByTestId('approval-image-caption')).toContainText('Sign-up screen');
+  await expect(viewer).toHaveAttribute('data-total', '1');
+  await page.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  // The approval stays where it was: its Explainer, its page intact.
+  await expect(page.getByRole('tab', { name: /Explainer/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(frame.locator('h1')).toHaveText('Screens');
+});

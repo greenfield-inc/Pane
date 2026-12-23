@@ -16,8 +16,10 @@ export interface NotifyChoice {
   recommended?: boolean;
   /** The choice's button word on phones and the Watch, up to 12 characters; Pane checks it. */
   short?: string;
-  /** Picking it asks the person for their words first ("Change something"). */
+  /** Deprecated: ignored except that picking it waits for words in the reply box; omit it. */
   needsText?: boolean;
+  /** Deprecated: accepted and ignored; omit it. */
+  image?: string;
   /** `--update` only: the label it had before it was reworded. */
   was?: string;
 }
@@ -44,7 +46,7 @@ interface NotifyCaller { paneId?: string; panelId?: string; cwd?: string; agent?
 
 type NotifyLink = { label: string; path: string } | { label: string; url: string } | { label: string; approval: string } | { label: string; panel: string; pane?: string };
 
-export interface NotifyQuestion {
+interface NotifyQuestion {
   ui: NotifyUi;
   title: string;
   context?: string;
@@ -92,7 +94,6 @@ export interface NotifyRequest extends Partial<Omit<NotifyQuestion, 'ui'>> {
   asked?: string;
   whatChanged?: string;
   relays?: string;
-  aboutSession?: string;
   returnAfterMs?: number;
   /** `--todo <T-n>`: the to-do this card is about. */
   todo?: string;
@@ -146,6 +147,7 @@ const choiceSchema = boundary.object({
   recommended: boundary.optional(boundary.boolean),
   short: boundary.optional(boundary.string),
   needsText: boundary.optional(boundary.boolean),
+  image: boundary.optional(boundary.string),
   was: boundary.optional(boundary.nonEmptyString),
 });
 const subQuestionSchema = boundary.object({ title: boundary.nonEmptyString, choices: boundary.json, why: boundary.optional(boundary.string) });
@@ -214,7 +216,6 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
   };
   const others: NotifyOtherFlags = {
     relays: parsed.notifyRelays,
-    aboutSession: parsed.notifyAboutSession,
     took: parsed.notifyTook,
     tookAs: parsed.notifyTookAs,
     status: parsed.notifyStatus,
@@ -254,17 +255,12 @@ function buildNotifyRequest(parsed: ParsedArgs, env: NodeJS.ProcessEnv, cwd: str
     if (!others.relays.trim()) throw invalid('relays', 'relays must be the id of a waiting item from runpane inbox.');
     request.relays = others.relays;
   }
-  if (others.aboutSession !== undefined) {
-    if (!others.aboutSession.trim()) throw invalid('aboutSession', 'aboutSession must be a Session id or name.');
-    request.aboutSession = others.aboutSession;
-  }
   return request;
 }
 
 /** The notify flags besides the question's own fields, as given. */
 interface NotifyOtherFlags {
   relays?: string;
-  aboutSession?: string;
   took?: string;
   tookAs?: string;
   status?: string;
@@ -327,8 +323,8 @@ function compactOf(given: Pick<NotifyQuestionFlags, 'headline' | 'subhead'>): No
   return compact;
 }
 
-/** Checks a question's fields, for notify and for Autopilot's rewrite of an item. */
-export function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion {
+/** Checks a question's fields for notify. */
+function parseNotifyQuestion(given: NotifyQuestionFlags): NotifyQuestion {
   const ui = UIS.find((candidate) => candidate === given.ui);
   if (given.ui === undefined) throw invalid('ui', 'ui is required: options, approve, ask, or info.');
   if (!ui) throw invalid('ui', `ui must be options, approve, ask, or info; got "${given.ui}".`);
@@ -527,7 +523,7 @@ function parseChoices(value: JsonValue | undefined, field: 'choices' | 'question
   if (value.length < 1 || value.length > MAX_CHOICES) throw invalid(field, `${where} takes 1 to ${MAX_CHOICES} choices; got ${value.length}.`);
   const labels = new Set<string>();
   return value.map((item, index) => {
-    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text), "recommended" and "needsText" (true or false).`));
+    const choice = decodeOr(item, choiceSchema, invalid(field, `${where}[${index}] must be an object with a non-empty "label", and optionally "detail" (text) and "recommended" (true or false); "needsText" (true or false) and "image" (text) are deprecated and still accepted.`));
     if (choice.was !== undefined && !allowWas) throw invalid(field, `${where}[${index}] has "was", the old label of a reworded choice, which only --update takes.`);
     if (labels.has(choice.label)) throw invalid(field, `${where}[${index}] repeats the label "${choice.label}"; each choice needs its own label.`);
     labels.add(choice.label);
@@ -593,7 +589,8 @@ function describeNotifyOutcome(result: NotifyResult): string {
     return `Reply ${result.replyId} on ${result.id}: "${result.reply}"${picked}. ${result.next}`;
   }
   if ('closed' in result) return `Closed ${result.id}. Nothing was sent.`;
-  if ('took' in result) return `Taken as ${result.took === 'answer' ? 'the answer' : 'a question'} (id ${result.id}).${result.next ? ` ${result.next}` : ''}`;
+  // Deprecated: a reply is already the answer, and --update reopens it for a question.
+  if ('took' in result) return `Nothing changed (id ${result.id}): --took is deprecated. For a question, run runpane notify --update.`;
   if ('unavailable' in result) return `Unavailable: ${result.unavailable} ${result.next}`;
   if ('approved' in result) return withNote(result.approved ? 'Approved' : 'Denied', result.note);
   if ('answer' in result) return withNote(`Answer: ${result.answer}`, result.note);

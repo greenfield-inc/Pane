@@ -1,7 +1,7 @@
 import { useReadOnlyHost } from '../stores/readOnlyHostStore';
 import { CompactSessionMenu, type CompactSessionMenuState } from './CompactSessionMenu';
 import { memo, useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { Check, ChevronDown, ChevronRight, Plus, GitBranch, MoreHorizontal, Archive, Trash2, GitPullRequest, GitPullRequestDraft, Pin, Monitor, MessageSquare, Settings, LayoutGrid, Server, Repeat, Inbox } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Plus, GitBranch, MoreHorizontal, Archive, Trash2, GitPullRequest, GitPullRequestDraft, Pin, Monitor, MessageSquare, Settings, LayoutGrid, Server, Inbox } from 'lucide-react';
 import { SessionDetailTooltip } from './SessionDetailTooltip';
 import { useSessionStore } from '../stores/sessionStore';
 import { useNavigationStore } from '../stores/navigationStore';
@@ -31,14 +31,9 @@ import { usePanelStore } from '../stores/panelStore';
 import { useAttentionInboxStore } from '../stores/attentionInboxStore';
 import { paneHasWaitingQuestion, useNotifyStore } from '../stores/notifyStore';
 import { rollupSessionAgentState } from '../../../shared/utils/agentStatus';
-import { AutopilotNavRow } from './autopilot/AutopilotNavRow';
 import { OrchestrationSessionNav } from './OrchestrationSessionNav';
 import { confirmPaneArchive } from './archiveConfirm';
 import { useSshHostsStore } from '../stores/sshHostsStore';
-import { navigateToLoops, useLoopsStore } from '../stores/loopsStore';
-import { LoopLabel, LoopMark } from './loops/LoopMark';
-import { useIsLoopRun, useListedPanes } from '../hooks/useListedPanes';
-import { useAnyLoopRunning } from './loops/loopRunView';
 import { useApprovalsNav } from './approvals/useApprovalsNav';
 import { toggleApprovals } from './approvals/approvalsNavigation';
 import { TodosNavRow } from './todos/TodosNavRow';
@@ -111,9 +106,7 @@ export function ProjectSessionList({
   const [dragProjectId, setDragProjectId] = useState<number | null>(null);
   const [dragOverProjectId, setDragOverProjectId] = useState<number | null>(null);
 
-  const allPanes = useSessionStore(s => s.sessions);
-  const sessions = useListedPanes();
-  const isLoopRun = useIsLoopRun();
+  const sessions = useSessionStore(s => s.sessions);
   const sessionsLoaded = useSessionStore(s => s.isLoaded);
   const activeSessionId = useSessionStore(s => s.activeSessionId);
   const setActiveSession = useSessionStore(s => s.setActiveSession);
@@ -200,9 +193,8 @@ export function ProjectSessionList({
   const blockedAgentCount = useBlockedAgentCount();
 
   const pinnedSessions = useMemo(() => {
-    // A loop's run Pane is never pinned in the sidebar.
-    return getPinnedSessions(sessions.filter(pane => !isLoopRun(pane.id)), projectById);
-  }, [sessions, isLoopRun, projectById]);
+    return getPinnedSessions(sessions, projectById);
+  }, [sessions, projectById]);
 
   // mod+1-9 session switch hotkeys are registered in useSessionNavigationHotkeys
   // (always mounted in Sidebar), and new-project auto-expansion lives there too.
@@ -378,8 +370,8 @@ export function ProjectSessionList({
   }, [projects, expandedProjects, sessionsByProject, inboxActive, inboxSessions]);
 
   const paneById = useMemo(
-    () => new Map(allPanes.map(session => [session.id, session])),
-    [allPanes],
+    () => new Map(sessions.map(session => [session.id, session])),
+    [sessions],
   );
 
   const availablePaneIds = useMemo(
@@ -466,9 +458,6 @@ export function ProjectSessionList({
           </button>
         ) : null}
 
-        <LoopsNavRow active={activeView === 'loops'} />
-        {/* Approvals sits right under Autopilot, which answers them for you (D-117). */}
-        <AutopilotNavRow />
         <ApprovalsNavRow />
         <TodosNavRow />
         <ProfilesNavRow />
@@ -752,42 +741,6 @@ export function ProjectSessionList({
   );
 }
 
-// --- Loops nav entry ---
-
-/** Opens the Loops page; shows how many loops exist and a blue dot while any run is working. */
-export function LoopsNavRow({ active }: { active: boolean }) {
-  const loops = useLoopsStore(s => s.loops);
-  const running = useAnyLoopRunning(loops);
-  return (
-    <button
-      type="button"
-      data-testid="loops-nav"
-      data-sidebar-item
-      data-sidebar-key="loops"
-      onClick={() => navigateToLoops()}
-      className={cn(
-        SIDEBAR_ROW_BASE,
-        SIDEBAR_ROW_GAP,
-        SIDEBAR_ROW_PADDING,
-        'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
-        active ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
-      )}
-    >
-      <Repeat className="h-3.5 w-3.5" />
-      <span>Loops</span>
-      {loops.length > 0 && (
-        <span className="ml-auto flex items-center gap-1 text-[11px] tabular-nums text-text-tertiary">
-          {/* The dot keeps its box while hidden, so the count never shifts. */}
-          <span className="flex h-3 w-3 items-center justify-center" aria-hidden="true">
-            <span className={cn('h-1.5 w-1.5 rounded-full bg-status-info', !running && 'invisible')} />
-          </span>
-          <span aria-label={running ? `${loops.length} loops, a run in progress` : `${loops.length} loops`}>{loops.length}</span>
-        </span>
-      )}
-    </button>
-  );
-}
-
 // --- Approvals nav entry ---
 
 /**
@@ -811,7 +764,7 @@ export function ApprovalsNavRow() {
         SIDEBAR_ROW_BASE,
         SIDEBAR_ROW_GAP,
         SIDEBAR_ROW_PADDING,
-        'h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary',
+        'h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary',
         nav.open ? 'bg-surface-hover text-text-primary' : 'text-text-secondary',
       )}
     >
@@ -969,7 +922,6 @@ export const SessionRowContent = memo(function SessionRowContent({
   showUnviewedCompleted,
   agentDisplayStatus,
   rowLayout,
-  loopName,
   notifyWaiting,
 }: {
   session: Session;
@@ -984,8 +936,6 @@ export const SessionRowContent = memo(function SessionRowContent({
   showUnviewedCompleted: boolean;
   agentDisplayStatus: AgentDisplayStatus;
   rowLayout: SidebarPaneRowLayout;
-  /** The loop this Pane is a run of: the loop icon replaces the status dot, labelled "Loop: <name>". */
-  loopName?: string;
   /** A Notify question from this Pane is waiting: an amber dot and "Waiting". */
   notifyWaiting: boolean;
 }) {
@@ -995,16 +945,14 @@ export const SessionRowContent = memo(function SessionRowContent({
   const waiting = notifyWaiting && !paused;
   const statusIndicator = (className?: string) => paused
     ? <PausedGlyph size="sm" className={cn('flex-shrink-0', className)} />
-    : loopName !== undefined
-      ? <LoopMark loopName={loopName} className={className} />
-      : waiting
+    : waiting
       ? <NotifyWaitingDot className={className} />
       : <AgentStatusDot status={agentDisplayStatus} size="sm" className={cn('flex-shrink-0', className)} />;
   const titleTone = paused ? 'font-normal text-text-muted' : 'font-medium text-text-primary';
   const branchIconColor = paused ? 'text-text-disabled' : iconColor;
   const prNumber = gs?.prNumber;
   const PullRequestIcon = gs?.prIsDraft ? GitPullRequestDraft : GitPullRequest;
-  const trailingLabel = loopName !== undefined ? <LoopLabel loopName={loopName} /> : waiting && <NotifyWaitingLabel />;
+  const trailingLabel = waiting && <NotifyWaitingLabel />;
   const showMetadata = Boolean(prNumber || hasDiff || session.worktreeOwnership === 'external');
   // The repository yields all its space before the Pane name gives up any.
   const repositoryLabel = repositoryName ? (
@@ -1112,7 +1060,6 @@ const SessionRow = memo(function SessionRow({
 
   const hasUnviewedCompletedActivity = usePanelStore(s => Boolean(s.unviewedCompletedActivity[session.id]));
   const agentDisplayStatus = useSessionAgentDisplayStatus(session.id);
-  const loopName = useLoopsStore(s => s.runsBySessionId.get(session.id)?.loop.name);
   const notifyWaiting = useNotifyStore(s => paneHasWaitingQuestion(s.snapshot, session.id));
 
   // Queue the initial refresh even when cached status is available, so cached
@@ -1209,7 +1156,6 @@ const SessionRow = memo(function SessionRow({
           showUnviewedCompleted={hasUnviewedCompletedActivity && !isActive && !showActivity}
           agentDisplayStatus={agentDisplayStatus}
           rowLayout={rowLayout}
-          loopName={loopName}
           notifyWaiting={notifyWaiting}
         />
       </div>
@@ -1242,7 +1188,7 @@ const SessionRow = memo(function SessionRow({
             <Archive className="h-3.5 w-3.5" />
           </button>
         </div>
-        {loopName === undefined && <div className={cn('needs-full-access', actionSurfaceClassName, session.isFavorite ? 'opacity-100' : 'opacity-0')}>
+        <div className={cn('needs-full-access', actionSurfaceClassName, session.isFavorite ? 'opacity-100' : 'opacity-0')}>
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onTogglePinned(); }}
@@ -1252,14 +1198,13 @@ const SessionRow = memo(function SessionRow({
           >
             <Pin className="h-3.5 w-3.5 rotate-45" />
           </button>
-        </div>}
+        </div>
       </div>
     </div>
     {contextMenu && (
       <CompactSessionMenu menu={contextMenu} onClose={() => setContextMenu(null)}
         onArchive={() => { setContextMenu(null); archive(); }}
-        // A loop's run Pane is never pinned.
-        onTogglePinned={loopName === undefined ? () => { setContextMenu(null); onTogglePinned(); } : undefined} />
+        onTogglePinned={() => { setContextMenu(null); onTogglePinned(); }} />
     )}
   </>);
 }, (prev, next) => (

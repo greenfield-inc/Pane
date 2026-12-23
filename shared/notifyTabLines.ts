@@ -1,4 +1,4 @@
-import { leadingQn } from './autopilotDecision';
+import { leadingQn } from './leadingQn';
 import type { NotifyItem, NotifyReply } from './types/notify';
 
 /**
@@ -32,6 +32,9 @@ export function answerLine(item: NotifyItem): string {
   const by = item.answeredBy?.by === 'autopilot' ? 'Autopilot' : item.answeredBy?.by === 'orchestrator' ? 'the orchestrator' : 'you';
   return `answer: ${askerRef(item)} → ${item.answerSummary ?? ''}${idTag(item)} (by ${by})`;
 }
+
+/** What an asker reads for a question the person sent their answer without. */
+export const NOT_ANSWERED = 'Not answered';
 
 /** Picks in question order; one left unpicked reads "—", so each pick stays beside its own question. */
 export function picksText(picks: readonly string[]): string {

@@ -16,6 +16,7 @@ function route(definition) {
         status: definition.status ?? 200,
     };
 }
+const DEFAULT_TIMEOUT_MS = 30_000;
 const QueryValues = zod_1.z.record(zod_1.z.string(), zod_1.z.union([zod_1.z.string(), zod_1.z.number(), zod_1.z.undefined()]));
 function fillPath(path, params = {}) {
     return path.replace(/:([A-Za-z]+)/g, (_match, name) => {
@@ -43,7 +44,12 @@ async function callRoute(config, target, input = {}) {
         headers.set('content-type', 'application/json');
         body = JSON.stringify(input.body);
     }
-    const response = await (config.fetch ?? fetch)(url, { method: target.method, headers, body });
+    const timeoutMs = input.timeoutMs ?? config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timeoutSignal = Number.isFinite(timeoutMs) ? AbortSignal.timeout(timeoutMs) : undefined;
+    const signal = input.signal && timeoutSignal
+        ? AbortSignal.any([input.signal, timeoutSignal])
+        : (input.signal ?? timeoutSignal);
+    const response = await (config.fetch ?? fetch)(url, { method: target.method, headers, body, signal });
     const text = await response.text();
     let json;
     try {

@@ -2,6 +2,7 @@ import { computerName } from '../../utils/computerName';
 import { getPaneEventSink } from '../../core/runtime';
 import { systemSecretBackend } from '../../services/paneSecrets';
 import { KeychainItemMissing } from '../../services/keychain';
+import { readTailscaleStatus, tailnetRelayKey } from '../../services/tailnetMachines';
 import type { ConfigManager } from '../../services/configManager';
 import type { PaneCommandRegistry } from '../commandRegistry';
 import { servePreviews, type PreviewFiles, type PreviewProxy } from '../previewProxy';
@@ -9,14 +10,16 @@ import type { PairingRoute } from '../httpApiServer';
 import { registerRelayCommands } from './relayCommands';
 import { RelayPreviews } from './relayPreviews';
 import { RelayService, type RelaySecretStore } from './relayService';
-import { createComputerCaller, createComputerPoster, RelayLinks } from './relayLinks';
+import { createComputerCaller, createComputerPoster, createRenewalPoster, RelayLinks } from './relayLinks';
 import { ComputerLinking, createPairingRoute } from './computerLinking';
 import { buildRoutesReport } from '../computerCommands';
 import { disconnectActiveRemoteHostClients } from '../remoteTransportController';
 import { remoteHostRuntimeStateStore } from '../remoteHostRuntimeState';
-import { readFileSync } from 'fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import path from 'path';
 import { confirmedSharers } from './confirmedSharers';
 import { setRelayPushChannel } from '../mobilePushSender';
+import { setLinkTokenRenewer } from '../client/remotePaneClient';
 import { isDevelopmentBuild } from '../../utils/appDirectory';
 
 export interface RelayHost {
@@ -72,6 +75,8 @@ export async function createRelayHost(deps: {
     extraCa: process.env.PANE_RELAY_EXTRA_CA ? readFileSync(process.env.PANE_RELAY_EXTRA_CA, 'utf8') : undefined,
   };
   const call = createComputerCaller(dialOptions);
+  // Relay ids only, never a token.
+  const waitingFile = path.join(deps.dataDir, 'relay', 'unlink-waiting.json');
   const links = new RelayLinks({
     config: configManager,
     self: () => service?.computerInfo(),
@@ -84,7 +89,27 @@ export async function createRelayHost(deps: {
       }
     },
     sharerConfirmed: (id) => confirmedSharers.confirm(id),
+    tailnetRelayKey: (machine, secret) => tailnetRelayKey(machine, secret, readTailscaleStatus),
     connectedClientIds: () => new Set(remoteHostRuntimeStateStore.getState().connectedClients.map((client) => client.clientId).filter((id): id is string => id !== null)),
+    sign: (to, challenge) => service?.signRenewal(to, challenge),
+    renew: createRenewalPoster(dialOptions),
+    waiting: {
+      read: () => {
+        try {
+          return readFileSync(waitingFile, 'utf8');
+        } catch (error) {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+          throw error;
+        }
+      },
+      write: (text) => {
+        mkdirSync(path.dirname(waitingFile), { recursive: true, mode: 0o700 });
+        const next = `${waitingFile}.next`;
+        writeFileSync(next, text, { mode: 0o600 });
+        chmodSync(next, 0o600);
+        renameSync(next, waitingFile);
+      },
+    },
     log: deps.log,
   });
   service = new RelayService({
@@ -110,7 +135,7 @@ export async function createRelayHost(deps: {
     previewPort: () => proxy?.port ?? null,
     displayName: computerName,
     // Pairing the same phone or computer again replaces its earlier token here.
-    addClient: (record) => links.addClient(record),
+    addClient: (record, replaces) => links.addClient(record, replaces),
     log: deps.log,
   });
   const relay = service;
@@ -139,9 +164,15 @@ export async function createRelayHost(deps: {
   relay.onStatus((status) => {
     const back = status.phase === 'ready' && !ready;
     ready = status.phase === 'ready';
-    if (back) void Promise.all([links.tellReadDevices(), links.followReadDevices()]);
+    if (back) {
+      void Promise.all([links.tellReadDevices(), links.followReadDevices()]);
+      // Back online: tell what was missed, and ask for this computer's own tokens where they were replaced.
+      links.renewSoon();
+      links.start();
+    }
   });
   relay.start();
+  setLinkTokenRenewer((computerId) => links.renewedToken(computerId));
   // A computer without the Pane app's push keys sends its phones' alerts through its relay.
   setRelayPushChannel({
     available: () => relay.isOnline(),
@@ -167,6 +198,7 @@ export async function createRelayHost(deps: {
     resume: () => relay.resume(),
     stop: async () => {
       setRelayPushChannel(null);
+      setLinkTokenRenewer(null);
       configManager.off('config-updated', tellIfChanged);
       links.stop();
       await relay.stop();

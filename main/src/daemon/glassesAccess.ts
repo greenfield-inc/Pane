@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import type { AppConfig } from '../types/config';
 import { PaneError } from '../../../shared/paneError';
-import { normalizeRemoteDaemonConfig, type RemoteDaemonClientRecord } from '../../../shared/types/remoteDaemon';
+import { normalizeRemoteDaemonConfig, type RemoteDaemonClientRecord, type RemoteDaemonConfig } from '../../../shared/types/remoteDaemon';
 import { RUNPANE_CONTRACT } from '../../../shared/types/generatedRunpaneContract';
 import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../shared/validation/boundaryDecoder';
 import {
@@ -46,6 +46,7 @@ export const GLASSES_CHANNELS: ReadonlySet<string> = new Set([
   'notify:remote-snapshot',
   'notify:remote-command',
   'runpane:workspace:state',
+  // Without the pinned profiles and Start pinned default, which a phone's New Session reads (`glassesPaneCaller`).
   'remote:pwa-affordances',
   // Asks your other computers for pairing secrets for these same glasses: the device comes from the
   // token's own record and the computers from this computer's discovery, never from the request.
@@ -142,6 +143,26 @@ export function glassesSessionInput(request: JsonValue | undefined): { name: str
   return { name, goal: input.goal };
 }
 
+/** The maker of glasses paired over the owner's own Tailscale login, when no paired device asked for the code. */
+const GLASSES_PAIRED_BY_OWNER = 'owner';
+
+/** A phone with full access here, paired itself or handed its access by a linked computer. */
+function isFullPhone(client: RemoteDaemonClientRecord): boolean {
+  return client.kind === undefined && client.access !== 'read';
+}
+
+/**
+ * The config with `remoteDaemon` in place. Glasses it no longer has are marked revoked, as their own
+ * Revoke does, so their unused codes end and no other computer adds them back.
+ */
+export function savingClients(current: Pick<AppConfig, 'remoteDaemon' | 'workspaces'>, remoteDaemon: RemoteDaemonConfig): Pick<AppConfig, 'remoteDaemon' | 'workspaces'> {
+  const ids = new Set(remoteDaemon.host.clients.map((client) => client.id));
+  const gone = normalizeRemoteDaemonConfig(current.remoteDaemon).host.clients
+    .flatMap((client) => (client.kind === 'glasses' && client.phoneId !== undefined && !ids.has(client.id) ? [client.phoneId] : []));
+  if (!gone.length) return { remoteDaemon };
+  return { remoteDaemon, workspaces: { ...current.workspaces, glassesRevokedPhoneIds: [...new Set([...(current.workspaces?.glassesRevokedPhoneIds ?? []), ...gone])] } };
+}
+
 interface GlassesConfigStore {
   getConfig(): Pick<AppConfig, 'remoteDaemon' | 'workspaces'>;
   updateConfigWith(update: (current: AppConfig) => Partial<AppConfig>): Promise<object>;
@@ -152,6 +173,12 @@ interface PendingSecret {
   label: string;
   phoneId: string;
   expiresAt: number;
+  /** Who asked for it: a client id, `GLASSES_PAIRED_BY_OWNER`, or undefined for another of your computers. */
+  mintedBy: string | undefined;
+  /** The linked computer that handed that client its access, when it did. */
+  grantedBy: string | undefined;
+  /** These glasses were revoked here already when it was made, so using it lifts that revoke and no later one. */
+  afterRevoke: boolean;
 }
 
 interface SourceFailures {
@@ -256,11 +283,15 @@ export class GlassesAccess {
   /**
    * A single-use secret the glasses trade once, within 10 minutes, for their device token.
    * `unlessRevoked` refuses glasses revoked here: another computer vouching for them sets it, so
-   * only a pairing from the phone undoes a revoke.
+   * only a pairing from the phone undoes a revoke. `by`: the paired device that asks, or the owner (this
+   * computer, or the owner's own login), whose glasses go with the phone `phoneId` names if it paired with this
+   * computer itself, and otherwise stay the owner's.
+   * Glasses from a code no one is named for go with no device and join no other computer.
    */
-  createPairingSecret(deviceName: string, phoneId: string, options: { unlessRevoked?: boolean } = {}): GlassesPairingSecretResult {
+  createPairingSecret(deviceName: string, phoneId: string, options: { unlessRevoked?: boolean; by?: { clientId: string } | 'owner' } = {}): GlassesPairingSecretResult {
     const label = cleanDeviceName(deviceName);
-    if (options.unlessRevoked && this.revokedPhoneIds().includes(phoneId)) {
+    const afterRevoke = this.revokedPhoneIds().includes(phoneId);
+    if (options.unlessRevoked && afterRevoke) {
       throw new PaneError(
         'ERR_GLASSES_REVOKED_HERE',
         'These glasses were revoked on this computer, so it made no pairing secret for them.',
@@ -272,14 +303,20 @@ export class GlassesAccess {
     if (this.pending.length >= MAX_PENDING_SECRETS) this.pending.shift();
     const secret = `${GLASSES_PAIRING_SECRET_PREFIX}${randomBytes(32).toString('base64url')}`;
     const expiresAt = now + PAIRING_SECRET_TTL_MS;
-    this.pending.push({ hash: sha256(secret), label, phoneId, expiresAt });
+    // Only a phone paired with this computer itself: a record a linked computer gave could be unlinked with it.
+    const phone = this.clients().find((client) => isFullPhone(client) && client.phoneId === phoneId && client.grantedBy === undefined);
+    const { by } = options;
+    const mintedBy = by === 'owner' ? phone?.id ?? GLASSES_PAIRED_BY_OWNER : by?.clientId;
+    const grantedBy = by === 'owner' || by === undefined ? undefined : this.clients().find((client) => client.id === by.clientId)?.grantedBy;
+    this.pending.push({ hash: sha256(secret), label, phoneId, expiresAt, mintedBy, grantedBy, afterRevoke });
     return { secret, expiresAt: new Date(expiresAt).toISOString() };
   }
 
   /**
    * Trades a pairing secret for a new device token. The secret is consumed. An earlier token
    * paired from the same phone is revoked, so pairing again replaces it, and a revoke of that
-   * phone's glasses here is lifted.
+   * phone's glasses here is lifted. Null too when the device that asked for the secret, or the
+   * glasses, were removed meanwhile.
    */
   async pair(secret: string): Promise<{ token: string; device: GlassesDevice } | null> {
     const now = this.now();
@@ -287,7 +324,7 @@ export class GlassesAccess {
     const presented = sha256(secret);
     const index = this.pending.findIndex((candidate) => timingSafeEqual(candidate.hash, presented));
     if (index === -1) return null;
-    const [{ label, phoneId }] = this.pending.splice(index, 1);
+    const [{ label, phoneId, mintedBy, grantedBy, afterRevoke }] = this.pending.splice(index, 1);
     const token = `${GLASSES_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
     const record: RemoteDaemonClientRecord = {
       id: `glasses-${randomUUID()}`,
@@ -297,12 +334,22 @@ export class GlassesAccess {
       kind: 'glasses',
       phoneId,
     };
-    const replaced = this.list().filter((device) => device.phoneId === phoneId).map((device) => device.id);
-    this.revokedThisRun.delete(phoneId);
-    await this.write(
-      (clients) => [...clients.filter((client) => !replaced.includes(client.id)), record],
-      (revoked) => revoked.filter((id) => id !== phoneId),
-    );
+    if (mintedBy !== undefined) record.mintedBy = mintedBy;
+    if (grantedBy !== undefined) record.grantedBy = grantedBy;
+    const heldRevoke = this.revokedThisRun.delete(phoneId);
+    let replaced: string[] = [];
+    let refused = false;
+    await this.write((clients, revoked) => {
+      const makerGone = mintedBy !== undefined && mintedBy !== GLASSES_PAIRED_BY_OWNER && !clients.some((client) => client.id === mintedBy);
+      refused = makerGone || (!afterRevoke && revoked.includes(phoneId));
+      if (refused) return { clients, revoked };
+      replaced = clients.filter((client) => client.kind === 'glasses' && client.phoneId === phoneId).map((client) => client.id);
+      return { clients: [...clients.filter((client) => !replaced.includes(client.id)), record], revoked: revoked.filter((id) => id !== phoneId) };
+    });
+    if (refused) {
+      if (heldRevoke) this.revokedThisRun.add(phoneId);
+      return null;
+    }
     for (const id of replaced) this.emitRevoked(id);
     return { token, device: toDevice(record) };
   }
@@ -326,6 +373,16 @@ export class GlassesAccess {
   /** The stored record of one pair of glasses, or null. */
   device(id: string): RemoteDaemonClientRecord | null {
     return this.records().find((client) => client.id === id) ?? null;
+  }
+
+  /**
+   * Whether these glasses may be added to the owner's other computers: paired with the token of a phone that paired
+   * with this computer itself, or over the owner's own Tailscale login. Any other maker could make glasses up.
+   */
+  mayJoinOthers(id: string): boolean {
+    const record = this.device(id);
+    if (!record?.phoneId || record.grantedBy !== undefined) return false;
+    return record.mintedBy === GLASSES_PAIRED_BY_OWNER || this.clients().some((client) => client.id === record.mintedBy && isFullPhone(client));
   }
 
   list(): GlassesDevice[] {
@@ -352,10 +409,10 @@ export class GlassesAccess {
         if (this.pending[index].phoneId === phoneId) this.pending.splice(index, 1);
       }
     }
-    await this.write(
-      (clients) => clients.filter((client) => client.id !== id),
-      (revoked) => (phoneId && !revoked.includes(phoneId) ? [...revoked, phoneId] : revoked),
-    );
+    await this.write((clients, revoked) => ({
+      clients: clients.filter((client) => client.id !== id),
+      revoked: phoneId && !revoked.includes(phoneId) ? [...revoked, phoneId] : revoked,
+    }));
     this.emitRevoked(id);
     return true;
   }
@@ -381,7 +438,7 @@ export class GlassesAccess {
     if (now - (this.lastUsedWrites.get(id) ?? 0) < LAST_USED_WRITE_INTERVAL_MS) return;
     this.lastUsedWrites.set(id, now);
     const lastUsedAt = new Date(now).toISOString();
-    void this.write((clients) => clients.map((client) => (client.id === id ? { ...client, lastUsedAt } : client)))
+    void this.write((clients) => ({ clients: clients.map((client) => (client.id === id ? { ...client, lastUsedAt } : client)) }))
       .catch((error) => this.log(`[Pane devices] could not save when a device was last used: ${error instanceof Error ? error.message : String(error)}`));
   }
 
@@ -447,25 +504,23 @@ export class GlassesAccess {
     return [...new Set((this.config.getConfig().workspaces?.glassesOrigins ?? []).filter(isExactOrigin).map(originKey))];
   }
 
+  private clients(): RemoteDaemonClientRecord[] {
+    return normalizeRemoteDaemonConfig(this.config.getConfig().remoteDaemon).host.clients;
+  }
+
   private records(): RemoteDaemonClientRecord[] {
-    return normalizeRemoteDaemonConfig(this.config.getConfig().remoteDaemon).host.clients
-      .filter((client) => client.kind === 'glasses');
+    return this.clients().filter((client) => client.kind === 'glasses');
   }
 
   /** Changes the device records and, in the same config write, the revoked phone ids. */
   private async write(
-    updateClients: (clients: RemoteDaemonClientRecord[]) => RemoteDaemonClientRecord[],
-    updateRevoked?: (phoneIds: string[]) => string[],
+    update: (clients: RemoteDaemonClientRecord[], revoked: string[]) => { clients: RemoteDaemonClientRecord[]; revoked?: string[] },
   ): Promise<void> {
     await this.config.updateConfigWith((current) => {
       const remoteDaemon = normalizeRemoteDaemonConfig(current.remoteDaemon);
-      const next: Partial<AppConfig> = {
-        remoteDaemon: { ...remoteDaemon, host: { ...remoteDaemon.host, clients: updateClients(remoteDaemon.host.clients) } },
-      };
-      if (updateRevoked) {
-        const glassesRevokedPhoneIds = updateRevoked(current.workspaces?.glassesRevokedPhoneIds ?? []);
-        next.workspaces = { ...current.workspaces, glassesRevokedPhoneIds };
-      }
+      const { clients, revoked } = update(remoteDaemon.host.clients, current.workspaces?.glassesRevokedPhoneIds ?? []);
+      const next: Partial<AppConfig> = { remoteDaemon: { ...remoteDaemon, host: { ...remoteDaemon.host, clients } } };
+      if (revoked) next.workspaces = { ...current.workspaces, glassesRevokedPhoneIds: revoked };
       return next;
     });
   }

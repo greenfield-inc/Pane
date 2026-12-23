@@ -9,7 +9,7 @@ import { profilePhotoSource, useProfilesStore } from '../../stores/profilesStore
 import { usePausableDismiss } from '../../hooks/usePausableDismiss';
 import { cn } from '../../utils/cn';
 import { requestOpenSettings } from '../../utils/openSettings';
-import { profileDisplayName } from '../../utils/profileAvatar';
+import { profileDisplayName } from '../../../../shared/profileAvatar';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Dropdown } from '../ui/Dropdown';

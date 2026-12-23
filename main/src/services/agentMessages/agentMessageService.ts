@@ -43,8 +43,6 @@ export interface OutgoingMessage {
 const RESUME_TRIES = 3;
 /** Passes one flush makes when replies' routes keep moving under it; the 3s timer picks up the rest. */
 const MAX_REROUTE_PASSES = 3;
-/** The prefix Autopilot's relay of the person's own words starts with: those words are the person's, not Autopilot's. */
-const PERSON_RELAY_PREFIX = '[From the person, via Autopilot]';
 const MAX_REPLY_CHARS = 8000;
 const PERSON: AgentMessageParty = { panelId: null, paneId: null, sessionId: null, name: 'the person', orchestrator: false };
 
@@ -91,8 +89,6 @@ export class AgentMessageService extends EventEmitter {
    */
   beginMessage(input: {
     callerPanelId: string | undefined; receiverPanelId: string; body: string; source?: 'user' | 'agent';
-    /** The text is the person's own words an agent passes on (Autopilot's relay, `--for-person`). */
-    personWords?: boolean;
     /** The submit's operation id: a replay of the same request gets the same message and text. */
     operationId?: string;
     /** What the submit asked for (text, file pointer, attachments); a replay must match it. Defaults to `body`. */
@@ -129,9 +125,8 @@ export class AgentMessageService extends EventEmitter {
    * Whether `panels submit` would send this as an agent's message (beginMessage's rule), before
    * anything is recorded: a file-pointer send writes its prompt file first, then sends its line.
    */
-  isAgentMessage(input: { callerPanelId: string | undefined; receiverPanelId: string; body: string; source?: 'user' | 'agent'; personWords?: boolean }): boolean {
+  isAgentMessage(input: { callerPanelId: string | undefined; receiverPanelId: string; body: string; source?: 'user' | 'agent' }): boolean {
     if (!input.callerPanelId || input.source === 'user' || input.callerPanelId === input.receiverPanelId || !input.body.trim()) return false;
-    if (input.personWords || input.body.trimStart().startsWith(PERSON_RELAY_PREFIX)) return false;
     return this.host.panel(input.callerPanelId)?.agent === true && this.host.panel(input.receiverPanelId)?.agent === true;
   }
 

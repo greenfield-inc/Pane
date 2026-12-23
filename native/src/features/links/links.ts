@@ -7,7 +7,7 @@ export interface OpenTarget {
   host: string;
   paneId?: string;
   panelId?: string;
-  /** A Notify question to answer: opens its sheet instead of the pane. */
+  /** A Notify question to answer: opens its approval's page instead of the pane. */
   notifyId?: string;
   /** An orchestrator Session to open instead of a pane. */
   sessionId?: string;
@@ -30,12 +30,14 @@ export type IncomingLink =
    * header and counts). `tile=ready`, from a widget on a build before Pinned replaced Ready, reads as All panes.
    */
   | { type: 'home'; tile?: HomeTile }
-  /** `pane://new?host=<computer>`: New, on Pane, with that computer picked (the hold menu's New Pane). */
+  /** `pane://new?host=<computer>`: New, on Session, with that computer picked (the hold menu's New Session). */
   | { type: 'new'; host?: string }
   /** `pane://recent`: the Recent list (the Recent Panes widget's header). */
   | { type: 'recent' }
   /** `https://<domain>/glasses` (the desktop's Wearables QR code) or `pane://glasses`: Settings › Glasses. */
   | { type: 'glasses' }
+  /** An old link to a question's sheet that names no computer: the approval's page, or Approvals when it names no question either. */
+  | { type: 'question'; notifyId?: string }
   /** Anything else: let Expo Router match it as a path. */
   | { type: 'route' };
 
@@ -178,6 +180,9 @@ function parseJson(value: unknown): unknown {
   }
 }
 
+/** The sheet questions had before the approval's page: `pane://notify/<id>` and `pane://pane/<paneId>/notify?notifyId=<id>`. */
+const QUESTION_LINK = /^pane:\/\/(?:notify(?:\/([^/?#]*))?|pane\/[^/?#]+\/notify)\/?(?:\?([^#]*))?(?:#.*)?$/u;
+
 const GLASSES_LINK = /^(?:https:\/\/[^/?#\s]+|pane:\/)\/glasses\/?(?:[?#].*)?$/u;
 
 /**
@@ -185,17 +190,20 @@ const GLASSES_LINK = /^(?:https:\/\/[^/?#\s]+|pane:\/)\/glasses\/?(?:[?#].*)?$/u
  *
  * - `pane://pane/<paneId>?host=<profile id or base URL>&panel=<panelId>`: a pane on a given host
  * - `pane://approval/<notifyId>?host=<computer>`: an approval on its own screen
+ *   (an old `pane://notify/<notifyId>` or `pane://pane/<paneId>/notify?notifyId=<notifyId>` opens the same)
  * - `pane://machine/<computer>`: Home on that computer
  * - `pane://home` and `pane://home?tile=all|needs|working|pinned`: Home, on one of its counts
  *   (`tile=ready`, from older widgets: All panes)
  * - `pane://recent`: the Recent list
- * - `pane://new?host=<computer>`: New Pane, on that computer when it can take one
+ * - `pane://new?host=<computer>`: New Session, on that computer when it can take one
  *
  * `pane-remote://` pairing links are handled in features/pairing.
  */
 export function parseIncomingLink(url: string): IncomingLink {
   const trimmed = url.trim();
   if (GLASSES_LINK.test(trimmed)) return { type: 'glasses' };
+  const question = QUESTION_LINK.exec(trimmed);
+  if (question) return questionLink(question[1], new URLSearchParams(question[2]));
   const match = /^pane:\/\/(pane|approval|machine|home|recent|new)(?:\/([^/?#]*))?\/?(?:\?([^#]*))?(?:#.*)?$/.exec(trimmed);
   if (!match) return { type: 'route' };
   const [, kind, rawId = '', query = ''] = match;
@@ -212,18 +220,29 @@ export function parseIncomingLink(url: string): IncomingLink {
     const host = params.get('host');
     return host ? { type: 'new', host } : { type: 'new' };
   }
-  let id: string;
-  try {
-    id = decodeURIComponent(rawId);
-  } catch {
-    return { type: 'route' };
-  }
+  const id = decoded(rawId);
   if (!id) return { type: 'route' };
   if (kind === 'machine') return { type: 'open', target: { host: id, only: true } };
   const host = params.get('host');
   if (!host) return { type: 'route' };
   if (kind === 'approval') return { type: 'open', target: { host, notifyId: id } };
   return { type: 'open', target: withPane({ host }, id, params.get('panel') ?? undefined) };
+}
+
+function questionLink(rawId: string | undefined, params: URLSearchParams): IncomingLink {
+  const notifyId = (rawId ? decoded(rawId) : params.get('notifyId')) || undefined;
+  if (!notifyId) return { type: 'question' };
+  const host = params.get('host');
+  return host ? { type: 'open', target: { host, notifyId } } : { type: 'question', notifyId };
+}
+
+/** A link's part as text, or undefined when its escapes are broken. */
+function decoded(part: string): string | undefined {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Finds the saved host a target names. It never resolves to a host this phone has not paired with. */
@@ -286,6 +305,7 @@ export function placeHref(link: Extract<IncomingLink, { type: 'home' | 'recent' 
  */
 export function linkHref(link: IncomingLink): string | null {
   if (link.type === 'glasses') return '/settings/glasses';
+  if (link.type === 'question') return link.notifyId ? `/approval/${encodeURIComponent(link.notifyId)}` : '/approvals';
   if (link.type === 'home' || link.type === 'recent' || link.type === 'new') return placeHref(link);
   return link.type === 'open' ? openHref(link.target) : null;
 }
@@ -294,16 +314,13 @@ export function linkHref(link: IncomingLink): string | null {
 export type OpenRoute =
   | { pathname: '/approval/[notifyId]'; params: { notifyId: string; paneId?: string } }
   | { pathname: '/session/[sessionId]'; params: { sessionId: string } }
-  | { pathname: '/pane/[paneId]'; params: { paneId: string; panelId?: string } }
-  | { pathname: '/autopilot' };
+  | { pathname: '/pane/[paneId]'; params: { paneId: string; panelId?: string } };
 
 /**
  * A Notify alert opens its approval screen, with the Pane the alert names (its Session's
  * workspace for a worker, else its own) as the fallback under the card; then a Session, then a Pane.
- * `autopilot` (another computer's Autopilot bar on All) opens Autopilot's screen.
  */
-export function openRoute(target: Omit<OpenTarget, 'host'> & { autopilot?: string }): OpenRoute | null {
-  if (target.autopilot) return { pathname: '/autopilot' };
+export function openRoute(target: Omit<OpenTarget, 'host'>): OpenRoute | null {
   if (target.notifyId) {
     const paneId = target.sessionPaneId ?? target.paneId;
     return { pathname: '/approval/[notifyId]', params: { notifyId: target.notifyId, ...(paneId ? { paneId } : {}), ...(target.list ? { list: target.list } : {}) } };
@@ -311,4 +328,13 @@ export function openRoute(target: Omit<OpenTarget, 'host'> & { autopilot?: strin
   if (target.sessionId) return { pathname: '/session/[sessionId]', params: { sessionId: target.sessionId } };
   if (target.paneId) return { pathname: '/pane/[paneId]', params: target.panelId ? { paneId: target.paneId, panelId: target.panelId } : { paneId: target.paneId } };
   return null;
+}
+
+/**
+ * A github.com (or www., gist.) page: the phone opens it, so the GitHub app takes it through its
+ * universal or app link when installed, and the browser otherwise.
+ */
+export function opensInGitHubApp(url: string): boolean {
+  // The host ends at an optional numeric port and then the path, so a `github.com:x@` login in front of another host doesn't count.
+  return /^https?:\/\/(?:www\.|gist\.)?github\.com(?::\d*)?(?:[/?#]|$)/iu.test(url);
 }

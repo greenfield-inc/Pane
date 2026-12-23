@@ -1,11 +1,11 @@
 // The paired computers: one RemoteDaemonClient per computer, each with its own glasses token,
 // merged into one PaneSource. Tokens go only in the Authorization header (and the voice
 // WebSocket's subprotocol), never in a URL.
-import { RemoteDaemonClient, RemoteRequestError, createFetchEventStreamTransport, type RemoteFetch } from '../../shared/remoteClient';
+import { RemoteAuthError, RemoteDaemonClient, RemoteRequestError, createFetchEventStreamTransport, type RemoteFetch } from '../../shared/remoteClient';
 import type { RemoteFetchResponse } from '../../shared/remoteClient/remoteDaemonClient';
 import { GLASSES_COMMANDS, decodeGlassesPairingCode, type GlassesPairResult } from '../../shared/types/glasses';
 import type { NotifyAnswer, NotifyAnswerCommand } from '../../shared/types/notify';
-import { boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../shared/validation/boundaryDecoder';
+import { BoundaryDecodeError, boundary, decodeBoundary, decodeOptionalBoundary, type BoundarySchema, type JsonValue } from '../../shared/validation/boundaryDecoder';
 import {
   GlassesError,
   SCREEN_RECONNECTING,
@@ -46,8 +46,11 @@ export const STORAGE_KEY = 'pane.glasses.computers';
 export const CLIENT_LABEL = 'Pane glasses';
 /** Asks a computer to get pairing secrets for these glasses from your other computers. */
 const VOUCH_COMMAND = 'runpane:glasses:vouch';
-/** How long the glasses wait before trying an unreachable computer again. */
+/** How long the glasses wait before trying an unreachable computer again (exponentially backed off up to RETRY_MAX_MS). */
 const RETRY_MS = 10_000;
+const RETRY_MAX_MS = 60_000;
+/** Timeout for direct pairing and origin-probe fetches. */
+const FETCH_TIMEOUT_MS = 10_000;
 /** How often a computer that refused the glasses is tried again, so Allow on the desktop recovers by itself. */
 const REFUSED_RETRY_MS = 30_000;
 /** Refusals only pairing again can fix; retrying them only feeds the host's lockout. */
@@ -101,8 +104,29 @@ async function readRefusal(response: Response): Promise<HostRefusal | null> {
   return refusal;
 }
 
-/** Seconds a lockout lasts, as the host names them ("… for 60 s."). */
-function lockoutSeconds(refusal: HostRefusal): number {
+function withJitter(ms: number): number {
+  return Math.round(ms * (0.8 + Math.random() * 0.4));
+}
+
+function retryAfterSeconds(response: Response | undefined, nowMs: number): number | null {
+  const raw = response?.headers?.get('retry-after')?.trim();
+  if (!raw) return null;
+  if (/^\d+$/.test(raw)) {
+    const seconds = Number(raw);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  }
+  const dateMs = Date.parse(raw);
+  if (!Number.isNaN(dateMs)) {
+    const seconds = Math.ceil((dateMs - nowMs) / 1000);
+    return seconds > 0 ? seconds : null;
+  }
+  return null;
+}
+
+/** Seconds a lockout lasts, honoring Retry-After first and falling back to the host text ("… for 60 s."). */
+function lockoutSeconds(refusal: HostRefusal, response?: Response, nowMs = Date.now()): number {
+  const fromHeader = retryAfterSeconds(response, nowMs);
+  if (fromHeader !== null) return fromHeader;
   const match = /(\d+)\s*s\b/.exec(`${refusal.message} ${refusal.next ?? ''}`);
   return match ? Number(match[1]) : 60;
 }
@@ -159,10 +183,12 @@ export async function pairComputers(code: string, deps: PairingDeps): Promise<Pa
   const outcome: PairingOutcome = { paired: [], failed: [] };
   await Promise.all(decoded.computers.map(async (computer) => {
     const baseUrl = computer.url.replace(/\/+$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
       // No token yet: the secret goes in the body, never the URL.
       const request = transport.invokeRequest({ baseUrl, token: '', runtimeId: deps.runtimeId, clientLabel: deps.clientLabel }, GLASSES_COMMANDS.pair, [{ secret: computer.secret }]);
-      const response = await deps.fetch(`${baseUrl}/invoke`, { method: 'POST', headers: request.headers, body: request.body });
+      const response = await deps.fetch(`${baseUrl}/invoke`, { method: 'POST', headers: request.headers, body: request.body, signal: controller.signal });
       const refusal = response.ok ? null : await readRefusal(response);
       if (refusal) {
         const failure: PairingFailure = { name: computer.name, url: baseUrl, code: refusal.code, message: refusal.message };
@@ -174,9 +200,13 @@ export async function pairComputers(code: string, deps: PairingDeps): Promise<Pa
       outcome.paired.push({ name: computer.name, url: baseUrl, token: result.token, deviceLabel: result.device.label });
     } catch (error) {
       // The pairing secret is spent only on success, so the same code works again within its 10 minutes.
-      outcome.failed.push(error instanceof TypeError
+      const timedOutOrNetwork = error instanceof TypeError
+        || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'));
+      outcome.failed.push(timedOutOrNetwork
         ? { name: computer.name, url: baseUrl, code: 'ERR_GLASSES_NO_ANSWER', message: noAnswerMessage(computer.name, deps.origin), next: 'Then paste again.' }
         : { name: computer.name, url: baseUrl, code: 'ERR_GLASSES_PAIR_UNREADABLE', message: `${computer.name} sent an answer Pane can't read: ${error instanceof Error ? error.message : String(error)}`, next: 'Update Pane on that computer, then paste again.' });
+    } finally {
+      clearTimeout(timer);
     }
   }));
   return outcome;
@@ -393,7 +423,11 @@ export class HostConnection {
   private refusal: HostRefusal | null = null;
   private lockedUntil = 0;
   private retryTimer: Cancel | null = null;
+  private lockoutDisconnectTimer: Cancel | null = null;
   private listTimer: Cancel | null = null;
+  private retryAttempt = 0;
+  private listRetryAttempt = 0;
+  private probeAbort: AbortController | null = null;
   private lastSeenAt: number | null = null;
   private stopped = false;
 
@@ -414,7 +448,11 @@ export class HostConnection {
     this.client.onRestore(() => this.restore());
     this.client.onStatus((state) => {
       if (state.lastSeenAt) this.lastSeenAt = Date.parse(state.lastSeenAt) || this.lastSeenAt;
-      if (state.status === 'connected') this.refusal = null;
+      if (state.status === 'connected') {
+        this.refusal = null;
+        this.retryAttempt = 0;
+        this.listRetryAttempt = 0;
+      }
       if (state.status === 'error') this.scheduleRetry();
       this.changed();
     });
@@ -450,7 +488,7 @@ export class HostConnection {
           if (refusal.code === BROWSER_REFUSED) {
             this.refusal = this.originRefusal();
           } else if (response.status === 429 && refusal.code === 'ERR_GLASSES_LOCKED_OUT') {
-            this.lockedUntil = now + lockoutSeconds(refusal) * 1000;
+            this.lockedUntil = now + lockoutSeconds(refusal, response, now) * 1000;
             refusal.retryAt = this.lockedUntil;
             this.refusal = refusal;
             this.waitOutLockout();
@@ -481,17 +519,31 @@ export class HostConnection {
    * no longer allows this origin answers it with a readable 403, one that is down doesn't answer.
    */
   private async probeOrigin(): Promise<void> {
-    if (this.probing || this.refusal) return;
+    if (this.probing || this.refusal || this.stopped) return;
     this.probing = true;
+    const controller = new AbortController();
+    this.probeAbort = controller;
+    const timeout = this.deps.later(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const response = await this.deps.fetch(`${this.paired.url}/health`, { method: 'GET' });
-      if (response.ok || (await readRefusal(response))?.code !== BROWSER_REFUSED) return;
+      const response = await this.deps.fetch(`${this.paired.url}/health`, { method: 'GET', signal: controller.signal });
+      if (this.stopped) {
+        await response.body?.cancel().catch(() => undefined);
+        return;
+      }
+      if (response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return;
+      }
+      if ((await readRefusal(response))?.code !== BROWSER_REFUSED) return;
+      if (this.stopped) return;
       this.refusal = this.originRefusal();
       this.scheduleRetry();
       this.changed();
     } catch {
       // Down or off the tailnet: the computer shows offline.
     } finally {
+      timeout.cancel();
+      if (this.probeAbort === controller) this.probeAbort = null;
       this.probing = false;
     }
   }
@@ -501,11 +553,15 @@ export class HostConnection {
     this.retryTimer?.cancel();
     this.retryTimer = this.deps.later(() => {
       this.retryTimer = null;
+      if (this.stopped) return;
       this.client.disconnect();
       void this.connect();
     }, Math.max(0, this.lockedUntil - this.deps.now()));
     // Let the current request fail; the client must not keep retrying into the lockout.
-    this.deps.later(() => {
+    this.lockoutDisconnectTimer?.cancel();
+    this.lockoutDisconnectTimer = this.deps.later(() => {
+      this.lockoutDisconnectTimer = null;
+      if (this.stopped) return;
       if (this.deps.now() < this.lockedUntil) this.client.disconnect();
       this.changed();
     }, 0);
@@ -514,7 +570,15 @@ export class HostConnection {
   private scheduleRetry(): void {
     if (this.stopped || this.retryTimer) return;
     if (this.refusal && PAIR_AGAIN_CODES.has(this.refusal.code)) return;
-    const wait = this.deps.now() < this.lockedUntil ? this.lockedUntil - this.deps.now() : this.refusal ? REFUSED_RETRY_MS : RETRY_MS;
+    let wait: number;
+    if (this.deps.now() < this.lockedUntil) {
+      wait = this.lockedUntil - this.deps.now();
+    } else if (this.refusal) {
+      wait = withJitter(REFUSED_RETRY_MS);
+    } else {
+      wait = withJitter(Math.min(RETRY_MS * 2 ** this.retryAttempt, RETRY_MAX_MS));
+      this.retryAttempt += 1;
+    }
     this.retryTimer = this.deps.later(() => {
       this.retryTimer = null;
       void this.connect();
@@ -534,6 +598,7 @@ export class HostConnection {
     if (this.deps.now() < this.lockedUntil) return;
     this.retryTimer?.cancel();
     this.retryTimer = null;
+    this.retryAttempt = 0;
     const refused = this.refusal !== null;
     this.refusal = null;
     if (this.client.getState().status === 'connected' && !refused) return;
@@ -547,7 +612,13 @@ export class HostConnection {
   stop(): void {
     this.stopped = true;
     this.retryTimer?.cancel();
+    this.retryTimer = null;
+    this.lockoutDisconnectTimer?.cancel();
+    this.lockoutDisconnectTimer = null;
     this.listTimer?.cancel();
+    this.listTimer = null;
+    this.probeAbort?.abort();
+    this.probeAbort = null;
     this.client.disconnect();
   }
 
@@ -611,12 +682,20 @@ export class HostConnection {
     }, ms);
   }
 
-  /** A failed read tries again later, so a live computer's rows don't stay empty. */
+  /** A failed read tries again later with capped jittered backoff; permanent 4xx/decode errors do not retry. */
   private async loadLists(): Promise<void> {
     try {
       await this.readLists();
-    } catch {
-      if (!this.stopped) this.scheduleLists(RETRY_MS);
+      this.listRetryAttempt = 0;
+    } catch (error) {
+      if (this.stopped) return;
+      if (error instanceof RemoteAuthError || error instanceof BoundaryDecodeError) return;
+      if (error instanceof RemoteRequestError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 425 && error.status !== 429) {
+        return;
+      }
+      const delay = withJitter(Math.min(RETRY_MS * 2 ** this.listRetryAttempt, RETRY_MAX_MS));
+      this.listRetryAttempt += 1;
+      this.scheduleLists(delay);
     }
   }
 

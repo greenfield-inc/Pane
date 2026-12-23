@@ -66,7 +66,8 @@ async function setup(options: { visibility?: WorkspaceAccessPolicy['visibility']
   }
   registry.register(GLASSES_COMMANDS.createPairingSecret, (request: PaneCommandValue) => {
     const { deviceName, phoneId } = decodeBoundary(request, boundary.object({ deviceName: boundary.string, phoneId: boundary.string }));
-    return glasses.createPairingSecret(deviceName, phoneId);
+    // The workspace listener lets only the owner's own login ask.
+    return glasses.createPairingSecret(deviceName, phoneId, { by: 'owner' });
   });
   registry.register(GLASSES_COMMANDS.list, () => ({ devices: glasses.list() }));
   const access = (): WorkspaceAccessPolicy => ({

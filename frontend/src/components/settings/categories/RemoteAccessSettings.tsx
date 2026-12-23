@@ -9,6 +9,8 @@ import { CARD_ROW, CodelessAccessRows } from '../CodelessRemoteSettings';
 import { GlassesRows } from '../GlassesSettings';
 import { ReadOnlyPill } from '../../machines/ReadOnlyPill';
 import { ComputerRow } from '../computers/ComputerRow';
+import { BroughtChoices } from '../computers/BroughtChoices';
+import { broughtBy, type BroughtComputer } from '../computers/broughtBy';
 import { PublicUrlField } from '../computers/PublicUrlField';
 import { useAddDeviceStore } from '../../addDevice/addDeviceStore';
 import { RelayLimitNotice } from '../../addDevice/RelayLimitNotice';
@@ -20,9 +22,10 @@ import { cn } from '../../../utils/cn';
 import { ipcErrorCode, ipcErrorMessage } from '../../../utils/ipcErrorMessage';
 import { Dropdown } from '../../ui/Dropdown';
 import { Bone, Skeleton, LoadingStatus, useSkeletonHold } from '../../ui/Skeleton';
-import { computerRelayId } from '../../../../../shared/types/remoteComputers';
+import { computerRelayId, linkMark, usableRoutes, type RemoteComputer } from '../../../../../shared/types/remoteComputers';
 import { relayCarrier } from '../../../utils/relayCarrier';
 import type { RemoteDaemonClientRecord } from '../../../../../shared/types/remoteDaemon';
+import { boundary, decodeOptionalBoundary, type JsonValue } from '../../../../../shared/validation/boundaryDecoder';
 import { RELAY_DEVICE_COMMANDS, type RelayStatus } from '../../../../../shared/types/relay';
 import type { RemoteAccessSubviewId, SettingSaveState, SettingsSettingId } from '../../../types/settings';
 import type { RemoteAccessController } from '../useRemoteAccessSettings';
@@ -53,6 +56,11 @@ function tabHolding(setting: SettingsSettingId): RemoteAccessTab | undefined {
     default:
       return undefined;
   }
+}
+
+/** The relay id of a computer linked with this one; none for one that only stays listed because it is turned off. */
+function linkedRelayId(computer: RemoteComputer): string | undefined {
+  return computerRelayId({ ...computer, routes: usableRoutes(computer) });
 }
 
 interface RemoteAccessSettingsProps {
@@ -87,6 +95,11 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
   const [password, setPassword] = useState<{ id: string; value: string } | null>(null);
   // Kept here: an unlinked computer's row is gone after the reload, but its outcome may ask the person to finish elsewhere.
   const [unlinkOutcome, setUnlinkOutcome] = useState<string | null>(null);
+  const notUpdated = useNotUpdated(tab === 'computers', controller.config.host.clients);
+  const broughtOf = (computer: RemoteComputer): BroughtComputer[] => {
+    const relayId = linkedRelayId(computer);
+    return relayId ? broughtBy(controller.config.host.clients, relayId) : [];
+  };
   const handledPasswordRequest = useRef<number | null>(null);
   const handledSettingRequest = useRef<number | null>(null);
 
@@ -94,7 +107,7 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
   const here = local.name === THIS_COMPUTER ? 'this computer' : local.name;
   const scope = `on ${here}`;
   const listedRelayIds = new Set(machines.flatMap((machine) => {
-    const relayId = machine.computer && computerRelayId(machine.computer);
+    const relayId = machine.computer && linkedRelayId(machine.computer);
     return relayId ? [relayId] : [];
   }));
   // Computers linked with this one that this one does not list (it reaches them no other way).
@@ -153,10 +166,10 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
     }
   };
 
-  const unlink = (machine: MachineEntry) => {
+  const unlink = (machine: MachineEntry, also: string[] = []) => {
     const computer = machine.computer;
     if (!computer) return;
-    const relayId = computerRelayId(computer);
+    const relayId = linkedRelayId(computer);
     setUnlinkOutcome(null);
     // A computer this one only watches isn't linked with it: forgetting it here is all there is.
     if (!relayId || machine.readOnly) {
@@ -164,7 +177,7 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
       void controller.forgetComputer(computer.id).then(() => fetchConfig());
       return;
     }
-    void runEverywhere(controller, 'relay:unlink-computer-everywhere', { computerId: relayId }, `Unlinked ${computer.label}`, computer.label)
+    void runEverywhere(controller, 'relay:unlink-computer-everywhere', also.length ? { computerId: relayId, also } : { computerId: relayId }, `Unlinked ${computer.label}`, computer.label)
       .then((line) => {
         setUnlinkOutcome(line);
         return fetchConfig();
@@ -256,7 +269,10 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
                     onReorder={(routeIds) => (machine.computer ? reorder(machine.computer.id, routeIds) : Promise.resolve(null))}
                     onSetMine={(mine) => (machine.computer ? setMine(machine.computer.id, mine) : Promise.resolve(null))}
                     tailscaleSignedOut={tailscaleSignedOut}
-                    onUnlink={() => unlink(machine)}
+                    loginAllowed={!machines.some((other) => other.computer?.mineOverride === false)}
+                    linkMark={machine.computer ? linkMark(machine.computer, controller.config.host.clients) : 'none'}
+                    brought={machine.computer ? broughtOf(machine.computer) : []}
+                    onUnlink={(also) => unlink(machine, also)}
                     onDetails={() => onOpenMachine(machine.id)}
                     localDetail={machine.kind === 'local'
                       ? <PublicUrlField saved={controller.config.host.publicUrl ?? ''} onSaved={controller.reload} />
@@ -275,6 +291,22 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
               </p>
             </section>
 
+            {notUpdated.length > 0 && (
+              <RemoteGroup
+                title="Not updated yet"
+                footnote="These linked computers run an older Pane. They stay linked. Until each updates, unlinking a computer may leave it a way back to that one: update Pane there."
+              >
+                <ul data-testid="remote-not-updated" className="divide-y divide-border-secondary">
+                  {notUpdated.map((computer) => (
+                    <li key={computer.id} className={cn('flex items-center gap-3 text-sm text-text-primary', CARD_ROW)}>
+                      <Monitor className="h-4 w-4 text-text-secondary" aria-hidden="true" />
+                      {computer.name}
+                    </li>
+                  ))}
+                </ul>
+              </RemoteGroup>
+            )}
+
             {linkedOnly.length > 0 && (
               <RemoteGroup
                 title="Also linked"
@@ -282,7 +314,7 @@ export function RemoteAccessSettings({ controller, onOpenSubview, onOpenMachine,
               >
                 <div id={settingDomId('remote-linked-computers')} data-setting-id="remote-linked-computers" tabIndex={-1} className="divide-y divide-border-secondary outline-none">
                   {linkedOnly.map((computer) => (
-                    <LinkedComputerRow key={computer.id} computer={computer} controller={controller} onOutcome={setUnlinkOutcome} />
+                    <LinkedComputerRow key={computer.id} computer={computer} controller={controller} brought={computer.computerId ? broughtBy(controller.config.host.clients, computer.computerId) : []} onOutcome={setUnlinkOutcome} />
                   ))}
                 </div>
               </RemoteGroup>
@@ -479,7 +511,27 @@ function everywhereResult(subject: string, result: { removed: string[]; notReach
 }
 
 /** Runs an "everywhere" command, then reloads the list; returns the line to show under the list. */
-async function runEverywhere(controller: RemoteAccessController, channel: string, args: { clientId: string } | { computerId: string }, subject: string, unlinked?: string, readOnly = false): Promise<string> {
+const notUpdatedSchema = boundary.object({ notUpdated: boundary.array(boundary.object({ id: boundary.string, name: boundary.string })) });
+
+/** Linked computers on a Pane that doesn't ask for its own tokens yet, asked again whenever the saved devices change. */
+function useNotUpdated(shown: boolean, clients: readonly RemoteDaemonClientRecord[]): BroughtComputer[] {
+  const [list, setList] = useState<BroughtComputer[]>([]);
+  const key = clients.map((client) => `${client.id}:${client.proof ?? ''}`).join(',');
+  useEffect(() => {
+    if (!shown) return undefined;
+    let current = true;
+    window.electronAPI.invoke(RELAY_DEVICE_COMMANDS.linkStatus).then((answer: JsonValue) => {
+      if (current) setList(decodeOptionalBoundary(answer, notUpdatedSchema)?.notUpdated ?? []);
+    }, () => {
+      // An older daemon has no such command; nothing to list.
+      if (current) setList([]);
+    });
+    return () => { current = false; };
+  }, [shown, key]);
+  return list;
+}
+
+async function runEverywhere(controller: RemoteAccessController, channel: string, args: { clientId: string } | { computerId: string; also?: string[] }, subject: string, unlinked?: string, readOnly = false): Promise<string> {
   try {
     const result: { removed: string[]; notReached: string[] } = await window.electronAPI.invoke(channel, args);
     return everywhereResult(subject, result, unlinked, readOnly);
@@ -612,8 +664,11 @@ function PhoneRow({ title, detail, readOnly = false, className, children }: { ti
 }
 
 /** A computer linked with this one that this one does not list. */
-function LinkedComputerRow({ computer, controller, onOutcome }: { computer: RemoteDaemonClientRecord; controller: RemoteAccessController; onOutcome: (line: string | null) => void }) {
+function LinkedComputerRow({ computer, controller, brought, onOutcome }: { computer: RemoteDaemonClientRecord; controller: RemoteAccessController; brought: readonly BroughtComputer[]; onOutcome: (line: string | null) => void }) {
   const [busy, setBusy] = useState(false);
+  // With computers that came in through it, Unlink first asks which go with it.
+  const [choosing, setChoosing] = useState(false);
+  const [kept, setKept] = useState<Set<string>>(() => new Set());
   const connected = controller.hostState.connectedClients.some((entry) => entry.clientId === computer.id);
   const detail = [computer.linkedBy && `Linked by ${computer.linkedBy}`, connected ? 'Connected now' : null].filter(Boolean).join(' · ');
   const computerId = computer.computerId;
@@ -647,19 +702,34 @@ function LinkedComputerRow({ computer, controller, onOutcome }: { computer: Remo
               label: 'Unlink from all your computers',
               description: 'It stops reaching your other computers, and they stop reaching it.',
               onClick: () => {
-                setBusy(true);
-                onOutcome(null);
-                void runEverywhere(controller, 'relay:unlink-computer-everywhere', { computerId }, `Unlinked ${computer.label}`, computer.label).then((line) => {
-                  setBusy(false);
-                  onOutcome(line);
-                });
+                if (brought.length) setChoosing(true);
+                else unlinkWith([]);
               },
             }]}
           />
         )}
       </div>
+      {choosing && computerId && (
+        <div className="mt-2">
+          <BroughtChoices through={computer.label} brought={brought} kept={kept} onChange={setKept} />
+          <div className="mt-2 flex items-center gap-2">
+            <Button type="button" variant="danger" size="sm" onClick={() => { setChoosing(false); unlinkWith(brought.map((other) => other.id).filter((other) => !kept.has(other))); }}>Unlink</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setChoosing(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
     </div>
   );
+
+  function unlinkWith(also: string[]) {
+    if (!computerId) return;
+    setBusy(true);
+    onOutcome(null);
+    void runEverywhere(controller, 'relay:unlink-computer-everywhere', also.length ? { computerId, also } : { computerId }, `Unlinked ${computer.label}`, computer.label).then((line) => {
+      setBusy(false);
+      onOutcome(line);
+    });
+  }
 }
 
 /** A computer that only watches this one. Removing it takes back every token it got from this computer's link. */

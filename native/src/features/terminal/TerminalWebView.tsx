@@ -1,8 +1,9 @@
 import type { RefObject } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { WebViewMessageEvent } from 'react-native-webview';
 
 import { useTheme } from '@/theme';
+import { WebView } from '@/ui/WebView';
 
 import { terminalHtml } from './terminalHtml.generated';
 

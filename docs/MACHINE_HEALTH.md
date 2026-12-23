@@ -90,7 +90,7 @@ Resources lets you choose item by item.
 Inside the Pane window, a waiting critical card (disk under the alert figure)
 also shows as a red popup in the bottom-left corner, with **Open Resources**
 and ✕. It never takes keyboard focus and stays until you dismiss it or the
-condition clears. ✕ dismisses it as on Notify's strip: the card keeps waiting
+condition clears. ✕ dismisses it as on an Approvals card: the card keeps waiting
 in Approvals with every choice. Up to three popups stack.
 
 Anything less shows as one small amber toast in the same corner for 5 seconds
@@ -127,8 +127,7 @@ holds it for 24 hours. A disk card that turns critical replaces its
 warning card. A critical card whose level returns to normal leaves Approvals,
 closed with the reason, and the next time the level turns critical raises a
 new card. A warning card keeps waiting after the level recovers. When disk turns critical, a silent desktop
-notification also fires, following your notification settings, unless the
-card already floats over other apps; clicking it opens Resources. Ask an agent, on a card or on Resources, hands the items to the agent of
+notification also fires, following your notification settings; clicking it opens Resources. Ask an agent, on a card or on Resources, hands the items to the agent of
 a Session named "Clean up <machine>", starting that Session when none is open,
 and shows it. The agent runs on the machine the window is on when the items are
 about that machine, and on this computer otherwise (the window switches back to
@@ -192,17 +191,6 @@ list, "Update Pane on this machine to list its apps"), and an offline machine ke
 numbers with their age, with its buttons off. Each machine's cards also show
 on every linked machine, titled with their machine's name.
 
-## To-dos and machine load
-
-While any [to-do](TODOS.md) is in progress or queued, its load gate reads
-machine-wide CPU and the memory pressure level above every 10 seconds. While
-the machine is busy it holds new to-do agents (they read Queued, and agent
-starts from a to-do's Session are refused with `machine_busy`), and under heavy
-load that lasts it pauses in-progress to-dos one at a time and resumes them
-later in the same conversations. The thresholds and floors are in
-[The load gate](TODOS.md#the-load-gate). Turn it off with **Hold to-do agents
-when this machine is busy** in Settings › Machine health (on by default).
-
 ## For agents
 
 ```sh
@@ -237,6 +225,5 @@ compact the disk as Microsoft documents (`Optimize-VHD`, or `diskpart` with
 `PANE_AGENT_TEMP_DIRS` (a path list) replaces the agent temp folders Pane
 reads, and `PANE_MEMORY_PRESSURE_TEST_LEVEL` (`ok`, `warning` or `critical`)
 sets the memory level one Pane instance reads, without signalling every app on
-the machine. `PANE_CPU_LOAD_TEST_PERCENT` (0 to 100) does the same for the
-machine-wide CPU the to-do load gate reads, and `PANE_TODOS_TIME_SCALE` speeds
-up the to-do clock in unpackaged builds ([To-dos](TODOS.md#testing)). Use them only with an isolated `PANE_DIR`.
+the machine. Use them only with an
+isolated `PANE_DIR`.

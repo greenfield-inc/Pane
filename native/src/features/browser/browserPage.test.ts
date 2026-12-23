@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ListeningPortsSnapshot } from '@shared/types/listeningPorts';
 
-import { browserPage, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress } from './browserPage';
+import { browserPage, handOffSrc, htmlFromBase64, relayBrowserPage, reloadFile, splitAddress } from './browserPage';
 
 const on: ListeningPortsSnapshot = {
   host: 'studio-mac',
@@ -132,5 +132,22 @@ describe('relayBrowserPage', () => {
   it('loads a public page as it is', () => {
     expect(relayBrowserPage('https://example.com/a', { ports: null }, 'panel-1', 'Studio Mac', null))
       .toEqual({ kind: 'web', src: 'https://example.com/a', address: 'https://example.com/a' });
+  });
+});
+
+describe('handOffSrc', () => {
+  const preview = { ask: { port: 5173 }, address: 'localhost:5173/checkout?step=2', pathname: '/checkout', search: '?step=2', hash: '' };
+  const FRESH = 'https://p5173.abc.runpane.net/?pane-ticket=T2';
+
+  it('opens the page the view is on now, with the fresh ticket in place of the spent one', () => {
+    expect(handOffSrc(FRESH, preview, 'https://p5173.abc.runpane.net/cart?item=4#total'))
+      .toBe('https://p5173.abc.runpane.net/cart?item=4&pane-ticket=T2#total');
+    expect(handOffSrc(FRESH, preview, 'https://p5173.abc.runpane.net/checkout?pane-ticket=T1&step=2'))
+      .toBe('https://p5173.abc.runpane.net/checkout?pane-ticket=T2&step=2');
+  });
+
+  it('opens the tab’s page when the view has left the computer’s name', () => {
+    expect(handOffSrc(FRESH, preview, 'https://accounts.example.com/login')).toBe('https://p5173.abc.runpane.net/checkout?pane-ticket=T2&step=2');
+    expect(handOffSrc(FRESH, preview, null)).toBe('https://p5173.abc.runpane.net/checkout?pane-ticket=T2&step=2');
   });
 });

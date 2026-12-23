@@ -1,11 +1,14 @@
 import { create } from 'zustand';
 import { API, type IPCResponse } from '../utils/api';
+import { useConfigStore } from './configStore';
+import { getActiveRemoteHostId } from '../../../shared/types/remoteDaemon';
+import { LOCAL_MACHINE_ID } from '../../../shared/types/machineConnections';
 import { readPaneLayout } from '../utils/paneLayoutMemory';
 import { switchMark } from '../../../shared/switchMarks';
 import type { Session } from '../types/session';
 import type { ChatTabView } from '../../../shared/types/chatTab';
 import type { SessionPanelLayout, ToolPanel } from '../../../shared/types/panels';
-import type { OrchestrationSessionOpenResult, OrchestrationSessionOverview, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
+import type { OrchestrationSessionOpenResult, OrchestrationSessionOverview, OrchestrationSessionSummary, OrchestrationSessionView } from '../../../shared/types/orchestrationSession';
 
 /**
  * What this window last read of a Session, so showing it again paints at once (T-87, B):
@@ -15,8 +18,9 @@ import type { OrchestrationSessionOpenResult, OrchestrationSessionOverview, Orch
  * Filled by one `peek` (the sidebar cursor passing over a Session this window holds
  * nothing for; read-only, starts nothing) or one `open` (the cursor settled, Enter, a
  * click; starts the chat's agent and revalidates). Live changes reach a shown Session
- * through the panel and chat events as before; `open` replaces the entry. Cleared when
- * the window switches machine, since every id here belongs to one host.
+ * through the panel and chat events as before; `open` replaces the entry. Every id here
+ * belongs to one host: when the window switches machine, what it held is set aside for that
+ * machine, and shown again (to be read again) when the window comes back to it (D-658).
  */
 export interface SessionViewEntry {
   view: OrchestrationSessionView<Session>;
@@ -194,8 +198,87 @@ export function rememberOverview(sessionId: string, overview: OrchestrationSessi
   }
 }
 
-/** Forget every Session (the window switched machine). Replies still in flight are dropped. */
+/** A machine's Session list as the window last showed it, and the Session it had selected. */
+export interface KeptSessionList { sessions: OrchestrationSessionSummary[]; selectedSessionId: string | undefined }
+/** What the window held of a machine's Sessions while it shows another one. */
+interface SetAside { entries: Record<string, SessionViewEntry>; order: string[]; overviews: Map<string, OrchestrationSessionOverview>; list: KeptSessionList | undefined }
+/** The Sessions store's list now; registered by it, which imports this module. */
+let currentList: () => KeptSessionList | undefined = () => undefined;
+export function keepSessionListsFrom(read: () => KeptSessionList | undefined): void {
+  currentList = read;
+}
+/** The list set aside for the machine the window shows again, until the Sessions store takes it. */
+let keptList: KeptSessionList | undefined;
+/** The machine the Sessions store's list was drawn for: a switch can name the next machine before the list is cleared. */
+let listMachine: string | undefined;
+/** A list drawn before the window's config named any machine (at start): it is the first machine's. */
+let listForNextMachine = false;
+/** The Sessions store drew a list: it is the shown machine's. */
+export function noteSessionListShown(): void {
+  listMachine = shownMachine;
+  listForNextMachine = shownMachine === undefined && configAtSwitch === undefined;
+}
+/** By machine id (LOCAL_MACHINE_ID for this computer). */
+const setAside = new Map<string, SetAside>();
+/** The machine whose Sessions the cache holds now; undefined from a switch until the window's config names the next one. */
+let shownMachine: string | undefined;
+/** The config the window had when it left a machine: the next machine is the one a newer config names. */
+let configAtSwitch: unknown;
+
+function machineOf(config: NonNullable<ReturnType<typeof useConfigStore.getState>['config']>): string {
+  return getActiveRemoteHostId(config.remoteDaemon) ?? LOCAL_MACHINE_ID;
+}
+
+/**
+ * The window's config names the machine it shows: what was set aside for that machine is held
+ * again. Each entry counts as only peeked, so a tile that shows it at once still opens it, and
+ * the open's answer replaces it. A Session read meanwhile keeps its newer entry.
+ */
+function showMachine(machineId: string): void {
+  if (shownMachine === machineId) return;
+  if (shownMachine !== undefined) clearSessionViewCache();
+  shownMachine = machineId;
+  if (listForNextMachine) listMachine = machineId;
+  listForNextMachine = false;
+  const kept = setAside.get(machineId);
+  setAside.delete(machineId);
+  if (!kept) return;
+  keptList = kept.list;
+  const current = useSessionViewCache.getState().entries;
+  const entries: Record<string, SessionViewEntry> = {};
+  for (const sessionId of kept.order) {
+    const entry = kept.entries[sessionId];
+    if (!entry || current[sessionId]) continue;
+    entries[sessionId] = { ...entry, opened: false, readAt: 0 };
+    heldFrom.set(sessionId, { sequence: 0, opened: false });
+  }
+  order.unshift(...kept.order.filter(sessionId => entries[sessionId] && !order.includes(sessionId)));
+  for (const [sessionId, overview] of kept.overviews) if (!overviews.has(sessionId)) overviews.set(sessionId, overview);
+  useSessionViewCache.setState({ entries: { ...entries, ...current } });
+}
+
+/** A host restore names the machine it is for before the window's config does: its views are held again now (D-658). */
+export function showSessionViewsOf(machineId: string): void {
+  showMachine(machineId);
+}
+
+function followConfig(config: ReturnType<typeof useConfigStore.getState>['config']): void {
+  if (config && config !== configAtSwitch) showMachine(machineOf(config));
+}
+useConfigStore.subscribe(state => followConfig(state.config));
+followConfig(useConfigStore.getState().config);
+
+/** The window is leaving the machine it shows (a switch). What it held is set aside for that machine; replies still in flight are dropped. */
 export function clearSessionViewCache(): void {
+  const { entries } = useSessionViewCache.getState();
+  // Only a list drawn for this machine is kept for it; one set aside for it and not drawn yet stays.
+  const list = shownMachine === undefined ? undefined : (listMachine === shownMachine ? currentList() : undefined) ?? keptList;
+  listMachine = undefined;
+  listForNextMachine = false;
+  if (shownMachine !== undefined && (order.length > 0 || list)) setAside.set(shownMachine, { entries, order: [...order], overviews: new Map(overviews), list });
+  shownMachine = undefined;
+  keptList = undefined;
+  configAtSwitch = useConfigStore.getState().config;
   overviews.clear();
   generation += 1;
   peeks.clear();
@@ -203,6 +286,16 @@ export function clearSessionViewCache(): void {
   order.length = 0;
   heldFrom.clear();
   useSessionViewCache.setState({ entries: {} });
+}
+
+/**
+ * The Session list the window showed when it last left the machine it shows again, once: a host
+ * switch's restore draws it at once, and the host's own list replaces it (D-658).
+ */
+export function takeKeptSessionList(): KeptSessionList | undefined {
+  const list = keptList;
+  keptList = undefined;
+  return list;
 }
 
 export function cachedSessionView(sessionId: string): SessionViewEntry | undefined {

@@ -4,6 +4,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { BesideColumn } from '@/features/layout/BesideColumn';
 import { useTheme, type ThemeColors } from '@/theme';
 import { Icon, Skeleton, SPRING, Text } from '@/ui';
 
@@ -113,6 +114,7 @@ export function StatusTiles({ counts, fresh = 0, selected, onSelect }: {
   }));
 
   return (
+    <BesideColumn>
     <View testID="home-tiles" style={styles.grid} accessibilityRole="tablist">
       {ROWS.map((row, r) => (
         <View key={row[0].id} style={styles.row} onLayout={e => { rowY.current[r] = e.nativeEvent.layout.y; publish(); }}>
@@ -137,6 +139,7 @@ export function StatusTiles({ counts, fresh = 0, selected, onSelect }: {
       ))}
       <Animated.View pointerEvents="none" style={[styles.ring, { borderRadius: theme.radius.card, width: ringSize.width, height: ringSize.height }, ringStyle]} />
     </View>
+    </BesideColumn>
   );
 }
 

@@ -55,9 +55,9 @@ import { DevicePanel } from '../components/panels/device/DevicePanel';
 import { DeviceClientContext } from '../components/panels/device/deviceClient';
 import { remoteDeviceClient } from './components/remoteDeviceClient';
 import { RemoteTodos } from './components/RemoteTodos';
-import { remoteDictation, startRemoteTodos } from './runtime/remoteTodosHost';
+import { remoteDictation, startRemoteApprovals } from './runtime/remoteTodosHost';
 import { DictationLayer } from '../controller/ControllerDictation';
-import { isOverlayRoute, parseRouteView, routeParent, routeView, stepTodosStack, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
+import { isOverlayRoute, parseRouteView, routeParent, routeView, type PhoneTodosRoute } from '../components/todos/phone/phoneRoute';
 import { todoDetailNow, useSessionTodosWaiting, useTodosStore } from '../stores/todosStore';
 import type { PhoneTodosSession } from '../components/todos/phone/PhoneSessionTodos';
 import { LoadingStatus } from '../components/ui/Skeleton';
@@ -495,13 +495,6 @@ export function RemotePwaApp() {
     onNavigate: (view) => {
       // Back and Forward retire a Session still opening, even when they land on the view on screen.
       navigationRequestRef.current += 1;
-      // A To-dos screen: back or forward through approval → to-do → list.
-      const todos = parseRouteView(view);
-      if (todos) {
-        todosStackRef.current = stepTodosStack(todosStackRef.current, view ?? '', historyView);
-        setTodosRoute(todos);
-        return;
-      }
       if (todosRoute) {
         todosStackRef.current = [];
         setTodosRoute(null);
@@ -581,8 +574,8 @@ export function RemotePwaApp() {
     todosBackRef.current = todosRoute ? backTodos : null;
   }, [backTodos, todosRoute]);
 
-  // The host's to-dos and approvals while connected to it; a new host starts with none.
-  useEffect(() => (adapter ? startRemoteTodos(adapter) : undefined), [adapter]);
+  // The host's approvals while connected to it; a new host starts with none.
+  useEffect(() => (adapter ? startRemoteApprovals(adapter) : undefined), [adapter]);
   const dictation = useMemo(() => (adapter ? remoteDictation(adapter) : null), [adapter]);
 
 
@@ -1446,6 +1439,7 @@ export function RemotePwaApp() {
                   className={selected ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : undefined}
                 >
                   <RemoteTerminalPanel
+                    active={selected}
                     adapter={adapter}
                     panel={panel}
                     sessionId={selectedSession.id}

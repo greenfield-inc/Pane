@@ -4,8 +4,8 @@ import { useNavigationStore } from '../../stores/navigationStore';
 import { isProfilesEnabled, useConfigStore } from '../../stores/configStore';
 import { toggleProfiles } from './profilesNavigation';
 
-/** The sidebar row classes ProjectSessionList's other entries use (Loops, Approvals, To-dos). */
-const ROW = 'mx-2 flex w-[calc(100%-1rem)] items-center gap-2 px-2 text-left transition-colors h-7 rounded-md text-[13px] hover:bg-surface-hover hover:text-text-primary';
+/** The sidebar row classes ProjectSessionList's other entries use (Approvals, To-dos). */
+const ROW = 'mx-2 flex w-[calc(100%-1rem)] items-center gap-2 px-2 text-left transition-colors h-[var(--pane-sidebar-row-height,1.75rem)] my-[var(--pane-sidebar-row-gap,0px)] rounded-md text-[length:var(--pane-sidebar-row-text,13px)] hover:bg-surface-hover hover:text-text-primary';
 
 /** Whether Profiles shows in the sidebar: desktop only, with the Profiles switch on (D-474). */
 function useProfilesShown(): boolean {

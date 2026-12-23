@@ -18,6 +18,8 @@ export interface StreamChoice {
   typed: boolean;
   /** The person chose View live. */
   live: boolean;
+  /** They chose it on the page itself, so a phone streams a host file or dev server too; a link to the tab doesn't. */
+  local?: boolean;
   /** The last input by anyone, while no agent drives. */
   idleSince?: number;
 }
@@ -28,7 +30,7 @@ export type StreamChoiceEvent =
   /** The person's input on this screen's stream. */
   | { kind: 'input'; at: number }
   | { kind: 'back' }
-  | { kind: 'live' }
+  | { kind: 'live'; local?: true }
   | { kind: 'tick'; at: number };
 
 /** How long after the last input by anyone the screen goes back to its own copy. */
@@ -54,9 +56,9 @@ export function streamChoice(state: StreamChoice, event: StreamChoiceEvent): Str
       // Only a stream that can time out notes input, so a typed or View live stream changes nothing per key.
       return state.stream && !state.agent && !state.typed && !state.live ? { ...state, idleSince: event.at } : state;
     case 'back':
-      return { ...state, stream: false, live: false };
+      return { ...state, stream: false, live: false, local: undefined };
     case 'live':
-      return { ...state, stream: true, live: true };
+      return { ...state, stream: true, live: true, local: event.local ?? state.local };
     case 'tick': {
       const due = nextStreamTick(state);
       return due !== undefined && event.at >= due ? { ...state, stream: false } : state;

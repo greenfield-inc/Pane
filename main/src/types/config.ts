@@ -3,6 +3,7 @@ import type { AppConfig as SharedAppConfig } from '../../../shared/types/config'
 import type { LeaderboardConfig } from '../../../shared/types/leaderboard';
 import type { WorkspaceAccessConfig } from '../../../shared/types/workspaceAccess';
 import type { SessionRetention } from '../../../shared/types/orchestrationSession';
+import type { SyncedExperimentalSwitch } from '../../../shared/types/experimentalSwitches';
 
 /** The saved config: the shared settings plus the fields only main reads. */
 export interface AppConfig extends SharedAppConfig {
@@ -24,10 +25,14 @@ export interface AppConfig extends SharedAppConfig {
   notifyEnabledChangedAt?: number;
   /** Epoch ms `notify.cardsOn` last changed, on the machine where the person changed it; shared with it. Absent: 0. */
   notifyCardsOnChangedAt?: number;
+  /** Epoch ms each synced Experimental switch (SYNCED_EXPERIMENTAL_SWITCHES) last changed, on the machine where the person changed it. Absent: 0. */
+  experimentalSwitchesChangedAt?: Partial<Record<SyncedExperimentalSwitch, number>>;
   /** This Pane install's id, which other machines know it by (as "Show cards on" names it). Created on first start. */
   machineId?: string;
   // Entries each Session keeps before the oldest are dropped; a missing value uses the default
   retention?: Partial<SessionRetention>;
+  // Set by the start that turned Profiles on for this install (D-718), so it happens once.
+  profilesTurnedOnOnce?: boolean;
   // Set once Notify has shown the one-time note about Claude prompts.
   claudePromptsNoteShown?: boolean;
   // Codeless remote access over Tailscale (runpane workspace and desktop remote mode)

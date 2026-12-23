@@ -7,7 +7,7 @@ import { CHAT_TERMINAL_LIMIT } from '../../../../shared/types/chatTab';
 const terminalMeta = boundary.object({ terminal_output_delta: boundary.optional(boundary.string), terminal_output: boundary.optional(boundary.string) });
 import type { AgentChatMessage, AgentChatPart } from '../../../../shared/types/agentChat';
 import { chatMessageSchema } from '../../../../shared/types/chatTabDecoders';
-import { dividerMessageId, steeredMessageId } from '../../../../shared/chatTabPresentation';
+import { dividerMessageId, replayedId, steeredMessageId } from '../../../../shared/chatTabPresentation';
 import { contentTexts } from './skillDispatch';
 import type { SentMessage } from './sentMessages';
 import { patchTool, type ChatDivider, type ChatDividerContent, type ChatTabChange, type ChatTabEvent, type ChatTabTranscript, type ChatToolPatch, type ChatTurnTime } from '../../../../shared/types/chatTab';
@@ -31,9 +31,10 @@ export interface TurnMarker { type: 'pane_turn'; stopReason: string; startedAt: 
 /** A live turn's end: the time row to show, and the same row to save when a replay can put it back. */
 /**
  * A live turn's end: the time row to show, the same row to save when a replay can put it back, and
- * whether the turn ended with text the person can read (it bolds an unread Session, T-117).
+ * the message the turn ended with, when it ended with text the person can read (it bolds an unread
+ * Session, T-117, and is its latest message).
  */
-export interface TurnEnd { event?: ChatTabEvent; saved?: ChatTurnTime; endedWithText: boolean }
+export interface TurnEnd { event?: ChatTabEvent; saved?: ChatTurnTime; text?: string }
 
 /**
  * The ACP-to-view mapping for one chat tab generation. There is no cap that
@@ -135,25 +136,27 @@ export class ChatTranscript {
     const after = this.anchor;
     this.anchor = undefined;
     // Read before the marker row goes in: the marker is the turn's own last row.
-    const endedWithText = this.turnEndedWithText();
-    if (!marker) return { endedWithText };
+    const text = this.turnEndingText();
+    if (!marker) return { text };
     const event = this.commit({ type: 'replace', message: { id: `turn:${++this.sequence}`, role: 'assistant', parts: [{ type: 'content', content: { ...marker } }] } });
-    return { event, saved: after ? { after, stopReason: marker.stopReason, startedAt: marker.startedAt, endedAt: marker.endedAt } : undefined, endedWithText };
+    return { event, saved: after ? { after, stopReason: marker.stopReason, startedAt: marker.startedAt, endedAt: marker.endedAt } : undefined, text };
   }
 
   /**
-   * Whether the turn ending now ended with text: its newest assistant message (after the last user
-   * message or turn marker) ends, past its thinking and Pane's rows, with non-blank text. Progress
-   * text before a tool call, a tool-only turn and a turn with no reply do not.
+   * The text the turn ending now ended with: its newest assistant message's (after the last user
+   * message or turn marker), when that ends, past its thinking and Pane's rows, with non-blank text.
+   * Undefined for progress text before a tool call, a tool-only turn and a turn with no reply.
    */
-  private turnEndedWithText(): boolean {
+  private turnEndingText(): string | undefined {
     for (let index = this.residentMessages.length - 1; index >= 0; index--) {
       const message = this.residentMessages[index];
-      if (message.role === 'user' || message.id.startsWith('turn:')) return false;
+      if (message.role === 'user' || message.id.startsWith('turn:')) return undefined;
       const last = [...message.parts].reverse().find(part => part.type !== 'thought' && part.type !== 'content');
-      if (last) return last.type === 'text' && last.text.trim() !== '';
+      if (!last) continue;
+      if (last.type !== 'text' || last.text.trim() === '') return undefined;
+      return message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
     }
-    return false;
+    return undefined;
   }
 
   /**
@@ -413,11 +416,6 @@ export class ChatTranscript {
     try { rmSync(this.options.spoolFile, { force: true }); }
     catch (error) { console.warn(`[ChatTabs] A chat tab's transcript spool was not deleted (${this.options.spoolFile}): ${error instanceof Error ? error.message : String(error)}.`); }
   }
-}
-
-/** Ids the agent gives again when it replays history: its own message ids and tool call ids. Pane's own ids are rebuilt per generation. */
-function replayedId(id: string): boolean {
-  return id.startsWith('tool:') || !/^(user|assistant|turn|plan|update|divider):/.test(id);
 }
 
 function estimateSize(message: AgentChatMessage): number {
